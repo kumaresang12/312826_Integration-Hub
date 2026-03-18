@@ -1,0 +1,37 @@
+# .dockerignore - Files to exclude from Docker build context
+# This reduces build time and image size by not copying unnecessary files
+
+# Virtual environments (not needed in Docker)
+venv_server/
+venv_client/
+**/venv*/
+**/__pycache__/
+
+# Python cache files
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+
+# IDE files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Git files
+.git/
+.gitignore
+
+# Documentation (optional - comment out if you want docs in image)
+*.md
+!README.md
+
+# Test files (optional - comment out if you want tests in image)
+tests/
+
+# OS files
+.DS_Store
+Thumbs.db

@@ -1,0 +1,56 @@
+{
+  "name": "Sample Data Processing Journey",
+  "description": "A complete example journey that processes data through multiple steps",
+  "steps": [
+    {
+      "id": "step1",
+      "name": "Step 1: Initialize",
+      "description": "Initialize the data processing pipeline",
+      "action": "initialize",
+      "config": {
+        "delay": 1.0
+      }
+    },
+    {
+      "id": "step2",
+      "name": "Step 2: Load Data",
+      "description": "Load data from source",
+      "action": "load",
+      "config": {
+        "delay": 1.5
+      }
+    },
+    {
+      "id": "step3",
+      "name": "Step 3: Transform Data",
+      "description": "Transform and clean the data",
+      "action": "transform",
+      "config": {
+        "delay": 2.0
+      }
+    },
+    {
+      "id": "step4",
+      "name": "Step 4: Validate Data",
+      "description": "Validate transformed data",
+      "action": "validate",
+      "config": {
+        "delay": 1.0
+      }
+    },
+    {
+      "id": "step5",
+      "name": "Step 5: Save Results",
+      "description": "Save processed data to destination",
+      "action": "save",
+      "config": {
+        "delay": 1.5
+      }
+    }
+  ],
+  "metadata": {
+    "version": "1.0",
+    "author": "Test User",
+    "created": "2025-01-08"
+  }
+}

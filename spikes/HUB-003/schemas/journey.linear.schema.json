@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.com/schemas/journey.linear.schema.json",
+  "title": "LinearJourney",
+  "allOf": [
+    {
+      "$ref": "journey.base.schema.json"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "linear"
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "allOf": [
+              {
+                "$ref": "journey.base.schema.json#/$defs/step"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "task"
+                  },
+                  "conditions": {
+                    "type": "null"
+                  },
+                  "loop": {
+                    "type": "null"
+                  }
+                },
+                "additionalProperties": true
+              }
+            ]
+          }
+        }
+      }
+    }
+  ]
+}
+
+

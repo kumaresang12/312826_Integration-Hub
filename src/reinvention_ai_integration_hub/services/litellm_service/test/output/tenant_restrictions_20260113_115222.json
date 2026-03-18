@@ -1,0 +1,144 @@
+{
+  "test_timestamp": "2026-01-13T11:52:22.527827",
+  "total_tests": 6,
+  "passed": 6,
+  "failed": 0,
+  "tenant_configuration": {
+    "tenant1": {
+      "name": "Tenant1 (AWS Bedrock Only)",
+      "allowed_models": ["bedrock-claude-3-5-sonnet", "bedrock-claude-3-haiku"],
+      "blocked_models": ["groq-llama-3.1-8b"]
+    },
+    "tenant3": {
+      "name": "Tenant3 (All Models - Bedrock + Groq)",
+      "allowed_models": [
+        "bedrock-claude-3-haiku",
+        "bedrock-claude-3-5-sonnet",
+        "groq-llama-3.1-8b"
+      ],
+      "blocked_models": []
+    }
+  },
+  "test_results": [
+    {
+      "tenant": "tenant1",
+      "tenant_name": "Tenant1 (AWS Bedrock Only)",
+      "model": "bedrock-claude-3-5-sonnet",
+      "expected_success": true,
+      "actual_success": true,
+      "test_passed": true,
+      "duration_seconds": 5.291244,
+      "timestamp": "2026-01-13T11:52:01.720920",
+      "message": "Access granted as expected",
+      "usage": {
+        "completion_tokens": 6,
+        "prompt_tokens": 18,
+        "total_tokens": 24,
+        "prompt_tokens_details": {
+          "cached_tokens": 0,
+          "cache_creation_tokens": 0
+        },
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 0
+      }
+    },
+    {
+      "tenant": "tenant1",
+      "tenant_name": "Tenant1 (AWS Bedrock Only)",
+      "model": "bedrock-claude-3-haiku",
+      "expected_success": true,
+      "actual_success": true,
+      "test_passed": true,
+      "duration_seconds": 2.836091,
+      "timestamp": "2026-01-13T11:52:07.013795",
+      "message": "Access granted as expected",
+      "usage": {
+        "completion_tokens": 6,
+        "prompt_tokens": 18,
+        "total_tokens": 24,
+        "prompt_tokens_details": {
+          "cached_tokens": 0,
+          "cache_creation_tokens": 0
+        },
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 0
+      }
+    },
+    {
+      "tenant": "tenant1",
+      "tenant_name": "Tenant1 (AWS Bedrock Only)",
+      "model": "groq-llama-3.1-8b",
+      "expected_success": false,
+      "actual_success": false,
+      "test_passed": true,
+      "duration_seconds": 2.129034,
+      "timestamp": "2026-01-13T11:52:09.850697",
+      "message": "Access blocked as expected",
+      "error": "401 Client Error: Unauthorized for url: http://localhost:4000/chat/completions"
+    },
+    {
+      "tenant": "tenant3",
+      "tenant_name": "Tenant3 (All Models - Bedrock + Groq)",
+      "model": "bedrock-claude-3-haiku",
+      "expected_success": true,
+      "actual_success": true,
+      "test_passed": true,
+      "duration_seconds": 2.566291,
+      "timestamp": "2026-01-13T11:52:11.980626",
+      "message": "Access granted as expected",
+      "usage": {
+        "completion_tokens": 6,
+        "prompt_tokens": 18,
+        "total_tokens": 24,
+        "prompt_tokens_details": {
+          "cached_tokens": 0,
+          "cache_creation_tokens": 0
+        },
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 0
+      }
+    },
+    {
+      "tenant": "tenant3",
+      "tenant_name": "Tenant3 (All Models - Bedrock + Groq)",
+      "model": "bedrock-claude-3-5-sonnet",
+      "expected_success": true,
+      "actual_success": true,
+      "test_passed": true,
+      "duration_seconds": 3.364976,
+      "timestamp": "2026-01-13T11:52:14.549665",
+      "message": "Access granted as expected",
+      "usage": {
+        "completion_tokens": 6,
+        "prompt_tokens": 18,
+        "total_tokens": 24,
+        "prompt_tokens_details": {
+          "cached_tokens": 0,
+          "cache_creation_tokens": 0
+        },
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 0
+      }
+    },
+    {
+      "tenant": "tenant3",
+      "tenant_name": "Tenant3 (All Models - Bedrock + Groq)",
+      "model": "groq-llama-3.1-8b",
+      "expected_success": true,
+      "actual_success": true,
+      "test_passed": true,
+      "duration_seconds": 4.609284,
+      "timestamp": "2026-01-13T11:52:17.915068",
+      "message": "Access granted as expected",
+      "usage": {
+        "completion_tokens": 4,
+        "prompt_tokens": 45,
+        "total_tokens": 49,
+        "queue_time": 0.05127857,
+        "prompt_time": 0.00298136,
+        "completion_time": 0.013832937,
+        "total_time": 0.016814297
+      }
+    }
+  ]
+}

@@ -1,0 +1,94 @@
+{
+  "id": "hitl-sample-001",
+  "name": "Human Approval Before Deploy",
+  "version": "1.0.0",
+  "description": "Require human approval before deploying to production.",
+  "type": "hitl",
+  "entry": "prepare_release",
+  "steps": [
+    {
+      "id": "prepare_release",
+      "name": "Prepare Release",
+      "kind": "task",
+      "tool": "release.prepare",
+      "params": {
+        "target": "production"
+      },
+      "next": "await_approval"
+    },
+    {
+      "id": "await_approval",
+      "name": "Await Human Approval",
+      "kind": "human",
+      "tool": "approval.request",
+      "human": {
+        "role": "release-manager",
+        "approvalType": "manual-approval",
+        "timeout": "2h",
+        "fallback": "notify_timeout",
+        "formSchema": {
+          "type": "object",
+          "properties": {
+            "comment": { "type": "string" },
+            "risk": { "type": "string" }
+          },
+          "required": ["comment"]
+        }
+      },
+      "conditions": {
+        "switch": [
+          {
+            "when": "approved",
+            "next": "deploy"
+          },
+          {
+            "when": "rejected",
+            "next": "notify_rejected"
+          }
+        ]
+      }
+    },
+    {
+      "id": "deploy",
+      "name": "Deploy to Production",
+      "kind": "task",
+      "tool": "cd.deploy",
+      "params": {
+        "environment": "production"
+      },
+      "next": "notify_success"
+    },
+    {
+      "id": "notify_success",
+      "name": "Notify Success",
+      "kind": "task",
+      "tool": "notifications.send",
+      "params": {
+        "channel": "slack",
+        "severity": "info"
+      }
+    },
+    {
+      "id": "notify_rejected",
+      "name": "Notify Rejected",
+      "kind": "task",
+      "tool": "notifications.send",
+      "params": {
+        "channel": "slack",
+        "severity": "warning"
+      }
+    },
+    {
+      "id": "notify_timeout",
+      "name": "Notify Timeout",
+      "kind": "task",
+      "tool": "notifications.send",
+      "params": {
+        "channel": "slack",
+        "severity": "error"
+      }
+    }
+  ]
+}
+
+

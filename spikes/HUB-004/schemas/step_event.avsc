@@ -1,0 +1,104 @@
+{
+  "type": "record",
+  "name": "StepEvent",
+  "namespace": "com.skyhigh.events",
+  "doc": "Step-level event with correlation IDs for observability",
+  "fields": [
+    {
+      "name": "event_type",
+      "type": "string",
+      "doc": "Type of event: step.started, step.completed, step.failed"
+    },
+    {
+      "name": "timestamp",
+      "type": "string",
+      "doc": "ISO 8601 timestamp"
+    },
+    {
+      "name": "correlation_ids",
+      "type": {
+        "type": "record",
+        "name": "CorrelationIds",
+        "fields": [
+          {
+            "name": "tenant_id",
+            "type": "string",
+            "doc": "Tenant identifier"
+          },
+          {
+            "name": "journey_id",
+            "type": "string",
+            "doc": "Journey/plan identifier"
+          },
+          {
+            "name": "workflow_run_id",
+            "type": "string",
+            "doc": "Temporal workflow execution ID"
+          },
+          {
+            "name": "trace_id",
+            "type": "string",
+            "doc": "Distributed trace identifier"
+          }
+        ]
+      },
+      "doc": "Correlation IDs for tracking and observability"
+    },
+    {
+      "name": "payload",
+      "type": {
+        "type": "record",
+        "name": "StepEventPayload",
+        "fields": [
+          {
+            "name": "step_id",
+            "type": "string",
+            "doc": "Step identifier"
+          },
+          {
+            "name": "step_name",
+            "type": "string",
+            "doc": "Human-readable step name"
+          },
+          {
+            "name": "action",
+            "type": "string",
+            "doc": "Action type: initialize, load, transform, validate, save"
+          },
+          {
+            "name": "step_index",
+            "type": ["null", "int"],
+            "default": null,
+            "doc": "Zero-based index of step in plan"
+          },
+          {
+            "name": "duration_ms",
+            "type": ["null", "double"],
+            "default": null,
+            "doc": "Step execution duration in milliseconds"
+          },
+          {
+            "name": "result",
+            "type": ["null", {
+              "type": "map",
+              "values": "string"
+            }],
+            "default": null,
+            "doc": "Step execution result"
+          },
+          {
+            "name": "error_message",
+            "type": ["null", "string"],
+            "default": null,
+            "doc": "Error message if step failed"
+          }
+        ]
+      },
+      "doc": "Event-specific payload"
+    }
+  ]
+}
+
+
+
+

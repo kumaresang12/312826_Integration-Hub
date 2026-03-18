@@ -1,0 +1,74 @@
+{
+  "test_name": "Rate Limiting Test - Tenant2",
+  "test_timestamp": "2026-01-12T13:12:33.904597",
+  "configuration": {
+    "tenant": "Tenant2",
+    "model": "bedrock-claude-3-haiku",
+    "rate_limit_rpm": 2,
+    "total_requests": 3,
+    "proxy_url": "http://localhost:4000"
+  },
+  "results": {
+    "total_requests": 3,
+    "successful_requests": 3,
+    "rate_limited_requests": 0,
+    "error_requests": 0,
+    "test_duration_seconds": 13.945,
+    "validation_passed": false
+  },
+  "request_metrics": [
+    {
+      "request_number": 1,
+      "timestamp": "2026-01-12T13:12:19.875995",
+      "model": "bedrock-claude-3-haiku",
+      "success": true,
+      "status_code": 200,
+      "error": null,
+      "response": "Request 1 successful.",
+      "duration_seconds": 6.294,
+      "tokens": {
+        "completion_tokens": 9,
+        "prompt_tokens": 23,
+        "total_tokens": 32,
+        "prompt_tokens_details": {
+          "cached_tokens": 0,
+          "cache_creation_tokens": 0
+        },
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 0
+      }
+    },
+    {
+      "request_number": 2,
+      "timestamp": "2026-01-12T13:12:26.674006",
+      "model": "bedrock-claude-3-haiku",
+      "success": true,
+      "status_code": 200,
+      "error": null,
+      "response": "Request successful.",
+      "duration_seconds": 3.682,
+      "tokens": {
+        "completion_tokens": 6,
+        "prompt_tokens": 23,
+        "total_tokens": 29,
+        "prompt_tokens_details": {
+          "cached_tokens": 0,
+          "cache_creation_tokens": 0
+        },
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 0
+      }
+    },
+    {
+      "request_number": 3,
+      "timestamp": "2026-01-12T13:12:31.045849",
+      "model": "bedrock-claude-3-haiku",
+      "success": true,
+      "status_code": 200,
+      "error": null,
+      "response": "",
+      "duration_seconds": 2.754,
+      "tokens": {}
+    }
+  ]
+}

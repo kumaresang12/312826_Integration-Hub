@@ -1,0 +1,33 @@
+{
+  "journey": {
+    "name": "Test Journey with Error Simulation",
+    "description": "A journey that will fail at step 2 to test error handling",
+    "steps": [
+      {
+        "id": "step1",
+        "name": "Step 1: Initialize",
+        "action": "initialize",
+        "config": {
+          "delay": 0.5
+        }
+      },
+      {
+        "id": "step2",
+        "name": "Step 2: This Will Fail",
+        "action": "process",
+        "config": {
+          "delay": 0.5,
+          "fail": true
+        }
+      },
+      {
+        "id": "step3",
+        "name": "Step 3: Should Not Reach Here",
+        "action": "complete",
+        "config": {
+          "delay": 0.5
+        }
+      }
+    ]
+  }
+}

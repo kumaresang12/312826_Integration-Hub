@@ -1,0 +1,55 @@
+{
+  "id": "linear-sample-001",
+  "name": "Linear Code Build Pipeline",
+  "version": "1.0.0",
+  "description": "Simple linear journey: generate code, run tests, package app.",
+  "type": "linear",
+  "metadata": {
+    "owner": "example-team"
+  },
+  "steps": [
+    {
+      "id": "generate_code",
+      "name": "Generate Code",
+      "kind": "task",
+      "tool": "codegen.generate",
+      "params": {
+        "template": "service-template",
+        "language": "python"
+      },
+      "next": "run_tests"
+    },
+    {
+      "id": "run_tests",
+      "name": "Run Tests",
+      "kind": "task",
+      "tool": "ci.run_tests",
+      "params": {
+        "suite": "unit"
+      },
+      "next": "package_app",
+      "on_error": "notify_failure"
+    },
+    {
+      "id": "package_app",
+      "name": "Package Application",
+      "kind": "task",
+      "tool": "build.package",
+      "params": {
+        "format": "wheel"
+      }
+    },
+    {
+      "id": "notify_failure",
+      "name": "Notify Failure",
+      "kind": "task",
+      "tool": "notifications.send",
+      "params": {
+        "channel": "slack",
+        "severity": "error"
+      }
+    }
+  ]
+}
+
+

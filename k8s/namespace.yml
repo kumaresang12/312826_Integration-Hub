@@ -1,0 +1,8 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: integration-hub
+  labels:
+    app.kubernetes.io/name: integration-hub
+    app.kubernetes.io/part-of: integration-hub
+    app.kubernetes.io/managed-by: kustomize

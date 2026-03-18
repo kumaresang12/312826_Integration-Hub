@@ -1,0 +1,1 @@
+"""Mock regional data stores."""

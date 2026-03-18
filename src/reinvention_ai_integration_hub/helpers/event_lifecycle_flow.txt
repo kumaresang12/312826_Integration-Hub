@@ -1,0 +1,358 @@
+================================================================================
+EVENT LIFECYCLE SYSTEM - COMPLETE FLOW DIAGRAM
+================================================================================
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                         EVENT LIFECYCLE SYSTEM                              │
+│                                                                             │
+│  ┌─────────────────────────────────────────────────────────────────────┐   │
+│  │  EventBuilder (src/helpers/event_builder.py)                        │   │
+│  │  ├── JourneyEventType Enum                                          │   │
+│  │  │   ├── JOURNEY_CREATED                                            │   │
+│  │  │   ├── JOURNEY_RUN_STARTED                                        │   │
+│  │  │   ├── JOURNEY_RUN_COMPLETED                                      │   │
+│  │  │   ├── JOURNEY_RUN_FAILED                                         │   │
+│  │  │   ├── JOURNEY_CANCELLED                                          │   │
+│  │  │   ├── JOURNEY_PAUSED                                             │   │
+│  │  │   └── JOURNEY_RESUMED                                            │   │
+│  │  │                                                                   │   │
+│  │  ├── StepEventType Enum (Dynamic: <stepname>_<suffix>)             │   │
+│  │  │   ├── STEP_STARTED                                               │   │
+│  │  │   ├── STEP_COMPLETED                                             │   │
+│  │  │   ├── STEP_FAILED                                                │   │
+│  │  │   ├── STEP_SKIPPED                                               │   │
+│  │  │   ├── STEP_CANCELLED                                             │   │
+│  │  │   ├── STEP_PAUSED                                                │   │
+│  │  │   ├── STEP_RESUMED                                               │   │
+│  │  │   ├── STEP_TIMEDOUT                                              │   │
+│  │  │   ├── STEP_ABORTED                                               │   │
+│  │  │   └── STEP_INTERRUPTED                                           │   │
+│  │  │                                                                   │   │
+│  │  ├── EventMapper (Intelligent Mapping)                              │   │
+│  │  │   ├── determine_task_type()                                      │   │
+│  │  │   ├── determine_task_response()                                  │   │
+│  │  │   └── determine_journey_status()                                 │   │
+│  │  │                                                                   │   │
+│  │  └── Builder Methods                                                │   │
+│  │      ├── create_journey_event()                                     │   │
+│  │      ├── create_step_event()                                        │   │
+│  │      └── create_stream_end_event()                                  │   │
+│  └─────────────────────────────────────────────────────────────────────┘   │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+================================================================================
+COMPLETE JOURNEY EXECUTION FLOW
+================================================================================
+
+User Approves Journey
+         │
+         ▼
+┌────────────────────────────────────────────────────────────────────────────┐
+│ 1. JOURNEY_RUN_STARTED                                                     │
+│    {                                                                       │
+│      "type": "journey_run_started",                                        │
+│      "journey_id": "exec-abc123",                                          │
+│      "journey_name": "Execution exec-abc123",                              │
+│      "total_steps": 3,                                                     │
+│      "metadata": {                                                         │
+│        "tenant_id": "tenant-123",                                          │
+│        "execution_id": "exec-abc123",                                      │
+│        "elapsed_ms": 150,                                                  │
+│        "timestamp": 1234567890.123                                         │
+│      }                                                                     │
+│    }                                                                       │
+└────────────────────────────────────────────────────────────────────────────┘
+         │
+         ▼
+┌────────────────────────────────────────────────────────────────────────────┐
+│ 2. DATA_ANALYSIS_STARTED                                                  │
+│    {                                                                       │
+│      "type": "data_analysis_started",        ← Dynamic naming!            │
+│      "step_id": "step-1",                                                  │
+│      "step_number": 1,                                                     │
+│      "step_name": "Data Analysis",                                         │
+│      "agent_id": "agent-001",                                              │
+│      "agent_name": "Data Analysis Agent",                                  │
+│      "metadata": {                                                         │
+│        "tenant_id": "tenant-123",                                          │
+│        "execution_id": "exec-abc123",                                      │
+│        "step_id": "step-1",                                                │
+│        "agent_used": "agent-001",                                          │
+│        "step_name": "Data Analysis",                                       │
+│        "elapsed_ms": 1500,                                                 │
+│        "timestamp": 1234567890.123                                         │
+│      }                                                                     │
+│    }                                                                       │
+└────────────────────────────────────────────────────────────────────────────┘
+         │
+         │ (Step executes...)
+         │
+         ▼
+┌────────────────────────────────────────────────────────────────────────────┐
+│ 3. DATA_ANALYSIS_COMPLETED                                                │
+│    {                                                                       │
+│      "type": "data_analysis_completed",      ← Dynamic naming!            │
+│      "step_id": "step-1",                                                  │
+│      "step_name": "Data Analysis",                                         │
+│      "output": "Analysis complete. Found 3 key insights...",               │
+│      "duration_ms": 2500,                                                  │
+│      "result": {                                                           │
+│        "step_id": "step-1",                                                │
+│        "status": "success",                                                │
+│        "output": "Analysis complete...",                                   │
+│        "duration_ms": 2500,                                                │
+│        "agent_used": "agent-001",                                          │
+│        "metadata": {                         ← StepResult metadata         │
+│          "agent_name": "Data Analysis Agent",                              │
+│          "agent_provider": "hyperscalar",                                  │
+│          "model": "gpt-4"                                                  │
+│        }                                                                   │
+│      },                                                                    │
+│      "metadata": {...}                                                     │
+│    }                                                                       │
+└────────────────────────────────────────────────────────────────────────────┘
+         │
+         ▼
+┌────────────────────────────────────────────────────────────────────────────┐
+│ 4. DEPENDENCY_MAPPING_STARTED                                             │
+│    {                                                                       │
+│      "type": "dependency_mapping_started",   ← Dynamic naming!            │
+│      "step_id": "step-2",                                                  │
+│      "step_name": "Dependency Mapping",                                    │
+│      ...                                                                   │
+│    }                                                                       │
+└────────────────────────────────────────────────────────────────────────────┘
+         │
+         ▼
+┌────────────────────────────────────────────────────────────────────────────┐
+│ 5. DEPENDENCY_MAPPING_COMPLETED                                           │
+│    {                                                                       │
+│      "type": "dependency_mapping_completed", ← Dynamic naming!            │
+│      ...                                                                   │
+│    }                                                                       │
+└────────────────────────────────────────────────────────────────────────────┘
+         │
+         ▼
+┌────────────────────────────────────────────────────────────────────────────┐
+│ 6. RISK_ASSESSMENT_STARTED                                                │
+│    {                                                                       │
+│      "type": "risk_assessment_started",      ← Dynamic naming!            │
+│      ...                                                                   │
+│    }                                                                       │
+└────────────────────────────────────────────────────────────────────────────┘
+         │
+         ▼
+┌────────────────────────────────────────────────────────────────────────────┐
+│ 7. RISK_ASSESSMENT_COMPLETED                                              │
+│    {                                                                       │
+│      "type": "risk_assessment_completed",    ← Dynamic naming!            │
+│      ...                                                                   │
+│    }                                                                       │
+└────────────────────────────────────────────────────────────────────────────┘
+         │
+         ▼
+┌────────────────────────────────────────────────────────────────────────────┐
+│ 8. JOURNEY_RUN_COMPLETED                                                  │
+│    {                                                                       │
+│      "type": "journey_run_completed",                                      │
+│      "status": "completed",                                                │
+│      "message": "Execution completed: 3/3 steps successful"                │
+│    }                                                                       │
+└────────────────────────────────────────────────────────────────────────────┘
+         │
+         ▼
+┌────────────────────────────────────────────────────────────────────────────┐
+│ 9. STREAM_END (Enhanced with Journey Summary)                             │
+│    {                                                                       │
+│      "type": "stream_end",                                                 │
+│      "tenant_id": "tenant-123",                                            │
+│      "transaction_id": "txn-456",                                          │
+│      "session_id": "session-789",                                          │
+│      "is_task_complete": true,               ← Preserved                  │
+│      "task_name": "execution",               ← Intelligently determined   │
+│      "task_response": "EXECUTOR",            ← Intelligently determined   │
+│      "tool_details": null,                                                 │
+│      "total_chunks": 25,                                                   │
+│      "total_time_ms": 15000,                                               │
+│      "total_characters": 5000,                                             │
+│      "timestamp": 1234567890.123,                                          │
+│      // Journey-specific fields                                           │
+│      "journey_id": "exec-abc123",            ← New                         │
+│      "journey_status": "success",            ← New (success/failed/partial)│
+│      "steps_completed": 3,                   ← New                         │
+│      "steps_failed": 0,                      ← New                         │
+│      "steps_skipped": 0,                     ← New                         │
+│      "metadata": {...}                       ← New                         │
+│    }                                                                       │
+└────────────────────────────────────────────────────────────────────────────┘
+         │
+         ▼
+    Frontend UI Updates
+
+================================================================================
+FAILURE SCENARIO
+================================================================================
+
+User Approves Journey
+         │
+         ▼
+┌────────────────────────────────────────────────────────────────────────────┐
+│ 1. journey_run_started (total_steps: 3)                                   │
+└────────────────────────────────────────────────────────────────────────────┘
+         │
+         ▼
+┌────────────────────────────────────────────────────────────────────────────┐
+│ 2. data_analysis_started                                                  │
+└────────────────────────────────────────────────────────────────────────────┘
+         │
+         ▼
+┌────────────────────────────────────────────────────────────────────────────┐
+│ 3. data_analysis_completed ✓                                              │
+└────────────────────────────────────────────────────────────────────────────┘
+         │
+         ▼
+┌────────────────────────────────────────────────────────────────────────────┐
+│ 4. dependency_mapping_started                                             │
+└────────────────────────────────────────────────────────────────────────────┘
+         │
+         │ (Step fails!)
+         │
+         ▼
+┌────────────────────────────────────────────────────────────────────────────┐
+│ 5. DEPENDENCY_MAPPING_FAILED ✗                                            │
+│    {                                                                       │
+│      "type": "dependency_mapping_failed",    ← Dynamic naming!            │
+│      "step_id": "step-2",                                                  │
+│      "step_name": "Dependency Mapping",                                    │
+│      "error": "Connection timeout to dependency service",                  │
+│      "result": {                                                           │
+│        "status": "failed",                                                 │
+│        "error": "Connection timeout...",                                   │
+│        "metadata": {                                                       │
+│          "agent_name": "Dependency Mapping Agent",                         │
+│          "error_type": "TimeoutError"                                      │
+│        }                                                                   │
+│      }                                                                     │
+│    }                                                                       │
+└────────────────────────────────────────────────────────────────────────────┘
+         │
+         │ (Execution stops)
+         │
+         ▼
+┌────────────────────────────────────────────────────────────────────────────┐
+│ 6. journey_run_completed (status: failed)                                 │
+└────────────────────────────────────────────────────────────────────────────┘
+         │
+         ▼
+┌────────────────────────────────────────────────────────────────────────────┐
+│ 7. stream_end                                                             │
+│    {                                                                       │
+│      "type": "stream_end",                                                 │
+│      "journey_status": "partial",            ← 1 success, 1 failed        │
+│      "steps_completed": 1,                                                 │
+│      "steps_failed": 1,                                                    │
+│      "steps_skipped": 1,                     ← Step 3 was skipped         │
+│      ...                                                                   │
+│    }                                                                       │
+└────────────────────────────────────────────────────────────────────────────┘
+
+================================================================================
+INTELLIGENT TASK TYPE DETECTION
+================================================================================
+
+┌─────────────────────────────────────────────────────────────────────────┐
+│ EventMapper.determine_task_type()                                       │
+├─────────────────────────────────────────────────────────────────────────┤
+│                                                                         │
+│  IF execution_happened:                                                 │
+│    → task_name = "execution"                                            │
+│    → task_response = "EXECUTOR"                                         │
+│                                                                         │
+│  ELSE IF tool_call_happened:                                            │
+│    → task_name = "journey"                                              │
+│    → task_response = "MCP"                                              │
+│                                                                         │
+│  ELSE:                                                                  │
+│    → task_name = "conversation"                                         │
+│    → task_response = "LLM"                                              │
+│                                                                         │
+└─────────────────────────────────────────────────────────────────────────┘
+
+┌─────────────────────────────────────────────────────────────────────────┐
+│ EventMapper.determine_journey_status()                                  │
+├─────────────────────────────────────────────────────────────────────────┤
+│                                                                         │
+│  IF steps_failed > 0 AND steps_completed > 0:                           │
+│    → "partial"  (mixed results)                                         │
+│                                                                         │
+│  ELSE IF steps_failed > 0:                                              │
+│    → "failed"   (all failed)                                            │
+│                                                                         │
+│  ELSE IF steps_completed == total_steps:                                │
+│    → "success"  (all completed)                                         │
+│                                                                         │
+│  ELSE:                                                                  │
+│    → "partial"  (not all completed)                                     │
+│                                                                         │
+└─────────────────────────────────────────────────────────────────────────┘
+
+================================================================================
+DYNAMIC EVENT NAMING
+================================================================================
+
+Step Name: "Data Analysis"
+    ↓
+Sanitized: "data_analysis" (lowercase, spaces → underscores)
+    ↓
+Event Types:
+    • data_analysis_started
+    • data_analysis_completed
+    • data_analysis_failed
+    • data_analysis_skipped
+    • data_analysis_cancelled
+    • data_analysis_paused
+    • data_analysis_resumed
+    • data_analysis_timedout
+    • data_analysis_aborted
+    • data_analysis_interrupted
+
+Step Name: "Dependency Mapping"
+    ↓
+Sanitized: "dependency_mapping"
+    ↓
+Event Types:
+    • dependency_mapping_started
+    • dependency_mapping_completed
+    • etc.
+
+================================================================================
+METADATA INTEGRATION
+================================================================================
+
+Every event includes rich metadata via MetadataBuilder:
+
+Base Metadata:
+    • tenant_id
+    • transaction_id
+    • product_caller
+    • model
+    • session_id
+
+Execution-Specific:
+    • execution_id
+    • step_id
+    • agent_used
+    • step_name
+    • agent_name
+
+Streaming-Specific:
+    • elapsed_ms
+    • timestamp
+
+Step Result Metadata (in result object):
+    • agent_name
+    • agent_provider
+    • model
+    • error_type (if failed)
+
+================================================================================

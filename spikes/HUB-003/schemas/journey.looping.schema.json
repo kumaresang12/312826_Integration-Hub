@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.com/schemas/journey.looping.schema.json",
+  "title": "LoopingJourney",
+  "allOf": [
+    {
+      "$ref": "journey.base.schema.json"
+    },
+    {
+      "type": "object",
+      "required": ["entry"],
+      "properties": {
+        "type": {
+          "const": "looping"
+        },
+        "entry": {
+          "type": "string",
+          "minLength": 1
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "journey.base.schema.json#/$defs/step"
+          },
+          "minItems": 1
+        }
+      }
+    }
+  ]
+}
+
+

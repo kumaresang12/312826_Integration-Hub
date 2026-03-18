@@ -1,0 +1,56 @@
+[
+  {
+    "Step No.": "Step: 1",
+    "Step Name": "Legacy Application & Infrastructure Assessment",
+    "Description": "Conduct comprehensive analysis of existing mainframe applications, infrastructure, and dependencies. Map data flows, identify critical business functions, and document technical debt. Assess current MIPS consumption, batch processing patterns, and integration touchpoints to establish baseline metrics.",
+    "Pre-Requisite": null,
+    "Agent": "Legacy Assessment Agent",
+    "Model": "claude-sonnet-4.5",
+    "Runtime": "AWS Bedrock Agent Core"
+  },
+  {
+    "Step No.": "Step: 2",
+    "Step Name": "Business Continuity & Risk Analysis",
+    "Description": "Evaluate business continuity requirements and identify migration risks across operational, technical, and organizational dimensions. Define acceptable downtime windows, data integrity requirements, and rollback procedures. Create risk mitigation strategies for high-impact scenarios.",
+    "Pre-Requisite": "Step: 1",
+    "Agent": "Business Continuity Agent",
+    "Model": "gpt-5.1",
+    "Runtime": "Langgraph"
+  },
+  {
+    "Step No.": "Step: 3",
+    "Step Name": "Target Architecture & Technology Selection",
+    "Description": "Design target cloud architecture aligned with business objectives and technical constraints. Evaluate modernization approaches (rehost, refactor, rebuild) for each application component. Select appropriate cloud services, data stores, and integration patterns that balance cost, performance, and risk.",
+    "Pre-Requisite": "Step: 2",
+    "Agent": "Architecture Design Agent",
+    "Model": "gemini-2.5",
+    "Runtime": "Vertex AI Agent Engine"
+  },
+  {
+    "Step No.": "Step: 4",
+    "Step Name": "Phased Migration Strategy & Sequencing",
+    "Description": "Develop detailed migration roadmap with phased approach to minimize business disruption. Define migration waves based on application dependencies, business criticality, and technical complexity. Establish cutover sequencing, data migration strategy, and parallel run requirements for each wave.",
+    "Pre-Requisite": "Step: 3",
+    "Agent": "Migration Sequencing Agent",
+    "Model": "llama-index",
+    "Runtime": "Pydantic AI"
+  },
+  {
+    "Step No.": "Step: 5",
+    "Step Name": "Cost Model & Resource Planning",
+    "Description": "Build comprehensive TCO model comparing current mainframe costs against target cloud costs. Include migration costs, ongoing operational expenses, and hidden costs like training and tooling. Define resource requirements for migration execution including team structure, skills needed, and partner engagement model.",
+    "Pre-Requisite": "Step: 4",
+    "Agent": "Cost Planning Agent",
+    "Model": "claude-sonnet-4.5",
+    "Runtime": "Azure AI Foundry"
+  },
+  {
+    "Step No.": "Step: 6",
+    "Step Name": "Execution Roadmap & Success Framework",
+    "Description": "Create actionable execution roadmap with clear milestones, deliverables, and success criteria for each migration phase. Define KPIs to measure progress, establish governance structure, and create communication plan for stakeholders. Include post-migration optimization strategy and continuous improvement framework.",
+    "Pre-Requisite": "Step: 5",
+    "Agent": "Roadmap Execution Agent",
+    "Model": "gemini-2.5",
+    "Runtime": "AWS Bedrock Agent Core"
+  }
+]

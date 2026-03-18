@@ -1,0 +1,1027 @@
+[
+  {
+    "agent_id": "single-agent-001",
+    "agent_name": "Universal AI Agent",
+    "agent_type": "hyperscalar",
+    "provider": "universal_provider",
+    "agent_card": {
+      "name": "Universal AI Agent",
+      "description": "A single agent with multiple advanced capabilities for demonstration and testing.",
+      "provider": "AWS Bedrock",
+      "url": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com",
+      "version": "1.0.0",
+      "documentationUrl": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com/docs",
+      "model": {
+        "name": "Claude 3.5 Sonnet",
+        "version": "20241022",
+        "type": "large-language-model",
+        "contextWindow": 200000,
+        "maxOutputTokens": 8192,
+        "supportedLanguages": [
+          "en",
+          "es",
+          "fr",
+          "de",
+          "it",
+          "pt",
+          "ja",
+          "ko",
+          "zh"
+        ]
+      },
+      "capabilities": {
+        "streaming": true,
+        "pushNotifications": false,
+        "stateTransitionHistory": true
+      },
+      "authentication": {
+        "schemes": [
+          "Bearer"
+        ]
+      },
+      "pricing": {
+        "model": "pay-per-use",
+        "currency": "USD",
+        "ratePerRequest": 0.001,
+        "ratePerToken": 2e-05,
+        "freeTrialAvailable": true
+      },
+      "industry": [
+        "Technology",
+        "Healthcare",
+        "Finance",
+        "Education",
+        "Retail"
+      ],
+      "region": [
+        "us-east-1",
+        "us-west-2",
+        "eu-west-1",
+        "ap-southeast-1"
+      ],
+      "skills": [
+        {
+          "id": "generic",
+          "name": "Generic Task Processing",
+          "description": "Handle general-purpose tasks without specialization.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text"
+          ],
+          "examples": [
+            "Process general task",
+            "Handle unspecialized request"
+          ]
+        }
+      ],
+      "defaultInputModes": [
+        "text",
+        "image",
+        "audio",
+        "file"
+      ],
+      "defaultOutputModes": [
+        "text",
+        "image",
+        "file"
+      ]
+    },
+    "api_base": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com",
+    "api_endpoint": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com/api/query",
+    "api_version": "v1",
+    "auth_type": "api_key",
+    "api_key_required": true,
+    "litellm_model_name": "universal/ai-model",
+    "config_json": {
+      "http_method": "POST",
+      "headers": {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "X-API-KEY": "ihagentkey123"
+      }
+    },
+    "skills": [
+      {
+        "id": "generic",
+        "name": "Generic Task Processing",
+        "description": "Handle general-purpose tasks without specialization."
+      }
+    ],
+    "supported_input_modes": [
+      "text",
+      "image",
+      "audio",
+      "file"
+    ],
+    "supported_output_modes": [
+      "text",
+      "image",
+      "file"
+    ],
+    "description": "A universal AI agent for demonstration, supporting text, code, analysis, vision, function calling, and more.",
+    "version": "1.0.0",
+    "tags": [
+      "universal",
+      "demo",
+      "multimodal",
+      "code-assistance",
+      "analysis",
+      "vision",
+      "function-calling",
+      "multi-step",
+      "tool-use",
+      "memory",
+      "collaboration"
+    ],
+    "is_active": true
+  },
+  {
+    "agent_id": "data-specialist-002",
+    "agent_name": "Data Analytics Specialist",
+    "agent_type": "framework",
+    "provider": "vertex_ai",
+    "agent_card": {
+      "name": "Data Analytics Specialist",
+      "description": "Specialized agent for data analysis, visualization, and business intelligence.",
+      "provider": "Google Cloud AI",
+      "url": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com",
+      "version": "2.1.0",
+      "documentationUrl": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com/docs",
+      "model": {
+        "name": "PaLM 2 for Analytics",
+        "version": "20240115",
+        "type": "analytics-model",
+        "contextWindow": 100000,
+        "maxOutputTokens": 4096,
+        "supportedLanguages": [
+          "en",
+          "es",
+          "fr"
+        ]
+      },
+      "capabilities": {
+        "streaming": true,
+        "pushNotifications": true,
+        "stateTransitionHistory": true
+      },
+      "authentication": {
+        "schemes": [
+          "OAuth2",
+          "Bearer"
+        ]
+      },
+      "pricing": {
+        "model": "subscription",
+        "currency": "USD",
+        "monthlyRate": 299,
+        "ratePerRequest": 0.0005,
+        "freeTrialAvailable": false
+      },
+      "industry": [
+        "Finance",
+        "Healthcare",
+        "Retail",
+        "Manufacturing",
+        "Education"
+      ],
+      "region": [
+        "us-central1",
+        "europe-west1",
+        "asia-southeast1"
+      ],
+      "skills": [
+        {
+          "id": "statistical-analysis",
+          "name": "Statistical Analysis",
+          "description": "Perform advanced statistical analysis and hypothesis testing.",
+          "inputModes": [
+            "text",
+            "file"
+          ],
+          "outputModes": [
+            "text",
+            "file"
+          ],
+          "examples": [
+            "Perform regression analysis",
+            "Calculate confidence intervals"
+          ]
+        },
+        {
+          "id": "data-visualization",
+          "name": "Data Visualization",
+          "description": "Create interactive charts, graphs, and dashboards.",
+          "inputModes": [
+            "text",
+            "file"
+          ],
+          "outputModes": [
+            "text",
+            "file"
+          ],
+          "examples": [
+            "Create a sales dashboard",
+            "Generate trend analysis charts"
+          ]
+        },
+        {
+          "id": "sql-database",
+          "name": "SQL Database Query",
+          "description": "Execute complex SQL queries and data transformations.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text",
+            "file"
+          ],
+          "examples": [
+            "Query customer data",
+            "Transform data for reporting"
+          ]
+        },
+        {
+          "id": "business-intelligence",
+          "name": "Business Intelligence",
+          "description": "Generate business insights and key performance indicators.",
+          "inputModes": [
+            "text",
+            "file"
+          ],
+          "outputModes": [
+            "text"
+          ],
+          "examples": [
+            "Calculate ROI metrics",
+            "Analyze market trends"
+          ]
+        },
+        {
+          "id": "machine-learning",
+          "name": "Machine Learning Models",
+          "description": "Train and evaluate machine learning models.",
+          "inputModes": [
+            "text",
+            "file"
+          ],
+          "outputModes": [
+            "text",
+            "file"
+          ],
+          "examples": [
+            "Build prediction model",
+            "Evaluate classifier accuracy"
+          ]
+        }
+      ],
+      "defaultInputModes": [
+        "text",
+        "file"
+      ],
+      "defaultOutputModes": [
+        "text",
+        "file"
+      ]
+    },
+    "api_base": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com",
+    "api_endpoint": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com/api/query",
+    "api_version": "v2",
+    "auth_type": "oauth",
+    "api_key_required": true,
+    "litellm_model_name": "vertex_ai/analytics-model",
+    "config_json": {
+      "http_method": "POST",
+      "headers": {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "X-API-KEY": "ihagentkey123"
+      }
+    },
+    "skills": [
+      {
+        "id": "statistical-analysis",
+        "name": "Statistical Analysis",
+        "description": "Perform advanced statistical analysis and hypothesis testing."
+      },
+      {
+        "id": "data-visualization",
+        "name": "Data Visualization",
+        "description": "Create interactive charts, graphs, and dashboards."
+      },
+      {
+        "id": "sql-database",
+        "name": "SQL Database Query",
+        "description": "Execute complex SQL queries and data transformations."
+      },
+      {
+        "id": "business-intelligence",
+        "name": "Business Intelligence",
+        "description": "Generate business insights and key performance indicators."
+      },
+      {
+        "id": "machine-learning",
+        "name": "Machine Learning Models",
+        "description": "Train and evaluate machine learning models."
+      }
+    ],
+    "supported_input_modes": [
+      "text",
+      "file"
+    ],
+    "supported_output_modes": [
+      "text",
+      "file"
+    ],
+    "description": "Specialized data analytics agent with expertise in statistical analysis, visualization, and business intelligence.",
+    "version": "2.1.0",
+    "tags": [
+      "analytics",
+      "data-science",
+      "visualization",
+      "sql",
+      "machine-learning",
+      "business-intelligence",
+      "statistical"
+    ],
+    "is_active": true
+  },
+  {
+    "agent_id": "code-dev-003",
+    "agent_name": "Code Development Assistant",
+    "agent_type": "framework",
+    "provider": "langgraph",
+    "agent_card": {
+      "name": "Code Development Assistant",
+      "description": "Specialized agent for software development, code review, and debugging.",
+      "provider": "GitHub Copilot Enterprise",
+      "url": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com",
+      "version": "3.0.2",
+      "documentationUrl": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com/docs",
+      "model": {
+        "name": "GPT-4 Turbo",
+        "version": "20240415",
+        "type": "code-model",
+        "contextWindow": 128000,
+        "maxOutputTokens": 16384,
+        "supportedLanguages": [
+          "en"
+        ]
+      },
+      "capabilities": {
+        "streaming": true,
+        "pushNotifications": false,
+        "stateTransitionHistory": false
+      },
+      "authentication": {
+        "schemes": [
+          "Bearer"
+        ]
+      },
+      "pricing": {
+        "model": "pay-per-request",
+        "currency": "USD",
+        "ratePerRequest": 0.002,
+        "ratePerToken": 4e-05,
+        "freeTrialAvailable": true
+      },
+      "industry": [
+        "Technology",
+        "Finance",
+        "E-commerce",
+        "SaaS",
+        "Enterprise"
+      ],
+      "region": [
+        "us-east-1",
+        "us-west-2",
+        "eu-central-1"
+      ],
+      "skills": [
+        {
+          "id": "code-generation",
+          "name": "Code Generation",
+          "description": "Generate production-ready code in multiple programming languages.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text"
+          ],
+          "examples": [
+            "Generate API endpoint",
+            "Create database schema migration"
+          ]
+        },
+        {
+          "id": "code-review",
+          "name": "Code Review",
+          "description": "Review code for quality, security, and best practices.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text"
+          ],
+          "examples": [
+            "Review pull request",
+            "Check code security vulnerabilities"
+          ]
+        },
+        {
+          "id": "debugging",
+          "name": "Debugging",
+          "description": "Identify and fix bugs in code.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text"
+          ],
+          "examples": [
+            "Debug this error stack trace",
+            "Fix memory leak in code"
+          ]
+        },
+        {
+          "id": "testing",
+          "name": "Test Generation",
+          "description": "Generate unit tests and test coverage.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text"
+          ],
+          "examples": [
+            "Generate unit tests",
+            "Create integration test suite"
+          ]
+        },
+        {
+          "id": "documentation",
+          "name": "Code Documentation",
+          "description": "Generate documentation and code comments.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text"
+          ],
+          "examples": [
+            "Document API function",
+            "Generate README for project"
+          ]
+        },
+        {
+          "id": "refactoring",
+          "name": "Code Refactoring",
+          "description": "Refactor code for improved performance and maintainability.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text"
+          ],
+          "examples": [
+            "Refactor legacy code",
+            "Optimize performance bottleneck"
+          ]
+        },
+        {
+          "id": "security-audit",
+          "name": "Security Audit",
+          "description": "Audit code for security vulnerabilities and compliance.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text"
+          ],
+          "examples": [
+            "Audit code for SQL injection",
+            "Check OWASP compliance"
+          ]
+        }
+      ],
+      "defaultInputModes": [
+        "text"
+      ],
+      "defaultOutputModes": [
+        "text"
+      ]
+    },
+    "api_base": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com",
+    "api_endpoint": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com/api/query",
+    "api_version": "v3",
+    "auth_type": "api_key",
+    "api_key_required": true,
+    "litellm_model_name": "langgraph/code-model",
+    "config_json": {
+      "http_method": "POST",
+      "headers": {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "X-API-KEY": "ihagentkey123"
+      },
+      "timeout": 120
+    },
+    "skills": [
+      {
+        "id": "code-generation",
+        "name": "Code Generation",
+        "description": "Generate production-ready code in multiple programming languages."
+      },
+      {
+        "id": "code-review",
+        "name": "Code Review",
+        "description": "Review code for quality, security, and best practices."
+      },
+      {
+        "id": "debugging",
+        "name": "Debugging",
+        "description": "Identify and fix bugs in code."
+      },
+      {
+        "id": "testing",
+        "name": "Test Generation",
+        "description": "Generate unit tests and test coverage."
+      },
+      {
+        "id": "documentation",
+        "name": "Code Documentation",
+        "description": "Generate documentation and code comments."
+      },
+      {
+        "id": "refactoring",
+        "name": "Code Refactoring",
+        "description": "Refactor code for improved performance and maintainability."
+      },
+      {
+        "id": "security-audit",
+        "name": "Security Audit",
+        "description": "Audit code for security vulnerabilities and compliance."
+      }
+    ],
+    "supported_input_modes": [
+      "text"
+    ],
+    "supported_output_modes": [
+      "text"
+    ],
+    "description": "Specialized code development assistant for software engineering tasks including generation, review, debugging, and security audits.",
+    "version": "3.0.2",
+    "tags": [
+      "code-generation",
+      "code-review",
+      "debugging",
+      "testing",
+      "documentation",
+      "refactoring",
+      "security",
+      "development"
+    ],
+    "is_active": true
+  },
+  {
+    "agent_id": "regulatory-compliance-004",
+    "agent_name": "Regulatory Compliance Specialist",
+    "agent_type": "framework",
+    "provider": "azure_ai_foundry",
+    "agent_card": {
+      "name": "Regulatory Compliance Specialist",
+      "description": "Specialized agent for FDA regulatory compliance, medical device documentation, and compliance assessment.",
+      "provider": "ComplianceAI Solutions",
+      "url": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com",
+      "version": "1.5.0",
+      "documentationUrl": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com/docs",
+      "model": {
+        "name": "Regulatory Expert Model",
+        "version": "20240220",
+        "type": "compliance-model",
+        "contextWindow": 150000,
+        "maxOutputTokens": 8192,
+        "supportedLanguages": [
+          "en"
+        ]
+      },
+      "capabilities": {
+        "streaming": true,
+        "pushNotifications": false,
+        "stateTransitionHistory": true
+      },
+      "authentication": {
+        "schemes": [
+          "Bearer",
+          "OAuth2"
+        ]
+      },
+      "pricing": {
+        "model": "subscription",
+        "currency": "USD",
+        "monthlyRate": 599,
+        "ratePerRequest": 0.003,
+        "freeTrialAvailable": false
+      },
+      "industry": [
+        "Healthcare",
+        "Medical Devices",
+        "Pharmaceuticals",
+        "Life Sciences"
+      ],
+      "region": [
+        "us-east-1",
+        "eu-west-1",
+        "ap-northeast-1"
+      ],
+      "skills": [
+        {
+          "id": "fda-compliance",
+          "name": "FDA Regulatory Compliance",
+          "description": "Assess and ensure FDA compliance including classification, 510(k), PMA pathways.",
+          "inputModes": [
+            "text",
+            "file"
+          ],
+          "outputModes": [
+            "text",
+            "file"
+          ],
+          "examples": [
+            "Determine FDA device classification",
+            "Prepare 510(k) submission"
+          ]
+        },
+        {
+          "id": "iso-standards",
+          "name": "ISO Standards Compliance",
+          "description": "Ensure compliance with ISO 13485, ISO 14971, and other medical device standards.",
+          "inputModes": [
+            "text",
+            "file"
+          ],
+          "outputModes": [
+            "text"
+          ],
+          "examples": [
+            "ISO 13485 quality management review",
+            "ISO 14971 risk management documentation"
+          ]
+        },
+        {
+          "id": "regulatory-documentation",
+          "name": "Regulatory Documentation",
+          "description": "Create and review regulatory documentation, technical files, and device master records.",
+          "inputModes": [
+            "text",
+            "file"
+          ],
+          "outputModes": [
+            "text",
+            "file"
+          ],
+          "examples": [
+            "Generate design history file",
+            "Prepare device technical file"
+          ]
+        },
+        {
+          "id": "quality-systems",
+          "name": "Quality Management Systems",
+          "description": "Implement and audit QMS per 21 CFR Part 820.",
+          "inputModes": [
+            "text",
+            "file"
+          ],
+          "outputModes": [
+            "text",
+            "file"
+          ],
+          "examples": [
+            "Design QMS documentation",
+            "Conduct compliance audit"
+          ]
+        },
+        {
+          "id": "clinical-trials",
+          "name": "Clinical Trials & IDE",
+          "description": "Design clinical trial protocols and prepare IDE applications.",
+          "inputModes": [
+            "text",
+            "file"
+          ],
+          "outputModes": [
+            "text",
+            "file"
+          ],
+          "examples": [
+            "Design clinical trial protocol",
+            "Prepare IDE application"
+          ]
+        }
+      ],
+      "defaultInputModes": [
+        "text",
+        "file"
+      ],
+      "defaultOutputModes": [
+        "text",
+        "file"
+      ]
+    },
+    "api_base": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com",
+    "api_endpoint": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com/api/query",
+    "api_version": "v1",
+    "auth_type": "oauth",
+    "api_key_required": true,
+    "litellm_model_name": "azure/regulatory-expert-model",
+    "config_json": {
+      "http_method": "POST",
+      "headers": {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "X-API-KEY": "ihagentkey123"
+      }
+    },
+    "skills": [
+      {
+        "id": "fda-compliance",
+        "name": "FDA Regulatory Compliance",
+        "description": "Assess and ensure FDA compliance including classification, 510(k), PMA pathways."
+      },
+      {
+        "id": "iso-standards",
+        "name": "ISO Standards Compliance",
+        "description": "Ensure compliance with ISO 13485, ISO 14971, and other medical device standards."
+      },
+      {
+        "id": "regulatory-documentation",
+        "name": "Regulatory Documentation",
+        "description": "Create and review regulatory documentation, technical files, and device master records."
+      },
+      {
+        "id": "quality-systems",
+        "name": "Quality Management Systems",
+        "description": "Implement and audit QMS per 21 CFR Part 820."
+      },
+      {
+        "id": "clinical-trials",
+        "name": "Clinical Trials & IDE",
+        "description": "Design clinical trial protocols and prepare IDE applications."
+      }
+    ],
+    "supported_input_modes": [
+      "text",
+      "file"
+    ],
+    "supported_output_modes": [
+      "text",
+      "file"
+    ],
+    "description": "Specialized regulatory compliance agent for FDA assessments, medical device documentation, quality systems, and clinical trials.",
+    "version": "1.5.0",
+    "tags": [
+      "regulatory",
+      "fda",
+      "compliance",
+      "iso",
+      "quality-systems",
+      "clinical-trials",
+      "medical-devices"
+    ],
+    "is_active": true
+  },
+  {
+    "agent_id": "manufacturing-ops-005",
+    "agent_name": "Manufacturing Operations Specialist",
+    "agent_type": "framework",
+    "provider": "aws_bedrock",
+    "agent_card": {
+      "name": "Manufacturing Operations Specialist",
+      "description": "Specialized agent for manufacturing setup, quality control, sterilization validation, and operational optimization.",
+      "provider": "ManufacturingTech AI",
+      "url": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com",
+      "version": "2.0.1",
+      "documentationUrl": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com/docs",
+      "model": {
+        "name": "Manufacturing Operations Model",
+        "version": "20240220",
+        "type": "operations-model",
+        "contextWindow": 120000,
+        "maxOutputTokens": 8192,
+        "supportedLanguages": [
+          "en"
+        ]
+      },
+      "capabilities": {
+        "streaming": true,
+        "pushNotifications": true,
+        "stateTransitionHistory": true
+      },
+      "authentication": {
+        "schemes": [
+          "Bearer"
+        ]
+      },
+      "pricing": {
+        "model": "subscription",
+        "currency": "USD",
+        "monthlyRate": 449,
+        "ratePerRequest": 0.0015,
+        "freeTrialAvailable": true
+      },
+      "industry": [
+        "Manufacturing",
+        "Medical Devices",
+        "Pharmaceuticals",
+        "Biotech",
+        "Life Sciences"
+      ],
+      "region": [
+        "us-east-1",
+        "us-west-2",
+        "eu-west-1"
+      ],
+      "skills": [
+        {
+          "id": "manufacturing-setup",
+          "name": "Manufacturing Setup & Scale-up",
+          "description": "Plan and execute manufacturing process setup and production scaling.",
+          "inputModes": [
+            "text",
+            "file"
+          ],
+          "outputModes": [
+            "text",
+            "file"
+          ],
+          "examples": [
+            "Design production line layout",
+            "Plan manufacturing scale-up strategy"
+          ]
+        },
+        {
+          "id": "sterilization",
+          "name": "Sterilization Validation",
+          "description": "Validate sterilization processes (EtO, gamma, steam) per ISO standards.",
+          "inputModes": [
+            "text",
+            "file"
+          ],
+          "outputModes": [
+            "text",
+            "file"
+          ],
+          "examples": [
+            "Design sterilization validation protocol",
+            "Plan sterilization dose study"
+          ]
+        },
+        {
+          "id": "biocompatibility",
+          "name": "Biocompatibility Testing",
+          "description": "Plan biocompatibility studies per ISO 10993 standards.",
+          "inputModes": [
+            "text",
+            "file"
+          ],
+          "outputModes": [
+            "text",
+            "file"
+          ],
+          "examples": [
+            "Design biocompatibility test plan",
+            "Assess material compatibility"
+          ]
+        },
+        {
+          "id": "process-validation",
+          "name": "Process Validation & IQ/OQ/PQ",
+          "description": "Design and execute IQ/OQ/PQ studies and process validation protocols.",
+          "inputModes": [
+            "text",
+            "file"
+          ],
+          "outputModes": [
+            "text",
+            "file"
+          ],
+          "examples": [
+            "Plan IQ/OQ/PQ studies",
+            "Design process validation protocol"
+          ]
+        },
+        {
+          "id": "supplier-quality",
+          "name": "Supplier Quality Management",
+          "description": "Implement supplier qualification, audit procedures, and incoming material inspection.",
+          "inputModes": [
+            "text",
+            "file"
+          ],
+          "outputModes": [
+            "text",
+            "file"
+          ],
+          "examples": [
+            "Design supplier qualification protocol",
+            "Create incoming material inspection SOP"
+          ]
+        },
+        {
+          "id": "operations-optimization",
+          "name": "Operations Optimization",
+          "description": "Optimize manufacturing processes for efficiency, cost, and quality.",
+          "inputModes": [
+            "text",
+            "file"
+          ],
+          "outputModes": [
+            "text",
+            "file"
+          ],
+          "examples": [
+            "Identify manufacturing bottlenecks",
+            "Improve production efficiency"
+          ]
+        }
+      ],
+      "defaultInputModes": [
+        "text",
+        "file"
+      ],
+      "defaultOutputModes": [
+        "text",
+        "file"
+      ]
+    },
+    "api_base": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com",
+    "api_endpoint": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com/api/query",
+    "api_version": "v2",
+    "auth_type": "api_key",
+    "api_key_required": true,
+    "litellm_model_name": "bedrock/manufacturing-ops-model",
+    "config_json": {
+      "http_method": "POST",
+      "headers": {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "X-API-KEY": "ihagentkey123"
+      },
+      "timeout": 90
+    },
+    "skills": [
+      {
+        "id": "manufacturing-setup",
+        "name": "Manufacturing Setup & Scale-up",
+        "description": "Plan and execute manufacturing process setup and production scaling."
+      },
+      {
+        "id": "sterilization",
+        "name": "Sterilization Validation",
+        "description": "Validate sterilization processes (EtO, gamma, steam) per ISO standards."
+      },
+      {
+        "id": "biocompatibility",
+        "name": "Biocompatibility Testing",
+        "description": "Plan biocompatibility studies per ISO 10993 standards."
+      },
+      {
+        "id": "process-validation",
+        "name": "Process Validation & IQ/OQ/PQ",
+        "description": "Design and execute IQ/OQ/PQ studies and process validation protocols."
+      },
+      {
+        "id": "supplier-quality",
+        "name": "Supplier Quality Management",
+        "description": "Implement supplier qualification, audit procedures, and incoming material inspection."
+      },
+      {
+        "id": "operations-optimization",
+        "name": "Operations Optimization",
+        "description": "Optimize manufacturing processes for efficiency, cost, and quality."
+      }
+    ],
+    "supported_input_modes": [
+      "text",
+      "file"
+    ],
+    "supported_output_modes": [
+      "text",
+      "file"
+    ],
+    "description": "Specialized manufacturing operations agent for production setup, sterilization validation, biocompatibility testing, and quality management.",
+    "version": "2.0.1",
+    "tags": [
+      "manufacturing",
+      "operations",
+      "sterilization",
+      "biocompatibility",
+      "quality-control",
+      "process-validation",
+      "supplier-management"
+    ],
+    "is_active": true
+  }
+]

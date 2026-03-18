@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.com/schemas/journey.branching.schema.json",
+  "title": "BranchingJourney",
+  "allOf": [
+    {
+      "$ref": "journey.base.schema.json"
+    },
+    {
+      "type": "object",
+      "required": ["entry"],
+      "properties": {
+        "type": {
+          "const": "branching"
+        },
+        "entry": {
+          "type": "string",
+          "minLength": 1
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "allOf": [
+              {
+                "$ref": "journey.base.schema.json#/$defs/step"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "loop": {
+                    "type": "null"
+                  }
+                },
+                "additionalProperties": true
+              }
+            ]
+          }
+        }
+      }
+    }
+  ]
+}
+
+

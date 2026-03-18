@@ -1,0 +1,56 @@
+[
+  {
+    "Step No.": "Step: 1",
+    "Step Name": "Discover client insights and prepare to mobilize",
+    "Description": "Use the Capture Client Expectations method and tools like the Reinvention Console and Value Insights Platform to gather detailed insights on the client's business, needs, challenges, competitive landscape and decision-makers. Understand the client's buyer values and the business problem or opportunity they want to address.\nUse the Reinvention Console to gather client-specific information on business priorities, buyer values, and business drivers.\nConfirm the response team and align them on the client context and response milestones, clarifying responsibilities with the team.\nUse the Power Maps technique to identify client stakeholders and relationships.\nDocument any preliminary assumptions that need further validation with the client in the Assumption Log.\nUnderstand the client's procurement process and any proposal-specific requirements (e.g., submission format, timelines).\nNote: If the opportunity is smaller in scale (e.g., under $100k), then work done in this step will be less detailed. In this case, focus on understanding the client's high-level needs and immediate pain points rather than diving deeply into complex tools or stakeholder relationships.",
+    "Pre-Requisite": null
+  },
+  {
+    "Step No.": "Step: 2",
+    "Step Name": "Define the win strategy and differentiators",
+    "Description": "Based on insights gathered, build a win strategy that is specific to the client's needs and opportunity.\nDevelop win themes that resonate with the client's business objectives, focusing on specific buyer values.\nDifferentiate Accenture by highlighting unique capabilities and value propositions that competitors cannot easily replicate.\nAugment win themes with proof points and examples that demonstrate past successes.\nRefine and align win strategy with internal leadership for consistent client messaging.\nNote: For smaller opportunities, prioritize win themes that focus on practical value propositions. Avoid overly complex or expansive win strategies that may not align with the scale or budget of the deal.",
+    "Pre-Requisite": "Step: 1"
+  },
+  {
+    "Step No.": "Step: 3",
+    "Step Name": "Create initial solution and pricing model",
+    "Description": "When possible, co-create the solution with the client aligning it to their desired business outcomes with competitive pricing.\nBegin developing the initial solution tied to value outcomes, integrating input from client stakeholders when possible.\nAlign the solution with client expectations and refine the pricing model. This includes defining deliverables, timelines, and milestones, and adjusting it based on client feedback and requirements, as well as determining pricing based on outcomes and value delivered rather than simple cost-plus methods (when possible).\nAddress potential pricing concerns early in the process.\nNote: For smaller opportunities, reduce complexity by focusing on foundational elements like scope, timeline, and deliverables.",
+    "Pre-Requisite": "Step: 2"
+  },
+  {
+    "Step No.": "Step: 4",
+    "Step Name": "Develop proposal structure/outline",
+    "Description": "Structure the proposal to communicate client's needs, the approach, and the expected engagement benefits.\nCreate a proposal outline based on client requirements and win strategy using an Accenture or client-provided template.\nIdentify sections to include, such as the executive summary, proposed approach, timelines, and solution details.\nAssign section owners with experience and proficiency in each domain to develop the corresponding proposal sections.\nCreate a \"Wall of Truth\" for the proposal to maintain consistency and align the content with the client's language and priorities.\nCreate storyboards to expand the initial response to include the main win themes (i.e. sales messages) and proof points.\nNote: For smaller opportunities, the structure will be more simplified. Focus on sections such as the executive summary, approach, and timelines. Reduce complexity by avoiding sections that detail extensive methodologies. Don't propose large teams if they aren't relevant for the opportunity scope.",
+    "Pre-Requisite": "Step: 2"
+  },
+  {
+    "Step No.": "Step: 5",
+    "Step Name": "Develop and refine content",
+    "Description": "Draft and refine proposal content for clarity, conciseness, and alignment with the win themes.\nCollaborate with Subject Matter Advisors (SMAs) to draft solution-specific content, such as approach, timeline, team, and deliverables.\nIncorporate client-specific terminology and tailor the proposal content to address the client's pain points and priorities.\nReview and revise proposal sections for clarity so that each part reinforces the win themes and differentiates the proposal from the competition.\nUse storytelling techniques where possible to make the proposal more engaging.\nNote: For smaller opportunities, focus on conciseness. Each section of the proposal should directly address the client's challenges and provide a solution without going into extensive detail that may overwhelm the reader.",
+    "Pre-Requisite": "Step: 3 & 4"
+  },
+  {
+    "Step No.": "Step: 6",
+    "Step Name": "Review/iterate proposal content",
+    "Description": "Conduct internal reviews to confirm that engagement proposal content is compelling and aligned with client's expectations.\nGather feedback from internal stakeholders including sales, legal, and SMAs to validate content accuracy, messaging clarity, and client requirements compliance.\nConfirm that content aligns with the proposal's objectives and highlights differentiators effectively.\nRefine content based on feedback with continual focus on win theme inclusion.",
+    "Pre-Requisite": "Step: 5"
+  },
+  {
+    "Step No.": "Step: 7",
+    "Step Name": "Finalize and submit the proposal",
+    "Description": "Finalize the proposal, check that it complies with client defined proposal requirements, and request approval to submit.\nComplete a final compliance check against the client's submission requirements (e.g., format, page count, specific client requests).\nCoordinate with internal leadership to confirm the proposal aligns with business objectives and secure submission approval. Larger opportunities (thresholds defined by Responsible Delivery Entity – RDE) will require an Opportunity QA review prior to submission. Obtain approval from New Business Meeting (NBM) or the Client Account Lead (CAL) to submit. The specific approver will vary based on opportunity size (in dollars) and other variables such as account size, client group, and RDE.\nSubmit the proposal to the client and track submission receipt.\nNote: For smaller opportunities, streamline the review and approval process taking care to align stakeholders without extensive formal approvals.",
+    "Pre-Requisite": "Step: 6"
+  },
+  {
+    "Step No.": "Step: 8",
+    "Step Name": "Prepare for orals presentation",
+    "Description": "Larger or more complex opportunities often require an orals presentation.\nOnce the proposal content is drafted, start preparing for the oral presentation.\nFocus on translating the proposal into a compelling visual and verbal narrative.\nPractice messaging, rehearsing potential client questions and the answers we will provide.\nRefine visual content to engage the client during the presentation.\nNote: Orals presentations typically occur after the written proposal content is developed, refined, and submitted. This allows the opportunity team to communicate the value of the proposal more interactively and directly respond to client questions. If your proposal includes orals, please refer to the Proposal Enablement Toolkit for more information.",
+    "Pre-Requisite": "Step: 6"
+  },
+  {
+    "Step No.": "Step: 9",
+    "Step Name": "Create a close plan",
+    "Description": "Detail the steps and actions that both the client and Accenture must take for proposal closure within the desired timeframe.\nClose plan should include client approval checkpoints, finalizing contract terms, and aligning on next steps.\nPrepare for next steps by anticipating questions and preparing clarifications based on the proposal content.\nSet legal and commercial expectations with the client early.",
+    "Pre-Requisite": "Step: 7 & 8"
+  }
+]

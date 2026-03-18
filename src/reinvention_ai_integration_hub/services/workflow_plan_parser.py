@@ -1,0 +1,651 @@
+"""
+Workflow Plan Parser
+Parses LLM-generated content to detect workflow plans, extract steps,
+run agent matching, and construct narratives with real agents.
+
+Extracted from JourneyBuilderService for single responsibility.
+"""
+
+import json
+import logging
+import os
+import re
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+from services.workflow_matching_service import WorkflowMatchingService
+
+from reinvention_ai_integration_hub.core.plan_validator import PlanValidator
+from reinvention_ai_integration_hub.models.planning import (
+    Plan,
+    PlanPhase,
+    PlanStep,
+    ValidationSeverity,
+)
+
+logger = logging.getLogger(__name__)
+
+
+class WorkflowPlanParser:
+    """Parses workflow plans from LLM content and runs agent matching."""
+
+    def __init__(self, workflow_matching_service: WorkflowMatchingService):
+        self.workflow_matching_service = workflow_matching_service
+        self._plan_validator = PlanValidator()
+
+    def _extract_steps_array_with_strategy(
+        self, content: str
+    ) -> tuple[list[dict] | None, str | None]:
+        """Extract a raw workflow step array and report which strategy matched."""
+        if not content:
+            return None, None
+
+        # Strategy 1: JSON array inside ```json ... ``` code block
+        json_block_match = re.search(r"```(?:json)?\s*(\[[\s\S]*?\])\s*```", content)
+        if json_block_match:
+            try:
+                steps_array = json.loads(json_block_match.group(1))
+                return steps_array, "json_block"
+            except json.JSONDecodeError:
+                pass
+
+        # Strategy 2: Bare JSON array in content
+        bracket_match = re.search(r"(\[\s*\{[\s\S]*?\}\s*\])", content)
+        if bracket_match:
+            try:
+                steps_array = json.loads(bracket_match.group(1))
+                return steps_array, "bare_json"
+            except json.JSONDecodeError:
+                pass
+
+        return None, None
+
+    @staticmethod
+    def _split_dependency_references(value: Any) -> list[str]:
+        """Normalise dependency references from raw payload fields."""
+        if value is None:
+            return []
+        if isinstance(value, list):
+            return [str(item).strip() for item in value if str(item).strip()]
+        if isinstance(value, str):
+            return [part.strip() for part in value.split(",") if part.strip()]
+        return [str(value).strip()] if str(value).strip() else []
+
+    @staticmethod
+    def _derive_rationale(content: str | None) -> str:
+        """Create a lightweight rationale for stored plans when the LLM emits steps only."""
+        if not content:
+            return "Generated from LLM workflow plan."
+
+        stripped = re.sub(r"```(?:json)?\s*[\s\S]*?```", "", content).strip()
+        stripped = re.sub(r"\s+", " ", stripped)
+        if not stripped:
+            return "Generated from LLM workflow plan."
+        return stripped[:240]
+
+    async def build_validated_plan(
+        self,
+        steps_array: list[dict],
+        content: str | None = None,
+    ) -> Plan:
+        """Convert a raw workflow payload into a Plan and run validation."""
+        phases: dict[str, list[tuple[PlanStep, list[str]]]] = {}
+        step_id_by_ref: dict[str, str] = {}
+        phase_order: list[str] = []
+
+        for index, item in enumerate(steps_array, start=1):
+            phase_name = str(item.get("Phase") or "Planning Steps").strip()
+            if phase_name not in phases:
+                phases[phase_name] = []
+                phase_order.append(phase_name)
+
+            step_number = item.get("Step No.") or item.get("step_number")
+            if step_number is not None:
+                step_number = str(step_number).strip()
+
+            step = PlanStep(
+                step_number=step_number,
+                step_name=str(
+                    item.get("Step Name")
+                    or item.get("step_name")
+                    or item.get("stepName")
+                    or f"Step {index}"
+                ).strip(),
+                step_description=(
+                    str(
+                        item.get("Description")
+                        or item.get("step_description")
+                        or item.get("stepDescription")
+                        or ""
+                    ).strip()
+                    or None
+                ),
+            )
+
+            raw_dependency_refs = self._split_dependency_references(
+                item.get("depends_on")
+            ) or self._split_dependency_references(item.get("Pre-Requisite"))
+
+            phases[phase_name].append((step, raw_dependency_refs))
+            step_id_by_ref[step.id] = step.id
+            if step_number:
+                step_id_by_ref[step_number] = step.id
+
+        plan_phases: list[PlanPhase] = []
+        for phase_name in phase_order:
+            resolved_steps: list[PlanStep] = []
+            for step, raw_dependency_refs in phases[phase_name]:
+                resolved_dependencies: list[str] = []
+                for dependency in raw_dependency_refs:
+                    resolved_dependencies.append(step_id_by_ref.get(dependency, dependency))
+                step.depends_on = resolved_dependencies
+                resolved_steps.append(step)
+            plan_phases.append(PlanPhase(phase_name=phase_name, steps=resolved_steps))
+
+        raw_plan = {
+            "rationale": self._derive_rationale(content),
+            "phases": [phase.model_dump() for phase in plan_phases],
+        }
+        return await self._plan_validator.validate(raw_plan)
+
+    @staticmethod
+    def format_validation_errors(plan: Plan) -> str:
+        """Summarise hard validation errors for user-visible feedback."""
+        errors = [
+            result.message
+            for result in plan.validation_results
+            if result.severity == ValidationSeverity.ERROR
+        ]
+        if not errors:
+            return ""
+
+        lines = [
+            "I couldn't validate the generated plan yet. Please revise the plan and try again."
+        ]
+        lines.extend(f"- {message}" for message in errors[:5])
+        return "\n".join(lines)
+
+    def render_plan_markdown(self, wf) -> str:
+        """Render a Workflow's plan as grouped-by-phase markdown. Shared by both plan paths."""
+        plan = wf.plan
+        lines: list[str] = [
+            f"## Integration Plan\n\n**Goal:** {wf.goal}\n\n**Rationale:** {plan.rationale}\n",
+        ]
+
+        def _rt(task) -> str:
+            sp = f"**{task.step_number}**  " if task.step_number else ""
+            pt = " *(parallelizable)*" if task.is_parallelizable else ""
+            desc = f"\n   {task.step_description}" if task.step_description else ""
+            deps = f"\n   *Pre-Requisite: {', '.join(task.depends_on)}*" if task.depends_on else ""
+            return f"- {sp}**{task.step_name}**{pt}{desc}{deps}\n"
+
+        for phase in plan.phases:
+            lines.append(f"\n### {phase.phase_name}\n")
+            for t in phase.steps:
+                lines.append(_rt(t))
+
+        if plan.has_hard_errors:
+            lines.append("\n> ⚠️ The plan has validation errors. Review and re-send to replan.\n")
+        else:
+            lines.append(
+                f"\n**Workflow ID:** `{wf.id}`\n\n"
+                "Would you like to **proceed** with this plan, or would you prefer to **modify** any of the steps?"
+            )
+        return "".join(lines)
+
+    async def run_agent_matching_for_workflow(
+        self, wf, tenant_id: str
+    ) -> tuple[dict | None, int, int]:
+        """Build step payload from workflow plan and run hybrid agent matching."""
+        steps_array: list[dict] = []
+        if wf.plan and wf.plan.phases:
+            step_counter = 0
+            for phase in wf.plan.phases:
+                for task in phase.steps:
+                    step_counter += 1
+                    prereq = ", ".join(task.depends_on) if task.depends_on else None
+                    steps_array.append(
+                        {
+                            "Phase": phase.phase_name,
+                            "Step No.": task.step_number or f"Step: {step_counter}",
+                            "Step Name": task.step_name,
+                            "Description": task.step_description or task.step_name,
+                            "Pre-Requisite": prereq,
+                            "depends_on": task.depends_on or [],
+                            "is_parallelizable": task.is_parallelizable,
+                        }
+                    )
+
+        if not steps_array:
+            return None, 0, 0
+
+        execution_payload = (
+            await self.workflow_matching_service.get_serialised_matches_from_json_hybrid(
+                workflow_payload=steps_array,
+                tenant_id=tenant_id,
+                model_name=os.getenv("CHAT_MODEL", "gpt-5-mini"),
+            )
+        )
+
+        for match in execution_payload.get("matches", []):
+            if "stepName" in match:
+                match["step_name"] = match.pop("stepName")
+            if "stepDescription" in match:
+                match["step_description"] = match.pop("stepDescription")
+
+        return (
+            execution_payload,
+            len(steps_array),
+            len(execution_payload.get("matches", [])),
+        )
+
+    def try_extract_plan_steps(self, content: str) -> list[dict] | None:
+        """
+        Detect if the LLM output looks like a structured plan with phases/steps.
+
+        Returns a workflow_payload-style list of step dicts suitable for agent
+        matching, or None if the content doesn't look like a plan.
+
+        Detection heuristics:
+        - JSON array with Step No./Step Name keys
+        - Markdown with ## Phase ... / - Step patterns
+        - Embedded JSON code block with step structure
+        """
+        if not content or len(content) < 100:
+            return None
+
+        steps: list[dict] = []
+
+        # Strategy 1: JSON code block with step array
+        json_match = re.search(r"```(?:json)?\s*(\[[\s\S]*?\])\s*```", content)
+        if json_match:
+            try:
+                arr = json.loads(json_match.group(1))
+                if isinstance(arr, list) and len(arr) > 0:
+                    first = arr[0]
+                    if isinstance(first, dict) and any(
+                        k in first for k in ("Step No.", "Step Name", "step_name", "stepName")
+                    ):
+                        for item in arr:
+                            steps.append(
+                                {
+                                    "Phase": item.get("Phase", "Planning Steps"),
+                                    "Step No.": item.get(
+                                        "Step No.",
+                                        item.get("step_number", f"Step: {len(steps) + 1}"),
+                                    ),
+                                    "Step Name": item.get(
+                                        "Step Name",
+                                        item.get("step_name", item.get("stepName", "")),
+                                    ),
+                                    "Description": item.get(
+                                        "Description",
+                                        item.get(
+                                            "step_description",
+                                            item.get("stepDescription", ""),
+                                        ),
+                                    ),
+                                    "Pre-Requisite": item.get("Pre-Requisite"),
+                                    "depends_on": item.get("depends_on", []),
+                                    "is_parallelizable": item.get("is_parallelizable", False),
+                                }
+                            )
+                        if steps:
+                            logger.info(
+                                f"[PLAN_DETECT] Extracted {len(steps)} steps from JSON block"
+                            )
+                            return steps
+            except (json.JSONDecodeError, TypeError):
+                pass
+
+        # Strategy 2: Markdown with Phase/Step patterns
+        phase_pattern = re.compile(r"#{1,3}\s*(?:Phase\s+\d+[:\s]*)?(.+)", re.IGNORECASE)
+        step_pattern = re.compile(
+            r"[-*]\s*\*?\*?(?:Step\s*:?\s*\d+\s*:?\s*)?(.+?)(?:\*?\*?)(?:\n|$)",
+            re.IGNORECASE,
+        )
+
+        # Only trigger if content has multiple step-like bullets
+        step_bullets = re.findall(r"[-*]\s+\*?\*?Step\s*:?\s*\d+", content, re.IGNORECASE)
+        if len(step_bullets) >= 3:
+            current_phase = "Planning Steps"
+            step_num = 0
+            for line in content.split("\n"):
+                pm = phase_pattern.match(line.strip())
+                if pm and "phase" in line.lower():
+                    current_phase = pm.group(0).strip().lstrip("#").strip()
+                    continue
+                sm = step_pattern.match(line.strip())
+                if sm and "step" in line.lower():
+                    step_num += 1
+                    name = sm.group(1).strip().rstrip("*").strip()
+                    if name:
+                        steps.append(
+                            {
+                                "Phase": current_phase,
+                                "Step No.": f"Step: {step_num}",
+                                "Step Name": name,
+                                "Description": name,
+                                "Pre-Requisite": None,
+                                "depends_on": [],
+                                "is_parallelizable": False,
+                            }
+                        )
+            if steps:
+                logger.info(f"[PLAN_DETECT] Extracted {len(steps)} steps from markdown")
+                return steps
+
+        return None
+
+    async def parse_workflow_plan_from_content(
+        self,
+        content: str,
+        tenant_id: str,
+        on_parsing_event: Callable[[str, dict], Awaitable[None]] | None = None,
+    ) -> dict | None:
+        """
+        Parse the LLM's text content to detect a workflow plan and use WorkflowMatchingService
+        to assign agents based on hybrid LLM+A2A capability matching.
+
+        This method:
+        1. Extracts the workflow steps JSON from LLM content
+        2. (Optional) Emits event "workflow_parsed" after extraction
+        3. Passes them to WorkflowMatchingService for real agent matching
+        4. (Optional) Emits event "agents_matched" after matching
+        5. Returns proper agent assignments from agent_registry
+        """
+        if not content:
+            return None
+
+        # ========== PHASE 1: Extract workflow steps from content ==========
+        steps_array, extraction_strategy = self._extract_steps_array_with_strategy(content)
+
+        if not steps_array or not isinstance(steps_array, list) or len(steps_array) == 0:
+            return None
+
+        # Validate it looks like a workflow plan
+        first_item = steps_array[0]
+        step_keys = {"Step No.", "Step Name"}
+        if not isinstance(first_item, dict):
+            return None
+        if not step_keys.issubset(set(first_item.keys())):
+            step_keys_lower = {"step no.", "step name"}
+            lower_keys = {k.lower() for k in first_item.keys()}
+            if not step_keys_lower.issubset(lower_keys):
+                logger.debug(
+                    f"JSON array found but doesn't look like a workflow plan. Keys: {first_item.keys()}"
+                )
+                return None
+
+        logger.info(f"Detected workflow plan with {len(steps_array)} steps in LLM content")
+
+        validated_plan = await self.build_validated_plan(steps_array, content)
+        if validated_plan.has_hard_errors:
+            logger.warning(
+                "Workflow plan validation failed before agent matching: %s",
+                [
+                    result.message
+                    for result in validated_plan.validation_results
+                    if result.severity == ValidationSeverity.ERROR
+                ],
+            )
+            return None
+
+        # ========== EMIT: workflow_step_generation_complete ==========
+        if on_parsing_event:
+            try:
+                await on_parsing_event(
+                    "workflow_step_generation_complete",
+                    {
+                        "total_steps": len(steps_array),
+                        "extraction_strategy": extraction_strategy,
+                    },
+                )
+                logger.info(
+                    f"[PARSING] workflow_step_generation_complete: {len(steps_array)} steps via {extraction_strategy}"
+                )
+            except Exception as e:
+                logger.error(
+                    f"Failed to emit workflow_step_generation_complete event: {e}",
+                    exc_info=True,
+                )
+
+        # ========== PHASE 2: Match steps with real agents ==========
+        step_wise_matching = os.getenv("STEP_WISE_AGENT_MATCHING", "false").lower() == "true"
+        if step_wise_matching:
+            logger.info(
+                "STEP_WISE_AGENT_MATCHING=true — skipping bulk agent matching in "
+                "parse_workflow_plan_from_content (step-wise matching will run in _convert_response_to_stream)"
+            )
+            return None
+
+        try:
+            execution_payload = (
+                await self.workflow_matching_service.get_serialised_matches_from_json_hybrid(
+                    workflow_payload=steps_array,
+                    tenant_id=tenant_id,
+                    model_name=os.getenv("CHAT_MODEL", "gpt-5-mini"),
+                )
+            )
+
+            matches = execution_payload.get("matches", [])
+            logger.info(
+                f"WorkflowMatchingService matched {len(matches)} steps with real agents from registry. "
+                f"Strategy: {execution_payload.get('strategy')}"
+            )
+
+            if matches:
+                sample_match = matches[0]
+                logger.info(f"Sample match keys: {sample_match.keys()}")
+                agent_meta = sample_match.get("agentMetadata") or sample_match.get("primaryAgent")
+                if agent_meta:
+                    logger.info(f"Sample agent metadata keys: {agent_meta.keys()}")
+                    logger.info(f"Sample agent name: {agent_meta.get('agentName')}")
+                else:
+                    logger.warning("Agent metadata is None - database may not have agents loaded")
+            else:
+                logger.warning("No matches returned from WorkflowMatchingService")
+
+            # ========== EMIT: agents_matched ==========
+            if on_parsing_event:
+                try:
+                    await on_parsing_event(
+                        "agents_matched",
+                        {
+                            "total_matched": len(matches),
+                            "matching_strategy": execution_payload.get("strategy", "unknown"),
+                        },
+                    )
+                    logger.info(
+                        f"[PARSING] agents_matched: {len(matches)} steps matched via {execution_payload.get('strategy')}"
+                    )
+                except Exception as e:
+                    logger.error(f"Failed to emit agents_matched event: {e}", exc_info=True)
+
+            return execution_payload
+
+        except Exception as e:
+            logger.error(f"Failed to match workflow steps to agents: {e}", exc_info=True)
+            return None
+
+    def construct_narrative_with_real_agents(
+        self,
+        llm_content: str,
+        execution_payload: dict,
+    ) -> str:
+        """
+        Reconstruct the LLM's response preserving the original plan display,
+        the correct EXECUTION_PAYLOAD JSON structure, and the original closing
+        question from the LLM.
+
+        Rules:
+        - Do NOT inject Agent, Model, or Runtime into the JSON.
+        - Preserve Phase and Pre-Requisite from the LLM's original JSON.
+        - Preserve the text that appears AFTER the JSON (e.g. the approval question).
+        - Never append "The workflow journey is ready..." — that is gated behind Turn 4.
+        """
+        # Locate the JSON block in the LLM's response
+        json_match = re.search(r"```json\s*(\[.*?\])\s*```", llm_content, re.DOTALL)
+        if not json_match:
+            json_match = re.search(r"(\[\s*\{.*?\}\s*\])", llm_content, re.DOTALL)
+
+        if json_match:
+            observation_part = llm_content[: json_match.start()].strip()
+            after_json_part = llm_content[json_match.end() :].strip()
+
+            # Remove any stale LLM agent-assignment text if present (legacy cleanup)
+            observation_part = re.sub(
+                r"Searching for Agents?\.\.\..*?assigned them to each step:?",
+                "",
+                observation_part,
+                flags=re.IGNORECASE | re.DOTALL,
+            ).strip()
+            observation_part = re.sub(
+                r"I found relevant Agents? in the Marketplace.*?$",
+                "",
+                observation_part,
+                flags=re.IGNORECASE | re.MULTILINE,
+            ).strip()
+
+            # Parse the LLM's original JSON to recover Phase and Pre-Requisite
+            original_steps_by_number: dict = {}
+            try:
+                raw_json_str = (
+                    json_match.group(1)
+                    if json_match.lastindex and json_match.lastindex >= 1
+                    else json_match.group(0)
+                )
+                original_steps = json.loads(raw_json_str)
+                for step in original_steps:
+                    step_no = step.get("Step No.", "")
+                    if step_no:
+                        original_steps_by_number[step_no] = step
+            except Exception:
+                pass
+        else:
+            observation_part = llm_content.strip()
+            after_json_part = ""
+            original_steps_by_number = {}
+
+        # Build the cleaned JSON: only the 5 canonical fields, no Agent/Model/Runtime
+        matches = execution_payload.get("matches", [])
+        final_json = []
+        for i, match in enumerate(matches):
+            step_no = match.get("stepNumber", f"Step: {i + 1}")
+            original_step = original_steps_by_number.get(step_no, {})
+
+            # Determine Pre-Requisite: use LLM original if available, else derive sequentially
+            if original_step:
+                pre_req = original_step.get("Pre-Requisite", None if i == 0 else f"Step: {i}")
+            else:
+                pre_req = None if i == 0 else f"Step: {i}"
+
+            step_data = {
+                "Step No.": step_no,
+                "Phase": original_step.get("Phase", match.get("phase", "")),
+                "Step Name": match.get("stepName", original_step.get("Step Name", "")),
+                "Description": match.get("stepDescription", original_step.get("Description", "")),
+                "Pre-Requisite": pre_req,
+            }
+            final_json.append(step_data)
+
+        # Reconstruct the full response preserving pre- and post-JSON LLM text
+        constructed_response = observation_part + "\n\n"
+        constructed_response += "```json\n"
+        constructed_response += json.dumps(final_json, indent=2)
+        constructed_response += "\n```\n"
+
+        # Preserve whatever the LLM wrote after the JSON (approval question etc.)
+        if after_json_part:
+            constructed_response += "\n" + after_json_part
+        else:
+            constructed_response += (
+                "\nHere's your plan. Let's move on to client context gathering so I can"
+                " personalise this for your organisation.\n\n"
+                "1. What is the client or organisation name? (I'll embed it into all step names)\n"
+                "2. What is the primary objective — e.g., cost reduction, speed to market, risk mitigation?\n"
+                "3. Any existing systems, timeline constraints, or technology preferences we should factor in?"
+            )
+
+        return constructed_response
+
+    async def run_agent_matching_and_embed(
+        self, plan_steps: list[dict], workflow_id: str, tenant_id: str
+    ) -> tuple[dict | None, str | None]:
+        """Run agent matching and return (payload_dict, hidden_comment_str)."""
+        try:
+            _exec_payload = (
+                await self.workflow_matching_service.get_serialised_matches_from_json_hybrid(
+                    workflow_payload=plan_steps,
+                    tenant_id=tenant_id,
+                    model_name=os.getenv("CHAT_MODEL", "gpt-5-mini"),
+                )
+            )
+            for _m in _exec_payload.get("matches", []):
+                if "stepName" in _m:
+                    _m["step_name"] = _m.pop("stepName")
+                if "stepDescription" in _m:
+                    _m["step_description"] = _m.pop("stepDescription")
+            _payload_comment = (
+                f"\n\n<!-- EXECUTION_PAYLOAD ```json\n{json.dumps(_exec_payload)}\n``` -->"
+            )
+            return _exec_payload, _payload_comment
+        except Exception as _match_err:
+            logger.warning(
+                "[PLANNING] Workflow %s agent matching failed (non-fatal): %s",
+                workflow_id,
+                _match_err,
+            )
+            return None, None
+
+    async def match_agent_for_context_event(
+        self,
+        context_event: dict,
+        tenant_id: str,
+        model: str,
+        accumulated_matches: list,
+    ) -> dict:
+        """
+        Run agent matching for the step described in a context event.
+
+        Builds a WorkflowStep payload from the event's step info, calls
+        WorkflowMatchingService, and returns the event with ``agent_matches``
+        populated.  The caller's *accumulated_matches* list is extended
+        in-place so that successive calls accumulate across steps.
+
+        Returns the (possibly enriched) context_event — always safe to emit.
+        """
+        step_num = context_event.get("current_step")
+        if not step_num:
+            return context_event
+
+        workflow_step = {
+            "Phase": "execution",
+            "Step No.": f"Step: {step_num}",
+            "Step Name": context_event.get("step_name", ""),
+            "Description": context_event.get("step_description", ""),
+        }
+
+        try:
+            matching_service = WorkflowMatchingService()
+            step_matches = await matching_service.get_serialised_matches_from_json_hybrid(
+                workflow_payload=[workflow_step],
+                tenant_id=tenant_id,
+                model_name=model,
+            )
+            if step_matches.get("matches"):
+                accumulated_matches.extend(step_matches["matches"])
+                context_event["agent_matches"] = list(accumulated_matches)
+                matched_name = (
+                    step_matches["matches"][0].get("agentMetadata", {}).get("agentName", "Unknown")
+                )
+                logger.info(
+                    f"Matched agent for Step {step_num}: {matched_name} "
+                    f"(total accumulated: {len(accumulated_matches)})"
+                )
+            else:
+                logger.warning(f"No agent matches returned for Step {step_num}")
+        except Exception as e:
+            logger.error(f"Failed to match agent for Step {step_num}: {e}", exc_info=True)
+
+        return context_event

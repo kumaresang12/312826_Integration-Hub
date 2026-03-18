@@ -1,0 +1,21 @@
+FROM python:3.11-slim
+
+WORKDIR /app
+
+# Install dependencies including curl for healthcheck
+RUN apt-get update && apt-get install -y --no-install-recommends curl && \
+    rm -rf /var/lib/apt/lists/* && \
+    pip install --no-cache-dir httpx pyyaml
+
+# Copy sync script and entrypoint
+COPY sync_config_to_db.py /app/
+COPY entrypoint-sync.sh /app/
+COPY server/config.yaml /app/server/config.yaml
+
+# Make entrypoint executable
+RUN chmod +x /app/entrypoint-sync.sh
+
+# Set environment variables
+ENV LITELLM_API_KEY=sk-1234
+
+ENTRYPOINT ["/app/entrypoint-sync.sh"]
