@@ -1,0 +1,240 @@
+"""
+Plan Normalizer
+Transforms agent-matching payload into a normalized execution plan
+"""
+
+import logging
+import re
+from typing import Any
+
+from .models import NormalizedPlan, NormalizedStep
+
+logger = logging.getLogger(__name__)
+
+
+class PlanNormalizer:
+    """
+    Normalizes agent-matching payload into executable plan.
+
+    Input: Agent matching result with matches[] and unassigned[]
+    Output: NormalizedPlan with ordered steps ready for execution
+
+    Agent-matching service is responsible for assigning agents to all steps,
+    so every step in the payload will include agent metadata.
+    """
+
+    def __init__(self):
+        """
+        Initialize the normalizer.
+        """
+
+    def normalize(self, matching_payload: dict[str, Any]) -> NormalizedPlan:
+        """
+        Normalize agent-matching payload into a NormalizedPlan.
+
+        Args:
+            matching_payload: Agent matching result with structure:
+                {
+                    "strategy": "llm-powered-matching",
+                    "model": "gpt-5-mini",
+                    "matches": [
+                        {
+                            "stepNumber": "Step: 1",
+                            "stepName": "...",
+                            "matchedAgentId": "crewai-001",
+                            "matchedAgentName": "...",
+                            "matchedAgentProvider": "crewai",
+                            "justification": "...",
+                            "phase": "..."
+                        }
+                    ],
+                    "unassigned": []
+                }
+
+        Returns:
+            NormalizedPlan with ordered steps
+
+        Raises:
+            ValueError: If payload is invalid or missing required fields
+        """
+        if not matching_payload:
+            raise ValueError("Matching payload cannot be empty")
+
+        matches = matching_payload.get("matches", [])
+        unassigned = matching_payload.get("unassigned", [])
+        strategy = matching_payload.get("strategy")
+        model = matching_payload.get("model")
+
+        logger.info(
+            f"Normalizing plan: {len(matches)} matched steps, "
+            f"{len(unassigned)} unassigned, strategy={strategy}"
+        )
+
+        # Process matched steps
+        steps: list[NormalizedStep] = []
+        step_ids_seen = set()
+
+        for match in matches:
+            step = self._normalize_matched_step(match)
+
+            # Check for duplicate step IDs
+            if step.step_id in step_ids_seen:
+                logger.warning(f"Duplicate step ID found: {step.step_id}, skipping")
+                continue
+
+            step_ids_seen.add(step.step_id)
+            steps.append(step)
+
+        # Process unassigned steps
+        for unassigned_step in unassigned:
+            step = self._normalize_unassigned_step(unassigned_step)
+
+            if step.step_id in step_ids_seen:
+                logger.warning(f"Duplicate step ID found: {step.step_id}, skipping")
+                continue
+
+            step_ids_seen.add(step.step_id)
+            steps.append(step)
+
+        # Sort steps by step number
+        steps.sort(key=lambda s: self._extract_step_number(s.step_number))
+
+        # Remap depends_on: the LLM matching service emits sanitized IDs (e.g. "step-1")
+        # but step_id is the raw stepNumber (e.g. "Step: 1"). Build a reverse lookup so
+        # dependency edges resolve correctly in the DAG.
+        sanitized_to_step_id = {self._sanitize_step_id(s.step_id): s.step_id for s in steps}
+        for s in steps:
+            remapped = []
+            for dep in s.depends_on:
+                if dep in sanitized_to_step_id:
+                    remapped.append(sanitized_to_step_id[dep])
+                else:
+                    remapped.append(dep)  # already in raw format or unknown — pass through
+            s.depends_on = remapped
+
+        logger.info(f"Normalized {len(steps)} steps total")
+
+        return NormalizedPlan(
+            steps=steps,
+            strategy=strategy,
+            model=model,
+            metadata={
+                "original_matches": len(matches),
+                "original_unassigned": len(unassigned),
+            },
+        )
+
+    def _normalize_matched_step(self, match: dict[str, Any]) -> NormalizedStep:
+        """
+        Normalize a single matched step.
+
+        Args:
+            match: Matched step from payload
+
+        Returns:
+            NormalizedStep
+        """
+        step_number = match.get("stepNumber", "")
+        step_name = match.get("step_name", "Unnamed Step")
+
+        # Extract full agent metadata from nested object
+        # This includes all fields needed for execution (api_endpoint, litellm_model_name, config, skills, etc.)
+        # Support both old format (agentMetadata) and new format (primaryAgent)
+        agent_meta = match.get("agentMetadata") or match.get("primaryAgent") or {}
+
+        return NormalizedStep(
+            step_id=step_number,  # Use raw step_number directly as step_id
+            step_number=step_number,
+            name=step_name,
+            description=match.get("step_description"),  # handle both camelCase and snake_case
+            matched_agent_id=agent_meta.get("agentId"),
+            matched_agent_name=agent_meta.get("agentName"),
+            matched_agent_provider=agent_meta.get("provider"),
+            justification=match.get("justification"),
+            phase=match.get("phase"),
+            depends_on=match.get("dependsOn") or [],
+            is_parallelizable=match.get("isParallelizable", True),
+            agent_metadata=agent_meta,  # Store full metadata for direct resolution
+        )
+
+    def _normalize_unassigned_step(self, unassigned: dict[str, Any]) -> NormalizedStep:
+        """
+        Normalize an unassigned step.
+
+        Agent-matching service is responsible for assigning fallback agents,
+        so unassigned steps will include agentMetadata from the matching service.
+
+        Args:
+            unassigned: Unassigned step from payload (with agent metadata provided by matching service)
+
+        Returns:
+            NormalizedStep with agent metadata from matching payload
+        """
+        step_number = unassigned.get("stepNumber", "")
+        step_name = unassigned.get("step_name", "Unnamed Step")
+
+        # Extract agent metadata provided by agent-matching service (for fallback agent)
+        # Support both old format (agentMetadata) and new format (primaryAgent)
+        agent_meta = unassigned.get("agentMetadata") or unassigned.get("primaryAgent") or {}
+
+        logger.info(
+            f"Normalizing unassigned step '{step_name}' with agent: "
+            f"{agent_meta.get('agentName', 'Unknown')}"
+        )
+
+        return NormalizedStep(
+            step_id=step_number,  # Use raw step_number directly as step_id
+            step_number=step_number,
+            name=step_name,
+            description=unassigned.get("description"),
+            matched_agent_id=agent_meta.get("agentId"),
+            matched_agent_name=agent_meta.get("agentName"),
+            matched_agent_provider=agent_meta.get("provider"),
+            justification=unassigned.get("justification", "Agent assigned by matching service"),
+            phase=unassigned.get("phase"),
+            depends_on=unassigned.get("dependsOn") or [],
+            is_parallelizable=unassigned.get("isParallelizable", True),
+            agent_metadata=agent_meta,  # Extract agent metadata from matching payload
+        )
+
+    def _sanitize_step_id(self, step_number: str) -> str:
+        """
+        Sanitize step number into a valid step ID.
+
+        Examples:
+            "Step: 1" -> "step-1"
+            "Step: 12" -> "step-12"
+            "1" -> "step-1"
+
+        Args:
+            step_number: Original step number string
+
+        Returns:
+            Sanitized step ID
+        """
+        # Extract numeric part
+        match = re.search(r"(\d+)", step_number)
+        if match:
+            num = match.group(1)
+            return f"step-{num}"
+
+        # Fallback: use hash of the step number
+        import hashlib
+
+        hash_val = hashlib.md5(step_number.encode()).hexdigest()[:8]
+        return f"step-{hash_val}"
+
+    def _extract_step_number(self, step_number: str) -> int:
+        """
+        Extract numeric step number for sorting.
+
+        Args:
+            step_number: Step number string (e.g., "Step: 1")
+
+        Returns:
+            Numeric step number
+        """
+        match = re.search(r"(\d+)", step_number)
+        if match:
+            return int(match.group(1))
+        return 0

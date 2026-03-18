@@ -1,0 +1,65 @@
+# ═══════════════════════════════════════════════════════════════════════════
+# @reinvention-ai/integration-hub
+# Enterprise integration platform for AI workflows
+# ═══════════════════════════════════════════════════════════════════════════
+
+[project]
+name = "reinvention-ai-integration-hub"
+version = "0.1.0"
+description = "Enterprise integration platform for connecting AI workflows with external systems and services"
+readme = "README.md"
+license = { text = "UNLICENSED" }
+requires-python = ">=3.11"
+authors = [
+    { name = "Reinvention.AI Team", email = "team@reinvention.ai" }
+]
+keywords = ["ai", "integration", "api", "webhooks", "enterprise"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "License :: Other/Proprietary License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Typing :: Typed",
+]
+
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "httpx>=0.28.0",
+    "pydantic>=2.10.0",
+    "pydantic-settings>=2.7.0",
+    "structlog>=24.4.0",
+    "tenacity>=9.0.0",
+    "cryptography>=44.0.0",
+    "temporalio>=1.7.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+    "pytest-asyncio>=0.24.0",
+    "pytest-cov>=6.0.0",
+    "respx>=0.22.0",
+]
+
+[project.urls]
+Homepage = "https://reinvention.ai/products/integration-hub"
+Repository = "https://github.com/reinvention-ai/reinvention.ai.workspace"
+Documentation = "https://docs.reinvention.ai/integration-hub"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/reinvention_ai_integration_hub"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "/src",
+    "/tests",
+    "/README.md",
+]
+

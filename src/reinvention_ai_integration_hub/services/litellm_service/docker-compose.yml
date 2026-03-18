@@ -1,0 +1,105 @@
+version: '3.8'
+
+services:
+  # PostgreSQL Database
+  postgres:
+    image: postgres:14-alpine
+    container_name: litellm-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres123
+      POSTGRES_DB: litellm_db
+      PGDATA: /var/lib/postgresql/data/pgdata
+    ports:
+      - '5432:5432'
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U postgres']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - litellm-network
+
+  # LiteLLM Proxy Server
+  litellm:
+    image: ghcr.io/berriai/litellm:main-latest
+    container_name: litellm-proxy
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - '4000:4000'
+    env_file:
+      - .env
+    environment:
+      # Database
+      DATABASE_URL: postgresql://postgres:postgres123@postgres:5432/litellm_db
+
+      # Server Settings
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-sk-1234}
+      LITELLM_PORT: 4000
+      LITELLM_HOST: 0.0.0.0
+
+      # Admin UI
+      UI_USERNAME: ${UI_USERNAME:-admin}
+      UI_PASSWORD: ${UI_PASSWORD:-admin123}
+
+      # Logging
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      LITELLM_LOG: DEBUG
+
+      # Model Storage
+      STORE_MODEL_IN_DB: 'false'
+
+      # Provider API Keys (from .env)
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
+      AWS_REGION_NAME: ${AWS_REGION_NAME:-us-east-1}
+      GROQ_API_KEY: ${GROQ_API_KEY}
+      OPENAI_API_KEY: ${OPENAI_API_KEY}
+      GEMINI_API_KEY: ${GEMINI_API_KEY}
+    volumes:
+      - ./server/config.yaml:/app/config.yaml:ro
+      - ./healthcheck.py:/app/healthcheck.py:ro
+      - litellm_data:/app/data
+    command: |
+      --config /app/config.yaml
+      --host 0.0.0.0
+      --port 4000
+    healthcheck:
+      test: ['CMD', 'python3', '/app/healthcheck.py']
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    networks:
+      - litellm-network
+
+  # MCP Config Sync (runs once on startup)
+  mcp-sync:
+    build:
+      context: .
+      dockerfile: Dockerfile.sync
+    container_name: litellm-mcp-sync
+    depends_on:
+      litellm:
+        condition: service_healthy
+    environment:
+      LITELLM_API_KEY: ${LITELLM_MASTER_KEY:-sk-1234}
+    networks:
+      - litellm-network
+    restart: 'no' # Run once and exit
+
+volumes:
+  postgres_data:
+    driver: local
+  litellm_data:
+    driver: local
+
+networks:
+  litellm-network:
+    driver: bridge

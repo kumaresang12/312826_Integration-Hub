@@ -1,0 +1,38 @@
+# Journey Builder API Requirements
+
+# FastAPI Framework
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+python-multipart>=0.0.6
+
+# Database
+sqlalchemy>=2.0.25
+psycopg2-binary>=2.9.10
+alembic>=1.13.1
+
+# HTTP Requests
+requests>=2.31.0
+httpx>=0.26.0
+aiohttp
+
+# Keycloak JWT authentication
+PyJWT[cryptography]>=2.8.0
+
+# A2A Protocol SDK (Agent-to-Agent communication)
+a2a-sdk[http-server]>=0.3.23
+
+# Temporal (workflow orchestration)
+temporalio>=1.7.0
+
+# Pydantic
+pydantic>=2.10.0
+
+# Logging
+python-json-logger>=2.0.7
+
+# Environment
+python-dotenv>=1.0.0
+
+# Testing (optional)
+pytest>=7.4.4
+pytest-asyncio>=0.23.3

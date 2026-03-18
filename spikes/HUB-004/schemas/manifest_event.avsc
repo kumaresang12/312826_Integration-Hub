@@ -1,0 +1,97 @@
+{
+  "type": "record",
+  "name": "ManifestEvent",
+  "namespace": "com.skyhigh.events",
+  "doc": "Manifest journey and step events with correlation IDs. Single schema for journey.started/completed/failed and step.started/completed/failed. Evolve with optional fields only.",
+  "fields": [
+    {
+      "name": "event_type",
+      "type": "string",
+      "doc": "journey.started | journey.completed | journey.failed | step.started | step.completed | step.failed"
+    },
+    {
+      "name": "timestamp",
+      "type": "string",
+      "doc": "ISO 8601 timestamp"
+    },
+    {
+      "name": "correlation_ids",
+      "type": {
+        "type": "record",
+        "name": "CorrelationIds",
+        "fields": [
+          { "name": "tenant_id", "type": "string" },
+          { "name": "journey_id", "type": "string" },
+          { "name": "workflow_run_id", "type": "string" },
+          { "name": "trace_id", "type": "string" }
+        ]
+      }
+    },
+    {
+      "name": "journey_type",
+      "type": ["null", "string"],
+      "default": null,
+      "doc": "linear | branching | looping | hitl"
+    },
+    {
+      "name": "payload",
+      "type": {
+        "type": "record",
+        "name": "ManifestEventPayload",
+        "fields": [
+          { "name": "plan_name", "type": ["null", "string"], "default": null },
+          { "name": "plan_description", "type": ["null", "string"], "default": null },
+          { "name": "step_count", "type": ["null", "int"], "default": null },
+          { "name": "total_duration_ms", "type": ["null", "double"], "default": null },
+          { "name": "steps_completed", "type": ["null", "int"], "default": null },
+          { "name": "error_message", "type": ["null", "string"], "default": null },
+          { "name": "failed_step_id", "type": ["null", "string"], "default": null },
+          { "name": "step_id", "type": ["null", "string"], "default": null },
+          { "name": "step_name", "type": ["null", "string"], "default": null },
+          { "name": "action", "type": ["null", "string"], "default": null },
+          { "name": "step_index", "type": ["null", "int"], "default": null },
+          { "name": "duration_ms", "type": ["null", "double"], "default": null },
+          {
+            "name": "result",
+            "type": ["null", { "type": "map", "values": "string" }],
+            "default": null
+          },
+          { "name": "entry_step_id", "type": ["null", "string"], "default": null },
+          { "name": "journey_version", "type": ["null", "string"], "default": null },
+          {
+            "name": "metadata",
+            "type": ["null", { "type": "map", "values": "string" }],
+            "default": null
+          },
+          {
+            "name": "executed_step_ids",
+            "type": ["null", { "type": "array", "items": "string" }],
+            "default": null
+          },
+          {
+            "name": "final_result",
+            "type": ["null", { "type": "map", "values": "string" }],
+            "default": null
+          },
+          { "name": "steps_completed_before_failure", "type": ["null", "int"], "default": null },
+          {
+            "name": "execution_path",
+            "type": ["null", { "type": "array", "items": "string" }],
+            "default": null
+          },
+          { "name": "tool", "type": ["null", "string"], "default": null },
+          {
+            "name": "tool_params",
+            "type": ["null", { "type": "map", "values": "string" }],
+            "default": null
+          },
+          { "name": "step_kind", "type": ["null", "string"], "default": null },
+          { "name": "next_step_id", "type": ["null", "string"], "default": null },
+          { "name": "edge_condition", "type": ["null", "string"], "default": null },
+          { "name": "error_type", "type": ["null", "string"], "default": null },
+          { "name": "retry_count", "type": ["null", "int"], "default": null }
+        ]
+      }
+    }
+  ]
+}

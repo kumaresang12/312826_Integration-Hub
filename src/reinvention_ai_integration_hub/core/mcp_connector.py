@@ -1,0 +1,588 @@
+"""
+MCP Connector
+HTTP-based connector for LiteLLM proxy with MCP server integration.
+
+Tools are fetched dynamically from LiteLLM's MCP registry at runtime.
+No tool definitions are hardcoded — any MCP tool registered in LiteLLM
+is automatically available to the LLM.
+"""
+
+import asyncio
+import json
+import logging
+import time
+from collections.abc import AsyncIterator
+
+import requests
+from fastapi import HTTPException
+from models.chat_completion import ChatCompletionRequest, ChatCompletionResponse
+from models.tenant_config import TenantConfig
+
+logger = logging.getLogger(__name__)
+
+# Retry configuration for LiteLLM connection timeouts
+MAX_RETRIES = 3
+RETRY_DELAY_SECONDS = 2  # Initial delay, increases exponentially
+
+# ---------------------------------------------------------------------------
+# Module-level MCP tool registry cache
+# Shared across all MCPConnector instances. Populated on first request,
+# refreshed after TTL expires. MCPExecutor reads tool_server_map via
+# get_tool_server_map() to route execution to the correct MCP server.
+# ---------------------------------------------------------------------------
+_mcp_tool_registry: dict = {
+    "tools": [],  # OpenAI-format tool definitions
+    "tool_server_map": {},  # tool_name → server_id
+    "last_fetched": 0.0,
+    "ttl_seconds": 300,  # refresh every 5 minutes
+}
+
+
+def get_tool_server_map() -> dict[str, str]:
+    """Return the current tool_name → server_id mapping.
+
+    Called by MCPExecutor to resolve which MCP server owns a tool.
+    """
+    return _mcp_tool_registry["tool_server_map"]
+
+
+class MCPConnector:
+    """HTTP-based connector for LiteLLM with MCP backend"""
+
+    def __init__(
+        self,
+        tenant_config: TenantConfig,
+        transaction_id: str | None = None,
+        product_caller: str | None = None,
+        include_mcp_tools: bool = True,
+    ):
+        """
+        Initialize MCP Connector
+
+        Args:
+            tenant_config: Tenant configuration with LiteLLM and MCP details
+            transaction_id: Transaction ID for tracking
+            product_caller: Product caller identifier
+            include_mcp_tools: Whether to inject MCP tools into the payload.
+                Set to False for pure text-in/JSON-out calls (e.g. agent matching)
+                to avoid unnecessary token overhead and latency.
+        """
+        self.tenant_config = tenant_config
+        self.proxy_url = tenant_config.litellm_proxy_url.rstrip("/")
+        self.api_key = tenant_config.litellm_api_key
+        self.mcp_server_urls = tenant_config.mcp_server_urls
+        self.transaction_id = transaction_id
+        self.product_caller = product_caller
+        self.include_mcp_tools = include_mcp_tools
+        self.timeout = 120  # Default timeout in seconds for HTTP requests
+
+        logger.info(
+            f"Initialized MCP Connector - proxy: {self.proxy_url}"
+            + (" (tools disabled)" if not include_mcp_tools else "")
+        )
+
+    def _get_headers(self) -> dict:
+        """Get request headers"""
+        headers = {"Content-Type": "application/json"}
+
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+
+        if self.transaction_id:
+            headers["x-transactionId"] = self.transaction_id
+
+        if self.product_caller:
+            headers["x-productCaller"] = self.product_callers
+
+        return headers
+
+    # ------------------------------------------------------------------
+    # Dynamic MCP tool discovery
+    # ------------------------------------------------------------------
+    def _fetch_mcp_tools(self) -> list[dict]:
+        """Fetch all registered MCP tools from LiteLLM and cache them.
+
+        Queries /v1/mcp/server to discover servers, then /mcp-rest/tools/list
+        for each server. Results are cached module-wide for `ttl_seconds`.
+        Returns tools in OpenAI function-calling format.
+        """
+        global _mcp_tool_registry
+
+        now = time.time()
+        cache_age = now - _mcp_tool_registry["last_fetched"]
+        if (
+            _mcp_tool_registry["tools"]
+            and cache_age < _mcp_tool_registry["ttl_seconds"]
+        ):
+            logger.debug(
+                f"Using cached MCP tools ({len(_mcp_tool_registry['tools'])} tools, "
+                f"age={cache_age:.0f}s)"
+            )
+            return _mcp_tool_registry["tools"]
+
+        headers = self._get_headers()
+        openai_tools: list[dict] = []
+        server_map: dict[str, str] = {}
+
+        try:
+            # Step 1 — discover all registered MCP servers
+            servers_url = f"{self.proxy_url}/v1/mcp/server"
+            logger.info(f"Fetching MCP servers from {servers_url}")
+            servers_resp = requests.get(servers_url, headers=headers, timeout=15)
+            servers_resp.raise_for_status()
+            servers_data = servers_resp.json()
+
+            # Handle both flat list and wrapped {"data": [...]} responses
+            if isinstance(servers_data, list):
+                servers = servers_data
+            elif isinstance(servers_data, dict):
+                servers = servers_data.get("data", servers_data.get("servers", []))
+            else:
+                servers = []
+
+            logger.info(f"Discovered {len(servers)} MCP server(s) in LiteLLM")
+
+            # Step 2 — for each server, list its tools
+            for server in servers:
+                server_id = server.get("server_id") or server.get("id")
+                server_name = server.get("server_name") or server.get("name", server_id)
+                if not server_id:
+                    logger.warning(f"Skipping server with no id: {server}")
+                    continue
+
+                try:
+                    tools_url = f"{self.proxy_url}/mcp-rest/tools/list"
+                    tools_resp = requests.get(
+                        tools_url,
+                        params={"server_id": server_id},
+                        headers=headers,
+                        timeout=15,
+                    )
+                    tools_resp.raise_for_status()
+                    tools_data = tools_resp.json()
+
+                    if isinstance(tools_data, list):
+                        tools_list = tools_data
+                    elif isinstance(tools_data, dict):
+                        tools_list = tools_data.get("tools", [])
+                    else:
+                        tools_list = []
+
+                    for tool in tools_list:
+                        tool_name = tool.get("name")
+                        if not tool_name:
+                            continue
+
+                        openai_tool = {
+                            "type": "function",
+                            "function": {
+                                "name": tool_name,
+                                "description": tool.get("description", ""),
+                                "parameters": tool.get(
+                                    "inputSchema",
+                                    {"type": "object", "properties": {}},
+                                ),
+                            },
+                        }
+                        openai_tools.append(openai_tool)
+                        server_map[tool_name] = server_id
+
+                    logger.info(
+                        f"  Server '{server_name}' ({server_id}): {len(tools_list)} tool(s)"
+                    )
+
+                except Exception as exc:
+                    logger.warning(
+                        f"Failed to fetch tools from server '{server_name}' ({server_id}): {exc}"
+                    )
+
+            # Update cache
+            _mcp_tool_registry["tools"] = openai_tools
+            _mcp_tool_registry["tool_server_map"] = server_map
+            _mcp_tool_registry["last_fetched"] = now
+
+            tool_names = list(server_map.keys())
+            logger.info(
+                f"MCP tool registry refreshed: {len(openai_tools)} tool(s) "
+                f"from {len(servers)} server(s) — {tool_names}"
+            )
+
+        except Exception as exc:
+            logger.error(f"Failed to fetch MCP servers from LiteLLM: {exc}")
+            if _mcp_tool_registry["tools"]:
+                logger.info("Falling back to previously cached MCP tools")
+                return _mcp_tool_registry["tools"]
+
+        return openai_tools
+
+    # ------------------------------------------------------------------
+    # Payload construction
+    # ------------------------------------------------------------------
+    def _build_payload(
+        self, request: ChatCompletionRequest, stream: bool = False
+    ) -> dict:
+        """Build request payload, injecting dynamically discovered MCP tools."""
+        payload = request.model_dump(exclude_none=True, exclude={"documents"})
+        payload["stream"] = stream
+
+        payload.pop("agentic_mode", None)
+        payload.pop("journey_builder_mode", None)
+        payload.pop("planning_mode", None)
+        payload.pop("chat_id", None)
+
+        # Model-specific parameter filtering
+        # Claude/Anthropic models don't support several OpenAI-specific parameters
+        model_name = payload.get("model", "").lower()
+        if any(
+            name in model_name
+            for name in ["claude", "sonnet", "opus", "haiku", "anthropic"]
+        ):
+            payload.pop("top_p", None)
+            payload.pop("presence_penalty", None)
+            payload.pop("frequency_penalty", None)
+            logger.debug(f"Removed top_p for Anthropic model: {model_name}")
+
+        if any(
+            name in model_name
+            for name in ["claude", "sonnet", "opus", "haiku", "anthropic"]
+        ):
+            # These parameters are not supported by Claude/Anthropic models
+            unsupported_params = [
+                "top_p",
+                "presence_penalty",
+                "frequency_penalty",
+                "n",
+                "user",
+            ]
+            removed_params = []
+            for param in unsupported_params:
+                if param in payload:
+                    removed_params.append(f"{param}={payload[param]}")
+                    payload.pop(param, None)
+
+            if removed_params:
+                logger.info(
+                    f"Removed Claude-unsupported parameters from payload for {model_name}: "
+                    f"{', '.join(removed_params)}"
+                )
+
+        # Inject dynamically discovered MCP tools (skipped for tool-free callers)
+        if self.include_mcp_tools:
+            mcp_tools = self._fetch_mcp_tools()
+            if mcp_tools:
+                payload["tools"] = mcp_tools
+                logger.info(
+                    f"Injected {len(mcp_tools)} dynamic MCP tool(s) into payload: "
+                    f"{[t['function']['name'] for t in mcp_tools]}"
+                )
+            else:
+                logger.warning(
+                    "No MCP tools discovered — LLM will respond without tool calling"
+                )
+        else:
+            logger.debug("MCP tool injection skipped (include_mcp_tools=False)")
+
+        return payload
+
+    async def chat_completion(
+        self, request: ChatCompletionRequest
+    ) -> ChatCompletionResponse:
+        """
+        Create chat completion via LiteLLM proxy with MCP backend
+
+        Args:
+            request: Chat completion request
+
+        Returns:
+            ChatCompletionResponse
+        """
+        try:
+            url = f"{self.proxy_url}/chat/completions"
+            headers = self._get_headers()
+            payload = self._build_payload(request, stream=False)
+
+            # Log payload details for debugging (truncate large payloads)
+            payload_summary = {
+                "model": payload.get("model"),
+                "num_messages": len(payload.get("messages", [])),
+                "has_tools": "tools" in payload,
+                "num_tools": len(payload.get("tools", [])) if "tools" in payload else 0,
+                "temperature": payload.get("temperature"),
+                "max_tokens": payload.get("max_tokens"),
+                "stream": payload.get("stream"),
+            }
+            logger.info(
+                f"[ChatCompletion] Sending request to LiteLLM: {payload_summary}"
+            )
+
+            # Make async request
+            loop = asyncio.get_event_loop()
+            response = await loop.run_in_executor(
+                None,
+                lambda: requests.post(
+                    url, json=payload, headers=headers, timeout=self.timeout
+                ),
+            )
+
+            response.raise_for_status()
+
+            # Parse response
+            result = response.json()
+            print(result)
+
+            # Convert to ChatCompletionResponse
+            completion_response = ChatCompletionResponse(**result)
+
+            logger.info("Chat completion successful")
+            print(completion_response)
+            return completion_response
+
+        except requests.exceptions.HTTPError as e:
+            status_code = e.response.status_code if e.response else 500
+
+            # Extract detailed error information from LiteLLM response
+            error_detail = {}
+            error_text = ""
+            try:
+                if e.response:
+                    error_detail = e.response.json()
+                    error_text = f"Response body: {error_detail}"
+            except:
+                if e.response:
+                    error_text = (
+                        f"Response text: {e.response.text[:500]}"  # First 500 chars
+                    )
+                else:
+                    error_text = str(e)
+
+            # Log comprehensive error details
+            logger.error(
+                f"[ChatCompletion] HTTP {status_code} error from LiteLLM:\n"
+                f"  URL: {url}\n"
+                f"  Model: {request.model}\n"
+                f"  Message count: {len(request.messages)}\n"
+                f"  Error: {e!s}\n"
+                f"  {error_text}"
+            )
+
+            # If we have detailed error, use it; otherwise create generic message
+            if error_detail:
+                detail_msg = error_detail
+            else:
+                detail_msg = f"LiteLLM error: {error_text}"
+
+            raise HTTPException(status_code=status_code, detail=detail_msg)
+
+        except requests.exceptions.RequestException as e:
+            logger.error(
+                f"[ChatCompletion] Request error connecting to LiteLLM:\n"
+                f"  URL: {url}\n"
+                f"  Error: {e!s}"
+            )
+            raise HTTPException(
+                status_code=503, detail=f"Cannot connect to LiteLLM proxy: {e!s}"
+            )
+
+        except Exception as e:
+            logger.error(
+                f"[ChatCompletion] Unexpected error in chat completion:\n"
+                f"  Model: {request.model}\n"
+                f"  Error type: {type(e).__name__}\n"
+                f"  Error: {e!s}",
+                exc_info=True,
+            )
+            raise HTTPException(status_code=500, detail=f"Internal error: {e!s}")
+
+    async def _retry_with_backoff(
+        self, async_generator_fn, *args, max_retries=MAX_RETRIES, retry_delay=RETRY_DELAY_SECONDS
+    ) -> AsyncIterator[str]:
+        """
+        Retry wrapper for streaming calls with exponential backoff.
+        
+        When a timeout or connection error occurs, waits and retries the request.
+        On success, yields all content. On final failure, yields error message.
+        
+        Retriable errors (caught and retried):
+        - requests.exceptions.Timeout
+        - requests.exceptions.ConnectionError
+        
+        Non-retriable errors (yielded immediately):
+        - requests.exceptions.HTTPError (4xx, 5xx status codes)
+        - All other exceptions
+        
+        Args:
+            async_generator_fn: Async generator function to call (e.g., _make_streaming_request)
+            *args: Arguments to pass to the generator function (typically the request)
+            max_retries: Number of retry attempts
+            retry_delay: Initial delay in seconds (doubles on each retry)
+        
+        Yields:
+            SSE-formatted strings, or error JSON on failure
+        """
+        attempt = 0
+        last_error = None
+        request = args[0] if args else None
+        
+        while attempt < max_retries:
+            attempt += 1
+            try:
+                async for chunk in async_generator_fn(*args):
+                    yield chunk
+                # Success - exit the retry loop
+                return
+                
+            except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as e:
+                last_error = e
+                if attempt < max_retries:
+                    wait_time = retry_delay * (2 ** (attempt - 1))  # Exponential backoff: 2, 4, 8 seconds
+                    logger.warning(
+                        f"[RETRY][mcp_connector] Timeout/connection error "
+                        f"(attempt {attempt}/{max_retries}): {e!s}\n"
+                        f"                     Retrying in {wait_time}s..."
+                    )
+                    await asyncio.sleep(wait_time)
+                    continue
+                else:
+                    # All retries exhausted
+                    logger.error(
+                        f"[RETRY][mcp_connector] All {max_retries} retry attempts "
+                        f"failed for LiteLLM request.\n"
+                        f"                     Last error: {e!s}\n"
+                        f"                     Giving up and returning error to client."
+                    )
+                    error_msg = {
+                        "error": f"LiteLLM connection timeout after {max_retries} retries. The service may be temporarily unavailable. Please try again."
+                    }
+                    yield f"data: {json.dumps(error_msg)}\n\n"
+                    return
+                    
+            except requests.exceptions.HTTPError as e:
+                # Non-retriable HTTP errors (4xx, 5xx) - don't retry
+                status_code = e.response.status_code if e.response else 500
+                error_detail = {}
+                error_text = ""
+                
+                try:
+                    if e.response is not None:
+                        raw_body = e.response.content.decode("utf-8", errors="replace")
+                        error_text = f"Response body: {raw_body[:2000]}"
+                        try:
+                            error_detail = json.loads(raw_body)
+                        except json.JSONDecodeError:
+                            error_detail = {}
+                except Exception as read_err:
+                    error_text = f"Could not read response body: {read_err}"
+
+                if not error_text:
+                    error_text = str(e)
+
+                logger.error(
+                    f"[ChatCompletionStream] HTTP {status_code} error from LiteLLM (non-retriable):\n"
+                    f"                     Model: {request.model if request else 'unknown'}\n"
+                    f"                     Error: {e!s}\n"
+                    f"                     {error_text}"
+                )
+                
+                error_msg = {
+                    "error": f"LiteLLM error: {error_detail if error_detail else error_text}"
+                }
+                yield f"data: {json.dumps(error_msg)}\n\n"
+                return
+                
+            except Exception as e:
+                # Other non-retriable errors
+                logger.error(
+                    f"[ChatCompletionStream] Unexpected error in chat completion stream:\n"
+                    f"                     Error type: {type(e).__name__}\n"
+                    f"                     Error: {e!s}",
+                    exc_info=True,
+                )
+                error_msg = {"error": f"Internal error: {e!s}"}
+                yield f"data: {json.dumps(error_msg)}\n\n"
+                return
+
+    async def _make_streaming_request(
+        self, request: ChatCompletionRequest
+    ) -> AsyncIterator[str]:
+        """
+        Internal method that makes the actual streaming request to LiteLLM.
+        
+        This is called by chat_completion_stream, which wraps it with retry logic.
+        
+        Args:
+            request: Chat completion request
+        
+        Yields:
+            SSE-formatted strings
+            
+        Raises:
+            requests.exceptions.Timeout: On read timeout (retriable)
+            requests.exceptions.ConnectionError: On connection error (retriable)
+            requests.exceptions.HTTPError: On HTTP error (non-retriable)
+        """
+        url = f"{self.proxy_url}/chat/completions"
+        headers = self._get_headers()
+        payload = self._build_payload(request, stream=True)
+
+        # Log payload details for debugging
+        payload_summary = {
+            "model": payload.get("model"),
+            "num_messages": len(payload.get("messages", [])),
+            "has_tools": "tools" in payload,
+            "num_tools": len(payload.get("tools", [])) if "tools" in payload else 0,
+            "temperature": payload.get("temperature"),
+            "max_tokens": payload.get("max_tokens"),
+            "stream": payload.get("stream"),
+        }
+        logger.info(
+            f"[ChatCompletionStream] Sending request to LiteLLM: {payload_summary}"
+        )
+        logger.debug(
+            f"[ChatCompletionStream] Full payload: {json.dumps(payload, default=str)}"
+        )
+
+        # Stream from LiteLLM
+        loop = asyncio.get_event_loop()
+        response = await loop.run_in_executor(
+            None,
+            lambda: requests.post(
+                url,
+                json=payload,
+                headers=headers,
+                timeout=self.timeout,
+                stream=True,
+            ),
+        )
+
+        response.raise_for_status()
+
+        # Stream SSE events
+        for line in response.iter_lines():
+            if line:
+                decoded_line = line.decode("utf-8")
+                if decoded_line.startswith("data: "):
+                    data_content = decoded_line[6:]
+                    if data_content.strip() != "[DONE]":
+                        yield f"data: {data_content}\n\n"
+
+        yield "data: [DONE]\n\n"
+
+    async def chat_completion_stream(
+        self, request: ChatCompletionRequest
+    ) -> AsyncIterator[str]:
+        """
+        Create streaming chat completion via LiteLLM proxy with MCP backend.
+        
+        Automatically retries on connection timeouts with exponential backoff.
+        Non-retriable errors (HTTP 400, 403, etc.) are returned immediately.
+
+        Args:
+            request: Chat completion request
+
+        Yields:
+            Server-Sent Events with retry logic
+        """
+        # Use the retry wrapper which will handle timeouts and connection errors
+        async for chunk in self._retry_with_backoff(self._make_streaming_request, request):
+            yield chunk
+

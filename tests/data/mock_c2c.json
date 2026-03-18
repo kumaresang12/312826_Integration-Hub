@@ -1,0 +1,74 @@
+[
+  {
+    "Phase": "Diagnose",
+    "Step No.": "Step: 1",
+    "Step Name": "Assess current collect-to-cash workflow",
+    "Description": "Conduct discovery sessions with order management, billing, and collections teams to document the end-to-end collect-to-cash process. Capture system touchpoints, manual interventions, SLA breaches, and tooling gaps across regions. Identify stakeholders owning upstream order capture, invoicing, cash application, and dispute resolution."
+  },
+  {
+    "Phase": "Diagnose",
+    "Step No.": "Step: 2",
+    "Step Name": "Analyze process performance metrics",
+    "Description": "Compile historical KPIs such as days sales outstanding (DSO), dispute cycle time, unapplied cash volume, and automation coverage. Benchmark metrics against industry peers and internal targets. Highlight bottlenecks preventing cash acceleration and quantify financial leakage due to errors or delays."
+  },
+  {
+    "Phase": "Diagnose",
+    "Step No.": "Step: 3",
+    "Step Name": "Identify automation and AI opportunities",
+    "Description": "Map moments in the collect-to-cash workflow where automation, intelligent document processing, or AI classification can remove manual effort (e.g., invoice exception triage, remittance matching, dispute categorisation). Prioritise opportunities based on value, feasibility, and data availability."
+  },
+  {
+    "Phase": "Design",
+    "Step No.": "Step: 4",
+    "Step Name": "Draft target operating model",
+    "Description": "Co-create a future-state operating model outlining streamlined process orchestration, shared services roles, automation handoffs, and exception playbooks. Document required governance, KPIs, and technology enablers for a sustainable automation-led collect-to-cash function."
+  },
+  {
+    "Phase": "Design",
+    "Step No.": "Step: 5",
+    "Step Name": "Define automation solution architecture",
+    "Description": "Design the reference architecture for cash application automation, dispute management, and credit risk insights. Specify integrations with ERP, CRM, payment gateways, and AI services. Choose platform components for workflow orchestration, bot execution, and analytics dashboards."
+  },
+  {
+    "Phase": "Design",
+    "Step No.": "Step: 6",
+    "Step Name": "Create phased implementation roadmap",
+    "Description": "Build a multi-wave roadmap detailing automation sprints, data readiness tasks, change enablement, and KPI milestones. Sequence quick wins (e.g., remittance matching bots) ahead of advanced AI use cases (predictive dispute resolution) to deliver early value while scaling capabilities."
+  },
+  {
+    "Phase": "Deliver",
+    "Step No.": "Step: 7",
+    "Step Name": "Implement automation pilots",
+    "Description": "Configure and deploy prioritized automations for critical collect-to-cash steps such as invoice exception routing and payment posting. Validate bots in sandbox environments, run user acceptance tests with finance SMEs, and capture feedback for refinement before production rollout."
+  },
+  {
+    "Phase": "Deliver",
+    "Step No.": "Step: 8",
+    "Step Name": "Integrate AI-driven insights",
+    "Description": "Operationalise AI models for dispute prediction, cash forecasting, and client segmentation. Embed insights into collector workflows, dashboards, and escalation alerts. Establish monitoring to track model performance, fairness, and data drifts affecting business outcomes."
+  },
+  {
+    "Phase": "Deliver",
+    "Step No.": "Step: 9",
+    "Step Name": "Prepare executive communication assets",
+    "Description": "Develop executive-ready materials summarising value realised, financial impact, adoption metrics, and next-wave opportunities. Tailor messaging for CFO, operations leadership, and regional stakeholders. Consolidate success stories and client testimonials for change advocacy."
+  },
+  {
+    "Phase": "Stabilise",
+    "Step No.": "Step: 10",
+    "Step Name": "Orchestrate change management",
+    "Description": "Run training sessions for collections, billing, and customer service teams on new digital workflows. Provide job aids, knowledge articles, and office hours support. Track adoption, gather feedback, and iterate on automation configurations to maximise user satisfaction."
+  },
+  {
+    "Phase": "Stabilise",
+    "Step No.": "Step: 11",
+    "Step Name": "Monitor performance and optimise",
+    "Description": "Stand up control tower dashboards tracking DSO, unapplied cash, automation success rates, and exception backlogs. Facilitate weekly performance huddles to review metrics, identify root causes, and prioritise optimisation experiments (e.g., new bot scripts, policy adjustments)."
+  },
+  {
+    "Phase": "Stabilise",
+    "Step No.": "Step: 12",
+    "Step Name": "Institutionalise continuous improvement",
+    "Description": "Create a governance forum aligning finance, IT, and operations leaders around the collect-to-cash transformation. Define intake processes for new automation ideas, funding models, and innovation backlog prioritisation. Document lessons learned and roll out capability maturity assessments to sustain momentum."
+  }
+]

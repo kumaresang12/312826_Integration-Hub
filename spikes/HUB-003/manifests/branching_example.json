@@ -1,0 +1,66 @@
+{
+  "id": "branching-sample-001",
+  "name": "Branching Test and Deploy Pipeline",
+  "version": "1.0.0",
+  "description": "Branch based on test outcome: deploy on success, open bug and notify on failure.",
+  "type": "branching",
+  "entry": "run_tests",
+  "steps": [
+    {
+      "id": "run_tests",
+      "name": "Run Tests",
+      "kind": "task",
+      "tool": "ci.run_tests",
+      "params": {
+        "suite": "full"
+      },
+      "conditions": {
+        "on_success": "deploy",
+        "on_failure": "open_bug"
+      }
+    },
+    {
+      "id": "deploy",
+      "name": "Deploy to Staging",
+      "kind": "task",
+      "tool": "cd.deploy",
+      "params": {
+        "environment": "staging"
+      },
+      "next": "notify_success"
+    },
+    {
+      "id": "notify_success",
+      "name": "Notify Success",
+      "kind": "task",
+      "tool": "notifications.send",
+      "params": {
+        "channel": "slack",
+        "severity": "info"
+      }
+    },
+    {
+      "id": "open_bug",
+      "name": "Open Bug",
+      "kind": "task",
+      "tool": "tracker.create_ticket",
+      "params": {
+        "project": "ENG",
+        "type": "bug"
+      },
+      "next": "notify_failure"
+    },
+    {
+      "id": "notify_failure",
+      "name": "Notify Failure",
+      "kind": "task",
+      "tool": "notifications.send",
+      "params": {
+        "channel": "slack",
+        "severity": "error"
+      }
+    }
+  ]
+}
+
+

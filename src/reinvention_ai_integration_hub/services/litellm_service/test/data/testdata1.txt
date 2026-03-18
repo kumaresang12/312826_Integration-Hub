@@ -1,0 +1,36 @@
+ 
+Agent: Thank you for calling ABC Bank, my name is AGENT NAME, how can I help you today?
+
+Customer: Hi AGENT NAME, I'm CUSTOMER NAME. I'm calling because I need to change my banking PIN. 
+
+Agent: No problem CUSTOMER NAME, I can definitely help with that. Can you confirm your date of birth for verification please?
+
+responseTime: 11
+
+Customer: Sure, it's DOB. 
+
+Agent: Thank you. Let me just pull up your account here. Okay, I see you currently have a 4 digit PIN. Would you like to change to another 4 digit PIN or go up to a 6 digit PIN for higher security?
+
+responseTime: 100
+
+Customer: I think I'd like to go with a 6 digit PIN please. 
+
+Agent: Sounds good. I'll just need you to provide your new 6 digit PIN to me now and then again to confirm it. 
+
+responseTime: 126
+
+Customer: Okay, the new PIN will be 123456. 
+
+Agent: Thank you, can you please confirm that new 6 digit PIN again?
+
+responseTime: 110
+
+Customer: Yes, confirming 123456.
+
+Agent: Perfect, thank you CUSTOMER NAME. I have updated your PIN in our system. Please allow up to 24 hours for the change to fully process, but you should be able to use your new PIN immediately. Is there anything else I can assist you with today?
+
+responseTime: 19
+
+Customer: No that's all, thank you for your help!
+
+Agent: You're very welcome. Thank you for calling ABC Bank, have a great rest of your day!

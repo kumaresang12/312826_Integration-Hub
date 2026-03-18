@@ -1,0 +1,32 @@
+{
+  "tenant_key": "sk-kH140kSCzRGFBOZ5Z...",
+  "proxy_url": "http://localhost:4000",
+  "test_timestamp": "2026-01-12T14:04:56.409628",
+  "total_tests": 2,
+  "successful": 2,
+  "failed": 0,
+  "metrics": [
+    {
+      "test_number": 1,
+      "model": "bedrock-claude-3-haiku",
+      "success": true,
+      "duration_seconds": 5.199936,
+      "prompt_tokens": 151,
+      "completion_tokens": 102,
+      "total_tokens": 253,
+      "summary": "The key points from the customer service transcript are:\n\n1. The meeting was a Q1 planning session attended by the Product Manager, Engineering Lead, and Design Lead.\n2. The main objectives discussed were the engineering team's priorities, including completing the migration to a new microservices architecture, improving the performance of the mobile app, and implementing new security features.\n3. The team also discussed the design roadmap, which focused on improving the user interface and incorporating customer feedback.",
+      "timestamp": "2026-01-12T14:04:48.491379"
+    },
+    {
+      "test_number": 2,
+      "model": "groq-llama-3.1-8b",
+      "success": true,
+      "duration_seconds": 2.710305,
+      "prompt_tokens": 168,
+      "completion_tokens": 87,
+      "total_tokens": 255,
+      "summary": "Here's a summary of the customer service transcript in 3 sentences:\n\nA Q1 planning session was held on January 10, 2026, among Sarah (Product Manager), John (Engineering Lead), and Maria (Design Lead). The session focused on reviewing key objectives for the quarter, with John representing the engineering perspective. John mentioned that the top engineering priority for Q1 is completing the migration to a new microservices architecture.",
+      "timestamp": "2026-01-12T14:04:53.696275"
+    }
+  ]
+}

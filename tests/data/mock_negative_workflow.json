@@ -1,0 +1,50 @@
+[
+  {
+    "Step No.": "Step: 1",
+    "Step Name": "Market research and competitive analysis",
+    "Description": "Conduct comprehensive market research to understand the medical device landscape. Analyze competitor products, market trends, and customer needs. Gather data on market size, growth potential, and key market segments. Create detailed reports on competitive positioning and identify market gaps and opportunities.",
+    "Pre-Requisite": null
+  },
+  {
+    "Step No.": "Step: 2",
+    "Step Name": "FDA regulatory compliance assessment",
+    "Description": "Perform a comprehensive FDA regulatory compliance assessment for the medical device. Determine the appropriate FDA classification (Class I, II, or III) and required regulatory pathway (510(k), PMA, or De Novo). Review and ensure compliance with 21 CFR Part 820 Quality System Regulations. Prepare regulatory strategy documentation including pre-submission meetings with FDA. Conduct gap analysis against ISO 13485 medical device quality management standards.",
+    "Pre-Requisite": "Step: 1"
+  },
+  {
+    "Step No.": "Step: 3",
+    "Step Name": "Clinical trial design and protocol development",
+    "Description": "Design and develop clinical trial protocols to demonstrate safety and efficacy of the medical device. Define study endpoints, patient inclusion/exclusion criteria, and statistical analysis plans. Prepare Investigational Device Exemption (IDE) applications. Establish clinical trial monitoring procedures and adverse event reporting systems. Coordinate with Institutional Review Boards (IRBs) for ethics approval. Develop case report forms and data management plans specific to medical device trials.",
+    "Pre-Requisite": "Step: 2"
+  },
+  {
+    "Step No.": "Step: 4",
+    "Step Name": "Product development and technical documentation",
+    "Description": "Develop comprehensive technical documentation for the medical device including design history file, device master record, and device history record. Create detailed specifications, engineering drawings, and manufacturing procedures. Document risk management activities following ISO 14971. Prepare software documentation if applicable, including software requirements specifications and verification/validation protocols. Develop user manuals and training materials.",
+    "Pre-Requisite": "Step: 1"
+  },
+  {
+    "Step No.": "Step: 5",
+    "Step Name": "Biocompatibility and sterilization validation",
+    "Description": "Conduct biocompatibility testing according to ISO 10993 standards to ensure the device materials are safe for patient contact. Perform chemical characterization, cytotoxicity, sensitization, and irritation testing. If applicable, conduct systemic toxicity and implantation studies. Validate sterilization processes (EtO, gamma radiation, or steam) according to ISO 11135, ISO 11137, or ISO 17665. Establish sterility assurance levels and conduct sterilization dose validation studies.",
+    "Pre-Requisite": "Step: 4"
+  },
+  {
+    "Step No.": "Step: 6",
+    "Step Name": "Manufacturing setup and quality system implementation",
+    "Description": "Establish manufacturing processes and implement quality management systems. Set up production lines with proper environmental controls and monitoring. Develop standard operating procedures for all manufacturing processes. Implement supplier qualification and incoming material inspection procedures. Establish process validation protocols and conduct installation qualification, operational qualification, and performance qualification (IQ/OQ/PQ) studies.",
+    "Pre-Requisite": "Step: 4"
+  },
+  {
+    "Step No.": "Step: 7",
+    "Step Name": "Marketing strategy and launch planning",
+    "Description": "Develop comprehensive marketing strategy for the medical device launch. Create value propositions tailored to different customer segments (hospitals, clinics, individual practitioners). Design marketing campaigns including digital marketing, trade shows, and medical conferences. Develop sales training materials and competitive positioning documents. Plan product launch events and coordinate with key opinion leaders in the medical community.",
+    "Pre-Requisite": "Step: 1"
+  },
+  {
+    "Step No.": "Step: 8",
+    "Step Name": "Post-market surveillance and adverse event monitoring",
+    "Description": "Establish post-market surveillance systems to monitor device performance and safety in real-world use. Implement Medical Device Reporting (MDR) procedures for adverse events and product complaints. Develop procedures for trend analysis of complaint data. Establish Corrective and Preventive Action (CAPA) systems. Plan for post-approval studies if required by FDA. Create vigilance reporting systems for international markets compliance with EU MDR and other global regulations.",
+    "Pre-Requisite": "Step: 6"
+  }
+]

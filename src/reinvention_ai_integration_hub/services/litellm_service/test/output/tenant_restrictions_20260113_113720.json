@@ -1,0 +1,96 @@
+{
+  "test_timestamp": "2026-01-13T11:37:20.204864",
+  "total_tests": 6,
+  "passed": 1,
+  "failed": 5,
+  "tenant_configuration": {
+    "tenant1": {
+      "name": "Tenant1 (AWS Bedrock Only)",
+      "allowed_models": ["bedrock-claude-3-5-sonnet", "bedrock-claude-3-haiku"],
+      "blocked_models": ["groq-llama-3.1-8b"]
+    },
+    "tenant3": {
+      "name": "Tenant3 (All Models - Bedrock + Groq)",
+      "allowed_models": [
+        "bedrock-claude-3-haiku",
+        "bedrock-claude-3-5-sonnet",
+        "groq-llama-3.1-8b"
+      ],
+      "blocked_models": []
+    }
+  },
+  "test_results": [
+    {
+      "tenant": "tenant1",
+      "tenant_name": "Tenant1 (AWS Bedrock Only)",
+      "model": "bedrock-claude-3-5-sonnet",
+      "expected_success": true,
+      "actual_success": false,
+      "test_passed": false,
+      "duration_seconds": 4.119207,
+      "timestamp": "2026-01-13T11:36:55.589039",
+      "message": "UNEXPECTED: Access blocked (expected allowed)",
+      "error": "HTTPConnectionPool(host='localhost', port=4000): Max retries exceeded with url: /chat/completions (Caused by NewConnectionError('<urllib3.connection.HTTPConnection object at 0x000001A9D78DD160>: Failed to establish a new connection: [WinError 10061] No connection could be made because the target machine actively refused it'))"
+    },
+    {
+      "tenant": "tenant1",
+      "tenant_name": "Tenant1 (AWS Bedrock Only)",
+      "model": "bedrock-claude-3-haiku",
+      "expected_success": true,
+      "actual_success": false,
+      "test_passed": false,
+      "duration_seconds": 4.085323,
+      "timestamp": "2026-01-13T11:36:59.713124",
+      "message": "UNEXPECTED: Access blocked (expected allowed)",
+      "error": "HTTPConnectionPool(host='localhost', port=4000): Max retries exceeded with url: /chat/completions (Caused by NewConnectionError('<urllib3.connection.HTTPConnection object at 0x000001A9D78525D0>: Failed to establish a new connection: [WinError 10061] No connection could be made because the target machine actively refused it'))"
+    },
+    {
+      "tenant": "tenant1",
+      "tenant_name": "Tenant1 (AWS Bedrock Only)",
+      "model": "groq-llama-3.1-8b",
+      "expected_success": false,
+      "actual_success": false,
+      "test_passed": true,
+      "duration_seconds": 4.102731,
+      "timestamp": "2026-01-13T11:37:03.801637",
+      "message": "Access blocked as expected",
+      "error": "HTTPConnectionPool(host='localhost', port=4000): Max retries exceeded with url: /chat/completions (Caused by NewConnectionError('<urllib3.connection.HTTPConnection object at 0x000001A9D7853110>: Failed to establish a new connection: [WinError 10061] No connection could be made because the target machine actively refused it'))"
+    },
+    {
+      "tenant": "tenant3",
+      "tenant_name": "Tenant3 (All Models - Bedrock + Groq)",
+      "model": "bedrock-claude-3-haiku",
+      "expected_success": true,
+      "actual_success": false,
+      "test_passed": false,
+      "duration_seconds": 4.092238,
+      "timestamp": "2026-01-13T11:37:07.905837",
+      "message": "UNEXPECTED: Access blocked (expected allowed)",
+      "error": "HTTPConnectionPool(host='localhost', port=4000): Max retries exceeded with url: /chat/completions (Caused by NewConnectionError('<urllib3.connection.HTTPConnection object at 0x000001A9D787B230>: Failed to establish a new connection: [WinError 10061] No connection could be made because the target machine actively refused it'))"
+    },
+    {
+      "tenant": "tenant3",
+      "tenant_name": "Tenant3 (All Models - Bedrock + Groq)",
+      "model": "bedrock-claude-3-5-sonnet",
+      "expected_success": true,
+      "actual_success": false,
+      "test_passed": false,
+      "duration_seconds": 4.074801,
+      "timestamp": "2026-01-13T11:37:11.999947",
+      "message": "UNEXPECTED: Access blocked (expected allowed)",
+      "error": "HTTPConnectionPool(host='localhost', port=4000): Max retries exceeded with url: /chat/completions (Caused by NewConnectionError('<urllib3.connection.HTTPConnection object at 0x000001A9D787BE10>: Failed to establish a new connection: [WinError 10061] No connection could be made because the target machine actively refused it'))"
+    },
+    {
+      "tenant": "tenant3",
+      "tenant_name": "Tenant3 (All Models - Bedrock + Groq)",
+      "model": "groq-llama-3.1-8b",
+      "expected_success": true,
+      "actual_success": false,
+      "test_passed": false,
+      "duration_seconds": 4.101466,
+      "timestamp": "2026-01-13T11:37:16.082998",
+      "message": "UNEXPECTED: Access blocked (expected allowed)",
+      "error": "HTTPConnectionPool(host='localhost', port=4000): Max retries exceeded with url: /chat/completions (Caused by NewConnectionError('<urllib3.connection.HTTPConnection object at 0x000001A9D79183B0>: Failed to establish a new connection: [WinError 10061] No connection could be made because the target machine actively refused it'))"
+    }
+  ]
+}

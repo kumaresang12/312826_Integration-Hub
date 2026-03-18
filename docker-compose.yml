@@ -1,0 +1,71 @@
+version: '3.8'
+
+services:
+  journey-builder-api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: journey-builder-api:latest
+    container_name: journey-builder-api
+    ports:
+      - "8000:8000"
+    environment:
+      # Core Configuration
+      - PYTHONUNBUFFERED=1
+      - LOG_LEVEL=${LOG_LEVEL:-info}
+      - APP_RELOAD=false
+      
+      # Skills Configuration
+      - USE_SKILL_BUILDER=${USE_SKILL_BUILDER:-true}
+      
+      # Database Configuration (Update with your values)
+      - DATABASE_URL=${DATABASE_URL:-postgresql://user:password@host:5432/database}
+      
+      # LiteLLM Configuration (Update with your values)
+      - LITELLM_PROXY_URL=${LITELLM_PROXY_URL:-http://litellm:4000}
+      - CHAT_MODEL=${CHAT_MODEL:-bedrock-claude-3-5-sonnet}
+      
+      # Optional: Agentic Mode
+      - AGENTIC_MODE_ENABLED=${AGENTIC_MODE_ENABLED:-true}
+    
+    # Optional: Mount skills directory for development (comment out for production)
+    # volumes:
+    #   - ./skills:/app/skills:ro
+    
+    restart: unless-stopped
+    
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    
+    # Resource limits (adjust as needed)
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 2G
+        reservations:
+          cpus: '1'
+          memory: 512M
+
+# Optional: Add other services (database, litellm, etc.)
+# Uncomment if you want to run supporting services locally
+#
+#  postgres:
+#    image: postgres:15-alpine
+#    container_name: journey-builder-postgres
+#    environment:
+#      - POSTGRES_USER=journey_builder
+#      - POSTGRES_PASSWORD=secure_password
+#      - POSTGRES_DB=journey_builder_db
+#    ports:
+#      - "5432:5432"
+#    volumes:
+#      - postgres_data:/var/lib/postgresql/data
+#    restart: unless-stopped
+#
+#volumes:
+#  postgres_data:

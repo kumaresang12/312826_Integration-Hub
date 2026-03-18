@@ -1,0 +1,159 @@
+openapi: 3.0.3
+info:
+  title: Journey Builder API
+  version: 1.0.0
+  description: |
+    FastAPI backend for streaming and non-streaming chat completions with tenant configuration, LiteLLM proxy, and MCP server integration.
+servers:
+  - url: http://localhost:8000
+paths:
+  /v1/chat/completions:
+    post:
+      summary: Standard chat completion
+      description: Create a chat completion using the model set in the environment variable.
+      tags:
+        - Chat
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChatCompletionRequest'
+      responses:
+        '200':
+          description: Chat completion response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatCompletionResponse'
+      parameters:
+        - in: header
+          name: tenant-id
+          required: true
+          schema:
+            type: string
+          description: Tenant identifier
+  /v1/chat/completions/stream:
+    post:
+      summary: Streaming chat completion
+      description: Create a streaming chat completion (Server-Sent Events) using the model set in the environment variable.
+      tags:
+        - Chat
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChatCompletionRequest'
+      responses:
+        '200':
+          description: Streaming chat completion response
+          content:
+            text/event-stream:
+              schema:
+                type: string
+      parameters:
+        - in: header
+          name: tenant-id
+          required: true
+          schema:
+            type: string
+          description: Tenant identifier
+components:
+  schemas:
+    ChatMessage:
+      type: object
+      properties:
+        role:
+          type: string
+          description: Role (system, user, assistant)
+        content:
+          type: string
+          description: Message content
+        name:
+          type: string
+          nullable: true
+          description: Sender name
+      required:
+        - role
+        - content
+    ChatCompletionRequest:
+      type: object
+      properties:
+        messages:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChatMessage'
+        temperature:
+          type: number
+          format: float
+          default: 0.7
+        top_p:
+          type: number
+          format: float
+          default: 1.0
+        n:
+          type: integer
+          default: 1
+        stream:
+          type: boolean
+          default: false
+        stop:
+          oneOf:
+            - type: string
+            - type: array
+              items:
+                type: string
+          nullable: true
+        max_tokens:
+          type: integer
+          nullable: true
+        presence_penalty:
+          type: number
+          format: float
+          default: 0.0
+        frequency_penalty:
+          type: number
+          format: float
+          default: 0.0
+        user:
+          type: string
+          nullable: true
+      required:
+        - messages
+    ChatCompletionResponse:
+      type: object
+      properties:
+        id:
+          type: string
+        object:
+          type: string
+        created:
+          type: integer
+        model:
+          type: string
+        choices:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChatCompletionChoice'
+        usage:
+          $ref: '#/components/schemas/ChatCompletionUsage'
+    ChatCompletionChoice:
+      type: object
+      properties:
+        index:
+          type: integer
+        message:
+          $ref: '#/components/schemas/ChatMessage'
+        finish_reason:
+          type: string
+          nullable: true
+    ChatCompletionUsage:
+      type: object
+      properties:
+        prompt_tokens:
+          type: integer
+        completion_tokens:
+          type: integer
+        total_tokens:
+          type: integer
