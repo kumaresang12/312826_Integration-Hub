@@ -64,7 +64,7 @@ def get_db_config():
     return {
         "host": parsed.hostname or "localhost",
         "port": parsed.port or 5432,
-        "database": parsed.path.lstrip("/") if parsed.path else "integration_hub_rak",
+        "database": parsed.path.lstrip("/") if parsed.path else "integration_hub",
         "user": parsed.username or "postgres",
         "password": parsed.password or "",
     }

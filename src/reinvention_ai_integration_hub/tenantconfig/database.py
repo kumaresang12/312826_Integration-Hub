@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 # Database URL from environment variable
 DATABASE_URL = os.getenv(
     "DATABASE_URL",
-    "postgresql://postgres:postgres123@localhost:5432/integration_hub_rak"
+    "postgresql://postgres:postgres123@localhost:5432/integration_hub"
 )
 
 # Create SQLAlchemy engine
