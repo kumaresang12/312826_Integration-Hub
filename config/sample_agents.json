@@ -75,7 +75,8 @@
       "http_method": "POST",
       "headers": {
         "Content-Type": "application/json",
-        "Accept": "application/json"
+        "Accept": "application/json",
+        "X-API-KEY": "ihagentkey123"
       }
     },
     "skills": [
@@ -216,7 +217,8 @@
       "http_method": "POST",
       "headers": {
         "Content-Type": "application/json",
-        "Accept": "application/json"
+        "Accept": "application/json",
+        "X-API-KEY": "ihagentkey123"
       }
     },
     "skills": [
@@ -389,7 +391,8 @@
       "http_method": "POST",
       "headers": {
         "Content-Type": "application/json",
-        "Accept": "application/json"
+        "Accept": "application/json",
+        "X-API-KEY": "ihagentkey123"
       },
       "timeout": 120
     },
@@ -563,7 +566,8 @@
       "http_method": "POST",
       "headers": {
         "Content-Type": "application/json",
-        "Accept": "application/json"
+        "Accept": "application/json",
+        "X-API-KEY": "ihagentkey123"
       }
     },
     "skills": [
@@ -739,7 +743,8 @@
       "http_method": "POST",
       "headers": {
         "Content-Type": "application/json",
-        "Accept": "application/json"
+        "Accept": "application/json",
+        "X-API-KEY": "ihagentkey123"
       },
       "timeout": 90
     },

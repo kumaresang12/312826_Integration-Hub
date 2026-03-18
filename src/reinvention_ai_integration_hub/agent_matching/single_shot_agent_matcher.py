@@ -38,6 +38,7 @@ from core.mcp_connector import MCPConnector
 from fastapi import HTTPException
 from models.agent_registry import AgentRegistry
 from models.chat_completion import ChatCompletionRequest, ChatMessage
+from models.tenant_config import ScoringWeights, UserScoringOverrides
 from repositories.tenant_config_repository import TenantConfigRepository
 from services.agent_registry_service import (
     AgentRegistryService,
@@ -52,10 +53,13 @@ _LLM_RETRY_DELAY_SECONDS = 2  # Initial delay; doubles on each retry (2s, 4s, 8s
 
 
 # ---------------------------------------------------------------------------
-# Prompt template (centralised in prompts module)
+# Prompt template and criteria (centralised in prompts module)
 # ---------------------------------------------------------------------------
 
-from prompts.agent_ranking import AGENT_RANKING_PROMPT  # noqa: E402
+from prompts.agent_ranking import (  # noqa: E402
+    AGENT_RANKING_PROMPT,
+    SCORING_CRITERIA_LABELS,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -97,6 +101,25 @@ class SingleShotAgentMatcher:
     # ------------------------------------------------------------------
     # Prompt builders
     # ------------------------------------------------------------------
+
+    @staticmethod
+    def _build_scoring_criteria_table(scoring_weights: ScoringWeights) -> str:
+        """Build a markdown table of scoring criteria from tenant-configured weights.
+
+        Only criteria with weight > 0 are included so the LLM focuses on what
+        the tenant actually cares about.
+        """
+        weights_dict = scoring_weights.model_dump()
+        lines: list[str] = [
+            "| Criterion                    | Weight | Agent Field Evaluated |",
+            "|------------------------------|--------|-----------------------|",
+        ]
+        for key, (label, field_desc) in SCORING_CRITERIA_LABELS.items():
+            weight = weights_dict.get(key, 0.0)
+            if weight > 0:
+                pct = int(round(weight * 100))
+                lines.append(f"| {label:<28} | {pct:>4}%  | {field_desc} |")
+        return "\n".join(lines)
 
     @staticmethod
     def _build_agent_catalogue(agents: Sequence[AgentRegistry]) -> str:
@@ -154,12 +177,17 @@ class SingleShotAgentMatcher:
         agents: Sequence[AgentRegistry],
         tenant_config,
         num_agents_to_rank: int,
+        scoring_weights: ScoringWeights,
     ) -> str:
         """Make the single LLM call and return the raw response string."""
         agent_catalogue = self._build_agent_catalogue(agents)
         steps_text = self._build_steps_text(steps)
 
+        # Build scoring criteria table from tenant-configured weights
+        scoring_table = self._build_scoring_criteria_table(scoring_weights)
+
         prompt = AGENT_RANKING_PROMPT.format(
+            scoring_criteria_table=scoring_table,
             agents=agent_catalogue,
             steps=steps_text,
             num_agents_to_rank=num_agents_to_rank,
@@ -257,6 +285,33 @@ class SingleShotAgentMatcher:
     # ------------------------------------------------------------------
     # Validation
     # ------------------------------------------------------------------
+
+    # ------------------------------------------------------------------
+    # Validation
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _validate_scoring_weights(weights: ScoringWeights) -> None:
+        """
+        Validate scoring weights sum to 1.0 at runtime.
+
+        This is a defence-in-depth check complementing the Pydantic
+        ``model_validator`` on ``ScoringWeights``.  It raises a
+        ``SingleShotAgentMatcherError`` if the weights are invalid and
+        logs the validated sum on success.
+        """
+        weight_values = weights.model_dump()
+        total = sum(weight_values.values())
+        if not (0.999 <= total <= 1.001):
+            breakdown = ", ".join(f"{k}={v}" for k, v in weight_values.items())
+            raise SingleShotAgentMatcherError(
+                f"Scoring weights must sum to 1.0 (100%). "
+                f"Current sum: {total:.4f}. Weights: {breakdown}"
+            )
+        logger.info(
+            f"[SingleShotMatcher] Scoring weights validated (sum={total:.4f}): "
+            + ", ".join(f"{k}={int(v*100)}%" for k, v in weight_values.items())
+        )
 
     def _validate_and_build_ranked_list(
         self,
@@ -410,6 +465,7 @@ class SingleShotAgentMatcher:
         steps: Sequence[WorkflowStep],
         *,
         model_override: str | None = None,
+        user_scoring_overrides: Optional[UserScoringOverrides] = None,
     ) -> HybridAgentMatcherResult:
         """
         Perform single-shot LLM agent matching for all workflow steps.
@@ -424,7 +480,7 @@ class SingleShotAgentMatcher:
             tenant_id:      Tenant identifier used to load tenant config.
             steps:          Workflow steps to match.
             model_override: Optional model name override (overrides env var).
-
+            user_scoring_overrides: Optional per-request scoring weight overrides.
         Returns:
             HybridAgentMatcherResult with the same structure as HybridAgentMatcher.
         """
@@ -445,6 +501,28 @@ class SingleShotAgentMatcher:
 
         max_secondary = getattr(tenant_config, "max_secondary_agents", 3)
         include_secondary = getattr(tenant_config, "enable_secondary_agents", True)
+        
+        # Load and validate scoring weights
+        scoring_weights = getattr(tenant_config, "scoring_weights", None) or ScoringWeights()
+        
+        if user_scoring_overrides:
+            try:
+                scoring_weights = scoring_weights.merge_with_overrides(user_scoring_overrides)
+                logger.info(
+                    "[SingleShotMatcher] User scoring overrides applied (replacing tenant weights): "
+                    + ", ".join(
+                        f"{k}={v}" for k, v in user_scoring_overrides.model_dump().items()
+                    )
+                )
+            except (ValueError, Exception) as exc:
+                raise SingleShotAgentMatcherError(
+                    f"Invalid user scoring overrides — merged weights must sum to 1.0: {exc}"
+                )
+        self._validate_scoring_weights(scoring_weights)
+        
+        # Stash effective weights on tenant_config so _call_llm picks them up
+        tenant_config.scoring_weights = scoring_weights
+
         # Ask the LLM for primary + all secondaries in one shot
         num_agents_to_rank = 1 + max_secondary
 
@@ -459,7 +537,7 @@ class SingleShotAgentMatcher:
         # ----------------------------------------------------------------
         try:
             raw_content = await self._call_llm(
-                steps, agents, tenant_config, num_agents_to_rank
+                steps, agents, tenant_config, num_agents_to_rank, scoring_weights
             )
         except Exception as exc:
             logger.warning(

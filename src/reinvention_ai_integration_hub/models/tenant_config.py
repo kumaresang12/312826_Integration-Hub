@@ -107,6 +107,103 @@ class ScoringWeights(BaseModel):
             )
         return self
 
+    # ------------------------------------------------------------------
+    # Merge with user-level overrides
+    # ------------------------------------------------------------------
+
+    def merge_with_overrides(self, overrides: "UserScoringOverrides") -> "ScoringWeights":
+        """
+        Return a **new** ScoringWeights using the user-supplied overrides.
+
+        The user must provide all 7 weight fields (already validated to
+        sum to 1.0 by `UserScoringOverrides`).  The tenant-level weights
+        are fully replaced for this request.
+
+        Returns:
+            A new ScoringWeights built from the user's override values.
+        """
+        return ScoringWeights(**overrides.model_dump())
+
+    class Config:
+        from_attributes = True
+
+
+# ---------------------------------------------------------------------------
+# User-level scoring overrides (partial)
+# ---------------------------------------------------------------------------
+
+class UserScoringOverrides(BaseModel):
+    """
+    Per-request scoring weight overrides supplied by the user.
+
+    All 7 weight fields are **required**.  The user must always provide a
+    complete set of weights that sum to 1.0 (100%).  This replaces the
+    tenant-level weights entirely for the duration of the request.
+
+    Usage::
+
+        user_overrides = UserScoringOverrides(
+            skill_relevance=0.40,
+            input_mode_compatibility=0.10,
+            output_mode_compatibility=0.10,
+            capability_fit=0.10,
+            provider_fit=0.05,
+            industry_alignment=0.15,
+            overall_alignment=0.10,
+        )
+        effective = tenant_weights.merge_with_overrides(user_overrides)
+    """
+
+    skill_relevance: float = Field(
+        ..., ge=0.0, le=1.0,
+        description="Weight for skill relevance",
+    )
+    input_mode_compatibility: float = Field(
+        ..., ge=0.0, le=1.0,
+        description="Weight for input mode compatibility",
+    )
+    output_mode_compatibility: float = Field(
+        ..., ge=0.0, le=1.0,
+        description="Weight for output mode compatibility",
+    )
+    capability_fit: float = Field(
+        ..., ge=0.0, le=1.0,
+        description="Weight for capability / tool fit",
+    )
+    provider_fit: float = Field(
+        ..., ge=0.0, le=1.0,
+        description="Weight for provider / platform fit",
+    )
+    industry_alignment: float = Field(
+        ..., ge=0.0, le=1.0,
+        description="Weight for industry alignment",
+    )
+    overall_alignment: float = Field(
+        ..., ge=0.0, le=1.0,
+        description="Weight for overall step-agent alignment",
+    )
+
+    @model_validator(mode="after")
+    def validate_weights_sum_to_one(self) -> "UserScoringOverrides":
+        """Ensure all user-supplied weights sum to exactly 1.0 (100%)."""
+        weight_values: Dict[str, float] = {
+            "skill_relevance": self.skill_relevance,
+            "input_mode_compatibility": self.input_mode_compatibility,
+            "output_mode_compatibility": self.output_mode_compatibility,
+            "capability_fit": self.capability_fit,
+            "provider_fit": self.provider_fit,
+            "industry_alignment": self.industry_alignment,
+            "overall_alignment": self.overall_alignment,
+        }
+        total = sum(weight_values.values())
+        if not (0.999 <= total <= 1.001):
+            breakdown = ", ".join(f"{k}={v}" for k, v in weight_values.items())
+            raise ValueError(
+                f"User scoring overrides must sum to 1.0 (100%). "
+                f"Current sum: {total:.4f}. Weights: {breakdown}"
+            )
+        return self
+
     class Config:
         from_attributes = True
 

@@ -12,13 +12,13 @@
     "enable_secondary_agents": true,
     "max_secondary_agents": 3,
     "scoring_weights": {
-      "skill_relevance": 0.25,
-      "input_mode_compatibility": 0.20,
-      "output_mode_compatibility": 0.20,
-      "capability_fit": 0.50,
+      "skill_relevance": 1.0,
+      "input_mode_compatibility": 0.0,
+      "output_mode_compatibility": 0.0,
+      "capability_fit": 0.0,
       "provider_fit": 0.00,
-      "industry_alignment": 0.15,
-      "overall_alignment": 0.15
+      "industry_alignment": 0.0,
+      "overall_alignment": 0.0
     }
   }
 ]

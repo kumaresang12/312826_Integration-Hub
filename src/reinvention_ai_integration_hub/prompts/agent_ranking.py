@@ -1,4 +1,48 @@
-"""Agent ranking prompt template for single-shot LLM agent matching."""
+"""Agent ranking prompt template for single-shot LLM agent matching.
+
+Scoring criteria are tenant-configurable via the scoring_weights field in TenantConfig.
+The SCORING_CRITERIA_LABELS dict maps weight keys to display labels and agent fields.
+"""
+
+# ---------------------------------------------------------------------------
+# Scoring criteria label mapping  (weight-key → display label, agent field)
+# ---------------------------------------------------------------------------
+
+SCORING_CRITERIA_LABELS = {
+    "skill_relevance": (
+        "Skill relevance",
+        "agent.skills (id, name, description)",
+    ),
+    "input_mode_compatibility": (
+        "Input mode compatibility",
+        "agent.supported_input_modes",
+    ),
+    "output_mode_compatibility": (
+        "Output mode compatibility",
+        "agent.supported_output_modes",
+    ),
+    "capability_fit": (
+        "Capability / tool fit",
+        "agent.capabilities (streaming, push notifications, state history)",
+    ),
+    "provider_fit": (
+        "Provider / platform fit",
+        "agent.provider, agent.agent_type",
+    ),
+    "industry_alignment": (
+        "Industry alignment",
+        "agent.industry specializations",
+    ),
+    "overall_alignment": (
+        "Overall step-agent alignment",
+        "agent.description, agent.tags (holistic evaluation)",
+    ),
+}
+
+
+# ---------------------------------------------------------------------------
+# Prompt template
+# ---------------------------------------------------------------------------
 
 AGENT_RANKING_PROMPT = """\
 You are an expert workflow analyst and AI agent selection specialist.
@@ -10,14 +54,7 @@ from most to least suitable for executing that step.
 When ranking agents for a step, evaluate each agent holistically against the step's \
 name, description, and prerequisites using the following weighted priorities:
 
-| Criterion                    | Weight |
-|------------------------------|--------|
-| Skill relevance              |  40%   |
-| Input mode compatibility     |  15%   |
-| Output mode compatibility    |  15%   |
-| Capability / tool fit        |  10%   |
-| Provider / platform fit      |   5%   |
-| Overall step-agent alignment |  15%   |
+{scoring_criteria_table}
 
 ## AVAILABLE AGENTS
 {agents}

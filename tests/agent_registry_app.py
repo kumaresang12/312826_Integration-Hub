@@ -22,8 +22,9 @@ sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 # Also add the package directory so bare internal imports (e.g. "from services.xxx") resolve correctly
 sys.path.insert(0, str(Path(__file__).parent.parent / "src" / "reinvention_ai_integration_hub"))
 
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, Body, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field
 from typing import Any, Dict, List, Optional
 import logging
 from datetime import datetime
@@ -32,6 +33,8 @@ import os
 from reinvention_ai_integration_hub.services.agent_registry_service import get_agent_registry_service
 from reinvention_ai_integration_hub.services.workflow_matching_service import WorkflowMatchingService
 from reinvention_ai_integration_hub.models.agent_registry import AgentRegistry, AgentRegistryCreate, AgentRegistryUpdate
+from reinvention_ai_integration_hub.models.tenant_config import ScoringWeights, UserScoringOverrides
+from reinvention_ai_integration_hub.repositories.tenant_config_repository import TenantConfigRepository
 
 # A2A Protocol router
 from reinvention_ai_integration_hub.agent_matching.a2a.discovery_service import router as a2a_discovery_router
@@ -57,9 +60,16 @@ Agent management and registry API with A2A Protocol support.
 
 ## Agent Registry Endpoints
 - `/v1/agents` - List and manage agents
-- `/v1/workflows/match` - Match workflow steps to agents
+- `/v1/workflows/match` - Match workflow steps to agents (tenant weights)
+- `/v1/workflows/match-with-overrides` - Match with per-request user scoring overrides
+
+## Scoring Configuration Endpoints
+- `GET  /v1/scoring/weights/{tenant_id}` - View tenant's current scoring weights
+- `GET  /v1/scoring/defaults` - View system default scoring weights
+- `POST /v1/scoring/validate` - Validate a set of scoring weights sum to 1.0
+- `POST /v1/scoring/preview-merge` - Preview merge of tenant weights + user overrides
 """,
-    version="2.0.0"
+    version="3.0.0"
 )
 
 # Add CORS
@@ -95,7 +105,7 @@ async def root():
     return {
         "service": "Agent Registry API",
         "status": "healthy",
-        "version": "2.0.0",
+        "version": "3.0.0",
         "port": 7000,
         "a2a_protocol": {
             "version": "1.0",
@@ -110,7 +120,12 @@ async def root():
             "hyperscalar_agents": "/v1/agents/type/hyperscalar",
             "framework_agents": "/v1/agents/type/framework",
             "cache_stats": "/v1/agents/cache/stats",
-            "workflow_match": "/v1/workflows/match"
+            "workflow_match": "/v1/workflows/match",
+            "workflow_match_with_overrides": "/v1/workflows/match-with-overrides",
+            "scoring_weights": "/v1/scoring/weights/{tenant_id}",
+            "scoring_defaults": "/v1/scoring/defaults",
+            "scoring_validate": "/v1/scoring/validate",
+            "scoring_preview_merge": "/v1/scoring/preview-merge"
         }
     }
 
@@ -361,19 +376,85 @@ async def invalidate_cache():
 
 
 
+# ============================================================================
+# REQUEST MODELS
+# ============================================================================
+
+class WorkflowMatchWithOverridesRequest(BaseModel):
+    """Request body for workflow matching with user scoring overrides."""
+    workflow_payload: List[Dict[str, Any]] = Field(
+        ..., description="Array of workflow step dicts with Phase, Step No., Step Name, Description"
+    )
+    user_scoring_overrides: Optional[UserScoringOverrides] = Field(
+        default=None,
+        description=(
+            "Optional per-request scoring weight overrides. "
+            "All 7 weight fields are required and must sum to 1.0. "
+            "Replaces tenant defaults entirely for this request."
+        ),
+    )
+
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "workflow_payload": [
+                    {
+                        "Phase": "Development",
+                        "Step No.": "Step: 1",
+                        "Step Name": "Build REST API",
+                        "Description": "Develop a RESTful API with authentication and rate limiting"
+                    }
+                ],
+                "user_scoring_overrides": {
+                    "skill_relevance": 0.40,
+                    "input_mode_compatibility": 0.10,
+                    "output_mode_compatibility": 0.10,
+                    "capability_fit": 0.10,
+                    "provider_fit": 0.05,
+                    "industry_alignment": 0.15,
+                    "overall_alignment": 0.10
+                }
+            }
+        }
+
+
+class ScoringWeightsValidationRequest(BaseModel):
+    """Request body for validating a set of scoring weights."""
+    skill_relevance: float = Field(..., ge=0.0, le=1.0)
+    input_mode_compatibility: float = Field(..., ge=0.0, le=1.0)
+    output_mode_compatibility: float = Field(..., ge=0.0, le=1.0)
+    capability_fit: float = Field(..., ge=0.0, le=1.0)
+    provider_fit: float = Field(..., ge=0.0, le=1.0)
+    industry_alignment: float = Field(..., ge=0.0, le=1.0)
+    overall_alignment: float = Field(..., ge=0.0, le=1.0)
+
+
+class PreviewMergeRequest(BaseModel):
+    """Request body for previewing a merge of tenant weights + user overrides."""
+    tenant_id: str = Field(..., description="Tenant ID to load base weights from")
+    user_scoring_overrides: UserScoringOverrides = Field(
+        ..., description="User overrides to apply on top of tenant weights"
+    )
+
+
+# ============================================================================
+# WORKFLOW MATCHING ENDPOINTS
+# ============================================================================
+
 @app.post("/v1/workflows/match", response_model=Dict[str, Any])
 async def match_workflow(
     workflow_payload: List[Dict[str, Any]],
     tenant_id: str = Header(..., alias="tenant-id", description="Tenant identifier"),
 ):
     """
-    Match workflow steps to the best available agents using Hybrid LLM + A2A matching.
+    Match workflow steps to the best available agents using single-shot LLM matching.
     
-    This endpoint uses a two-stage approach:
-    1. LLM infers required skills from workflow step descriptions
-    2. A2A Client Agent scores agents using capability-based matching
+    Uses the **tenant-configured scoring weights** (no per-request overrides).
     
-    Returns matches with scores, matched skills, and justifications.
+    Headers:
+        - tenant-id: Tenant identifier
+    
+    Request Body: Array of workflow step dicts.
     """
     try:
         print(f"[agent_registry_app] /v1/workflows/match called for tenant={tenant_id} with {len(workflow_payload)} steps")
@@ -388,6 +469,174 @@ async def match_workflow(
     except Exception as e:
         logger.error(f"Error matching workflow: {str(e)}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Error matching workflow: {str(e)}")
+
+
+@app.post("/v1/workflows/match-with-overrides", response_model=Dict[str, Any])
+async def match_workflow_with_overrides(
+    request: WorkflowMatchWithOverridesRequest,
+    tenant_id: str = Header(..., alias="tenant-id", description="Tenant identifier"),
+):
+    """
+    Match workflow steps to agents with **user-level scoring overrides**.
+    
+    All 7 weight fields are required and must sum to 1.0 (100%).
+    The user-supplied weights replace tenant defaults entirely for this request.
+    
+    Headers:
+        - tenant-id: Tenant identifier
+    
+    Request Body: WorkflowMatchWithOverridesRequest with workflow_payload and user_scoring_overrides.
+    
+    Example (skill-focused, no provider weight):
+    ```json
+    {
+        "user_scoring_overrides": {
+            "skill_relevance": 0.40,
+            "input_mode_compatibility": 0.10,
+            "output_mode_compatibility": 0.10,
+            "capability_fit": 0.10,
+            "provider_fit": 0.00,
+            "industry_alignment": 0.15,
+            "overall_alignment": 0.15
+        }
+    }
+    ```
+    """
+    try:
+        overrides = request.user_scoring_overrides
+        step_count = len(request.workflow_payload)
+        override_info = overrides.model_dump() if overrides else {}
+        print(
+            f"[agent_registry_app] /v1/workflows/match-with-overrides called for "
+            f"tenant={tenant_id} with {step_count} steps, "
+            f"overrides={override_info}"
+        )
+        return await workflow_matching_service.get_serialised_matches_from_json_hybrid(
+            request.workflow_payload,
+            tenant_id=tenant_id,
+            model_name=os.getenv("CHAT_MODEL"),
+            user_scoring_overrides=overrides,
+        )
+    except ValueError as e:
+        logger.error(f"Invalid request: {str(e)}", exc_info=True)
+        raise HTTPException(status_code=400, detail=f"Invalid request: {str(e)}")
+    except Exception as e:
+        logger.error(f"Error matching workflow: {str(e)}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Error matching workflow: {str(e)}")
+
+
+# ============================================================================
+# SCORING CONFIGURATION ENDPOINTS
+# ============================================================================
+
+@app.get("/v1/scoring/defaults", tags=["Scoring Configuration"])
+async def get_default_scoring_weights():
+    """
+    Get the system default scoring weights.
+    
+    These defaults are used when a tenant has no custom weights configured.
+    """
+    defaults = ScoringWeights()
+    weights = defaults.model_dump()
+    return {
+        "source": "system_defaults",
+        "weights": weights,
+        "total": round(sum(weights.values()), 4),
+        "criteria_count": len(weights),
+    }
+
+
+@app.get("/v1/scoring/weights/{tenant_id}", tags=["Scoring Configuration"])
+async def get_tenant_scoring_weights(tenant_id: str):
+    """
+    Get the effective scoring weights for a specific tenant.
+    
+    Returns the tenant's configured weights, or system defaults if not configured.
+    """
+    try:
+        tenant_repo = TenantConfigRepository()
+        tenant_config = tenant_repo.get_tenant_config(tenant_id)
+        if not tenant_config:
+            raise HTTPException(status_code=404, detail=f"Tenant not found: {tenant_id}")
+        
+        weights_obj = getattr(tenant_config, "scoring_weights", None) or ScoringWeights()
+        weights = weights_obj.model_dump()
+        return {
+            "tenant_id": tenant_id,
+            "source": "tenant_config",
+            "weights": weights,
+            "total": round(sum(weights.values()), 4),
+            "criteria_count": len(weights),
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error fetching scoring weights: {str(e)}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Error fetching scoring weights: {str(e)}")
+
+
+@app.post("/v1/scoring/validate", tags=["Scoring Configuration"])
+async def validate_scoring_weights(request: ScoringWeightsValidationRequest):
+    """
+    Validate whether a set of scoring weights sums to 1.0 (100%).
+    
+    Returns validation result with detailed breakdown.
+    """
+    weights = request.model_dump()
+    total = sum(weights.values())
+    is_valid = 0.999 <= total <= 1.001
+    
+    return {
+        "valid": is_valid,
+        "total": round(total, 4),
+        "expected_total": 1.0,
+        "difference": round(abs(total - 1.0), 4),
+        "weights": {k: round(v, 4) for k, v in weights.items()},
+        "message": "Weights are valid (sum to 1.0)" if is_valid else f"Weights do NOT sum to 1.0 (current sum: {total:.4f}). Adjust values so they total 1.0.",
+    }
+
+
+@app.post("/v1/scoring/preview-merge", tags=["Scoring Configuration"])
+async def preview_merge_scoring_weights(request: PreviewMergeRequest):
+    """
+    Preview the user-supplied weights alongside the tenant's current weights.
+    
+    Does NOT execute any matching — just compares the two sets side-by-side.
+    All 7 weight fields are required in user_scoring_overrides and must sum to 1.0.
+    Useful for reviewing overrides before submitting a workflow match request.
+    """
+    try:
+        # Load tenant weights
+        tenant_repo = TenantConfigRepository()
+        tenant_config = tenant_repo.get_tenant_config(request.tenant_id)
+        if not tenant_config:
+            raise HTTPException(status_code=404, detail=f"Tenant not found: {request.tenant_id}")
+        
+        tenant_weights = getattr(tenant_config, "scoring_weights", None) or ScoringWeights()
+        tenant_dict = tenant_weights.model_dump()
+        overrides_dict = request.user_scoring_overrides.model_dump()
+        overrides_total = round(sum(overrides_dict.values()), 4)
+        
+        # Identify which fields changed vs. tenant defaults
+        changed = [
+            k for k in overrides_dict
+            if round(overrides_dict[k], 4) != round(tenant_dict.get(k, 0), 4)
+        ]
+        
+        return {
+            "tenant_id": request.tenant_id,
+            "valid": True,
+            "tenant_weights": {k: round(v, 4) for k, v in tenant_dict.items()},
+            "user_overrides": {k: round(v, 4) for k, v in overrides_dict.items()},
+            "user_overrides_total": overrides_total,
+            "fields_changed_vs_tenant": changed,
+            "message": "User overrides are valid (sum to 1.0) — ready to use with /v1/workflows/match-with-overrides",
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error previewing merge: {str(e)}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Error previewing merge: {str(e)}")
 
 
 if __name__ == "__main__":
