@@ -10,6 +10,15 @@
     "enable_fallback_agent": true,
     "fallback_agent_id": "single-agent-001",
     "enable_secondary_agents": true,
-    "max_secondary_agents": 3
+    "max_secondary_agents": 3,
+    "scoring_weights": {
+      "skill_relevance": 0.25,
+      "input_mode_compatibility": 0.20,
+      "output_mode_compatibility": 0.20,
+      "capability_fit": 0.50,
+      "provider_fit": 0.00,
+      "industry_alignment": 0.15,
+      "overall_alignment": 0.15
+    }
   }
 ]

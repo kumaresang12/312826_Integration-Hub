@@ -64,7 +64,7 @@ def get_db_config():
     return {
         "host": parsed.hostname or "localhost",
         "port": parsed.port or 5432,
-        "database": parsed.path.lstrip("/") if parsed.path else "integration_hub",
+        "database": parsed.path.lstrip("/") if parsed.path else "integration_hub_rak",
         "user": parsed.username or "postgres",
         "password": parsed.password or "",
     }
@@ -218,8 +218,8 @@ def load_sample_data(config, load_samples=True):
             for tenant in tenant_configs:
                 cursor.execute("""
                     INSERT INTO ih_tenant_configs 
-                    (tenant_id, tenant_name, litellm_proxy_url, litellm_api_key, mcp_server_urls, enable_fallback_agent, fallback_agent_id, enable_secondary_agents, max_secondary_agents)
-                    VALUES (%(tenant_id)s, %(tenant_name)s, %(litellm_proxy_url)s, %(litellm_api_key)s, %(mcp_server_urls)s, %(enable_fallback_agent)s, %(fallback_agent_id)s, %(enable_secondary_agents)s, %(max_secondary_agents)s)
+                    (tenant_id, tenant_name, litellm_proxy_url, litellm_api_key, mcp_server_urls, enable_fallback_agent, fallback_agent_id, enable_secondary_agents, max_secondary_agents, scoring_weights)
+                    VALUES (%(tenant_id)s, %(tenant_name)s, %(litellm_proxy_url)s, %(litellm_api_key)s, %(mcp_server_urls)s, %(enable_fallback_agent)s, %(fallback_agent_id)s, %(enable_secondary_agents)s, %(max_secondary_agents)s, %(scoring_weights)s)
                     ON CONFLICT (tenant_id) DO UPDATE SET
                         tenant_name = EXCLUDED.tenant_name,
                         litellm_proxy_url = EXCLUDED.litellm_proxy_url,
@@ -228,12 +228,22 @@ def load_sample_data(config, load_samples=True):
                         enable_fallback_agent = EXCLUDED.enable_fallback_agent,
                         fallback_agent_id = EXCLUDED.fallback_agent_id,
                         enable_secondary_agents = EXCLUDED.enable_secondary_agents,
-                        max_secondary_agents = EXCLUDED.max_secondary_agents
+                        max_secondary_agents = EXCLUDED.max_secondary_agents,
+                        scoring_weights = EXCLUDED.scoring_weights
                 """, {
                     **tenant,
                     'mcp_server_urls': json.dumps(tenant['mcp_server_urls']),
                     'enable_secondary_agents': tenant.get('enable_secondary_agents', True),
-                    'max_secondary_agents': tenant.get('max_secondary_agents', 3)
+                    'max_secondary_agents': tenant.get('max_secondary_agents', 3),
+                    'scoring_weights': json.dumps(tenant.get('scoring_weights', {
+                        'skill_relevance': 0.30,
+                        'input_mode_compatibility': 0.15,
+                        'output_mode_compatibility': 0.15,
+                        'capability_fit': 0.10,
+                        'provider_fit': 0.05,
+                        'industry_alignment': 0.10,
+                        'overall_alignment': 0.15
+                    }))
                 })
             conn.commit()
             print(f"✅ Loaded {len(tenant_configs)} tenant configuration(s)")
@@ -252,12 +262,12 @@ def load_sample_data(config, load_samples=True):
                     INSERT INTO agent_registry 
                     (agent_id, agent_name, agent_type, provider, agent_card, api_base, api_endpoint, 
                      api_version, auth_type, api_key_required, litellm_model_name, config_json, skills,
-                     supported_input_modes, supported_output_modes, description, version, tags, is_active)
+                     supported_input_modes, supported_output_modes, description, version, tags, industry, region, is_active)
                     VALUES (
                         %(agent_id)s, %(agent_name)s, %(agent_type)s, %(provider)s, %(agent_card)s, 
                         %(api_base)s, %(api_endpoint)s, %(api_version)s, %(auth_type)s, %(api_key_required)s,
                         %(litellm_model_name)s, %(config_json)s, %(skills)s, %(supported_input_modes)s,
-                        %(supported_output_modes)s, %(description)s, %(version)s, %(tags)s, %(is_active)s
+                        %(supported_output_modes)s, %(description)s, %(version)s, %(tags)s, %(industry)s, %(region)s, %(is_active)s
                     )
                     ON CONFLICT (agent_id) DO UPDATE SET
                         agent_name = EXCLUDED.agent_name,
@@ -277,12 +287,16 @@ def load_sample_data(config, load_samples=True):
                         description = EXCLUDED.description,
                         version = EXCLUDED.version,
                         tags = EXCLUDED.tags,
+                        industry = EXCLUDED.industry,
+                        region = EXCLUDED.region,
                         is_active = EXCLUDED.is_active
                 """, {
                     **agent,
                     'agent_card': json.dumps(agent['agent_card']),
                     'config_json': json.dumps(agent['config_json']),
-                    'skills': json.dumps(agent['skills'])
+                    'skills': json.dumps(agent['skills']),
+                    'industry': agent.get('industry'),  # Will be None if not provided (converted to NULL in DB)
+                    'region': agent.get('region')  # Will be None if not provided (converted to NULL in DB)
                 })
             conn.commit()
             print(f"✅ Loaded {len(agents)} agent(s)")

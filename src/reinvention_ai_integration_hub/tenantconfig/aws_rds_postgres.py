@@ -69,6 +69,19 @@ class AWSRDSPostgresAdapter(DatabaseAdapter):
                 max_secondary_agents=getattr(tenant_record, 'max_secondary_agents', 3)
             )
             
+            # Load scoring_weights if available (with fallback to defaults)
+            if hasattr(tenant_record, 'scoring_weights') and tenant_record.scoring_weights:
+                try:
+                    weights_dict = tenant_record.scoring_weights if isinstance(tenant_record.scoring_weights, dict) else json.loads(tenant_record.scoring_weights)
+                    from models.tenant_config import ScoringWeights
+                    tenant_config.scoring_weights = ScoringWeights(**weights_dict)
+                except Exception as e:
+                    logger.warning(f"Could not parse scoring_weights for tenant {tenant_id}: {e}. Using defaults.")
+                    tenant_config.scoring_weights = ScoringWeights()
+            else:
+                from models.tenant_config import ScoringWeights
+                tenant_config.scoring_weights = ScoringWeights()
+            
             logger.info(f"Retrieved tenant config from AWS RDS: {tenant_id}")
             return tenant_config
             
@@ -94,6 +107,9 @@ class AWSRDSPostgresAdapter(DatabaseAdapter):
             # Handle MCP server URLs as a comma-separated string
             mcp_server_urls_str = ",".join(tenant_config.mcp_server_urls)
             
+            # Handle scoring_weights - convert to JSON
+            scoring_weights_json = json.dumps(tenant_config.scoring_weights.model_dump()) if hasattr(tenant_config.scoring_weights, 'model_dump') else json.dumps(tenant_config.scoring_weights)
+            
             # Create record for AWS RDS
             tenant_record = TenantConfigTable(
                 tenant_id=tenant_config.tenant_id,
@@ -104,7 +120,8 @@ class AWSRDSPostgresAdapter(DatabaseAdapter):
                 enable_fallback_agent=tenant_config.enable_fallback_agent,
                 fallback_agent_id=tenant_config.fallback_agent_id,
                 enable_secondary_agents=tenant_config.enable_secondary_agents,
-                max_secondary_agents=tenant_config.max_secondary_agents
+                max_secondary_agents=tenant_config.max_secondary_agents,
+                scoring_weights=scoring_weights_json
             )
             
             db.add(tenant_record)
@@ -149,10 +166,12 @@ class AWSRDSPostgresAdapter(DatabaseAdapter):
             tenant_record.fallback_agent_id = tenant_config.fallback_agent_id
             tenant_record.enable_secondary_agents = tenant_config.enable_secondary_agents
             tenant_record.max_secondary_agents = tenant_config.max_secondary_agents
-            tenant_record.max_tokens = tenant_config.max_tokens
-            tenant_record.temperature = tenant_config.temperature
-            tenant_record.is_active = tenant_config.is_active
-            tenant_record.updated_at = datetime.utcnow()
+            
+            # Update scoring_weights - convert to JSON
+            if hasattr(tenant_config.scoring_weights, 'model_dump'):
+                tenant_record.scoring_weights = json.dumps(tenant_config.scoring_weights.model_dump())
+            else:
+                tenant_record.scoring_weights = json.dumps(tenant_config.scoring_weights)
             
             db.commit()
             

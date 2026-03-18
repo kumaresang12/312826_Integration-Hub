@@ -48,6 +48,17 @@ class TenantConfigTable(Base):
     # Secondary agents configuration (A2A matching)
     enable_secondary_agents = Column(Boolean, default=True, nullable=False)  # Include secondary agents in matches
     max_secondary_agents = Column(Integer, default=3, nullable=False)  # Max secondary agents per step
+    
+    # Agent matching scoring weights (configuration-driven)
+    scoring_weights = Column(JSONB, nullable=False, default=lambda: {
+        'skill_relevance': 0.30,
+        'input_mode_compatibility': 0.15,
+        'output_mode_compatibility': 0.15,
+        'capability_fit': 0.10,
+        'provider_fit': 0.05,
+        'industry_alignment': 0.10,
+        'overall_alignment': 0.15
+    })  # Weights for agent matching scoring criteria
 
 
 class AgentRegistryTable(Base):
@@ -88,6 +99,8 @@ class AgentRegistryTable(Base):
     description = Column(Text, nullable=True)
     version = Column(String(50), default='1.0.0')
     tags = Column(ARRAY(Text), nullable=True)  # Tags for categorization
+    industry = Column(ARRAY(Text), nullable=True)  # Industry verticals (e.g., Healthcare, Finance)
+    region = Column(ARRAY(Text), nullable=True)  # Deployment regions (e.g., us-east-1, eu-west-1)
     
     # Status & Lifecycle
     is_active = Column(Boolean, default=True)
@@ -117,4 +130,3 @@ def init_db():
     except Exception as e:
         logger.error(f"Error creating database tables: {str(e)}")
         raise
-

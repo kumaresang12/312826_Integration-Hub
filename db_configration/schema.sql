@@ -21,6 +21,9 @@ CREATE TABLE IF NOT EXISTS ih_tenant_configs (
     enable_secondary_agents BOOLEAN DEFAULT true, -- Include secondary agent options in workflow matches
     max_secondary_agents INTEGER DEFAULT 3,       -- Maximum number of secondary agents to include per step
     
+    -- Agent matching scoring weights (configuration-driven)
+    scoring_weights JSONB DEFAULT '{"skill_relevance": 0.30, "input_mode_compatibility": 0.15, "output_mode_compatibility": 0.15, "capability_fit": 0.10, "provider_fit": 0.05, "industry_alignment": 0.10, "overall_alignment": 0.15}'::jsonb,
+    
     -- Agentic workflow settings (RIAI-937)
     agentic_mode_enabled BOOLEAN DEFAULT true,    -- Enable agentic orchestration
     max_agentic_iterations INTEGER DEFAULT 10,    -- Max tool execution loop iterations
@@ -40,6 +43,7 @@ COMMENT ON COLUMN ih_tenant_configs.enable_fallback_agent IS 'Whether to enable 
 COMMENT ON COLUMN ih_tenant_configs.fallback_agent_id IS 'Specific agent ID to use as fallback when enable_fallback_agent is true';
 COMMENT ON COLUMN ih_tenant_configs.enable_secondary_agents IS 'Whether to include secondary agent options in workflow match results';
 COMMENT ON COLUMN ih_tenant_configs.max_secondary_agents IS 'Maximum number of secondary agents to include per workflow step';
+COMMENT ON COLUMN ih_tenant_configs.scoring_weights IS 'JSONB object defining weights for agent matching scoring criteria (must sum to 1.0)';
 COMMENT ON COLUMN ih_tenant_configs.agentic_mode_enabled IS 'Whether to enable agentic orchestration with tool execution loop';
 COMMENT ON COLUMN ih_tenant_configs.max_agentic_iterations IS 'Maximum number of iterations in the agentic tool execution loop';
 COMMENT ON COLUMN ih_tenant_configs.tools_requiring_approval IS 'JSON array of tool names that require user approval before execution';
@@ -84,6 +88,8 @@ CREATE TABLE IF NOT EXISTS agent_registry (
     description TEXT,                             -- Human-readable description of the agent
     version VARCHAR(50) DEFAULT '1.0.0',          -- Agent version
     tags TEXT[],                                  -- Tags for categorization and discovery
+    industry TEXT[],                              -- Industry verticals the agent specializes in (e.g., Healthcare, Finance)
+    region TEXT[],                                -- Deployment regions the agent operates in (e.g., us-east-1, eu-west-1)
     
     -- Status & Lifecycle
     is_active BOOLEAN DEFAULT true,               -- Whether the agent is currently active
@@ -111,6 +117,14 @@ CREATE INDEX IF NOT EXISTS idx_agent_registry_skills
 CREATE INDEX IF NOT EXISTS idx_agent_registry_tags 
     ON agent_registry USING GIN (tags);
 
+-- Create GIN index for industry array search
+CREATE INDEX IF NOT EXISTS idx_agent_registry_industry 
+    ON agent_registry USING GIN (industry);
+
+-- Create GIN index for region array search
+CREATE INDEX IF NOT EXISTS idx_agent_registry_region 
+    ON agent_registry USING GIN (region);
+
 -- Create index for LiteLLM model name lookup
 CREATE INDEX IF NOT EXISTS idx_agent_registry_litellm_model 
     ON agent_registry(litellm_model_name);
@@ -124,3 +138,5 @@ COMMENT ON COLUMN agent_registry.tags IS 'Array of tags for categorization (e.g.
 COMMENT ON COLUMN agent_registry.litellm_model_name IS 'Model name for LiteLLM routing (e.g., gpt-4, claude-3)';
 COMMENT ON COLUMN agent_registry.supported_input_modes IS 'Array of supported input modes (text, image, audio, video)';
 COMMENT ON COLUMN agent_registry.supported_output_modes IS 'Array of supported output modes (text, image, audio, video)';
+COMMENT ON COLUMN agent_registry.industry IS 'Array of industry verticals (e.g., Healthcare, Finance, Technology)';
+COMMENT ON COLUMN agent_registry.region IS 'Array of deployment regions (e.g., us-east-1, eu-west-1, ap-southeast-1)';

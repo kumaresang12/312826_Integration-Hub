@@ -93,6 +93,8 @@ class AgentRegistry(BaseModel):
     description: Optional[str] = Field(None, description="Description of the agent")
     version: str = Field(default="1.0.0", description="Agent version")
     tags: Optional[List[str]] = Field(None, description="Tags for categorization")
+    industry: Optional[List[str]] = Field(None, description="Industry verticals the agent specializes in")
+    region: Optional[List[str]] = Field(None, description="Deployment regions the agent operates in")
     
     # Status & Lifecycle
     is_active: bool = Field(default=True, description="Whether the agent is active")
@@ -137,6 +139,8 @@ class AgentRegistryCreate(BaseModel):
     description: Optional[str] = Field(None, description="Description of the agent")
     version: str = Field(default="1.0.0", description="Agent version")
     tags: Optional[List[str]] = Field(None, description="Tags for categorization")
+    industry: Optional[List[str]] = Field(None, description="Industry verticals the agent specializes in")
+    region: Optional[List[str]] = Field(None, description="Deployment regions the agent operates in")
     
     # Status
     is_active: bool = Field(default=True, description="Whether the agent is active")
@@ -177,6 +181,8 @@ class AgentRegistryUpdate(BaseModel):
     description: Optional[str] = Field(None, description="Description of the agent")
     version: Optional[str] = Field(None, description="Agent version")
     tags: Optional[List[str]] = Field(None, description="Tags for categorization")
+    industry: Optional[List[str]] = Field(None, description="Industry verticals the agent specializes in")
+    region: Optional[List[str]] = Field(None, description="Deployment regions the agent operates in")
     
     # Status
     is_active: Optional[bool] = Field(None, description="Whether the agent is active")
