@@ -108,8 +108,9 @@ class ChatMessage(BaseModel):
     """Chat message"""
 
     role: str = Field(..., description="Role (system, user, assistant, tool)")
-    content: str | None = Field(
-        None, description="Message content (can be None for tool calls)"
+    content: str | list[dict[str, Any]] | None = Field(
+        None,
+        description="Message content - can be string, structured content blocks (for cache_control), or None for tool calls",
     )
     name: str | None = Field(None, description="Sender name")
     tool_calls: list[ToolCall] | None = Field(
@@ -121,6 +122,17 @@ class ChatMessage(BaseModel):
     provider_specific_fields: MCPProviderFields | None = Field(
         None, description="MCP provider-specific fields"
     )
+
+    @property
+    def text_content(self) -> str:
+        """Return content as a plain string, joining structured blocks if needed."""
+        if self.content is None:
+            return ""
+        if isinstance(self.content, str):
+            return self.content
+        return " ".join(
+            block.get("text", "") for block in self.content if isinstance(block, dict)
+        )
 
 
 class DocumentReference(BaseModel):
