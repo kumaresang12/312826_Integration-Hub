@@ -49,13 +49,17 @@ class StreamContext:
     # Journey/Tool result buffering - accumulate content after tool call
     tool_call_happened: bool = False  # Flag to track if a tool call occurred
     journey_content: str = ""  # Accumulated content after tool call (the workflow JSON)
-    last_tool_call: dict | None = None  # Store the last tool call for reference
+    last_tool_call: list[dict[str, Any]] | None = None  # Store last tool call(s)
 
     # Custom metadata that can be added by the caller
     custom_metadata: dict[str, Any] = field(default_factory=dict)
 
     # Line-based SSE batching buffer
     content_line_buffer: str = ""
+    thinking_line_buffer: str = ""
+
+    # Anthropic content-block tracking (index -> block type: thinking/text)
+    content_block_types: dict[int, str] = field(default_factory=dict)
 
 
 class StreamResponseBuilder:
@@ -115,9 +119,7 @@ class StreamResponseBuilder:
         self.conversation_messages = conversation_messages or []
 
         # Initialize journey context tracker
-        self.journey_tracker = (
-            JourneyContextTracker() if enable_journey_context_tracking else None
-        )
+        self.journey_tracker = JourneyContextTracker() if enable_journey_context_tracking else None
 
     def add_custom_metadata(self, key: str, value: Any) -> None:
         """Add custom metadata that will be included in all events"""
@@ -297,6 +299,109 @@ class StreamResponseBuilder:
 
         return None
 
+    def _extract_block_content_from_chunk(self, data: dict[str, Any]) -> dict[str, str] | None:
+        """
+        Extract stream content from Anthropic-style content blocks.
+
+        Returns:
+            {"type": "reasoning_content"|"content", "content": "..."} when a renderable
+            delta exists, otherwise None.
+        """
+        import logging
+
+        logger = logging.getLogger(__name__)
+
+        event_type = data.get("type")
+
+        if event_type == "content_block_start":
+            idx = data.get("index")
+            block = data.get("content_block", {})
+            block_type = block.get("type")
+            if isinstance(idx, int) and block_type in {"thinking", "text"}:
+                self.context.content_block_types[idx] = block_type
+                logger.debug(f"[StreamBlock] content_block_start: idx={idx}, type={block_type}")
+            return None
+
+        if event_type == "content_block_stop":
+            idx = data.get("index")
+            if isinstance(idx, int):
+                block_type = self.context.content_block_types.pop(idx, None)
+                logger.debug(f"[StreamBlock] content_block_stop: idx={idx}, was_type={block_type}")
+            return None
+
+        if event_type != "content_block_delta":
+            return None
+
+        idx = data.get("index")
+        delta = data.get("delta", {})
+        delta_type = delta.get("type")
+        block_type = self.context.content_block_types.get(idx) if isinstance(idx, int) else None
+
+        # Thinking chunks (show in separate UI channel)
+        if delta_type == "thinking_delta" or block_type == "thinking":
+            thinking_text = delta.get("thinking")
+            if thinking_text:
+                logger.debug(f"[StreamBlock] Emitting thinking chunk: {len(thinking_text)} chars")
+                return {"type": "reasoning_content", "content": thinking_text}
+            return None
+
+        # signature_delta carries encrypted verifier, not user-renderable text
+        if delta_type == "signature_delta":
+            return None
+
+        # Final answer chunks
+        if delta_type == "text_delta" or block_type == "text":
+            text = delta.get("text")
+            if text:
+                logger.debug(f"[StreamBlock] Emitting text chunk: {len(text)} chars")
+                return {"type": "content", "content": text}
+
+        return None
+
+    def _extract_openai_compat_thinking(self, data: dict[str, Any]) -> dict[str, str] | None:
+        """
+        Extract thinking content from LiteLLM's OpenAI-compatible translation.
+
+        When using Claude extended thinking through LiteLLM proxy, the proxy
+        translates Anthropic-native content_block_delta events into OpenAI-compat
+        streaming format. Thinking blocks appear in:
+          - choices[0].delta.thinking          (primary translation path)
+          - choices[0].delta.provider_specific_fields.thinking_blocks (fallback)
+
+        Returns {"type": "reasoning_content", "content": "..."} when found, else None.
+        """
+        import logging
+
+        _log = logging.getLogger(__name__)
+        try:
+            choices = data.get("choices", [])
+            if not choices:
+                return None
+            delta = choices[0].get("delta", {})
+
+            # Primary: delta.reasoning_content — LiteLLM's translation of
+            # Anthropic thinking blocks through Bedrock cross-region inference
+            thinking_text = delta.get("reasoning_content")
+            if thinking_text and isinstance(thinking_text, str):
+                _log.debug(
+                    "[OpenAICompatThinking] Found thinking in delta.reasoning_content (%d chars)",
+                    len(thinking_text),
+                )
+                return {"type": "reasoning_content", "content": thinking_text}
+
+            # Fallback: delta.thinking (direct Anthropic API path)
+            thinking_text = delta.get("thinking")
+            if thinking_text and isinstance(thinking_text, str):
+                _log.debug(
+                    "[OpenAICompatThinking] Found thinking in delta.thinking (%d chars)",
+                    len(thinking_text),
+                )
+                return {"type": "reasoning_content", "content": thinking_text}
+
+        except (IndexError, KeyError, TypeError):
+            pass
+        return None
+
     def _extract_tool_calls(self, data: dict[str, Any]) -> list[dict] | None:
         """Extract tool calls from LLM response if present (streaming chunks)"""
         try:
@@ -396,7 +501,7 @@ class StreamResponseBuilder:
             pass
         return None
 
-    def format_for_client(self, data: dict[str, Any]) -> dict[str, Any]:
+    def format_for_client(self, data: dict[str, Any]) -> dict[str, Any] | str | None:
         """
         Format the LLM response for client consumption
 
@@ -427,6 +532,33 @@ class StreamResponseBuilder:
         Returns:
             Formatted response for client
         """
+        block_chunk = self._extract_block_content_from_chunk(data)
+
+        # ── Fallback: LiteLLM proxy translates Anthropic thinking to OpenAI-compat
+        # format and exposes it as choices[0].delta.thinking rather than emitting
+        # native content_block_delta events. Check that path if native blocks missed.
+        if block_chunk is None:
+            block_chunk = self._extract_openai_compat_thinking(data)
+
+        if block_chunk:
+            content_type = block_chunk["type"]
+            content_text = block_chunk["content"]
+
+            if content_type == "content":
+                self.context.total_content += content_text
+                if self.context.tool_call_happened:
+                    self.context.journey_content += content_text
+                if self.journey_tracker:
+                    self._last_content_chunk = content_text
+
+            formatted = {
+                "type": content_type,
+                "content": content_text,
+                "metadata": self._build_chunk_metadata(),
+            }
+            self.context.chunk_index += 1
+            return formatted
+
         content = self._extract_content_from_chunk(data)
         finish_reason = self._extract_finish_reason(data)
         tool_calls = self._extract_tool_calls(data)
@@ -535,7 +667,7 @@ class StreamResponseBuilder:
         # Skip chunks with no content and no tool calls
         return None
 
-    def enrich_chunk(self, data: dict[str, Any]) -> dict[str, Any]:
+    def enrich_chunk(self, data: dict[str, Any]) -> dict[str, Any] | str | None:
         """
         Enrich a chunk with metadata and format for client
 
@@ -606,9 +738,7 @@ class StreamResponseBuilder:
 
                         if formatted:
                             # ✅ Accumulate content for step detection
-                            if formatted.get("type") == "content" and formatted.get(
-                                "content"
-                            ):
+                            if formatted.get("type") == "content" and formatted.get("content"):
                                 accumulated_content += formatted.get("content", "")
 
                             # Yield line-buffered content events
@@ -616,10 +746,7 @@ class StreamResponseBuilder:
                                 yield sse_event
 
                             # ✅ Stop journey tracking if workflow generation complete
-                            if (
-                                formatted.get("type")
-                                == "workflow_step_generation_complete"
-                            ):
+                            if formatted.get("type") == "workflow_step_generation_complete":
                                 self.journey_tracker = None  # Stop tracking
                                 logger.info(
                                     "Journey context tracking stopped (workflow generation complete)"
@@ -631,8 +758,8 @@ class StreamResponseBuilder:
 
         finally:
             # Flush any remaining buffered content
-            _flush_event = self.flush_content_buffer()
-            if _flush_event:
+            _flush_events = self.flush_content_buffer()
+            for _flush_event in _flush_events:
                 yield _flush_event
 
             # ✅ At stream end, check if LLM moved to a new step
@@ -676,39 +803,49 @@ class StreamResponseBuilder:
         Returns:
             List of SSE event strings to yield (may be empty if still buffering)
         """
-        if formatted.get("type") != "content" or formatted.get("content") is None:
+        event_type = formatted.get("type")
+        if event_type not in {"content", "reasoning_content"} or formatted.get("content") is None:
             return [self.format_sse_event(formatted)]
 
-        self.context.content_line_buffer += formatted["content"]
+        if event_type == "content":
+            self.context.content_line_buffer += formatted["content"]
+            active_buffer = self.context.content_line_buffer
+        else:
+            self.context.thinking_line_buffer += formatted["content"]  # reasoning_content
+            active_buffer = self.context.thinking_line_buffer
 
         events: list[str] = []
         # Flush complete lines
-        while "\n" in self.context.content_line_buffer:
-            line, self.context.content_line_buffer = (
-                self.context.content_line_buffer.split("\n", 1)
-            )
-            events.append(
-                self.format_sse_event({"type": "content", "content": line + "\n"})
-            )
+        while "\n" in active_buffer:
+            line, active_buffer = active_buffer.split("\n", 1)
+            events.append(self.format_sse_event({"type": event_type, "content": line + "\n"}))
 
         # Flush if buffer exceeds max chars (handles very long lines without newlines)
-        if len(self.context.content_line_buffer) >= self._LINE_BUFFER_MAX_CHARS:
-            events.append(
-                self.format_sse_event(
-                    {"type": "content", "content": self.context.content_line_buffer}
-                )
-            )
-            self.context.content_line_buffer = ""
+        if len(active_buffer) >= self._LINE_BUFFER_MAX_CHARS:
+            events.append(self.format_sse_event({"type": event_type, "content": active_buffer}))
+            active_buffer = ""
+
+        if event_type == "content":
+            self.context.content_line_buffer = active_buffer
+        else:
+            self.context.thinking_line_buffer = active_buffer
 
         return events
 
-    def flush_content_buffer(self) -> str | None:
-        """Flush any remaining content in the line buffer."""
+    def flush_content_buffer(self) -> list[str]:
+        """Flush any remaining buffered content/thinking chunks."""
+        events: list[str] = []
         if self.context.content_line_buffer:
             remaining = self.context.content_line_buffer
             self.context.content_line_buffer = ""
-            return self.format_sse_event({"type": "content", "content": remaining})
-        return None
+            events.append(self.format_sse_event({"type": "content", "content": remaining}))
+        if self.context.thinking_line_buffer:
+            remaining = self.context.thinking_line_buffer
+            self.context.thinking_line_buffer = ""
+            events.append(
+                self.format_sse_event({"type": "reasoning_content", "content": remaining})
+            )
+        return events
 
     @staticmethod
     def format_sse_event(data: Any) -> str:

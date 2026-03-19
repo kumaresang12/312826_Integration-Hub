@@ -28,3 +28,5 @@ __pycache__/
 .terraform/
 *.tfvars
 *.tfvars.json
+*.env
+
