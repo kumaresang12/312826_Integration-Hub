@@ -382,7 +382,7 @@ class FormMetadataExtractor:
         """
         # Search newest→oldest so we always pick up the most recent payload
         for msg in reversed(messages):
-            content = msg.content or ""
+            content = msg.text_content if hasattr(msg, "text_content") else (msg.content or "")
 
             # Strategy 0: Extract from <!-- EXECUTION_PAYLOAD --> HTML comment
             exec_match = re.search(
@@ -482,7 +482,8 @@ class FormMetadataExtractor:
         for tid, wid in active_planning_workflows.items():
             if wid in PlanningService._WORKFLOW_STORE:
                 for msg in reversed(request.messages):
-                    if msg.role == "assistant" and msg.content and wid in msg.content:
+                    _txt = msg.text_content if hasattr(msg, "text_content") else (msg.content or "")
+                    if msg.role == "assistant" and _txt and wid in _txt:
                         return wid
                 if any(m.role == "assistant" for m in request.messages):
                     return wid
@@ -490,8 +491,9 @@ class FormMetadataExtractor:
         # Strategy 2: Scan conversation for workflow_id patterns
         pattern = re.compile(r"`?(wf-[0-9a-f]{12})`?", re.IGNORECASE)
         for msg in reversed(request.messages):
-            if msg.role == "assistant" and msg.content:
-                m = pattern.search(msg.content)
+            _txt = msg.text_content if hasattr(msg, "text_content") else (msg.content or "")
+            if msg.role == "assistant" and _txt:
+                m = pattern.search(_txt)
                 if m:
                     return m.group(1)
         return None
@@ -500,8 +502,9 @@ class FormMetadataExtractor:
     def extract_goal_from_messages(messages: list) -> str:
         """Return the content of the last user message as the planning goal."""
         for msg in reversed(messages):
-            if msg.role == "user" and msg.content:
-                return msg.content.strip()
+            _txt = msg.text_content if hasattr(msg, "text_content") else (msg.content or "")
+            if msg.role == "user" and _txt:
+                return _txt.strip()
         return "Unnamed goal"
 
     def build_basic_context_string(self, messages: list) -> str:
@@ -512,7 +515,7 @@ class FormMetadataExtractor:
             return "Transformation journey — context to be gathered"
 
         user_turns = [
-            msg.content.strip()
+            (msg.text_content if hasattr(msg, "text_content") else (msg.content or "")).strip()
             for msg in messages
             if hasattr(msg, "role") and msg.role == "user" and msg.content
         ]
