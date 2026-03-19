@@ -318,28 +318,7 @@ class MCPConnector:
                     f"{', '.join(removed_params)}"
                 )
 
-        # Extended thinking is enabled only for streaming calls where the client
-        # consumes separate thinking/content SSE events. Internal non-streaming
-        # calls (e.g., agent matching) should remain unaffected.
-        if self._extended_thinking_enabled() and stream:
-            if self._supports_extended_thinking(model_name):
-                payload["thinking"] = self._build_thinking_config()
-                if "temperature" in payload:
-                    payload.pop("temperature", None)
-                logger.warning(
-                    "🧠 [EXTENDED_THINKING] Enabled for model %s with config=%s (stream_response_builder should emit 'type: thinking' events)",
-                    model_name,
-                    payload["thinking"],
-                )
-            else:
-                logger.info(
-                    "Extended thinking requested but model %s is not in supported set; skipping",
-                    model_name,
-                )
-        elif self._extended_thinking_enabled() and not stream:
-            logger.debug("Extended thinking enabled globally but skipped for non-streaming request")
-
-        # Inject dynamically discovered MCP tools (skipped for tool-free callers)
+        # Inject dynamically discovered MCP tools — merge with client-supplied tools.
         if self.include_mcp_tools:
             client_tools = payload.get("tools") or []
             mcp_tools = self._fetch_mcp_tools()
