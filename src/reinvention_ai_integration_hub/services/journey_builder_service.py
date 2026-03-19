@@ -32,7 +32,7 @@ from fastapi import HTTPException
 from helpers.claude_skill_loader import load_journey_builder_skill
 from helpers.event_builder import EventBuilder, TaskResponse, TaskType
 from helpers.metadata_builder import MetadataBuilder
-from helpers.stream_response_builder import StreamResponseBuilder
+from helpers.stream_response_builder import ResponseFormat, StreamResponseBuilder
 from models.chat_completion import (
     AgenticState,
     ChatCompletionRequest,
@@ -222,6 +222,7 @@ class JourneyBuilderService:
         transaction_id: str | None = None,
         product_caller: str | None = None,
         custom_metadata: dict | None = None,
+        response_format: str | None = None,
         subject_token: str | None = None,
     ) -> AsyncIterator[str]:
         """
@@ -1568,12 +1569,20 @@ class JourneyBuilderService:
                 )
 
                 # ✅ Create StreamResponseBuilder to handle metadata injection
+                # Use OPENAI_COMPATIBLE format when requested (e.g. by canvas-new)
+                fmt = (
+                    ResponseFormat.OPENAI_COMPATIBLE
+                    if response_format == "openai"
+                    else ResponseFormat.CONTENT_ONLY
+                )
+
                 response_builder = StreamResponseBuilder(
                     tenant_id=tenant_id,
                     transaction_id=transaction_id,
                     product_caller=product_caller,
                     model=request.model,
                     chat_id=request.chat_id,
+                    response_format=fmt,
                     custom_metadata=custom_metadata,
                     enable_journey_context_tracking=True,  # ✅ Enable journey building context events
                     conversation_messages=request.messages,  # ✅ Pass conversation for stateless step tracking
