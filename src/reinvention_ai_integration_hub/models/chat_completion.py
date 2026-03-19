@@ -141,6 +141,11 @@ class ChatCompletionRequest(BaseModel):
 
     model: str | None = Field(None, description="Model to use")
     messages: list[ChatMessage] = Field(..., description="Conversation messages")
+    tools: list[dict[str, Any]] | None = Field(
+        None,
+        description="Tool schemas to expose to the LLM (OpenAI function-calling format). "
+        "Merged with MCP tools discovered from LiteLLM.",
+    )
     temperature: float | None = Field(default=0.7, description="Temperature")
     top_p: float | None = Field(default=1.0, description="Top P")
     n: int | None = Field(default=1, description="Number of completions")

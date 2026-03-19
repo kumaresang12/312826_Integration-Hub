@@ -266,18 +266,24 @@ class MCPConnector:
                     f"{', '.join(removed_params)}"
                 )
 
-        # Inject dynamically discovered MCP tools (skipped for tool-free callers)
+        # Inject dynamically discovered MCP tools — merge with client-supplied tools.
         if self.include_mcp_tools:
+            client_tools = payload.get("tools") or []
             mcp_tools = self._fetch_mcp_tools()
-            if mcp_tools:
-                payload["tools"] = mcp_tools
+            if mcp_tools or client_tools:
+                mcp_names = {t["function"]["name"] for t in mcp_tools if "function" in t}
+                merged = [
+                    t for t in client_tools if t.get("function", {}).get("name") not in mcp_names
+                ] + mcp_tools
+                payload["tools"] = merged
                 logger.info(
-                    f"Injected {len(mcp_tools)} dynamic MCP tool(s) into payload: "
-                    f"{[t['function']['name'] for t in mcp_tools]}"
+                    f"Merged {len(client_tools)} client tool(s) + "
+                    f"{len(mcp_tools)} MCP tool(s) = {len(merged)} total: "
+                    f"{[t['function']['name'] for t in merged if 'function' in t]}"
                 )
             else:
                 logger.warning(
-                    "No MCP tools discovered — LLM will respond without tool calling"
+                    "No MCP tools discovered and no client tools — LLM will respond without tool calling"
                 )
         else:
             logger.debug("MCP tool injection skipped (include_mcp_tools=False)")
