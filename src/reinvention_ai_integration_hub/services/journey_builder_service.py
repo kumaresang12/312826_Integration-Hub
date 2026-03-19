@@ -162,9 +162,10 @@ class JourneyBuilderService:
             if not tenant_config:
                 raise HTTPException(status_code=404, detail=f"Tenant not found: {tenant_id}")
 
-            # Always set model from environment variable, ignore incoming payload
+            # Use client-supplied model if provided; fall back to env var
             model_from_env = os.getenv("CHAT_MODEL", "gpt-5-mini")
-            request.model = model_from_env
+            if not request.model:
+                request.model = model_from_env
 
             # ✅ Process documents if provided - retrieve from third-party API and inject
             # Pass tenant_config so document service can use tenant's LiteLLM for summarization
@@ -866,9 +867,10 @@ class JourneyBuilderService:
                         # Subsequent context-gathering turn
                         yield _emitter.thinking_in_progress()
 
-                # Set model and inject journey_builder.md prompt
+                # Use client-supplied model if provided; fall back to env var
                 model_from_env = os.getenv("CHAT_MODEL", "bedrock-claude-3-5-sonnet")
-                request.model = model_from_env
+                if not request.model:
+                    request.model = model_from_env
                 # Capture raw user messages before system prompt injection (for evaluation)
                 _raw_eval_messages = [
                     {"role": m.role, "content": m.content or ""}
@@ -1143,7 +1145,8 @@ class JourneyBuilderService:
                         yield _emitter.thinking_in_progress()
 
                 # ── Evaluation: fire background scoring if a journey was just generated ──
-                if _eval_pending and request.chat_id and _eval_phase and _eval_with_context:
+                _eval_enabled = os.getenv("EVAL_MODE", "true").lower() == "true"
+                if _eval_enabled and _eval_pending and request.chat_id and _eval_phase and _eval_with_context:
                     asyncio.create_task(
                         get_evaluation_service().run_evaluation(
                             chat_id=request.chat_id,
@@ -1170,9 +1173,10 @@ class JourneyBuilderService:
                 return
             # ── End planning branch ───────────────────────────────────────────────
 
-            # Always set model from environment variable, ignore incoming payload
+            # Use client-supplied model if provided; fall back to env var
             model_from_env = os.getenv("CHAT_MODEL", "bedrock-claude-3-5-sonnet")
-            request.model = model_from_env
+            if not request.model:
+                request.model = model_from_env
 
             # ✅ Process documents if provided - retrieve from third-party API and inject
             # Pass tenant_config so document service can use tenant's LiteLLM for summarization
