@@ -3034,14 +3034,8 @@
       const evalPanel = document.getElementById('eval-panel');
       if (!evalPanel) return;
       if (!window.evalModeEnabled) {
-        document.getElementById('eval-phase-label').textContent = 'Eval';
-        const faithEl = document.getElementById('eval-faithfulness');
-        const accEl = document.getElementById('eval-accuracy');
-        faithEl.textContent = 'off';
-        faithEl.className = 'score-value eval-off';
-        accEl.textContent = 'off';
-        accEl.className = 'score-value eval-off';
-        evalPanel.classList.add('visible', 'eval-disabled');
+        // Keep the eval section completely hidden when evaluation is disabled.
+        evalPanel.classList.remove('visible', 'eval-disabled');
       } else {
         evalPanel.classList.remove('visible', 'eval-disabled');
       }
@@ -5755,6 +5749,9 @@
                 // ✅ Handle different event types from StreamResponseBuilder
                 switch (json.type) {
                   case 'evaluation_triggered': {
+                    if (window.evalModeEnabled === false) {
+                      break;
+                    }
                     const evalPanel = document.getElementById('eval-panel');
                     const evalPhaseLabel = document.getElementById('eval-phase-label');
                     const evalFaithfulness = document.getElementById('eval-faithfulness');
