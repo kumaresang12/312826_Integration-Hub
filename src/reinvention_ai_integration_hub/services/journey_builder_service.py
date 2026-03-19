@@ -37,10 +37,14 @@ from models.chat_completion import (
     AgenticState,
     ChatCompletionRequest,
     ChatCompletionResponse,
+    ChatMessage,
 )
 from models.planning import WorkflowState
 from repositories.tenant_config_repository import TenantConfigRepository
-from services.conversation_intent_detector import ConversationIntentDetector, ExecutionIntentResult
+from services.conversation_intent_detector import (
+    ConversationIntentDetector,
+    ExecutionIntentResult,
+)
 from services.document_processor import DocumentProcessor
 from services.document_retrieval_service import (
     get_document_retrieval_service,
@@ -50,8 +54,6 @@ from services.planning_service import PlanningService, WorkflowNotFoundError
 from services.temporal_service import get_temporal_client, get_temporal_worker
 from services.workflow_matching_service import WorkflowMatchingService
 from services.workflow_plan_parser import WorkflowPlanParser
-from models.evaluation import EvaluationPhase
-from services.evaluation_service import get_evaluation_service
 
 from reinvention_ai_integration_hub.core.workflow_state_machine import (
     InvalidTransitionError as HubInvalidTransitionError,
@@ -162,10 +164,9 @@ class JourneyBuilderService:
             if not tenant_config:
                 raise HTTPException(status_code=404, detail=f"Tenant not found: {tenant_id}")
 
-            # Use client-supplied model if provided; fall back to env var
+            # Always set model from environment variable, ignore incoming payload
             model_from_env = os.getenv("CHAT_MODEL", "gpt-5-mini")
-            if not request.model:
-                request.model = model_from_env
+            request.model = model_from_env
 
             # ✅ Process documents if provided - retrieve from third-party API and inject
             # Pass tenant_config so document service can use tenant's LiteLLM for summarization
@@ -324,15 +325,18 @@ class JourneyBuilderService:
 
                     explore_prompt = (
                         ppt_ack
-                        + "\n\n<metadata>\n"
-                        + '<field name="ExploreJourney" label="Explore Another Journey?" type="BUTTON_GROUP" required="true">\n'
-                        + '  <button value="yes" label="Yes, Start New Journey" description="Plan and execute a new transformation journey"/>\n'
-                        + '  <button value="no" label="No, I\'m Done" description="End the session"/>\n'
-                        + "</field>\n"
-                        + "</metadata>"
+                        + "\n\n```json\n"
+                        + "{\n"
+                        + '  "question": "Would you like to explore another journey?",\n'
+                        + '  "options": [\n'
+                        + '    {"value": "0", "label": "Yes, Start New Journey"},\n'
+                        + '    {"value": "1", "label": "No, I\'m Done"}\n'
+                        + "  ]\n"
+                        + "}\n"
+                        + "```"
                     )
                     yield f"data: {json.dumps({'type': 'content', 'content': explore_prompt})}\n\n"
-                    yield f"data: {json.dumps({'type': 'stream_end', 'task_name': 'ppt_response', 'task_response': f'ppt_{ppt_resp}', 'is_task_complete': True, 'total_time_ms': int((_plan_time.time() - _plan_start) * 1000), 'total_chunks': 1, 'total_characters': len(explore_prompt), 'timestamp': datetime.utcnow().isoformat()})}\n\n"
+                    yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='ppt_response', task_response=f'ppt_{ppt_resp}', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(explore_prompt)))}\n\n"
                     yield "data: [DONE]\n\n"
                     return
 
@@ -352,7 +356,7 @@ class JourneyBuilderService:
                             "Come back any time you're ready to tackle the next one."
                         )
                     yield f"data: {json.dumps({'type': 'content', 'content': reply})}\n\n"
-                    yield f"data: {json.dumps({'type': 'stream_end', 'task_name': 'explore_journey', 'task_response': f'explore_{explore_resp}', 'is_task_complete': True, 'total_time_ms': int((_plan_time.time() - _plan_start) * 1000), 'total_chunks': 1, 'total_characters': len(reply), 'timestamp': datetime.utcnow().isoformat()})}\n\n"
+                    yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='explore_journey', task_response=f'explore_{explore_resp}', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(reply)))}\n\n"
                     yield "data: [DONE]\n\n"
                     return
 
@@ -405,7 +409,7 @@ class JourneyBuilderService:
                                         "`PLAN_READY`, then approve again."
                                     )
                                     yield f"data: {json.dumps({'type': 'content', 'content': err_text})}\n\n"
-                                    yield f"data: {json.dumps({'type': 'stream_end', 'task_name': 'planning', 'task_response': 'invalid_transition', 'is_task_complete': False, 'total_time_ms': int((_plan_time.time() - _plan_start) * 1000), 'total_chunks': 1, 'total_characters': len(err_text), 'timestamp': datetime.utcnow().isoformat()})}\n\n"
+                                    yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=False, task_name='planning', task_response='invalid_transition', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(err_text)))}\n\n"
                                     yield "data: [DONE]\n\n"
                                     return
 
@@ -463,7 +467,9 @@ class JourneyBuilderService:
 
                                 if has_inline_modifications:
                                     continue_with_replan = True
-                                    _replan_mode = True  # suppress MCP tools in the streaming call below
+                                    _replan_mode = (
+                                        True  # suppress MCP tools in the streaming call below
+                                    )
                                     logger.info(
                                         "[PLANNING] Workflow %s moved to THINKING for inline modifications",
                                         workflow_id,
@@ -478,11 +484,11 @@ class JourneyBuilderService:
 
                             if not continue_with_replan:
                                 yield f"data: {json.dumps({'type': 'content', 'content': reply_text})}\n\n"
-                                yield f"data: {json.dumps({'type': 'stream_end', 'task_name': 'planning', 'task_response': approval_intent, 'is_task_complete': True, 'total_time_ms': int((_plan_time.time() - _plan_start) * 1000), 'total_chunks': 1, 'total_characters': len(reply_text), 'timestamp': datetime.utcnow().isoformat()})}\n\n"
+                                yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='planning', task_response=approval_intent, total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(reply_text)))}\n\n"
                         except WorkflowNotFoundError:
                             err_text = f"Workflow `{workflow_id}` not found."
                             yield f"data: {json.dumps({'type': 'content', 'content': err_text})}\n\n"
-                            yield f"data: {json.dumps({'type': 'stream_end', 'task_name': 'planning', 'task_response': 'error', 'is_task_complete': False, 'total_time_ms': int((_plan_time.time() - _plan_start) * 1000), 'total_chunks': 1, 'total_characters': len(err_text), 'timestamp': datetime.utcnow().isoformat()})}\n\n"
+                            yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=False, task_name='planning', task_response='error', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(err_text)))}\n\n"
                         except (InvalidTransitionError, HubInvalidTransitionError):
                             current_state = "unknown"
                             try:
@@ -496,7 +502,7 @@ class JourneyBuilderService:
                                 "`PLAN_READY`, then approve again."
                             )
                             yield f"data: {json.dumps({'type': 'content', 'content': err_text})}\n\n"
-                            yield f"data: {json.dumps({'type': 'stream_end', 'task_name': 'planning', 'task_response': 'invalid_transition', 'is_task_complete': False, 'total_time_ms': int((_plan_time.time() - _plan_start) * 1000), 'total_chunks': 1, 'total_characters': len(err_text), 'timestamp': datetime.utcnow().isoformat()})}\n\n"
+                            yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=False, task_name='planning', task_response='invalid_transition', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(err_text)))}\n\n"
                         except Exception as exc:
                             logger.error(
                                 f"Planning approval error for tenant {tenant_id}: {exc}",
@@ -504,7 +510,7 @@ class JourneyBuilderService:
                             )
                             err_text = f"Failed to {approval_intent} plan: {exc!s}"
                             yield f"data: {json.dumps({'type': 'content', 'content': err_text})}\n\n"
-                            yield f"data: {json.dumps({'type': 'stream_end', 'task_name': 'planning', 'task_response': 'error', 'is_task_complete': False, 'total_time_ms': int((_plan_time.time() - _plan_start) * 1000), 'total_chunks': 1, 'total_characters': len(err_text), 'timestamp': datetime.utcnow().isoformat()})}\n\n"
+                            yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=False, task_name='planning', task_response='error', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(err_text)))}\n\n"
                         if not continue_with_replan:
                             yield "data: [DONE]\n\n"
                             return
@@ -515,7 +521,7 @@ class JourneyBuilderService:
                             "same chat thread to rehydrate context, then approve again."
                         )
                         yield f"data: {json.dumps({'type': 'content', 'content': err_text})}\n\n"
-                        yield f"data: {json.dumps({'type': 'stream_end', 'task_name': 'planning', 'task_response': 'missing_workflow', 'is_task_complete': False, 'total_time_ms': int((_plan_time.time() - _plan_start) * 1000), 'total_chunks': 1, 'total_characters': len(err_text), 'timestamp': datetime.utcnow().isoformat()})}\n\n"
+                        yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=False, task_name='planning', task_response='missing_workflow', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(err_text)))}\n\n"
                         yield "data: [DONE]\n\n"
                         return
 
@@ -549,9 +555,7 @@ class JourneyBuilderService:
                                 request, tenant_config
                             )
                             if _exec_intent.should_execute:
-                                matching_payload = self._extract_matching_payload(
-                                    request.messages
-                                )
+                                matching_payload = self._extract_matching_payload(request.messages)
                                 if matching_payload:
                                     logger.info(
                                         f"APPROVED workflow {_guard_wf_id} — routing to executor "
@@ -646,6 +650,104 @@ class JourneyBuilderService:
                                     yield _exec_emitter.executing_started(
                                         total_steps=_payload_step_count
                                     )
+
+                                    # ── Pre-execution reasoning: ask Claude to think through
+                                    # the execution strategy before tools start running.
+                                    # This gives the user visibility into Claude's approach
+                                    # and produces a reasoning_content panel in the UI.
+                                    try:
+                                        _plan_summary = json.dumps(
+                                            matching_payload.get("matches", []),
+                                            indent=2,
+                                        )[:3000]  # cap to avoid token waste
+                                        # max_tokens must exceed thinking.budget_tokens
+                                        # (Bedrock requirement for extended thinking)
+                                        _thinking_budget = max(
+                                            1024,
+                                            int(
+                                                os.getenv(
+                                                    "IH_EXTENDED_THINKING_BUDGET_TOKENS", "10000"
+                                                )
+                                            ),
+                                        )
+                                        _pre_exec_req = ChatCompletionRequest(
+                                            model=os.getenv(
+                                                "CHAT_MODEL", "bedrock-claude-3-5-sonnet"
+                                            ),
+                                            messages=[
+                                                ChatMessage(
+                                                    role="system",
+                                                    content=(
+                                                        "You are an AI execution strategist. "
+                                                        "The user has approved a multi-step automation plan. "
+                                                        "Think through EACH step individually: what the assigned agent does, "
+                                                        "why that step comes in that order, and any dependencies on previous steps. "
+                                                        "Then write a brief execution summary — one sentence per step — "
+                                                        "covering all steps in order. Be concise and action-oriented."
+                                                    ),
+                                                ),
+                                                ChatMessage(
+                                                    role="user",
+                                                    content=(
+                                                        f"Here is the approved execution plan:\n\n"
+                                                        f"```json\n{_plan_summary}\n```\n\n"
+                                                        f"Walk me through your execution strategy for each step."
+                                                    ),
+                                                ),
+                                            ],
+                                            max_tokens=_thinking_budget + 512,
+                                            stream=True,
+                                        )
+                                        _pre_exec_connector = MCPConnector(
+                                            tenant_config=tenant_config,
+                                            transaction_id=transaction_id,
+                                            product_caller=product_caller,
+                                            include_mcp_tools=False,
+                                        )
+                                        _pre_exec_builder = StreamResponseBuilder(
+                                            tenant_id=tenant_id,
+                                            transaction_id=transaction_id,
+                                            product_caller=product_caller,
+                                            model=_pre_exec_req.model,
+                                            enable_journey_context_tracking=False,
+                                        )
+                                        yield _pre_exec_builder.build_stream_start_event()
+                                        async for (
+                                            _pre_chunk
+                                        ) in _pre_exec_connector.chat_completion_stream(
+                                            _pre_exec_req
+                                        ):
+                                            if not _pre_chunk or _pre_chunk.strip() == "":
+                                                continue
+                                            if _pre_chunk.startswith("data: "):
+                                                _pre_data_str = _pre_chunk[6:].strip()
+                                                if _pre_data_str == "[DONE]":
+                                                    continue
+                                                try:
+                                                    _pre_data = json.loads(_pre_data_str)
+                                                    _pre_formatted = (
+                                                        _pre_exec_builder.format_for_client(
+                                                            _pre_data
+                                                        )
+                                                    )
+                                                    if _pre_formatted:
+                                                        for (
+                                                            _pre_sse
+                                                        ) in _pre_exec_builder.buffer_content_event(
+                                                            _pre_formatted
+                                                        ):
+                                                            yield _pre_sse
+                                                except json.JSONDecodeError:
+                                                    continue
+                                        for _pre_flush in _pre_exec_builder.flush_content_buffer():
+                                            yield _pre_flush
+                                    except Exception as _pre_exec_err:
+                                        logger.warning(
+                                            "[PRE_EXEC_REASONING] Failed to stream pre-execution reasoning: %s",
+                                            _pre_exec_err,
+                                        )
+                                    # ── End pre-execution reasoning ───────────────────────
+
                                     try:
                                         async for event_str in helper.execute_and_stream(
                                             matching_payload=matching_payload,
@@ -785,15 +887,15 @@ class JourneyBuilderService:
                                             await asyncio.sleep(1.5)
                                             ppt_offer_content = (
                                                 "\n\nAll journey steps have been executed successfully! 🎉\n\n"
-                                                "Would you like me to generate a **comprehensive presentation deck** "
-                                                "summarizing this entire transformation journey, including key findings, "
-                                                "recommendations, and outcomes from each step?\n\n"
-                                                "<metadata>\n"
-                                                '<field name="GeneratePPT" label="Generate Presentation?" type="BUTTON_GROUP" required="true">\n'
-                                                '  <button value="yes" label="Yes, Generate PPT" description="Create a comprehensive presentation deck"/>\n'
-                                                '  <button value="no" label="No, Thank You" description="Skip presentation generation"/>\n'
-                                                "</field>\n"
-                                                "</metadata>"
+                                                "```json\n"
+                                                "{\n"
+                                                '  "question": "Would you like me to generate a comprehensive presentation deck summarizing this entire transformation journey?",\n'
+                                                '  "options": [\n'
+                                                '    {"value": "0", "label": "Yes, Generate PPT"},\n'
+                                                '    {"value": "1", "label": "No, Thank You"}\n'
+                                                "  ]\n"
+                                                "}\n"
+                                                "```"
                                             )
                                             yield f"data: {json.dumps({'type': 'content', 'content': ppt_offer_content})}\n\n"
                                             logger.info(
@@ -828,7 +930,7 @@ class JourneyBuilderService:
                                         "then ask me to execute again."
                                     )
                                     yield f"data: {json.dumps({'type': 'content', 'content': err_msg})}\n\n"
-                                    yield f"data: {json.dumps({'type': 'stream_end', 'task_name': 'planning', 'task_response': 'error', 'is_task_complete': False, 'total_time_ms': int((_plan_time.time() - _plan_start) * 1000), 'total_chunks': 1, 'total_characters': len(err_msg), 'timestamp': datetime.utcnow().isoformat()})}\n\n"
+                                    yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=False, task_name='planning', task_response='error', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(err_msg)))}\n\n"
                                     yield "data: [DONE]\n\n"
                                     return
                     except Exception:
@@ -867,20 +969,9 @@ class JourneyBuilderService:
                         # Subsequent context-gathering turn
                         yield _emitter.thinking_in_progress()
 
-                # Use client-supplied model if provided; fall back to env var
+                # Set model and inject journey_builder.md prompt
                 model_from_env = os.getenv("CHAT_MODEL", "bedrock-claude-3-5-sonnet")
-                if not request.model:
-                    request.model = model_from_env
-                # Capture raw user messages before system prompt injection (for evaluation)
-                _raw_eval_messages = [
-                    {"role": m.role, "content": m.content or ""}
-                    for m in request.messages
-                    if m.role == "user"
-                ]
-                _eval_model = model_from_env
-                _eval_pending = False
-                _eval_phase: EvaluationPhase | None = None
-                _eval_with_context: str | None = None
+                request.model = model_from_env
                 await self._process_documents(request, tenant_config, subject_token)
                 self._inject_passthrough_prompt(request)
 
@@ -939,8 +1030,8 @@ class JourneyBuilderService:
                     )
 
                 # Flush any remaining buffered content
-                _flush_event = _response_builder.flush_content_buffer()
-                if _flush_event:
+                _flush_events = _response_builder.flush_content_buffer()
+                for _flush_event in _flush_events:
                     yield _flush_event
 
                 # Post-stream: detect plan content in LLM output.
@@ -1052,10 +1143,6 @@ class JourneyBuilderService:
                                 wf.id,
                             )
                         yield _emitter.thinking_in_progress()
-                        # Mark indicative (draft) journey for evaluation
-                        _eval_phase = EvaluationPhase.INDICATIVE
-                        _eval_pending = True
-                        _eval_with_context = _full_content
 
                     elif (
                         _plan_steps_current and _prior_payload is not None and not _has_context_form
@@ -1118,10 +1205,6 @@ class JourneyBuilderService:
                                 execution_payload=_final_payload,
                             )
                             yield _emitter.awaiting_review_started()
-                            # Mark refined (final) journey for evaluation
-                            _eval_phase = EvaluationPhase.REFINED
-                            _eval_pending = True
-                            _eval_with_context = _full_content
                         else:
                             logger.warning(
                                 "[PLANNING] Workflow %s — agent matching failed on final plan, "
@@ -1144,39 +1227,14 @@ class JourneyBuilderService:
                             )
                         yield _emitter.thinking_in_progress()
 
-                # ── Evaluation: fire background scoring if a journey was just generated ──
-                _eval_enabled = os.getenv("EVAL_MODE", "true").lower() == "true"
-                if _eval_enabled and _eval_pending and request.chat_id and _eval_phase and _eval_with_context:
-                    asyncio.create_task(
-                        get_evaluation_service().run_evaluation(
-                            chat_id=request.chat_id,
-                            phase=_eval_phase,
-                            raw_user_messages=_raw_eval_messages,
-                            with_context_output=_eval_with_context,
-                            model=_eval_model,
-                            tenant_config=tenant_config,
-                        )
-                    )
-                    yield _response_builder.format_sse_event({
-                        "type": "evaluation_triggered",
-                        "evaluation_pending": True,
-                        "evaluation_phase": _eval_phase.value,
-                        "chat_id": request.chat_id,
-                    })
-                    logger.info(
-                        "[EVAL] Background evaluation task started — phase=%s chat_id=%s",
-                        _eval_phase.value,
-                        request.chat_id,
-                    )
                 yield _response_builder.build_stream_end_event()
                 yield "data: [DONE]\n\n"
                 return
             # ── End planning branch ───────────────────────────────────────────────
 
-            # Use client-supplied model if provided; fall back to env var
+            # Always set model from environment variable, ignore incoming payload
             model_from_env = os.getenv("CHAT_MODEL", "bedrock-claude-3-5-sonnet")
-            if not request.model:
-                request.model = model_from_env
+            request.model = model_from_env
 
             # ✅ Process documents if provided - retrieve from third-party API and inject
             # Pass tenant_config so document service can use tenant's LiteLLM for summarization
@@ -1587,11 +1645,11 @@ class JourneyBuilderService:
         return event
 
     def _detect_ppt_response(self, request: ChatCompletionRequest) -> str | None:
-        """Detect a GeneratePPT BUTTON_GROUP response. Returns 'yes', 'no', or None."""
+        """Detect a GeneratePPT response. Returns 'yes', 'no', or None."""
         return self._intent_detector.detect_ppt_response(request)
 
     def _detect_explore_journey_response(self, request: ChatCompletionRequest) -> str | None:
-        """Detect an ExploreJourney BUTTON_GROUP response. Returns 'yes', 'no', or None."""
+        """Detect an ExploreJourney response. Returns 'yes', 'no', or None."""
         return self._intent_detector.detect_explore_journey_response(request)
 
     async def _detect_plan_approval_intent(
@@ -1621,9 +1679,7 @@ class JourneyBuilderService:
         self, request: ChatCompletionRequest, tenant_config
     ) -> ExecutionIntentResult:
         """Detect if the request contains execution intent via LLM classification."""
-        return await self._intent_detector.detect_execution_intent(
-            request, tenant_config
-        )
+        return await self._intent_detector.detect_execution_intent(request, tenant_config)
 
     def _extract_matching_payload(self, messages) -> dict | None:
         """Extract agent-matching payload from any message."""
@@ -1855,19 +1911,16 @@ class JourneyBuilderService:
         accumulated_matches = []
 
         # Send stream_start event
-        start_event = {
-            "type": "stream_start",
-            "tenant_id": tenant_id,
-            "transaction_id": transaction_id,
-            "product_caller": product_caller,
-            "model": model,
-            "session_id": session_id,
-            "timestamp": start_time,
-            "agentic_mode": True,
-        }
-        # Add chat_id if present
-        if chat_id:
-            start_event["chat_id"] = chat_id
+        start_event = EventBuilder.create_stream_start_event(
+            tenant_id=tenant_id,
+            transaction_id=transaction_id,
+            product_caller=product_caller,
+            session_id=session_id,
+            model=model,
+            chat_id=chat_id,
+            timestamp=start_time,
+            agentic_mode=True,
+        )
         yield f"data: {json.dumps(start_event)}\n\n"
 
         # ✅ Emit journey context event at START (stateless - based on conversation history)

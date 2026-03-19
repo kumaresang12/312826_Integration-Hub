@@ -10,6 +10,7 @@ is automatically available to the LLM.
 import asyncio
 import json
 import logging
+import os
 import time
 from collections.abc import AsyncIterator
 
@@ -110,10 +111,7 @@ class MCPConnector:
 
         now = time.time()
         cache_age = now - _mcp_tool_registry["last_fetched"]
-        if (
-            _mcp_tool_registry["tools"]
-            and cache_age < _mcp_tool_registry["ttl_seconds"]
-        ):
+        if _mcp_tool_registry["tools"] and cache_age < _mcp_tool_registry["ttl_seconds"]:
             logger.debug(
                 f"Using cached MCP tools ({len(_mcp_tool_registry['tools'])} tools, "
                 f"age={cache_age:.0f}s)"
@@ -218,9 +216,69 @@ class MCPConnector:
     # ------------------------------------------------------------------
     # Payload construction
     # ------------------------------------------------------------------
-    def _build_payload(
-        self, request: ChatCompletionRequest, stream: bool = False
-    ) -> dict:
+    @staticmethod
+    def _extended_thinking_enabled() -> bool:
+        """Return whether extended thinking is enabled via env flag."""
+        return os.getenv("IH_EXTENDED_THINKING_ENABLED", "false").strip().lower() in {
+            "1",
+            "true",
+            "yes",
+            "on",
+        }
+
+    @staticmethod
+    def _supports_extended_thinking(model_name: str) -> bool:
+        """Check if model supports extended thinking based on env configuration.
+        
+        Reads IH_EXTENDED_THINKING_MODELS env var (comma-separated patterns).
+        Default: claude-3-7-sonnet,sonnet-4,opus-4,haiku-4
+        
+        Examples:
+            IH_EXTENDED_THINKING_MODELS="claude-3-7-sonnet,sonnet-4,opus-4"
+            IH_EXTENDED_THINKING_MODELS="sonnet,opus"  (matches any sonnet/opus variant)
+        """
+        default_models = "claude-3-7-sonnet,sonnet-4,opus-4,haiku-4"
+        supported_patterns = os.getenv("IH_EXTENDED_THINKING_MODELS", default_models)
+        
+        model = model_name.lower()
+        patterns = [p.strip().lower() for p in supported_patterns.split(",") if p.strip()]
+        
+        return any(pattern in model for pattern in patterns)
+
+    @staticmethod
+    def _build_thinking_config() -> dict[str, str | int]:
+        """Build thinking config with broad provider compatibility.
+
+        Some LiteLLM backends (notably Bedrock pass-through for Claude model
+        groups) reject the optional `display` field. To avoid 400s in shared
+        deployments we send only the stable keys here.
+        """
+        budget_raw = os.getenv("IH_EXTENDED_THINKING_BUDGET_TOKENS", "1024")
+        try:
+            budget_tokens = max(1024, int(budget_raw))
+        except ValueError:
+            logger.warning(
+                "Invalid IH_EXTENDED_THINKING_BUDGET_TOKENS=%s, defaulting to 10000",
+                budget_raw,
+            )
+            budget_tokens = 1024
+
+        config: dict[str, str | int] = {
+            "type": "enabled",
+            "budget_tokens": budget_tokens,
+        }
+    #TODO : since display is not supported for all llm models and desfult is summarized for clude we will keep its FUTURE IMPLEMENTATION HERE
+        display = os.getenv("IH_EXTENDED_THINKING_DISPLAY", "").strip().lower()
+        if display:
+            logger.info(
+                "IH_EXTENDED_THINKING_DISPLAY=%s configured but omitted from payload "
+                "for provider compatibility",
+                display,
+            )
+
+        return config
+
+    def _build_payload(self, request: ChatCompletionRequest, stream: bool = False) -> dict:
         """Build request payload, injecting dynamically discovered MCP tools."""
         payload = request.model_dump(exclude_none=True, exclude={"documents"})
         payload["stream"] = stream
@@ -233,19 +291,13 @@ class MCPConnector:
         # Model-specific parameter filtering
         # Claude/Anthropic models don't support several OpenAI-specific parameters
         model_name = payload.get("model", "").lower()
-        if any(
-            name in model_name
-            for name in ["claude", "sonnet", "opus", "haiku", "anthropic"]
-        ):
+        if any(name in model_name for name in ["claude", "sonnet", "opus", "haiku", "anthropic"]):
             payload.pop("top_p", None)
             payload.pop("presence_penalty", None)
             payload.pop("frequency_penalty", None)
             logger.debug(f"Removed top_p for Anthropic model: {model_name}")
 
-        if any(
-            name in model_name
-            for name in ["claude", "sonnet", "opus", "haiku", "anthropic"]
-        ):
+        if any(name in model_name for name in ["claude", "sonnet", "opus", "haiku", "anthropic"]):
             # These parameters are not supported by Claude/Anthropic models
             unsupported_params = [
                 "top_p",
@@ -266,6 +318,27 @@ class MCPConnector:
                     f"{', '.join(removed_params)}"
                 )
 
+        # Extended thinking is enabled only for streaming calls where the client
+        # consumes separate thinking/content SSE events. Internal non-streaming
+        # calls (e.g., agent matching) should remain unaffected.
+        if self._extended_thinking_enabled() and stream:
+            if self._supports_extended_thinking(model_name):
+                payload["thinking"] = self._build_thinking_config()
+                if "temperature" in payload:
+                    payload.pop("temperature", None)
+                logger.warning(
+                    "🧠 [EXTENDED_THINKING] Enabled for model %s with config=%s (stream_response_builder should emit 'type: thinking' events)",
+                    model_name,
+                    payload["thinking"],
+                )
+            else:
+                logger.info(
+                    "Extended thinking requested but model %s is not in supported set; skipping",
+                    model_name,
+                )
+        elif self._extended_thinking_enabled() and not stream:
+            logger.debug("Extended thinking enabled globally but skipped for non-streaming request")
+
         # Inject dynamically discovered MCP tools (skipped for tool-free callers)
         if self.include_mcp_tools:
             mcp_tools = self._fetch_mcp_tools()
@@ -276,17 +349,13 @@ class MCPConnector:
                     f"{[t['function']['name'] for t in mcp_tools]}"
                 )
             else:
-                logger.warning(
-                    "No MCP tools discovered — LLM will respond without tool calling"
-                )
+                logger.warning("No MCP tools discovered — LLM will respond without tool calling")
         else:
             logger.debug("MCP tool injection skipped (include_mcp_tools=False)")
 
         return payload
 
-    async def chat_completion(
-        self, request: ChatCompletionRequest
-    ) -> ChatCompletionResponse:
+    async def chat_completion(self, request: ChatCompletionRequest) -> ChatCompletionResponse:
         """
         Create chat completion via LiteLLM proxy with MCP backend
 
@@ -308,20 +377,17 @@ class MCPConnector:
                 "has_tools": "tools" in payload,
                 "num_tools": len(payload.get("tools", [])) if "tools" in payload else 0,
                 "temperature": payload.get("temperature"),
+                "thinking": payload.get("thinking"),
                 "max_tokens": payload.get("max_tokens"),
                 "stream": payload.get("stream"),
             }
-            logger.info(
-                f"[ChatCompletion] Sending request to LiteLLM: {payload_summary}"
-            )
+            logger.info(f"[ChatCompletion] Sending request to LiteLLM: {payload_summary}")
 
             # Make async request
             loop = asyncio.get_event_loop()
             response = await loop.run_in_executor(
                 None,
-                lambda: requests.post(
-                    url, json=payload, headers=headers, timeout=self.timeout
-                ),
+                lambda: requests.post(url, json=payload, headers=headers, timeout=self.timeout),
             )
 
             response.raise_for_status()
@@ -349,9 +415,7 @@ class MCPConnector:
                     error_text = f"Response body: {error_detail}"
             except:
                 if e.response:
-                    error_text = (
-                        f"Response text: {e.response.text[:500]}"  # First 500 chars
-                    )
+                    error_text = f"Response text: {e.response.text[:500]}"  # First 500 chars
                 else:
                     error_text = str(e)
 
@@ -379,9 +443,7 @@ class MCPConnector:
                 f"  URL: {url}\n"
                 f"  Error: {e!s}"
             )
-            raise HTTPException(
-                status_code=503, detail=f"Cannot connect to LiteLLM proxy: {e!s}"
-            )
+            raise HTTPException(status_code=503, detail=f"Cannot connect to LiteLLM proxy: {e!s}")
 
         except Exception as e:
             logger.error(
@@ -398,31 +460,31 @@ class MCPConnector:
     ) -> AsyncIterator[str]:
         """
         Retry wrapper for streaming calls with exponential backoff.
-        
+
         When a timeout or connection error occurs, waits and retries the request.
         On success, yields all content. On final failure, yields error message.
-        
+
         Retriable errors (caught and retried):
         - requests.exceptions.Timeout
         - requests.exceptions.ConnectionError
-        
+
         Non-retriable errors (yielded immediately):
         - requests.exceptions.HTTPError (4xx, 5xx status codes)
         - All other exceptions
-        
+
         Args:
             async_generator_fn: Async generator function to call (e.g., _make_streaming_request)
             *args: Arguments to pass to the generator function (typically the request)
             max_retries: Number of retry attempts
             retry_delay: Initial delay in seconds (doubles on each retry)
-        
+
         Yields:
             SSE-formatted strings, or error JSON on failure
         """
         attempt = 0
         last_error = None
         request = args[0] if args else None
-        
+
         while attempt < max_retries:
             attempt += 1
             try:
@@ -430,11 +492,13 @@ class MCPConnector:
                     yield chunk
                 # Success - exit the retry loop
                 return
-                
+
             except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as e:
                 last_error = e
                 if attempt < max_retries:
-                    wait_time = retry_delay * (2 ** (attempt - 1))  # Exponential backoff: 2, 4, 8 seconds
+                    wait_time = retry_delay * (
+                        2 ** (attempt - 1)
+                    )  # Exponential backoff: 2, 4, 8 seconds
                     logger.warning(
                         f"[RETRY][mcp_connector] Timeout/connection error "
                         f"(attempt {attempt}/{max_retries}): {e!s}\n"
@@ -455,13 +519,13 @@ class MCPConnector:
                     }
                     yield f"data: {json.dumps(error_msg)}\n\n"
                     return
-                    
+
             except requests.exceptions.HTTPError as e:
                 # Non-retriable HTTP errors (4xx, 5xx) - don't retry
                 status_code = e.response.status_code if e.response else 500
                 error_detail = {}
                 error_text = ""
-                
+
                 try:
                     if e.response is not None:
                         raw_body = e.response.content.decode("utf-8", errors="replace")
@@ -482,13 +546,13 @@ class MCPConnector:
                     f"                     Error: {e!s}\n"
                     f"                     {error_text}"
                 )
-                
+
                 error_msg = {
                     "error": f"LiteLLM error: {error_detail if error_detail else error_text}"
                 }
                 yield f"data: {json.dumps(error_msg)}\n\n"
                 return
-                
+
             except Exception as e:
                 # Other non-retriable errors
                 logger.error(
@@ -501,20 +565,18 @@ class MCPConnector:
                 yield f"data: {json.dumps(error_msg)}\n\n"
                 return
 
-    async def _make_streaming_request(
-        self, request: ChatCompletionRequest
-    ) -> AsyncIterator[str]:
+    async def _make_streaming_request(self, request: ChatCompletionRequest) -> AsyncIterator[str]:
         """
         Internal method that makes the actual streaming request to LiteLLM.
-        
+
         This is called by chat_completion_stream, which wraps it with retry logic.
-        
+
         Args:
             request: Chat completion request
-        
+
         Yields:
             SSE-formatted strings
-            
+
         Raises:
             requests.exceptions.Timeout: On read timeout (retriable)
             requests.exceptions.ConnectionError: On connection error (retriable)
@@ -531,15 +593,12 @@ class MCPConnector:
             "has_tools": "tools" in payload,
             "num_tools": len(payload.get("tools", [])) if "tools" in payload else 0,
             "temperature": payload.get("temperature"),
+            "thinking": payload.get("thinking"),
             "max_tokens": payload.get("max_tokens"),
             "stream": payload.get("stream"),
         }
-        logger.info(
-            f"[ChatCompletionStream] Sending request to LiteLLM: {payload_summary}"
-        )
-        logger.debug(
-            f"[ChatCompletionStream] Full payload: {json.dumps(payload, default=str)}"
-        )
+        logger.info(f"[ChatCompletionStream] Sending request to LiteLLM: {payload_summary}")
+        logger.debug(f"[ChatCompletionStream] Full payload: {json.dumps(payload, default=str)}")
 
         # Stream from LiteLLM
         loop = asyncio.get_event_loop()
@@ -563,16 +622,32 @@ class MCPConnector:
                 if decoded_line.startswith("data: "):
                     data_content = decoded_line[6:]
                     if data_content.strip() != "[DONE]":
+                        # ONE-TIME PROBE: log first few chunks that contain
+                        # unexpected keys so we can confirm thinking field name
+                        try:
+                            import json as _json
+
+                            _probe = _json.loads(data_content)
+                            _choices = _probe.get("choices", [])
+                            if _choices:
+                                _delta = _choices[0].get("delta", {})
+                                _keys = set(_delta.keys()) - {"content", "role"}
+                                if _keys:
+                                    logger.warning(
+                                        "[THINKING_PROBE] Unexpected delta keys from LiteLLM: %s — delta sample: %s",
+                                        _keys,
+                                        {k: str(_delta[k])[:120] for k in _keys},
+                                    )
+                        except Exception:
+                            pass
                         yield f"data: {data_content}\n\n"
 
         yield "data: [DONE]\n\n"
 
-    async def chat_completion_stream(
-        self, request: ChatCompletionRequest
-    ) -> AsyncIterator[str]:
+    async def chat_completion_stream(self, request: ChatCompletionRequest) -> AsyncIterator[str]:
         """
         Create streaming chat completion via LiteLLM proxy with MCP backend.
-        
+
         Automatically retries on connection timeouts with exponential backoff.
         Non-retriable errors (HTTP 400, 403, etc.) are returned immediately.
 
@@ -585,4 +660,3 @@ class MCPConnector:
         # Use the retry wrapper which will handle timeouts and connection errors
         async for chunk in self._retry_with_backoff(self._make_streaming_request, request):
             yield chunk
-
