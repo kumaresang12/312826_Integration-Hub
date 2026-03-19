@@ -228,13 +228,22 @@ class MCPConnector:
 
     @staticmethod
     def _supports_extended_thinking(model_name: str) -> bool:
-        """Best-effort model gate for Claude models that support thinking blocks."""
+        """Check if model supports extended thinking based on env configuration.
+        
+        Reads IH_EXTENDED_THINKING_MODELS env var (comma-separated patterns).
+        Default: claude-3-7-sonnet,sonnet-4,opus-4,haiku-4
+        
+        Examples:
+            IH_EXTENDED_THINKING_MODELS="claude-3-7-sonnet,sonnet-4,opus-4"
+            IH_EXTENDED_THINKING_MODELS="sonnet,opus"  (matches any sonnet/opus variant)
+        """
+        default_models = "claude-3-7-sonnet,sonnet-4,opus-4,haiku-4"
+        supported_patterns = os.getenv("IH_EXTENDED_THINKING_MODELS", default_models)
+        
         model = model_name.lower()
-        if "claude-3-7-sonnet" in model:
-            return True
-        if "sonnet-4" in model or "opus-4" in model or "haiku-4" in model:
-            return True
-        return False
+        patterns = [p.strip().lower() for p in supported_patterns.split(",") if p.strip()]
+        
+        return any(pattern in model for pattern in patterns)
 
     @staticmethod
     def _build_thinking_config() -> dict[str, str | int]:
@@ -244,7 +253,7 @@ class MCPConnector:
         groups) reject the optional `display` field. To avoid 400s in shared
         deployments we send only the stable keys here.
         """
-        budget_raw = os.getenv("IH_EXTENDED_THINKING_BUDGET_TOKENS", "10000")
+        budget_raw = os.getenv("IH_EXTENDED_THINKING_BUDGET_TOKENS", "1024")
         try:
             budget_tokens = max(1024, int(budget_raw))
         except ValueError:
@@ -252,13 +261,13 @@ class MCPConnector:
                 "Invalid IH_EXTENDED_THINKING_BUDGET_TOKENS=%s, defaulting to 10000",
                 budget_raw,
             )
-            budget_tokens = 10000
+            budget_tokens = 1024
 
         config: dict[str, str | int] = {
             "type": "enabled",
             "budget_tokens": budget_tokens,
         }
-
+    #TODO : since display is not supported for all llm models and desfult is summarized for clude we will keep its FUTURE IMPLEMENTATION HERE
         display = os.getenv("IH_EXTENDED_THINKING_DISPLAY", "").strip().lower()
         if display:
             logger.info(

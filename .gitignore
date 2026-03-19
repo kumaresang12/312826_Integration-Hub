@@ -12,8 +12,7 @@ __pycache__/
 # TypeScript
 *.tsbuildinfo
 
-# HTML
-*.html
+
 
 # SCSS
 .sass-cache/
