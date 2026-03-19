@@ -63,6 +63,11 @@ async def chat_completions_stream(
     x_transaction_id: str | None = Header(
         None, alias="x-transactionId", description="Transaction ID"
     ),
+    x_response_format: str | None = Header(
+        None,
+        alias="x-response-format",
+        description="Response format: 'openai' for OpenAI-compatible passthrough, default is 'content'",
+    ),
 ):
     """Create streaming chat completion with MCP backend (Server-Sent Events)."""
     try:
@@ -78,6 +83,7 @@ async def chat_completions_stream(
             request=request,
             transaction_id=x_transaction_id,
             product_caller=x_product_caller,
+            response_format=x_response_format,
             subject_token=token_claims.token_str,
         )
 
