@@ -26,7 +26,7 @@ on:
   # Uncomment this section when you are ready for a full automated build+deploy
    push:
      branches:
-       - /feat/RIAI-2571-emit-sse-thinking
+       - feat/RIAI-2571-emit-sse-thinking
   #     - main
   #     - dev
   #   paths:
