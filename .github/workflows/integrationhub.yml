@@ -21,12 +21,12 @@
 # 4. Deploy to EKS (on main branch or manual trigger)
 # =============================================================================
 name: Integration Hub Build and Deploy
+
 on:
   # Uncomment this section when you are ready for a full automated build+deploy
-#   push:
- #   branches:
-  #    - feat/RIAI-2571-emit-sse-thinking
-   #   - main
+  # push:
+  #   branches:
+  #     - main
   #     - dev
   #   paths:
   #     - 'packages/canvas/web/**'
@@ -35,7 +35,7 @@ on:
   #     - '!docs/**'
   #   tags:
   #     - 'v*'
-  
+
   # pull_request:
   #   branches:
   #     - dev
@@ -91,11 +91,9 @@ jobs:
     name: Build & Deploy
     uses: Accenture-NEU/312826_ci-cd/.github/workflows/py-k8s-build-deploy.yml@dev
     with:
-
       # Working directory where the application source code is located
       # Prefixed automatically to dockerfile, docker-context, and k8s-manifests-path
       working-directory: /
-      
 
       # ─────────────────────────────────────────────────────────────────────────
       # ENVIRONMENT CONFIGURATION
@@ -107,7 +105,7 @@ jobs:
       # This is a temporal workaround that will not be needed in the future
       # environment: ${{ inputs.environment }}
       environment: ${{ inputs.environment }}
-     
+
       skip-tests: true
       # ─────────────────────────────────────────────────────────────────────────
       # TEST & LINT CONFIGURATION
@@ -185,7 +183,7 @@ jobs:
       # SSM PARAMETER SUBSTITUTION
       # ─────────────────────────────────────────────────────────────────────────
       # SSM parameters to read from AWS Parameter Store and substitute in K8s manifests.
-      # 
+      #
       # How it works:
       #   1. The workflow reads each parameter from SSM using the path: /{environment}{ssm_path}
       #      For example, with environment=devops11 and path=/riai/keycloak/external_url,
@@ -205,7 +203,7 @@ jobs:
       ssm-parameters: |
         ENVIRONMENT_URL=/riai/environment/base_url
         KEYCLOAK_URL=/riai/integration_hub/keycloak/url
-        KEYCLOAK_REALM=/riai/integration_hub/keycloak/realm_name
+        KEYCLOAK_REALM=/riai/integration_hub/keycloak/realm
         KEYCLOAK_CLIENT_ID=/riai/integration_hub/keycloak/backend_client_id
         KEYCLOAK_CLIENT_SECRET=/riai/integration_hub/keycloak/backend_client_secret
         REDIRECT_URI=/riai/integration_hub/external_url
@@ -219,14 +217,13 @@ jobs:
         EM_TENANT_ID=/riai/enterprise_memory/tenant_id
         TOOLS_REGION=/riai/tools/region
         TOOLS_SERVICE_URL=/riai/tools/service_url
-        TEMPORAL_ADDRESS=/riai/temporal/external_url
+        TEMPORAL_ADDRESS=/riai/temporal/frontend_endpoint
         TEMPORAL_NAMESPACE=/riai/temporal/namespace
-
 
       # Whether to fail the workflow if an SSM parameter is not found
       # Default: false (missing parameters are skipped with a warning)
       # ssm-fail-on-missing: false
- 
+
       # Dry-run mode - preview deployment without making actual changes
       # Useful for validating manifests and seeing what would be deployed
       dry-run: false
@@ -236,4 +233,3 @@ jobs:
     # AWS does not require any additional secrets for this workflow since it uses GitHub OIDC for AWS credentials
     # but this allows more flexibility if additional secrets are needed in the future (e.g. for non-AWS deployments)
     # secrets: inherit
-
