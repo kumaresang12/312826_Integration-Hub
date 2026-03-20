@@ -5119,53 +5119,10 @@
       }
     }
 
-    // ✅ Automatically attach agent matches as hidden payload to conversation history
-    function autoAttachAgentMatches() {
-      const stepCount = Object.keys(stepAgentMatches).length;
-
-      if (stepCount === 0) {
-        log('⚠️ No agent matches available to attach', 'data');
-        return;
-      }
-
-      // Sort matches by step number
-      const sortedSteps = Object.keys(stepAgentMatches).sort((a, b) => parseInt(a) - parseInt(b));
-      const matchesArray = sortedSteps.map((stepNum) => stepAgentMatches[stepNum]);
-
-      // Create EXECUTION_PAYLOAD
-      const payload = {
-        matches: matchesArray,
-      };
-
-      const payloadJson = JSON.stringify(payload, null, 2);
-      const hiddenPayload = `<!-- EXECUTION_PAYLOAD \`\`\`json\n${payloadJson}\n\`\`\` -->`;
-
-      // Console log for debugging
-      console.log('🔗 Auto-Attaching Agent Matches Payload:');
-      console.log(payloadJson);
-      console.log('═══════════════════════════════════════════════════════');
-
-      // ✅ Attach payload to the last assistant message in conversation history
-      if (conversationHistory.length > 0) {
-        // Find the last assistant message
-        for (let i = conversationHistory.length - 1; i >= 0; i--) {
-          if (conversationHistory[i].role === 'assistant') {
-            // Append payload to the assistant message content
-            conversationHistory[i].content += '\n\n' + hiddenPayload;
-            log(
-              `✅ Auto-attached agent matches payload (${stepCount} steps) to conversation history`,
-              'event'
-            );
-            log(`📤 Payload will be sent with next user message`, 'event');
-            return;
-          }
-        }
-
-        log('⚠️ No assistant message found in conversation history', 'data');
-      } else {
-        log('⚠️ Conversation history is empty', 'data');
-      }
-    }
+    // autoAttachAgentMatches has been removed.
+    // The execution payload is now stored server-side; the backend retrieves it
+    // by workflow_id from the Workflow store. currentExecutionWorkflowId (set on
+    // the planning_approved event) is passed directly to /v1/executions/stream.
 
     // ✅ Theme Toggle - Light/Dark Mode
     function toggleTheme() {
@@ -6939,6 +6896,8 @@
                       'event'
                     );
                     window.currentPlanningWorkflowId = null;
+                    // Store workflow_id for execution button calls — backend retrieves payload by this id
+                    window.currentExecutionWorkflowId = json.workflow_id;
                     console.log(
                       '[DEBUG planning_approved] full event:',
                       JSON.stringify(json, null, 2)
@@ -7337,9 +7296,8 @@
           conversationHistory.push({ role: 'assistant', content: fullContent });
           log(`📝 History now has ${conversationHistory.length} messages`, 'event');
 
-          // ✅ Auto-attach agent matches if workflow generation completed
+          // workflow generation flag reset (payload now stored server-side)
           if (workflowStepsGenerated) {
-            autoAttachAgentMatches();
             workflowStepsGenerated = false; // Reset flag
           }
 
@@ -7372,8 +7330,8 @@
     // ── Direct execution via play buttons ────────────────────────────────────
     // stepSelection: null = run all | {step_ids:[...]} = steps | {phases:[...]} = phase
     async function directExecute(stepSelection) {
-      if (!currentExecutionPayload || !Array.isArray(currentExecutionPayload.matches) || currentExecutionPayload.matches.length === 0) {
-        log('⚠️ No execution payload available — plan must be approved first', 'event');
+      if (!window.currentExecutionWorkflowId) {
+        log('⚠️ No workflow ID available — plan must be approved first', 'event');
         return;
       }
 
@@ -7391,7 +7349,7 @@
 
       log(`▶ Direct execute — ${label}`, 'event');
 
-      const body = { execution_payload: currentExecutionPayload };
+      const body = { workflow_id: window.currentExecutionWorkflowId };
       if (stepSelection) {
         body.step_selection = {
           step_ids: stepSelection.step_ids || [],

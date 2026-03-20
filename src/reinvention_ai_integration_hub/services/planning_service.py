@@ -84,6 +84,24 @@ class PlanningService:
         return workflow
 
     # ------------------------------------------------------------------
+    # Execution payload storage
+    # ------------------------------------------------------------------
+
+    def store_execution_payload(self, workflow_id: str, payload: dict) -> Workflow:
+        """Store the agent-matching execution payload on the workflow for later retrieval."""
+        workflow = self.get_workflow(workflow_id)
+        workflow = workflow.model_copy(
+            update={"execution_payload": payload, "updated_at": datetime.utcnow()}
+        )
+        self._save(workflow)
+        logger.info(
+            "[PLANNING_SERVICE] Execution payload stored for workflow %s (%d matches)",
+            workflow_id,
+            len(payload.get("matches", [])),
+        )
+        return workflow
+
+    # ------------------------------------------------------------------
     # Replan (user modification request)
     # ------------------------------------------------------------------
 

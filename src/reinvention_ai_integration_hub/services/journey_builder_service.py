@@ -419,8 +419,8 @@ class JourneyBuilderService:
                                 # Emit plan_approved agent_activity event
                                 yield _emitter.plan_approved()
 
-                                # Re-use execution payload from conversation context
-                                execution_payload = self._extract_matching_payload(request.messages)
+                                # Retrieve execution payload from workflow store (stored at plan generation time)
+                                execution_payload = _planning_svc.get_workflow(workflow_id).execution_payload
 
                                 # Emit legacy planning_approved event so the frontend
                                 # banner and agent-match hydration logic fire correctly.
@@ -433,18 +433,12 @@ class JourneyBuilderService:
                                     _pa_event["execution_payload"] = execution_payload
                                 yield f"data: {json.dumps(_pa_event)}\n\n"
 
-                                # Build reply including embedded EXECUTION_PAYLOAD
-                                payload_comment = ""
-                                if execution_payload:
-                                    payload_json = json.dumps(execution_payload)
-                                    payload_comment = f"\n\n<!-- EXECUTION_PAYLOAD ```json\n{payload_json}\n``` -->"
-
+                                # Build reply — payload comment removed; payload is stored server-side
                                 reply_text = (
                                     f"Plan **approved** ✅  Workflow `{workflow_id}` is now in "
                                     f"`{wf.state.value}` state.\n\n"
                                     f"Agents have been matched to each step — "
                                     f"type **execute** to run the workflow."
-                                    f"{payload_comment}"
                                 )
                             else:  # request_changes
                                 wf = _planning_svc.get_workflow(workflow_id)
@@ -556,7 +550,7 @@ class JourneyBuilderService:
                                 request, tenant_config
                             )
                             if _exec_intent.should_execute:
-                                matching_payload = self._extract_matching_payload(request.messages)
+                                matching_payload = _planning_svc.get_workflow(_guard_wf_id).execution_payload
                                 if matching_payload:
                                     logger.info(
                                         f"APPROVED workflow {_guard_wf_id} — routing to executor "
@@ -923,12 +917,11 @@ class JourneyBuilderService:
                                     # rather than silently creating a new plan with "execute" as goal.
                                     logger.warning(
                                         f"Execution intent detected for APPROVED workflow {_guard_wf_id} "
-                                        f"but no execution_payload found in conversation history."
+                                        f"but no execution_payload found in workflow store."
                                     )
                                     err_msg = (
-                                        "I couldn't find the agent-matching payload in this conversation. "
-                                        "Please re-approve the plan so the payload can be re-embedded, "
-                                        "then ask me to execute again."
+                                        "I couldn't find the agent-matching payload for this workflow. "
+                                        "Please re-approve the plan, then ask me to execute again."
                                     )
                                     yield f"data: {json.dumps({'type': 'content', 'content': err_msg})}\n\n"
                                     yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=False, task_name='planning', task_response='error', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(err_msg)))}\n\n"
@@ -1201,6 +1194,7 @@ class JourneyBuilderService:
                             yield _emitter.planning_started()
                             _total_steps = len(_final_payload.get("matches", []))
                             _planning_svc.attach_plan_and_ready(wf.id, plan=_validated_plan)
+                            _planning_svc.store_execution_payload(wf.id, _final_payload)
                             yield _emitter.planning_completed(
                                 total_steps=_total_steps,
                                 execution_payload=_final_payload,
@@ -1525,6 +1519,7 @@ class JourneyBuilderService:
                     # Attach to agentic_metadata for downstream embedding
                     if response.agentic_metadata:
                         response.agentic_metadata.execution_payload = execution_payload
+                    _planning_svc.store_execution_payload(wf.id, execution_payload)
                 else:
                     logger.info("No workflow plan detected in LLM content (discovery phase)")
 
@@ -2268,18 +2263,17 @@ class JourneyBuilderService:
     ) -> AsyncIterator[str]:
         """Stream SSE execution events for a direct phase/step play-button action.
 
-        Bypasses the LLM/chat layer entirely. Accepts the execution_payload produced
-        during the planning phase and an optional step_selection, then delegates
-        straight to the executor helper — identical to the chat execution path.
+        Retrieves the agent-matching payload server-side from the workflow store
+        using request.workflow_id — no payload is sent by the client.
 
-        Dependency misses are handled transparently: if the selected step has
-        unsatisfied deps the helper streams a hitl_awaiting_selection event and the
-        caller should re-POST with an adjusted step_selection.
+        Emits the full lifecycle identical to the chat execution path:
+        executing_started, per-step events, stream_end, and — on a complete run —
+        executing_completed, journey_complete, and a PPT offer.
 
         Args:
             tenant_id: Tenant identifier (from request header).
-            request: DirectExecutionRequest containing execution_payload and
-                     optional step_selection, conversation_id, presigned_url.
+            request: DirectExecutionRequest containing workflow_id and optional
+                     step_selection, conversation_id, presigned_url.
             transaction_id: Optional transaction ID for tracing.
             product_caller: Optional product caller identifier.
             subject_token: Bearer token string for downstream auth.
@@ -2287,14 +2281,24 @@ class JourneyBuilderService:
         Yields:
             SSE-formatted event strings (identical event set to chat stream).
         """
-        # Load tenant config — same pattern as chat_completion_stream
+        import time as _exec_time
+
+        # Load tenant config
         tenant_config = self.tenant_repo.get_tenant_config(tenant_id)
         if not tenant_config:
-            error_event = {
-                "type": "error",
-                "error": f"Tenant not found: {tenant_id}",
-            }
-            yield f"data: {json.dumps(error_event)}\n\n"
+            yield f"data: {json.dumps({'type': 'error', 'error': f'Tenant not found: {tenant_id}'})}\n\n"
+            yield "data: [DONE]\n\n"
+            return
+
+        # Retrieve execution payload from workflow store — client sends only workflow_id
+        _planning_svc = PlanningService(tenant_config=tenant_config)
+        try:
+            matching_payload = _planning_svc.get_workflow(request.workflow_id).execution_payload
+        except Exception:
+            matching_payload = None
+
+        if not matching_payload:
+            yield f"data: {json.dumps({'type': 'error', 'error': f'No execution payload found for workflow {request.workflow_id}. Re-approve the plan and try again.'})}\n\n"
             yield "data: [DONE]\n\n"
             return
 
@@ -2312,11 +2316,7 @@ class JourneyBuilderService:
         if executor_backend == "temporal":
             temporal_client = get_temporal_client()
             if temporal_client is None:
-                error_event = {
-                    "type": "error",
-                    "error": "Execution backend unavailable — Temporal client not initialised.",
-                }
-                yield f"data: {json.dumps(error_event)}\n\n"
+                yield f"data: {json.dumps({'type': 'error', 'error': 'Execution backend unavailable — Temporal client not initialised.'})}\n\n"
                 yield "data: [DONE]\n\n"
                 return
             helper = TemporalExecutionStreamHelper(
@@ -2340,17 +2340,127 @@ class JourneyBuilderService:
             helper = self.execution_helper
             logger.info(f"[DirectExecute] Using local executor for tenant: {tenant_id}")
 
+        _payload_step_count = len(matching_payload.get("matches", []))
         logger.info(
-            f"[DirectExecute] tenant={tenant_id}, "
-            f"steps={len(request.execution_payload.get('matches', []))}, "
-            f"step_selection={step_selection}, "
+            f"[DirectExecute] tenant={tenant_id}, workflow={request.workflow_id}, "
+            f"steps={_payload_step_count}, step_selection={step_selection}, "
             f"conversation_id={request.conversation_id}"
         )
 
-        async for event_str in helper.execute_and_stream(
-            matching_payload=request.execution_payload,
-            execution_id=transaction_id,
-            step_selection=step_selection,
-            presigned_url=request.presigned_url,
+        # Lifecycle emitter — mirrors the chat execution path
+        _exec_emitter = AgentActivityEmitter(workflow_id=request.workflow_id)
+        execution_counts = {
+            "steps_completed": 0,
+            "steps_failed": 0,
+            "steps_skipped": 0,
+            "total_steps": 0,
+        }
+        execution_failed = False
+        _exec_start = _exec_time.time()
+        _workflow_registered = False
+
+        yield _exec_emitter.executing_started(total_steps=_payload_step_count)
+
+        try:
+            async for event_str in helper.execute_and_stream(
+                matching_payload=matching_payload,
+                execution_id=transaction_id,
+                step_selection=step_selection,
+                presigned_url=request.presigned_url,
+            ):
+                if not _workflow_registered and executor_backend == "temporal":
+                    wf_id = getattr(helper, "last_workflow_id", None)
+                    if wf_id:
+                        self._active_temporal_workflows[tenant_id] = wf_id
+                        _workflow_registered = True
+                        logger.info(
+                            f"[DirectExecute] Registered Temporal workflow {wf_id} for tenant {tenant_id}"
+                        )
+                yield event_str
+                try:
+                    if event_str.startswith("data: "):
+                        _ev = json.loads(event_str[6:].strip())
+                        if (
+                            _ev.get("type") == "event"
+                            and _ev.get("eventName") == "journey_lifecycle"
+                            and _ev.get("eventStatus") == "journey_run_completed"
+                        ):
+                            _d = _ev.get("data", {})
+                            execution_failed = _d.get("status") == "failed"
+                            execution_counts["steps_completed"] = _d.get("steps_completed", 0)
+                            execution_counts["steps_failed"] = _d.get("steps_failed", 0)
+                            execution_counts["steps_skipped"] = _d.get("steps_skipped", 0)
+                            execution_counts["total_steps"] = _d.get("total_steps", 0)
+                except Exception:
+                    pass
+        finally:
+            if executor_backend == "temporal":
+                self._active_temporal_workflows.pop(tenant_id, None)
+
+        # HITL intercepted pre-flight — nothing was executed; skip lifecycle noise
+        if getattr(helper, "_hitl_intercepted", False):
+            yield "data: [DONE]\n\n"
+            return
+
+        # Stream-end event
+        yield f"data: {json.dumps({'type': 'event', 'eventName': 'stream_lifecycle', 'eventStatus': 'completed', 'eventMessage': 'Execution stream ended', 'task_name': 'execution', 'task_response': 'EXECUTOR', 'is_task_complete': not execution_failed, 'journey_status': 'failed' if execution_failed else 'success', 'steps_completed': execution_counts['steps_completed'], 'steps_failed': execution_counts['steps_failed'], 'steps_skipped': execution_counts['steps_skipped'], 'total_steps': execution_counts['total_steps'], 'total_time_ms': int((_exec_time.time() - _exec_start) * 1000), 'total_chunks': 0, 'total_characters': 0, 'timestamp': datetime.utcnow().isoformat()})}\n\n"
+
+        if execution_failed:
+            yield _exec_emitter.executing_completed(
+                total_steps=execution_counts.get("total_steps", 0),
+            )
+            try:
+                await asyncio.sleep(0.5)
+                yield f"data: {json.dumps({'type': 'content', 'content': '\n\nExecution encountered a failure and was stopped. Please review the error details above before retrying.'})}\n\n"
+            except Exception:
+                pass
+            yield "data: [DONE]\n\n"
+            return
+
+        # Full-journey success: all payload steps completed in this call
+        if (
+            _payload_step_count > 0
+            and execution_counts["steps_completed"] >= _payload_step_count
+            and execution_counts.get("total_steps")
         ):
-            yield event_str
+            try:
+                _planning_svc.complete(request.workflow_id)
+            except Exception as _ce:
+                logger.warning(
+                    f"[DirectExecute] Failed to transition workflow {request.workflow_id} to COMPLETE: {_ce}"
+                )
+            yield _exec_emitter.executing_completed(
+                total_steps=execution_counts.get("total_steps", 0),
+            )
+            yield _exec_emitter.journey_complete()
+            logger.info(
+                f"[DirectExecute] Full journey complete for tenant {tenant_id}, emitting PPT offer"
+            )
+            try:
+                await asyncio.sleep(1.5)
+                ppt_offer_content = (
+                    "\n\nAll journey steps have been executed successfully! 🎉\n\n"
+                    "```json\n"
+                    "{\n"
+                    '  "question": "Would you like me to generate a comprehensive presentation deck summarizing this entire transformation journey?",\n'
+                    '  "options": [\n'
+                    '    {"value": "0", "label": "Yes, Generate PPT"},\n'
+                    '    {"value": "1", "label": "No, Thank You"}\n'
+                    "  ]\n"
+                    "}\n"
+                    "```"
+                )
+                yield f"data: {json.dumps({'type': 'content', 'content': ppt_offer_content})}\n\n"
+            except Exception as _ppt_err:
+                logger.error(f"[DirectExecute] PPT offer failed: {_ppt_err}", exc_info=True)
+                try:
+                    yield f"data: {json.dumps({'type': 'content', 'content': '\n\nAll steps executed successfully! Would you like me to generate a presentation deck?'})}\n\n"
+                except Exception:
+                    pass
+        else:
+            # Partial run (phase or step subset) — acknowledge completion, no PPT offer yet
+            yield _exec_emitter.executing_completed(
+                total_steps=execution_counts.get("total_steps", 0),
+            )
+
+        yield "data: [DONE]\n\n"

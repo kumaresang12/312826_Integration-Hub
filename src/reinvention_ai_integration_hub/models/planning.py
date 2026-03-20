@@ -121,6 +121,9 @@ class Workflow(BaseModel):
     tool_call_log: list[dict[str, Any]] = Field(default_factory=list)
     retry_count: int = 0
     clarification_round: int = 0  # Tracks how many Q&A rounds have completed (capped at 2)
+    # Agent-matching result stored server-side at plan generation time.
+    # Retrieved by workflow_id at approval and execution time — no client round-trip needed.
+    execution_payload: dict[str, Any] | None = None
     created_at: datetime = Field(default_factory=datetime.utcnow)
     updated_at: datetime = Field(default_factory=datetime.utcnow)
 

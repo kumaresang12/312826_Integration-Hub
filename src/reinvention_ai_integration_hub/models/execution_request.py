@@ -2,8 +2,6 @@
 Direct execution request models for phase/step play-button execution.
 """
 
-from typing import Any
-
 from pydantic import BaseModel, Field
 
 
@@ -27,18 +25,19 @@ class StepSelection(BaseModel):
 class DirectExecutionRequest(BaseModel):
     """Request body for POST /v1/executions/stream.
 
-    Carries the agent-matching payload produced during the planning phase
-    alongside an optional step / phase selection. The execution_payload is
-    the same structure returned in agentic_metadata.execution_payload from
-    the chat completions endpoint.
+    The workflow_id identifies the approved workflow whose agent-matching payload
+    was stored server-side during the planning phase. The backend retrieves the
+    payload by workflow_id — no execution payload is sent by the client.
+
+    This is the Canvas-compatible contract: Canvas emits { workflow_id, step_selection }
+    and the backend owns the payload entirely.
     """
 
-    execution_payload: dict[str, Any] = Field(
+    workflow_id: str = Field(
         ...,
         description=(
-            "Agent-matching result payload. Must contain a 'matches' array where "
-            "each entry has stepNumber, stepName, matchedAgentId, phase, agentMetadata, "
-            "depends_on, and is_parallelizable fields."
+            "ID of the approved workflow to execute. The execution payload is "
+            "retrieved server-side from the workflow store."
         ),
     )
     step_selection: StepSelection | None = Field(
