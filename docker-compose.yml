@@ -19,7 +19,7 @@ services:
       - USE_SKILL_BUILDER=${USE_SKILL_BUILDER:-true}
       
       # Database Configuration (Update with your values)
-      - DATABASE_URL=${DATABASE_URL:-postgresql://user:password@host:5432/database}
+      - DATABASE_URL=${DATABASE_URL:-postgresql://postgres:password@postgres:5432/integration_hub_db}
       
       # LiteLLM Configuration (Update with your values)
       - LITELLM_PROXY_URL=${LITELLM_PROXY_URL:-http://litellm:4000}
@@ -35,7 +35,7 @@ services:
     restart: unless-stopped
     
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=5)"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -51,21 +51,24 @@ services:
           cpus: '1'
           memory: 512M
 
-# Optional: Add other services (database, litellm, etc.)
-# Uncomment if you want to run supporting services locally
-#
-#  postgres:
-#    image: postgres:15-alpine
-#    container_name: journey-builder-postgres
-#    environment:
-#      - POSTGRES_USER=journey_builder
-#      - POSTGRES_PASSWORD=secure_password
-#      - POSTGRES_DB=journey_builder_db
-#    ports:
-#      - "5432:5432"
-#    volumes:
-#      - postgres_data:/var/lib/postgresql/data
-#    restart: unless-stopped
-#
-#volumes:
-#  postgres_data:
+  postgres:
+    image: postgres:15-alpine
+    container_name: journey-builder-postgres
+    environment:
+      - POSTGRES_USER=${POSTGRES_USER:-postgres}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-password}
+      - POSTGRES_DB=${POSTGRES_DB:-integration_hub_db}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./db_configration/schema.sql:/docker-entrypoint-initdb.d/schema.sql
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  postgres_data:

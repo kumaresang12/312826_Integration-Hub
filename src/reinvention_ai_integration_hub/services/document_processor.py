@@ -6,6 +6,7 @@ Extracted from JourneyBuilderService for single responsibility.
 """
 
 import logging
+import os
 from typing import TYPE_CHECKING, Optional
 
 from fastapi import HTTPException
@@ -19,54 +20,214 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+_TURN_1_REMINDER = (
+    "\n\n"
+    "--- TURN 1 REMINDER (THIS IS THE USER'S FIRST MESSAGE) ---\n"
+    "Your response MUST begin with a warm welcome message (1-2 sentences "
+    "greeting the user). This applies even if you called an MCP tool -- "
+    "the tool provides plan data, but you MUST still greet the user before "
+    "presenting the plan. NEVER start with 'Here is your journey plan'."
+)
+
+
 class DocumentProcessor:
     """Handles document retrieval, formatting, and context injection."""
 
     def __init__(self):
         self.document_service = get_document_retrieval_service()
+        self._log_caching_config()
+
+    @staticmethod
+    def _log_caching_config() -> None:
+        """Log prompt caching configuration at startup."""
+        enabled = os.getenv("ENABLE_PROMPT_CACHING", "true").lower() == "true"
+        model = os.getenv("CHAT_MODEL", "(not set)")
+        logger.info(
+            "[PROMPT_CACHE] Prompt caching config: enabled=%s, default_model=%s",
+            enabled,
+            model,
+        )
+
+    @staticmethod
+    def _supports_prompt_caching(model_name: str | None) -> bool:
+        """
+        Check if the model supports Anthropic-style prompt caching.
+
+        Returns True for Anthropic/Claude models (direct API or Bedrock).
+        Returns False for GPT and other non-Anthropic models.
+        """
+        if not model_name:
+            return False
+
+        model_lower = model_name.lower()
+        anthropic_identifiers = ("claude", "sonnet", "opus", "haiku", "anthropic")
+        return any(name in model_lower for name in anthropic_identifiers)
+
+    @staticmethod
+    def _is_prompt_caching_enabled() -> bool:
+        """Check if prompt caching is enabled via environment variable."""
+        return os.getenv("ENABLE_PROMPT_CACHING", "true").lower() == "true"
+
+    @staticmethod
+    def _content_char_length(content: str | list | None) -> int:
+        """Safely compute character length of message content (string or structured blocks)."""
+        if content is None:
+            return 0
+        if isinstance(content, str):
+            return len(content)
+        if isinstance(content, list):
+            return sum(len(block.get("text", "")) for block in content if isinstance(block, dict))
+        return 0
+
+    def _build_system_content(
+        self,
+        prompt_text: str,
+        turn_1_reminder: str | None,
+        use_caching: bool,
+    ) -> str | list[dict]:
+        """
+        Build system message content, using structured blocks with cache_control
+        for Anthropic models or plain strings for others.
+
+        When caching is enabled the static skill text and the dynamic Turn 1
+        reminder are placed in SEPARATE content blocks so that the skill block
+        gets a stable cache key across all turns (Turn 2+ simply omit the
+        reminder block and still hit the cache for the skill prefix).
+        """
+        if not use_caching:
+            if turn_1_reminder:
+                return prompt_text + turn_1_reminder
+            return prompt_text
+
+        # Structured content with cache_control for Anthropic models.
+        # The skill block is marked for caching; the optional Turn 1 reminder
+        # is a separate uncached block so it does not invalidate the cache key.
+        blocks: list[dict] = [
+            {
+                "type": "text",
+                "text": prompt_text,
+                "cache_control": {"type": "ephemeral"},
+            }
+        ]
+        if turn_1_reminder:
+            blocks.append({"type": "text", "text": turn_1_reminder})
+
+        return blocks
 
     def inject_passthrough_prompt(self, request: ChatCompletionRequest) -> None:
-        """Inject MCP passthrough system prompt into the request messages"""
+        """
+        Inject Journey Builder system prompt into the request messages.
+
+        For Anthropic/Bedrock Claude models, uses structured content with
+        cache_control to enable prompt caching (up to 90% cost reduction and
+        85% latency reduction on cached hits).
+
+        For GPT and other models, uses plain string content.
+        """
         if not request.messages:
             return
 
         journey_mode = getattr(request, "journey_builder_mode", "conversational")
         if journey_mode not in ["conversational", "form"]:
             logger.warning(
-                f"Invalid journey_builder_mode '{journey_mode}', defaulting to 'conversational'"
+                "Invalid journey_builder_mode '%s', defaulting to 'conversational'",
+                journey_mode,
             )
             journey_mode = "conversational"
 
         prompt_content = load_journey_builder_skill(mode=journey_mode)
         logger.info(
-            f"Loaded Journey Builder skill in '{journey_mode}' mode - {len(prompt_content)} characters"
+            "Loaded Journey Builder skill in '%s' mode - %d characters",
+            journey_mode,
+            len(prompt_content),
         )
 
-        # Detect Turn 1 (first user message) and append a focused reminder
+        # Detect Turn 1 (first user message) to append a focused reminder.
+        # The reminder is kept separate from the skill text so the skill's
+        # cache key is identical on every turn.
         user_msg_count = sum(1 for msg in request.messages if msg.role == "user")
+        turn_1_reminder: str | None = None
         if user_msg_count <= 1:
-            prompt_content += (
-                "\n\n"
-                "━━━ TURN 1 REMINDER (THIS IS THE USER'S FIRST MESSAGE) ━━━\n"
-                "Your response MUST begin with a warm welcome message (1-2 sentences "
-                "greeting the user). This applies even if you called an MCP tool — "
-                "the tool provides plan data, but you MUST still greet the user before "
-                "presenting the plan. NEVER start with 'Here is your journey plan'."
-            )
-            logger.info("Appended Turn 1 welcome-message reminder to system prompt")
+            turn_1_reminder = _TURN_1_REMINDER
+            logger.info("Turn 1 detected - will include welcome-message reminder")
 
+        # Determine if we should use prompt caching
+        model_name = request.model or os.getenv("CHAT_MODEL", "")
+        use_caching = (
+            self._is_prompt_caching_enabled()
+            and self._supports_prompt_caching(model_name)
+        )
+
+        if use_caching:
+            logger.info(
+                "[PROMPT_CACHE] Prompt caching ACTIVE for this request "
+                "(model=%s, prompt_chars=%d)",
+                model_name,
+                len(prompt_content),
+            )
+        else:
+            reason = (
+                "model not supported"
+                if self._is_prompt_caching_enabled()
+                else "disabled by ENABLE_PROMPT_CACHING env var"
+            )
+            logger.info(
+                "[PROMPT_CACHE] Prompt caching INACTIVE for this request "
+                "(model=%s, reason=%s)",
+                model_name,
+                reason,
+            )
+
+        system_content = self._build_system_content(
+            prompt_content, turn_1_reminder, use_caching
+        )
+
+        # Inject into existing system message or create a new one
         has_system_msg = any(msg.role == "system" for msg in request.messages)
 
         if has_system_msg:
             for msg in request.messages:
                 if msg.role == "system":
-                    msg.content = f"{msg.content or ''}\n\n{prompt_content}"
+                    existing = msg.content or ""
+                    if use_caching:
+                        # Merge: existing content becomes the first block,
+                        # skill + optional reminder follow as structured blocks.
+                        existing_blocks: list[dict] = []
+                        if isinstance(existing, list):
+                            existing_blocks = existing
+                        elif existing:
+                            existing_blocks = [{"type": "text", "text": existing}]
+
+                        if isinstance(system_content, list):
+                            existing_blocks.extend(system_content)
+                        else:
+                            existing_blocks.append({"type": "text", "text": system_content})
+
+                        msg.content = existing_blocks
+                    else:
+                        existing_str = (
+                            existing
+                            if isinstance(existing, str)
+                            else " ".join(
+                                b.get("text", "") for b in existing if isinstance(b, dict)
+                            )
+                        )
+                        msg.content = (
+                            f"{existing_str}\n\n{system_content}"
+                            if isinstance(system_content, str)
+                            else system_content
+                        )
                     break
         else:
-            system_msg = ChatMessage(role="system", content=prompt_content)
+            system_msg = ChatMessage(role="system", content=system_content)
             request.messages.insert(0, system_msg)
 
-        logger.info(f"Injected Journey Builder prompt (mode: {journey_mode})")
+        logger.info(
+            "Injected Journey Builder prompt (mode=%s, caching=%s, model=%s)",
+            journey_mode,
+            use_caching,
+            model_name,
+        )
 
     async def process_documents(
         self,
@@ -113,7 +274,9 @@ class DocumentProcessor:
 
             self._inject_document_context(request, document_context)
 
-            total_content_size = sum(len(msg.content or "") for msg in request.messages)
+            total_content_size = sum(
+                self._content_char_length(msg.content) for msg in request.messages
+            )
             logger.info(
                 f"Successfully injected {len(document_contents)} document(s) into context. "
                 f"Messages: {len(request.messages)}, Total content size: {total_content_size} chars"

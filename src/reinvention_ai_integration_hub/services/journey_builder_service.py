@@ -37,6 +37,7 @@ from models.chat_completion import (
     AgenticState,
     ChatCompletionRequest,
     ChatCompletionResponse,
+    ChatMessage,
 )
 from models.planning import WorkflowState
 from repositories.tenant_config_repository import TenantConfigRepository
@@ -122,9 +123,7 @@ class JourneyBuilderService:
         subject_token: str | None = None,
     ) -> bool:
         """Process document references in the request - retrieve content and inject into context."""
-        return await self._doc_processor.process_documents(
-            request, tenant_config, subject_token
-        )
+        return await self._doc_processor.process_documents(request, tenant_config, subject_token)
 
     def _inject_document_context(
         self, request: ChatCompletionRequest, document_context: str
@@ -163,9 +162,7 @@ class JourneyBuilderService:
             tenant_config = self.tenant_repo.get_tenant_config(tenant_id)
 
             if not tenant_config:
-                raise HTTPException(
-                    status_code=404, detail=f"Tenant not found: {tenant_id}"
-                )
+                raise HTTPException(status_code=404, detail=f"Tenant not found: {tenant_id}")
 
             # Always set model from environment variable, ignore incoming payload
             model_from_env = os.getenv("CHAT_MODEL", "gpt-5-mini")
@@ -215,12 +212,8 @@ class JourneyBuilderService:
         except HTTPException:
             raise
         except Exception as e:
-            logger.error(
-                f"Error in journey builder chat completion: {e!s}", exc_info=True
-            )
-            raise HTTPException(
-                status_code=500, detail=f"Error processing request: {e!s}"
-            )
+            logger.error(f"Error in journey builder chat completion: {e!s}", exc_info=True)
+            raise HTTPException(status_code=500, detail=f"Error processing request: {e!s}")
 
     async def chat_completion_stream(
         self,
@@ -253,29 +246,22 @@ class JourneyBuilderService:
             tenant_config = self.tenant_repo.get_tenant_config(tenant_id)
 
             if not tenant_config:
-                raise HTTPException(
-                    status_code=404, detail=f"Tenant not found: {tenant_id}"
-                )
+                raise HTTPException(status_code=404, detail=f"Tenant not found: {tenant_id}")
 
             # HITL: if there is an active Temporal workflow paused waiting for a step
             # approval signal, intercept this message and route it as a signal.
             # (Step selection is now handled inline at execution time via NLP, not via
             # a separate message — see _inline_selection detection further below.)
             active_wf_id = self._active_temporal_workflows.get(tenant_id)
-            if (
-                active_wf_id
-                and os.getenv("EXECUTOR_BACKEND", "local").lower() == "temporal"
-            ):
+            if active_wf_id and os.getenv("EXECUTOR_BACKEND", "local").lower() == "temporal":
                 last_user_content = ""
                 for msg in reversed(request.messages):
                     if msg.role == "user":
                         last_user_content = msg.content or ""
                         break
 
-                decision_intent = (
-                    await self._intent_detector.detect_step_decision_intent(
-                        last_user_content, tenant_config
-                    )
+                decision_intent = await self._intent_detector.detect_step_decision_intent(
+                    last_user_content, tenant_config
                 )
                 if decision_intent:
                     try:
@@ -384,9 +370,7 @@ class JourneyBuilderService:
                 _approval_wf_state = None
                 if _approval_wf_id:
                     try:
-                        _approval_wf_state = _planning_svc.get_workflow(
-                            _approval_wf_id
-                        ).state
+                        _approval_wf_state = _planning_svc.get_workflow(_approval_wf_id).state
                     except Exception:
                         pass
                 approval_intent = (
@@ -435,9 +419,7 @@ class JourneyBuilderService:
                                 yield _emitter.plan_approved()
 
                                 # Re-use execution payload from conversation context
-                                execution_payload = self._extract_matching_payload(
-                                    request.messages
-                                )
+                                execution_payload = self._extract_matching_payload(request.messages)
 
                                 # Emit legacy planning_approved event so the frontend
                                 # banner and agent-match hydration logic fire correctly.
@@ -485,7 +467,9 @@ class JourneyBuilderService:
 
                                 if has_inline_modifications:
                                     continue_with_replan = True
-                                    _replan_mode = True  # suppress MCP tools in the streaming call below
+                                    _replan_mode = (
+                                        True  # suppress MCP tools in the streaming call below
+                                    )
                                     logger.info(
                                         "[PLANNING] Workflow %s moved to THINKING for inline modifications",
                                         workflow_id,
@@ -508,9 +492,7 @@ class JourneyBuilderService:
                         except (InvalidTransitionError, HubInvalidTransitionError):
                             current_state = "unknown"
                             try:
-                                current_state = _planning_svc.get_workflow(
-                                    workflow_id
-                                ).state.value
+                                current_state = _planning_svc.get_workflow(workflow_id).state.value
                             except Exception:
                                 pass
                             err_text = (
@@ -573,9 +555,7 @@ class JourneyBuilderService:
                                 request, tenant_config
                             )
                             if _exec_intent.should_execute:
-                                matching_payload = self._extract_matching_payload(
-                                    request.messages
-                                )
+                                matching_payload = self._extract_matching_payload(request.messages)
                                 if matching_payload:
                                     logger.info(
                                         f"APPROVED workflow {_guard_wf_id} — routing to executor "
@@ -586,9 +566,7 @@ class JourneyBuilderService:
                                             "phases": _exec_intent.phases,
                                             "step_ids": _exec_intent.step_ids,
                                         }
-                                        if (
-                                            _exec_intent.phases or _exec_intent.step_ids
-                                        )
+                                        if (_exec_intent.phases or _exec_intent.step_ids)
                                         else None
                                     )
                                     if _inline_selection:
@@ -631,33 +609,24 @@ class JourneyBuilderService:
                                     else:
                                         if (
                                             not self.execution_helper
-                                            or self.execution_helper.tenant_id
-                                            != tenant_id
+                                            or self.execution_helper.tenant_id != tenant_id
                                         ):
-                                            self.execution_helper = (
-                                                ExecutionOrchestrator(
-                                                    tenant_config=tenant_config,
-                                                    tenant_id=tenant_id,
-                                                )
+                                            self.execution_helper = ExecutionOrchestrator(
+                                                tenant_config=tenant_config,
+                                                tenant_id=tenant_id,
                                             )
                                         helper = self.execution_helper
-                                        logger.info(
-                                            f"Using local executor for tenant: {tenant_id}"
-                                        )
+                                        logger.info(f"Using local executor for tenant: {tenant_id}")
 
                                     # ── Initialise journey tracking for this run ──────────────
-                                    _payload_step_count = len(
-                                        matching_payload.get("matches", [])
-                                    )
+                                    _payload_step_count = len(matching_payload.get("matches", []))
                                     if (
-                                        self._total_payload_steps_per_tenant.get(
-                                            tenant_id
-                                        )
+                                        self._total_payload_steps_per_tenant.get(tenant_id)
                                         != _payload_step_count
                                     ):
-                                        self._total_payload_steps_per_tenant[
-                                            tenant_id
-                                        ] = _payload_step_count
+                                        self._total_payload_steps_per_tenant[tenant_id] = (
+                                            _payload_step_count
+                                        )
                                         self._steps_completed_per_tenant[tenant_id] = 0
                                         logger.info(
                                             f"Journey tracking initialised for tenant {tenant_id}: "
@@ -677,34 +646,124 @@ class JourneyBuilderService:
                                     }
                                     _workflow_registered = False
                                     # Emit executing agent_activity event
-                                    _exec_emitter = AgentActivityEmitter(
-                                        workflow_id=_guard_wf_id
-                                    )
+                                    _exec_emitter = AgentActivityEmitter(workflow_id=_guard_wf_id)
                                     yield _exec_emitter.executing_started(
                                         total_steps=_payload_step_count
                                     )
+
+                                    # ── Pre-execution reasoning: ask Claude to think through
+                                    # the execution strategy before tools start running.
+                                    # This gives the user visibility into Claude's approach
+                                    # and produces a reasoning_content panel in the UI.
                                     try:
+                                        _plan_summary = json.dumps(
+                                            matching_payload.get("matches", []),
+                                            indent=2,
+                                        )[:3000]  # cap to avoid token waste
+                                        # max_tokens must exceed thinking.budget_tokens
+                                        # (Bedrock requirement for extended thinking)
+                                        _thinking_budget = max(
+                                            1024,
+                                            int(
+                                                os.getenv(
+                                                    "IH_EXTENDED_THINKING_BUDGET_TOKENS", "10000"
+                                                )
+                                            ),
+                                        )
+                                        _pre_exec_req = ChatCompletionRequest(
+                                            model=os.getenv(
+                                                "CHAT_MODEL", "bedrock-claude-3-5-sonnet"
+                                            ),
+                                            messages=[
+                                                ChatMessage(
+                                                    role="system",
+                                                    content=(
+                                                        "You are an AI execution strategist. "
+                                                        "The user has approved a multi-step automation plan. "
+                                                        "Think through EACH step individually: what the assigned agent does, "
+                                                        "why that step comes in that order, and any dependencies on previous steps. "
+                                                        "Then write a brief execution summary — one sentence per step — "
+                                                        "covering all steps in order. Be concise and action-oriented."
+                                                    ),
+                                                ),
+                                                ChatMessage(
+                                                    role="user",
+                                                    content=(
+                                                        f"Here is the approved execution plan:\n\n"
+                                                        f"```json\n{_plan_summary}\n```\n\n"
+                                                        f"Walk me through your execution strategy for each step."
+                                                    ),
+                                                ),
+                                            ],
+                                            max_tokens=_thinking_budget + 512,
+                                            stream=True,
+                                        )
+                                        _pre_exec_connector = MCPConnector(
+                                            tenant_config=tenant_config,
+                                            transaction_id=transaction_id,
+                                            product_caller=product_caller,
+                                            include_mcp_tools=False,
+                                        )
+                                        _pre_exec_builder = StreamResponseBuilder(
+                                            tenant_id=tenant_id,
+                                            transaction_id=transaction_id,
+                                            product_caller=product_caller,
+                                            model=_pre_exec_req.model,
+                                            enable_journey_context_tracking=False,
+                                        )
+                                        yield _pre_exec_builder.build_stream_start_event()
                                         async for (
-                                            event_str
-                                        ) in helper.execute_and_stream(
+                                            _pre_chunk
+                                        ) in _pre_exec_connector.chat_completion_stream(
+                                            _pre_exec_req
+                                        ):
+                                            if not _pre_chunk or _pre_chunk.strip() == "":
+                                                continue
+                                            if _pre_chunk.startswith("data: "):
+                                                _pre_data_str = _pre_chunk[6:].strip()
+                                                if _pre_data_str == "[DONE]":
+                                                    continue
+                                                try:
+                                                    _pre_data = json.loads(_pre_data_str)
+                                                    _pre_formatted = (
+                                                        _pre_exec_builder.format_for_client(
+                                                            _pre_data
+                                                        )
+                                                    )
+                                                    if _pre_formatted:
+                                                        for (
+                                                            _pre_sse
+                                                        ) in _pre_exec_builder.buffer_content_event(
+                                                            _pre_formatted
+                                                        ):
+                                                            yield _pre_sse
+                                                except json.JSONDecodeError:
+                                                    continue
+                                        for _pre_flush in _pre_exec_builder.flush_content_buffer():
+                                            yield _pre_flush
+                                    except Exception as _pre_exec_err:
+                                        logger.warning(
+                                            "[PRE_EXEC_REASONING] Failed to stream pre-execution reasoning: %s",
+                                            _pre_exec_err,
+                                        )
+                                    # ── End pre-execution reasoning ───────────────────────
+
+                                    try:
+                                        async for event_str in helper.execute_and_stream(
                                             matching_payload=matching_payload,
                                             execution_id=transaction_id,
                                             step_selection=_inline_selection,
-                                            presigned_url=getattr(
-                                                request, "presigned_url", None
-                                            ),
+                                            presigned_url=getattr(request, "presigned_url", None),
                                         ):
                                             if (
                                                 not _workflow_registered
                                                 and executor_backend == "temporal"
                                             ):
-                                                wf_id = getattr(
-                                                    helper, "last_workflow_id", None
-                                                )
+                                                wf_id = getattr(helper, "last_workflow_id", None)
                                                 if wf_id:
-                                                    self._active_temporal_workflows[
-                                                        tenant_id
-                                                    ] = wf_id
+                                                    self._active_temporal_workflows[tenant_id] = (
+                                                        wf_id
+                                                    )
                                                     _workflow_registered = True
                                                     logger.info(
                                                         f"HITL: registered active workflow {wf_id} "
@@ -713,72 +772,48 @@ class JourneyBuilderService:
                                             yield event_str
                                             try:
                                                 if event_str.startswith("data: "):
-                                                    event_json = json.loads(
-                                                        event_str[6:].strip()
-                                                    )
+                                                    event_json = json.loads(event_str[6:].strip())
                                                     # New envelope: type=="event", eventName=="journey_lifecycle",
                                                     # eventStatus=="journey_run_completed", data={...}
                                                     is_journey_run_completed = (
-                                                        event_json.get("type")
-                                                        == "event"
+                                                        event_json.get("type") == "event"
                                                         and event_json.get("eventName")
                                                         == "journey_lifecycle"
-                                                        and event_json.get(
-                                                            "eventStatus"
-                                                        )
+                                                        and event_json.get("eventStatus")
                                                         == "journey_run_completed"
                                                     )
                                                     if is_journey_run_completed:
-                                                        ev_data = event_json.get(
-                                                            "data", {}
-                                                        )
+                                                        ev_data = event_json.get("data", {})
                                                         execution_failed = (
-                                                            ev_data.get("status")
-                                                            == "failed"
+                                                            ev_data.get("status") == "failed"
                                                         )
-                                                        execution_counts[
-                                                            "steps_completed"
-                                                        ] = ev_data.get(
-                                                            "steps_completed", 0
+                                                        execution_counts["steps_completed"] = (
+                                                            ev_data.get("steps_completed", 0)
                                                         )
-                                                        execution_counts[
-                                                            "steps_failed"
-                                                        ] = ev_data.get(
-                                                            "steps_failed", 0
+                                                        execution_counts["steps_failed"] = (
+                                                            ev_data.get("steps_failed", 0)
                                                         )
-                                                        execution_counts[
-                                                            "steps_skipped"
-                                                        ] = ev_data.get(
-                                                            "steps_skipped", 0
+                                                        execution_counts["steps_skipped"] = (
+                                                            ev_data.get("steps_skipped", 0)
                                                         )
-                                                        execution_counts[
-                                                            "total_steps"
-                                                        ] = ev_data.get(
-                                                            "total_steps", 0
+                                                        execution_counts["total_steps"] = (
+                                                            ev_data.get("total_steps", 0)
                                                         )
                                             except Exception:
                                                 pass
                                     finally:
                                         if executor_backend == "temporal":
-                                            self._active_temporal_workflows.pop(
-                                                tenant_id, None
-                                            )
+                                            self._active_temporal_workflows.pop(tenant_id, None)
 
                                     # ── Journey completion tracking ──────────────────────────
                                     if not getattr(helper, "_hitl_intercepted", False):
                                         _done = (
-                                            self._steps_completed_per_tenant.get(
-                                                tenant_id, 0
-                                            )
+                                            self._steps_completed_per_tenant.get(tenant_id, 0)
                                             + execution_counts["steps_completed"]
                                         )
-                                        self._steps_completed_per_tenant[tenant_id] = (
-                                            _done
-                                        )
-                                        _total = (
-                                            self._total_payload_steps_per_tenant.get(
-                                                tenant_id, 0
-                                            )
+                                        self._steps_completed_per_tenant[tenant_id] = _done
+                                        _total = self._total_payload_steps_per_tenant.get(
+                                            tenant_id, 0
                                         )
                                         logger.info(
                                             f"Journey progress [{tenant_id}]: "
@@ -802,9 +837,7 @@ class JourneyBuilderService:
 
                                     if execution_failed:
                                         yield _exec_emitter.executing_completed(
-                                            total_steps=execution_counts.get(
-                                                "total_steps", 0
-                                            ),
+                                            total_steps=execution_counts.get("total_steps", 0),
                                         )
                                         # Execution stopped early — emit a clear failure message.
                                         logger.warning(
@@ -827,12 +860,8 @@ class JourneyBuilderService:
                                     # ── POST-EXECUTION (success only): JOURNEY-COMPLETE + PPT offer ──
                                     # Only fires when the global tracker confirms ALL steps across
                                     # all partial runs are done — never on HITL intercept or partial runs.
-                                    _total = self._total_payload_steps_per_tenant.get(
-                                        tenant_id, 0
-                                    )
-                                    _done = self._steps_completed_per_tenant.get(
-                                        tenant_id, 0
-                                    )
+                                    _total = self._total_payload_steps_per_tenant.get(tenant_id, 0)
+                                    _done = self._steps_completed_per_tenant.get(tenant_id, 0)
                                     if (
                                         _total > 0
                                         and _done >= _total
@@ -840,13 +869,9 @@ class JourneyBuilderService:
                                     ):
                                         # Transition APPROVED → COMPLETE now that the full journey is confirmed
                                         try:
-                                            completed_wf = _planning_svc.complete(
-                                                _guard_wf_id
-                                            )
+                                            completed_wf = _planning_svc.complete(_guard_wf_id)
                                             yield _exec_emitter.executing_completed(
-                                                total_steps=execution_counts.get(
-                                                    "total_steps", 0
-                                                ),
+                                                total_steps=execution_counts.get("total_steps", 0),
                                             )
                                             yield _exec_emitter.journey_complete()
                                         except Exception as _complete_err:
@@ -925,9 +950,7 @@ class JourneyBuilderService:
                     try:
                         wf = _planning_svc.get_workflow(_existing_wf_id)
                     except WorkflowNotFoundError:
-                        wf = _planning_svc.create_workflow(
-                            goal=goal, tenant_id=tenant_id
-                        )
+                        wf = _planning_svc.create_workflow(goal=goal, tenant_id=tenant_id)
                         _is_first_turn = True
                 else:
                     wf = _planning_svc.create_workflow(goal=goal, tenant_id=tenant_id)
@@ -994,9 +1017,7 @@ class JourneyBuilderService:
                                 _data = json.loads(_data_str)
                                 _formatted = _response_builder.format_for_client(_data)
                                 if _formatted:
-                                    for (
-                                        _sse_event
-                                    ) in _response_builder.buffer_content_event(
+                                    for _sse_event in _response_builder.buffer_content_event(
                                         _formatted
                                     ):
                                         yield _sse_event
@@ -1009,8 +1030,8 @@ class JourneyBuilderService:
                     )
 
                 # Flush any remaining buffered content
-                _flush_event = _response_builder.flush_content_buffer()
-                if _flush_event:
+                _flush_events = _response_builder.flush_content_buffer()
+                for _flush_event in _flush_events:
                     yield _flush_event
 
                 # Post-stream: detect plan content in LLM output.
@@ -1023,9 +1044,7 @@ class JourneyBuilderService:
                 # Inject workflow_id into the streamed content so future
                 # requests can recover it via _extract_workflow_id_from_context.
                 _wf_id_tag = f"\n<!-- workflow_id: `{wf.id}` -->"
-                yield _response_builder.format_sse_event(
-                    {"type": "content", "content": _wf_id_tag}
-                )
+                yield _response_builder.format_sse_event({"type": "content", "content": _wf_id_tag})
 
                 # ── Post-stream state detection ───────────────────────────────────
                 #
@@ -1063,9 +1082,7 @@ class JourneyBuilderService:
                 #  No plan steps, no form → Stay THINKING (mid-conversation).
 
                 _plan_steps_current = self._try_extract_plan_steps(_full_content)
-                _has_context_form = (
-                    self._extract_context_gathering(_full_content) is not None
-                )
+                _has_context_form = self._extract_context_gathering(_full_content) is not None
                 # Check history ONLY (not current response) for a prior payload
                 _prior_payload = self._extract_matching_payload(list(request.messages))
 
@@ -1087,10 +1104,8 @@ class JourneyBuilderService:
                         # Hard errors are intentionally non-blocking here — the user
                         # should still see the draft; the error surfaces in logs so
                         # developers can catch LLM formatting regressions early.
-                        _draft_validation = (
-                            await self._plan_parser.build_validated_plan(
-                                _plan_steps_current, _full_content
-                            )
+                        _draft_validation = await self._plan_parser.build_validated_plan(
+                            _plan_steps_current, _full_content
                         )
                         if _draft_validation.has_hard_errors:
                             logger.warning(
@@ -1116,8 +1131,8 @@ class JourneyBuilderService:
                             wf.id,
                             len(_plan_steps_current),
                         )
-                        _draft_payload, _draft_comment = (
-                            await _run_agent_matching_and_embed(_plan_steps_current)
+                        _draft_payload, _draft_comment = await _run_agent_matching_and_embed(
+                            _plan_steps_current
                         )
                         if _draft_comment:
                             yield _response_builder.format_sse_event(
@@ -1130,9 +1145,7 @@ class JourneyBuilderService:
                         yield _emitter.thinking_in_progress()
 
                     elif (
-                        _plan_steps_current
-                        and _prior_payload is not None
-                        and not _has_context_form
+                        _plan_steps_current and _prior_payload is not None and not _has_context_form
                     ):
                         # ── FINAL / REVISED PLAN ──────────────────────────────────
                         # Prior payload exists (draft was shown), plan steps in this
@@ -1159,10 +1172,8 @@ class JourneyBuilderService:
                                     if result.severity.value == "ERROR"
                                 ],
                             )
-                            _validation_message = (
-                                self._plan_parser.format_validation_errors(
-                                    _validated_plan
-                                )
+                            _validation_message = self._plan_parser.format_validation_errors(
+                                _validated_plan
                             )
                             if _validation_message:
                                 yield _response_builder.format_sse_event(
@@ -1176,8 +1187,8 @@ class JourneyBuilderService:
                             yield "data: [DONE]\n\n"
                             return
 
-                        _final_payload, _final_comment = (
-                            await _run_agent_matching_and_embed(_plan_steps_current)
+                        _final_payload, _final_comment = await _run_agent_matching_and_embed(
+                            _plan_steps_current
                         )
                         if _final_comment:
                             yield _response_builder.format_sse_event(
@@ -1188,9 +1199,7 @@ class JourneyBuilderService:
                             yield _emitter.thinking_completed()
                             yield _emitter.planning_started()
                             _total_steps = len(_final_payload.get("matches", []))
-                            _planning_svc.attach_plan_and_ready(
-                                wf.id, plan=_validated_plan
-                            )
+                            _planning_svc.attach_plan_and_ready(wf.id, plan=_validated_plan)
                             yield _emitter.planning_completed(
                                 total_steps=_total_steps,
                                 execution_payload=_final_payload,
@@ -1233,9 +1242,7 @@ class JourneyBuilderService:
                 request, tenant_config, subject_token
             )
             if documents_processed:
-                logger.info(
-                    f"Documents processed and injected for streaming tenant: {tenant_id}"
-                )
+                logger.info(f"Documents processed and injected for streaming tenant: {tenant_id}")
 
             # Inject MCP passthrough prompt for Journey Builder
             self._inject_passthrough_prompt(request)
@@ -1275,9 +1282,7 @@ class JourneyBuilderService:
                             transaction_id=transaction_id,
                             session_id=_agentic_session_id,
                         )
-                        .for_streaming(
-                            elapsed_ms=int((_time.time() - _agentic_start_time) * 1000)
-                        )
+                        .for_streaming(elapsed_ms=int((_time.time() - _agentic_start_time) * 1000))
                         .build(),
                     }
                     yield f"data: {json.dumps(generation_start_event)}\n\n"
@@ -1307,9 +1312,7 @@ class JourneyBuilderService:
                                 if response.choices
                                 else ""
                             )
-                            if any(
-                                kw in _err_content.lower() for kw in _TRANSIENT_KEYWORDS
-                            ):
+                            if any(kw in _err_content.lower() for kw in _TRANSIENT_KEYWORDS):
                                 _wait = _ORCH_RETRY_DELAY * (2 ** (_orch_attempt - 1))
                                 logger.warning(
                                     f"[RETRY][journey_builder_service] Orchestrator returned "
@@ -1325,9 +1328,7 @@ class JourneyBuilderService:
                     except Exception as e:
                         _orch_last_exc = e
                         _err_str = str(e).lower()
-                        _is_transient = any(
-                            kw in _err_str for kw in _TRANSIENT_KEYWORDS
-                        )
+                        _is_transient = any(kw in _err_str for kw in _TRANSIENT_KEYWORDS)
                         if _is_transient and _orch_attempt < _ORCH_MAX_RETRIES:
                             _wait = _ORCH_RETRY_DELAY * (2 ** (_orch_attempt - 1))
                             logger.warning(
@@ -1351,9 +1352,7 @@ class JourneyBuilderService:
                                     session_id=_agentic_session_id,
                                 )
                                 .for_streaming(
-                                    elapsed_ms=int(
-                                        (_time.time() - _agentic_start_time) * 1000
-                                    )
+                                    elapsed_ms=int((_time.time() - _agentic_start_time) * 1000)
                                 )
                                 .build(),
                             }
@@ -1380,9 +1379,7 @@ class JourneyBuilderService:
                             transaction_id=transaction_id,
                             session_id=_agentic_session_id,
                         )
-                        .for_streaming(
-                            elapsed_ms=int((_time.time() - _agentic_start_time) * 1000)
-                        )
+                        .for_streaming(elapsed_ms=int((_time.time() - _agentic_start_time) * 1000))
                         .build(),
                     }
                     yield f"data: {json.dumps(error_event)}\n\n"
@@ -1395,9 +1392,7 @@ class JourneyBuilderService:
                     and response.choices[0].message
                     and response.choices[0].message.content
                 ):
-                    logger.warning(
-                        f"Orchestrator returned empty response for tenant: {tenant_id}"
-                    )
+                    logger.warning(f"Orchestrator returned empty response for tenant: {tenant_id}")
                     warning_event = {
                         "type": "orchestrator_warning",
                         "timestamp": datetime.utcnow().isoformat(),
@@ -1407,9 +1402,7 @@ class JourneyBuilderService:
                             transaction_id=transaction_id,
                             session_id=_agentic_session_id,
                         )
-                        .for_streaming(
-                            elapsed_ms=int((_time.time() - _agentic_start_time) * 1000)
-                        )
+                        .for_streaming(elapsed_ms=int((_time.time() - _agentic_start_time) * 1000))
                         .build(),
                     }
                     yield f"data: {json.dumps(warning_event)}\n\n"
@@ -1444,9 +1437,7 @@ class JourneyBuilderService:
                                 session_id=_agentic_session_id,
                             )
                             .for_streaming(
-                                elapsed_ms=int(
-                                    (_time.time() - _agentic_start_time) * 1000
-                                )
+                                elapsed_ms=int((_time.time() - _agentic_start_time) * 1000)
                             )
                             .for_agentic(
                                 agentic_mode=True,
@@ -1483,9 +1474,7 @@ class JourneyBuilderService:
                         parsing_event = await parsing_event_queue.get()
 
                         # Check for completion sentinel
-                        if isinstance(parsing_event, dict) and parsing_event.get(
-                            "_DONE_"
-                        ):
+                        if isinstance(parsing_event, dict) and parsing_event.get("_DONE_"):
                             # Wait for task to complete and get result
                             try:
                                 execution_payload = await parsing_task
@@ -1503,16 +1492,12 @@ class JourneyBuilderService:
                                 "error": str(parsing_event),
                             }
                             yield f"data: {json.dumps(error_event)}\n\n"
-                            logger.error(
-                                f"Parsing error event emitted: {parsing_event}"
-                            )
+                            logger.error(f"Parsing error event emitted: {parsing_event}")
                             break
 
                         # Yield event immediately as it arrives (real-time streaming)
                         yield f"data: {json.dumps(parsing_event)}\n\n"
-                        logger.info(
-                            f"Yielded parsing event: {parsing_event.get('type')}"
-                        )
+                        logger.info(f"Yielded parsing event: {parsing_event.get('type')}")
 
                 if execution_payload:
                     matches = execution_payload.get("matches", [])
@@ -1540,9 +1525,7 @@ class JourneyBuilderService:
                     if response.agentic_metadata:
                         response.agentic_metadata.execution_payload = execution_payload
                 else:
-                    logger.info(
-                        "No workflow plan detected in LLM content (discovery phase)"
-                    )
+                    logger.info("No workflow plan detected in LLM content (discovery phase)")
 
                 # Convert response to SSE stream
                 logger.info(
@@ -1567,10 +1550,7 @@ class JourneyBuilderService:
                     if response.choices and response.choices[0].message
                     else ""
                 ) or ""
-                if (
-                    "JourneyApproach" in agentic_content
-                    and "BUTTON_GROUP" in agentic_content
-                ):
+                if "JourneyApproach" in agentic_content and "BUTTON_GROUP" in agentic_content:
                     logger.info(
                         f"[PREVIEW] Stage 3 CTA detected in agentic response for tenant: {tenant_id} "
                         f"— triggering proven_journey_preview MCP call"
@@ -1603,9 +1583,7 @@ class JourneyBuilderService:
                 raw_stream = connector.chat_completion_stream(request)
 
                 # ✅ Use response builder to wrap stream with metadata AND journey context tracking
-                async for chunk in response_builder.wrap_stream_with_context_tracking(
-                    raw_stream
-                ):
+                async for chunk in response_builder.wrap_stream_with_context_tracking(raw_stream):
                     yield chunk
 
                 # ✅ PROACTIVE PREVIEW: If Stage 3 CTA (MethodOne/Custom buttons) detected,
@@ -1634,9 +1612,7 @@ class JourneyBuilderService:
             raise
         except Exception as e:
             logger.error(f"Error in streaming: {e!s}", exc_info=True)
-            raise HTTPException(
-                status_code=500, detail=f"Error processing stream: {e!s}"
-            )
+            raise HTTPException(status_code=500, detail=f"Error processing stream: {e!s}")
 
     # ── Cluster 4 Stage A/B helpers ──────────────────────────────────────────
 
@@ -1672,9 +1648,7 @@ class JourneyBuilderService:
         """Detect a GeneratePPT response. Returns 'yes', 'no', or None."""
         return self._intent_detector.detect_ppt_response(request)
 
-    def _detect_explore_journey_response(
-        self, request: ChatCompletionRequest
-    ) -> str | None:
+    def _detect_explore_journey_response(self, request: ChatCompletionRequest) -> str | None:
         """Detect an ExploreJourney response. Returns 'yes', 'no', or None."""
         return self._intent_detector.detect_explore_journey_response(request)
 
@@ -1682,13 +1656,9 @@ class JourneyBuilderService:
         self, request: ChatCompletionRequest, tenant_config=None
     ) -> str | None:
         """Use LLM to classify whether the last user message means approve, request_changes, or neither."""
-        return await self._intent_detector.detect_plan_approval_intent(
-            request, tenant_config
-        )
+        return await self._intent_detector.detect_plan_approval_intent(request, tenant_config)
 
-    def _extract_workflow_id_from_context(
-        self, request: ChatCompletionRequest
-    ) -> str | None:
+    def _extract_workflow_id_from_context(self, request: ChatCompletionRequest) -> str | None:
         """Find the active workflow_id for this request."""
         return self._form_extractor.extract_workflow_id_from_context(
             request, self._active_planning_workflows
@@ -1701,9 +1671,7 @@ class JourneyBuilderService:
 
     # ── End Cluster 4 helpers ─────────────────────────────────────────────────
 
-    def _detect_completed_execution_in_context(
-        self, request: ChatCompletionRequest
-    ) -> bool:
+    def _detect_completed_execution_in_context(self, request: ChatCompletionRequest) -> bool:
         """Returns True when conversation history contains evidence of completed execution."""
         return self._intent_detector.detect_completed_execution_in_context(request)
 
@@ -1711,9 +1679,7 @@ class JourneyBuilderService:
         self, request: ChatCompletionRequest, tenant_config
     ) -> ExecutionIntentResult:
         """Detect if the request contains execution intent via LLM classification."""
-        return await self._intent_detector.detect_execution_intent(
-            request, tenant_config
-        )
+        return await self._intent_detector.detect_execution_intent(request, tenant_config)
 
     def _extract_matching_payload(self, messages) -> dict | None:
         """Extract agent-matching payload from any message."""
@@ -1777,9 +1743,7 @@ class JourneyBuilderService:
             workflow_data = mcp_result.get("workflow", mcp_result)
             steps: list = []
             if isinstance(workflow_data, dict):
-                steps = workflow_data.get(
-                    "steps", workflow_data.get("workflow_steps", [])
-                )
+                steps = workflow_data.get("steps", workflow_data.get("workflow_steps", []))
             elif isinstance(workflow_data, list):
                 steps = workflow_data
 
@@ -1811,17 +1775,12 @@ class JourneyBuilderService:
                     or ""
                 )
                 return {
-                    "step_number": str(raw_num)
-                    .replace("Step:", "")
-                    .replace("Step :", "")
-                    .strip(),
+                    "step_number": str(raw_num).replace("Step:", "").replace("Step :", "").strip(),
                     "step_name": str(raw_name).strip(),
                     "description": str(raw_desc).strip(),
                 }
 
-            normalised_steps = (
-                [_normalise_step(s, i) for i, s in enumerate(steps)] if steps else []
-            )
+            normalised_steps = [_normalise_step(s, i) for i, s in enumerate(steps)] if steps else []
 
             # Cache so MethodOne selection can reuse without a second MCP round-trip
             self._preview_cache[conversation_id] = {
@@ -1847,9 +1806,7 @@ class JourneyBuilderService:
             yield f"data: {json.dumps(preview_event)}\n\n"
 
         except TimeoutError:
-            logger.warning(
-                f"[PREVIEW] MCP preview timed out for conversation: {conversation_id}"
-            )
+            logger.warning(f"[PREVIEW] MCP preview timed out for conversation: {conversation_id}")
             timeout_event = {
                 "type": "proven_journey_preview",
                 "is_preview": True,
@@ -1948,9 +1905,7 @@ class JourneyBuilderService:
         content = ""
 
         # ✅ Check step-wise matching flag
-        step_wise_matching = (
-            os.getenv("STEP_WISE_AGENT_MATCHING", "false").lower() == "true"
-        )
+        step_wise_matching = os.getenv("STEP_WISE_AGENT_MATCHING", "false").lower() == "true"
 
         # ✅ Initialize accumulator for per-step agent matches
         accumulated_matches = []
@@ -1971,10 +1926,8 @@ class JourneyBuilderService:
         # ✅ Emit journey context event at START (stateless - based on conversation history)
         # Track initial step context (will emit at end only)
         initial_step = None
-        initial_context_event = (
-            JourneyContextTracker.get_current_step_from_conversation(
-                conversation_messages or []
-            )
+        initial_context_event = JourneyContextTracker.get_current_step_from_conversation(
+            conversation_messages or []
         )
         if initial_context_event:
             initial_step = initial_context_event.get("current_step")
@@ -2018,9 +1971,7 @@ class JourneyBuilderService:
                 content = re.sub(r"\*\*Step(\s)", r"Step\1", content)
                 content = re.sub(r"\*\*Step:", r"Step:", content)
                 content = re.sub(r"(\w)\*\*(\s*[—\-\.])", r"\1\2", content)
-                content = re.sub(
-                    r"(\w)\*\*(\s*$)", r"\1\2", content, flags=re.MULTILINE
-                )
+                content = re.sub(r"(\w)\*\*(\s*$)", r"\1\2", content, flags=re.MULTILINE)
 
                 # Stream visible content in line-based chunks for smooth UX
                 # without flooding the browser with thousands of tiny events.
@@ -2131,16 +2082,11 @@ class JourneyBuilderService:
                 "conversation_id": response.agentic_metadata.conversation_id,
                 "message": response.agentic_metadata.message,
                 "pending_tool_calls": (
-                    [
-                        opt.model_dump()
-                        for opt in response.agentic_metadata.pending_tool_calls
-                    ]
+                    [opt.model_dump() for opt in response.agentic_metadata.pending_tool_calls]
                     if response.agentic_metadata.pending_tool_calls
                     else None
                 ),
-                "execution_payload": getattr(
-                    response.agentic_metadata, "execution_payload", None
-                ),
+                "execution_payload": getattr(response.agentic_metadata, "execution_payload", None),
                 "metadata": MetadataBuilder(
                     tenant_id=tenant_id,
                     transaction_id=transaction_id,
@@ -2163,8 +2109,7 @@ class JourneyBuilderService:
             and response.agentic_metadata.execution_payload is not None
         )
         has_agent_matches = (
-            has_execution_payload
-            and response.agentic_metadata.execution_payload.get("matches")
+            has_execution_payload and response.agentic_metadata.execution_payload.get("matches")
         )
 
         # If journey created with agent assignments, emit journey_created event
@@ -2213,13 +2158,9 @@ class JourneyBuilderService:
                             "step_description"
                         )
                     if final_step_data.get("phase_num") is not None:
-                        context_event_to_emit["phase_num"] = final_step_data[
-                            "phase_num"
-                        ]
+                        context_event_to_emit["phase_num"] = final_step_data["phase_num"]
                     if final_step_data.get("phase_name"):
-                        context_event_to_emit["phase_name"] = final_step_data[
-                            "phase_name"
-                        ]
+                        context_event_to_emit["phase_name"] = final_step_data["phase_name"]
 
                     if final_step_num != initial_step:
                         logger.info(
@@ -2311,9 +2252,7 @@ class JourneyBuilderService:
             total_time_ms=int((time.time() - start_time) * 1000),
             total_characters=len(content) if content else 0,
             agentic_mode=True,
-            agentic_state=(
-                response.agentic_metadata.state if response.agentic_metadata else None
-            ),
+            agentic_state=(response.agentic_metadata.state if response.agentic_metadata else None),
         )
         yield f"data: {json.dumps(end_event)}\n\n"
         yield "data: [DONE]\n\n"
