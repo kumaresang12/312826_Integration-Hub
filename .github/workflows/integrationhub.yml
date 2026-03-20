@@ -24,8 +24,9 @@ name: Integration Hub Build and Deploy
 
 on:
   # Uncomment this section when you are ready for a full automated build+deploy
-  # push:
-  #   branches:
+   push:
+     branches:
+       - /feat/RIAI-2571-emit-sse-thinking
   #     - main
   #     - dev
   #   paths:
