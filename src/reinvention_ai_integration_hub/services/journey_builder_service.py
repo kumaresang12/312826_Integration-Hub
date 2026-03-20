@@ -653,8 +653,8 @@ class JourneyBuilderService:
 
                                     # ── Pre-execution reasoning: ask Claude to think through
                                     # the execution strategy before tools start running.
-                                    # This gives the user visibility into Claude's approach
-                                    # and produces a reasoning_content panel in the UI.
+                                    # Backend runs this for validation/logging, but result is NOT
+                                    # streamed to frontend (frontend never sees it).
                                     try:
                                         _plan_summary = json.dumps(
                                             matching_payload.get("matches", []),
@@ -704,14 +704,8 @@ class JourneyBuilderService:
                                             product_caller=product_caller,
                                             include_mcp_tools=False,
                                         )
-                                        _pre_exec_builder = StreamResponseBuilder(
-                                            tenant_id=tenant_id,
-                                            transaction_id=transaction_id,
-                                            product_caller=product_caller,
-                                            model=_pre_exec_req.model,
-                                            enable_journey_context_tracking=False,
-                                        )
-                                        yield _pre_exec_builder.build_stream_start_event()
+                                        # Run pre-execution reasoning but don't stream to frontend
+                                        _pre_exec_reasoning = ""
                                         async for (
                                             _pre_chunk
                                         ) in _pre_exec_connector.chat_completion_stream(
@@ -725,25 +719,20 @@ class JourneyBuilderService:
                                                     continue
                                                 try:
                                                     _pre_data = json.loads(_pre_data_str)
-                                                    _pre_formatted = (
-                                                        _pre_exec_builder.format_for_client(
-                                                            _pre_data
-                                                        )
-                                                    )
-                                                    if _pre_formatted:
-                                                        for (
-                                                            _pre_sse
-                                                        ) in _pre_exec_builder.buffer_content_event(
-                                                            _pre_formatted
-                                                        ):
-                                                            yield _pre_sse
+                                                    # Capture reasoning for logging but don't yield to frontend
+                                                    if _pre_data.get("choices"):
+                                                        _delta = _pre_data["choices"][0].get("delta", {})
+                                                        if _delta.get("content"):
+                                                            _pre_exec_reasoning += _delta["content"]
                                                 except json.JSONDecodeError:
                                                     continue
-                                        for _pre_flush in _pre_exec_builder.flush_content_buffer():
-                                            yield _pre_flush
+                                        logger.info(
+                                            "[PRE_EXEC_REASONING] Execution strategy computed (not shown to user): %s",
+                                            _pre_exec_reasoning[:500],
+                                        )
                                     except Exception as _pre_exec_err:
                                         logger.warning(
-                                            "[PRE_EXEC_REASONING] Failed to stream pre-execution reasoning: %s",
+                                            "[PRE_EXEC_REASONING] Failed to compute pre-execution reasoning: %s",
                                             _pre_exec_err,
                                         )
                                     # ── End pre-execution reasoning ───────────────────────
