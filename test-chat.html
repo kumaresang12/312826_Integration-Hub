@@ -954,6 +954,73 @@
       font-weight: 600;
     }
 
+    /* ── Play buttons on steps / phases ───────────────────────── */
+    .step-play-btn,
+    .phase-play-btn {
+      flex-shrink: 0;
+      width: 1.55rem;
+      height: 1.55rem;
+      border-radius: 50%;
+      border: 1.5px solid var(--accent);
+      background: transparent;
+      color: var(--accent);
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 0.55rem;
+      padding: 0;
+      line-height: 1;
+      opacity: 0;
+      transition: opacity 0.2s, background 0.15s, transform 0.15s;
+    }
+
+    .step-content:hover .step-play-btn,
+    .phase-header:hover .phase-play-btn {
+      opacity: 1;
+    }
+
+    .step-play-btn:hover,
+    .phase-play-btn:hover {
+      background: var(--accent);
+      color: #fff;
+      transform: scale(1.12);
+    }
+
+    .step-play-btn:disabled,
+    .phase-play-btn:disabled {
+      opacity: 0.35 !important;
+      cursor: not-allowed;
+      transform: none;
+    }
+
+    .run-all-btn {
+      display: flex;
+      align-items: center;
+      gap: 0.3rem;
+      padding: 0.3rem 0.7rem;
+      border-radius: 1rem;
+      border: 1px solid var(--accent);
+      background: transparent;
+      color: var(--accent);
+      font-size: 0.72rem;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: all 0.2s;
+      flex-shrink: 0;
+    }
+
+    .run-all-btn:hover {
+      background: var(--accent);
+      color: #fff;
+    }
+
+    .run-all-btn:disabled {
+      opacity: 0.4;
+      cursor: not-allowed;
+    }
+
     .step-description {
       font-size: 0.8rem;
       color: var(--text-secondary);
@@ -2584,6 +2651,7 @@
           <h3>📊 Workflow Journey</h3>
           <p>Visual representation of your transformation journey</p>
         </div>
+        <button class="run-all-btn" id="run-all-btn" onclick="directExecute(null)" title="Run all steps" style="display:none">▶ Run All</button>
         <div class="workflow-header-icon" id="proven-journey-icon" onclick="openProvenJourneyModal()"
           title="Preview Existing Journey">
           🔍
@@ -2823,6 +2891,9 @@
 
     // ✅ WORKFLOW GENERATION FLAG - Tracks if workflow generation is complete
     let workflowStepsGenerated = false;
+
+    // ✅ DIRECT EXECUTION PAYLOAD - Latest agent-matched payload for play-button execution
+    let currentExecutionPayload = null;
 
     // ✅ CHAT ID - Unique identifier for this chat session
     const chatId = `chat-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
@@ -3524,6 +3595,7 @@
 
       // Handle {matches: [...]} format (from backend/autoAttach)
       if (payload.matches && Array.isArray(payload.matches)) {
+        currentExecutionPayload = payload;
         renderWorkflowDiagram(payload.matches);
         return;
       }
@@ -3579,6 +3651,7 @@
           phaseHeaderDiv.className = 'phase-container';
           const phaseNum = phaseKey.match(/Phase\s*(\d+)/i)?.[1] || phaseIdx + 1;
           const phaseName = phaseKey.replace(/Phase\s*\d+:?\s*/i, '').trim() || '';
+          const safePhaseKeyRWD = phaseKey.replace(/'/g, "\\'");
           phaseHeaderDiv.innerHTML = `
               <div class="phase-header">
                 <div class="phase-icon phase-${phaseNum}">P${phaseNum}</div>
@@ -3586,6 +3659,7 @@
                   <div class="phase-title">Phase ${phaseNum}${phaseName ? ': ' + phaseName : ''}</div>
                   <div class="phase-subtitle">${stepsByPhase[phaseKey].length} step${stepsByPhase[phaseKey].length !== 1 ? 's' : ''}</div>
                 </div>
+                <button class="phase-play-btn" onclick="event.stopPropagation(); directExecute({phases: ['${safePhaseKeyRWD}']})" title="Run Phase ${phaseNum}">&#9654;</button>
               </div>
             `;
           workflowContent.appendChild(phaseHeaderDiv);
@@ -3611,6 +3685,7 @@
                 <div class="step-header">
                   <div class="step-title">${match.stepName || match.step_name || 'Unnamed Step'}</div>
                   <div class="step-number-badge">${match.stepNumber || `Step ${index + 1}`}</div>
+                  <button class="step-play-btn" onclick="event.stopPropagation(); directExecute({step_ids: ['${escapedStepId}']})" title="Run this step">&#9654;</button>
                 </div>
                 <div class="step-description">
                   ${match.stepDescription || match.step_description || 'No description available'}
@@ -3927,6 +4002,7 @@
               <div class="phase-title">Phase ${phaseNum}: ${phase.phase_name}</div>
               <div class="phase-subtitle">${phase.steps.length} step${phase.steps.length !== 1 ? 's' : ''}</div>
             </div>
+            <button class="phase-play-btn" onclick="event.stopPropagation(); directExecute({phases: ['Phase ${phaseNum}']})" title="Run Phase ${phaseNum}">&#9654;</button>
           `;
 
         // Phase steps container
@@ -3963,6 +4039,7 @@
                 <div class="step-header">
                   <div class="step-title">${step.step_name || 'Unnamed Step'}</div>
                   <div class="step-number-badge">${step.step_full_name || stepId}</div>
+                  <button class="step-play-btn" onclick="event.stopPropagation(); directExecute({step_ids: ['${escapedStepId}']})" title="Run this step">&#9654;</button>
                 </div>
                 <div class="step-description">
                   ${step.step_description || 'No description available'}
@@ -6403,6 +6480,7 @@
                     // If backend provides full execution payload, hydrate step-level
                     // agent matches immediately (useful at PLAN_READY checkpoint).
                     const eventExecutionPayload = json.execution_payload;
+                    if (eventExecutionPayload) currentExecutionPayload = eventExecutionPayload;
                     if (
                       eventExecutionPayload &&
                       Array.isArray(eventExecutionPayload.matches) &&
@@ -6673,6 +6751,7 @@
                     ) {
                       // execution_payload carried in data
                       const ep = evData.execution_payload;
+                      if (ep) currentExecutionPayload = ep;
                       if (ep && Array.isArray(ep.matches)) {
                         log(
                           `   🎯 Execution payload detected: ${ep.matches.length} matches`,
@@ -6871,6 +6950,7 @@
 
                     // ── Populate agent matches into phaseData steps ──────────
                     const _execPayload = json.execution_payload;
+                    if (_execPayload) currentExecutionPayload = _execPayload;
                     if (_execPayload && Array.isArray(_execPayload.matches)) {
                       log(
                         `   🎯 Populating ${_execPayload.matches.length} agent matches into plan steps`,
@@ -6936,6 +7016,10 @@
                     // ── Re-render both panels with agent match data ─────────
                     renderPlanStepDetails();
                     renderTreeView();
+
+                    // ── Show Run All play button — only now (plan is approved, safe to execute) ──
+                    const _runAllBtn = document.getElementById('run-all-btn');
+                    if (_runAllBtn) _runAllBtn.style.display = 'flex';
 
                     // ── Show APPROVED banner at top of step-details panel ────
                     const _wc = document.getElementById('workflow-content');
@@ -7284,6 +7368,289 @@
     setStatus('connected', 'Ready');
     updatePendingDocsCount(); // ✅ Initialize pending docs count display
     log('Chat interface initialized', 'event');
+
+    // ── Direct execution via play buttons ────────────────────────────────────
+    // stepSelection: null = run all | {step_ids:[...]} = steps | {phases:[...]} = phase
+    async function directExecute(stepSelection) {
+      if (!currentExecutionPayload || !Array.isArray(currentExecutionPayload.matches) || currentExecutionPayload.matches.length === 0) {
+        log('⚠️ No execution payload available — plan must be approved first', 'event');
+        return;
+      }
+
+      const chatEndpoint = document.getElementById('endpoint').value;
+      const tenantId    = document.getElementById('tenant-id').value;
+      const keycloakToken = document.getElementById('keycloak-token').value;
+      const baseUrl      = chatEndpoint.replace(/\/v1\/.*$/, '');
+      const execEndpoint = baseUrl + '/v1/executions/stream';
+
+      const label = stepSelection
+        ? (stepSelection.phases?.length
+            ? `Phase: ${stepSelection.phases.join(', ')}`
+            : `Step: ${stepSelection.step_ids?.join(', ')}`)
+        : 'All steps';
+
+      log(`▶ Direct execute — ${label}`, 'event');
+
+      const body = { execution_payload: currentExecutionPayload };
+      if (stepSelection) {
+        body.step_selection = {
+          step_ids: stepSelection.step_ids || [],
+          phases:   stepSelection.phases   || [],
+        };
+      }
+
+      // ── Set up the chat panel assistant message (mirrors sendMessage() flow) ──
+      isStreaming = true;
+      sendBtn.disabled = true;
+      setStatus('streaming', 'Streaming...');
+      addTypingIndicator();
+      const execMsg = addMessage('assistant', '');
+      if (execMsg) execMsg.classList.add('streaming');
+      removeTypingIndicator();
+      let execContent = '';
+
+      function _updateExecContent(text) {
+        if (!execMsg) return;
+        // Minimal markdown: bold, code, hr, h3
+        const html = text
+          .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+          .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
+          .replace(/`([^`]+)`/g, '<code>$1</code>')
+          .replace(/\n---\n/g, '<hr style="border-color:var(--border);margin:0.5rem 0">')
+          .replace(/### (.*?)(?=\n|$)/g, '<h3 style="font-size:0.95rem;margin:0.5rem 0">$1</h3>')
+          .replace(/\n/g, '<br>');
+        let textDiv = execMsg.querySelector('.exec-text-content');
+        if (!textDiv) {
+          textDiv = document.createElement('div');
+          textDiv.className = 'exec-text-content';
+          execMsg.appendChild(textDiv);
+        }
+        textDiv.innerHTML = html;
+        chatContainer.scrollTop = chatContainer.scrollHeight;
+      }
+
+      // Disable play buttons during execution
+      document.querySelectorAll('.step-play-btn, .phase-play-btn, .run-all-btn').forEach(b => b.disabled = true);
+
+      let reader;
+      try {
+        const response = await fetch(execEndpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Accept': 'text/event-stream',
+            'tenant-id': tenantId,
+            'Authorization': 'Bearer ' + keycloakToken,
+          },
+          body: JSON.stringify(body),
+        });
+
+        if (!response.ok) {
+          const errText = await response.text();
+          log(`❌ Direct execute failed: ${response.status}`, 'event');
+          execContent += `\n❌ **Execution failed** (${response.status}): ${errText}`;
+          _updateExecContent(execContent);
+          return;
+        }
+
+        reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        let done = false;
+
+        while (!done) {
+          const { done: d, value } = await reader.read();
+          done = d;
+          if (value) buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split('\n');
+          buffer = lines.pop();
+
+          for (const line of lines) {
+            if (!line.startsWith('data: ')) continue;
+            const raw = line.slice(6).trim();
+            if (raw === '[DONE]') { done = true; break; }
+
+            let ev;
+            try { ev = JSON.parse(raw); } catch { continue; }
+
+            const evType = ev.type || '';
+
+            // ── Dependency check failed — render HITL card in chat ─────────
+            if (evType === 'hitl_awaiting_selection') {
+              const depOptions  = ev.options || [];
+              const resType     = ev.resolution_type || 'missing_deps';
+              const reqNames    = (ev.requested_steps || []).map(s => s.name).join(', ');
+              const missNames   = (ev.missing_deps    || []).map(s => s.name).join(', ');
+
+              log(`⚠️ Dependency check: ${ev.message || ''}`, 'event');
+
+              const headerText = resType === 'not_found'
+                ? `⚠️ Not found: <strong>${reqNames || 'the requested selection'}</strong>`
+                : `⚠️ Dependency: <strong>${reqNames}</strong> requires <strong>${missNames}</strong>`;
+
+              let btnHTML = '';
+              depOptions.forEach((opt, idx) => {
+                const primary = opt.variant === 'primary';
+                btnHTML += `<button data-dex-opt="${idx}"
+                  style="background:${primary ? '#b36a00' : '#fff'};color:${primary ? '#fff' : '#b36a00'};
+                  border:2px solid #b36a00;border-radius:8px;padding:0.5rem 1.1rem;
+                  font-size:0.875rem;font-weight:600;cursor:pointer;">${opt.label}</button>`;
+              });
+
+              const depCard = document.createElement('div');
+              depCard.style.cssText = 'background:#fffbe6;border:2px solid #b36a00;border-radius:12px;' +
+                'padding:1.25rem 1.5rem;margin:1rem 0;font-family:inherit;';
+              depCard.innerHTML = `
+                <div style="font-weight:700;font-size:1rem;color:#b36a00;margin-bottom:0.5rem;">${headerText}</div>
+                <div style="font-size:0.875rem;color:#444;margin-bottom:1rem;">
+                  ${resType === 'not_found' ? 'The requested phase or step was not found in the current plan.' :
+                    'The selected step has unmet dependencies that must run first.'}
+                </div>
+                <div style="display:flex;gap:0.75rem;flex-wrap:wrap;margin-bottom:1rem;">${btnHTML}</div>
+                <div style="display:flex;gap:0.5rem;align-items:center;">
+                  <input data-dex-text type="text"
+                    placeholder="Or type a custom command (e.g. 'execute phase 1')…"
+                    style="flex:1;border:1.5px solid #e0c060;border-radius:8px;
+                           padding:0.45rem 0.75rem;font-size:0.85rem;background:#fff;color:#333;outline:none;">
+                  <button data-dex-send
+                    style="background:#b36a00;color:#fff;border:none;border-radius:8px;
+                           padding:0.45rem 0.9rem;font-size:0.85rem;font-weight:600;cursor:pointer;">Send</button>
+                </div>`;
+
+              if (execMsg) { execMsg.appendChild(depCard); chatContainer.scrollTop = chatContainer.scrollHeight; }
+
+              const _dis = () => { depCard.style.opacity = '0.5'; depCard.style.pointerEvents = 'none'; };
+
+              depOptions.forEach((opt, idx) => {
+                const btn = depCard.querySelector(`[data-dex-opt="${idx}"]`);
+                if (!btn) return;
+                btn.addEventListener('click', () => {
+                  _dis();
+                  if (opt.message === 'execute all steps') {
+                    directExecute(null);
+                  } else {
+                    const allIds = [
+                      ...(ev.requested_steps || []).map(s => s.step_id),
+                      ...(ev.missing_deps    || []).map(s => s.step_id),
+                    ].filter(Boolean);
+                    directExecute(allIds.length ? { step_ids: allIds } : null);
+                  }
+                });
+              });
+
+              const _sendText = () => {
+                const txt = (depCard.querySelector('[data-dex-text]').value || '').trim();
+                if (!txt) return;
+                _dis();
+                if (/\ball\b/i.test(txt)) directExecute(null);
+                else sendHITLSignal(txt); // fall back to chat for complex custom inputs
+              };
+              depCard.querySelector('[data-dex-send]').addEventListener('click', _sendText);
+              depCard.querySelector('[data-dex-text]').addEventListener('keydown', e => {
+                if (e.key === 'Enter') { e.preventDefault(); _sendText(); }
+              });
+
+              done = true; // stop reading — user must choose
+              break;
+            }
+
+            // ── error ─────────────────────────────────────────────────────
+            if (evType === 'error' || evType === 'execution_error') {
+              const msg = ev.error || ev.message || 'Unknown error';
+              log(`❌ Execution error: ${msg}`, 'event');
+              execContent += `\n\n❌ **Execution Error**: ${msg}`;
+              _updateExecContent(execContent);
+              continue;
+            }
+
+            // ── Canonical EventFormatter format: type=='event' ─────────────
+            // (EventFormatter wraps ALL executor events in this envelope)
+            if (evType === 'event') {
+              const eventName   = ev.eventName   || '';
+              const eventStatus = ev.eventStatus || '';
+              const evData      = ev.data         || {};
+
+              if (eventName === 'journey_lifecycle') {
+                if (eventStatus === 'journey_run_started') {
+                  const nSteps   = evData.total_steps || 0;
+                  const journeyId = evData.workflow_id || '';
+                  log(`🚀 Journey execution started: ${nSteps} steps`, 'event');
+                  execContent += `\n\n---\n### 🚀 Journey Execution Started\n`;
+                  execContent += `📋 **${nSteps} steps** to execute\n`;
+                  if (journeyId) execContent += `🆔 Journey ID: \`${journeyId}\`\n\n`;
+                  _updateExecContent(execContent);
+                } else if (eventStatus === 'journey_run_completed') {
+                  const status = evData.status || 'completed';
+                  const failed = status === 'failed';
+                  const emoji  = failed ? '❌' : '✅';
+                  log(`${emoji} Journey execution ${status}`, failed ? 'error' : 'event');
+                  execContent += `\n\n---\n### ${emoji} Journey Execution ${failed ? 'Failed' : 'Completed'}\n`;
+                  if (typeof evData.steps_completed !== 'undefined')
+                    execContent += `✅ Completed: ${evData.steps_completed}${evData.total_steps ? '/' + evData.total_steps : ''}\n`;
+                  if (evData.steps_failed)  execContent += `❌ Failed: ${evData.steps_failed}\n`;
+                  if (evData.steps_skipped) execContent += `⏭️ Skipped: ${evData.steps_skipped}\n`;
+                  _updateExecContent(execContent);
+                }
+              }
+
+              if (eventName === 'step_lifecycle') {
+                const stepName  = evData.step_name || ev.step?.name || 'Unknown Step';
+                const agentName = evData.agent_name || evData.agent_id || ev.step?.matched_agent_name || 'Unknown Agent';
+                const stepId    = evData.step_id || ev.step?.step_id || ev.step?.step_number;
+                const durMs     = evData.duration_ms ?? ev.result?.duration_ms ?? null;
+                const output    = evData.output ?? ev.result?.output ?? null;
+                const stepError = evData.error ?? ev.result?.error ?? '';
+
+                if (eventStatus === 'started') {
+                  log(`▶️ ${stepName} started (${agentName})`, 'event');
+                  execContent += `\n\n---\n**▶️ ${stepName}** - Started\n🤖 Agent: ${agentName}\n`;
+                  if (stepId) updateStepState(stepId, 'in-progress');
+                  _updateExecContent(execContent);
+
+                } else if (eventStatus === 'completed') {
+                  const dur = durMs ? ` (${durMs}ms)` : '';
+                  log(`✅ ${stepName} completed${dur}`, 'event');
+                  execContent += `\n\n---\n**✅ ${stepName}** - Completed${dur}\n🤖 Agent: ${agentName}\n`;
+                  if (stepId) updateStepState(stepId, 'completed', durMs, output);
+                  if (output) {
+                    if (output.trim().startsWith('<'))
+                      execContent += `📊 Output available — click step in workflow panel to view\n`;
+                    else
+                      execContent += `\n${output}\n`;
+                  }
+                  _updateExecContent(execContent);
+
+                } else if (eventStatus === 'failed') {
+                  log(`❌ ${stepName} failed: ${stepError}`, 'error');
+                  execContent += `\n\n---\n**❌ ${stepName}** - Failed\n🤖 Agent: ${agentName}\n`;
+                  if (stepError) execContent += `❗ Error: ${stepError}\n`;
+                  if (stepId) updateStepState(stepId, 'failed', durMs, null);
+                  _updateExecContent(execContent);
+
+                } else if (eventStatus === 'skipped') {
+                  log(`⏭️ ${stepName} skipped`, 'event');
+                  execContent += `\n\n---\n**⏭️ ${stepName}** - Skipped\n`;
+                  if (stepId) updateStepState(stepId, 'skipped');
+                  _updateExecContent(execContent);
+                }
+              }
+            }
+          }
+        }
+      } catch (err) {
+        log(`❌ Direct execute error: ${err.message}`, 'event');
+        execContent += `\n\n❌ **Error**: ${err.message}`;
+        _updateExecContent(execContent);
+      } finally {
+        try { reader?.cancel(); } catch {}
+        if (execMsg) execMsg.classList.remove('streaming');
+        isStreaming = false;
+        sendBtn.disabled = false;
+        setStatus('connected', 'Ready');
+        document.querySelectorAll('.step-play-btn, .phase-play-btn, .run-all-btn').forEach(b => b.disabled = false);
+      }
+    }
+    // ─────────────────────────────────────────────────────────────────────────
   </script>
 </body>
 

@@ -39,6 +39,7 @@ from models.chat_completion import (
     ChatCompletionResponse,
     ChatMessage,
 )
+from models.execution_request import DirectExecutionRequest
 from models.planning import WorkflowState
 from repositories.tenant_config_repository import TenantConfigRepository
 from services.conversation_intent_detector import (
@@ -2256,3 +2257,100 @@ class JourneyBuilderService:
         )
         yield f"data: {json.dumps(end_event)}\n\n"
         yield "data: [DONE]\n\n"
+
+    async def direct_execute_stream(
+        self,
+        tenant_id: str,
+        request: DirectExecutionRequest,
+        transaction_id: str | None = None,
+        product_caller: str | None = None,
+        subject_token: str | None = None,
+    ) -> AsyncIterator[str]:
+        """Stream SSE execution events for a direct phase/step play-button action.
+
+        Bypasses the LLM/chat layer entirely. Accepts the execution_payload produced
+        during the planning phase and an optional step_selection, then delegates
+        straight to the executor helper — identical to the chat execution path.
+
+        Dependency misses are handled transparently: if the selected step has
+        unsatisfied deps the helper streams a hitl_awaiting_selection event and the
+        caller should re-POST with an adjusted step_selection.
+
+        Args:
+            tenant_id: Tenant identifier (from request header).
+            request: DirectExecutionRequest containing execution_payload and
+                     optional step_selection, conversation_id, presigned_url.
+            transaction_id: Optional transaction ID for tracing.
+            product_caller: Optional product caller identifier.
+            subject_token: Bearer token string for downstream auth.
+
+        Yields:
+            SSE-formatted event strings (identical event set to chat stream).
+        """
+        # Load tenant config — same pattern as chat_completion_stream
+        tenant_config = self.tenant_repo.get_tenant_config(tenant_id)
+        if not tenant_config:
+            error_event = {
+                "type": "error",
+                "error": f"Tenant not found: {tenant_id}",
+            }
+            yield f"data: {json.dumps(error_event)}\n\n"
+            yield "data: [DONE]\n\n"
+            return
+
+        # Build step_selection dict for the helper (None means run everything)
+        step_selection: dict | None = None
+        if request.step_selection:
+            step_selection = {
+                "step_ids": request.step_selection.step_ids or [],
+                "phases": request.step_selection.phases or [],
+            }
+
+        # Pick executor backend — same env-var logic as the chat stream path
+        executor_backend = os.getenv("EXECUTOR_BACKEND", "local").lower()
+
+        if executor_backend == "temporal":
+            temporal_client = get_temporal_client()
+            if temporal_client is None:
+                error_event = {
+                    "type": "error",
+                    "error": "Execution backend unavailable — Temporal client not initialised.",
+                }
+                yield f"data: {json.dumps(error_event)}\n\n"
+                yield "data: [DONE]\n\n"
+                return
+            helper = TemporalExecutionStreamHelper(
+                tenant_config=tenant_config,
+                tenant_id=tenant_id,
+                temporal_client=temporal_client,
+            )
+            worker = get_temporal_worker()
+            if worker:
+                await worker.ensure_queue(tenant_id)
+            logger.info(f"[DirectExecute] Using Temporal executor for tenant: {tenant_id}")
+        else:
+            if (
+                not self.execution_helper
+                or self.execution_helper.tenant_id != tenant_id
+            ):
+                self.execution_helper = ExecutionOrchestrator(
+                    tenant_config=tenant_config,
+                    tenant_id=tenant_id,
+                )
+            helper = self.execution_helper
+            logger.info(f"[DirectExecute] Using local executor for tenant: {tenant_id}")
+
+        logger.info(
+            f"[DirectExecute] tenant={tenant_id}, "
+            f"steps={len(request.execution_payload.get('matches', []))}, "
+            f"step_selection={step_selection}, "
+            f"conversation_id={request.conversation_id}"
+        )
+
+        async for event_str in helper.execute_and_stream(
+            matching_payload=request.execution_payload,
+            execution_id=transaction_id,
+            step_selection=step_selection,
+            presigned_url=request.presigned_url,
+        ):
+            yield event_str
