@@ -344,6 +344,13 @@ class JourneyBuilderService:
                 explore_resp = self._detect_explore_journey_response(request)
                 if explore_resp is not None:
                     if explore_resp == "yes":
+                        # Clear all state for the previous journey to ensure clean slate for new journey
+                        self._active_planning_workflows.pop(tenant_id, None)
+                        self._steps_completed_per_tenant.pop(tenant_id, None)
+                        self._total_payload_steps_per_tenant.pop(tenant_id, None)
+                        self._active_temporal_workflows.pop(tenant_id, None)
+                        logger.info(f"State cleared for tenant {tenant_id} - starting fresh journey")
+
                         reply = (
                             "Great! I'm ready for your next challenge. 🚀\n\n"
                             "Tell me about the transformation or initiative you'd like to tackle "
@@ -949,6 +956,10 @@ class JourneyBuilderService:
                 if _existing_wf_id:
                     try:
                         wf = _planning_svc.get_workflow(_existing_wf_id)
+                        if wf.state == WorkflowState.COMPLETE:
+                            # Prior journey is done — start fresh
+                            wf = _planning_svc.create_workflow(goal=goal, tenant_id=tenant_id)
+                            _is_first_turn = True
                     except WorkflowNotFoundError:
                         wf = _planning_svc.create_workflow(goal=goal, tenant_id=tenant_id)
                         _is_first_turn = True
@@ -1059,23 +1070,23 @@ class JourneyBuilderService:
                 #    Detected via _extract_context_gathering(_full_content).
                 #    Means the LLM still has questions for the user.
                 #
-                #  Signal C — prior EXECUTION_PAYLOAD in conversation history
-                #    Detected via _extract_matching_payload(request.messages).
-                #    Means a draft plan has already been shown on a previous turn.
+                #  Signal C — workflow has existing plan
+                #    Checked via wf.plan attribute.
+                #    Means a draft plan has already been attached to this workflow.
                 #
                 # State rules (no turn-counting — purely content-based):
                 #
-                #  Plan steps + no prior payload in history
+                #  Plan steps + no existing plan on workflow
                 #    → FIRST plan generation (draft).
                 #      Run agent matching, embed payload, show draft to user.
                 #      State stays THINKING regardless of whether a form is present.
                 #
-                #  Plan steps + prior payload exists + no form in current response
+                #  Plan steps + existing plan on workflow + no form in current response
                 #    → FINAL plan (or revised plan after rejection).
                 #      Run fresh agent matching, embed NEW payload, advance to PLAN_READY.
                 #
                 #  Form present (with or without plan steps)
-                #    AND prior payload already exists
+                #    AND existing plan on workflow
                 #    → LLM still asking questions after draft was shown.
                 #      Stay THINKING.
                 #
@@ -1083,8 +1094,8 @@ class JourneyBuilderService:
 
                 _plan_steps_current = self._try_extract_plan_steps(_full_content)
                 _has_context_form = self._extract_context_gathering(_full_content) is not None
-                # Check history ONLY (not current response) for a prior payload
-                _prior_payload = self._extract_matching_payload(list(request.messages))
+                # Check if workflow already has a plan attached
+                _has_existing_plan = wf.plan is not None
 
                 async def _run_agent_matching_and_embed(plan_steps):
                     """Run agent matching and return (payload_dict, hidden_comment_str)."""
@@ -1095,9 +1106,9 @@ class JourneyBuilderService:
                     )
 
                 if wf.state == WorkflowState.THINKING:
-                    if _plan_steps_current and _prior_payload is None:
+                    if _plan_steps_current and not _has_existing_plan:
                         # ── DRAFT: first time a plan has been generated ───────────
-                        # No prior payload in history → this is the initial draft.
+                        # No existing plan on workflow → this is the initial draft.
                         # Always stay THINKING. Show plan + run agent matching so
                         # the embedded payload is available for future turns.
                         # Validate the draft for early structural-error detection.
@@ -1127,10 +1138,13 @@ class JourneyBuilderService:
                             )
                         logger.info(
                             "[PLANNING] Workflow %s — DRAFT plan (%d steps), "
-                            "no prior payload → running agent matching, showing draft, THINKING",
+                            "no existing plan → running agent matching, showing draft, THINKING",
                             wf.id,
                             len(_plan_steps_current),
                         )
+                        # Attach the validated plan to the workflow to mark draft phase complete
+                        # This allows subsequent plan generations to be treated as final/revised
+                        wf.plan = _draft_validation
                         _draft_payload, _draft_comment = await _run_agent_matching_and_embed(
                             _plan_steps_current
                         )
@@ -1145,16 +1159,16 @@ class JourneyBuilderService:
                         yield _emitter.thinking_in_progress()
 
                     elif (
-                        _plan_steps_current and _prior_payload is not None and not _has_context_form
+                        _plan_steps_current and _has_existing_plan and not _has_context_form
                     ):
                         # ── FINAL / REVISED PLAN ──────────────────────────────────
-                        # Prior payload exists (draft was shown), plan steps in this
+                        # Existing plan on workflow, plan steps in this
                         # response, no context form → this is the final (or revised)
                         # plan after context gathering or rejection.
                         # Run fresh agent matching and advance to PLAN_READY.
                         logger.info(
                             "[PLANNING] Workflow %s — FINAL/REVISED plan (%d steps), "
-                            "prior payload exists, no form → validating before agent matching",
+                            "existing plan present, no form → validating before agent matching",
                             wf.id,
                             len(_plan_steps_current),
                         )

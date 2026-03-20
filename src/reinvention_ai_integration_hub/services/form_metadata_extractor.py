@@ -475,6 +475,7 @@ class FormMetadataExtractor:
         Checks (in order):
         1. In-memory tenant→workflow mapping (fastest, most reliable)
         2. Conversation history scan for `wf-<hex>` in backticks or HTML comments
+           (only if tenant has an active workflow in memory)
         """
         from services.planning_service import PlanningService
 
@@ -489,13 +490,16 @@ class FormMetadataExtractor:
                     return wid
 
         # Strategy 2: Scan conversation for workflow_id patterns
-        pattern = re.compile(r"`?(wf-[0-9a-f]{12})`?", re.IGNORECASE)
-        for msg in reversed(request.messages):
-            _txt = msg.text_content if hasattr(msg, "text_content") else (msg.content or "")
-            if msg.role == "assistant" and _txt:
-                m = pattern.search(_txt)
-                if m:
-                    return m.group(1)
+        # Only scan history if tenant has an active workflow in memory
+        # This prevents reusing old completed workflows when starting fresh
+        if active_planning_workflows:
+            pattern = re.compile(r"`?(wf-[0-9a-f]{12})`?", re.IGNORECASE)
+            for msg in reversed(request.messages):
+                _txt = msg.text_content if hasattr(msg, "text_content") else (msg.content or "")
+                if msg.role == "assistant" and _txt:
+                    m = pattern.search(_txt)
+                    if m and m.group(1) in active_planning_workflows.values():
+                        return m.group(1)
         return None
 
     @staticmethod
