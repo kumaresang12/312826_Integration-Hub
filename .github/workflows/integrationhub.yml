@@ -94,7 +94,7 @@ jobs:
     with:
       # Working directory where the application source code is located
       # Prefixed automatically to dockerfile, docker-context, and k8s-manifests-path
-      working-directory: /
+      working-directory: '.'
 
       # ─────────────────────────────────────────────────────────────────────────
       # ENVIRONMENT CONFIGURATION
@@ -105,7 +105,7 @@ jobs:
       # Needs to be defined in the calling workflow repository and contain properties AWS_ACCOUNT_ID and AWS_REGION
       # This is a temporal workaround that will not be needed in the future
       # environment: ${{ inputs.environment }}
-      environment: ${{ inputs.environment }}
+      environment: devops11
 
       skip-tests: true
       # ─────────────────────────────────────────────────────────────────────────
