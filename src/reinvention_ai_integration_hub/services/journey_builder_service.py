@@ -315,13 +315,13 @@ class JourneyBuilderService:
                             "recommendations, and outcomes from each step into a polished deck.\n\n"
                             "In the meantime, would you like to explore another journey?"
                         )
-                        yield f"data: {json.dumps({'type': 'ppt_generated', 'workflow_id': self._extract_workflow_id_from_context(request), 'timestamp': datetime.utcnow().isoformat()})}\n\n"
+                        yield f"data: {json.dumps({'type': 'ppt_generated', 'workflow_id': self._extract_workflow_id_from_context(request, tenant_id), 'timestamp': datetime.utcnow().isoformat()})}\n\n"
                     else:
                         ppt_ack = (
                             "No problem — skipping the presentation. 👍\n\n"
                             "Would you like to explore another journey?"
                         )
-                        yield f"data: {json.dumps({'type': 'ppt_skipped', 'workflow_id': self._extract_workflow_id_from_context(request), 'timestamp': datetime.utcnow().isoformat()})}\n\n"
+                        yield f"data: {json.dumps({'type': 'ppt_skipped', 'workflow_id': self._extract_workflow_id_from_context(request, tenant_id), 'timestamp': datetime.utcnow().isoformat()})}\n\n"
 
                     explore_prompt = (
                         ppt_ack
@@ -372,7 +372,7 @@ class JourneyBuilderService:
                 # During THINKING, any user message (including form responses) should
                 # flow through to context gathering — never fire approval logic.
                 _approval_wf_id = self._extract_workflow_id_from_context(
-                    request
+                    request, tenant_id
                 ) or self._active_planning_workflows.get(tenant_id)
                 _approval_wf_state = None
                 if _approval_wf_id:
@@ -393,7 +393,7 @@ class JourneyBuilderService:
                 # 4+ minutes of unnecessary latency.
                 _replan_mode = False
                 if approval_intent in ("approve", "request_changes"):
-                    workflow_id = self._extract_workflow_id_from_context(request)
+                    workflow_id = self._extract_workflow_id_from_context(request, tenant_id)
                     if not workflow_id:
                         workflow_id = self._active_planning_workflows.get(tenant_id)
                         if workflow_id:
@@ -537,7 +537,7 @@ class JourneyBuilderService:
                 # If it still returns None (e.g. pure greeting), treat the message
                 # as a modification request — reject back to THINKING so the LLM
                 # can handle it conversationally in the streaming block below.
-                _guard_wf_id = self._extract_workflow_id_from_context(request)
+                _guard_wf_id = self._extract_workflow_id_from_context(request, tenant_id)
                 if _guard_wf_id:
                     try:
                         _guard_wf = _planning_svc.get_workflow(_guard_wf_id)
@@ -949,7 +949,7 @@ class JourneyBuilderService:
                 # Then stream the LLM response — journey_builder.md handles context
                 # gathering, plan generation, and everything conversationally.
                 goal = self._extract_goal_from_messages(request.messages)
-                _existing_wf_id = self._extract_workflow_id_from_context(request)
+                _existing_wf_id = self._extract_workflow_id_from_context(request, tenant_id)
 
                 # Track whether this is the first turn for this workflow
                 _is_first_turn = False
@@ -1672,10 +1672,12 @@ class JourneyBuilderService:
         """Use LLM to classify whether the last user message means approve, request_changes, or neither."""
         return await self._intent_detector.detect_plan_approval_intent(request, tenant_config)
 
-    def _extract_workflow_id_from_context(self, request: ChatCompletionRequest) -> str | None:
-        """Find the active workflow_id for this request."""
+    def _extract_workflow_id_from_context(
+        self, request: ChatCompletionRequest, tenant_id: str | None = None
+    ) -> str | None:
+        """Find the active workflow_id for this request, scoped to the given tenant."""
         return self._form_extractor.extract_workflow_id_from_context(
-            request, self._active_planning_workflows
+            request, self._active_planning_workflows, tenant_id=tenant_id
         )
 
     @staticmethod

@@ -467,7 +467,10 @@ class FormMetadataExtractor:
         return None
 
     def extract_workflow_id_from_context(
-        self, request: ChatCompletionRequest, active_planning_workflows: dict[str, str]
+        self,
+        request: ChatCompletionRequest,
+        active_planning_workflows: dict[str, str],
+        tenant_id: str | None = None,
     ) -> str | None:
         """
         Find the active workflow_id for this request.
@@ -476,11 +479,21 @@ class FormMetadataExtractor:
         1. In-memory tenant→workflow mapping (fastest, most reliable)
         2. Conversation history scan for `wf-<hex>` in backticks or HTML comments
            (only if tenant has an active workflow in memory)
+
+        tenant_id is used to restrict both checks to the current tenant only,
+        preventing cross-tenant workflow ID matches in a shared service instance.
         """
         from services.planning_service import PlanningService
 
-        # Strategy 1: Check in-memory mapping by tenant_id
-        for tid, wid in active_planning_workflows.items():
+        # Strategy 1: Check in-memory mapping — scope to current tenant only.
+        # If tenant_id is provided, look up only that tenant's workflow so we
+        # never accidentally return another tenant's workflow ID.
+        candidates = (
+            [(tenant_id, active_planning_workflows[tenant_id])]
+            if tenant_id and tenant_id in active_planning_workflows
+            else list(active_planning_workflows.items())
+        )
+        for tid, wid in candidates:
             if wid in PlanningService._WORKFLOW_STORE:
                 for msg in reversed(request.messages):
                     _txt = msg.text_content if hasattr(msg, "text_content") else (msg.content or "")
@@ -489,16 +502,20 @@ class FormMetadataExtractor:
                 if any(m.role == "assistant" for m in request.messages):
                     return wid
 
-        # Strategy 2: Scan conversation for workflow_id patterns
-        # Only scan history if tenant has an active workflow in memory
-        # This prevents reusing old completed workflows when starting fresh
-        if active_planning_workflows:
+        # Strategy 2: Scan conversation for workflow_id patterns.
+        # Restrict match to the current tenant's active workflow only —
+        # checking all values() would allow a different tenant's wf-id
+        # found in conversation history to be returned here.
+        tenant_wf_id = (
+            active_planning_workflows.get(tenant_id) if tenant_id else None
+        )
+        if tenant_wf_id:
             pattern = re.compile(r"`?(wf-[0-9a-f]{12})`?", re.IGNORECASE)
             for msg in reversed(request.messages):
                 _txt = msg.text_content if hasattr(msg, "text_content") else (msg.content or "")
                 if msg.role == "assistant" and _txt:
                     m = pattern.search(_txt)
-                    if m and m.group(1) in active_planning_workflows.values():
+                    if m and m.group(1) == tenant_wf_id:
                         return m.group(1)
         return None
 
