@@ -126,12 +126,16 @@ class StepExecutor:
                     # Construct ResolvedAgent directly from step's agent_metadata
                     # This eliminates runtime database lookups
                     # Handle both camelCase (from matching service) and snake_case field names
-                    agent_config = (
-                        step.agent_metadata.get("config")
-                        or step.agent_metadata.get("config_json")
-                        or step.agent_metadata.get("configJson")
-                        or {}
-                    )
+                    
+                    # Extract runtime configuration (contains http_config, input_schema, output_schema)
+                    runtime_config = step.agent_metadata.get("runtime")
+                    
+                    # For legacy compatibility, extract config from runtime.http_config if available
+                    agent_config = {}
+                    if runtime_config and isinstance(runtime_config, dict):
+                        http_config = runtime_config.get("http_config", {})
+                        if http_config:
+                            agent_config = http_config  # Use http_config as the legacy config
 
                     agent = ResolvedAgent(
                         agent_id=step.agent_metadata.get("agent_id")
@@ -147,12 +151,11 @@ class StepExecutor:
                         provider=step.agent_metadata.get("provider")
                         or step.matched_agent_provider
                         or "unknown",
+                        runtime=step.agent_metadata.get("runtime"),
                         api_base=step.agent_metadata.get("api_base")
                         or step.agent_metadata.get("apiBase"),
                         api_endpoint=step.agent_metadata.get("api_endpoint")
                         or step.agent_metadata.get("apiEndpoint"),
-                        litellm_model_name=step.agent_metadata.get("litellm_model_name")
-                        or step.agent_metadata.get("litellmModelName"),
                         config=agent_config,
                         skills=step.agent_metadata.get("skills", []),
                         supported_input_modes=step.agent_metadata.get("supported_input_modes")

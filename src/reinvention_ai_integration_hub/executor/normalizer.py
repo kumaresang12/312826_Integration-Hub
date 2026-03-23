@@ -138,7 +138,7 @@ class PlanNormalizer:
         step_name = match.get("step_name", "Unnamed Step")
 
         # Extract full agent metadata from nested object
-        # This includes all fields needed for execution (api_endpoint, litellm_model_name, config, skills, etc.)
+        # This includes all fields needed for execution (runtime config, skills, etc.)
         # Support both old format (agentMetadata) and new format (primaryAgent)
         agent_meta = match.get("agentMetadata") or match.get("primaryAgent") or {}
 
