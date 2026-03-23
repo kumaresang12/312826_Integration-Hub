@@ -57,6 +57,14 @@ class HITLHandler:
                         step_phase == p
                         or step_phase.startswith(p + ":")
                         or step_phase.startswith(p + " ")
+                        or (
+                            p.isdigit()
+                            and (
+                                step_phase == f"Phase {p}"
+                                or step_phase.startswith(f"Phase {p}:")
+                                or step_phase.startswith(f"Phase {p} ")
+                            )
+                        )
                     ):
                         sid = s.get("step_id")
                         if sid:

@@ -5271,11 +5271,178 @@
     }
 
     function playPhase(num) {
-      sendMessage(`execute phase ${num}`);
+      callExecuteStream({ phases: [num] });
     }
 
     function playStep(rawStepId) {
-      sendMessage(`execute step ${rawStepId}`);
+      callExecuteStream({ step_ids: [rawStepId] });
+    }
+
+    async function callExecuteStream(stepSelection) {
+      const workflowId = window.currentExecutionWorkflowId;
+      if (!workflowId) {
+        alert('No approved workflow found. Please approve the plan first.');
+        return;
+      }
+      if (isStreaming) { log('⚠️ Already streaming — please wait', 'error'); return; }
+
+      const endpoint = document.getElementById('endpoint').value;
+      const tenantId = document.getElementById('tenant-id').value;
+      const keycloakToken = document.getElementById('keycloak-token').value;
+      const execUrl = endpoint.replace(/\/v1\/.+$/, '') + '/v1/execute/stream';
+
+      isStreaming = true;
+      setStatus('streaming', 'Executing…');
+      addTypingIndicator();
+
+      try {
+        const resp = await fetch(execUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Accept': 'text/event-stream',
+            'tenant-id': tenantId,
+            ...(keycloakToken ? { Authorization: `Bearer ${keycloakToken}` } : {}),
+          },
+          body: JSON.stringify({ workflow_id: workflowId, step_selection: stepSelection || null }),
+        });
+
+        removeTypingIndicator();
+
+        if (!resp.ok) {
+          const errText = await resp.text();
+          throw new Error(`HTTP ${resp.status}: ${errText}`);
+        }
+
+        currentAssistantMessage = addMessage('assistant', '');
+        if (currentAssistantMessage) currentAssistantMessage.classList.add('streaming');
+
+        const reader = resp.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        let fullContent = '';
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split('\n');
+          buffer = lines.pop() || '';
+
+          for (const line of lines) {
+            if (!line.startsWith('data: ')) continue;
+            const raw = line.slice(6).trim();
+            if (raw === '[DONE]') continue;
+            let json;
+            try { json = JSON.parse(raw); } catch { continue; }
+
+            // Plain text content (PPT offer, summaries)
+            if (json.type === 'content' && json.content) {
+              fullContent += json.content;
+              updateAssistantContent(fullContent);
+              continue;
+            }
+
+            // Execution errors surfaced by the stream
+            if (json.type === 'execution_error') {
+              log(`❌ Execution error: ${json.error}`, 'error');
+              fullContent += `\n\n❌ **Execution failed:** ${json.message || json.error}\n`;
+              updateAssistantContent(fullContent);
+              continue;
+            }
+
+            if (json.type !== 'event') continue;
+            const eventName = json.eventName || '';
+
+            if (eventName === 'journey_lifecycle') {
+              const evData = json.data || {};
+              const lifecycleStatus = json.eventStatus || '';
+              if (lifecycleStatus === 'journey_run_started') {
+                const totalSteps = evData.total_steps || 0;
+                fullContent += `\n\n---\n### 🚀 Journey Execution Started\n📋 **${totalSteps} steps** to execute\n\n`;
+                updateAssistantContent(fullContent);
+              } else if (lifecycleStatus === 'journey_run_completed') {
+                const failed = (evData.status || '') === 'failed';
+                fullContent += `\n\n---\n### ${failed ? '❌' : '✅'} Journey Execution ${failed ? 'Failed' : 'Completed'}\n`;
+                if (evData.message) fullContent += `${evData.message}\n`;
+                if (typeof evData.steps_completed !== 'undefined')
+                  fullContent += `✅ Completed: ${evData.steps_completed}${evData.total_steps ? '/' + evData.total_steps : ''}\n`;
+                if (evData.steps_failed) fullContent += `❌ Failed: ${evData.steps_failed}\n`;
+                if (evData.steps_skipped) fullContent += `⏭️ Skipped: ${evData.steps_skipped}\n`;
+                updateAssistantContent(fullContent);
+              }
+              continue;
+            }
+
+            if (eventName === 'step_lifecycle') {
+              const evData = json.data || {};
+              const stepStatus = json.eventStatus || '';
+              const stepDisplayName = evData.step_name || json.step?.name || 'Unknown Step';
+              const agentName = evData.agent_name || evData.agent_id || 'Unknown Agent';
+              const stepId = evData.step_id || json.step?.step_id || json.step?.step_number;
+              const durationMs = evData.duration_ms ?? json.result?.duration_ms ?? null;
+              const stepOutput = evData.output ?? json.step_output ?? json.result?.output ?? null;
+              const stepError = evData.error ?? json.result?.error ?? '';
+
+              if (stepStatus === 'started') {
+                log(`▶️ Step started: ${stepDisplayName} (${agentName})`, 'event');
+                fullContent += `\n\n---\n**▶️ ${stepDisplayName}** - Started\n🤖 Agent: ${agentName}\n`;
+                if (stepId) updateStepState(stepId, 'in-progress');
+                updateAssistantContent(fullContent);
+              } else if (stepStatus === 'completed') {
+                const dur = durationMs ? `(${durationMs}ms)` : '';
+                log(`✅ Step completed: ${stepDisplayName} ${dur}`, 'event');
+                fullContent += `\n\n---\n**✅ ${stepDisplayName}** - Completed ${dur}\n🤖 Agent: ${agentName}\n`;
+                if (stepId) updateStepState(stepId, 'completed', durationMs, stepOutput);
+                if (stepOutput) {
+                  fullContent += stepOutput.trim().startsWith('<')
+                    ? `\n📊 Output available - click step in workflow panel to view\n`
+                    : `\n${stepOutput}\n`;
+                }
+                updateAssistantContent(fullContent);
+              } else if (stepStatus === 'failed') {
+                log(`❌ Step failed: ${stepDisplayName} — ${stepError}`, 'error');
+                fullContent += `\n\n---\n**❌ ${stepDisplayName}** - Failed\n🤖 Agent: ${agentName}\n`;
+                if (stepError) fullContent += `❗ Error: ${stepError}\n`;
+                if (stepId) updateStepState(stepId, 'failed', durationMs, null);
+                updateAssistantContent(fullContent);
+              } else if (stepStatus === 'skipped') {
+                log(`⏭️ Step skipped: ${stepDisplayName}`, 'event');
+                fullContent += `\n\n---\n**⏭️ ${stepDisplayName}** - Skipped\n`;
+                if (stepId) updateStepState(stepId, 'skipped');
+                updateAssistantContent(fullContent);
+              }
+              continue;
+            }
+
+            if (eventName === 'agent_activity') {
+              const evData = json.data || {};
+              const evStatus = json.eventStatus || '';
+              const evMsg = json.eventMessage || '';
+              const st = evData.status || 'started';
+              const icons = { Thinking: '🧠', Planning: '📐', Executing: '⚡', Complete: '🏁' };
+              const icon = icons[evStatus] || '📍';
+              log(`${icon} ${evStatus}: ${st}${evMsg ? ' — ' + evMsg : ''}`, 'event');
+              const bar = document.createElement('div');
+              bar.className = `agent-activity-bar status-${st}`;
+              bar.innerHTML = `<span class="activity-icon">${icon}</span><span class="activity-label">${evStatus}</span><span class="activity-msg">${evMsg}</span><span class="activity-badge">${st.replace('_', ' ')}</span>`;
+              if (currentAssistantMessage) { currentAssistantMessage.appendChild(bar); chatContainer.scrollTop = chatContainer.scrollHeight; }
+              continue;
+            }
+          }
+        }
+
+      } catch (err) {
+        removeTypingIndicator();
+        log(`❌ Execute stream error: ${err.message}`, 'error');
+        addMessage('assistant', `❌ Execution error: ${err.message}`);
+      } finally {
+        if (currentAssistantMessage) currentAssistantMessage.classList.remove('streaming');
+        isStreaming = false;
+        setStatus('idle', 'Ready');
+        renderPlanStepDetails();
+        renderTreeView();
+      }
     }
 
     /**
@@ -5421,6 +5588,81 @@
     }
     // ── End Thinking Panel ────────────────────────────────────────────────────
 
+    // Helper to update assistant message during streaming — shared by sendMessage and callExecuteStream
+    function updateAssistantContent(content) {
+      try {
+        const { textContent, metadataBlocks } = extractMetadataBlocks(content);
+
+        // Preserve existing thinking panel
+        const existingThinkingPanel = currentAssistantMessage.querySelector('.thinking-panel');
+
+        // Preserve existing HTML output containers before clearing
+        const existingHtmlOutputs = Array.from(
+          currentAssistantMessage.querySelectorAll('.execution-html-output')
+        );
+
+        // Preserve existing agent activity bars
+        const existingActivityBars = Array.from(
+          currentAssistantMessage.querySelectorAll('.agent-activity-bar')
+        );
+
+        // Preserve existing metadata form if user has interacted with it
+        const existingForm = currentAssistantMessage.querySelector('.metadata-form');
+        const userInteracted = existingForm && (
+          existingForm.querySelector('input:checked') ||
+          existingForm.querySelector('input:not([type=hidden]):not([type=radio]):not([type=checkbox])') &&
+          Array.from(existingForm.querySelectorAll('input:not([type=hidden]):not([type=radio]):not([type=checkbox])')).some(i => i.value)
+        );
+
+        // Clear and rebuild
+        currentAssistantMessage.innerHTML = '';
+
+        // Restore thinking panel first (at the top)
+        if (existingThinkingPanel) {
+          currentAssistantMessage.appendChild(existingThinkingPanel);
+        }
+
+        // Add text content
+        if (textContent.trim()) {
+          const textDiv = document.createElement('div');
+          textDiv.innerHTML = formatContent(textContent);
+          currentAssistantMessage.appendChild(textDiv);
+        }
+
+        // Restore preserved HTML outputs
+        existingHtmlOutputs.forEach((output) => {
+          currentAssistantMessage.appendChild(output);
+        });
+
+        // Restore preserved activity bars
+        existingActivityBars.forEach((bar) => {
+          currentAssistantMessage.appendChild(bar);
+        });
+
+        // Add consolidated metadata form (all blocks, one submit button)
+        // If user already interacted with an existing form, preserve it
+        if (userInteracted && existingForm) {
+          currentAssistantMessage.appendChild(existingForm);
+        } else if (metadataBlocks.length > 0) {
+          log(`📝 Processing ${metadataBlocks.length} metadata blocks`, 'event');
+          const consolidatedForm = renderConsolidatedMetadataForm(metadataBlocks);
+          currentAssistantMessage.appendChild(consolidatedForm);
+        }
+
+        // Check for execution payload and render workflow diagram
+        // Skip if plan has already been rendered via plan_ready/planning_approved —
+        // extractAndRenderWorkflow uses a legacy renderer that overwrites play buttons.
+        if (!workflowGenerationComplete) {
+          extractAndRenderWorkflow(content);
+        }
+
+        chatContainer.scrollTop = chatContainer.scrollHeight;
+      } catch (error) {
+        log(`❌ Error updating assistant content: ${error.message}`, 'error');
+        console.error('Content update error:', error, content);
+      }
+    }
+
     async function sendMessage(silentMessage = null) {
       const message = silentMessage !== null ? silentMessage : messageInput.value.trim();
       if (!message || isStreaming) return;
@@ -5529,81 +5771,6 @@
         let fullContent = '';
         let sessionId = null;
         let streamStats = {};
-
-        // ✅ Helper to update assistant message during streaming
-        function updateAssistantContent(content) {
-          try {
-            const { textContent, metadataBlocks } = extractMetadataBlocks(content);
-
-            // Preserve existing thinking panel
-            const existingThinkingPanel = currentAssistantMessage.querySelector('.thinking-panel');
-
-            // Preserve existing HTML output containers before clearing
-            const existingHtmlOutputs = Array.from(
-              currentAssistantMessage.querySelectorAll('.execution-html-output')
-            );
-
-            // Preserve existing agent activity bars
-            const existingActivityBars = Array.from(
-              currentAssistantMessage.querySelectorAll('.agent-activity-bar')
-            );
-
-            // Preserve existing metadata form if user has interacted with it
-            const existingForm = currentAssistantMessage.querySelector('.metadata-form');
-            const userInteracted = existingForm && (
-              existingForm.querySelector('input:checked') ||
-              existingForm.querySelector('input:not([type=hidden]):not([type=radio]):not([type=checkbox])') &&
-              Array.from(existingForm.querySelectorAll('input:not([type=hidden]):not([type=radio]):not([type=checkbox])')).some(i => i.value)
-            );
-
-            // Clear and rebuild
-            currentAssistantMessage.innerHTML = '';
-
-            // Restore thinking panel first (at the top)
-            if (existingThinkingPanel) {
-              currentAssistantMessage.appendChild(existingThinkingPanel);
-            }
-
-            // Add text content
-            if (textContent.trim()) {
-              const textDiv = document.createElement('div');
-              textDiv.innerHTML = formatContent(textContent);
-              currentAssistantMessage.appendChild(textDiv);
-            }
-
-            // Restore preserved HTML outputs
-            existingHtmlOutputs.forEach((output) => {
-              currentAssistantMessage.appendChild(output);
-            });
-
-            // Restore preserved activity bars
-            existingActivityBars.forEach((bar) => {
-              currentAssistantMessage.appendChild(bar);
-            });
-
-            // ✅ Add consolidated metadata form (all blocks, one submit button)
-            // If user already interacted with an existing form, preserve it
-            if (userInteracted && existingForm) {
-              currentAssistantMessage.appendChild(existingForm);
-            } else if (metadataBlocks.length > 0) {
-              log(`📝 Processing ${metadataBlocks.length} metadata blocks`, 'event');
-              const consolidatedForm = renderConsolidatedMetadataForm(metadataBlocks);
-              currentAssistantMessage.appendChild(consolidatedForm);
-            }
-
-            // Check for execution payload and render workflow diagram
-            // Skip if plan has already been rendered via plan_ready/planning_approved —
-            // extractAndRenderWorkflow uses a legacy renderer that overwrites play buttons.
-            if (!workflowGenerationComplete) {
-              extractAndRenderWorkflow(content);
-            }
-
-            chatContainer.scrollTop = chatContainer.scrollHeight;
-          } catch (error) {
-            log(`❌ Error updating assistant content: ${error.message}`, 'error');
-            console.error('Content update error:', error, content);
-          }
-        }
 
         while (true) {
           const { done, value } = await reader.read();
@@ -6764,6 +6931,39 @@
                           `   🎯 Execution payload detected: ${ep.matches.length} matches`,
                           'data'
                         );
+                        // If payload has more/different steps than phaseData (e.g. user
+                        // added a step via modification), rebuild phaseData from payload
+                        // before enriching so new steps appear in the sidebar.
+                        const _epTotal = ep.matches.length;
+                        const _pdTotal = Object.values(phaseData).reduce(
+                          (s, p) => s + p.steps.length, 0
+                        );
+                        if (_epTotal !== _pdTotal) {
+                          log(
+                            `⚠️ Rebuilding phaseData from payload (had ${_pdTotal}, payload has ${_epTotal})`,
+                            'event'
+                          );
+                          phaseData = {};
+                          ep.matches.forEach((m, idx) => {
+                            const _ps = m.phase || '';
+                            const _pm = _ps.match(/Phase\s+(\d+)(?:\s*:\s*(.+))?/i);
+                            const _pk = _pm ? _pm[1] : '1';
+                            const _pn = _pm?.[2]?.trim() || _ps || 'Phase 1';
+                            if (!phaseData[_pk]) phaseData[_pk] = { phase_name: _pn, steps: [] };
+                            const _snm = m.stepNumber ? String(m.stepNumber).match(/(\d+)/) : null;
+                            const _sn = _snm ? parseInt(_snm[1]) : (idx + 1);
+                            phaseData[_pk].steps.push({
+                              step_num: _sn,
+                              step_name: m.step_name || m.stepName || `Step ${_sn}`,
+                              step_full_name: m.stepNumber || `Step: ${_sn}`,
+                              step_description: m.step_description || m.stepDescription || '',
+                              agent_match: m,
+                            });
+                          });
+                          Object.values(phaseData).forEach((p) =>
+                            p.steps.sort((a, b) => a.step_num - b.step_num)
+                          );
+                        }
                         // Hydrate phaseData from execution_payload matches
                         const mbName = {};
                         const mbStep = {};
@@ -6832,6 +7032,9 @@
                   case 'planning_started':
                     log(`🗺️ Planning started — drafting integration plan…`, 'event');
                     if (json.message) log(`   ${json.message}`, 'data');
+                    // Clear stale execution ID early so play buttons don’t appear during re-planning
+                    window.currentExecutionWorkflowId = null;
+                    sessionStorage.removeItem('executionWorkflowId');
                     showPlanningThinkingState();
                     {
                       const planStartDiv = document.createElement('div');
@@ -6851,6 +7054,12 @@
                     clearPlanningThinkingState();
                     // Store workflow_id so approve/reject messages carry it
                     window.currentPlanningWorkflowId = json.workflow_id;
+                    // Ensure stale execution ID is cleared (belt-and-suspenders alongside planning_started)
+                    window.currentExecutionWorkflowId = null;
+                    sessionStorage.removeItem('executionWorkflowId');
+                    // Remove stale approved banner if user is modifying the plan
+                    const _staleApprovedBanner = document.getElementById('plan-approved-banner');
+                    if (_staleApprovedBanner) _staleApprovedBanner.remove();
                     console.log(
                       '[DEBUG planning_ready] full event:',
                       JSON.stringify(json, null, 2)
@@ -6941,6 +7150,9 @@
                       );
                     }
                     // ── End left panel render ─────────────────────────────────
+                    // Always re-render: ensures cleared currentExecutionWorkflowId
+                    // hides stale play buttons even when json.plan.phases is absent
+                    renderPlanStepDetails();
                     break;
                   }
 
@@ -6991,27 +7203,50 @@
                           if (_numMatch) _matchByStep[parseInt(_numMatch[1], 10)] = m; // integer key e.g. 1
                         }
                       });
-                      // Walk phaseData, attach agent_match AND enrich step_description where names align
-                      // Walk phaseData, attach agent_match AND enrich step_description where names align
+                      // If the execution payload has a different number of steps than
+                      // phaseData currently tracks (e.g. user modified the plan mid-chat
+                      // and the new step wasn't captured in planning_ready), rebuild
+                      // phaseData authoritatively from the payload before enriching.
+                      const _totalPayload = _execPayload.matches.length;
+                      const _totalInPhaseData = Object.values(phaseData).reduce(
+                        (s, p) => s + p.steps.length, 0
+                      );
+                      if (_totalPayload !== _totalInPhaseData) {
+                        log(
+                          `⚠️ Plan mismatch: phaseData=${_totalInPhaseData} steps, payload=${_totalPayload} — rebuilding from payload`,
+                          'event'
+                        );
+                        phaseData = {};
+                        _execPayload.matches.forEach((m, idx) => {
+                          const phaseStr = m.phase || '';
+                          const phaseMatch = phaseStr.match(/Phase\s+(\d+)(?:\s*:\s*(.+))?/i);
+                          const phaseKey = phaseMatch ? phaseMatch[1] : '1';
+                          const phaseName = phaseMatch?.[2]?.trim() || phaseStr || 'Phase 1';
+                          if (!phaseData[phaseKey]) {
+                            phaseData[phaseKey] = { phase_name: phaseName, steps: [] };
+                          }
+                          const _snm = m.stepNumber ? String(m.stepNumber).match(/(\d+)/) : null;
+                          const stepNum = _snm ? parseInt(_snm[1]) : (idx + 1);
+                          phaseData[phaseKey].steps.push({
+                            step_num: stepNum,
+                            step_name: m.step_name || m.stepName || `Step ${stepNum}`,
+                            step_full_name: m.stepNumber || `Step: ${stepNum}`,
+                            step_description: m.step_description || m.stepDescription || '',
+                            agent_match: m,
+                          });
+                        });
+                        Object.values(phaseData).forEach((p) =>
+                          p.steps.sort((a, b) => a.step_num - b.step_num)
+                        );
+                      }
+
+                      // Walk phaseData, attach agent_match AND enrich step_description
                       Object.values(phaseData).forEach((phase) => {
                         phase.steps.forEach((step) => {
                           const key = (step.step_name || '').toLowerCase();
                           const hit = _matchByName[key] || _matchByStep[step.step_num];
-                          console.log(
-                            `[DEBUG match] step_num=${step.step_num} step_name="${step.step_name}" key="${key}" hit=`,
-                            !!hit
-                          );
                           if (hit) {
                             step.agent_match = hit;
-                            // Enrich step_description from the execution payload match if the plan didn't include one
-                            if (!step.step_description) {
-                              step.step_description =
-                                hit.step_description || hit.stepDescription || '';
-                            }
-                          }
-                          if (hit) {
-                            step.agent_match = hit;
-                            // Enrich step_description from the execution payload match if the plan didn't include one
                             if (!step.step_description) {
                               step.step_description =
                                 hit.step_description || hit.stepDescription || '';
