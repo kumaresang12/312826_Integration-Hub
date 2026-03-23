@@ -120,177 +120,87 @@
       "image",
       "file"
     ],
-    "description": "A universal AI agent for demonstration, supporting text, code, analysis, vision, function calling, and more.",
+    "description": "A backup universal AI agent for handling general requests when no specialized agent is matched.",
     "version": "1.0.0",
     "tags": [
       "universal",
-      "demo",
-      "multimodal",
-      "code-assistance",
-      "analysis",
-      "vision",
-      "function-calling",
-      "multi-step",
-      "tool-use",
-      "memory",
-      "collaboration"
+      "backup",
+      "fallback"
     ],
     "is_active": true
   },
   {
-    "agent_id": "data-specialist-002",
-    "agent_name": "Data Analytics Specialist",
+    "agent_id": "architect-002",
+    "agent_name": "Solutions Architect",
     "agent_type": "framework",
-    "provider": "vertex_ai",
+    "provider": "aws_bedrock",
     "agent_card": {
-      "name": "Data Analytics Specialist",
-      "description": "Specialized agent for data analysis, visualization, and business intelligence.",
-      "provider": "Google Cloud AI",
-      "url": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com",
-      "version": "2.1.0",
-      "documentationUrl": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com/docs",
+      "name": "Solutions Architect",
+      "description": "Senior Solutions/Software Architect with deep expertise in system design, architecture documentation, technology selection, API design, and infrastructure planning.",
+      "provider": "AWS Bedrock",
+      "url": "https://devops11.riai-le.accenture.com/riai/agent/architect",
+      "version": "1.0.0",
+      "documentationUrl": "https://devops11.riai-le.accenture.com/riai/agent/architect/docs",
       "model": {
-        "name": "PaLM 2 for Analytics",
-        "version": "20240115",
-        "type": "analytics-model",
-        "contextWindow": 100000,
-        "maxOutputTokens": 4096,
-        "supportedLanguages": [
-          "en",
-          "es",
-          "fr"
-        ]
+        "name": "Claude 3.5 Sonnet",
+        "version": "20241022",
+        "type": "architecture-model",
+        "contextWindow": 200000,
+        "maxOutputTokens": 8192,
+        "supportedLanguages": ["en"]
       },
       "capabilities": {
         "streaming": true,
-        "pushNotifications": true,
+        "pushNotifications": false,
         "stateTransitionHistory": true
       },
       "authentication": {
-        "schemes": [
-          "OAuth2",
-          "Bearer"
-        ]
+        "schemes": ["Bearer"]
       },
       "pricing": {
-        "model": "subscription",
+        "model": "pay-per-use",
         "currency": "USD",
-        "monthlyRate": 299,
-        "ratePerRequest": 0.0005,
-        "freeTrialAvailable": false
+        "ratePerRequest": 0.001,
+        "ratePerToken": 2e-05,
+        "freeTrialAvailable": true
       },
-      "industry": [
-        "Finance",
-        "Healthcare",
-        "Retail",
-        "Manufacturing",
-        "Education"
-      ],
-      "region": [
-        "us-central1",
-        "europe-west1",
-        "asia-southeast1"
-      ],
+      "industry": ["Technology", "Finance", "Healthcare", "Enterprise"],
+      "region": ["us-east-1", "us-west-2", "eu-west-1"],
       "skills": [
         {
-          "id": "statistical-analysis",
-          "name": "Statistical Analysis",
-          "description": "Perform advanced statistical analysis and hypothesis testing.",
-          "inputModes": [
-            "text",
-            "file"
-          ],
-          "outputModes": [
-            "text",
-            "file"
-          ],
-          "examples": [
-            "Perform regression analysis",
-            "Calculate confidence intervals"
-          ]
+          "id": "system-design",
+          "name": "System Design",
+          "description": "Design scalable, reliable, and maintainable systems.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": ["Design microservices architecture", "Create system design document"]
         },
         {
-          "id": "data-visualization",
-          "name": "Data Visualization",
-          "description": "Create interactive charts, graphs, and dashboards.",
-          "inputModes": [
-            "text",
-            "file"
-          ],
-          "outputModes": [
-            "text",
-            "file"
-          ],
-          "examples": [
-            "Create a sales dashboard",
-            "Generate trend analysis charts"
-          ]
+          "id": "api-design",
+          "name": "API Design",
+          "description": "Design APIs with REST, GraphQL, gRPC, and WebSocket.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": ["Create API specifications", "Design API contracts"]
         },
         {
-          "id": "sql-database",
-          "name": "SQL Database Query",
-          "description": "Execute complex SQL queries and data transformations.",
-          "inputModes": [
-            "text"
-          ],
-          "outputModes": [
-            "text",
-            "file"
-          ],
-          "examples": [
-            "Query customer data",
-            "Transform data for reporting"
-          ]
-        },
-        {
-          "id": "business-intelligence",
-          "name": "Business Intelligence",
-          "description": "Generate business insights and key performance indicators.",
-          "inputModes": [
-            "text",
-            "file"
-          ],
-          "outputModes": [
-            "text"
-          ],
-          "examples": [
-            "Calculate ROI metrics",
-            "Analyze market trends"
-          ]
-        },
-        {
-          "id": "machine-learning",
-          "name": "Machine Learning Models",
-          "description": "Train and evaluate machine learning models.",
-          "inputModes": [
-            "text",
-            "file"
-          ],
-          "outputModes": [
-            "text",
-            "file"
-          ],
-          "examples": [
-            "Build prediction model",
-            "Evaluate classifier accuracy"
-          ]
+          "id": "cloud-architecture",
+          "name": "Cloud Architecture",
+          "description": "Plan and design cloud infrastructure on AWS, Azure, and GCP.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": ["Design cloud infrastructure", "Plan multi-region deployment"]
         }
       ],
-      "defaultInputModes": [
-        "text",
-        "file"
-      ],
-      "defaultOutputModes": [
-        "text",
-        "file"
-      ]
+      "defaultInputModes": ["text"],
+      "defaultOutputModes": ["text"]
     },
-    "api_base": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com",
-    "api_endpoint": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com/api/query",
-    "api_version": "v2",
-    "auth_type": "oauth",
+    "api_base": "https://devops11.riai-le.accenture.com/riai/agent/architect",
+    "api_endpoint": "https://devops11.riai-le.accenture.com/riai/agent/architect/api/query",
+    "api_version": "v1",
+    "auth_type": "api_key",
     "api_key_required": true,
-    "litellm_model_name": "vertex_ai/analytics-model",
+    "litellm_model_name": "bedrock/architect-model",
     "config_json": {
       "http_method": "POST",
       "headers": {
@@ -301,310 +211,255 @@
     },
     "skills": [
       {
-        "id": "statistical-analysis",
-        "name": "Statistical Analysis",
-        "description": "Perform advanced statistical analysis and hypothesis testing."
+        "id": "system-design",
+        "name": "System Design",
+        "description": "Design scalable, reliable, and maintainable systems."
       },
       {
-        "id": "data-visualization",
-        "name": "Data Visualization",
-        "description": "Create interactive charts, graphs, and dashboards."
+        "id": "api-design",
+        "name": "API Design",
+        "description": "Design APIs with REST, GraphQL, gRPC, and WebSocket."
       },
       {
-        "id": "sql-database",
-        "name": "SQL Database Query",
-        "description": "Execute complex SQL queries and data transformations."
-      },
-      {
-        "id": "business-intelligence",
-        "name": "Business Intelligence",
-        "description": "Generate business insights and key performance indicators."
-      },
-      {
-        "id": "machine-learning",
-        "name": "Machine Learning Models",
-        "description": "Train and evaluate machine learning models."
+        "id": "cloud-architecture",
+        "name": "Cloud Architecture",
+        "description": "Plan and design cloud infrastructure on AWS, Azure, and GCP."
       }
     ],
-    "supported_input_modes": [
-      "text",
-      "file"
-    ],
-    "supported_output_modes": [
-      "text",
-      "file"
-    ],
-    "description": "Specialized data analytics agent with expertise in statistical analysis, visualization, and business intelligence.",
-    "version": "2.1.0",
-    "tags": [
-      "analytics",
-      "data-science",
-      "visualization",
-      "sql",
-      "machine-learning",
-      "business-intelligence",
-      "statistical"
-    ],
+    "supported_input_modes": ["text"],
+    "supported_output_modes": ["text"],
+    "description": "Senior Solutions/Software Architect specializing in system design, architecture patterns, API design, cloud infrastructure, and technology evaluation.",
+    "version": "1.0.0",
+    "tags": ["architecture", "system-design", "api-design", "cloud", "enterprise"],
     "is_active": true
   },
   {
-    "agent_id": "code-dev-003",
-    "agent_name": "Code Development Assistant",
+    "agent_id": "business-analyst-003",
+    "agent_name": "Business Analyst",
     "agent_type": "framework",
-    "provider": "langgraph",
+    "provider": "aws_bedrock",
     "agent_card": {
-      "name": "Code Development Assistant",
-      "description": "Specialized agent for software development, code review, and debugging.",
-      "provider": "GitHub Copilot Enterprise",
-      "url": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com",
-      "version": "3.0.2",
-      "documentationUrl": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com/docs",
+      "name": "Business Analyst",
+      "description": "Senior Business Analyst with expertise in market research, competitive analysis, requirements gathering, project discovery, and business documentation.",
+      "provider": "AWS Bedrock",
+      "url": "https://devops11.riai-le.accenture.com/riai/agent/business-analyst",
+      "version": "1.0.0",
+      "documentationUrl": "https://devops11.riai-le.accenture.com/riai/agent/business-analyst/docs",
       "model": {
-        "name": "GPT-4 Turbo",
-        "version": "20240415",
-        "type": "code-model",
-        "contextWindow": 128000,
-        "maxOutputTokens": 16384,
-        "supportedLanguages": [
-          "en"
-        ]
+        "name": "Claude 3.5 Sonnet",
+        "version": "20241022",
+        "type": "business-model",
+        "contextWindow": 200000,
+        "maxOutputTokens": 8192,
+        "supportedLanguages": ["en"]
       },
       "capabilities": {
         "streaming": true,
         "pushNotifications": false,
-        "stateTransitionHistory": false
+        "stateTransitionHistory": true
       },
       "authentication": {
-        "schemes": [
-          "Bearer"
-        ]
+        "schemes": ["Bearer"]
       },
       "pricing": {
-        "model": "pay-per-request",
+        "model": "pay-per-use",
         "currency": "USD",
-        "ratePerRequest": 0.002,
-        "ratePerToken": 4e-05,
+        "ratePerRequest": 0.001,
+        "ratePerToken": 2e-05,
         "freeTrialAvailable": true
       },
-      "industry": [
-        "Technology",
-        "Finance",
-        "E-commerce",
-        "SaaS",
-        "Enterprise"
-      ],
-      "region": [
-        "us-east-1",
-        "us-west-2",
-        "eu-central-1"
-      ],
+      "industry": ["Technology", "Finance", "Healthcare", "Retail", "Manufacturing"],
+      "region": ["us-east-1", "us-west-2", "eu-west-1"],
       "skills": [
         {
-          "id": "code-generation",
-          "name": "Code Generation",
-          "description": "Generate production-ready code in multiple programming languages.",
-          "inputModes": [
-            "text"
-          ],
-          "outputModes": [
-            "text"
-          ],
-          "examples": [
-            "Generate API endpoint",
-            "Create database schema migration"
-          ]
+          "id": "requirements-gathering",
+          "name": "Requirements Gathering",
+          "description": "Gather and document business requirements.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": ["Document functional requirements", "Create user stories"]
         },
         {
-          "id": "code-review",
-          "name": "Code Review",
-          "description": "Review code for quality, security, and best practices.",
-          "inputModes": [
-            "text"
-          ],
-          "outputModes": [
-            "text"
-          ],
-          "examples": [
-            "Review pull request",
-            "Check code security vulnerabilities"
-          ]
+          "id": "market-analysis",
+          "name": "Market Analysis",
+          "description": "Conduct competitive and market research.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": ["Analyze competitive landscape", "Assess market opportunities"]
+        },
+        {
+          "id": "feasibility-study",
+          "name": "Feasibility Study",
+          "description": "Evaluate feasibility and cost-benefit analysis.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": ["Conduct feasibility analysis", "Calculate ROI estimates"]
+        }
+      ],
+      "defaultInputModes": ["text"],
+      "defaultOutputModes": ["text"]
+    },
+    "api_base": "https://devops11.riai-le.accenture.com/riai/agent/business-analyst",
+    "api_endpoint": "https://devops11.riai-le.accenture.com/riai/agent/business-analyst/api/query",
+    "api_version": "v1",
+    "auth_type": "api_key",
+    "api_key_required": true,
+    "litellm_model_name": "bedrock/business-analyst-model",
+    "config_json": {
+      "http_method": "POST",
+      "headers": {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "X-API-KEY": "ihagentkey123"
+      }
+    },
+    "skills": [
+      {
+        "id": "requirements-gathering",
+        "name": "Requirements Gathering",
+        "description": "Gather and document business requirements."
+      },
+      {
+        "id": "market-analysis",
+        "name": "Market Analysis",
+        "description": "Conduct competitive and market research."
+      },
+      {
+        "id": "feasibility-study",
+        "name": "Feasibility Study",
+        "description": "Evaluate feasibility and cost-benefit analysis."
+      }
+    ],
+    "supported_input_modes": ["text"],
+    "supported_output_modes": ["text"],
+    "description": "Senior Business Analyst specializing in market research, competitive analysis, requirements documentation, and business discovery.",
+    "version": "1.0.0",
+    "tags": ["business-analysis", "requirements", "market-research", "documentation"],
+    "is_active": true
+  },
+  {
+    "agent_id": "developer-004",
+    "agent_name": "Senior Developer",
+    "agent_type": "framework",
+    "provider": "aws_bedrock",
+    "agent_card": {
+      "name": "Senior Developer",
+      "description": "Senior Software Developer with expertise in code implementation, debugging, refactoring, design patterns, and engineering best practices.",
+      "provider": "AWS Bedrock",
+      "url": "https://devops11.riai-le.accenture.com/riai/agent/developer",
+      "version": "1.0.0",
+      "documentationUrl": "https://devops11.riai-le.accenture.com/riai/agent/developer/docs",
+      "model": {
+        "name": "Claude 3.5 Sonnet",
+        "version": "20241022",
+        "type": "code-model",
+        "contextWindow": 200000,
+        "maxOutputTokens": 8192,
+        "supportedLanguages": ["en"]
+      },
+      "capabilities": {
+        "streaming": true,
+        "pushNotifications": false,
+        "stateTransitionHistory": true
+      },
+      "authentication": {
+        "schemes": ["Bearer"]
+      },
+      "pricing": {
+        "model": "pay-per-use",
+        "currency": "USD",
+        "ratePerRequest": 0.001,
+        "ratePerToken": 2e-05,
+        "freeTrialAvailable": true
+      },
+      "industry": ["Technology", "Finance", "Healthcare", "SaaS"],
+      "region": ["us-east-1", "us-west-2", "eu-west-1"],
+      "skills": [
+        {
+          "id": "code-implementation",
+          "name": "Code Implementation",
+          "description": "Implement production-ready code.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": ["Implement new feature", "Write API endpoints"]
         },
         {
           "id": "debugging",
           "name": "Debugging",
-          "description": "Identify and fix bugs in code.",
-          "inputModes": [
-            "text"
-          ],
-          "outputModes": [
-            "text"
-          ],
-          "examples": [
-            "Debug this error stack trace",
-            "Fix memory leak in code"
-          ]
-        },
-        {
-          "id": "testing",
-          "name": "Test Generation",
-          "description": "Generate unit tests and test coverage.",
-          "inputModes": [
-            "text"
-          ],
-          "outputModes": [
-            "text"
-          ],
-          "examples": [
-            "Generate unit tests",
-            "Create integration test suite"
-          ]
-        },
-        {
-          "id": "documentation",
-          "name": "Code Documentation",
-          "description": "Generate documentation and code comments.",
-          "inputModes": [
-            "text"
-          ],
-          "outputModes": [
-            "text"
-          ],
-          "examples": [
-            "Document API function",
-            "Generate README for project"
-          ]
+          "description": "Debug and fix issues systematically.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": ["Debug error stack traces", "Fix production issues"]
         },
         {
           "id": "refactoring",
-          "name": "Code Refactoring",
-          "description": "Refactor code for improved performance and maintainability.",
-          "inputModes": [
-            "text"
-          ],
-          "outputModes": [
-            "text"
-          ],
-          "examples": [
-            "Refactor legacy code",
-            "Optimize performance bottleneck"
-          ]
-        },
-        {
-          "id": "security-audit",
-          "name": "Security Audit",
-          "description": "Audit code for security vulnerabilities and compliance.",
-          "inputModes": [
-            "text"
-          ],
-          "outputModes": [
-            "text"
-          ],
-          "examples": [
-            "Audit code for SQL injection",
-            "Check OWASP compliance"
-          ]
+          "name": "Refactoring",
+          "description": "Refactor code for quality and performance.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": ["Improve code quality", "Optimize performance bottlenecks"]
         }
       ],
-      "defaultInputModes": [
-        "text"
-      ],
-      "defaultOutputModes": [
-        "text"
-      ]
+      "defaultInputModes": ["text"],
+      "defaultOutputModes": ["text"]
     },
-    "api_base": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com",
-    "api_endpoint": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com/api/query",
-    "api_version": "v3",
+    "api_base": "https://devops11.riai-le.accenture.com/riai/agent/developer",
+    "api_endpoint": "https://devops11.riai-le.accenture.com/riai/agent/developer/api/query",
+    "api_version": "v1",
     "auth_type": "api_key",
     "api_key_required": true,
-    "litellm_model_name": "langgraph/code-model",
+    "litellm_model_name": "bedrock/developer-model",
     "config_json": {
       "http_method": "POST",
       "headers": {
         "Content-Type": "application/json",
         "Accept": "application/json",
         "X-API-KEY": "ihagentkey123"
-      },
-      "timeout": 120
+      }
     },
     "skills": [
       {
-        "id": "code-generation",
-        "name": "Code Generation",
-        "description": "Generate production-ready code in multiple programming languages."
-      },
-      {
-        "id": "code-review",
-        "name": "Code Review",
-        "description": "Review code for quality, security, and best practices."
+        "id": "code-implementation",
+        "name": "Code Implementation",
+        "description": "Implement production-ready code."
       },
       {
         "id": "debugging",
         "name": "Debugging",
-        "description": "Identify and fix bugs in code."
-      },
-      {
-        "id": "testing",
-        "name": "Test Generation",
-        "description": "Generate unit tests and test coverage."
-      },
-      {
-        "id": "documentation",
-        "name": "Code Documentation",
-        "description": "Generate documentation and code comments."
+        "description": "Debug and fix issues systematically."
       },
       {
         "id": "refactoring",
-        "name": "Code Refactoring",
-        "description": "Refactor code for improved performance and maintainability."
-      },
-      {
-        "id": "security-audit",
-        "name": "Security Audit",
-        "description": "Audit code for security vulnerabilities and compliance."
+        "name": "Refactoring",
+        "description": "Refactor code for quality and performance."
       }
     ],
-    "supported_input_modes": [
-      "text"
-    ],
-    "supported_output_modes": [
-      "text"
-    ],
-    "description": "Specialized code development assistant for software engineering tasks including generation, review, debugging, and security audits.",
-    "version": "3.0.2",
-    "tags": [
-      "code-generation",
-      "code-review",
-      "debugging",
-      "testing",
-      "documentation",
-      "refactoring",
-      "security",
-      "development"
-    ],
+    "supported_input_modes": ["text"],
+    "supported_output_modes": ["text"],
+    "description": "Senior Software Developer specializing in code implementation, debugging, refactoring, design patterns, and engineering best practices.",
+    "version": "1.0.0",
+    "tags": ["development", "coding", "debugging", "design-patterns", "quality"],
     "is_active": true
   },
   {
-    "agent_id": "regulatory-compliance-004",
-    "agent_name": "Regulatory Compliance Specialist",
+    "agent_id": "scrum-master-005",
+    "agent_name": "Scrum Master",
     "agent_type": "framework",
-    "provider": "azure_ai_foundry",
+    "provider": "aws_bedrock",
     "agent_card": {
-      "name": "Regulatory Compliance Specialist",
-      "description": "Specialized agent for FDA regulatory compliance, medical device documentation, and compliance assessment.",
-      "provider": "ComplianceAI Solutions",
-      "url": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com",
-      "version": "1.5.0",
-      "documentationUrl": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com/docs",
+      "name": "Scrum Master",
+      "description": "Senior Scrum Master / Agile Coach with expertise in story creation, epic management, sprint planning, retrospectives, and agile process facilitation.",
+      "provider": "AWS Bedrock",
+      "url": "https://devops11.riai-le.accenture.com/riai/agent/scrum-master",
+      "version": "1.0.0",
+      "documentationUrl": "https://devops11.riai-le.accenture.com/riai/agent/scrum-master/docs",
       "model": {
-        "name": "Regulatory Expert Model",
-        "version": "20240220",
-        "type": "compliance-model",
-        "contextWindow": 150000,
+        "name": "Claude 3.5 Sonnet",
+        "version": "20241022",
+        "type": "agile-model",
+        "contextWindow": 200000,
         "maxOutputTokens": 8192,
-        "supportedLanguages": [
-          "en"
-        ]
+        "supportedLanguages": ["en"]
       },
       "capabilities": {
         "streaming": true,
@@ -612,130 +467,52 @@
         "stateTransitionHistory": true
       },
       "authentication": {
-        "schemes": [
-          "Bearer",
-          "OAuth2"
-        ]
+        "schemes": ["Bearer"]
       },
       "pricing": {
-        "model": "subscription",
+        "model": "pay-per-use",
         "currency": "USD",
-        "monthlyRate": 599,
-        "ratePerRequest": 0.003,
-        "freeTrialAvailable": false
+        "ratePerRequest": 0.001,
+        "ratePerToken": 2e-05,
+        "freeTrialAvailable": true
       },
-      "industry": [
-        "Healthcare",
-        "Medical Devices",
-        "Pharmaceuticals",
-        "Life Sciences"
-      ],
-      "region": [
-        "us-east-1",
-        "eu-west-1",
-        "ap-northeast-1"
-      ],
+      "industry": ["Technology", "Finance", "Healthcare", "Enterprise"],
+      "region": ["us-east-1", "us-west-2", "eu-west-1"],
       "skills": [
         {
-          "id": "fda-compliance",
-          "name": "FDA Regulatory Compliance",
-          "description": "Assess and ensure FDA compliance including classification, 510(k), PMA pathways.",
-          "inputModes": [
-            "text",
-            "file"
-          ],
-          "outputModes": [
-            "text",
-            "file"
-          ],
-          "examples": [
-            "Determine FDA device classification",
-            "Prepare 510(k) submission"
-          ]
+          "id": "story-creation",
+          "name": "Story Creation",
+          "description": "Create user stories with acceptance criteria.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": ["Write user stories", "Create acceptance criteria"]
         },
         {
-          "id": "iso-standards",
-          "name": "ISO Standards Compliance",
-          "description": "Ensure compliance with ISO 13485, ISO 14971, and other medical device standards.",
-          "inputModes": [
-            "text",
-            "file"
-          ],
-          "outputModes": [
-            "text"
-          ],
-          "examples": [
-            "ISO 13485 quality management review",
-            "ISO 14971 risk management documentation"
-          ]
+          "id": "sprint-planning",
+          "name": "Sprint Planning",
+          "description": "Plan sprints and manage velocity.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": ["Plan sprint goals", "Estimate user stories"]
         },
         {
-          "id": "regulatory-documentation",
-          "name": "Regulatory Documentation",
-          "description": "Create and review regulatory documentation, technical files, and device master records.",
-          "inputModes": [
-            "text",
-            "file"
-          ],
-          "outputModes": [
-            "text",
-            "file"
-          ],
-          "examples": [
-            "Generate design history file",
-            "Prepare device technical file"
-          ]
-        },
-        {
-          "id": "quality-systems",
-          "name": "Quality Management Systems",
-          "description": "Implement and audit QMS per 21 CFR Part 820.",
-          "inputModes": [
-            "text",
-            "file"
-          ],
-          "outputModes": [
-            "text",
-            "file"
-          ],
-          "examples": [
-            "Design QMS documentation",
-            "Conduct compliance audit"
-          ]
-        },
-        {
-          "id": "clinical-trials",
-          "name": "Clinical Trials & IDE",
-          "description": "Design clinical trial protocols and prepare IDE applications.",
-          "inputModes": [
-            "text",
-            "file"
-          ],
-          "outputModes": [
-            "text",
-            "file"
-          ],
-          "examples": [
-            "Design clinical trial protocol",
-            "Prepare IDE application"
-          ]
+          "id": "retrospectives",
+          "name": "Retrospectives",
+          "description": "Facilitate retrospectives and continuous improvement.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": ["Facilitate team retrospectives", "Identify improvement areas"]
         }
       ],
-      "defaultInputModes": [
-        "text",
-        "file"
-      ],
-      "defaultOutputModes": [
-        "text",
-        "file"
-      ]
+      "defaultInputModes": ["text"],
+      "defaultOutputModes": ["text"]
     },
-    "api_base": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com",
-    "api_endpoint": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com/api/query",
+    "api_base": "https://devops11.riai-le.accenture.com/riai/agent/scrum-master",
+    "api_endpoint": "https://devops11.riai-le.accenture.com/riai/agent/scrum-master/api/query",
     "api_version": "v1",
-    "auth_type": "oauth",
+    "auth_type": "api_key",
     "api_key_required": true,
-    "litellm_model_name": "azure/regulatory-expert-model",
+    "litellm_model_name": "bedrock/scrum-master-model",
     "config_json": {
       "http_method": "POST",
       "headers": {
@@ -746,282 +523,338 @@
     },
     "skills": [
       {
-        "id": "fda-compliance",
-        "name": "FDA Regulatory Compliance",
-        "description": "Assess and ensure FDA compliance including classification, 510(k), PMA pathways."
+        "id": "story-creation",
+        "name": "Story Creation",
+        "description": "Create user stories with acceptance criteria."
       },
       {
-        "id": "iso-standards",
-        "name": "ISO Standards Compliance",
-        "description": "Ensure compliance with ISO 13485, ISO 14971, and other medical device standards."
+        "id": "sprint-planning",
+        "name": "Sprint Planning",
+        "description": "Plan sprints and manage velocity."
       },
       {
-        "id": "regulatory-documentation",
-        "name": "Regulatory Documentation",
-        "description": "Create and review regulatory documentation, technical files, and device master records."
-      },
-      {
-        "id": "quality-systems",
-        "name": "Quality Management Systems",
-        "description": "Implement and audit QMS per 21 CFR Part 820."
-      },
-      {
-        "id": "clinical-trials",
-        "name": "Clinical Trials & IDE",
-        "description": "Design clinical trial protocols and prepare IDE applications."
+        "id": "retrospectives",
+        "name": "Retrospectives",
+        "description": "Facilitate retrospectives and continuous improvement."
       }
     ],
-    "supported_input_modes": [
-      "text",
-      "file"
-    ],
-    "supported_output_modes": [
-      "text",
-      "file"
-    ],
-    "description": "Specialized regulatory compliance agent for FDA assessments, medical device documentation, quality systems, and clinical trials.",
-    "version": "1.5.0",
-    "tags": [
-      "regulatory",
-      "fda",
-      "compliance",
-      "iso",
-      "quality-systems",
-      "clinical-trials",
-      "medical-devices"
-    ],
+    "supported_input_modes": ["text"],
+    "supported_output_modes": ["text"],
+    "description": "Senior Scrum Master / Agile Coach specializing in user story creation, epic management, sprint planning, and agile facilitation.",
+    "version": "1.0.0",
+    "tags": ["agile", "scrum", "sprint-planning", "user-stories", "retrospectives"],
     "is_active": true
   },
   {
-    "agent_id": "manufacturing-ops-005",
-    "agent_name": "Manufacturing Operations Specialist",
+    "agent_id": "tester-006",
+    "agent_name": "QA Engineer",
     "agent_type": "framework",
     "provider": "aws_bedrock",
     "agent_card": {
-      "name": "Manufacturing Operations Specialist",
-      "description": "Specialized agent for manufacturing setup, quality control, sterilization validation, and operational optimization.",
-      "provider": "ManufacturingTech AI",
-      "url": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com",
-      "version": "2.0.1",
-      "documentationUrl": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com/docs",
+      "name": "QA Engineer",
+      "description": "Senior QA Engineer / Test Specialist with expertise in test strategy, test case design, quality assurance patterns, and defect analysis.",
+      "provider": "AWS Bedrock",
+      "url": "https://devops11.riai-le.accenture.com/riai/agent/tester",
+      "version": "1.0.0",
+      "documentationUrl": "https://devops11.riai-le.accenture.com/riai/agent/tester/docs",
       "model": {
-        "name": "Manufacturing Operations Model",
-        "version": "20240220",
-        "type": "operations-model",
-        "contextWindow": 120000,
+        "name": "Claude 3.5 Sonnet",
+        "version": "20241022",
+        "type": "qa-model",
+        "contextWindow": 200000,
         "maxOutputTokens": 8192,
-        "supportedLanguages": [
-          "en"
-        ]
+        "supportedLanguages": ["en"]
       },
       "capabilities": {
         "streaming": true,
-        "pushNotifications": true,
+        "pushNotifications": false,
         "stateTransitionHistory": true
       },
       "authentication": {
-        "schemes": [
-          "Bearer"
-        ]
+        "schemes": ["Bearer"]
       },
       "pricing": {
-        "model": "subscription",
+        "model": "pay-per-use",
         "currency": "USD",
-        "monthlyRate": 449,
-        "ratePerRequest": 0.0015,
+        "ratePerRequest": 0.001,
+        "ratePerToken": 2e-05,
         "freeTrialAvailable": true
       },
-      "industry": [
-        "Manufacturing",
-        "Medical Devices",
-        "Pharmaceuticals",
-        "Biotech",
-        "Life Sciences"
-      ],
-      "region": [
-        "us-east-1",
-        "us-west-2",
-        "eu-west-1"
-      ],
+      "industry": ["Technology", "Finance", "Healthcare", "SaaS"],
+      "region": ["us-east-1", "us-west-2", "eu-west-1"],
       "skills": [
         {
-          "id": "manufacturing-setup",
-          "name": "Manufacturing Setup & Scale-up",
-          "description": "Plan and execute manufacturing process setup and production scaling.",
-          "inputModes": [
-            "text",
-            "file"
-          ],
-          "outputModes": [
-            "text",
-            "file"
-          ],
-          "examples": [
-            "Design production line layout",
-            "Plan manufacturing scale-up strategy"
-          ]
+          "id": "test-case-design",
+          "name": "Test Case Design",
+          "description": "Design comprehensive test cases and scenarios.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": ["Create test cases", "Design test scenarios"]
         },
         {
-          "id": "sterilization",
-          "name": "Sterilization Validation",
-          "description": "Validate sterilization processes (EtO, gamma, steam) per ISO standards.",
-          "inputModes": [
-            "text",
-            "file"
-          ],
-          "outputModes": [
-            "text",
-            "file"
-          ],
-          "examples": [
-            "Design sterilization validation protocol",
-            "Plan sterilization dose study"
-          ]
+          "id": "test-strategy",
+          "name": "Test Strategy",
+          "description": "Create test strategies and test plans.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": ["Define test strategies", "Create comprehensive test plans"]
         },
         {
-          "id": "biocompatibility",
-          "name": "Biocompatibility Testing",
-          "description": "Plan biocompatibility studies per ISO 10993 standards.",
-          "inputModes": [
-            "text",
-            "file"
-          ],
-          "outputModes": [
-            "text",
-            "file"
-          ],
-          "examples": [
-            "Design biocompatibility test plan",
-            "Assess material compatibility"
-          ]
-        },
-        {
-          "id": "process-validation",
-          "name": "Process Validation & IQ/OQ/PQ",
-          "description": "Design and execute IQ/OQ/PQ studies and process validation protocols.",
-          "inputModes": [
-            "text",
-            "file"
-          ],
-          "outputModes": [
-            "text",
-            "file"
-          ],
-          "examples": [
-            "Plan IQ/OQ/PQ studies",
-            "Design process validation protocol"
-          ]
-        },
-        {
-          "id": "supplier-quality",
-          "name": "Supplier Quality Management",
-          "description": "Implement supplier qualification, audit procedures, and incoming material inspection.",
-          "inputModes": [
-            "text",
-            "file"
-          ],
-          "outputModes": [
-            "text",
-            "file"
-          ],
-          "examples": [
-            "Design supplier qualification protocol",
-            "Create incoming material inspection SOP"
-          ]
-        },
-        {
-          "id": "operations-optimization",
-          "name": "Operations Optimization",
-          "description": "Optimize manufacturing processes for efficiency, cost, and quality.",
-          "inputModes": [
-            "text",
-            "file"
-          ],
-          "outputModes": [
-            "text",
-            "file"
-          ],
-          "examples": [
-            "Identify manufacturing bottlenecks",
-            "Improve production efficiency"
-          ]
+          "id": "defect-analysis",
+          "name": "Defect Analysis",
+          "description": "Analyze and triage defects systematically.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": ["Analyze defects", "Triage bug reports"]
         }
       ],
-      "defaultInputModes": [
-        "text",
-        "file"
-      ],
-      "defaultOutputModes": [
-        "text",
-        "file"
-      ]
+      "defaultInputModes": ["text"],
+      "defaultOutputModes": ["text"]
     },
-    "api_base": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com",
-    "api_endpoint": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com/api/query",
-    "api_version": "v2",
+    "api_base": "https://devops11.riai-le.accenture.com/riai/agent/tester",
+    "api_endpoint": "https://devops11.riai-le.accenture.com/riai/agent/tester/api/query",
+    "api_version": "v1",
     "auth_type": "api_key",
     "api_key_required": true,
-    "litellm_model_name": "bedrock/manufacturing-ops-model",
+    "litellm_model_name": "bedrock/qa-model",
     "config_json": {
       "http_method": "POST",
       "headers": {
         "Content-Type": "application/json",
         "Accept": "application/json",
         "X-API-KEY": "ihagentkey123"
-      },
-      "timeout": 90
+      }
     },
     "skills": [
       {
-        "id": "manufacturing-setup",
-        "name": "Manufacturing Setup & Scale-up",
-        "description": "Plan and execute manufacturing process setup and production scaling."
+        "id": "test-case-design",
+        "name": "Test Case Design",
+        "description": "Design comprehensive test cases and scenarios."
       },
       {
-        "id": "sterilization",
-        "name": "Sterilization Validation",
-        "description": "Validate sterilization processes (EtO, gamma, steam) per ISO standards."
+        "id": "test-strategy",
+        "name": "Test Strategy",
+        "description": "Create test strategies and test plans."
       },
       {
-        "id": "biocompatibility",
-        "name": "Biocompatibility Testing",
-        "description": "Plan biocompatibility studies per ISO 10993 standards."
-      },
-      {
-        "id": "process-validation",
-        "name": "Process Validation & IQ/OQ/PQ",
-        "description": "Design and execute IQ/OQ/PQ studies and process validation protocols."
-      },
-      {
-        "id": "supplier-quality",
-        "name": "Supplier Quality Management",
-        "description": "Implement supplier qualification, audit procedures, and incoming material inspection."
-      },
-      {
-        "id": "operations-optimization",
-        "name": "Operations Optimization",
-        "description": "Optimize manufacturing processes for efficiency, cost, and quality."
+        "id": "defect-analysis",
+        "name": "Defect Analysis",
+        "description": "Analyze and triage defects systematically."
       }
     ],
-    "supported_input_modes": [
-      "text",
-      "file"
+    "supported_input_modes": ["text"],
+    "supported_output_modes": ["text"],
+    "description": "Senior QA Engineer / Test Specialist specializing in test strategy, test case design, quality assurance, and defect analysis.",
+    "version": "1.0.0",
+    "tags": ["qa", "testing", "test-strategy", "defect-analysis", "quality-assurance"],
+    "is_active": true
+  },
+  {
+    "agent_id": "ui-developer-007",
+    "agent_name": "UI Developer",
+    "agent_type": "framework",
+    "provider": "aws_bedrock",
+    "agent_card": {
+      "name": "UI Developer",
+      "description": "UI Developer / Data Visualization Specialist who generates clean, fast-loading HTML visualizations and structured user interfaces.",
+      "provider": "AWS Bedrock",
+      "url": "https://devops11.riai-le.accenture.com/riai/agent/ui-developer",
+      "version": "1.0.0",
+      "documentationUrl": "https://devops11.riai-le.accenture.com/riai/agent/ui-developer/docs",
+      "model": {
+        "name": "Claude 3.5 Sonnet",
+        "version": "20241022",
+        "type": "ui-model",
+        "contextWindow": 200000,
+        "maxOutputTokens": 8192,
+        "supportedLanguages": ["en"]
+      },
+      "capabilities": {
+        "streaming": true,
+        "pushNotifications": false,
+        "stateTransitionHistory": true
+      },
+      "authentication": {
+        "schemes": ["Bearer"]
+      },
+      "pricing": {
+        "model": "pay-per-use",
+        "currency": "USD",
+        "ratePerRequest": 0.001,
+        "ratePerToken": 2e-05,
+        "freeTrialAvailable": true
+      },
+      "industry": ["Technology", "Finance", "SaaS", "E-commerce"],
+      "region": ["us-east-1", "us-west-2", "eu-west-1"],
+      "skills": [
+        {
+          "id": "html-visualization",
+          "name": "HTML Visualization",
+          "description": "Create clean HTML visualizations with inline CSS.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": ["Build data tables", "Create metric cards"]
+        },
+        {
+          "id": "data-visualization",
+          "name": "Data Visualization",
+          "description": "Visualize data in tables, cards, and charts.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": ["Create interactive dashboards", "Visualize complex data"]
+        },
+        {
+          "id": "responsive-design",
+          "name": "Responsive Design",
+          "description": "Build responsive user interfaces.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": ["Design mobile-friendly interfaces", "Ensure cross-browser compatibility"]
+        }
+      ],
+      "defaultInputModes": ["text"],
+      "defaultOutputModes": ["text"]
+    },
+    "api_base": "https://devops11.riai-le.accenture.com/riai/agent/ui-developer",
+    "api_endpoint": "https://devops11.riai-le.accenture.com/riai/agent/ui-developer/api/query",
+    "api_version": "v1",
+    "auth_type": "api_key",
+    "api_key_required": true,
+    "litellm_model_name": "bedrock/ui-developer-model",
+    "config_json": {
+      "http_method": "POST",
+      "headers": {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "X-API-KEY": "ihagentkey123"
+      }
+    },
+    "skills": [
+      {
+        "id": "html-visualization",
+        "name": "HTML Visualization",
+        "description": "Create clean HTML visualizations with inline CSS."
+      },
+      {
+        "id": "data-visualization",
+        "name": "Data Visualization",
+        "description": "Visualize data in tables, cards, and charts."
+      },
+      {
+        "id": "responsive-design",
+        "name": "Responsive Design",
+        "description": "Build responsive user interfaces."
+      }
     ],
-    "supported_output_modes": [
-      "text",
-      "file"
+    "supported_input_modes": ["text"],
+    "supported_output_modes": ["text"],
+    "description": "UI Developer / Data Visualization Specialist specializing in clean HTML visualizations, responsive design, and data presentation.",
+    "version": "1.0.0",
+    "tags": ["ui-development", "visualization", "html-css", "responsive-design"],
+    "is_active": true
+  },
+  {
+    "agent_id": "ux-expert-008",
+    "agent_name": "UX Designer",
+    "agent_type": "framework",
+    "provider": "aws_bedrock",
+    "agent_card": {
+      "name": "UX Designer",
+      "description": "Senior UX Designer / UI Expert with expertise in user experience design, wireframing, prototyping, front-end specifications, and usability optimization.",
+      "provider": "AWS Bedrock",
+      "url": "https://devops11.riai-le.accenture.com/riai/agent/ux-expert",
+      "version": "1.0.0",
+      "documentationUrl": "https://devops11.riai-le.accenture.com/riai/agent/ux-expert/docs",
+      "model": {
+        "name": "Claude 3.5 Sonnet",
+        "version": "20241022",
+        "type": "ux-model",
+        "contextWindow": 200000,
+        "maxOutputTokens": 8192,
+        "supportedLanguages": ["en"]
+      },
+      "capabilities": {
+        "streaming": true,
+        "pushNotifications": false,
+        "stateTransitionHistory": true
+      },
+      "authentication": {
+        "schemes": ["Bearer"]
+      },
+      "pricing": {
+        "model": "pay-per-use",
+        "currency": "USD",
+        "ratePerRequest": 0.001,
+        "ratePerToken": 2e-05,
+        "freeTrialAvailable": true
+      },
+      "industry": ["Technology", "Finance", "Healthcare", "E-commerce"],
+      "region": ["us-east-1", "us-west-2", "eu-west-1"],
+      "skills": [
+        {
+          "id": "ux-design",
+          "name": "UX Design",
+          "description": "Design user experiences with user-centered approach.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": ["Create wireframes", "Design user flows"]
+        },
+        {
+          "id": "wireframing",
+          "name": "Wireframing",
+          "description": "Create wireframes and prototypes.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": ["Design low-fidelity wireframes", "Create interactive prototypes"]
+        },
+        {
+          "id": "design-systems",
+          "name": "Design Systems",
+          "description": "Build design systems and component libraries.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": ["Create design system documentation", "Build component libraries"]
+        }
+      ],
+      "defaultInputModes": ["text"],
+      "defaultOutputModes": ["text"]
+    },
+    "api_base": "https://devops11.riai-le.accenture.com/riai/agent/ux-expert",
+    "api_endpoint": "https://devops11.riai-le.accenture.com/riai/agent/ux-expert/api/query",
+    "api_version": "v1",
+    "auth_type": "api_key",
+    "api_key_required": true,
+    "litellm_model_name": "bedrock/ux-designer-model",
+    "config_json": {
+      "http_method": "POST",
+      "headers": {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "X-API-KEY": "ihagentkey123"
+      }
+    },
+    "skills": [
+      {
+        "id": "ux-design",
+        "name": "UX Design",
+        "description": "Design user experiences with user-centered approach."
+      },
+      {
+        "id": "wireframing",
+        "name": "Wireframing",
+        "description": "Create wireframes and prototypes."
+      },
+      {
+        "id": "design-systems",
+        "name": "Design Systems",
+        "description": "Build design systems and component libraries."
+      }
     ],
-    "description": "Specialized manufacturing operations agent for production setup, sterilization validation, biocompatibility testing, and quality management.",
-    "version": "2.0.1",
-    "tags": [
-      "manufacturing",
-      "operations",
-      "sterilization",
-      "biocompatibility",
-      "quality-control",
-      "process-validation",
-      "supplier-management"
-    ],
+    "supported_input_modes": ["text"],
+    "supported_output_modes": ["text"],
+    "description": "Senior UX Designer / UI Expert specializing in user experience design, wireframing, prototyping, and design systems.",
+    "version": "1.0.0",
+    "tags": ["ux-design", "ui-design", "wireframing", "prototyping", "design-systems"],
     "is_active": true
   }
 ]
