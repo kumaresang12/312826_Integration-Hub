@@ -1,19 +1,19 @@
 name: Integration Hub Placeholder
 
 on:
-	workflow_dispatch:
-		inputs:
-			environment:
-				description: "Target environment"
-				required: false
-				default: "dev"
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Target environment"
+        required: false
+        default: "dev"
 
 jobs:
-	placeholder:
-		name: Placeholder Job
-		runs-on: ubuntu-latest
-		steps:
-			- name: Echo placeholder message
-				run: |
-					echo "Placeholder workflow for Integration Hub"
-					echo "Environment: ${{ github.event.inputs.environment || 'dev' }}"
+  placeholder:
+    name: Placeholder Job
+    runs-on: ubuntu-latest
+    steps:
+      - name: Echo placeholder message
+        run: |
+          echo "Placeholder workflow for Integration Hub"
+          echo "Environment: ${{ github.event.inputs.environment || 'dev' }}"
