@@ -3160,7 +3160,7 @@
           const _agentBadge = _agentName
             ? `<div class="step-agent-badge" style="color:var(--accent-green,#22c55e)">✅ ${_agentName}</div>`
             : `<div class="step-agent-badge">🤖 Pending — approve plan to match agents</div>`;
-          const _skillList = _am.skills || _am.inferredSkills;
+          const _skillList = _am.skills;
           const _skillTags =
             _skillList && _skillList.length > 0
               ? `<div class="step-meta-item"><div class="step-meta-label">Skills</div><div class="step-meta-value">${_skillList
@@ -3280,11 +3280,11 @@
                 ? 'in-progress'
                 : '';
 
-          // Build skills HTML for tooltip
+          // Build skills HTML for tooltip - use agent's configured skills
           const skillsHtml =
-            agentMatch.inferredSkills && agentMatch.inferredSkills.length > 0
+            agentMatch.skills && agentMatch.skills.length > 0
               ? `<div class="tree-tooltip-skills">
-                  ${agentMatch.inferredSkills
+                  ${agentMatch.skills
                 .slice(0, 4)
                 .map((skill) => `<span class="tree-tooltip-skill">${skill}</span>`)
                 .join('')}
@@ -3631,13 +3631,13 @@
                   `
               : ''
             }
-                  ${(match.inferredSkills || match.skills) &&
-              (match.inferredSkills || match.skills).length > 0
+                  ${match.skills &&
+              match.skills.length > 0
               ? `
                   <div class="step-meta-item">
                     <div class="step-meta-label">Skills</div>
                     <div style="display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.25rem;">
-                      ${(match.inferredSkills || match.skills)
+                      ${match.skills
                 .map(
                   (skill) => `
                         <span style="padding: 0.2rem 0.5rem; background: var(--bg-primary); border: 1px solid var(--border); border-radius: 4px; font-size: 0.75rem; color: var(--text-secondary);">
@@ -3984,13 +3984,13 @@
                   `
               : ''
             }
-                  ${(agentMatch.inferredSkills || agentMatch.skills) &&
-              (agentMatch.inferredSkills || agentMatch.skills).length > 0
+                  ${agentMatch.skills &&
+              agentMatch.skills.length > 0
               ? `
                   <div class="step-meta-item">
                     <div class="step-meta-label">Skills</div>
                     <div style="display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.25rem;">
-                      ${(agentMatch.inferredSkills || agentMatch.skills)
+                      ${agentMatch.skills
                 .map(
                   (skill) => `
                         <span style="padding: 0.2rem 0.5rem; background: var(--bg-primary); border: 1px solid var(--border); border-radius: 4px; font-size: 0.75rem; color: var(--text-secondary);">

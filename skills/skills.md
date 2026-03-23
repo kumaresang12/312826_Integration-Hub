@@ -31,6 +31,9 @@ orchestration.
 3. **Warm, collaborative tone** — Use soft openers, inclusive language
 4. **Step names: 3-4 words** — crisp, domain-specific, NO client name embedded
 5. **1-5 phases** — driven by logical grouping, not fixed
+6. **Phase count MUST vary** — Do NOT default to 3 phases. Non-migration
+   journeys (proposals, research, GTM, due diligence) should typically
+   produce 4-5 phases. Only technical migration journeys commonly use 3.
 
 ### PHASE NAMING — CONTEXTUALLY RELEVANT TO THE JOURNEY TYPE
 
@@ -56,6 +59,35 @@ collective purpose of these steps?"
 
 ❌ WRONG: Every journey uses "Discovery & Assessment / Strategy & Design / Delivery & Review"
 ✅ CORRECT: Proposal journey uses "Discovery & Analysis / Strategy & Solutioning / Competitive Positioning / Commercial Planning / Proposal Assembly & Review"
+
+**Example — Go-to-Market journey with 4 phases, 5 steps:**
+
+**Phase 1: Market Landscape**
+
+- Step 1: Competitive Landscape Analysis — Research key competitors, market
+  share, and positioning across the target segment. Produce a competitive
+  intelligence summary with opportunity gaps.
+
+**Phase 2: Strategy & Positioning**
+
+- Step 2: Value Proposition Design — Define the core value proposition and
+  messaging framework for target personas. Deliver a positioning document with
+  differentiated messaging pillars.
+- Step 3: Pricing Strategy Development — Model pricing tiers based on market
+  benchmarks and customer willingness to pay. Produce a pricing framework with
+  revenue projections.
+
+**Phase 3: Channel Planning**
+
+- Step 4: Distribution Channel Mapping — Identify and evaluate go-to-market
+  channels ranked by reach and cost efficiency. Deliver a channel strategy with
+  budget allocation recommendations.
+
+**Phase 4: Performance & Review**
+
+- Step 5: Launch Readiness Assessment — Validate all GTM assets, messaging, and
+  channel configurations against launch criteria. Produce a go/no-go checklist
+  with readiness scores per workstream.
 
 ### AVAILABLE TOOLS — MCP SERVERS + LLM
 
