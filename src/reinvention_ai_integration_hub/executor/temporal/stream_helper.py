@@ -262,7 +262,7 @@ class TemporalExecutionStreamHelper:
 
         # Resolve selected step_ids (mirrors JourneyExecutionWorkflow._resolve_selection)
         selected_ids: set[str] = set(step_selection.get("step_ids") or [])
-        phases = step_selection.get("phases") or []
+        phases = [str(p) for p in (step_selection.get("phases") or [])]
         if phases:
             for s in steps:
                 step_phase = s.phase or ""

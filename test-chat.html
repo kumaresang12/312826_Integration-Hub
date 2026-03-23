@@ -706,6 +706,57 @@
       gap: 0.75rem;
     }
 
+    /* Play button rendered on phase headers and step rows */
+    .play-btn {
+      margin-left: auto;
+      background: rgba(34, 197, 94, 0.85);
+      color: #fff;
+      border: 1px solid rgba(34, 197, 94, 0.9);
+      border-radius: 6px;
+      padding: 0.3rem 0.65rem;
+      font-size: 0.8rem;
+      cursor: pointer;
+      transition: background 0.15s, color 0.15s;
+      white-space: nowrap;
+    }
+    .play-btn:hover {
+      background: #16a34a;
+      color: #fff;
+    }
+    .play-btn-step {
+      margin-left: 0.5rem;
+      font-size: 0.72rem;
+      padding: 0.2rem 0.5rem;
+    }
+
+    /* Step marker circle doubles as a play button — hover reveals ▶ overlay */
+    .step-marker-play {
+      border: none;
+      cursor: pointer;
+      appearance: none;
+      -webkit-appearance: none;
+    }
+    .step-marker-play:hover {
+      transform: scale(1.18) !important;
+      box-shadow: 0 4px 18px var(--accent-glow) !important;
+    }
+    .step-marker-play::after {
+      content: '▶';
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(124, 58, 237, 0.9);
+      border-radius: 8px;
+      font-size: 0.75rem;
+      opacity: 0;
+      transition: opacity 0.15s;
+    }
+    .step-marker-play:hover::after {
+      opacity: 1;
+    }
+
     .phase-icon {
       width: 2.5rem;
       height: 2.5rem;
@@ -2799,6 +2850,7 @@
     const modeText = document.getElementById('mode-text');
 
     let isStreaming = false;
+
     let currentAssistantMessage = null;
 
     // ✅ CONVERSATION HISTORY - Stores all messages for context
@@ -3127,6 +3179,8 @@
         // Phase header
         const phaseHeaderDiv = document.createElement('div');
         phaseHeaderDiv.className = 'phase-container';
+        // Play button is shown only after the plan has been approved (execution workflow ID set)
+        const _showPhaseBtn = !!window.currentExecutionWorkflowId;
         phaseHeaderDiv.innerHTML = `
             <div class="phase-header">
               <div class="phase-icon phase-${phaseNum}">P${phaseNum}</div>
@@ -3134,6 +3188,7 @@
                 <div class="phase-title">Phase ${phaseNum}: ${phaseName}</div>
                 <div class="phase-subtitle">${phase.steps.length} step${phase.steps.length !== 1 ? 's' : ''}</div>
               </div>
+              ${_showPhaseBtn ? `<button class="play-btn" title="Execute Phase ${phaseNum}" onclick="event.stopPropagation(); playPhase(${phaseNum})">▶ Run Phase</button>` : ''}
             </div>
           `;
         workflowContent.appendChild(phaseHeaderDiv);
@@ -3168,12 +3223,18 @@
                 .map((s) => `<span class="skill-tag">${s}</span>`)
                 .join(' ')}</div></div>`
               : '';
+          // Raw stepNumber from agent_match (e.g. "Step: 1") used for direct execution
+          const _rawStepNumber = _am.stepNumber || stepId;
+          const _escapedRawStep = _rawStepNumber.replace(/'/g, "\\'");
+          // Play button only visible after plan is approved
+          const _showStepBtn = !!window.currentExecutionWorkflowId;
           stepDiv.innerHTML = `
               <div class="step-marker">${globalStepIdx}</div>
               <div class="step-content" onclick="event.stopPropagation(); viewStepOutput('${escapedStepId}');" style="cursor:pointer;">
                 <div class="step-header">
                   <div class="step-title">${step.step_name || `Step ${globalStepIdx}`}</div>
                   <div class="step-number-badge">${stepId}</div>
+                  ${_showStepBtn ? `<button class="play-btn play-btn-step" title="Execute ${_rawStepNumber}" onclick="event.stopPropagation(); playStep('${_escapedRawStep}')">▶</button>` : ''}
                 </div>
                 <div class="step-description">${step.step_description || 'No description available'}</div>
                 <div class="step-meta">
@@ -5122,7 +5183,15 @@
     }
 
     // Call initTheme on page load
-    document.addEventListener('DOMContentLoaded', initTheme);
+    document.addEventListener('DOMContentLoaded', () => {
+      initTheme();
+      // Restore execution workflow ID from sessionStorage so play buttons work after a refresh
+      const _storedExecId = sessionStorage.getItem('executionWorkflowId');
+      if (_storedExecId) {
+        window.currentExecutionWorkflowId = _storedExecId;
+        log(`⚡ Restored execution workflow ID from session: ${_storedExecId}`, 'event');
+      }
+    });
 
     // ✅ Clear conversation history and UI
     function clearChat() {
@@ -5165,6 +5234,9 @@
             `;
       // Clear workflow panel
       clearWorkflowPanel();
+      // Clear execution workflow ID so play buttons don't fire against a stale workflow
+      window.currentExecutionWorkflowId = null;
+      sessionStorage.removeItem('executionWorkflowId');
       // Hide stream stats
       updateStreamStats(null);
       updatePendingDocsCount();
@@ -5196,6 +5268,14 @@
       // Clear workflow state
       workflowStepOutputs = {};
       workflowStepStates = {};
+    }
+
+    function playPhase(num) {
+      sendMessage(`execute phase ${num}`);
+    }
+
+    function playStep(rawStepId) {
+      sendMessage(`execute step ${rawStepId}`);
     }
 
     /**
@@ -5341,19 +5421,21 @@
     }
     // ── End Thinking Panel ────────────────────────────────────────────────────
 
-    async function sendMessage() {
-      const message = messageInput.value.trim();
+    async function sendMessage(silentMessage = null) {
+      const message = silentMessage !== null ? silentMessage : messageInput.value.trim();
       if (!message || isStreaming) return;
       const endpoint = document.getElementById('endpoint').value;
       const tenantId = document.getElementById('tenant-id').value;
       const keycloakToken = document.getElementById('keycloak-token').value;
 
-      // Add user message to UI
-      addMessage('user', message);
-      messageInput.value = '';
-      messageInput.style.height = 'auto';
+      // Only show a user bubble and clear the input for real typed messages
+      if (silentMessage === null) {
+        addMessage('user', message);
+        messageInput.value = '';
+        messageInput.style.height = 'auto';
+      }
 
-      // ✅ Add user message to conversation history
+      // ✅ Add user message to conversation history (always — intent detection needs it)
       conversationHistory.push({ role: 'user', content: message });
 
       isStreaming = true;
@@ -5510,7 +5592,11 @@
             }
 
             // Check for execution payload and render workflow diagram
-            extractAndRenderWorkflow(content);
+            // Skip if plan has already been rendered via plan_ready/planning_approved —
+            // extractAndRenderWorkflow uses a legacy renderer that overwrites play buttons.
+            if (!workflowGenerationComplete) {
+              extractAndRenderWorkflow(content);
+            }
 
             chatContainer.scrollTop = chatContainer.scrollHeight;
           } catch (error) {
@@ -6709,6 +6795,10 @@
                         });
                         renderPlanStepDetails();
                         renderTreeView();
+                        // Lock the legacy renderer so subsequent content chunks carrying
+                        // an embedded EXECUTION_PAYLOAD don't overwrite the play buttons.
+                        workflowGenerationComplete = true;
+                        workflowStepsGenerated = true;
                       }
                     }
                     if (evStatus === 'Executing' && st === 'in_progress' && evData.step_number) {
@@ -6933,9 +7023,22 @@
                       console.log('[DEBUG _matchByStep keys]:', Object.keys(_matchByStep));
                     }
 
+                    // ── Set execution workflow ID so play buttons work immediately ──
+                    // execute_workflow_stream loads the payload from the DB by workflow_id;
+                    // we only need the ID — we don't depend on execution_payload_ready.
+                    if (json.workflow_id) {
+                      window.currentExecutionWorkflowId = json.workflow_id;
+                      sessionStorage.setItem('executionWorkflowId', json.workflow_id);
+                      log(`⚡ Execute workflow ID set: ${json.workflow_id}`, 'event');
+                    }
+
                     // ── Re-render both panels with agent match data ─────────
                     renderPlanStepDetails();
                     renderTreeView();
+                    // The reply-text content chunk (which carries the embedded
+                    // EXECUTION_PAYLOAD comment) arrives *after* these events.
+                    // Guard the legacy renderer so it cannot overwrite the play buttons.
+                    workflowGenerationComplete = true;
 
                     // ── Show APPROVED banner at top of step-details panel ────
                     const _wc = document.getElementById('workflow-content');
@@ -6959,6 +7062,21 @@
                     );
                     window.currentPlanningWorkflowId = null;
                     break;
+
+                  // Temporary shim: emitted by the server immediately after
+                  // planning_approved, standing in for the canvas sending its own
+                  // execution_payload_ready event. Remove when canvas integration lands.
+                  case 'execution_payload_ready': {
+                    log(
+                      `▶ Execution payload ready | workflow_id: ${json.workflow_id}`,
+                      'event'
+                    );
+                    window.currentExecutionWorkflowId = json.workflow_id;
+                    // Re-render plan panels so play buttons appear
+                    renderPlanStepDetails();
+                    renderTreeView();
+                    break;
+                  }
 
                   case 'workflow_state_transition': {
                     const fromState = json.from_state || null;

@@ -48,6 +48,7 @@ class HITLHandler:
         empty.
         """
         resolved: set[str] = set(step_ids)
+        phases = [str(p) for p in phases]  # normalise — callers may pass ints from JSON
         if phases:
             for s in steps:
                 step_phase = s.get("phase") or ""
