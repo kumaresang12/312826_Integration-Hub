@@ -54,26 +54,19 @@ COMMENT ON COLUMN ih_tenant_configs.tools_requiring_approval IS 'JSON array of t
 CREATE TABLE IF NOT EXISTS agent_registry (
     -- Core Identity
     agent_id VARCHAR(100) PRIMARY KEY,            -- Unique agent identifier (e.g., 'aws-bedrock-001')
-    agent_name VARCHAR(255) NOT NULL,             -- Display name of the agent
+    agent_name VARCHAR(255) NOT NULL,             -- Agent name
+    display_name VARCHAR(255),                    -- Display name for UI presentation
     agent_type VARCHAR(50) NOT NULL,              -- Type: 'hyperscalar', 'framework', or 'a2a'
     provider VARCHAR(100) NOT NULL,               -- Provider: 'aws_bedrock', 'azure_ai_foundry', 'vertex_ai', 'langgraph', 'crewai'
+    url VARCHAR(500),                             -- Agent URL for direct access
+    protocol_version VARCHAR(50),                 -- Protocol version (e.g., '1.0')
     
     -- Agent Card (A2A Protocol)
     -- Based on: https://github.com/google/A2A agent card specification
     agent_card JSONB,                             -- A2A Agent Card with name, description, skills, endpoints
     
-    -- Connection Details
-    api_base VARCHAR(500),                        -- Base URL for the agent (LiteLLM api_base)
-    api_endpoint VARCHAR(500),                    -- Full API endpoint URL for direct invocation
-    api_version VARCHAR(50),                      -- API version (e.g., '2024-02-01' for Azure)
-    
-    -- Authentication
-    auth_type VARCHAR(50) DEFAULT 'api_key',      -- Auth type: 'api_key', 'oauth', 'iam', 'none'
-    api_key_required BOOLEAN DEFAULT true,        -- Whether API key is required
-    
-    -- Model/Agent Configuration (Provider-specific)
-    litellm_model_name VARCHAR(255),              -- LiteLLM model format (e.g., 'bedrock/anthropic.claude-3-5-sonnet', 'langgraph/agent')
-    config_json JSONB,                            -- Additional provider-specific configuration
+    -- Runtime Configuration
+    runtime JSONB,                                -- Complete runtime configuration including http_config, input_schema, output_schema
     
     -- Capabilities & Skills
     skills JSONB,                                 -- List of agent skills/capabilities for A2A discovery
@@ -84,9 +77,13 @@ CREATE TABLE IF NOT EXISTS agent_registry (
     description TEXT,                             -- Human-readable description of the agent
     version VARCHAR(50) DEFAULT '1.0.0',          -- Agent version
     tags TEXT[],                                  -- Tags for categorization and discovery
+    agent_metadata JSONB DEFAULT '{}',            -- Additional metadata as JSON (renamed to avoid SQLAlchemy conflict)
     
     -- Status & Lifecycle
+    status VARCHAR(50) DEFAULT 'active',          -- Agent status: 'active', 'inactive', 'maintenance'
     is_active BOOLEAN DEFAULT true,               -- Whether the agent is currently active
+    registered_at TIMESTAMP,                      -- Timestamp when agent was registered
+    last_executed_at TIMESTAMP,                   -- Timestamp of last execution
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
@@ -111,16 +108,19 @@ CREATE INDEX IF NOT EXISTS idx_agent_registry_skills
 CREATE INDEX IF NOT EXISTS idx_agent_registry_tags 
     ON agent_registry USING GIN (tags);
 
--- Create index for LiteLLM model name lookup
-CREATE INDEX IF NOT EXISTS idx_agent_registry_litellm_model 
-    ON agent_registry(litellm_model_name);
-
 -- Comments for documentation
 COMMENT ON TABLE agent_registry IS 'Registry of all available agents with their capabilities and connection details';
 COMMENT ON COLUMN agent_registry.agent_id IS 'Unique identifier for the agent (e.g., single-agent-001)';
+COMMENT ON COLUMN agent_registry.display_name IS 'Display name for UI presentation';
+COMMENT ON COLUMN agent_registry.url IS 'Agent URL for direct access';
+COMMENT ON COLUMN agent_registry.protocol_version IS 'Protocol version (e.g., 1.0)';
 COMMENT ON COLUMN agent_registry.agent_card IS 'JSONB containing detailed agent information including capabilities, requirements, and metadata';
+COMMENT ON COLUMN agent_registry.runtime IS 'Complete runtime configuration including http_config, input_schema, output_schema';
 COMMENT ON COLUMN agent_registry.skills IS 'JSONB array of skill objects [{skill_id, skill_name, category, proficiency_level}]';
 COMMENT ON COLUMN agent_registry.tags IS 'Array of tags for categorization (e.g., ["universal", "demo", "multimodal"])';
-COMMENT ON COLUMN agent_registry.litellm_model_name IS 'Model name for LiteLLM routing (e.g., gpt-4, claude-3)';
+COMMENT ON COLUMN agent_registry.agent_metadata IS 'Additional metadata as JSON';
+COMMENT ON COLUMN agent_registry.status IS 'Agent status: active, inactive, maintenance';
+COMMENT ON COLUMN agent_registry.registered_at IS 'Timestamp when agent was registered';
+COMMENT ON COLUMN agent_registry.last_executed_at IS 'Timestamp of last execution';
 COMMENT ON COLUMN agent_registry.supported_input_modes IS 'Array of supported input modes (text, image, audio, video)';
 COMMENT ON COLUMN agent_registry.supported_output_modes IS 'Array of supported output modes (text, image, audio, video)';

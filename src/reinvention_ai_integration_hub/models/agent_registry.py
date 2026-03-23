@@ -60,29 +60,31 @@ class AgentCard(BaseModel):
     defaultOutputModes: List[str] = Field(default=["text"], description="Supported output modes")
 
 
+class RuntimeConfig(BaseModel):
+    """Runtime configuration for agent execution"""
+    type: str = Field(..., description="Runtime type (e.g., aws_bedrock, universal_provider)")
+    protocol: str = Field(..., description="Protocol (e.g., http)")
+    http_config: Optional[Dict[str, Any]] = Field(None, description="HTTP configuration")
+    input_schema: Optional[Dict[str, Any]] = Field(None, description="Input schema definition")
+    output_schema: Optional[Dict[str, Any]] = Field(None, description="Output schema definition")
+
+
 class AgentRegistry(BaseModel):
-    """Agent Registry model with configuration and metadata - LiteLLM A2A Compatible"""
+    """Agent Registry model with configuration and metadata"""
     # Core Identity
     agent_id: str = Field(..., description="Unique agent identifier")
-    agent_name: str = Field(..., description="Display name of the agent")
+    agent_name: str = Field(..., description="Agent name")
+    display_name: Optional[str] = Field(None, description="Display name for UI")
     agent_type: AgentType = Field(..., description="Type of agent (hyperscalar, framework, or a2a)")
     provider: AgentProvider = Field(..., description="Provider name")
+    url: Optional[str] = Field(None, description="Agent URL")
+    protocol_version: Optional[str] = Field(None, description="Protocol version")
     
     # Agent Card (A2A Protocol)
     agent_card: Optional[Dict[str, Any]] = Field(None, description="A2A Agent Card with capabilities")
     
-    # Connection Details
-    api_base: Optional[str] = Field(None, description="Base URL for LiteLLM api_base")
-    api_endpoint: Optional[str] = Field(None, description="Full API endpoint URL")
-    api_version: Optional[str] = Field(None, description="API version")
-    
-    # Authentication
-    auth_type: AuthType = Field(default=AuthType.API_KEY, description="Authentication type")
-    api_key_required: bool = Field(default=True, description="Whether API key is required")
-    
-    # Model/Agent Configuration
-    litellm_model_name: Optional[str] = Field(None, description="LiteLLM model format string")
-    config_json: Dict[str, Any] = Field(default_factory=dict, description="Provider-specific configuration")
+    # Runtime Configuration
+    runtime: Optional[Dict[str, Any]] = Field(None, description="Runtime configuration")
     
     # Capabilities & Skills
     skills: Optional[List[Dict[str, Any]]] = Field(None, description="Agent skills for A2A discovery")
@@ -93,9 +95,13 @@ class AgentRegistry(BaseModel):
     description: Optional[str] = Field(None, description="Description of the agent")
     version: str = Field(default="1.0.0", description="Agent version")
     tags: Optional[List[str]] = Field(None, description="Tags for categorization")
+    agent_metadata: Optional[Dict[str, Any]] = Field(default_factory=dict, description="Additional metadata")
     
     # Status & Lifecycle
+    status: Optional[str] = Field(default="active", description="Agent status")
     is_active: bool = Field(default=True, description="Whether the agent is active")
+    registered_at: Optional[datetime] = Field(None, description="Registration timestamp")
+    last_executed_at: Optional[datetime] = Field(None, description="Last execution timestamp")
     created_at: Optional[datetime] = Field(None, description="Creation timestamp")
     updated_at: Optional[datetime] = Field(None, description="Last update timestamp")
 
@@ -108,25 +114,18 @@ class AgentRegistryCreate(BaseModel):
     """Model for creating a new agent in the registry"""
     # Core Identity
     agent_id: str = Field(..., description="Unique agent identifier")
-    agent_name: str = Field(..., description="Display name of the agent")
+    agent_name: str = Field(..., description="Agent name")
+    display_name: Optional[str] = Field(None, description="Display name for UI")
     agent_type: AgentType = Field(..., description="Type of agent")
     provider: AgentProvider = Field(..., description="Provider name")
+    url: Optional[str] = Field(None, description="Agent URL")
+    protocol_version: Optional[str] = Field(None, description="Protocol version")
     
     # Agent Card (A2A Protocol)
     agent_card: Optional[Dict[str, Any]] = Field(None, description="A2A Agent Card")
     
-    # Connection Details
-    api_base: Optional[str] = Field(None, description="Base URL for LiteLLM")
-    api_endpoint: Optional[str] = Field(None, description="Full API endpoint URL")
-    api_version: Optional[str] = Field(None, description="API version")
-    
-    # Authentication
-    auth_type: AuthType = Field(default=AuthType.API_KEY, description="Authentication type")
-    api_key_required: bool = Field(default=True, description="Whether API key is required")
-    
-    # Model/Agent Configuration
-    litellm_model_name: Optional[str] = Field(None, description="LiteLLM model format")
-    config_json: Dict[str, Any] = Field(default_factory=dict, description="Provider-specific config")
+    # Runtime Configuration
+    runtime: Optional[Dict[str, Any]] = Field(None, description="Runtime configuration")
     
     # Capabilities & Skills
     skills: Optional[List[Dict[str, Any]]] = Field(None, description="Agent skills")
@@ -137,9 +136,12 @@ class AgentRegistryCreate(BaseModel):
     description: Optional[str] = Field(None, description="Description of the agent")
     version: str = Field(default="1.0.0", description="Agent version")
     tags: Optional[List[str]] = Field(None, description="Tags for categorization")
+    metadata: Optional[Dict[str, Any]] = Field(default_factory=dict, description="Additional metadata")
     
     # Status
+    status: Optional[str] = Field(default="active", description="Agent status")
     is_active: bool = Field(default=True, description="Whether the agent is active")
+    registered_at: Optional[datetime] = Field(None, description="Registration timestamp")
 
     class Config:
         use_enum_values = True
@@ -148,25 +150,18 @@ class AgentRegistryCreate(BaseModel):
 class AgentRegistryUpdate(BaseModel):
     """Model for updating an existing agent in the registry"""
     # Core Identity (optional updates)
-    agent_name: Optional[str] = Field(None, description="Display name of the agent")
+    agent_name: Optional[str] = Field(None, description="Agent name")
+    display_name: Optional[str] = Field(None, description="Display name for UI")
     agent_type: Optional[AgentType] = Field(None, description="Type of agent")
     provider: Optional[AgentProvider] = Field(None, description="Provider name")
+    url: Optional[str] = Field(None, description="Agent URL")
+    protocol_version: Optional[str] = Field(None, description="Protocol version")
     
     # Agent Card (A2A Protocol)
     agent_card: Optional[Dict[str, Any]] = Field(None, description="A2A Agent Card")
     
-    # Connection Details
-    api_base: Optional[str] = Field(None, description="Base URL for LiteLLM")
-    api_endpoint: Optional[str] = Field(None, description="Full API endpoint URL")
-    api_version: Optional[str] = Field(None, description="API version")
-    
-    # Authentication
-    auth_type: Optional[AuthType] = Field(None, description="Authentication type")
-    api_key_required: Optional[bool] = Field(None, description="Whether API key is required")
-    
-    # Model/Agent Configuration
-    litellm_model_name: Optional[str] = Field(None, description="LiteLLM model format")
-    config_json: Optional[Dict[str, Any]] = Field(None, description="Provider-specific config")
+    # Runtime Configuration
+    runtime: Optional[Dict[str, Any]] = Field(None, description="Runtime configuration")
     
     # Capabilities & Skills
     skills: Optional[List[Dict[str, Any]]] = Field(None, description="Agent skills")
@@ -177,8 +172,10 @@ class AgentRegistryUpdate(BaseModel):
     description: Optional[str] = Field(None, description="Description of the agent")
     version: Optional[str] = Field(None, description="Agent version")
     tags: Optional[List[str]] = Field(None, description="Tags for categorization")
+    agent_metadata: Optional[Dict[str, Any]] = Field(None, description="Additional metadata")
     
     # Status
+    status: Optional[str] = Field(None, description="Agent status")
     is_active: Optional[bool] = Field(None, description="Whether the agent is active")
 
     class Config:
