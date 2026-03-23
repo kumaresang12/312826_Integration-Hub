@@ -227,10 +227,10 @@ jobs:
 
       # Dry-run mode - preview deployment without making actual changes
       # Useful for validating manifests and seeing what would be deployed
-      dry-run: false
+      dry-run: ${{ inputs['dry-run'] }}
 
     # Inherit all secrets from the calling workflow
     # This passes credentials or other secrets to the reusable workflow
     # AWS does not require any additional secrets for this workflow since it uses GitHub OIDC for AWS credentials
     # but this allows more flexibility if additional secrets are needed in the future (e.g. for non-AWS deployments)
-    # secrets: inherit
+    secrets: inherit
