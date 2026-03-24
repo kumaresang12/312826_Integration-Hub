@@ -174,6 +174,18 @@ class PlanningService:
         """Transition APPROVED → COMPLETE after successful execution/testing."""
         return self._apply_event(workflow_id, "testing_passes")
 
+    def store_execution_payload(self, workflow_id: str, payload: dict) -> Workflow:
+        """Attach the agent-matching execution_payload to the workflow for later retrieval."""
+        workflow = self.get_workflow(workflow_id)
+        updated = workflow.model_copy(update={"execution_payload": payload})
+        self._save(updated)
+        logger.info(
+            "[PLANNING_SERVICE] Stored execution_payload for workflow %s (%d matches)",
+            workflow_id,
+            len(payload.get("matches", [])),
+        )
+        return updated
+
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
