@@ -61,9 +61,8 @@ class NormalizedStep(BaseModel):
     )
     agent_metadata: dict[str, Any] = Field(
         default_factory=dict,
-        description="Full agent metadata from matching payload (apiBase, apiEndpoint, "
-        "litellmModelName, configJson, skills, etc.). Carried through to "
-        "avoid redundant DB lookups during execution.",
+        description="Full agent metadata from matching payload (runtime, url, "
+        "skills, etc.). Carried through to avoid redundant DB lookups during execution.",
     )
 
     class Config:
@@ -99,10 +98,15 @@ class ResolvedAgent(BaseModel):
     agent_name: str = Field(..., description="Agent display name")
     agent_type: str = Field(..., description="Agent type (e.g., 'hyperscalar')")
     provider: str = Field(..., description="Provider identifier")
-    api_base: str | None = Field(None, description="Base API URL")
-    api_endpoint: str | None = Field(None, description="Full API endpoint")
-    litellm_model_name: str | None = Field(None, description="LiteLLM model identifier")
-    config: dict[str, Any] = Field(default_factory=dict, description="Agent-specific configuration")
+    
+    # Runtime configuration (includes http_config, input_schema, output_schema)
+    runtime: dict[str, Any] | None = Field(None, description="Complete runtime configuration")
+    
+    # Legacy fields for backward compatibility
+    api_base: str | None = Field(None, description="Base API URL (legacy)")
+    api_endpoint: str | None = Field(None, description="Full API endpoint (legacy)")
+    config: dict[str, Any] = Field(default_factory=dict, description="Agent-specific configuration (legacy)")
+    
     skills: list[dict[str, Any]] = Field(
         default_factory=list, description="Agent capabilities/skills"
     )
@@ -174,7 +178,7 @@ class StepEvent(BaseModel):
 # HITL (Human-in-the-Loop) models
 # ---------------------------------------------------------------------------
 # To enable HITL for a step, add the following to the step's
-# agentMetadata.configJson in the agent-matching payload:
+# agentMetadata.runtime.http_config in the agent-matching payload:
 #
 #   "hitl": {
 #       "requires_approval": true,
@@ -191,7 +195,7 @@ class StepEvent(BaseModel):
 
 
 class HITLStepConfig(BaseModel):
-    """HITL configuration embedded in a step's agentMetadata.configJson."""
+    """HITL configuration embedded in a step's agent_metadata.runtime.http_config.hitl."""
 
     requires_approval: bool = Field(False, description="Whether this step requires human approval")
     approval_mode: Literal["pre", "post"] = Field(

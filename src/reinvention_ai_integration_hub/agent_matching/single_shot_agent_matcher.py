@@ -390,12 +390,18 @@ class SingleShotAgentMatcher:
             score_breakdown={},
         )
 
+        # Use fallback agent's configured skills
+        fallback_skills = []
+        if fallback_agent and fallback_agent.skills:
+            fallback_skills = [skill.get("id") or skill.get("name", "") for skill in fallback_agent.skills]
+            fallback_skills = [s for s in fallback_skills if s]  # Filter out empty strings
+
         return StepAgentMatch(
             step=step,
             agent=fallback_agent,
             agent_match=fallback_agent_match if fallback_agent else None,
             ranked_agents=[],
-            skills=[],
+            skills=fallback_skills,
             justification=justification,
         )
 
@@ -446,12 +452,18 @@ class SingleShotAgentMatcher:
         if include_secondary and len(ranked) > 1:
             secondary_ranked = ranked[1 : max_secondary + 1]
 
+        # Use the primary agent's configured skills instead of inferred skills
+        agent_skills = []
+        if primary.agent and primary.agent.skills:
+            agent_skills = [skill.get("id") or skill.get("name", "") for skill in primary.agent.skills]
+            agent_skills = [s for s in agent_skills if s]  # Filter out empty strings
+
         return StepAgentMatch(
             step=step,
             agent=primary.agent,
             agent_match=primary.agent_match,
             ranked_agents=[primary] + secondary_ranked,
-            skills=skills,
+            skills=agent_skills,
             justification=step_justification or primary.agent_match.justification,
         )
 
