@@ -218,7 +218,7 @@ jobs:
         EM_TENANT_ID=/riai/enterprise_memory/tenant_id
         TOOLS_REGION=/riai/tools/region
         TOOLS_SERVICE_URL=/riai/tools/service_url
-        TEMPORAL_ADDRESS=/riai/temporal/frontend_endpoint
+        TEMPORAL_ADDRESS=/riai/temporal/host
         TEMPORAL_NAMESPACE=/riai/temporal/namespace
 
       # Whether to fail the workflow if an SSM parameter is not found
