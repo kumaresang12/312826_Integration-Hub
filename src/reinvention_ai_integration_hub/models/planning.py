@@ -121,6 +121,7 @@ class Workflow(BaseModel):
     tool_call_log: list[dict[str, Any]] = Field(default_factory=list)
     retry_count: int = 0
     clarification_round: int = 0  # Tracks how many Q&A rounds have completed (capped at 2)
+    execution_payload: dict[str, Any] | None = None  # Agent-matching payload stored at PLAN_READY; used by execute endpoint
     created_at: datetime = Field(default_factory=datetime.utcnow)
     updated_at: datetime = Field(default_factory=datetime.utcnow)
 
