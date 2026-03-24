@@ -166,10 +166,22 @@ class JourneyBuilderService:
             if not tenant_config:
                 raise HTTPException(status_code=404, detail=f"Tenant not found: {tenant_id}")
 
-            # Use client-supplied model if provided; fall back to env var
-            model_from_env = os.getenv("CHAT_MODEL", "gpt-5-mini")
-            if not request.model:
-                request.model = model_from_env
+            # Use client-supplied model if provided; fall back to env var.
+            # If the tenant has an allowlist, validate the chosen model against it.
+            model_from_env = os.getenv("CHAT_MODEL", "bedrock-claude-3-5-sonnet")
+            chosen_model = request.model or model_from_env
+            if (
+                tenant_config.allowed_models
+                and chosen_model not in tenant_config.allowed_models
+            ):
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        f"Model '{chosen_model}' is not in the allowed model list for this tenant. "
+                        f"Available: {tenant_config.allowed_models}"
+                    ),
+                )
+            request.model = chosen_model
 
             # ✅ Process documents if provided - retrieve from third-party API and inject
             # Pass tenant_config so document service can use tenant's LiteLLM for summarization
@@ -972,10 +984,22 @@ class JourneyBuilderService:
                         # Subsequent context-gathering turn
                         yield _emitter.thinking_in_progress()
 
-                # Set model and inject journey_builder.md prompt
+                # Set model and inject journey_builder.md prompt.
+                # Validate against tenant allowlist if one is configured.
                 model_from_env = os.getenv("CHAT_MODEL", "bedrock-claude-3-5-sonnet")
-                if not request.model:
-                    request.model = model_from_env
+                chosen_model = request.model or model_from_env
+                if (
+                    tenant_config.allowed_models
+                    and chosen_model not in tenant_config.allowed_models
+                ):
+                    raise HTTPException(
+                        status_code=400,
+                        detail=(
+                            f"Model '{chosen_model}' is not in the allowed model list for this tenant. "
+                            f"Available: {tenant_config.allowed_models}"
+                        ),
+                    )
+                request.model = chosen_model
                 # Capture raw user messages before prompt injection for optional evaluation
                 _raw_eval_messages = [
                     {"role": m.role, "content": m.content or ""}
@@ -1281,10 +1305,22 @@ class JourneyBuilderService:
                 return
             # ── End planning branch ───────────────────────────────────────────────
 
-            # Use client-supplied model if provided; fall back to env var
+            # Use client-supplied model if provided; fall back to env var.
+            # Apply same tenant allowlist check as the planning branch above.
             model_from_env = os.getenv("CHAT_MODEL", "bedrock-claude-3-5-sonnet")
-            if not request.model:
-                request.model = model_from_env
+            chosen_model = request.model or model_from_env
+            if (
+                tenant_config.allowed_models
+                and chosen_model not in tenant_config.allowed_models
+            ):
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        f"Model '{chosen_model}' is not in the allowed model list for this tenant. "
+                        f"Available: {tenant_config.allowed_models}"
+                    ),
+                )
+            request.model = chosen_model
 
             # ✅ Process documents if provided - retrieve from third-party API and inject
             # Pass tenant_config so document service can use tenant's LiteLLM for summarization

@@ -30,5 +30,13 @@ class TenantConfig(BaseModel):
         description="Tool names that require user approval before execution",
     )
 
+    # Model selection (RIAI-2581)
+    # When set, only these model IDs are served by GET /v1/models and accepted
+    # for generation. None = fall back to whatever the LiteLLM proxy exposes.
+    allowed_models: Optional[List[str]] = Field(
+        default=None,
+        description="Tenant-level model allowlist. None = use LiteLLM proxy list.",
+    )
+
     class Config:
         from_attributes = True

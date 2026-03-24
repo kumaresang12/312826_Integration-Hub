@@ -1,4 +1,9 @@
-"""Models endpoint — proxies LiteLLM /models to expose available models per tenant."""
+"""Models endpoint — proxies LiteLLM /models to expose available models per tenant.
+
+Priority:
+  1. If tenant_config.allowed_models is set, return that list (tenant override)
+  2. Otherwise proxy GET {litellm_proxy_url}/models and return LiteLLM's response
+"""
 
 import logging
 
@@ -19,15 +24,31 @@ async def list_models(
     token_claims: TokenClaims = Depends(get_token_claims),
     tenant_id: str = Header(..., alias="tenant-id", description="Tenant ID"),
 ):
-    """Return the list of models available on the tenant's LiteLLM proxy.
+    """Return the list of models available to this tenant.
 
-    Proxies ``GET {litellm_proxy_url}/models`` and returns the standard
-    OpenAI-compatible response so the frontend can populate a model picker.
+    Priority: tenant config allowlist → LiteLLM proxy.
     """
     tenant_config = _tenant_repo.get_tenant_config(tenant_id)
     if not tenant_config:
         raise HTTPException(status_code=404, detail=f"Tenant not found: {tenant_id}")
 
+    # Priority 1: tenant-level allowlist overrides LiteLLM
+    if tenant_config.allowed_models:
+        logger.info(
+            "Serving tenant-level model allowlist for %s (%d models)",
+            tenant_id,
+            len(tenant_config.allowed_models),
+        )
+        return {
+            "object": "list",
+            "data": [
+                {"id": model_id, "object": "model"}
+                for model_id in tenant_config.allowed_models
+            ],
+        }
+
+    # Priority 2: proxy LiteLLM for the full list
+    logger.info("No tenant allowlist for %s — proxying LiteLLM /models", tenant_id)
     proxy_url = tenant_config.litellm_proxy_url.rstrip("/")
     api_key = tenant_config.litellm_api_key or ""
 

@@ -55,7 +55,14 @@ class AWSRDSPostgresAdapter(DatabaseAdapter):
                 # Fallback for comma-separated format (backwards compatibility)
                 mcp_server_urls = tenant_record.mcp_server_urls.split(",") if tenant_record.mcp_server_urls else []
                 mcp_server_urls = [url.strip() for url in mcp_server_urls if url.strip()]
-            
+
+            # Handle allowed_models - stored as JSON array string, NULL = no restriction
+            allowed_models_raw = getattr(tenant_record, 'allowed_models', None)
+            try:
+                allowed_models = json.loads(allowed_models_raw) if allowed_models_raw else None
+            except (json.JSONDecodeError, TypeError):
+                allowed_models = None
+
             # Create TenantConfig
             tenant_config = TenantConfig(
                 tenant_id=tenant_record.tenant_id,
@@ -66,7 +73,8 @@ class AWSRDSPostgresAdapter(DatabaseAdapter):
                 enable_fallback_agent=getattr(tenant_record, 'enable_fallback_agent', True),
                 fallback_agent_id=getattr(tenant_record, 'fallback_agent_id', None),
                 enable_secondary_agents=getattr(tenant_record, 'enable_secondary_agents', True),
-                max_secondary_agents=getattr(tenant_record, 'max_secondary_agents', 3)
+                max_secondary_agents=getattr(tenant_record, 'max_secondary_agents', 3),
+                allowed_models=allowed_models,
             )
             
             logger.info(f"Retrieved tenant config from AWS RDS: {tenant_id}")
@@ -104,7 +112,8 @@ class AWSRDSPostgresAdapter(DatabaseAdapter):
                 enable_fallback_agent=tenant_config.enable_fallback_agent,
                 fallback_agent_id=tenant_config.fallback_agent_id,
                 enable_secondary_agents=tenant_config.enable_secondary_agents,
-                max_secondary_agents=tenant_config.max_secondary_agents
+                max_secondary_agents=tenant_config.max_secondary_agents,
+                allowed_models=json.dumps(tenant_config.allowed_models) if tenant_config.allowed_models is not None else None,
             )
             
             db.add(tenant_record)
@@ -149,10 +158,7 @@ class AWSRDSPostgresAdapter(DatabaseAdapter):
             tenant_record.fallback_agent_id = tenant_config.fallback_agent_id
             tenant_record.enable_secondary_agents = tenant_config.enable_secondary_agents
             tenant_record.max_secondary_agents = tenant_config.max_secondary_agents
-            tenant_record.max_tokens = tenant_config.max_tokens
-            tenant_record.temperature = tenant_config.temperature
-            tenant_record.is_active = tenant_config.is_active
-            tenant_record.updated_at = datetime.utcnow()
+            tenant_record.allowed_models = json.dumps(tenant_config.allowed_models) if tenant_config.allowed_models is not None else None
             
             db.commit()
             
