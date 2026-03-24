@@ -2652,6 +2652,20 @@
             <input type="text" id="tenant-id" value="ihtenant1" />
           </label>
           <label>
+            Authentication Method
+            <select id="auth-method" onchange="toggleAuthFields()" style="
+                  padding: 0.5rem;
+                  background: var(--bg-tertiary);
+                  color: var(--text-primary);
+                  border: 1px solid var(--border);
+                  border-radius: 4px;
+                ">
+              <option value="keycloak">Keycloak (JWT Bearer)</option>
+              <option value="api_key">API Key (x-api-key)</option>
+              <option value="none">None (No Auth)</option>
+            </select>
+          </label>
+          <label id="keycloak-token-label">
             Keycloak Token
             <input type="text" id="keycloak-token" placeholder="Paste Keycloak Bearer token here..." />
             <small style="
@@ -2661,6 +2675,18 @@
                   margin-top: 0.25rem;
                 ">
               🔒 Paste token from Keycloak
+            </small>
+          </label>
+          <label id="api-key-label" style="display: none;">
+            API Key
+            <input type="text" id="api-key" placeholder="Enter your x-api-key..." />
+            <small style="
+                  color: var(--text-muted);
+                  font-size: 0.75rem;
+                  display: block;
+                  margin-top: 0.25rem;
+                ">
+              🔑 API key for x-api-key header
             </small>
           </label>
           <label>
@@ -2869,6 +2895,24 @@
     function toggleConfig() {
       const configPanel = document.getElementById('config-panel');
       configPanel.classList.toggle('collapsed');
+    }
+
+    // Toggle auth input fields based on selected method
+    function toggleAuthFields() {
+      const authMethod = document.getElementById('auth-method').value;
+      const keycloakLabel = document.getElementById('keycloak-token-label');
+      const apiKeyLabel = document.getElementById('api-key-label');
+
+      if (authMethod === 'keycloak') {
+        keycloakLabel.style.display = 'block';
+        apiKeyLabel.style.display = 'none';
+      } else if (authMethod === 'api_key') {
+        keycloakLabel.style.display = 'none';
+        apiKeyLabel.style.display = 'block';
+      } else {
+        keycloakLabel.style.display = 'none';
+        apiKeyLabel.style.display = 'none';
+      }
     }
 
     // Toggle step details collapsible section
@@ -5346,7 +5390,9 @@
       if (!message || isStreaming) return;
       const endpoint = document.getElementById('endpoint').value;
       const tenantId = document.getElementById('tenant-id').value;
+      const authMethod = document.getElementById('auth-method').value;
       const keycloakToken = document.getElementById('keycloak-token').value;
+      const apiKey = document.getElementById('api-key').value;
 
       // Add user message to UI
       addMessage('user', message);
@@ -5415,14 +5461,26 @@
           updatePresignedUrlStatus(true);
         }
 
+        // Build headers based on auth method
+        const headers = {
+          'Content-Type': 'application/json',
+          Accept: 'text/event-stream',
+          'tenant-id': tenantId,
+        };
+
+        if (authMethod === 'keycloak' && keycloakToken) {
+          headers['Authorization'] = 'Bearer ' + keycloakToken;
+          log(`Auth: Keycloak Bearer token`, 'data');
+        } else if (authMethod === 'api_key' && apiKey) {
+          headers['x-api-key'] = apiKey;
+          log(`Auth: x-api-key`, 'data');
+        } else if (authMethod === 'none') {
+          log(`Auth: None (disabled)`, 'data');
+        }
+
         const response = await fetch(endpoint, {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Accept: 'text/event-stream',
-            'tenant-id': tenantId,
-            Authorization: 'Bearer ' + keycloakToken,
-          },
+          headers: headers,
           body: JSON.stringify(requestBody),
         });
 

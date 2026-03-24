@@ -1,9 +1,12 @@
 """
 FastAPI security dependency for Integration Hub.
 
-Validates the incoming Bearer token (issued by canvas-web-core) using
-``validate_token()`` from the Keycloak module, runs the role-based decision
-check, and returns a ``TokenClaims`` object that endpoint handlers can consume.
+Supports multiple authentication methods controlled by ``AUTH_METHOD`` env var:
+
+  - ``keycloak`` (default): Full Keycloak JWT validation with RS256 signature,
+    audience, issuer, and expiry checks.
+  - ``api_key``: Simple x-api-key header validation against a configured list.
+  - ``none``: No authentication (local development only).
 
 Usage in an endpoint::
 
@@ -18,13 +21,21 @@ Usage in an endpoint::
         realm_id = token_claims.realm_id
         # Pass token_str downstream for OBO token exchange:
         subject_token = token_claims.token_str
+
+Environment variables
+---------------------
+AUTH_METHOD        Authentication method: keycloak | api_key | none
+                   Default: keycloak
+X_API_KEYS         Comma-separated list of valid API keys (required for api_key mode)
+KEYCLOAK_ENABLED   Legacy toggle (deprecated, use AUTH_METHOD=none instead)
 """
 
 import logging
+import os
 from dataclasses import dataclass, field
 
 from fastapi import Depends, HTTPException, status
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi.security import APIKeyHeader, HTTPAuthorizationCredentials, HTTPBearer
 
 from .keycloak import (
     KEYCLOAK_ENABLED,
@@ -32,11 +43,24 @@ from .keycloak import (
     validate_token,
 )
 
+# ── Authentication Configuration ────────────────────────────────────────────────
+AUTH_METHOD: str = os.getenv("AUTH_METHOD", "keycloak").lower().strip()
+
+X_API_KEYS: set[str] = {
+    k.strip()
+    for k in os.getenv("X_API_KEYS", "").split(",")
+    if k.strip()
+}
+
 logger = logging.getLogger(__name__)
 
-# Shared HTTPBearer scheme — FastAPI infers the OpenAPI security requirement from
-# this, so all endpoints that Depend on get_token_claims show the Authorize button.
+# ── Security Schemes ────────────────────────────────────────────────────────────
+# HTTPBearer for Keycloak JWT tokens
 _bearer = HTTPBearer(auto_error=True)
+_bearer_optional = HTTPBearer(auto_error=False)
+
+# APIKeyHeader for x-api-key authentication
+_api_key_header = APIKeyHeader(name="x-api-key", auto_error=False)
 
 
 @dataclass
@@ -73,41 +97,105 @@ def _extract_realm(payload: dict) -> str:
     return str(realm).strip() if realm else ""
 
 
-_bearer_optional = HTTPBearer(auto_error=False)
+def _resolve_auth_method() -> str:
+    """Determine the effective authentication method.
+
+    Priority:
+    1. AUTH_METHOD env var (keycloak | api_key | none)
+    2. Legacy KEYCLOAK_ENABLED=false maps to 'none'
+    3. Default: 'keycloak'
+    """
+    if AUTH_METHOD in ("keycloak", "api_key", "none"):
+        return AUTH_METHOD
+
+    if not KEYCLOAK_ENABLED:
+        return "none"
+
+    return "keycloak"
+
+
+def _get_bearer_dependency():
+    """Return appropriate bearer dependency based on auth method."""
+    method = _resolve_auth_method()
+    if method == "keycloak":
+        return _bearer
+    return _bearer_optional
 
 
 def get_token_claims(
-    credentials: HTTPAuthorizationCredentials | None = Depends(
-        _bearer if KEYCLOAK_ENABLED else _bearer_optional
-    ),
+    credentials: HTTPAuthorizationCredentials | None = Depends(_get_bearer_dependency),
+    api_key: str | None = Depends(_api_key_header),
 ) -> TokenClaims:
-    """FastAPI dependency — validates the Bearer token and returns verified claims.
+    """FastAPI dependency — validates auth based on AUTH_METHOD and returns claims.
 
-    When ``KEYCLOAK_ENABLED`` is ``false`` (env var), auth is bypassed and a
-    dummy ``TokenClaims`` is returned for local development.
+    Authentication methods (AUTH_METHOD env var):
+        keycloak (default): Full Keycloak JWT validation (RS256, audience, issuer, expiry)
+        api_key:            Simple x-api-key header validation
+        none:               No authentication (local dev only)
 
-    Steps:
-    1. Extract the raw token string from the ``Authorization: Bearer`` header.
-    2. Call ``validate_token()`` to verify signature, audience, issuer, and expiry.
-    3. Resolve ``realm_id`` and ``user_id`` from the decoded claims.
-    4. Call ``check_decision()`` for the role-based policy gate.
-    5. Return ``TokenClaims`` including the raw ``token_str`` for OBO exchange.
+    Legacy support:
+        KEYCLOAK_ENABLED=false is treated as AUTH_METHOD=none
 
     Raises:
-        HTTPException 401: Missing, malformed, expired, wrong-audience, or invalid JWT.
-        HTTPException 403: Role check denies the request.
-        HTTPException 400: ``realm_id`` or ``user_id`` cannot be resolved from claims.
+        HTTPException 401: Missing or invalid credentials.
+        HTTPException 403: Role check denies the request (keycloak mode only).
+        HTTPException 400: Required claims cannot be resolved (keycloak mode only).
     """
-    if not KEYCLOAK_ENABLED:
+    auth_method = _resolve_auth_method()
+
+    # ── AUTH_METHOD=none: No authentication ─────────────────────────────────────
+    if auth_method == "none":
         logger.warning(
-            "[AUTH] Keycloak authentication is DISABLED (KEYCLOAK_ENABLED=false). "
+            "[AUTH] Authentication is DISABLED (AUTH_METHOD=none). "
             "Do NOT use this in production."
         )
         return TokenClaims(
             realm_id="local",
-            user_id="local-dev-user",
+            user_id="anonymous",
             token_str="",
-            raw={},
+            raw={"auth_method": "none"},
+        )
+
+    # ── AUTH_METHOD=api_key: x-api-key header validation ────────────────────────
+    if auth_method == "api_key":
+        if not X_API_KEYS:
+            logger.error(
+                "[AUTH] AUTH_METHOD=api_key but X_API_KEYS is not configured"
+            )
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="API key authentication is not configured",
+            )
+
+        if not api_key:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Missing x-api-key header",
+                headers={"WWW-Authenticate": "ApiKey"},
+            )
+
+        if api_key not in X_API_KEYS:
+            logger.warning("[AUTH] Invalid API key provided (key hint: %s...)", api_key[:8])
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid API key",
+                headers={"WWW-Authenticate": "ApiKey"},
+            )
+
+        logger.info("[AUTH] API key authentication successful (key hint: %s...)", api_key[:8])
+        return TokenClaims(
+            realm_id="api-key",
+            user_id=f"api-key-user",
+            token_str="",
+            raw={"auth_method": "api_key"},
+        )
+
+    # ── AUTH_METHOD=keycloak: Full JWT validation ───────────────────────────────
+    if not credentials:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Missing Authorization header",
+            headers={"WWW-Authenticate": "Bearer"},
         )
 
     token = credentials.credentials.strip()
