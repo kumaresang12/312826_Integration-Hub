@@ -5395,7 +5395,15 @@
                 fullContent += `\n\n---\n**✅ ${stepDisplayName}** - Completed ${dur}\n🤖 Agent: ${agentName}\n`;
                 if (stepId) updateStepState(stepId, 'completed', durationMs, stepOutput);
                 if (stepOutput) {
-                  fullContent += stepOutput.trim().startsWith('<')
+                  // Output may be raw HTML, JSON {html_content, md_content}, or plain text
+                  let isHtmlOutput = stepOutput.trim().startsWith('<');
+                  if (!isHtmlOutput) {
+                    try {
+                      const _parsed = JSON.parse(stepOutput);
+                      isHtmlOutput = !!(_parsed.html_content || _parsed.md_content);
+                    } catch (_) {}
+                  }
+                  fullContent += isHtmlOutput
                     ? `\n📊 Output available - click step in workflow panel to view\n`
                     : `\n${stepOutput}\n`;
                 }
@@ -6185,8 +6193,15 @@
                     log(`📍 Step completed: ${stepName} via ${agentName} ${duration}`, 'event');
 
                     if (stepOutput) {
-                      // Check if output is HTML (starts with < tag)
-                      const isHTML = stepOutput.trim().startsWith('<');
+                      // Output may be raw HTML, JSON {html_content, md_content}, or plain text.
+                      // activity.py emits JSON when both formats are present.
+                      let isHTML = stepOutput.trim().startsWith('<');
+                      if (!isHTML) {
+                        try {
+                          const _p = JSON.parse(stepOutput);
+                          isHTML = !!(_p.html_content || _p.md_content);
+                        } catch (_) {}
+                      }
 
                       if (isHTML) {
                         // Don't render HTML in chat - it will be shown in modal
@@ -6869,7 +6884,13 @@
                         if (stepId) updateStepState(stepId, 'completed', durationMs, stepOutput);
 
                         if (stepOutput) {
-                          const isHTML = stepOutput.trim().startsWith('<');
+                          let isHTML = stepOutput.trim().startsWith('<');
+                          if (!isHTML) {
+                            try {
+                              const _p = JSON.parse(stepOutput);
+                              isHTML = !!(_p.html_content || _p.md_content);
+                            } catch (_) {}
+                          }
                           if (isHTML) {
                             log(
                               `🎨 HTML output received (${stepOutput.length} chars) - view in workflow panel`,
@@ -7493,7 +7514,13 @@
                           });
 
                           if (json.output) {
-                            const isHTML = json.output.trim().startsWith('<');
+                            let isHTML = json.output.trim().startsWith('<');
+                            if (!isHTML) {
+                              try {
+                                const _p = JSON.parse(json.output);
+                                isHTML = !!(_p.html_content || _p.md_content);
+                              } catch (_) {}
+                            }
                             console.log('🔍 DEBUG: isHTML =', isHTML);
 
                             if (isHTML) {
