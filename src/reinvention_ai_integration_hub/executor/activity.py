@@ -101,17 +101,20 @@ class ExecuteStepActivity(Activity):
         )
 
         try:
-            # Check if this agent has a direct API endpoint
-            logger.info(f"Agent config: {agent.config}")
-            logger.info(f"Agent api_endpoint: {agent.api_endpoint}")
-            logger.info(
-                f"Agent config http_method: {agent.config.get('http_method') if agent.config else 'No config'}"
-            )
-
-            if agent.api_endpoint and agent.config.get("http_method"):
-                logger.info(f"Calling agent {agent.agent_id} via direct API: {agent.api_endpoint}")
+            # Check if this agent has a direct API endpoint via runtime config
+            logger.info(f"Agent runtime: {agent.runtime}")
+            
+            api_endpoint = None
+            http_method = None
+            if agent.runtime and agent.runtime.get("http_config"):
+                http_config = agent.runtime["http_config"]
+                api_endpoint = http_config.get("base_url")
+                http_method = http_config.get("http_method") or http_config.get("method")  # Support both field names
+            
+            if api_endpoint and http_method:
+                logger.info(f"Calling agent {agent.agent_id} via direct API: {api_endpoint}")
                 output = await self._call_agent_api_directly(context)
-                model_used = f"direct-api:{agent.api_endpoint}"
+                model_used = f"direct-api:{api_endpoint}"
             else:
                 # Standard LiteLLM flow
                 # Build the task prompt
@@ -266,8 +269,8 @@ class ExecuteStepActivity(Activity):
         Returns:
             ChatCompletionRequest
         """
-        # Use litellm_model_name from agent, or fallback
-        model = agent.litellm_model_name or "gpt-4"
+        # Use model from runtime or fallback
+        model = agent.runtime.get("model") if agent.runtime else "gpt-4"
 
         # Extract temperature from agent config if available
         temperature = agent.config.get("temperature", 0.7)
@@ -378,7 +381,7 @@ class ExecuteStepActivity(Activity):
     async def _call_agent_api_directly(self, context: StepContext) -> str:
         """
         Call agent via direct HTTP API instead of LiteLLM proxy.
-        Dynamically prepares request body based on Content-Type from config.
+        Uses runtime.http_config for endpoint and configuration.
 
         Args:
             context: Step execution context
@@ -392,14 +395,26 @@ class ExecuteStepActivity(Activity):
         agent = context.agent
         step = context.step
 
-        # Extract step number
-        step_number = self._extract_step_number(step.step_number)
+        # Extract HTTP config from runtime
+        if not agent.runtime or not agent.runtime.get("http_config"):
+            raise ValueError(f"Agent {agent.agent_id} has no runtime HTTP configuration")
+        
+        http_config = agent.runtime["http_config"]
+        base_url = http_config.get("base_url")
+        endpoints = http_config.get("endpoints", {})
+        execute_path = endpoints.get("execute", {}).get("path", "/api/query")
+        http_method = http_config.get("http_method", "POST")
+        headers = http_config.get("headers", {})
+        timeout = http_config.get("timeout", 300)
+        
+        # Build full URL
+        api_url = f"{base_url}{execute_path}"
+        
+        logger.info(f"Direct API call to {api_url}")
+        logger.info(f"HTTP Method: {http_method}")
 
         # Build request payload
-        payload = {"query": step.description}  # , "ui_mode": "fast"
-
-        # Extract headers from agent config
-        headers = agent.config.get("headers", {})
+        payload = {"query": step.description}
 
         # Get Content-Type from headers (default to application/json)
         content_type = headers.get("Content-Type", "application/json")
@@ -407,8 +422,6 @@ class ExecuteStepActivity(Activity):
         # Prepare request body based on Content-Type
         payload_data, files = self._prepare_request_body(agent, step, content_type)
 
-        logger.info(f"Direct API call to {agent.api_endpoint}")
-        logger.info(f"Content-Type: {content_type}")
         logger.info(f"Payload: {payload_data}")
         if files:
             logger.info(f"Files: {list(files.keys())}")
@@ -421,8 +434,8 @@ class ExecuteStepActivity(Activity):
 
         # Build request kwargs dynamically based on content type
         request_kwargs = {
-            "url": agent.api_endpoint,
-            "timeout": 300,  # 5 minute timeout
+            "url": api_url,
+            "timeout": timeout,
         }
 
         if content_type_normalized == "multipart/form-data":
@@ -471,7 +484,7 @@ class ExecuteStepActivity(Activity):
         html_content = result.get("html_content", "")
         md_content = result.get("md_content", "")
 
-        logger.info(f"Agent API success: {step_number}")
+        logger.info(f"Agent API success for step: {step.step_id}")
         logger.info(
             f"Response contains - HTML: {len(html_content)} chars, MD: {len(md_content)} chars"
         )

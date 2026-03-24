@@ -28,24 +28,17 @@ def _record_to_agent(record: AgentRegistryTable) -> AgentRegistry:
         # Core Identity
         agent_id=record.agent_id,
         agent_name=record.agent_name,
+        display_name=record.display_name,
         agent_type=record.agent_type,
         provider=record.provider,
+        url=record.url,
+        protocol_version=record.protocol_version,
         
         # Agent Card (A2A Protocol)
         agent_card=record.agent_card,
         
-        # Connection Details
-        api_base=record.api_base,
-        api_endpoint=record.api_endpoint,
-        api_version=record.api_version,
-        
-        # Authentication
-        auth_type=record.auth_type or "api_key",
-        api_key_required=record.api_key_required,
-        
-        # Model/Agent Configuration
-        litellm_model_name=record.litellm_model_name,
-        config_json=record.config_json or {},
+        # Runtime Configuration
+        runtime=record.runtime,
         
         # Capabilities & Skills
         skills=record.skills,
@@ -56,9 +49,13 @@ def _record_to_agent(record: AgentRegistryTable) -> AgentRegistry:
         description=record.description,
         version=record.version or "1.0.0",
         tags=record.tags,
+        agent_metadata=record.agent_metadata or {},
         
         # Status & Lifecycle
+        status=record.status or "active",
         is_active=record.is_active,
+        registered_at=record.registered_at,
+        last_executed_at=record.last_executed_at,
         created_at=record.created_at,
         updated_at=record.updated_at
     )
@@ -183,32 +180,6 @@ class AgentRegistryRepository:
             logger.error(f"Error reading agents by provider: {str(e)}", exc_info=True)
             return []
     
-    def get_agent_by_litellm_model(self, litellm_model_name: str) -> Optional[AgentRegistry]:
-        """
-        Get agent by LiteLLM model name
-        
-        Args:
-            litellm_model_name: LiteLLM model format string (e.g., 'bedrock/anthropic.claude-3-5-sonnet')
-            
-        Returns:
-            AgentRegistry if found, None otherwise
-        """
-        try:
-            agent_record = self.db.query(AgentRegistryTable).filter(
-                AgentRegistryTable.litellm_model_name == litellm_model_name,
-                AgentRegistryTable.is_active == True
-            ).first()
-            
-            if not agent_record:
-                logger.warning(f"Agent not found for LiteLLM model: {litellm_model_name}")
-                return None
-            
-            return _record_to_agent(agent_record)
-            
-        except Exception as e:
-            logger.error(f"Error reading agent by litellm model: {str(e)}", exc_info=True)
-            return None
-    
     def get_agents_by_tags(self, tags: List[str], active_only: bool = True) -> List[AgentRegistry]:
         """
         Get agents that have any of the specified tags
@@ -251,28 +222,23 @@ class AgentRegistryRepository:
             True if successful, False otherwise
         """
         try:
+            from datetime import datetime
+            
             agent_record = AgentRegistryTable(
                 # Core Identity
                 agent_id=agent.agent_id,
                 agent_name=agent.agent_name,
+                display_name=agent.display_name,
                 agent_type=agent.agent_type,
                 provider=agent.provider,
+                url=agent.url,
+                protocol_version=agent.protocol_version,
                 
                 # Agent Card (A2A Protocol)
                 agent_card=agent.agent_card,
                 
-                # Connection Details
-                api_base=agent.api_base,
-                api_endpoint=agent.api_endpoint,
-                api_version=agent.api_version,
-                
-                # Authentication
-                auth_type=agent.auth_type,
-                api_key_required=agent.api_key_required,
-                
-                # Model/Agent Configuration
-                litellm_model_name=agent.litellm_model_name,
-                config_json=agent.config_json,
+                # Runtime Configuration
+                runtime=agent.runtime,
                 
                 # Capabilities & Skills
                 skills=agent.skills,
@@ -283,9 +249,12 @@ class AgentRegistryRepository:
                 description=agent.description,
                 version=agent.version,
                 tags=agent.tags,
+                agent_metadata=agent.agent_metadata,
                 
-                # Status
-                is_active=agent.is_active
+                # Status & Lifecycle
+                status=agent.status or "active",
+                is_active=agent.is_active,
+                registered_at=agent.registered_at or datetime.now()
             )
             
             self.db.add(agent_record)

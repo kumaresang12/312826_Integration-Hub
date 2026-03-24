@@ -1,0 +1,131 @@
+{
+  "assetType": "Agent",
+  "contributionType": "Deployed",
+  "stepName": "DataAnalyzer",
+  "description": "An intelligent data analysis agent that processes and analyzes structured data to generate insights",
+  "version": "1.0.0",
+  "publisher": "Accenture",
+  "license": "MIT",
+  "lastUpdated": "2026-03-23T10:00:00Z",
+  "domain": ["Analytics", "Data Science"],
+  "department": "Data Engineering",
+  "capabilities": ["data-analysis", "statistical-processing", "report-generation"],
+  "integration": ["REST API", "AWS S3"],
+  "category": [
+    {
+      "name": "Industry",
+      "values": ["Finance", "Healthcare", "Retail"]
+    }
+  ],
+  "usecases": [
+    {
+      "title": "Financial Data Analysis",
+      "description": "Analyzes financial data to identify trends and anomalies"
+    }
+  ],
+  "deployment": {
+    "service_endpoint": {
+      "base_url": "https://data-analyzer-api.example.com",
+      "protocol": "https",
+      "port": "443",
+      "timeout": {
+        "connect_seconds": "5",
+        "read_seconds": "300"
+      }
+    },
+    "invocation_endpoint": {
+      "type": "http",
+      "route": "/api/analyze"
+    },
+    "hasUI": {
+      "enabled": "false",
+      "config": {
+        "authentication": {
+          "type": "api_key",
+          "required": "true",
+          "headerName": "X-API-Key",
+          "prefix": "",
+          "tokenEndpoint": ""
+        }
+      }
+    }
+  },
+  "environment": {
+    "provider": "AWS Bedrock",
+    "endpoint": "https://bedrock-runtime.us-east-1.amazonaws.com",
+    "api_key": "ENV:AWS_API_KEY",
+    "model_deployment": "anthropic.claude-3-sonnet-20240229-v1:0",
+    "api_version": "2024-06-01",
+    "configuration": {
+      "temperature": "0.7",
+      "max_tokens": "4096"
+    }
+  },
+  "input_output": {
+    "input": {
+      "methods": ["POST"],
+      "content_type": "application/json",
+      "input_parameters": {
+        "required": [
+          {
+            "name": "query",
+            "type": "String",
+            "description": "The analysis query or instruction"
+          },
+          {
+            "name": "data",
+            "type": "Object",
+            "description": "The data to be analyzed"
+          }
+        ],
+        "optional": []
+      }
+    },
+    "output": {
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "response": {
+            "type": "string",
+            "description": "The analysis results and insights"
+          },
+          "metadata": {
+            "type": "object",
+            "description": "Additional metadata about the analysis"
+          }
+        },
+        "required": ["response"]
+      }
+    }
+  },
+  "packaging": {
+    "entrypoint": {
+      "type": "http",
+      "route": "/api/analyze",
+      "health_route": "/health"
+    },
+    "secrets": {
+      "required": [
+        {
+          "name": "API_KEY",
+          "description": "API key for authentication",
+          "value": "ENV:API_KEY"
+        }
+      ]
+    }
+  },
+  "runtime": {
+    "runtime_platforms": {
+      "supported": ["Amazon Bedrock Agentcore"],
+      "selected": "Amazon Bedrock Agentcore"
+    }
+  },
+  "roiAndValue": {
+    "pricing": {
+      "pricingModel": "usage-based",
+      "basePrice": "0",
+      "pricePerRun": "0.05",
+      "estimatedRunsPerMonth": "1000"
+    }
+  }
+}

@@ -52,16 +52,8 @@ class WorkflowMatchingService:
             "provider": agent.provider,
             # Agent Card (A2A Protocol)
             "agentCard": agent.agent_card,
-            # Connection Details
-            "apiBase": agent.api_base,
-            "apiEndpoint": agent.api_endpoint,
-            "apiVersion": agent.api_version,
-            # Authentication
-            "authType": agent.auth_type,
-            "apiKeyRequired": agent.api_key_required,
-            # Model/Agent Configuration
-            "litellmModelName": agent.litellm_model_name,
-            "configJson": agent.config_json,
+            # Runtime Configuration
+            "runtime": agent.runtime,
             # Capabilities & Skills
             "skills": agent.skills,
             "supportedInputModes": agent.supported_input_modes,
