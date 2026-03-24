@@ -2876,6 +2876,11 @@
     // ✅ WORKFLOW GENERATION FLAG - Tracks if workflow generation is complete
     let workflowStepsGenerated = false;
 
+    // ✅ PLAN APPROVAL FLAG - true only after planning_approved fires.
+    // Used to gate Run Phase / Run Step buttons so they cannot appear while
+    // a plan is still awaiting user review.
+    let isPlanApproved = false;
+
     // ✅ CHAT ID - Unique identifier for this chat session
     const chatId = `chat-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
 
@@ -3179,8 +3184,8 @@
         // Phase header
         const phaseHeaderDiv = document.createElement('div');
         phaseHeaderDiv.className = 'phase-container';
-        // Play button is shown only after the plan has been approved (execution workflow ID set)
-        const _showPhaseBtn = !!window.currentExecutionWorkflowId;
+        // Play button is shown only after the plan has been explicitly approved.
+        const _showPhaseBtn = isPlanApproved && !!window.currentExecutionWorkflowId;
         phaseHeaderDiv.innerHTML = `
             <div class="phase-header">
               <div class="phase-icon phase-${phaseNum}">P${phaseNum}</div>
@@ -3226,8 +3231,8 @@
           // Raw stepNumber from agent_match (e.g. "Step: 1") used for direct execution
           const _rawStepNumber = _am.stepNumber || stepId;
           const _escapedRawStep = _rawStepNumber.replace(/'/g, "\\'");
-          // Play button only visible after plan is approved
-          const _showStepBtn = !!window.currentExecutionWorkflowId;
+          // Play button only visible after plan is explicitly approved.
+          const _showStepBtn = isPlanApproved && !!window.currentExecutionWorkflowId;
           stepDiv.innerHTML = `
               <div class="step-marker">${globalStepIdx}</div>
               <div class="step-content" onclick="event.stopPropagation(); viewStepOutput('${escapedStepId}');" style="cursor:pointer;">
@@ -5202,6 +5207,7 @@
       stepAgentMatches = {}; // ✅ Clear agent matches tracking
       phaseData = {}; // ✅ Clear phase data
       provenJourneySteps = []; // ✅ Clear proven journey preview
+      isPlanApproved = false; // ✅ Reset plan approval gate
 
       // ✅ Reset conversation title
       const titleBar = document.getElementById('conversation-title-bar');
@@ -7068,7 +7074,8 @@
                   case 'planning_started':
                     log(`🗺️ Planning started — drafting integration plan…`, 'event');
                     if (json.message) log(`   ${json.message}`, 'data');
-                    // Clear stale execution ID early so play buttons don’t appear during re-planning
+                    // Clear approval flag and stale execution ID u2014 buttons hidden until plan is approved.
+                    isPlanApproved = false;
                     window.currentExecutionWorkflowId = null;
                     sessionStorage.removeItem('executionWorkflowId');
                     showPlanningThinkingState();
@@ -7090,9 +7097,11 @@
                     clearPlanningThinkingState();
                     // Store workflow_id so approve/reject messages carry it
                     window.currentPlanningWorkflowId = json.workflow_id;
-                    // Ensure stale execution ID is cleared (belt-and-suspenders alongside planning_started)
+                    // New plan awaiting review — hide play buttons until explicitly approved.
+                    isPlanApproved = false;
                     window.currentExecutionWorkflowId = null;
                     sessionStorage.removeItem('executionWorkflowId');
+
                     // Remove stale approved banner if user is modifying the plan
                     const _staleApprovedBanner = document.getElementById('plan-approved-banner');
                     if (_staleApprovedBanner) _staleApprovedBanner.remove();
@@ -7185,9 +7194,7 @@
                         'event'
                       );
                     }
-                    // ── End left panel render ─────────────────────────────────
-                    // Always re-render: ensures cleared currentExecutionWorkflowId
-                    // hides stale play buttons even when json.plan.phases is absent
+                    // Always re-render in case json.plan.phases was absent above
                     renderPlanStepDetails();
                     break;
                   }
@@ -7198,6 +7205,7 @@
                       'event'
                     );
                     window.currentPlanningWorkflowId = null;
+                    isPlanApproved = true;
                     console.log(
                       '[DEBUG planning_approved] full event:',
                       JSON.stringify(json, null, 2)
