@@ -94,7 +94,7 @@ jobs:
     with:
       # Working directory where the application source code is located
       # Prefixed automatically to dockerfile, docker-context, and k8s-manifests-path
-      working-directory: packages/integration-hub
+      working-directory: "."
 
       # ─────────────────────────────────────────────────────────────────────────
       # ENVIRONMENT CONFIGURATION
@@ -227,7 +227,8 @@ jobs:
 
       # Dry-run mode - preview deployment without making actual changes
       # Useful for validating manifests and seeing what would be deployed
-      dry-run: false
+      
+      dry-run: ${{ inputs.dry-run }}
 
     # Inherit all secrets from the calling workflow
     # This passes credentials or other secrets to the reusable workflow
