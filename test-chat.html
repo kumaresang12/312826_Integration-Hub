@@ -5841,9 +5841,24 @@
                     }
                     break;
 
+                  case 'thinking_status':
+                    // Progress indicator while thinking is being summarized
+                    if (json.content) {
+                      thinkingContent = '';
+                      ensureThinkingPanel();
+                      updateThinkingContent(json.content);
+                      window._thinkingWasSummarized = true;
+                      log(`🧠 Thinking status: ${json.content}`, 'event');
+                    }
+                    break;
+
                   case 'reasoning_content':
                     // Thinking/reasoning chunk - display in collapsible panel
                     if (json.content) {
+                      if (window._thinkingWasSummarized) {
+                        thinkingContent = '';
+                        window._thinkingWasSummarized = false;
+                      }
                       updateThinkingContent(json.content);
                       log(`🧠 Thinking chunk received (${json.content.length} chars)`, 'data');
                     }

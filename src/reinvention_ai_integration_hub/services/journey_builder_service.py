@@ -32,7 +32,7 @@ from fastapi import HTTPException
 from helpers.claude_skill_loader import load_journey_builder_skill
 from helpers.event_builder import EventBuilder, TaskResponse, TaskType
 from helpers.metadata_builder import MetadataBuilder
-from helpers.stream_response_builder import StreamResponseBuilder
+from helpers.stream_response_builder import StreamResponseBuilder, summarize_thinking
 from models.chat_completion import (
     AgenticState,
     ChatCompletionRequest,
@@ -1027,6 +1027,19 @@ class JourneyBuilderService:
                             try:
                                 _data = json.loads(_data_str)
                                 _formatted = _response_builder.format_for_client(_data)
+
+                                _pending_thinking = _response_builder.get_pending_thinking_summary()
+                                if _pending_thinking:
+                                    _summary = await summarize_thinking(
+                                        _pending_thinking,
+                                        litellm_base_url=tenant_config.litellm_proxy_url,
+                                        api_key=tenant_config.litellm_api_key or "",
+                                    )
+                                    yield _response_builder.format_sse_event({
+                                        "type": "reasoning_content",
+                                        "content": _summary,
+                                    })
+
                                 if _formatted:
                                     for _sse_event in _response_builder.buffer_content_event(
                                         _formatted
@@ -1039,6 +1052,29 @@ class JourneyBuilderService:
                         f"LLM stream error for tenant {tenant_id}: {_stream_err}",
                         exc_info=True,
                     )
+
+                # Safety net: if thinking was buffered but never marked complete
+                # (e.g. stream ended with only thinking + finish_reason on same
+                # chunk, or an empty-content delta was the only post-thinking signal),
+                # force-complete and emit the summary before flushing.
+                if (
+                    _response_builder.context.thinking_display_mode == "summarized"
+                    and _response_builder.context.raw_thinking_buffer
+                    and not _response_builder.context.thinking_complete
+                ):
+                    _response_builder.context.thinking_complete = True
+
+                _pending_thinking_final = _response_builder.get_pending_thinking_summary()
+                if _pending_thinking_final:
+                    _summary_final = await summarize_thinking(
+                        _pending_thinking_final,
+                        litellm_base_url=tenant_config.litellm_proxy_url,
+                        api_key=tenant_config.litellm_api_key or "",
+                    )
+                    yield _response_builder.format_sse_event({
+                        "type": "reasoning_content",
+                        "content": _summary_final,
+                    })
 
                 # Flush any remaining buffered content
                 _flush_events = _response_builder.flush_content_buffer()
@@ -1612,7 +1648,11 @@ class JourneyBuilderService:
                 raw_stream = connector.chat_completion_stream(request)
 
                 # ✅ Use response builder to wrap stream with metadata AND journey context tracking
-                async for chunk in response_builder.wrap_stream_with_context_tracking(raw_stream):
+                async for chunk in response_builder.wrap_stream_with_context_tracking(
+                    raw_stream,
+                    litellm_base_url=tenant_config.litellm_proxy_url,
+                    litellm_api_key=tenant_config.litellm_api_key or "",
+                ):
                     yield chunk
 
                 # ✅ PROACTIVE PREVIEW: If Stage 3 CTA (MethodOne/Custom buttons) detected,
