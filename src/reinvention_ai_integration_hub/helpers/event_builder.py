@@ -433,6 +433,44 @@ class EventBuilder:
         return {k: v for k, v in event.items() if v is not None}
 
     @staticmethod
+    def create_user_scoring_preference_event(
+        step_num: str,
+        step_payload: dict[str, Any],
+        current_weights: dict[str, Any],
+        is_reranked: bool = False,
+    ) -> dict[str, Any]:
+        """
+        Create a ``user-preference-scoring-{step_num}`` SSE event.
+
+        Emitted after each step's agent matching when
+        ``USER_SCORING_PREFERENCE_ENABLED=true``.  The FE uses it to render
+        per-step weight sliders so the user can adjust scoring weights and
+        trigger a re-rank.  Agent match details are intentionally excluded —
+        this event is purely a trigger for the preference-scoring UI.
+
+        When ``is_reranked=True`` the event confirms that the backend has
+        applied the user-supplied weights; the FE should mark the step as
+        re-ranked.
+
+        Args:
+            step_num:        Step identifier (e.g. "Step: 1").
+            step_payload:    Step dict with Phase / Step No. / Step Name / Description.
+            current_weights: Active ``ScoringWeights`` dict (tenant or user-supplied).
+            is_reranked:     True when the backend has applied user-override weights.
+
+        Returns:
+            SSE event dictionary.
+        """
+        return {
+            "type": f"user-preference-scoring-{step_num}",
+            "step_num": step_num,
+            "step_payload": step_payload,
+            "current_weights": current_weights,
+            "is_reranked": is_reranked,
+            "timestamp": time.time(),
+        }
+
+    @staticmethod
     def format_as_sse(event: dict[str, Any]) -> str:
         """
         Format event as Server-Sent Event

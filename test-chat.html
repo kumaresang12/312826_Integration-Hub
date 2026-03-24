@@ -2549,6 +2549,153 @@
     .agent-activity-bar.status-in_progress .activity-icon {
       animation: activity-pulse 1.8s ease-in-out infinite;
     }
+
+    /* -- User Scoring Preference Panel -- */
+    #scoring-pref-panel {
+      position: fixed;
+      top: 0;
+      right: 0;
+      width: 380px;
+      height: 100vh;
+      background: var(--bg-secondary);
+      border-left: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      z-index: 1200;
+      transform: translateX(100%);
+      transition: transform 0.28s cubic-bezier(0.4, 0, 0.2, 1);
+      box-shadow: -4px 0 24px rgba(0,0,0,0.25);
+    }
+    #scoring-pref-panel.open {
+      transform: translateX(0);
+    }
+    #scoring-pref-header {
+      padding: 14px 16px;
+      background: linear-gradient(135deg, var(--gradient-start), var(--gradient-end));
+      color: #fff;
+      font-size: 13px;
+      font-weight: 700;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-shrink: 0;
+    }
+    #scoring-pref-header button {
+      background: rgba(255,255,255,0.2);
+      border: none;
+      color: #fff;
+      width: 26px;
+      height: 26px;
+      border-radius: 50%;
+      cursor: pointer;
+      font-size: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    #scoring-pref-body {
+      flex: 1;
+      overflow-y: auto;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .pref-card {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px;
+      background: var(--bg-tertiary);
+    }
+    .pref-card .pref-step-title {
+      font-size: 13px;
+      font-weight: 700;
+      margin-bottom: 8px;
+      color: var(--accent);
+    }
+    .pref-card .pref-primary-agent {
+      font-size: 12px;
+      color: var(--text-secondary);
+      margin-bottom: 10px;
+      padding: 6px 10px;
+      background: rgba(16,185,129,0.12);
+      border-radius: 6px;
+      border-left: 3px solid var(--success);
+    }
+    .pref-card .pref-primary-agent strong { color: var(--success); }
+    .pref-slider-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 7px;
+      font-size: 12px;
+    }
+    .pref-slider-row label {
+      width: 155px;
+      flex-shrink: 0;
+      color: var(--text-secondary);
+    }
+    .pref-slider-row input[type=range] {
+      flex: 1;
+      accent-color: var(--accent);
+      height: 4px;
+    }
+    .pref-slider-row .pref-val {
+      width: 36px;
+      text-align: right;
+      font-weight: 700;
+      color: var(--text-primary);
+      font-size: 11px;
+    }
+    .pref-weight-sum {
+      font-size: 11px;
+      color: var(--text-muted);
+      text-align: right;
+      margin-top: 2px;
+    }
+    .pref-weight-sum.invalid { color: var(--error); font-weight: 700; }
+    .pref-rerank-btn {
+      margin-top: 10px;
+      width: 100%;
+      padding: 9px;
+      background: linear-gradient(135deg, var(--gradient-start), var(--gradient-end));
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      letter-spacing: 0.3px;
+    }
+    .pref-rerank-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .pref-rerank-status {
+      font-size: 11px;
+      margin-top: 6px;
+      color: var(--text-muted);
+      min-height: 14px;
+      text-align: center;
+    }
+    .pref-reranked-badge {
+      display: inline-block;
+      background: rgba(16,185,129,0.18);
+      color: var(--success);
+      font-size: 10px;
+      padding: 2px 7px;
+      border-radius: 4px;
+      margin-left: 6px;
+      font-weight: 700;
+    }
+    @keyframes reranked-flash {
+      0%   { box-shadow: 0 0 0 2px var(--success), 0 0 12px rgba(16,185,129,0.4); }
+      60%  { box-shadow: 0 0 0 2px var(--success), 0 0 12px rgba(16,185,129,0.4); }
+      100% { box-shadow: none; }
+    }
+    .reranked-flash {
+      animation: reranked-flash 2s ease-out forwards;
+    }
+    .step-agent-badge.reranked {
+      color: var(--success) !important;
+    }
   </style>
 </head>
 
@@ -2826,6 +2973,20 @@
 
     // ✅ CHAT ID - Unique identifier for this chat session
     const chatId = `chat-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+
+    // -- User Scoring Preference state --
+    // Keyed by step_num; stores { step_payload, original_weights } for re-rank.
+    const prefStore = {};
+
+    const WEIGHT_LABELS = {
+      skill_relevance:          'Skill Relevance',
+      input_mode_compatibility: 'Input Mode Compat.',
+      output_mode_compatibility:'Output Mode Compat.',
+      capability_fit:           'Capability Fit',
+      provider_fit:             'Provider Fit',
+      industry_alignment:       'Industry Alignment',
+      overall_alignment:        'Overall Alignment',
+    };
 
     // Auto-resize textarea
     messageInput.addEventListener('input', function () {
@@ -5341,6 +5502,237 @@
     }
     // ── End Thinking Panel ────────────────────────────────────────────────────
 
+    /**
+     * Handle a user-preference-scoring-{stepNum} SSE event.
+     * Creates or updates a preference card for that step in the side-panel.
+     */
+    function handleScoringPreferenceEvent(data) {
+      // Normalize step_num to bare digit string ("1", "2" …) regardless of
+      // whether the backend sends "1", "Step: 1", "Step:1", or 1 (integer).
+      const rawStepNum = String(data.step_num || '?');
+      const stepNum    = rawStepNum.match(/(\d+)/)?.[1] || rawStepNum;
+      const stepPayload = data.step_payload || {};
+      const stepName  = stepPayload['Step Name'] || `Step ${stepNum}`;
+      const weights   = data.current_weights || {};
+      const isReranked = !!data.is_reranked;
+
+      // Store step_payload so the re-rank POST can echo it back to the backend
+      prefStore[stepNum] = prefStore[stepNum] || {};
+      prefStore[stepNum].step_payload      = stepPayload;
+      prefStore[stepNum].original_weights  = { ...weights };
+
+      // Build or replace card
+      const cardId = `pref-card-${stepNum}`;
+      let card = document.getElementById(cardId);
+      if (!card) {
+        card = document.createElement('div');
+        card.className = 'pref-card';
+        card.id = cardId;
+        document.getElementById('scoring-pref-body').appendChild(card);
+      }
+
+      const rerankedBadge = isReranked
+        ? ' <span class="pref-reranked-badge">Re-ranked ✓</span>'
+        : '';
+
+      const sliderRows = Object.entries(WEIGHT_LABELS).map(([key, label]) => {
+        const pct = Math.round((weights[key] || 0) * 100);
+        return `
+          <div class="pref-slider-row">
+            <label for="pref-slider-${stepNum}-${key}">${label}</label>
+            <input type="range" id="pref-slider-${stepNum}-${key}"
+                   min="0" max="100" value="${pct}"
+                   oninput="prefSliderChange('${stepNum}')" />
+            <span class="pref-val" id="pref-val-${stepNum}-${key}">${pct}%</span>
+          </div>`;
+      }).join('');
+
+      card.innerHTML = `
+        <div class="pref-step-title">Step ${stepNum}: ${stepName}${rerankedBadge}</div>
+        ${sliderRows}
+        <div class="pref-weight-sum" id="pref-sum-${stepNum}">Sum: 100%</div>
+        <button class="pref-rerank-btn" id="pref-btn-${stepNum}"
+                onclick="prefSubmitRerank('${stepNum}')">
+          Apply My Weights &amp; Re-rank
+        </button>
+        <div class="pref-rerank-status" id="pref-status-${stepNum}"></div>`;
+
+      prefSumUpdate(stepNum);
+      document.getElementById('scoring-pref-panel').classList.add('open');
+
+      // On re-rank confirmation, mark the step card in the left panel
+      if (isReranked) {
+        markStepAsRerankedInLeftPanel(stepNum);
+      }
+
+      // Announce in the event log
+      if (!isReranked) {
+        log(`⚙️ Weight preferences available for Step ${stepNum}: "${stepName}"`, 'event');
+      } else {
+        log(`✅ Re-ranked Step ${stepNum} — weights applied, backend will use updated agent`, 'event');
+      }
+    }
+
+    /**
+     * After the backend confirms a re-rank (is_reranked=true), add a visible
+     * "↻ re-ranked" badge to the matching step card in the left panel and
+     * trigger a brief glow flash.
+     * Agent details are NOT available here — the backend owns the actual
+     * agent assignment via _apply_reranked_agents(); this is purely visual.
+     */
+    function markStepAsRerankedInLeftPanel(stepNum) {
+      const candidates = [`Step: ${stepNum}`, `Step:${stepNum}`, String(stepNum)];
+      let stepDiv = null;
+      for (const id of candidates) {
+        stepDiv = document.querySelector(`.workflow-step[data-step-id="${id}"]`);
+        if (stepDiv) break;
+      }
+      if (!stepDiv) {
+        document.querySelectorAll('.workflow-step').forEach(el => {
+          const badge = el.querySelector('.step-number-badge');
+          if (!badge) return;
+          const txt = badge.textContent.trim().replace(/^Step\s*:?\s*/i, '');
+          if (txt === String(stepNum)) stepDiv = el;
+        });
+      }
+      if (!stepDiv) return;
+
+      // Add re-ranked badge to the agent badge row (only once)
+      const agentBadge = stepDiv.querySelector('.step-agent-badge');
+      if (agentBadge && !agentBadge.querySelector('.pref-reranked-badge')) {
+        agentBadge.insertAdjacentHTML(
+          'beforeend',
+          ' <span class="pref-reranked-badge" style="font-size:9px;">↻ re-ranked</span>'
+        );
+        agentBadge.classList.add('reranked');
+      }
+
+      // Brief glow flash on the step content card
+      const contentEl = stepDiv.querySelector('.step-content');
+      if (contentEl) {
+        contentEl.classList.remove('reranked-flash');
+        void contentEl.offsetWidth; // force reflow to restart the animation
+        contentEl.classList.add('reranked-flash');
+        setTimeout(() => contentEl.classList.remove('reranked-flash'), 2100);
+      }
+    }
+
+    function prefSliderChange(stepNum) {
+      Object.keys(WEIGHT_LABELS).forEach(key => {
+        const slider = document.getElementById(`pref-slider-${stepNum}-${key}`);
+        const valEl  = document.getElementById(`pref-val-${stepNum}-${key}`);
+        if (slider && valEl) valEl.textContent = slider.value + '%';
+      });
+      prefSumUpdate(stepNum);
+    }
+
+    function prefSumUpdate(stepNum) {
+      let total = 0;
+      Object.keys(WEIGHT_LABELS).forEach(key => {
+        const s = document.getElementById(`pref-slider-${stepNum}-${key}`);
+        if (s) total += parseInt(s.value, 10);
+      });
+      const sumEl = document.getElementById(`pref-sum-${stepNum}`);
+      const btnEl = document.getElementById(`pref-btn-${stepNum}`);
+      if (sumEl) {
+        sumEl.textContent = `Sum: ${total}%`;
+        sumEl.className = `pref-weight-sum${Math.abs(total - 100) > 1 ? ' invalid' : ''}`;
+      }
+      if (btnEl) btnEl.disabled = Math.abs(total - 100) > 1;
+    }
+
+    async function prefSubmitRerank(stepNum) {
+      const stored = prefStore[stepNum];
+      if (!stored) return;
+
+      // Read slider values and build normalised overrides (sum must be exactly 1.0)
+      const raw = {};
+      let rawTotal = 0;
+      Object.keys(WEIGHT_LABELS).forEach(key => {
+        const s = document.getElementById(`pref-slider-${stepNum}-${key}`);
+        raw[key] = s ? parseInt(s.value, 10) / 100 : 0;
+        rawTotal += raw[key];
+      });
+
+      // Floating-point normalisation so Pydantic validator passes
+      const overrides = {};
+      const keys = Object.keys(raw);
+      let adj = 0;
+      keys.forEach((k, i) => {
+        if (i < keys.length - 1) {
+          overrides[k] = Math.round(raw[k] / rawTotal * 1000) / 1000;
+          adj += overrides[k];
+        } else {
+          overrides[k] = Math.round((1.0 - adj) * 1000) / 1000;
+        }
+      });
+
+      const statusEl = document.getElementById(`pref-status-${stepNum}`);
+      const btnEl    = document.getElementById(`pref-btn-${stepNum}`);
+      if (statusEl) statusEl.textContent = '⏳ Re-ranking…';
+      if (btnEl)    btnEl.disabled = true;
+
+      const endpoint = document.getElementById('endpoint').value;
+      const tenantId = document.getElementById('tenant-id').value;
+      const keycloakToken = document.getElementById('keycloak-token').value;
+
+      const body = {
+        chat_id: chatId,
+        messages: conversationHistory,
+        stream: true,
+        agentic_mode: false,
+        planning_mode: false,
+        user_scoring_overrides: overrides,
+        step_payload_for_rerank: stored.step_payload,
+      };
+
+      try {
+        const resp = await fetch(endpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'text/event-stream',
+            'tenant-id': tenantId,
+            Authorization: 'Bearer ' + keycloakToken,
+          },
+          body: JSON.stringify(body),
+        });
+
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+
+        const reader  = resp.body.getReader();
+        const decoder = new TextDecoder();
+        let buf = '';
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buf += decoder.decode(value, { stream: true });
+          const lines = buf.split('\n');
+          buf = lines.pop();
+          for (const line of lines) {
+            if (!line.startsWith('data: ')) continue;
+            const raw = line.slice(6).trim();
+            if (raw === '[DONE]') break;
+            try {
+              const ev = JSON.parse(raw);
+              if (ev.type && ev.type.startsWith('user-preference-scoring-')) {
+                handleScoringPreferenceEvent(ev);
+              }
+            } catch (_) { /* ignore parse errors */ }
+          }
+        }
+
+        if (statusEl) statusEl.textContent = '✅ Done — card updated above.';
+        log(`✅ Re-rank complete for Step ${stepNum}`, 'event');
+      } catch (err) {
+        if (statusEl) statusEl.textContent = `❌ Error: ${err.message}`;
+        if (btnEl)    btnEl.disabled = false;
+        log(`❌ Re-rank error for Step ${stepNum}: ${err.message}`, 'error');
+      }
+    }
+    // ── End User Scoring Preference ────────────────────────────────────────────
+
     async function sendMessage() {
       const message = messageInput.value.trim();
       if (!message || isStreaming) return;
@@ -6934,6 +7326,9 @@
                     }
 
                     // ── Re-render both panels with agent match data ─────────
+                    // Re-ranked agents are applied server-side via _apply_reranked_agents()
+                    // before this event is emitted, so execution_payload already contains
+                    // the correct agents — no frontend patching required.
                     renderPlanStepDetails();
                     renderTreeView();
 
@@ -7028,6 +7423,14 @@
                   // ── End Cluster 4 planning events ───────────────────────────
 
                   default:
+                    // ── User Scoring Preference events ────────────────────────────
+                    // Check FIRST (before the _started/_completed default handler)
+                    // because user-preference-scoring-* would otherwise fall through
+                    if (json.type && json.type.startsWith('user-preference-scoring-')) {
+                      handleScoringPreferenceEvent(json);
+                      break;
+                    }
+
                     // ✅ Check for dynamic step events (<stepname>_started, <stepname>_completed, etc.)
                     if (json.type) {
                       const stepEventSuffixes = [
@@ -7284,7 +7687,39 @@
     setStatus('connected', 'Ready');
     updatePendingDocsCount(); // ✅ Initialize pending docs count display
     log('Chat interface initialized', 'event');
+
+    // ── Scoring preference panel close ─────────────────────────────────────
+    // Note: the panel HTML lives *after* this <script> block, so we cannot use
+    // getElementById here — the element doesn't exist in the DOM yet.
+    // The button uses onclick="closeScoringPanel()" instead.
+    function closeScoringPanel() {
+      document.getElementById('scoring-pref-panel').classList.remove('open');
+
+      // Count how many steps were actually re-ranked in this session
+      const rerankedSteps = Object.keys(prefStore).filter(k => {
+        const card = document.getElementById(`pref-card-${k}`);
+        return card && card.querySelector('.pref-reranked-badge');
+      });
+
+      if (rerankedSteps.length > 0) {
+        log(`⚙️ Preference scoring complete — ${rerankedSteps.length} step(s) re-ranked: [${rerankedSteps.join(', ')}]. Continuing with updated agents.`, 'event');
+      } else {
+        log('⚙️ Preference scoring dismissed — no re-ranking applied. Continuing with original agents.', 'event');
+      }
+    }
   </script>
+
+  <!-- ── User Scoring Preference Panel ── -->
+  <div id="scoring-pref-panel">
+    <div id="scoring-pref-header">
+      <span>⚙️ Agent Weight Preferences</span>
+      <button id="scoring-pref-close" title="Close panel" onclick="closeScoringPanel()">✕</button>
+    </div>
+    <div id="scoring-pref-body">
+      <!-- Preference cards are injected dynamically -->
+    </div>
+  </div>
+
 </body>
 
 </html>

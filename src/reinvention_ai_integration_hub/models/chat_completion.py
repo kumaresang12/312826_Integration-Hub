@@ -6,6 +6,7 @@ from enum import Enum
 from typing import Any
 
 from pydantic import BaseModel, Field
+from models.tenant_config import UserScoringOverrides
 
 # ============================================================================
 # Agentic Workflow Enums and Models (RIAI-937)
@@ -196,6 +197,24 @@ class ChatCompletionRequest(BaseModel):
     journey_builder_mode: str | None = Field(
         default="conversational",
         description="Journey Builder interaction mode: 'conversational' (default, uses journey_builder.md) or 'form' (uses journey_builder_form.md)",
+    )
+
+    # User scoring preference (USER_SCORING_PREFERENCE_ENABLED feature)
+    user_scoring_overrides: UserScoringOverrides | None = Field(
+        None,
+        description=(
+            "Per-request scoring weight overrides. When USER_SCORING_PREFERENCE_ENABLED=true, "
+            "the FE sends these after the user adjusts the per-step weight sliders to trigger "
+            "a lightweight agent re-rank without a new LLM call."
+        ),
+    )
+    step_payload_for_rerank: dict | None = Field(
+        None,
+        description=(
+            "Step payload (Phase, Step No., Step Name, Description) echoed back from the "
+            "user-preference-scoring-{stepNum} SSE event.  Required alongside "
+            "user_scoring_overrides to identify which step to re-rank."
+        ),
     )
 
 

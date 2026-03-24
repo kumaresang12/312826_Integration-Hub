@@ -112,6 +112,13 @@ class JourneyBuilderService:
         # execute the same workflow without needing it embedded in chat content.
         self._active_planning_workflows: dict[str, str] = {}
 
+        # User-preference re-ranked agents.
+        # Keyed by "{tenant_id}::{bare_step_num}" (e.g. "ihtenant1::2").
+        # Populated by the re-rank intercept so approval and execution paths
+        # always use the user-chosen agent, regardless of what is embedded in
+        # the conversation-history EXECUTION_PAYLOAD comment.
+        self._user_reranked_agents: dict[str, dict] = {}
+
     def _inject_passthrough_prompt(self, request: ChatCompletionRequest) -> None:
         """Inject MCP passthrough system prompt into the request messages"""
         self._doc_processor.inject_passthrough_prompt(request)
@@ -247,6 +254,71 @@ class JourneyBuilderService:
 
             if not tenant_config:
                 raise HTTPException(status_code=404, detail=f"Tenant not found: {tenant_id}")
+
+            # ── User scoring preference re-rank intercept ─────────────────────────
+            # When USER_SCORING_PREFERENCE_ENABLED=true and the request carries both
+            # user_scoring_overrides and step_payload_for_rerank, skip the LLM entirely
+            # and re-rank that single step using the user-supplied weights.  The result
+            # is streamed back as a user-preference-scoring-{stepNum} SSE event so the
+            # FE can refresh only that step's agent card.
+            if (
+                os.getenv("USER_SCORING_PREFERENCE_ENABLED", "false").lower() == "true"
+                and getattr(request, "user_scoring_overrides", None) is not None
+                and getattr(request, "step_payload_for_rerank", None) is not None
+            ):
+                _step_payload = request.step_payload_for_rerank
+                _step_num = str(_step_payload.get("Step No.", "unknown"))
+                logger.info(
+                    f"[UserScoringPreference] Re-rank intercept for step '{_step_num}', "
+                    f"tenant: {tenant_id}"
+                )
+                try:
+                    _rerank_result = (
+                        await self.workflow_matching_service
+                        .get_serialised_matches_from_json_hybrid(
+                            workflow_payload=[_step_payload],
+                            tenant_id=tenant_id,
+                            model_name=os.getenv("AGENT_MATCHING_MODEL", "sonnet-4-5"),
+                            user_scoring_overrides=request.user_scoring_overrides,
+                        )
+                    )
+                    _rerank_matches = _rerank_result.get("matches", [])
+                    _rerank_weights = request.user_scoring_overrides.model_dump()
+                    _rerank_event = EventBuilder.create_user_scoring_preference_event(
+                        step_num=_step_num,
+                        step_payload=_step_payload,
+                        current_weights=_rerank_weights,
+                        is_reranked=True,
+                    )
+                    # ── Persist re-ranked agent so approval / execution paths use it ──
+                    # _step_num can be "Step: 2" or "2"; normalise to bare digit.
+                    _bare_step_m = re.search(r'\d+', _step_num)
+                    _bare_step = _bare_step_m.group(0) if _bare_step_m else _step_num
+                    _rerank_key = f"{tenant_id}::{_bare_step}"
+                    if _rerank_matches:
+                        self._user_reranked_agents[_rerank_key] = _rerank_matches[0]
+                        logger.info(
+                            f"[UserScoringPreference] Stored re-rank override for key '{_rerank_key}': "
+                            f"agent={_rerank_matches[0].get('primaryAgent', {}).get('agentName', '?')}"
+                        )
+                    yield f"data: {json.dumps(_rerank_event)}\n\n"
+                    logger.info(
+                        f"[UserScoringPreference] Re-rank complete for step '{_step_num}' — "
+                        f"{len(_rerank_matches)} agent(s) returned"
+                    )
+                except Exception as _rerank_exc:
+                    logger.error(
+                        f"[UserScoringPreference] Re-rank failed for step '{_step_num}': "
+                        f"{_rerank_exc}",
+                        exc_info=True,
+                    )
+                    _err_event = json.dumps({
+                        "type": f"user-preference-scoring-{_step_num}",
+                        "error": str(_rerank_exc),
+                    })
+                    yield f"data: {_err_event}\n\n"
+                yield "data: [DONE]\n\n"
+                return
 
             # HITL: if there is an active Temporal workflow paused waiting for a step
             # approval signal, intercept this message and route it as a signal.
@@ -420,6 +492,14 @@ class JourneyBuilderService:
 
                                 # Re-use execution payload from conversation context
                                 execution_payload = self._extract_matching_payload(request.messages)
+                                # Apply any user-preference re-ranks before re-embedding
+                                # the payload in the approval reply and before passing it
+                                # to the frontend.  This ensures the agent chosen by the
+                                # user is the one that executes, not the original match.
+                                if execution_payload:
+                                    execution_payload = self._apply_reranked_agents(
+                                        tenant_id, execution_payload
+                                    )
 
                                 # Emit legacy planning_approved event so the frontend
                                 # banner and agent-match hydration logic fire correctly.
@@ -557,6 +637,11 @@ class JourneyBuilderService:
                             if _exec_intent.should_execute:
                                 matching_payload = self._extract_matching_payload(request.messages)
                                 if matching_payload:
+                                    # Apply any user-preference re-ranks so the executor
+                                    # calls the agent the user actually chose.
+                                    matching_payload = self._apply_reranked_agents(
+                                        tenant_id, matching_payload
+                                    )
                                     logger.info(
                                         f"APPROVED workflow {_guard_wf_id} — routing to executor "
                                         f"for tenant {tenant_id}"
@@ -1142,6 +1227,11 @@ class JourneyBuilderService:
                                 "[PLANNING] Workflow %s — draft payload embedded, staying THINKING",
                                 wf.id,
                             )
+                        if _draft_payload:
+                            async for _pref_event in self._emit_user_scoring_preference_events(
+                                _draft_payload, tenant_id
+                            ):
+                                yield _pref_event
                         yield _emitter.thinking_in_progress()
 
                     elif (
@@ -1194,6 +1284,12 @@ class JourneyBuilderService:
                             yield _response_builder.format_sse_event(
                                 {"type": "content", "content": _final_comment}
                             )
+
+                        if _final_payload:
+                            async for _pref_event in self._emit_user_scoring_preference_events(
+                                _final_payload, tenant_id
+                            ):
+                                yield _pref_event
 
                         if _final_payload:
                             yield _emitter.thinking_completed()
@@ -1620,6 +1716,57 @@ class JourneyBuilderService:
         """Render a Workflow's plan as grouped-by-phase markdown. Shared by both plan paths."""
         return self._plan_parser.render_plan_markdown(wf)
 
+    async def _emit_user_scoring_preference_events(
+        self,
+        execution_payload: dict,
+        tenant_id: str,
+    ) -> AsyncIterator[str]:
+        """
+        Yield per-step ``user-preference-scoring-{stepNum}`` SSE events.
+
+        Only active when ``USER_SCORING_PREFERENCE_ENABLED=true``.  Each event
+        carries the step payload, the tenant's current ``ScoringWeights``, and
+        the initial ranked agents list so the FE can render per-step weight
+        sliders.  Sending back updated weights via ``user_scoring_overrides`` on
+        a subsequent streaming request triggers the re-rank intercept.
+        """
+        if os.getenv("USER_SCORING_PREFERENCE_ENABLED", "false").lower() != "true":
+            return
+
+        from models.tenant_config import ScoringWeights
+        try:
+            _tc_obj = self.tenant_repo.get_tenant_config(tenant_id)
+            current_weights = (
+                _tc_obj.scoring_weights.model_dump()
+                if _tc_obj and _tc_obj.scoring_weights
+                else ScoringWeights().model_dump()
+            )
+        except Exception as _exc:
+            logger.warning(
+                f"[UserScoringPreference] Could not load tenant scoring weights: {_exc}"
+            )
+            current_weights = ScoringWeights().model_dump()
+
+        for match in execution_payload.get("matches", []):
+            step_num = str(
+                match.get("stepNumber") or match.get("step_number", "unknown")
+            )
+            step_payload = {
+                "Phase": match.get("phase", ""),
+                "Step No.": step_num,
+                "Step Name": match.get("stepName") or match.get("step_name", ""),
+                "Description": (
+                    match.get("stepDescription") or match.get("step_description", "")
+                ),
+            }
+            pref_event = EventBuilder.create_user_scoring_preference_event(
+                step_num=step_num,
+                step_payload=step_payload,
+                current_weights=current_weights,
+                is_reranked=False,
+            )
+            yield f"data: {json.dumps(pref_event)}\n\n"
+
     async def _run_agent_matching_for_workflow(
         self, wf, tenant_id: str
     ) -> tuple[dict | None, int, int]:
@@ -1684,6 +1831,67 @@ class JourneyBuilderService:
     def _extract_matching_payload(self, messages) -> dict | None:
         """Extract agent-matching payload from any message."""
         return self._form_extractor.extract_matching_payload(messages)
+
+    def _apply_reranked_agents(self, tenant_id: str, payload: dict) -> dict:
+        """
+        Overlay any user-preference re-ranked agents onto an execution payload.
+
+        For each step in ``payload["matches"]``, checks whether the user submitted
+        a re-rank for that step (stored in ``self._user_reranked_agents`` during the
+        re-rank intercept).  If found, replaces ``primaryAgent``, ``primaryScore``,
+        ``secondaryAgents``, ``skills``, and ``justification`` with the re-ranked
+        values so the executor calls the agent the user actually chose.
+
+        The step-number key is normalised to a bare digit (e.g. ``"Step: 2"`` → ``"2"``)
+        on both sides so format differences don't cause mismatches.
+
+        Args:
+            tenant_id: Current tenant identifier.
+            payload:   Execution payload dict with a ``matches`` list.
+
+        Returns:
+            The same payload dict with re-ranked agents applied in-place.
+        """
+        if not self._user_reranked_agents:
+            return payload
+
+        patched = 0
+        for match in payload.get("matches", []):
+            raw_step = str(match.get("stepNumber") or match.get("step_number", ""))
+            m = re.search(r"\d+", raw_step)
+            if not m:
+                continue
+            bare = m.group(0)
+            key = f"{tenant_id}::{bare}"
+            override = self._user_reranked_agents.get(key)
+            if not override:
+                continue
+
+            # Replace only agent-assignment fields; preserve step-identity fields.
+            new_primary = override.get("primaryAgent") or override.get("agentMetadata")
+            if new_primary:
+                match["primaryAgent"]    = new_primary
+                match["agentMetadata"]   = new_primary        # normalizer reads both
+            if "primaryScore" in override:
+                match["primaryScore"]    = override["primaryScore"]
+            match["secondaryAgents"]     = override.get("secondaryAgents", [])
+            if override.get("skills"):
+                match["skills"]          = override["skills"]
+            if override.get("justification"):
+                match["justification"]   = override["justification"]
+
+            patched += 1
+            logger.info(
+                f"[UserScoringPreference] Applied re-rank override for step '{bare}' "
+                f"(tenant={tenant_id}): agent={new_primary.get('agentName', '?') if new_primary else '?'}"
+            )
+
+        if patched:
+            logger.info(
+                f"[UserScoringPreference] {patched} step(s) overridden with user-preference "
+                f"re-ranked agents for tenant '{tenant_id}'"
+            )
+        return payload
 
     def _try_extract_plan_steps(self, content: str) -> list[dict] | None:
         """Detect if the LLM output looks like a structured plan with phases/steps."""
@@ -2207,6 +2415,41 @@ class JourneyBuilderService:
         # ── Step 3: Emit the final context event (once at end) ──
         if context_event_to_emit:
             yield f"data: {json.dumps(context_event_to_emit)}\n\n"
+
+        # ── Step 3b: Emit user-preference-scoring event (step-wise + preference enabled) ──
+        if (
+            step_wise_matching
+            and context_event_to_emit
+            and os.getenv("USER_SCORING_PREFERENCE_ENABLED", "false").lower() == "true"
+        ):
+            _sw_step_num = str(context_event_to_emit.get("current_step", "unknown"))
+            _sw_step_payload = {
+                "Phase": "execution",
+                "Step No.": f"Step: {_sw_step_num}",
+                "Step Name": context_event_to_emit.get("step_name", ""),
+                "Description": context_event_to_emit.get("step_description", ""),
+            }
+            _sw_agent_matches = context_event_to_emit.get("agent_matches", [])
+            # The current step's match is the last entry added to the accumulated list
+            _sw_current_match = _sw_agent_matches[-1] if _sw_agent_matches else None
+            if _sw_current_match:
+                from models.tenant_config import ScoringWeights as _ScoringWeights
+                try:
+                    _sw_tc = self.tenant_repo.get_tenant_config(tenant_id)
+                    _sw_weights = (
+                        _sw_tc.scoring_weights.model_dump()
+                        if _sw_tc and _sw_tc.scoring_weights
+                        else _ScoringWeights().model_dump()
+                    )
+                except Exception:
+                    _sw_weights = _ScoringWeights().model_dump()
+                _sw_pref_event = EventBuilder.create_user_scoring_preference_event(
+                    step_num=_sw_step_num,
+                    step_payload=_sw_step_payload,
+                    current_weights=_sw_weights,
+                    is_reranked=False,
+                )
+                yield f"data: {json.dumps(_sw_pref_event)}\n\n"
 
         # ── Step 4: Check for CONTEXT_GATHERING form metadata and emit as separate event ──
         if content:
