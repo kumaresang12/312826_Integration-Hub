@@ -622,24 +622,6 @@ class MCPConnector:
                 if decoded_line.startswith("data: "):
                     data_content = decoded_line[6:]
                     if data_content.strip() != "[DONE]":
-                        # ONE-TIME PROBE: log first few chunks that contain
-                        # unexpected keys so we can confirm thinking field name
-                        try:
-                            import json as _json
-
-                            _probe = _json.loads(data_content)
-                            _choices = _probe.get("choices", [])
-                            if _choices:
-                                _delta = _choices[0].get("delta", {})
-                                _keys = set(_delta.keys()) - {"content", "role"}
-                                if _keys:
-                                    logger.warning(
-                                        "[THINKING_PROBE] Unexpected delta keys from LiteLLM: %s — delta sample: %s",
-                                        _keys,
-                                        {k: str(_delta[k])[:120] for k in _keys},
-                                    )
-                        except Exception:
-                            pass
                         yield f"data: {data_content}\n\n"
 
         yield "data: [DONE]\n\n"

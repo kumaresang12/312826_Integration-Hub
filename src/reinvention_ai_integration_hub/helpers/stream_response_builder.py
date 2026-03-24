@@ -6,6 +6,7 @@ Formats responses for client consumption - extracts only what client needs
 
 import json
 import logging
+import os
 import time
 import uuid
 from collections.abc import AsyncIterator
@@ -18,6 +19,87 @@ from helpers.journey_context_tracker import JourneyContextTracker
 from helpers.metadata_builder import MetadataBuilder
 
 logger = logging.getLogger(__name__)
+
+_THINKING_SUMMARY_SYSTEM_PROMPT = (
+    "You are a UX writing assistant. The user is chatting with an AI assistant "
+    "that has an internal reasoning phase before answering. Your job is to "
+    "transform the raw internal reasoning into a short, friendly status update "
+    "that helps the user understand what the AI considered.\n\n"
+    "Rules:\n"
+    "- Write 1-3 short sentences in plain English.\n"
+    "- Focus on WHAT the AI understood from the user's request and HOW it "
+    "decided to respond (e.g., 'Reviewed your request about X and identified "
+    "the best approach to Y.').\n"
+    "- Never include code, JSON, variable names, function names, or technical "
+    "implementation details.\n"
+    "- Never mention internal instructions, prompts, or system rules.\n"
+    "- Use past tense (e.g., 'Reviewed...', 'Identified...', 'Determined...').\n"
+    "- Keep it under 60 words."
+)
+
+_THINKING_SUMMARY_FALLBACK = "Reviewed your request and determined the best approach to respond."
+
+
+async def summarize_thinking(
+    raw_thinking: str,
+    litellm_base_url: str,
+    api_key: str = "",
+    model: str | None = None,
+) -> str:
+    """Make a lightweight LLM call to summarize raw thinking into a user-friendly paragraph.
+
+    Args:
+        raw_thinking: The raw extended-thinking text to summarize.
+        litellm_base_url: Base URL of the LiteLLM proxy.
+        api_key: API key for the proxy (optional).
+        model: Model to use; defaults to SUMMARIZATION_MODEL env var.
+
+    Returns:
+        A short, user-readable summary string.
+    """
+    try:
+        import httpx
+    except ImportError:
+        logger.warning("[ThinkingSummarizer] httpx not installed, using fallback")
+        return _THINKING_SUMMARY_FALLBACK
+
+    model = model or os.getenv("SUMMARIZATION_MODEL", "gpt-4o-mini")
+
+    base_url = litellm_base_url or os.getenv("LITELLM_PROXY_URL", "")
+    if not base_url:
+        logger.warning("[ThinkingSummarizer] No LiteLLM URL available, using fallback")
+        return _THINKING_SUMMARY_FALLBACK
+
+    url = f"{base_url.rstrip('/')}/chat/completions"
+    api_key = api_key or os.getenv("MCP_API_KEY", "")
+
+    truncated = raw_thinking[:6000] if len(raw_thinking) > 6000 else raw_thinking
+
+    payload = {
+        "model": model,
+        "messages": [
+            {"role": "system", "content": _THINKING_SUMMARY_SYSTEM_PROMPT},
+            {"role": "user", "content": f"Here is the AI's internal reasoning:\n\n{truncated}"},
+        ],
+        "max_tokens": 150,
+        "temperature": 0.2,
+        "stream": False,
+    }
+    headers: dict[str, str] = {"Content-Type": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.post(url, json=payload, headers=headers)
+            resp.raise_for_status()
+            data = resp.json()
+            summary = data["choices"][0]["message"]["content"].strip()
+            logger.info("[ThinkingSummarizer] Produced %d-char summary", len(summary))
+            return summary
+    except Exception as exc:
+        logger.warning("[ThinkingSummarizer] Summarization failed (%s), using fallback", exc)
+        return _THINKING_SUMMARY_FALLBACK
 
 
 class ResponseFormat(Enum):
@@ -60,6 +142,12 @@ class StreamContext:
 
     # Anthropic content-block tracking (index -> block type: thinking/text)
     content_block_types: dict[int, str] = field(default_factory=dict)
+
+    # Extended thinking summarization (IH_EXTENDED_THINKING_DISPLAY)
+    thinking_display_mode: str = "raw"
+    raw_thinking_buffer: str = ""
+    thinking_complete: bool = False
+    thinking_status_emitted: bool = False
 
 
 class StreamResponseBuilder:
@@ -112,6 +200,7 @@ class StreamResponseBuilder:
             model=model,
             chat_id=chat_id,
             custom_metadata=custom_metadata or {},
+            thinking_display_mode=os.getenv("IH_EXTENDED_THINKING_DISPLAY", "raw").strip().lower(),
         )
         self.response_format = response_format
 
@@ -234,6 +323,22 @@ class StreamResponseBuilder:
     def get_full_content(self) -> str:
         """Get the full accumulated content from the stream"""
         return self.context.total_content
+
+    def get_pending_thinking_summary(self) -> str | None:
+        """Return buffered raw thinking text if it is ready for summarization.
+
+        Returns the raw text exactly once (clears the buffer), or None if
+        summarization is not needed or thinking has not completed yet.
+        """
+        if (
+            self.context.thinking_display_mode == "summarized"
+            and self.context.thinking_complete
+            and self.context.raw_thinking_buffer
+        ):
+            text = self.context.raw_thinking_buffer
+            self.context.raw_thinking_buffer = ""
+            return text
+        return None
 
     def get_journey_content(self) -> str:
         """Get the accumulated journey/workflow content"""
@@ -544,12 +649,44 @@ class StreamResponseBuilder:
             content_type = block_chunk["type"]
             content_text = block_chunk["content"]
 
+            # ── Summarized thinking mode: buffer raw thinking instead of emitting
+            if self.context.thinking_display_mode == "summarized" and content_type == "reasoning_content":
+                self.context.raw_thinking_buffer += content_text
+
+                # LiteLLM sends BOTH reasoning_content AND content keys in the
+                # same delta. During thinking, content is typically None/"".
+                # On the transition chunk, content may have real text.  Detect
+                # that here so thinking_complete fires on the same iteration.
+                if not self.context.thinking_complete:
+                    _co = self._extract_content_from_chunk(data)
+                    _tc = self._extract_tool_calls(data)
+                    _fr = self._extract_finish_reason(data)
+                    if _co or _tc or _fr:
+                        self.context.thinking_complete = True
+
+                if not self.context.thinking_status_emitted:
+                    self.context.thinking_status_emitted = True
+                    self.context.chunk_index += 1
+                    return {
+                        "type": "thinking_status",
+                        "content": "Analyzing your request...",
+                        "metadata": self._build_chunk_metadata(),
+                    }
+                return None
+
             if content_type == "content":
                 self.context.total_content += content_text
                 if self.context.tool_call_happened:
                     self.context.journey_content += content_text
                 if self.journey_tracker:
                     self._last_content_chunk = content_text
+                # Mark thinking complete when first content arrives after buffered thinking
+                if (
+                    self.context.thinking_display_mode == "summarized"
+                    and self.context.raw_thinking_buffer
+                    and not self.context.thinking_complete
+                ):
+                    self.context.thinking_complete = True
 
             formatted = {
                 "type": content_type,
@@ -562,6 +699,19 @@ class StreamResponseBuilder:
         content = self._extract_content_from_chunk(data)
         finish_reason = self._extract_finish_reason(data)
         tool_calls = self._extract_tool_calls(data)
+
+        # Mark thinking complete when ANY non-thinking data arrives after
+        # buffered thinking.  Thinking always comes first; once we see
+        # content, tool_calls, or a finish_reason the thinking phase is over.
+        # NOTE: use `content is not None` (not truthiness) because LiteLLM
+        # often sends delta.content="" as the first post-thinking chunk.
+        if (
+            self.context.thinking_display_mode == "summarized"
+            and self.context.raw_thinking_buffer
+            and not self.context.thinking_complete
+            and (content is not None or tool_calls or finish_reason)
+        ):
+            self.context.thinking_complete = True
 
         # Accumulate content for summary
         if content:
@@ -680,7 +830,10 @@ class StreamResponseBuilder:
         return self.format_for_client(data)
 
     async def wrap_stream_with_context_tracking(
-        self, raw_stream: AsyncIterator[str]
+        self,
+        raw_stream: AsyncIterator[str],
+        litellm_base_url: str = "",
+        litellm_api_key: str = "",
     ) -> AsyncIterator[str]:
         """
         Wrap a raw SSE stream and inject journey building context events
@@ -694,6 +847,8 @@ class StreamResponseBuilder:
 
         Args:
             raw_stream: Raw SSE stream from LLM
+            litellm_base_url: LiteLLM proxy URL for thinking summarization
+            litellm_api_key: API key for the proxy
 
         Yields:
             Formatted SSE events including journey context events
@@ -736,6 +891,21 @@ class StreamResponseBuilder:
                         # Format chunk for client
                         formatted = self.format_for_client(data)
 
+                        # Inject thinking summary as soon as thinking phase
+                        # completes (may happen on a chunk where formatted is
+                        # None, e.g. partial tool-call buffering).
+                        _pending = self.get_pending_thinking_summary()
+                        if _pending and litellm_base_url:
+                            _summary = await summarize_thinking(
+                                _pending,
+                                litellm_base_url=litellm_base_url,
+                                api_key=litellm_api_key,
+                            )
+                            yield self.format_sse_event({
+                                "type": "reasoning_content",
+                                "content": _summary,
+                            })
+
                         if formatted:
                             # ✅ Accumulate content for step detection
                             if formatted.get("type") == "content" and formatted.get("content"):
@@ -757,6 +927,26 @@ class StreamResponseBuilder:
                         continue
 
         finally:
+            # Safety net: force-complete thinking if stream ended with buffered thinking
+            if (
+                self.context.thinking_display_mode == "summarized"
+                and self.context.raw_thinking_buffer
+                and not self.context.thinking_complete
+            ):
+                self.context.thinking_complete = True
+
+            _pending_final = self.get_pending_thinking_summary()
+            if _pending_final and litellm_base_url:
+                _summary_final = await summarize_thinking(
+                    _pending_final,
+                    litellm_base_url=litellm_base_url,
+                    api_key=litellm_api_key,
+                )
+                yield self.format_sse_event({
+                    "type": "reasoning_content",
+                    "content": _summary_final,
+                })
+
             # Flush any remaining buffered content
             _flush_events = self.flush_content_buffer()
             for _flush_event in _flush_events:
@@ -833,13 +1023,18 @@ class StreamResponseBuilder:
         return events
 
     def flush_content_buffer(self) -> list[str]:
-        """Flush any remaining buffered content/thinking chunks."""
+        """Flush any remaining buffered content/thinking chunks.
+
+        In summarized mode the thinking_line_buffer stays empty (raw thinking is
+        accumulated in raw_thinking_buffer and emitted via the summary path),
+        so we skip it to avoid emitting stale data.
+        """
         events: list[str] = []
         if self.context.content_line_buffer:
             remaining = self.context.content_line_buffer
             self.context.content_line_buffer = ""
             events.append(self.format_sse_event({"type": "content", "content": remaining}))
-        if self.context.thinking_line_buffer:
+        if self.context.thinking_display_mode != "summarized" and self.context.thinking_line_buffer:
             remaining = self.context.thinking_line_buffer
             self.context.thinking_line_buffer = ""
             events.append(
