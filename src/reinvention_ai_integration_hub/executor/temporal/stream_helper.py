@@ -262,7 +262,7 @@ class TemporalExecutionStreamHelper:
 
         # Resolve selected step_ids (mirrors JourneyExecutionWorkflow._resolve_selection)
         selected_ids: set[str] = set(step_selection.get("step_ids") or [])
-        phases = step_selection.get("phases") or []
+        phases = [str(p) for p in (step_selection.get("phases") or [])]
         if phases:
             for s in steps:
                 step_phase = s.phase or ""
@@ -271,6 +271,14 @@ class TemporalExecutionStreamHelper:
                         step_phase == p
                         or step_phase.startswith(p + ":")
                         or step_phase.startswith(p + " ")
+                        or (
+                            p.isdigit()
+                            and (
+                                step_phase == f"Phase {p}"
+                                or step_phase.startswith(f"Phase {p}:")
+                                or step_phase.startswith(f"Phase {p} ")
+                            )
+                        )
                     ):
                         selected_ids.add(s.step_id)
 
@@ -285,7 +293,7 @@ class TemporalExecutionStreamHelper:
         if not selected_ids:
             raw_phases = step_selection.get("phases") or []
             raw_step_ids = step_selection.get("step_ids") or []
-            requested_label = ", ".join(raw_phases + raw_step_ids) or "the requested selection"
+            requested_label = ", ".join([str(p) for p in raw_phases] + [str(s) for s in raw_step_ids]) or "the requested selection"
             independent_steps = [s for s in steps if not s.depends_on]
             last_independent = independent_steps[-1] if independent_steps else None
             available_phases = sorted({s.phase for s in steps if s.phase})
