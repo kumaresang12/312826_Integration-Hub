@@ -23,7 +23,7 @@ services:
       
       # LiteLLM Configuration (Update with your values)
       - LITELLM_PROXY_URL=${LITELLM_PROXY_URL:-http://litellm:4000}
-      - CHAT_MODEL=${CHAT_MODEL:-bedrock-claude-3-5-sonnet}
+      - CHAT_MODEL=${CHAT_MODEL:-auto}
       
       # Optional: Agentic Mode
       - AGENTIC_MODE_ENABLED=${AGENTIC_MODE_ENABLED:-true}

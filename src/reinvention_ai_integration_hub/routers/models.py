@@ -42,8 +42,11 @@ async def list_models(
         return {
             "object": "list",
             "data": [
-                {"id": model_id, "object": "model"}
-                for model_id in tenant_config.allowed_models
+                {"id": "auto", "object": "model"},
+                *(
+                    {"id": model_id, "object": "model"}
+                    for model_id in tenant_config.allowed_models
+                ),
             ],
         }
 
@@ -58,7 +61,12 @@ async def list_models(
         async with httpx.AsyncClient(timeout=10.0) as client:
             resp = await client.get(f"{proxy_url}/models", headers=headers)
             resp.raise_for_status()
-            return resp.json()
+            body = resp.json()
+            data = body.get("data", [])
+            # Prepend "auto" so it always appears first in the model list
+            if not any(m.get("id") == "auto" for m in data):
+                data = [{"id": "auto", "object": "model"}, *data]
+            return {**body, "data": data}
     except httpx.HTTPStatusError as exc:
         logger.error(
             "LiteLLM /models returned %s for tenant %s: %s",

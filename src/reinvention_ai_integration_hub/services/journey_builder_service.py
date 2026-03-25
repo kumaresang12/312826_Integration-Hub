@@ -168,9 +168,10 @@ class JourneyBuilderService:
 
             # Use client-supplied model if provided; fall back to env var.
             # If the tenant has an allowlist, validate the chosen model against it.
-            model_from_env = os.getenv("CHAT_MODEL", "bedrock-claude-3-5-sonnet")
+            # "auto" bypasses the allowlist — it is a routing keyword, not a real model ID.
+            model_from_env = os.getenv("CHAT_MODEL", "auto")
             chosen_model = request.model or model_from_env
-            if (
+            if chosen_model.lower() != "auto" and (
                 tenant_config.allowed_models
                 and chosen_model not in tenant_config.allowed_models
             ):
@@ -997,9 +998,10 @@ class JourneyBuilderService:
 
                 # Set model and inject journey_builder.md prompt.
                 # Validate against tenant allowlist if one is configured.
-                model_from_env = os.getenv("CHAT_MODEL", "bedrock-claude-3-5-sonnet")
+                # "auto" bypasses the allowlist — it is a routing keyword, not a real model ID.
+                model_from_env = os.getenv("CHAT_MODEL", "auto")
                 chosen_model = request.model or model_from_env
-                if (
+                if chosen_model.lower() != "auto" and (
                     tenant_config.allowed_models
                     and chosen_model not in tenant_config.allowed_models
                 ):

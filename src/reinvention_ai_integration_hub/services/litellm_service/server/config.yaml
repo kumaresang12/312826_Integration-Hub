@@ -203,6 +203,79 @@ model_list:
       model: together_ai/meta-llama/Llama-3-70b-chat-hf
       api_key: os.environ/TOGETHER_API_KEY
 
+  # ==================== AWS Bedrock Models (via IAM credentials) ====================
+  - model_name: bedrock-haiku-3
+    litellm_params:
+      model: bedrock/us.anthropic.claude-3-haiku-20240307-v1:0
+      aws_access_key_id: os.environ/AWS_ACCESS_KEY_ID
+      aws_secret_access_key: os.environ/AWS_SECRET_ACCESS_KEY
+      aws_region_name: os.environ/AWS_REGION_NAME
+
+  - model_name: bedrock-claude-3-7-sonnet
+    litellm_params:
+      model: bedrock/us.anthropic.claude-3-7-sonnet-20250219-v1:0
+      aws_access_key_id: os.environ/AWS_ACCESS_KEY_ID
+      aws_secret_access_key: os.environ/AWS_SECRET_ACCESS_KEY
+      aws_region_name: os.environ/AWS_REGION_NAME
+
+  - model_name: bedrock-sonnet-4
+    litellm_params:
+      model: bedrock/us.anthropic.claude-sonnet-4-20250514-v1:0
+      aws_access_key_id: os.environ/AWS_ACCESS_KEY_ID
+      aws_secret_access_key: os.environ/AWS_SECRET_ACCESS_KEY
+      aws_region_name: os.environ/AWS_REGION_NAME
+
+  # ==================== Anthropic Models (direct API, versioned IDs) ====================
+  - model_name: sonnet-4-5
+    litellm_params:
+      model: anthropic/claude-sonnet-4-5-20250929
+      api_key: os.environ/ANTHROPIC_API_KEY
+
+  - model_name: anthropic-sonnet-4-6
+    litellm_params:
+      model: anthropic/claude-sonnet-4-6
+      api_key: os.environ/ANTHROPIC_API_KEY
+
+  - model_name: anthropic-haiku-4-5
+    litellm_params:
+      model: anthropic/claude-haiku-4-5-20251001
+      api_key: os.environ/ANTHROPIC_API_KEY
+
+  # ==================== Auto Routing ====================
+  # Sending model="auto" activates LiteLLM's native complexity_router.
+  # The router scores each prompt in-process across 7 dimensions (no extra network call)
+  # and routes to the cheapest model that can handle the complexity tier.
+  #
+  # Tier boundaries (composite score 0–1):
+  #   SIMPLE    < 0.25    → claude-3-haiku     (Anthropic, fast & cheap)
+  #   MEDIUM    0.25–0.50 → sonnet-4-5         (Anthropic, capable)
+  #   COMPLEX   0.50–0.75 → anthropic-sonnet-4-6 (Anthropic, advanced)
+  #   REASONING ≥ 0.75    → anthropic-sonnet-4-6 (Anthropic, most capable)
+  #
+  # AWS migration: swap tier model names to those registered on the AWS LiteLLM instance.
+  - model_name: auto
+    litellm_params:
+      model: auto_router/complexity_router
+      complexity_router_config:
+        tiers:
+          SIMPLE:    claude-3-haiku
+          MEDIUM:    sonnet-4-5
+          COMPLEX:   anthropic-sonnet-4-6
+          REASONING: anthropic-sonnet-4-6
+        tier_boundaries:
+          simple_medium:     0.25
+          medium_complex:    0.50
+          complex_reasoning: 0.75
+        dimension_weights:
+          tokenCount:         0.10
+          codePresence:       0.30
+          reasoningMarkers:   0.27
+          technicalTerms:     0.25
+          simpleIndicators:   0.05
+          multiStepPatterns:  0.02
+          questionComplexity: 0.01
+      complexity_router_default_model: sonnet-4-5
+
 # ==================== MCP Servers ====================
 # MCP servers defined here are synced to the database via sync_config_to_db.py
 # These are tagged with mcp_info.source = "config" for tracking
