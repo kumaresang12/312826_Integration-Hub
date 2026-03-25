@@ -59,19 +59,21 @@ class AgentCardService:
         Returns:
             A2AAgentCard with all A2A-required fields
         """
-        # Build supported interfaces
+        # Build supported interfaces from runtime config
         interfaces = []
-        if agent.api_base:
+        if agent.runtime and agent.runtime.get("http_config"):
+            base_url = agent.runtime["http_config"].get("base_url")
+            if base_url:
+                interfaces.append(SupportedInterface(
+                    url=base_url,
+                    protocolBinding=ProtocolBinding.HTTP_JSON,
+                    protocolVersion=agent.protocol_version or "1.0"
+                ))
+        elif agent.url:
             interfaces.append(SupportedInterface(
-                url=agent.api_base,
+                url=agent.url,
                 protocolBinding=ProtocolBinding.HTTP_JSON,
-                protocolVersion="1.0"
-            ))
-        elif agent.api_endpoint:
-            interfaces.append(SupportedInterface(
-                url=agent.api_endpoint,
-                protocolBinding=ProtocolBinding.HTTP_JSON,
-                protocolVersion="1.0"
+                protocolVersion=agent.protocol_version or "1.0"
             ))
 
         # Build provider
@@ -123,13 +125,20 @@ class AgentCardService:
         if agent.agent_card and isinstance(agent.agent_card, dict):
             doc_url = agent.agent_card.get("documentationUrl")
 
+        # Get URL from runtime or fallback to url field
+        agent_url = None
+        if agent.runtime and agent.runtime.get("http_config"):
+            agent_url = agent.runtime["http_config"].get("base_url")
+        if not agent_url:
+            agent_url = agent.url
+
         return A2AAgentCard(
             agentId=agent.agent_id,
             name=agent.agent_name,
             description=agent.description or "",
             version=agent.version,
             supportedInterfaces=interfaces,
-            url=agent.api_base or agent.api_endpoint,
+            url=agent_url,
             provider=provider,
             capabilities=capabilities,
             skills=skills,

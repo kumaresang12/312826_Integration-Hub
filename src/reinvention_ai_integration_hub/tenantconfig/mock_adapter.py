@@ -4,10 +4,10 @@ Reads tenant configuration and agent registry from local JSON files
 instead of connecting to PostgreSQL. Activated via MOCK_CONFIG=true env var.
 
 Usage:
-    1. Start server with VPN to get real DB config printed on startup
-    2. Copy the printed config into tests/mock_config/mock_tenant_configs.json and tests/mock_config/mock_agents.json
+    1. Place tenant configs in config/sample_tenant_configs.json
+    2. Place agent registries in config/sample_agents.json
     3. Set MOCK_CONFIG=true in .env
-    4. Disconnect VPN and restart server - it will use local JSON files
+    4. Start the server - it will use local JSON files from config/
 """
 
 import json
@@ -21,9 +21,9 @@ from models.tenant_config import TenantConfig
 
 logger = logging.getLogger(__name__)
 
-# Default mock config directory relative to project root
+# Default config directory relative to project root
 _PROJECT_ROOT = Path(__file__).resolve().parents[3]  # tenantconfig -> reinvention_ai_integration_hub -> src -> project root
-_DEFAULT_MOCK_DIR = _PROJECT_ROOT / "tests" / "mock_config"
+_DEFAULT_CONFIG_DIR = _PROJECT_ROOT / "config"
 
 
 class MockConfigAdapter(DatabaseAdapter):
@@ -31,17 +31,17 @@ class MockConfigAdapter(DatabaseAdapter):
     Mock implementation of DatabaseAdapter that reads from local JSON files.
     
     Looks for:
-        - tests/mock_config/mock_tenant_configs.json  (tenant configurations)
-        - tests/mock_config/mock_agents.json          (agent registries)
+        - config/sample_tenant_configs.json  (tenant configurations)
+        - config/sample_agents.json          (agent registries)
     
     These files should mirror the exact structure returned by the cloud PostgreSQL DB.
     """
     
     def __init__(self):
         """Initialize Mock Config adapter"""
-        self.mock_dir = Path(os.getenv("MOCK_CONFIG_DIR", str(_DEFAULT_MOCK_DIR)))
-        self.tenant_configs_file = self.mock_dir / "mock_tenant_configs.json"
-        self.agents_file = self.mock_dir / "mock_agents.json"
+        self.config_dir = Path(os.getenv("MOCK_CONFIG_DIR", str(_DEFAULT_CONFIG_DIR)))
+        self.tenant_configs_file = self.config_dir / "sample_tenant_configs.json"
+        self.agents_file = self.config_dir / "sample_agents.json"
         
         logger.info(f"MockConfigAdapter initialized")
         logger.info(f"  Tenant configs file: {self.tenant_configs_file}")
@@ -194,6 +194,18 @@ class MockConfigAdapter(DatabaseAdapter):
             logger.error(f"Error updating mock tenant config: {e}")
             return False
     
+    def get_all_tenant_ids(self) -> list[str]:
+        """
+        Get all tenant IDs from mock JSON file
+        
+        Returns:
+            List of tenant ID strings
+        """
+        configs = self._load_tenant_configs()
+        tenant_ids = [c.get("tenant_id") for c in configs if c.get("tenant_id")]
+        logger.info(f"Retrieved {len(tenant_ids)} tenant IDs from mock")
+        return tenant_ids
+
     def close(self):
         """No-op for mock adapter"""
         logger.info("MockConfigAdapter closed (no-op)")

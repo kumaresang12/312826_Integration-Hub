@@ -249,43 +249,62 @@ def load_sample_data(config, load_samples=True):
                 agents = json.load(f)
             
             for agent in agents:
+                # Prepare agent data
+                agent_data = {
+                    'agent_id': agent.get('agent_id'),
+                    'agent_name': agent.get('agent_name'),
+                    'display_name': agent.get('display_name'),
+                    'agent_type': agent.get('agent_type'),
+                    'provider': agent.get('provider'),
+                    'url': agent.get('url'),
+                    'protocol_version': agent.get('protocol_version'),
+                    'agent_card': json.dumps(agent.get('agent_card')),
+                    'runtime': json.dumps(agent.get('runtime')),
+                    'skills': json.dumps(agent.get('skills')),
+                    'supported_input_modes': agent.get('supported_input_modes'),
+                    'supported_output_modes': agent.get('supported_output_modes'),
+                    'description': agent.get('description'),
+                    'version': agent.get('version', '1.0.0'),
+                    'tags': agent.get('tags'),
+                    'agent_metadata': json.dumps(agent.get('metadata', {})),
+                    'status': agent.get('status', 'active'),
+                    'registered_at': agent.get('registered_at'),
+                    'is_active': agent.get('is_active', True)
+                }
+                
                 # Convert Python lists/dicts to PostgreSQL compatible formats
                 cursor.execute("""
                     INSERT INTO agent_registry 
-                    (agent_id, agent_name, agent_type, provider, agent_card, api_base, api_endpoint, 
-                     api_version, auth_type, api_key_required, litellm_model_name, config_json, skills,
-                     supported_input_modes, supported_output_modes, description, version, tags, is_active)
+                    (agent_id, agent_name, display_name, agent_type, provider, url, protocol_version,
+                     agent_card, runtime, skills, supported_input_modes, supported_output_modes, 
+                     description, version, tags, agent_metadata, status, registered_at, is_active)
                     VALUES (
-                        %(agent_id)s, %(agent_name)s, %(agent_type)s, %(provider)s, %(agent_card)s, 
-                        %(api_base)s, %(api_endpoint)s, %(api_version)s, %(auth_type)s, %(api_key_required)s,
-                        %(litellm_model_name)s, %(config_json)s, %(skills)s, %(supported_input_modes)s,
-                        %(supported_output_modes)s, %(description)s, %(version)s, %(tags)s, %(is_active)s
+                        %(agent_id)s, %(agent_name)s, %(display_name)s, %(agent_type)s, 
+                        %(provider)s, %(url)s, %(protocol_version)s, %(agent_card)s, 
+                        %(runtime)s, %(skills)s, %(supported_input_modes)s,
+                        %(supported_output_modes)s, %(description)s, %(version)s, %(tags)s,
+                        %(agent_metadata)s, %(status)s, %(registered_at)s, %(is_active)s
                     )
                     ON CONFLICT (agent_id) DO UPDATE SET
                         agent_name = EXCLUDED.agent_name,
+                        display_name = EXCLUDED.display_name,
                         agent_type = EXCLUDED.agent_type,
                         provider = EXCLUDED.provider,
+                        url = EXCLUDED.url,
+                        protocol_version = EXCLUDED.protocol_version,
                         agent_card = EXCLUDED.agent_card,
-                        api_base = EXCLUDED.api_base,
-                        api_endpoint = EXCLUDED.api_endpoint,
-                        api_version = EXCLUDED.api_version,
-                        auth_type = EXCLUDED.auth_type,
-                        api_key_required = EXCLUDED.api_key_required,
-                        litellm_model_name = EXCLUDED.litellm_model_name,
-                        config_json = EXCLUDED.config_json,
+                        runtime = EXCLUDED.runtime,
                         skills = EXCLUDED.skills,
                         supported_input_modes = EXCLUDED.supported_input_modes,
                         supported_output_modes = EXCLUDED.supported_output_modes,
                         description = EXCLUDED.description,
                         version = EXCLUDED.version,
                         tags = EXCLUDED.tags,
+                        agent_metadata = EXCLUDED.agent_metadata,
+                        status = EXCLUDED.status,
+                        registered_at = EXCLUDED.registered_at,
                         is_active = EXCLUDED.is_active
-                """, {
-                    **agent,
-                    'agent_card': json.dumps(agent['agent_card']),
-                    'config_json': json.dumps(agent['config_json']),
-                    'skills': json.dumps(agent['skills'])
-                })
+                """, agent_data)
             conn.commit()
             print(f"✅ Loaded {len(agents)} agent(s)")
         else:

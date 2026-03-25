@@ -2,8 +2,11 @@
   {
     "agent_id": "single-agent-001",
     "agent_name": "Universal AI Agent",
+    "display_name": "Universal AI Agent",
     "agent_type": "hyperscalar",
     "provider": "universal_provider",
+    "url": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com",
+    "protocol_version": "1.0",
     "agent_card": {
       "name": "Universal AI Agent",
       "description": "A single agent with multiple advanced capabilities for demonstration and testing.",
@@ -88,18 +91,40 @@
         "file"
       ]
     },
-    "api_base": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com",
-    "api_endpoint": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com/api/query",
-    "api_version": "v1",
-    "auth_type": "api_key",
-    "api_key_required": true,
-    "litellm_model_name": "universal/ai-model",
-    "config_json": {
-      "http_method": "POST",
-      "headers": {
-        "Content-Type": "application/json",
-        "Accept": "application/json",
-        "X-API-KEY": "ihagentkey123"
+    "runtime": {
+      "type": "universal_provider",
+      "protocol": "http",
+      "http_config": {
+        "base_url": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com",
+        "endpoints": {
+          "execute": {
+            "path": "/api/query"
+          }
+        },
+        "http_method": "POST",
+        "headers": {
+          "Content-Type": "application/json",
+          "Accept": "application/json",
+          "X-API-KEY": "ihagentkey123"
+        },
+        "timeout": 300,
+        "auth": {
+          "type": "api_key",
+          "api_key": "ihagentkey123"
+        }
+      },
+      "input_schema": {
+        "query": {
+          "type": "string",
+          "required": true,
+          "description": "The query or instruction for the agent"
+        }
+      },
+      "output_schema": {
+        "response": {
+          "type": "string",
+          "description": "The agent's response"
+        }
       }
     },
     "skills": [
@@ -127,13 +152,20 @@
       "backup",
       "fallback"
     ],
+    "metadata": {},
+    "status": "active",
+    "registered_at": "2026-03-23T10:00:00.000000+00:00",
+    "last_executed_at": null,
     "is_active": true
   },
   {
     "agent_id": "architect-002",
     "agent_name": "Solutions Architect",
+    "display_name": "Solutions Architect",
     "agent_type": "framework",
     "provider": "aws_bedrock",
+    "url": "https://devops11.riai-le.accenture.com/riai/agent/architect",
+    "protocol_version": "1.0",
     "agent_card": {
       "name": "Solutions Architect",
       "description": "Senior Solutions/Software Architect with deep expertise in system design, architecture documentation, technology selection, API design, and infrastructure planning.",
@@ -195,18 +227,40 @@
       "defaultInputModes": ["text"],
       "defaultOutputModes": ["text"]
     },
-    "api_base": "https://devops11.riai-le.accenture.com/riai/agent/architect",
-    "api_endpoint": "https://devops11.riai-le.accenture.com/riai/agent/architect/api/query",
-    "api_version": "v1",
-    "auth_type": "api_key",
-    "api_key_required": true,
-    "litellm_model_name": "bedrock/architect-model",
-    "config_json": {
-      "http_method": "POST",
-      "headers": {
-        "Content-Type": "application/json",
-        "Accept": "application/json",
-        "X-API-KEY": "ihagentkey123"
+    "runtime": {
+      "type": "aws_bedrock",
+      "protocol": "http",
+      "http_config": {
+        "base_url": "https://devops11.riai-le.accenture.com/riai/agent/architect",
+        "endpoints": {
+          "execute": {
+            "path": "/api/query"
+          }
+        },
+        "http_method": "POST",
+        "headers": {
+          "Content-Type": "application/json",
+          "Accept": "application/json",
+          "X-API-KEY": "ihagentkey123"
+        },
+        "timeout": 300,
+        "auth": {
+          "type": "api_key",
+          "api_key": "ihagentkey123"
+        }
+      },
+      "input_schema": {
+        "query": {
+          "type": "string",
+          "required": true,
+          "description": "The query or instruction for the architect agent"
+        }
+      },
+      "output_schema": {
+        "response": {
+          "type": "string",
+          "description": "The agent's response"
+        }
       }
     },
     "skills": [
@@ -231,13 +285,20 @@
     "description": "Senior Solutions/Software Architect specializing in system design, architecture patterns, API design, cloud infrastructure, and technology evaluation.",
     "version": "1.0.0",
     "tags": ["architecture", "system-design", "api-design", "cloud", "enterprise"],
+    "metadata": {},
+    "status": "active",
+    "registered_at": "2026-03-23T10:00:00.000000+00:00",
+    "last_executed_at": null,
     "is_active": true
   },
   {
     "agent_id": "business-analyst-003",
     "agent_name": "Business Analyst",
+    "display_name": "Business Analyst",
     "agent_type": "framework",
     "provider": "aws_bedrock",
+    "url": "https://devops11.riai-le.accenture.com/riai/agent/business-analyst",
+    "protocol_version": "1.0",
     "agent_card": {
       "name": "Business Analyst",
       "description": "Senior Business Analyst with expertise in market research, competitive analysis, requirements gathering, project discovery, and business documentation.",
@@ -299,18 +360,40 @@
       "defaultInputModes": ["text"],
       "defaultOutputModes": ["text"]
     },
-    "api_base": "https://devops11.riai-le.accenture.com/riai/agent/business-analyst",
-    "api_endpoint": "https://devops11.riai-le.accenture.com/riai/agent/business-analyst/api/query",
-    "api_version": "v1",
-    "auth_type": "api_key",
-    "api_key_required": true,
-    "litellm_model_name": "bedrock/business-analyst-model",
-    "config_json": {
-      "http_method": "POST",
-      "headers": {
-        "Content-Type": "application/json",
-        "Accept": "application/json",
-        "X-API-KEY": "ihagentkey123"
+    "runtime": {
+      "type": "aws_bedrock",
+      "protocol": "http",
+      "http_config": {
+        "base_url": "https://devops11.riai-le.accenture.com/riai/agent/business-analyst",
+        "endpoints": {
+          "execute": {
+            "path": "/api/query"
+          }
+        },
+        "http_method": "POST",
+        "headers": {
+          "Content-Type": "application/json",
+          "Accept": "application/json",
+          "X-API-KEY": "ihagentkey123"
+        },
+        "timeout": 300,
+        "auth": {
+          "type": "api_key",
+          "api_key": "ihagentkey123"
+        }
+      },
+      "input_schema": {
+        "query": {
+          "type": "string",
+          "required": true,
+          "description": "The query or instruction for the business analyst agent"
+        }
+      },
+      "output_schema": {
+        "response": {
+          "type": "string",
+          "description": "The agent's response"
+        }
       }
     },
     "skills": [
@@ -335,13 +418,20 @@
     "description": "Senior Business Analyst specializing in market research, competitive analysis, requirements documentation, and business discovery.",
     "version": "1.0.0",
     "tags": ["business-analysis", "requirements", "market-research", "documentation"],
+    "metadata": {},
+    "status": "active",
+    "registered_at": "2026-03-23T10:00:00.000000+00:00",
+    "last_executed_at": null,
     "is_active": true
   },
   {
     "agent_id": "developer-004",
     "agent_name": "Senior Developer",
+    "display_name": "Senior Developer",
     "agent_type": "framework",
     "provider": "aws_bedrock",
+    "url": "https://devops11.riai-le.accenture.com/riai/agent/developer",
+    "protocol_version": "1.0",
     "agent_card": {
       "name": "Senior Developer",
       "description": "Senior Software Developer with expertise in code implementation, debugging, refactoring, design patterns, and engineering best practices.",
@@ -403,18 +493,40 @@
       "defaultInputModes": ["text"],
       "defaultOutputModes": ["text"]
     },
-    "api_base": "https://devops11.riai-le.accenture.com/riai/agent/developer",
-    "api_endpoint": "https://devops11.riai-le.accenture.com/riai/agent/developer/api/query",
-    "api_version": "v1",
-    "auth_type": "api_key",
-    "api_key_required": true,
-    "litellm_model_name": "bedrock/developer-model",
-    "config_json": {
-      "http_method": "POST",
-      "headers": {
-        "Content-Type": "application/json",
-        "Accept": "application/json",
-        "X-API-KEY": "ihagentkey123"
+    "runtime": {
+      "type": "aws_bedrock",
+      "protocol": "http",
+      "http_config": {
+        "base_url": "https://devops11.riai-le.accenture.com/riai/agent/developer",
+        "endpoints": {
+          "execute": {
+            "path": "/api/query"
+          }
+        },
+        "http_method": "POST",
+        "headers": {
+          "Content-Type": "application/json",
+          "Accept": "application/json",
+          "X-API-KEY": "ihagentkey123"
+        },
+        "timeout": 300,
+        "auth": {
+          "type": "api_key",
+          "api_key": "ihagentkey123"
+        }
+      },
+      "input_schema": {
+        "query": {
+          "type": "string",
+          "required": true,
+          "description": "The query or instruction for the developer agent"
+        }
+      },
+      "output_schema": {
+        "response": {
+          "type": "string",
+          "description": "The agent's response"
+        }
       }
     },
     "skills": [
@@ -439,13 +551,20 @@
     "description": "Senior Software Developer specializing in code implementation, debugging, refactoring, design patterns, and engineering best practices.",
     "version": "1.0.0",
     "tags": ["development", "coding", "debugging", "design-patterns", "quality"],
+    "metadata": {},
+    "status": "active",
+    "registered_at": "2026-03-23T10:00:00.000000+00:00",
+    "last_executed_at": null,
     "is_active": true
   },
   {
     "agent_id": "scrum-master-005",
     "agent_name": "Scrum Master",
+    "display_name": "Scrum Master",
     "agent_type": "framework",
     "provider": "aws_bedrock",
+    "url": "https://devops11.riai-le.accenture.com/riai/agent/scrum-master",
+    "protocol_version": "1.0",
     "agent_card": {
       "name": "Scrum Master",
       "description": "Senior Scrum Master / Agile Coach with expertise in story creation, epic management, sprint planning, retrospectives, and agile process facilitation.",
@@ -507,18 +626,40 @@
       "defaultInputModes": ["text"],
       "defaultOutputModes": ["text"]
     },
-    "api_base": "https://devops11.riai-le.accenture.com/riai/agent/scrum-master",
-    "api_endpoint": "https://devops11.riai-le.accenture.com/riai/agent/scrum-master/api/query",
-    "api_version": "v1",
-    "auth_type": "api_key",
-    "api_key_required": true,
-    "litellm_model_name": "bedrock/scrum-master-model",
-    "config_json": {
-      "http_method": "POST",
-      "headers": {
-        "Content-Type": "application/json",
-        "Accept": "application/json",
-        "X-API-KEY": "ihagentkey123"
+    "runtime": {
+      "type": "aws_bedrock",
+      "protocol": "http",
+      "http_config": {
+        "base_url": "https://devops11.riai-le.accenture.com/riai/agent/scrum-master",
+        "endpoints": {
+          "execute": {
+            "path": "/api/query"
+          }
+        },
+        "http_method": "POST",
+        "headers": {
+          "Content-Type": "application/json",
+          "Accept": "application/json",
+          "X-API-KEY": "ihagentkey123"
+        },
+        "timeout": 300,
+        "auth": {
+          "type": "api_key",
+          "api_key": "ihagentkey123"
+        }
+      },
+      "input_schema": {
+        "query": {
+          "type": "string",
+          "required": true,
+          "description": "The query or instruction for the scrum master agent"
+        }
+      },
+      "output_schema": {
+        "response": {
+          "type": "string",
+          "description": "The agent's response"
+        }
       }
     },
     "skills": [
@@ -543,13 +684,20 @@
     "description": "Senior Scrum Master / Agile Coach specializing in user story creation, epic management, sprint planning, and agile facilitation.",
     "version": "1.0.0",
     "tags": ["agile", "scrum", "sprint-planning", "user-stories", "retrospectives"],
+    "metadata": {},
+    "status": "active",
+    "registered_at": "2026-03-23T10:00:00.000000+00:00",
+    "last_executed_at": null,
     "is_active": true
   },
   {
     "agent_id": "tester-006",
     "agent_name": "QA Engineer",
+    "display_name": "QA Engineer",
     "agent_type": "framework",
     "provider": "aws_bedrock",
+    "url": "https://devops11.riai-le.accenture.com/riai/agent/tester",
+    "protocol_version": "1.0",
     "agent_card": {
       "name": "QA Engineer",
       "description": "Senior QA Engineer / Test Specialist with expertise in test strategy, test case design, quality assurance patterns, and defect analysis.",
@@ -611,18 +759,40 @@
       "defaultInputModes": ["text"],
       "defaultOutputModes": ["text"]
     },
-    "api_base": "https://devops11.riai-le.accenture.com/riai/agent/tester",
-    "api_endpoint": "https://devops11.riai-le.accenture.com/riai/agent/tester/api/query",
-    "api_version": "v1",
-    "auth_type": "api_key",
-    "api_key_required": true,
-    "litellm_model_name": "bedrock/qa-model",
-    "config_json": {
-      "http_method": "POST",
-      "headers": {
-        "Content-Type": "application/json",
-        "Accept": "application/json",
-        "X-API-KEY": "ihagentkey123"
+    "runtime": {
+      "type": "aws_bedrock",
+      "protocol": "http",
+      "http_config": {
+        "base_url": "https://devops11.riai-le.accenture.com/riai/agent/tester",
+        "endpoints": {
+          "execute": {
+            "path": "/api/query"
+          }
+        },
+        "http_method": "POST",
+        "headers": {
+          "Content-Type": "application/json",
+          "Accept": "application/json",
+          "X-API-KEY": "ihagentkey123"
+        },
+        "timeout": 300,
+        "auth": {
+          "type": "api_key",
+          "api_key": "ihagentkey123"
+        }
+      },
+      "input_schema": {
+        "query": {
+          "type": "string",
+          "required": true,
+          "description": "The query or instruction for the QA agent"
+        }
+      },
+      "output_schema": {
+        "response": {
+          "type": "string",
+          "description": "The agent's response"
+        }
       }
     },
     "skills": [
@@ -647,13 +817,20 @@
     "description": "Senior QA Engineer / Test Specialist specializing in test strategy, test case design, quality assurance, and defect analysis.",
     "version": "1.0.0",
     "tags": ["qa", "testing", "test-strategy", "defect-analysis", "quality-assurance"],
+    "metadata": {},
+    "status": "active",
+    "registered_at": "2026-03-23T10:00:00.000000+00:00",
+    "last_executed_at": null,
     "is_active": true
   },
   {
     "agent_id": "ui-developer-007",
     "agent_name": "UI Developer",
+    "display_name": "UI Developer",
     "agent_type": "framework",
     "provider": "aws_bedrock",
+    "url": "https://devops11.riai-le.accenture.com/riai/agent/ui-developer",
+    "protocol_version": "1.0",
     "agent_card": {
       "name": "UI Developer",
       "description": "UI Developer / Data Visualization Specialist who generates clean, fast-loading HTML visualizations and structured user interfaces.",
@@ -715,18 +892,40 @@
       "defaultInputModes": ["text"],
       "defaultOutputModes": ["text"]
     },
-    "api_base": "https://devops11.riai-le.accenture.com/riai/agent/ui-developer",
-    "api_endpoint": "https://devops11.riai-le.accenture.com/riai/agent/ui-developer/api/query",
-    "api_version": "v1",
-    "auth_type": "api_key",
-    "api_key_required": true,
-    "litellm_model_name": "bedrock/ui-developer-model",
-    "config_json": {
-      "http_method": "POST",
-      "headers": {
-        "Content-Type": "application/json",
-        "Accept": "application/json",
-        "X-API-KEY": "ihagentkey123"
+    "runtime": {
+      "type": "aws_bedrock",
+      "protocol": "http",
+      "http_config": {
+        "base_url": "https://devops11.riai-le.accenture.com/riai/agent/ui-developer",
+        "endpoints": {
+          "execute": {
+            "path": "/api/query"
+          }
+        },
+        "http_method": "POST",
+        "headers": {
+          "Content-Type": "application/json",
+          "Accept": "application/json",
+          "X-API-KEY": "ihagentkey123"
+        },
+        "timeout": 300,
+        "auth": {
+          "type": "api_key",
+          "api_key": "ihagentkey123"
+        }
+      },
+      "input_schema": {
+        "query": {
+          "type": "string",
+          "required": true,
+          "description": "The query or instruction for the UI developer agent"
+        }
+      },
+      "output_schema": {
+        "response": {
+          "type": "string",
+          "description": "The agent's response"
+        }
       }
     },
     "skills": [
@@ -751,13 +950,20 @@
     "description": "UI Developer / Data Visualization Specialist specializing in clean HTML visualizations, responsive design, and data presentation.",
     "version": "1.0.0",
     "tags": ["ui-development", "visualization", "html-css", "responsive-design"],
+    "metadata": {},
+    "status": "active",
+    "registered_at": "2026-03-23T10:00:00.000000+00:00",
+    "last_executed_at": null,
     "is_active": true
   },
   {
     "agent_id": "ux-expert-008",
     "agent_name": "UX Designer",
+    "display_name": "UX Designer",
     "agent_type": "framework",
     "provider": "aws_bedrock",
+    "url": "https://devops11.riai-le.accenture.com/riai/agent/ux-expert",
+    "protocol_version": "1.0",
     "agent_card": {
       "name": "UX Designer",
       "description": "Senior UX Designer / UI Expert with expertise in user experience design, wireframing, prototyping, front-end specifications, and usability optimization.",
@@ -819,18 +1025,40 @@
       "defaultInputModes": ["text"],
       "defaultOutputModes": ["text"]
     },
-    "api_base": "https://devops11.riai-le.accenture.com/riai/agent/ux-expert",
-    "api_endpoint": "https://devops11.riai-le.accenture.com/riai/agent/ux-expert/api/query",
-    "api_version": "v1",
-    "auth_type": "api_key",
-    "api_key_required": true,
-    "litellm_model_name": "bedrock/ux-designer-model",
-    "config_json": {
-      "http_method": "POST",
-      "headers": {
-        "Content-Type": "application/json",
-        "Accept": "application/json",
-        "X-API-KEY": "ihagentkey123"
+    "runtime": {
+      "type": "aws_bedrock",
+      "protocol": "http",
+      "http_config": {
+        "base_url": "https://devops11.riai-le.accenture.com/riai/agent/ux-expert",
+        "endpoints": {
+          "execute": {
+            "path": "/api/query"
+          }
+        },
+        "http_method": "POST",
+        "headers": {
+          "Content-Type": "application/json",
+          "Accept": "application/json",
+          "X-API-KEY": "ihagentkey123"
+        },
+        "timeout": 300,
+        "auth": {
+          "type": "api_key",
+          "api_key": "ihagentkey123"
+        }
+      },
+      "input_schema": {
+        "query": {
+          "type": "string",
+          "required": true,
+          "description": "The query or instruction for the UX designer agent"
+        }
+      },
+      "output_schema": {
+        "response": {
+          "type": "string",
+          "description": "The agent's response"
+        }
       }
     },
     "skills": [
@@ -855,6 +1083,10 @@
     "description": "Senior UX Designer / UI Expert specializing in user experience design, wireframing, prototyping, and design systems.",
     "version": "1.0.0",
     "tags": ["ux-design", "ui-design", "wireframing", "prototyping", "design-systems"],
+    "metadata": {},
+    "status": "active",
+    "registered_at": "2026-03-23T10:00:00.000000+00:00",
+    "last_executed_at": null,
     "is_active": true
   }
 ]

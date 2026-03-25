@@ -48,6 +48,7 @@ class HITLHandler:
         empty.
         """
         resolved: set[str] = set(step_ids)
+        phases = [str(p) for p in phases]  # normalise — callers may pass ints from JSON
         if phases:
             for s in steps:
                 step_phase = s.get("phase") or ""
@@ -56,6 +57,14 @@ class HITLHandler:
                         step_phase == p
                         or step_phase.startswith(p + ":")
                         or step_phase.startswith(p + " ")
+                        or (
+                            p.isdigit()
+                            and (
+                                step_phase == f"Phase {p}"
+                                or step_phase.startswith(f"Phase {p}:")
+                                or step_phase.startswith(f"Phase {p} ")
+                            )
+                        )
                     ):
                         sid = s.get("step_id")
                         if sid:
@@ -70,19 +79,27 @@ class HITLHandler:
 
     def get_hitl_config(self, step_dict: dict[str, Any]) -> HITLStepConfig | None:
         """
-        Extract HITL configuration from a step's agent_metadata.configJson.
+        Extract HITL configuration from a step's agent_metadata.runtime.http_config.hitl.
         Returns None if the step has no HITL config or requires_approval=False.
         """
         agent_meta = step_dict.get("agent_metadata") or {}
-        config_json = agent_meta.get("configJson") or agent_meta.get("config") or {}
-        if isinstance(config_json, str):
-            import json as _json
-
-            try:
-                config_json = _json.loads(config_json)
-            except Exception:
-                return None
-        hitl_raw = config_json.get("hitl")
+        
+        # Extract from runtime.http_config (new schema)
+        runtime = agent_meta.get("runtime") or {}
+        http_config = runtime.get("http_config") or {}
+        hitl_raw = http_config.get("hitl")
+        
+        # Fallback to legacy configJson for backward compatibility
+        if not hitl_raw:
+            config_json = agent_meta.get("configJson") or agent_meta.get("config") or {}
+            if isinstance(config_json, str):
+                import json as _json
+                try:
+                    config_json = _json.loads(config_json)
+                except Exception:
+                    config_json = {}
+            hitl_raw = config_json.get("hitl")
+        
         if not hitl_raw or not hitl_raw.get("requires_approval"):
             return None
         try:

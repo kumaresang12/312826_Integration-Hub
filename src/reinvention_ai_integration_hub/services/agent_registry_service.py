@@ -206,27 +206,6 @@ class AgentRegistryService:
         """
         return self.get_agents_by_type("a2a", active_only=active_only, use_cache=use_cache)
     
-    def get_agent_by_litellm_model(self, litellm_model_name: str) -> Optional[AgentRegistry]:
-        """
-        Get agent by LiteLLM model name
-        
-        Args:
-            litellm_model_name: LiteLLM model format string (e.g., 'bedrock/anthropic.claude-3-5-sonnet')
-            
-        Returns:
-            AgentRegistry if found, None otherwise
-        """
-        # Check cache first
-        self._refresh_cache_if_needed()
-        
-        if self._all_agents_cache is not None:
-            for agent in self._all_agents_cache:
-                if agent.litellm_model_name == litellm_model_name and agent.is_active:
-                    return agent
-            return None
-        
-        return self.repository.get_agent_by_litellm_model(litellm_model_name)
-    
     def get_agents_by_tags(self, tags: List[str], active_only: bool = True, use_cache: bool = True) -> List[AgentRegistry]:
         """
         Get agents that have any of the specified tags

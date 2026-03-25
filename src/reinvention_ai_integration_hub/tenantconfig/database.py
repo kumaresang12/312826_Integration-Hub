@@ -64,24 +64,17 @@ class AgentRegistryTable(Base):
     # Core Identity
     agent_id = Column(String(100), primary_key=True)
     agent_name = Column(String(255), nullable=False)
+    display_name = Column(String(255), nullable=True)  # NEW: Display name for UI
     agent_type = Column(String(50), nullable=False)  # 'hyperscalar', 'framework', 'a2a'
     provider = Column(String(100), nullable=False)   # aws_bedrock, azure_ai_foundry, vertex_ai, langgraph, crewai
+    url = Column(String(500), nullable=True)  # NEW: Agent URL
+    protocol_version = Column(String(50), nullable=True)  # NEW: Protocol version
     
     # Agent Card (A2A Protocol)
     agent_card = Column(JSONB, nullable=True)  # A2A Agent Card with capabilities, skills, endpoints
     
-    # Connection Details
-    api_base = Column(String(500), nullable=True)     # Base URL for LiteLLM api_base
-    api_endpoint = Column(String(500), nullable=True) # Full API endpoint for direct invocation
-    api_version = Column(String(50), nullable=True)   # API version (e.g., '2024-08-01-preview')
-    
-    # Authentication
-    auth_type = Column(String(50), default='api_key')  # api_key, oauth, iam, none
-    api_key_required = Column(Boolean, default=True)
-    
-    # Model/Agent Configuration
-    litellm_model_name = Column(String(255), nullable=True)  # LiteLLM model format
-    config_json = Column(JSONB, nullable=True)               # Provider-specific config
+    # Runtime Configuration
+    runtime = Column(JSONB, nullable=True)  # Complete runtime configuration
     
     # Capabilities & Skills
     skills = Column(JSONB, nullable=True)                    # Agent skills for A2A discovery
@@ -92,9 +85,13 @@ class AgentRegistryTable(Base):
     description = Column(Text, nullable=True)
     version = Column(String(50), default='1.0.0')
     tags = Column(ARRAY(Text), nullable=True)  # Tags for categorization
+    agent_metadata = Column(JSONB, default={})  # Additional metadata (renamed from 'metadata' to avoid SQLAlchemy conflict)
     
     # Status & Lifecycle
+    status = Column(String(50), default='active')  # NEW: Agent status
     is_active = Column(Boolean, default=True)
+    registered_at = Column(DateTime, nullable=True)  # NEW: Registration timestamp
+    last_executed_at = Column(DateTime, nullable=True)  # NEW: Last execution timestamp
     created_at = Column(DateTime, default=func.now())
     updated_at = Column(DateTime, default=func.now(), onupdate=func.now())
 
