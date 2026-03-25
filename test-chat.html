@@ -7418,6 +7418,132 @@
                       }
                     }
 
+                    // ── planning_approved (standard envelope) ────────────────
+                    if (eventName === 'planning_approved') {
+                      const paData = json.data || {};
+                      log(
+                        `✅ Plan approved | workflow_id: ${paData.workflow_id} | state: ${paData.state}`,
+                        'event'
+                      );
+                      window.currentPlanningWorkflowId = null;
+                      console.log(
+                        '[DEBUG planning_approved] full event:',
+                        JSON.stringify(json, null, 2)
+                      );
+                      console.log(
+                        '[DEBUG phaseData at approval time]:',
+                        JSON.stringify(phaseData, null, 2)
+                      );
+
+                      const _execPayload = paData.execution_payload;
+                      if (_execPayload && Array.isArray(_execPayload.matches)) {
+                        log(
+                          `   🎯 Populating ${_execPayload.matches.length} agent matches into plan steps`,
+                          'data'
+                        );
+                        const _matchByName = {};
+                        const _matchByStep = {};
+                        _execPayload.matches.forEach((m) => {
+                          const _key = m.stepName || m.step_name;
+                          if (_key) {
+                            _matchByName[_key.toLowerCase()] = m;
+                            const _bare = _key.replace(/^step\s*:\s*\d+\s*:\s*/i, '').trim();
+                            if (_bare && _bare.toLowerCase() !== _key.toLowerCase())
+                              _matchByName[_bare.toLowerCase()] = m;
+                          }
+                          if (m.stepNumber != null) {
+                            _matchByStep[m.stepNumber] = m;
+                            const _numMatch = String(m.stepNumber).match(/(\d+)/);
+                            if (_numMatch) _matchByStep[parseInt(_numMatch[1], 10)] = m;
+                          }
+                        });
+                        const _totalPayload = _execPayload.matches.length;
+                        const _totalInPhaseData = Object.values(phaseData).reduce(
+                          (s, p) => s + p.steps.length, 0
+                        );
+                        if (_totalPayload !== _totalInPhaseData) {
+                          log(
+                            `⚠️ Plan mismatch: phaseData=${_totalInPhaseData} steps, payload=${_totalPayload} — rebuilding from payload`,
+                            'event'
+                          );
+                          phaseData = {};
+                          _execPayload.matches.forEach((m, idx) => {
+                            const phaseStr = m.phase || '';
+                            const phaseMatch = phaseStr.match(/Phase\s+(\d+)(?:\s*:\s*(.+))?/i);
+                            const phaseKey = phaseMatch ? phaseMatch[1] : '1';
+                            const phaseName = phaseMatch?.[2]?.trim() || phaseStr || 'Phase 1';
+                            if (!phaseData[phaseKey]) {
+                              phaseData[phaseKey] = { phase_name: phaseName, steps: [] };
+                            }
+                            const _snm = m.stepNumber ? String(m.stepNumber).match(/(\d+)/) : null;
+                            const stepNum = _snm ? parseInt(_snm[1]) : (idx + 1);
+                            phaseData[phaseKey].steps.push({
+                              step_num: stepNum,
+                              step_name: m.step_name || m.stepName || `Step ${stepNum}`,
+                              step_full_name: m.stepNumber || `Step: ${stepNum}`,
+                              step_description: m.step_description || m.stepDescription || '',
+                              agent_match: m,
+                            });
+                          });
+                          Object.values(phaseData).forEach((p) =>
+                            p.steps.sort((a, b) => a.step_num - b.step_num)
+                          );
+                        }
+
+                        Object.values(phaseData).forEach((phase) => {
+                          phase.steps.forEach((step) => {
+                            const key = (step.step_name || '').toLowerCase();
+                            const hit = _matchByName[key] || _matchByStep[step.step_num];
+                            if (hit) {
+                              step.agent_match = hit;
+                              if (!step.step_description) {
+                                step.step_description =
+                                  hit.step_description || hit.stepDescription || '';
+                              }
+                            }
+                          });
+                        });
+                        console.log('[DEBUG _matchByName keys]:', Object.keys(_matchByName));
+                        console.log('[DEBUG _matchByStep keys]:', Object.keys(_matchByStep));
+                      }
+
+                      if (paData.workflow_id) {
+                        window.currentExecutionWorkflowId = paData.workflow_id;
+                        sessionStorage.setItem('executionWorkflowId', paData.workflow_id);
+                        log(`⚡ Execute workflow ID set: ${paData.workflow_id}`, 'event');
+                      }
+
+                      renderPlanStepDetails();
+                      renderTreeView();
+                      workflowGenerationComplete = true;
+
+                      const _wc = document.getElementById('workflow-content');
+                      if (_wc && !document.getElementById('plan-approved-banner')) {
+                        const _banner = document.createElement('div');
+                        _banner.id = 'plan-approved-banner';
+                        _banner.style.cssText =
+                          'display:flex;align-items:center;gap:8px;padding:10px 14px;' +
+                          'margin-bottom:12px;border-radius:8px;background:rgba(34,197,94,0.12);' +
+                          'border:1px solid rgba(34,197,94,0.35);color:#22c55e;font-size:0.85rem;font-weight:600;';
+                        _banner.innerHTML = `✅ Plan <strong>APPROVED</strong> — Workflow <code style="font-size:0.8rem">${paData.workflow_id}</code> · State: <strong>${paData.state}</strong>`;
+                        _wc.insertBefore(_banner, _wc.firstChild);
+                      }
+                      break;
+                    }
+
+                    // ── execution_payload_ready (standard envelope) ───────────
+                    if (eventName === 'execution_payload_ready') {
+                      const eprData = json.data || {};
+                      log(
+                        `▶ Execution payload ready | workflow_id: ${eprData.workflow_id}`,
+                        'event'
+                      );
+                      window.currentExecutionWorkflowId = eprData.workflow_id;
+                      renderPlanStepDetails();
+                      renderTreeView();
+                      break;
+                    }
+
                     // ── Render the activity bar in chat ─────────────────────
                     const actBar = document.createElement('div');
                     actBar.className = `agent-activity-bar status-${st}`;
@@ -7706,21 +7832,6 @@
                     );
                     window.currentPlanningWorkflowId = null;
                     break;
-
-                  // Temporary shim: emitted by the server immediately after
-                  // planning_approved, standing in for the canvas sending its own
-                  // execution_payload_ready event. Remove when canvas integration lands.
-                  case 'execution_payload_ready': {
-                    log(
-                      `▶ Execution payload ready | workflow_id: ${json.workflow_id}`,
-                      'event'
-                    );
-                    window.currentExecutionWorkflowId = json.workflow_id;
-                    // Re-render plan panels so play buttons appear
-                    renderPlanStepDetails();
-                    renderTreeView();
-                    break;
-                  }
 
                   case 'workflow_state_transition': {
                     const fromState = json.from_state || null;
