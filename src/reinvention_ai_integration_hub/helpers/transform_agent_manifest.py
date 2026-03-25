@@ -24,11 +24,15 @@ USAGE:
     
     Combine options:
         python transform_agent_manifest.py <manifest.json> -o output.json --load-db --report
+    
+    With marketplace info:
+        python transform_agent_manifest.py <manifest.json> --marketplace config/example_marketplace_agents.json --load-db
 
 REQUIREMENTS:
     - Filled riai_agent_manifest.json (not the template with empty values)
     - DATABASE_URL environment variable set (for --load-db option)
     - psycopg2 installed (for --load-db option)
+    - example_marketplace_agents.json (optional, for marketplace_info field)
 
 EXAMPLE:
     python src/reinvention_ai_integration_hub/helpers/transform_agent_manifest.py \\
@@ -108,10 +112,11 @@ class AgentManifestTransformer:
         "skill": "framework",
     }
     
-    def __init__(self):
+    def __init__(self, marketplace_agents: Optional[List[Dict[str, Any]]] = None):
         self.missing_fields = []
         self.derived_fields = []
         self.warnings = []
+        self.marketplace_agents = marketplace_agents or []
     
     def transform(self, manifest: Dict[str, Any]) -> Dict[str, Any]:
         """Transform manifest to agent registry format."""
@@ -156,6 +161,9 @@ class AgentManifestTransformer:
         agent["registered_at"] = datetime.now(timezone.utc).isoformat()
         agent["last_executed_at"] = None
         agent["is_active"] = True
+        
+        # Marketplace info (if available)
+        agent["marketplace_info"] = self._get_marketplace_info(manifest)
         
         return agent
     
@@ -553,6 +561,27 @@ class AgentManifestTransformer:
         
         return tags
     
+    def _get_marketplace_info(self, manifest: Dict[str, Any]) -> Dict[str, Any]:
+        """Match and retrieve marketplace info for this agent."""
+        if not self.marketplace_agents:
+            self.warnings.append("No marketplace agents provided, marketplace_info will be empty")
+            return {}
+        
+        # Try to match by stepName
+        step_name = manifest.get("stepName", "")
+        if not step_name:
+            self.warnings.append("No stepName found, cannot match marketplace info")
+            return {}
+        
+        # Find matching marketplace agent
+        for marketplace_agent in self.marketplace_agents:
+            if marketplace_agent.get("stepName") == step_name:
+                self.derived_fields.append(f"marketplace_info matched for '{step_name}'")
+                return marketplace_agent
+        
+        self.warnings.append(f"No marketplace info found for agent '{step_name}'")
+        return {}
+    
     def get_report(self) -> str:
         """Generate transformation report."""
         report = []
@@ -627,6 +656,27 @@ def load_agent_to_database(agent_data: Dict[str, Any]) -> bool:
         conn = psycopg2.connect(**db_params)
         cur = conn.cursor()
         
+        # Check if marketplace_info column exists, create if not
+        cur.execute("""
+            SELECT column_name 
+            FROM information_schema.columns 
+            WHERE table_name = 'agent_registry' 
+            AND column_name = 'marketplace_info'
+        """)
+        
+        if not cur.fetchone():
+            print("⚙️  Creating marketplace_info column...")
+            cur.execute("""
+                ALTER TABLE agent_registry 
+                ADD COLUMN marketplace_info JSONB DEFAULT '{}'::jsonb
+            """)
+            cur.execute("""
+                CREATE INDEX IF NOT EXISTS idx_agent_registry_marketplace_info 
+                ON agent_registry USING GIN (marketplace_info)
+            """)
+            conn.commit()
+            print("✅ marketplace_info column created")
+        
         # Check if agent exists
         cur.execute("SELECT agent_id FROM agent_registry WHERE agent_id = %s", (agent_data['agent_id'],))
         existing = cur.fetchone()
@@ -643,11 +693,13 @@ def load_agent_to_database(agent_data: Dict[str, Any]) -> bool:
             INSERT INTO agent_registry (
                 agent_id, agent_name, display_name, agent_type, provider, url, protocol_version,
                 agent_card, runtime, skills, supported_input_modes, supported_output_modes,
-                description, version, tags, agent_metadata, status, registered_at, last_executed_at, is_active
+                description, version, tags, agent_metadata, status, registered_at, last_executed_at, is_active,
+                marketplace_info
             ) VALUES (
                 %s, %s, %s, %s, %s, %s, %s,
                 %s::jsonb, %s::jsonb, %s::jsonb, %s::text[], %s::text[],
-                %s, %s, %s::text[], %s::jsonb, %s, %s, %s, %s
+                %s, %s, %s::text[], %s::jsonb, %s, %s, %s, %s,
+                %s::jsonb
             )
         """
         
@@ -671,7 +723,8 @@ def load_agent_to_database(agent_data: Dict[str, Any]) -> bool:
             agent_data.get('status', 'active'),
             agent_data.get('registered_at'),
             agent_data.get('last_executed_at'),
-            agent_data.get('is_active', True)
+            agent_data.get('is_active', True),
+            json.dumps(agent_data.get('marketplace_info', {}))
         ))
         
         conn.commit()
@@ -691,6 +744,94 @@ def load_agent_to_database(agent_data: Dict[str, Any]) -> bool:
         import traceback
         traceback.print_exc()
         return False
+
+
+async def process_all_marketplace_agents(args):
+    """Process all agents from marketplace file."""
+    marketplace_path = Path(args.marketplace)
+    if not marketplace_path.exists():
+        print(f"Error: Marketplace file not found: {args.marketplace}")
+        return 1
+    
+    try:
+        with open(marketplace_path, 'r') as f:
+            marketplace_agents = json.load(f)
+    except json.JSONDecodeError as e:
+        print(f"Error: Invalid JSON in marketplace file: {e}")
+        return 1
+    
+    if not isinstance(marketplace_agents, list):
+        print("Error: Marketplace file must contain an array of agents")
+        return 1
+    
+    print(f"📦 Processing {len(marketplace_agents)} agents from {args.marketplace}\n")
+    
+    results = []
+    success_count = 0
+    failure_count = 0
+    
+    for idx, manifest in enumerate(marketplace_agents, 1):
+        agent_name = manifest.get('stepName', f'Agent {idx}')
+        print(f"[{idx}/{len(marketplace_agents)}] Processing: {agent_name}")
+        
+        # Transform
+        transformer = AgentManifestTransformer(marketplace_agents=marketplace_agents)
+        agent = transformer.transform(manifest)
+        results.append(agent)
+        
+        # Load to database if requested
+        if args.load_db:
+            success = load_agent_to_database(agent)
+            if success:
+                success_count += 1
+                print(f"  ✅ Loaded to database")
+            else:
+                failure_count += 1
+                print(f"  ❌ Failed to load")
+        
+        # Show report if requested
+        if args.report:
+            report = transformer.get_report()
+            if report.strip():
+                print(f"  Report:\n{report}")
+        
+        print()
+    
+    # Output results
+    if args.output:
+        with open(args.output, 'w') as f:
+            json.dump(results, f, indent=2)
+        print(f"\n📄 All {len(results)} agents written to {args.output}")
+    elif args.append:
+        append_path = Path(args.append)
+        if append_path.exists():
+            with open(append_path, 'r') as f:
+                existing_agents = json.load(f)
+        else:
+            existing_agents = []
+        
+        existing_ids = {a["agent_id"] for a in existing_agents}
+        new_agents = [a for a in results if a["agent_id"] not in existing_ids]
+        
+        existing_agents.extend(new_agents)
+        
+        with open(append_path, 'w') as f:
+            json.dump(existing_agents, f, indent=2)
+        
+        print(f"\n📄 Added {len(new_agents)} new agents to {args.append}")
+        if len(new_agents) < len(results):
+            print(f"  ⚠️  Skipped {len(results) - len(new_agents)} duplicate agent_id(s)")
+    
+    # Summary
+    print(f"\n{'='*60}")
+    print(f"PROCESSING COMPLETE")
+    print(f"{'='*60}")
+    print(f"Total agents processed: {len(results)}")
+    if args.load_db:
+        print(f"Successfully loaded: {success_count}")
+        print(f"Failed to load: {failure_count}")
+    
+    return 0 if failure_count == 0 else 1
 
 
 def strip_json_comments(json_str: str) -> str:
@@ -738,7 +879,13 @@ async def async_main():
     )
     parser.add_argument(
         "manifest_file",
-        help="Path to riai_agent_manifest.json file"
+        nargs="?",
+        help="Path to riai_agent_manifest.json file (optional if --marketplace is provided)"
+    )
+    parser.add_argument(
+        "--all",
+        action="store_true",
+        help="Process all agents from marketplace file"
     )
     parser.add_argument(
         "-o", "--output",
@@ -747,6 +894,10 @@ async def async_main():
     parser.add_argument(
         "--append",
         help="Append to existing sample_agents.json file"
+    )
+    parser.add_argument(
+        "--marketplace",
+        help="Path to example_marketplace_agents.json file (for marketplace_info field)"
     )
     parser.add_argument(
         "--load-db",
@@ -760,6 +911,23 @@ async def async_main():
     )
     
     args = parser.parse_args()
+    
+    # Validate arguments
+    if not args.manifest_file and not args.marketplace:
+        print("Error: Either manifest_file or --marketplace must be provided")
+        print("\nExamples:")
+        print("  # Use marketplace file directly for all agents:")
+        print("  python transform_agent_manifest.py --marketplace config/example_marketplace_agents.json --all --load-db")
+        print("\n  # Transform single manifest with marketplace augmentation:")
+        print("  python transform_agent_manifest.py config/my_manifest.json --marketplace config/example_marketplace_agents.json")
+        return 1
+    
+    # If --all flag is set, use marketplace file as source for all agents
+    if args.all:
+        if not args.marketplace:
+            print("Error: --all flag requires --marketplace parameter")
+            return 1
+        return await process_all_marketplace_agents(args)
     
     # Read manifest
     manifest_path = Path(args.manifest_file)
@@ -782,8 +950,24 @@ async def async_main():
         print(f"\nTip: All empty string values (\"\") should be replaced with actual values.")
         return 1
     
+    # Load marketplace agents if provided
+    marketplace_agents = []
+    if args.marketplace:
+        marketplace_path = Path(args.marketplace)
+        if marketplace_path.exists():
+            try:
+                with open(marketplace_path, 'r') as f:
+                    marketplace_agents = json.load(f)
+                print(f"📦 Loaded {len(marketplace_agents)} marketplace agents from {args.marketplace}")
+            except json.JSONDecodeError as e:
+                print(f"⚠️  Warning: Invalid JSON in marketplace file: {e}")
+                print(f"    Continuing without marketplace info...")
+        else:
+            print(f"⚠️  Warning: Marketplace file not found: {args.marketplace}")
+            print(f"    Continuing without marketplace info...")
+    
     # Transform
-    transformer = AgentManifestTransformer()
+    transformer = AgentManifestTransformer(marketplace_agents=marketplace_agents)
     agent = transformer.transform(manifest)
     
     # Load to database if requested

@@ -1,131 +1,3387 @@
-{
-  "assetType": "Agent",
-  "contributionType": "Deployed",
-  "stepName": "DataAnalyzer",
-  "description": "An intelligent data analysis agent that processes and analyzes structured data to generate insights",
-  "version": "1.0.0",
-  "publisher": "Accenture",
-  "license": "MIT",
-  "lastUpdated": "2026-03-23T10:00:00Z",
-  "domain": ["Analytics", "Data Science"],
-  "department": "Data Engineering",
-  "capabilities": ["data-analysis", "statistical-processing", "report-generation"],
-  "integration": ["REST API", "AWS S3"],
-  "category": [
-    {
-      "name": "Industry",
-      "values": ["Finance", "Healthcare", "Retail"]
-    }
-  ],
-  "usecases": [
-    {
-      "title": "Financial Data Analysis",
-      "description": "Analyzes financial data to identify trends and anomalies"
-    }
-  ],
-  "deployment": {
-    "service_endpoint": {
-      "base_url": "https://data-analyzer-api.example.com",
-      "protocol": "https",
-      "port": "443",
-      "timeout": {
-        "connect_seconds": "5",
-        "read_seconds": "300"
+[
+  {
+    "assetType": "Agent",
+    "contributionType": "Deployed",
+    "stepName": "Universal AI Agent",
+    "description": "A single agent with multiple advanced capabilities for demonstration and testing",
+    "version": "1.0.0",
+    "publisher": "AWS Bedrock",
+    "license": "MIT",
+    "lastUpdated": "2026-03-23T10:00:00Z",
+    "domain": [
+      "Technology",
+      "Healthcare",
+      "Finance",
+      "Education",
+      "Retail"
+    ],
+    "department": "Engineering",
+    "capabilities": [
+      "generic",
+      "multi-domain",
+      "fallback"
+    ],
+    "integration": [
+      "REST API",
+      "HTTP"
+    ],
+    "category": [
+      {
+        "name": "Industry",
+        "values": [
+          "Technology",
+          "Healthcare",
+          "Finance",
+          "Education",
+          "Retail"
+        ]
       }
-    },
-    "invocation_endpoint": {
-      "type": "http",
-      "route": "/api/analyze"
-    },
-    "hasUI": {
-      "enabled": "false",
-      "config": {
-        "authentication": {
-          "type": "api_key",
-          "required": "true",
-          "headerName": "X-API-Key",
-          "prefix": "",
-          "tokenEndpoint": ""
-        }
+    ],
+    "usecases": [
+      {
+        "title": "Universal Fallback Agent",
+        "description": "Handles general-purpose tasks when no specialized agent is matched"
       }
-    }
-  },
-  "environment": {
-    "provider": "AWS Bedrock",
-    "endpoint": "https://bedrock-runtime.us-east-1.amazonaws.com",
-    "api_key": "ENV:AWS_API_KEY",
-    "model_deployment": "anthropic.claude-3-sonnet-20240229-v1:0",
-    "api_version": "2024-06-01",
-    "configuration": {
-      "temperature": "0.7",
-      "max_tokens": "4096"
-    }
-  },
-  "input_output": {
-    "input": {
-      "methods": ["POST"],
-      "content_type": "application/json",
-      "input_parameters": {
-        "required": [
-          {
-            "name": "query",
-            "type": "String",
-            "description": "The analysis query or instruction"
-          },
-          {
-            "name": "data",
-            "type": "Object",
-            "description": "The data to be analyzed"
-          }
-        ],
-        "optional": []
-      }
-    },
-    "output": {
-      "output_schema": {
-        "type": "object",
-        "properties": {
-          "response": {
-            "type": "string",
-            "description": "The analysis results and insights"
-          },
-          "metadata": {
-            "type": "object",
-            "description": "Additional metadata about the analysis"
-          }
+    ],
+    "roiAndValue": {
+      "businessOutcomes": {
+        "expectedBusinessOutcome": "Reduce time spent on Engineering tasks by 50%",
+        "problemBeingSolved": "Manual engineering processes are time-consuming. This agent automates the workflow."
+      },
+      "currentBaseline": {
+        "monthlyManualCost": "5000",
+        "monthlyManualHours": "100"
+      },
+      "pricing": {
+        "pricingModel": "pay-per-use",
+        "basePrice": "0",
+        "pricePerRun": "0.001",
+        "timeSavedPerRun": "300s",
+        "estimatedRunsPerMonth": "1000",
+        "estimatedMonthlyPrice": "1.0",
+        "benefits": {
+          "label": "enterprise tier",
+          "value": [
+            "24/7 availability",
+            "Domain-specific expertise",
+            "Priority support"
+          ]
         },
-        "required": ["response"]
+        "costBreakdown": {
+          "compute": "0.50",
+          "apiCalls": "0.30",
+          "storage": "0.10",
+          "support": "0.10"
+        }
+      },
+      "roi": {
+        "roiImpactSummary": "Significant cost reduction through engineering automation",
+        "monthlyCostSaved": "4999.0",
+        "hoursSavedPerMonth": "83",
+        "calculatedRoi": "499900%",
+        "errorReduction": "30%",
+        "paybackPeriod": "1 day",
+        "adoptionRate": "0",
+        "satisfaction": "0/5"
       }
-    }
-  },
-  "packaging": {
-    "entrypoint": {
-      "type": "http",
-      "route": "/api/analyze",
-      "health_route": "/health"
     },
-    "secrets": {
-      "required": [
+    "validations": {
+      "audience": [
+        "Internal",
+        "Consumer facing"
+      ],
+      "complianceChecks": [
         {
-          "name": "API_KEY",
-          "description": "API key for authentication",
-          "value": "ENV:API_KEY"
+          "name": "SecurityAudit",
+          "status": "",
+          "version": "1.0",
+          "last_audit": ""
         }
       ]
+    },
+    "catalogPolicies": {
+      "media": {
+        "coverImage": "",
+        "galleryImages": [],
+        "demoVideo": "",
+        "architecturalDiagram": ""
+      },
+      "documentation": {
+        "wiki": "",
+        "userGuide": "",
+        "apiDocumentation": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com/docs"
+      },
+      "metricsandAnalytics": {
+        "roiMetrics": "",
+        "usageMetrics": "",
+        "slaDefinitions": "",
+        "costModel": ""
+      },
+      "metaData": {
+        "tagsAndkeywords": "generic, multi-domain, fallback",
+        "ownerContact": "",
+        "supportChannel": ""
+      }
+    },
+    "performance_stats": [
+      {
+        "label": "Average Response Time",
+        "value": "2s"
+      },
+      {
+        "label": "Success Rate",
+        "value": "99%"
+      }
+    ],
+    "usage": {
+      "rating": "0",
+      "total_runs": "0"
+    },
+    "source": {
+      "repoUrl": "",
+      "branch": "",
+      "commit": "",
+      "artifactPath": ""
+    },
+    "dependencies": {
+      "agents": [],
+      "tools": [],
+      "packages": {
+        "python": []
+      }
+    },
+    "runtime": {
+      "runtime_name": "Python 3.11",
+      "language": "Python",
+      "python_version": "3.11",
+      "main_module": "",
+      "port": 8080,
+      "image": {
+        "ref": "",
+        "resources": {
+          "cpu": "500m",
+          "memory": "512Mi"
+        },
+        "timeouts": {
+          "invoke_seconds": "300"
+        },
+        "concurrency": {
+          "max_in_flight": "10"
+        }
+      },
+      "runtime_platforms": {
+        "supported": [
+          "AWS Bedrock"
+        ],
+        "selected": "AWS Bedrock"
+      }
+    },
+    "input_output": {
+      "input": {
+        "methods": [
+          "POST"
+        ],
+        "content_type": "application/json",
+        "input_prompt": {
+          "chat_test": {
+            "endpoint": "/api/query",
+            "method": "POST",
+            "request_body": {
+              "message": "Hello, how can you help with engineering?"
+            }
+          }
+        },
+        "input_parameters": {
+          "required": [
+            {
+              "name": "message",
+              "type": "String",
+              "description": "The task or query to process"
+            }
+          ],
+          "optional": [
+            {
+              "name": "session_id",
+              "type": "String",
+              "description": "Session identifier for context",
+              "pattern": "",
+              "default": "",
+              "schema": "",
+              "min": "",
+              "max": ""
+            }
+          ]
+        }
+      },
+      "output": {
+        "output_schema": {
+          "type": "object",
+          "properties": {
+            "response": {
+              "type": "string",
+              "description": "The agent's response to the query"
+            },
+            "metadata": {
+              "type": "object",
+              "description": "Additional metadata about the response"
+            }
+          },
+          "required": [
+            "response"
+          ]
+        }
+      }
+    },
+    "packaging": {
+      "entrypoint": {
+        "type": "http",
+        "route": "/api/query",
+        "health_route": "/health"
+      },
+      "configuration": {
+        "parameters": [
+          {
+            "name": "max_tokens",
+            "type": "number",
+            "required": "false",
+            "default": "8192",
+            "description": "Maximum tokens for agent response"
+          },
+          {
+            "name": "temperature",
+            "type": "number",
+            "required": "false",
+            "default": "0.7",
+            "description": "Response creativity level"
+          }
+        ]
+      },
+      "secrets": {
+        "required": [
+          {
+            "name": "API_KEY",
+            "description": "API key for accessing the LLM provider",
+            "value": "Environment variable: AWS_API_KEY"
+          }
+        ]
+      }
+    },
+    "deployment": {
+      "service_endpoint": {
+        "base_url": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com",
+        "protocol": "http",
+        "port": "80",
+        "timeout": {
+          "connect_seconds": "5",
+          "read_seconds": "300"
+        },
+        "retry_policy": {
+          "max_attempts": "3",
+          "backoff_multiplier": "2",
+          "initial_delay_seconds": "1"
+        }
+      },
+      "invocation_endpoint": {
+        "type": "http",
+        "route": "/api/query"
+      },
+      "rate_limit": {
+        "requests_per_minute": "60",
+        "requests_per_hour": "1000",
+        "requests_per_day": "10000",
+        "burst_limit": "5",
+        "throttle_on_exceed": "true"
+      },
+      "error_handling": {
+        "retryable_status_codes": [
+          429,
+          500,
+          503
+        ],
+        "non_retryable_status_codes": [
+          400,
+          401,
+          403,
+          404
+        ],
+        "error_mapping": {
+          "400": "Bad request handling.",
+          "401": "Unauthorized handling.",
+          "403": "Forbidden handling.",
+          "404": "Not found handling.",
+          "429": "Rate limit handling.",
+          "500": "Server error handling.",
+          "503": "Unavailable handling."
+        }
+      },
+      "health": {
+        "readiness": {
+          "path": "/health/ready",
+          "method": "GET",
+          "initial_delay_seconds": "10",
+          "timeout_seconds": "5",
+          "expected_status_code": "200"
+        },
+        "liveness": {
+          "path": "/health/live",
+          "method": "GET",
+          "period_seconds": "30",
+          "timeout_seconds": "5",
+          "failure_threshold": "3"
+        }
+      },
+      "hasUI": {
+        "enabled": "false",
+        "config": {
+          "authentication": {
+            "type": "jwt",
+            "required": "true",
+            "headerName": "Authorization",
+            "prefix": "Bearer",
+            "tokenEndpoint": "/api/v1/token",
+            "alternativeSchemes": [
+              {
+                "type": "api-key",
+                "location": "header",
+                "headerName": "X-API-Key"
+              },
+              {
+                "type": "oauth2",
+                "location": "header",
+                "headerName": "Authorization",
+                "tokenEndpoint": "",
+                "grantType": "client_credentials",
+                "scope": "agent:read agent:write"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "environment": {
+      "provider": "AWS Bedrock",
+      "endpoint": "https://bedrock-runtime.us-east-1.amazonaws.com",
+      "api_key": "ENV:AWS_API_KEY",
+      "model_deployment": "anthropic.claude-3-5-sonnet-20241022-v2:0",
+      "api_version": "2024-06-01",
+      "configuration": {
+        "temperature": "0.7",
+        "max_tokens": "8192"
+      }
+    },
+    "permissions": {
+      "network": {
+        "default_deny": true,
+        "allow": [
+          "https://bedrock-runtime.us-east-1.amazonaws.com"
+        ]
+      },
+      "data": {
+        "classification": [
+          "Internal",
+          "Confidential"
+        ],
+        "retention_days": "30",
+        "log_redaction": [
+          "api_key",
+          "user_id",
+          "email"
+        ],
+        "encryption": {
+          "in_transit": "true",
+          "at_rest": "true"
+        }
+      }
+    },
+    "observability": {
+      "logging": {
+        "level": "INFO",
+        "framework": "Python logging"
+      },
+      "metrics": {
+        "enabled": "true"
+      },
+      "tracing": {
+        "enabled": "true"
+      }
+    },
+    "monitoring": {
+      "metrics_endpoint": "",
+      "logs_endpoint": "",
+      "tracing_enabled": "true",
+      "alerting": {
+        "enabled": "true",
+        "thresholds": {
+          "error_rate": "5%",
+          "response_time": "5s",
+          "availability": "99%"
+        }
+      }
     }
   },
-  "runtime": {
-    "runtime_platforms": {
-      "supported": ["Amazon Bedrock Agentcore"],
-      "selected": "Amazon Bedrock Agentcore"
+  {
+    "assetType": "Agent",
+    "contributionType": "Deployed",
+    "stepName": "Solutions Architect",
+    "description": "Senior Solutions/Software Architect with deep expertise in system design, architecture documentation, technology selection, API design, and infrastructure planning",
+    "version": "1.0.0",
+    "publisher": "AWS Bedrock",
+    "license": "MIT",
+    "lastUpdated": "2026-03-23T10:00:00Z",
+    "domain": [
+      "Technology",
+      "Finance",
+      "Healthcare",
+      "Enterprise"
+    ],
+    "department": "Architecture",
+    "capabilities": [
+      "system-design",
+      "api-design",
+      "cloud-architecture",
+      "infrastructure-planning"
+    ],
+    "integration": [
+      "REST API",
+      "HTTP"
+    ],
+    "category": [
+      {
+        "name": "Industry",
+        "values": [
+          "Technology",
+          "Finance",
+          "Healthcare",
+          "Enterprise"
+        ]
+      }
+    ],
+    "usecases": [
+      {
+        "title": "System Architecture Design",
+        "description": "Design scalable, reliable, and maintainable system architectures"
+      },
+      {
+        "title": "API Design & Documentation",
+        "description": "Create comprehensive API specifications and contracts"
+      }
+    ],
+    "roiAndValue": {
+      "businessOutcomes": {
+        "expectedBusinessOutcome": "Reduce time spent on Architecture tasks by 50%",
+        "problemBeingSolved": "Manual architecture processes are time-consuming. This agent automates the workflow."
+      },
+      "currentBaseline": {
+        "monthlyManualCost": "5000",
+        "monthlyManualHours": "100"
+      },
+      "pricing": {
+        "pricingModel": "pay-per-use",
+        "basePrice": "0",
+        "pricePerRun": "0.05",
+        "timeSavedPerRun": "300s",
+        "estimatedRunsPerMonth": "1000",
+        "estimatedMonthlyPrice": "50.0",
+        "benefits": {
+          "label": "enterprise tier",
+          "value": [
+            "24/7 availability",
+            "Domain-specific expertise",
+            "Priority support"
+          ]
+        },
+        "costBreakdown": {
+          "compute": "0.50",
+          "apiCalls": "0.30",
+          "storage": "0.10",
+          "support": "0.10"
+        }
+      },
+      "roi": {
+        "roiImpactSummary": "Significant cost reduction through architecture automation",
+        "monthlyCostSaved": "4950.0",
+        "hoursSavedPerMonth": "83",
+        "calculatedRoi": "9900%",
+        "errorReduction": "30%",
+        "paybackPeriod": "1 day",
+        "adoptionRate": "0",
+        "satisfaction": "0/5"
+      }
+    },
+    "validations": {
+      "audience": [
+        "Internal",
+        "Consumer facing"
+      ],
+      "complianceChecks": [
+        {
+          "name": "SecurityAudit",
+          "status": "",
+          "version": "1.0",
+          "last_audit": ""
+        }
+      ]
+    },
+    "catalogPolicies": {
+      "media": {
+        "coverImage": "",
+        "galleryImages": [],
+        "demoVideo": "",
+        "architecturalDiagram": ""
+      },
+      "documentation": {
+        "wiki": "",
+        "userGuide": "",
+        "apiDocumentation": ""
+      },
+      "metricsandAnalytics": {
+        "roiMetrics": "",
+        "usageMetrics": "",
+        "slaDefinitions": "",
+        "costModel": ""
+      },
+      "metaData": {
+        "tagsAndkeywords": "system-design, api-design, cloud-architecture, infrastructure-planning",
+        "ownerContact": "",
+        "supportChannel": ""
+      }
+    },
+    "performance_stats": [
+      {
+        "label": "Average Response Time",
+        "value": "2s"
+      },
+      {
+        "label": "Success Rate",
+        "value": "99%"
+      }
+    ],
+    "usage": {
+      "rating": "0",
+      "total_runs": "0"
+    },
+    "source": {
+      "repoUrl": "",
+      "branch": "",
+      "commit": "",
+      "artifactPath": ""
+    },
+    "dependencies": {
+      "agents": [],
+      "tools": [],
+      "packages": {
+        "python": []
+      }
+    },
+    "runtime": {
+      "runtime_name": "Python 3.11",
+      "language": "Python",
+      "python_version": "3.11",
+      "main_module": "",
+      "port": 8080,
+      "image": {
+        "ref": "",
+        "resources": {
+          "cpu": "500m",
+          "memory": "512Mi"
+        },
+        "timeouts": {
+          "invoke_seconds": "300"
+        },
+        "concurrency": {
+          "max_in_flight": "10"
+        }
+      },
+      "runtime_platforms": {
+        "supported": [
+          "AWS Bedrock"
+        ],
+        "selected": "AWS Bedrock"
+      }
+    },
+    "input_output": {
+      "input": {
+        "methods": [
+          "POST"
+        ],
+        "content_type": "application/json",
+        "input_prompt": {
+          "chat_test": {
+            "endpoint": "/api/query",
+            "method": "POST",
+            "request_body": {
+              "message": "Hello, how can you help with architecture?"
+            }
+          }
+        },
+        "input_parameters": {
+          "required": [
+            {
+              "name": "message",
+              "type": "String",
+              "description": "The task or query to process"
+            }
+          ],
+          "optional": [
+            {
+              "name": "session_id",
+              "type": "String",
+              "description": "Session identifier for context",
+              "pattern": "",
+              "default": "",
+              "schema": "",
+              "min": "",
+              "max": ""
+            }
+          ]
+        }
+      },
+      "output": {
+        "output_schema": {
+          "type": "object",
+          "properties": {
+            "response": {
+              "type": "string",
+              "description": "The agent's response to the query"
+            },
+            "metadata": {
+              "type": "object",
+              "description": "Additional metadata about the response"
+            }
+          },
+          "required": [
+            "response"
+          ]
+        }
+      }
+    },
+    "packaging": {
+      "entrypoint": {
+        "type": "http",
+        "route": "/api/query",
+        "health_route": "/health"
+      },
+      "configuration": {
+        "parameters": [
+          {
+            "name": "max_tokens",
+            "type": "number",
+            "required": "false",
+            "default": "8192",
+            "description": "Maximum tokens for agent response"
+          },
+          {
+            "name": "temperature",
+            "type": "number",
+            "required": "false",
+            "default": "0.7",
+            "description": "Response creativity level"
+          }
+        ]
+      },
+      "secrets": {
+        "required": [
+          {
+            "name": "API_KEY",
+            "description": "API key for accessing the LLM provider",
+            "value": "Environment variable: AWS_API_KEY"
+          }
+        ]
+      }
+    },
+    "deployment": {
+      "service_endpoint": {
+        "base_url": "https://devops11.riai-le.accenture.com/riai/agent/architect",
+        "protocol": "https",
+        "port": "443",
+        "timeout": {
+          "connect_seconds": "5",
+          "read_seconds": "300"
+        },
+        "retry_policy": {
+          "max_attempts": "3",
+          "backoff_multiplier": "2",
+          "initial_delay_seconds": "1"
+        }
+      },
+      "invocation_endpoint": {
+        "type": "http",
+        "route": "/api/query"
+      },
+      "rate_limit": {
+        "requests_per_minute": "60",
+        "requests_per_hour": "1000",
+        "requests_per_day": "10000",
+        "burst_limit": "5",
+        "throttle_on_exceed": "true"
+      },
+      "error_handling": {
+        "retryable_status_codes": [
+          429,
+          500,
+          503
+        ],
+        "non_retryable_status_codes": [
+          400,
+          401,
+          403,
+          404
+        ],
+        "error_mapping": {
+          "400": "Bad request handling.",
+          "401": "Unauthorized handling.",
+          "403": "Forbidden handling.",
+          "404": "Not found handling.",
+          "429": "Rate limit handling.",
+          "500": "Server error handling.",
+          "503": "Unavailable handling."
+        }
+      },
+      "health": {
+        "readiness": {
+          "path": "/health/ready",
+          "method": "GET",
+          "initial_delay_seconds": "10",
+          "timeout_seconds": "5",
+          "expected_status_code": "200"
+        },
+        "liveness": {
+          "path": "/health/live",
+          "method": "GET",
+          "period_seconds": "30",
+          "timeout_seconds": "5",
+          "failure_threshold": "3"
+        }
+      },
+      "hasUI": {
+        "enabled": "false",
+        "config": {
+          "authentication": {
+            "type": "jwt",
+            "required": "true",
+            "headerName": "Authorization",
+            "prefix": "Bearer",
+            "tokenEndpoint": "/api/v1/token",
+            "alternativeSchemes": [
+              {
+                "type": "api-key",
+                "location": "header",
+                "headerName": "X-API-Key"
+              },
+              {
+                "type": "oauth2",
+                "location": "header",
+                "headerName": "Authorization",
+                "tokenEndpoint": "",
+                "grantType": "client_credentials",
+                "scope": "agent:read agent:write"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "environment": {
+      "provider": "AWS Bedrock",
+      "endpoint": "https://bedrock-runtime.us-east-1.amazonaws.com",
+      "api_key": "ENV:AWS_API_KEY",
+      "model_deployment": "anthropic.claude-3-5-sonnet-20241022-v2:0",
+      "api_version": "2024-06-01",
+      "configuration": {
+        "temperature": "0.7",
+        "max_tokens": "8192"
+      }
+    },
+    "permissions": {
+      "network": {
+        "default_deny": true,
+        "allow": [
+          "https://bedrock-runtime.us-east-1.amazonaws.com"
+        ]
+      },
+      "data": {
+        "classification": [
+          "Internal",
+          "Confidential"
+        ],
+        "retention_days": "30",
+        "log_redaction": [
+          "api_key",
+          "user_id",
+          "email"
+        ],
+        "encryption": {
+          "in_transit": "true",
+          "at_rest": "true"
+        }
+      }
+    },
+    "observability": {
+      "logging": {
+        "level": "INFO",
+        "framework": "Python logging"
+      },
+      "metrics": {
+        "enabled": "true"
+      },
+      "tracing": {
+        "enabled": "true"
+      }
+    },
+    "monitoring": {
+      "metrics_endpoint": "",
+      "logs_endpoint": "",
+      "tracing_enabled": "true",
+      "alerting": {
+        "enabled": "true",
+        "thresholds": {
+          "error_rate": "5%",
+          "response_time": "5s",
+          "availability": "99%"
+        }
+      }
     }
   },
-  "roiAndValue": {
-    "pricing": {
-      "pricingModel": "usage-based",
-      "basePrice": "0",
-      "pricePerRun": "0.05",
-      "estimatedRunsPerMonth": "1000"
+  {
+    "assetType": "Agent",
+    "contributionType": "Deployed",
+    "stepName": "Business Analyst",
+    "description": "Senior Business Analyst with expertise in market research, competitive analysis, requirements gathering, project discovery, and business documentation",
+    "version": "1.0.0",
+    "publisher": "AWS Bedrock",
+    "license": "MIT",
+    "lastUpdated": "2026-03-23T10:00:00Z",
+    "domain": [
+      "Technology",
+      "Finance",
+      "Healthcare",
+      "Retail",
+      "Manufacturing"
+    ],
+    "department": "Business Analysis",
+    "capabilities": [
+      "requirements-gathering",
+      "market-analysis",
+      "feasibility-study",
+      "business-documentation"
+    ],
+    "integration": [
+      "REST API",
+      "HTTP"
+    ],
+    "category": [
+      {
+        "name": "Industry",
+        "values": [
+          "Technology",
+          "Finance",
+          "Healthcare",
+          "Retail",
+          "Manufacturing"
+        ]
+      }
+    ],
+    "usecases": [
+      {
+        "title": "Requirements Documentation",
+        "description": "Gather and document comprehensive business requirements"
+      },
+      {
+        "title": "Market Research & Analysis",
+        "description": "Conduct competitive analysis and market feasibility studies"
+      }
+    ],
+    "roiAndValue": {
+      "businessOutcomes": {
+        "expectedBusinessOutcome": "Reduce time spent on Business Analysis tasks by 50%",
+        "problemBeingSolved": "Manual business analysis processes are time-consuming. This agent automates the workflow."
+      },
+      "currentBaseline": {
+        "monthlyManualCost": "5000",
+        "monthlyManualHours": "100"
+      },
+      "pricing": {
+        "pricingModel": "pay-per-use",
+        "basePrice": "0",
+        "pricePerRun": "0.04",
+        "timeSavedPerRun": "300s",
+        "estimatedRunsPerMonth": "1000",
+        "estimatedMonthlyPrice": "40.0",
+        "benefits": {
+          "label": "enterprise tier",
+          "value": [
+            "24/7 availability",
+            "Domain-specific expertise",
+            "Priority support"
+          ]
+        },
+        "costBreakdown": {
+          "compute": "0.50",
+          "apiCalls": "0.30",
+          "storage": "0.10",
+          "support": "0.10"
+        }
+      },
+      "roi": {
+        "roiImpactSummary": "Significant cost reduction through business analysis automation",
+        "monthlyCostSaved": "4960.0",
+        "hoursSavedPerMonth": "83",
+        "calculatedRoi": "12400%",
+        "errorReduction": "30%",
+        "paybackPeriod": "1 day",
+        "adoptionRate": "0",
+        "satisfaction": "0/5"
+      }
+    },
+    "validations": {
+      "audience": [
+        "Internal",
+        "Consumer facing"
+      ],
+      "complianceChecks": [
+        {
+          "name": "SecurityAudit",
+          "status": "",
+          "version": "1.0",
+          "last_audit": ""
+        }
+      ]
+    },
+    "catalogPolicies": {
+      "media": {
+        "coverImage": "",
+        "galleryImages": [],
+        "demoVideo": "",
+        "architecturalDiagram": ""
+      },
+      "documentation": {
+        "wiki": "",
+        "userGuide": "",
+        "apiDocumentation": ""
+      },
+      "metricsandAnalytics": {
+        "roiMetrics": "",
+        "usageMetrics": "",
+        "slaDefinitions": "",
+        "costModel": ""
+      },
+      "metaData": {
+        "tagsAndkeywords": "requirements-gathering, market-analysis, feasibility-study, business-documentation",
+        "ownerContact": "",
+        "supportChannel": ""
+      }
+    },
+    "performance_stats": [
+      {
+        "label": "Average Response Time",
+        "value": "2s"
+      },
+      {
+        "label": "Success Rate",
+        "value": "99%"
+      }
+    ],
+    "usage": {
+      "rating": "0",
+      "total_runs": "0"
+    },
+    "source": {
+      "repoUrl": "",
+      "branch": "",
+      "commit": "",
+      "artifactPath": ""
+    },
+    "dependencies": {
+      "agents": [],
+      "tools": [],
+      "packages": {
+        "python": []
+      }
+    },
+    "runtime": {
+      "runtime_name": "Python 3.11",
+      "language": "Python",
+      "python_version": "3.11",
+      "main_module": "",
+      "port": 8080,
+      "image": {
+        "ref": "",
+        "resources": {
+          "cpu": "500m",
+          "memory": "512Mi"
+        },
+        "timeouts": {
+          "invoke_seconds": "300"
+        },
+        "concurrency": {
+          "max_in_flight": "10"
+        }
+      },
+      "runtime_platforms": {
+        "supported": [
+          "AWS Bedrock"
+        ],
+        "selected": "AWS Bedrock"
+      }
+    },
+    "input_output": {
+      "input": {
+        "methods": [
+          "POST"
+        ],
+        "content_type": "application/json",
+        "input_prompt": {
+          "chat_test": {
+            "endpoint": "/api/query",
+            "method": "POST",
+            "request_body": {
+              "message": "Hello, how can you help with business analysis?"
+            }
+          }
+        },
+        "input_parameters": {
+          "required": [
+            {
+              "name": "message",
+              "type": "String",
+              "description": "The task or query to process"
+            }
+          ],
+          "optional": [
+            {
+              "name": "session_id",
+              "type": "String",
+              "description": "Session identifier for context",
+              "pattern": "",
+              "default": "",
+              "schema": "",
+              "min": "",
+              "max": ""
+            }
+          ]
+        }
+      },
+      "output": {
+        "output_schema": {
+          "type": "object",
+          "properties": {
+            "response": {
+              "type": "string",
+              "description": "The agent's response to the query"
+            },
+            "metadata": {
+              "type": "object",
+              "description": "Additional metadata about the response"
+            }
+          },
+          "required": [
+            "response"
+          ]
+        }
+      }
+    },
+    "packaging": {
+      "entrypoint": {
+        "type": "http",
+        "route": "/api/query",
+        "health_route": "/health"
+      },
+      "configuration": {
+        "parameters": [
+          {
+            "name": "max_tokens",
+            "type": "number",
+            "required": "false",
+            "default": "8192",
+            "description": "Maximum tokens for agent response"
+          },
+          {
+            "name": "temperature",
+            "type": "number",
+            "required": "false",
+            "default": "0.7",
+            "description": "Response creativity level"
+          }
+        ]
+      },
+      "secrets": {
+        "required": [
+          {
+            "name": "API_KEY",
+            "description": "API key for accessing the LLM provider",
+            "value": "Environment variable: AWS_API_KEY"
+          }
+        ]
+      }
+    },
+    "deployment": {
+      "service_endpoint": {
+        "base_url": "https://devops11.riai-le.accenture.com/riai/agent/business-analyst",
+        "protocol": "https",
+        "port": "443",
+        "timeout": {
+          "connect_seconds": "5",
+          "read_seconds": "300"
+        },
+        "retry_policy": {
+          "max_attempts": "3",
+          "backoff_multiplier": "2",
+          "initial_delay_seconds": "1"
+        }
+      },
+      "invocation_endpoint": {
+        "type": "http",
+        "route": "/api/query"
+      },
+      "rate_limit": {
+        "requests_per_minute": "60",
+        "requests_per_hour": "1000",
+        "requests_per_day": "10000",
+        "burst_limit": "5",
+        "throttle_on_exceed": "true"
+      },
+      "error_handling": {
+        "retryable_status_codes": [
+          429,
+          500,
+          503
+        ],
+        "non_retryable_status_codes": [
+          400,
+          401,
+          403,
+          404
+        ],
+        "error_mapping": {
+          "400": "Bad request handling.",
+          "401": "Unauthorized handling.",
+          "403": "Forbidden handling.",
+          "404": "Not found handling.",
+          "429": "Rate limit handling.",
+          "500": "Server error handling.",
+          "503": "Unavailable handling."
+        }
+      },
+      "health": {
+        "readiness": {
+          "path": "/health/ready",
+          "method": "GET",
+          "initial_delay_seconds": "10",
+          "timeout_seconds": "5",
+          "expected_status_code": "200"
+        },
+        "liveness": {
+          "path": "/health/live",
+          "method": "GET",
+          "period_seconds": "30",
+          "timeout_seconds": "5",
+          "failure_threshold": "3"
+        }
+      },
+      "hasUI": {
+        "enabled": "false",
+        "config": {
+          "authentication": {
+            "type": "jwt",
+            "required": "true",
+            "headerName": "Authorization",
+            "prefix": "Bearer",
+            "tokenEndpoint": "/api/v1/token",
+            "alternativeSchemes": [
+              {
+                "type": "api-key",
+                "location": "header",
+                "headerName": "X-API-Key"
+              },
+              {
+                "type": "oauth2",
+                "location": "header",
+                "headerName": "Authorization",
+                "tokenEndpoint": "",
+                "grantType": "client_credentials",
+                "scope": "agent:read agent:write"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "environment": {
+      "provider": "AWS Bedrock",
+      "endpoint": "https://bedrock-runtime.us-east-1.amazonaws.com",
+      "api_key": "ENV:AWS_API_KEY",
+      "model_deployment": "anthropic.claude-3-5-sonnet-20241022-v2:0",
+      "api_version": "2024-06-01",
+      "configuration": {
+        "temperature": "0.7",
+        "max_tokens": "8192"
+      }
+    },
+    "permissions": {
+      "network": {
+        "default_deny": true,
+        "allow": [
+          "https://bedrock-runtime.us-east-1.amazonaws.com"
+        ]
+      },
+      "data": {
+        "classification": [
+          "Internal",
+          "Confidential"
+        ],
+        "retention_days": "30",
+        "log_redaction": [
+          "api_key",
+          "user_id",
+          "email"
+        ],
+        "encryption": {
+          "in_transit": "true",
+          "at_rest": "true"
+        }
+      }
+    },
+    "observability": {
+      "logging": {
+        "level": "INFO",
+        "framework": "Python logging"
+      },
+      "metrics": {
+        "enabled": "true"
+      },
+      "tracing": {
+        "enabled": "true"
+      }
+    },
+    "monitoring": {
+      "metrics_endpoint": "",
+      "logs_endpoint": "",
+      "tracing_enabled": "true",
+      "alerting": {
+        "enabled": "true",
+        "thresholds": {
+          "error_rate": "5%",
+          "response_time": "5s",
+          "availability": "99%"
+        }
+      }
+    }
+  },
+  {
+    "assetType": "Agent",
+    "contributionType": "Deployed",
+    "stepName": "Senior Developer",
+    "description": "Senior Software Developer with expertise in code implementation, debugging, refactoring, design patterns, and engineering best practices",
+    "version": "1.0.0",
+    "publisher": "AWS Bedrock",
+    "license": "MIT",
+    "lastUpdated": "2026-03-23T10:00:00Z",
+    "domain": [
+      "Technology",
+      "Finance",
+      "Healthcare",
+      "SaaS"
+    ],
+    "department": "Engineering",
+    "capabilities": [
+      "code-implementation",
+      "debugging",
+      "refactoring",
+      "design-patterns"
+    ],
+    "integration": [
+      "REST API",
+      "HTTP"
+    ],
+    "category": [
+      {
+        "name": "Industry",
+        "values": [
+          "Technology",
+          "Finance",
+          "Healthcare",
+          "SaaS"
+        ]
+      }
+    ],
+    "usecases": [
+      {
+        "title": "Code Implementation",
+        "description": "Write production-ready code following best practices"
+      },
+      {
+        "title": "Debugging & Refactoring",
+        "description": "Debug issues and refactor code for maintainability"
+      }
+    ],
+    "roiAndValue": {
+      "businessOutcomes": {
+        "expectedBusinessOutcome": "Reduce time spent on Engineering tasks by 50%",
+        "problemBeingSolved": "Manual engineering processes are time-consuming. This agent automates the workflow."
+      },
+      "currentBaseline": {
+        "monthlyManualCost": "5000",
+        "monthlyManualHours": "100"
+      },
+      "pricing": {
+        "pricingModel": "pay-per-use",
+        "basePrice": "0",
+        "pricePerRun": "0.03",
+        "timeSavedPerRun": "300s",
+        "estimatedRunsPerMonth": "1000",
+        "estimatedMonthlyPrice": "30.0",
+        "benefits": {
+          "label": "enterprise tier",
+          "value": [
+            "24/7 availability",
+            "Domain-specific expertise",
+            "Priority support"
+          ]
+        },
+        "costBreakdown": {
+          "compute": "0.50",
+          "apiCalls": "0.30",
+          "storage": "0.10",
+          "support": "0.10"
+        }
+      },
+      "roi": {
+        "roiImpactSummary": "Significant cost reduction through engineering automation",
+        "monthlyCostSaved": "4970.0",
+        "hoursSavedPerMonth": "83",
+        "calculatedRoi": "16566%",
+        "errorReduction": "30%",
+        "paybackPeriod": "1 day",
+        "adoptionRate": "0",
+        "satisfaction": "0/5"
+      }
+    },
+    "validations": {
+      "audience": [
+        "Internal",
+        "Consumer facing"
+      ],
+      "complianceChecks": [
+        {
+          "name": "SecurityAudit",
+          "status": "",
+          "version": "1.0",
+          "last_audit": ""
+        }
+      ]
+    },
+    "catalogPolicies": {
+      "media": {
+        "coverImage": "",
+        "galleryImages": [],
+        "demoVideo": "",
+        "architecturalDiagram": ""
+      },
+      "documentation": {
+        "wiki": "",
+        "userGuide": "",
+        "apiDocumentation": ""
+      },
+      "metricsandAnalytics": {
+        "roiMetrics": "",
+        "usageMetrics": "",
+        "slaDefinitions": "",
+        "costModel": ""
+      },
+      "metaData": {
+        "tagsAndkeywords": "code-implementation, debugging, refactoring, design-patterns",
+        "ownerContact": "",
+        "supportChannel": ""
+      }
+    },
+    "performance_stats": [
+      {
+        "label": "Average Response Time",
+        "value": "2s"
+      },
+      {
+        "label": "Success Rate",
+        "value": "99%"
+      }
+    ],
+    "usage": {
+      "rating": "0",
+      "total_runs": "0"
+    },
+    "source": {
+      "repoUrl": "",
+      "branch": "",
+      "commit": "",
+      "artifactPath": ""
+    },
+    "dependencies": {
+      "agents": [],
+      "tools": [],
+      "packages": {
+        "python": []
+      }
+    },
+    "runtime": {
+      "runtime_name": "Python 3.11",
+      "language": "Python",
+      "python_version": "3.11",
+      "main_module": "",
+      "port": 8080,
+      "image": {
+        "ref": "",
+        "resources": {
+          "cpu": "500m",
+          "memory": "512Mi"
+        },
+        "timeouts": {
+          "invoke_seconds": "300"
+        },
+        "concurrency": {
+          "max_in_flight": "10"
+        }
+      },
+      "runtime_platforms": {
+        "supported": [
+          "AWS Bedrock"
+        ],
+        "selected": "AWS Bedrock"
+      }
+    },
+    "input_output": {
+      "input": {
+        "methods": [
+          "POST"
+        ],
+        "content_type": "application/json",
+        "input_prompt": {
+          "chat_test": {
+            "endpoint": "/api/query",
+            "method": "POST",
+            "request_body": {
+              "message": "Hello, how can you help with engineering?"
+            }
+          }
+        },
+        "input_parameters": {
+          "required": [
+            {
+              "name": "message",
+              "type": "String",
+              "description": "The task or query to process"
+            }
+          ],
+          "optional": [
+            {
+              "name": "session_id",
+              "type": "String",
+              "description": "Session identifier for context",
+              "pattern": "",
+              "default": "",
+              "schema": "",
+              "min": "",
+              "max": ""
+            }
+          ]
+        }
+      },
+      "output": {
+        "output_schema": {
+          "type": "object",
+          "properties": {
+            "response": {
+              "type": "string",
+              "description": "The agent's response to the query"
+            },
+            "metadata": {
+              "type": "object",
+              "description": "Additional metadata about the response"
+            }
+          },
+          "required": [
+            "response"
+          ]
+        }
+      }
+    },
+    "packaging": {
+      "entrypoint": {
+        "type": "http",
+        "route": "/api/query",
+        "health_route": "/health"
+      },
+      "configuration": {
+        "parameters": [
+          {
+            "name": "max_tokens",
+            "type": "number",
+            "required": "false",
+            "default": "8192",
+            "description": "Maximum tokens for agent response"
+          },
+          {
+            "name": "temperature",
+            "type": "number",
+            "required": "false",
+            "default": "0.7",
+            "description": "Response creativity level"
+          }
+        ]
+      },
+      "secrets": {
+        "required": [
+          {
+            "name": "API_KEY",
+            "description": "API key for accessing the LLM provider",
+            "value": "Environment variable: AWS_API_KEY"
+          }
+        ]
+      }
+    },
+    "deployment": {
+      "service_endpoint": {
+        "base_url": "https://devops11.riai-le.accenture.com/riai/agent/developer",
+        "protocol": "https",
+        "port": "443",
+        "timeout": {
+          "connect_seconds": "5",
+          "read_seconds": "300"
+        },
+        "retry_policy": {
+          "max_attempts": "3",
+          "backoff_multiplier": "2",
+          "initial_delay_seconds": "1"
+        }
+      },
+      "invocation_endpoint": {
+        "type": "http",
+        "route": "/api/query"
+      },
+      "rate_limit": {
+        "requests_per_minute": "60",
+        "requests_per_hour": "1000",
+        "requests_per_day": "10000",
+        "burst_limit": "5",
+        "throttle_on_exceed": "true"
+      },
+      "error_handling": {
+        "retryable_status_codes": [
+          429,
+          500,
+          503
+        ],
+        "non_retryable_status_codes": [
+          400,
+          401,
+          403,
+          404
+        ],
+        "error_mapping": {
+          "400": "Bad request handling.",
+          "401": "Unauthorized handling.",
+          "403": "Forbidden handling.",
+          "404": "Not found handling.",
+          "429": "Rate limit handling.",
+          "500": "Server error handling.",
+          "503": "Unavailable handling."
+        }
+      },
+      "health": {
+        "readiness": {
+          "path": "/health/ready",
+          "method": "GET",
+          "initial_delay_seconds": "10",
+          "timeout_seconds": "5",
+          "expected_status_code": "200"
+        },
+        "liveness": {
+          "path": "/health/live",
+          "method": "GET",
+          "period_seconds": "30",
+          "timeout_seconds": "5",
+          "failure_threshold": "3"
+        }
+      },
+      "hasUI": {
+        "enabled": "false",
+        "config": {
+          "authentication": {
+            "type": "jwt",
+            "required": "true",
+            "headerName": "Authorization",
+            "prefix": "Bearer",
+            "tokenEndpoint": "/api/v1/token",
+            "alternativeSchemes": [
+              {
+                "type": "api-key",
+                "location": "header",
+                "headerName": "X-API-Key"
+              },
+              {
+                "type": "oauth2",
+                "location": "header",
+                "headerName": "Authorization",
+                "tokenEndpoint": "",
+                "grantType": "client_credentials",
+                "scope": "agent:read agent:write"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "environment": {
+      "provider": "AWS Bedrock",
+      "endpoint": "https://bedrock-runtime.us-east-1.amazonaws.com",
+      "api_key": "ENV:AWS_API_KEY",
+      "model_deployment": "anthropic.claude-3-5-sonnet-20241022-v2:0",
+      "api_version": "2024-06-01",
+      "configuration": {
+        "temperature": "0.7",
+        "max_tokens": "8192"
+      }
+    },
+    "permissions": {
+      "network": {
+        "default_deny": true,
+        "allow": [
+          "https://bedrock-runtime.us-east-1.amazonaws.com"
+        ]
+      },
+      "data": {
+        "classification": [
+          "Internal",
+          "Confidential"
+        ],
+        "retention_days": "30",
+        "log_redaction": [
+          "api_key",
+          "user_id",
+          "email"
+        ],
+        "encryption": {
+          "in_transit": "true",
+          "at_rest": "true"
+        }
+      }
+    },
+    "observability": {
+      "logging": {
+        "level": "INFO",
+        "framework": "Python logging"
+      },
+      "metrics": {
+        "enabled": "true"
+      },
+      "tracing": {
+        "enabled": "true"
+      }
+    },
+    "monitoring": {
+      "metrics_endpoint": "",
+      "logs_endpoint": "",
+      "tracing_enabled": "true",
+      "alerting": {
+        "enabled": "true",
+        "thresholds": {
+          "error_rate": "5%",
+          "response_time": "5s",
+          "availability": "99%"
+        }
+      }
+    }
+  },
+  {
+    "assetType": "Agent",
+    "contributionType": "Deployed",
+    "stepName": "Scrum Master",
+    "description": "Senior Scrum Master / Agile Coach with expertise in story creation, epic management, sprint planning, retrospectives, and agile process facilitation",
+    "version": "1.0.0",
+    "publisher": "AWS Bedrock",
+    "license": "MIT",
+    "lastUpdated": "2026-03-23T10:00:00Z",
+    "domain": [
+      "Technology",
+      "Finance",
+      "Healthcare",
+      "Enterprise"
+    ],
+    "department": "Agile Coaching",
+    "capabilities": [
+      "user-stories",
+      "sprint-planning",
+      "retrospectives",
+      "agile-facilitation"
+    ],
+    "integration": [
+      "REST API",
+      "HTTP"
+    ],
+    "category": [
+      {
+        "name": "Industry",
+        "values": [
+          "Technology",
+          "Finance",
+          "Healthcare",
+          "Enterprise"
+        ]
+      }
+    ],
+    "usecases": [
+      {
+        "title": "User Story Creation",
+        "description": "Create detailed user stories with acceptance criteria"
+      },
+      {
+        "title": "Sprint Planning & Retrospectives",
+        "description": "Facilitate sprint planning and run effective retrospectives"
+      }
+    ],
+    "roiAndValue": {
+      "businessOutcomes": {
+        "expectedBusinessOutcome": "Reduce time spent on Agile Coaching tasks by 50%",
+        "problemBeingSolved": "Manual agile coaching processes are time-consuming. This agent automates the workflow."
+      },
+      "currentBaseline": {
+        "monthlyManualCost": "5000",
+        "monthlyManualHours": "100"
+      },
+      "pricing": {
+        "pricingModel": "pay-per-use",
+        "basePrice": "0",
+        "pricePerRun": "0.03",
+        "timeSavedPerRun": "300s",
+        "estimatedRunsPerMonth": "1000",
+        "estimatedMonthlyPrice": "30.0",
+        "benefits": {
+          "label": "enterprise tier",
+          "value": [
+            "24/7 availability",
+            "Domain-specific expertise",
+            "Priority support"
+          ]
+        },
+        "costBreakdown": {
+          "compute": "0.50",
+          "apiCalls": "0.30",
+          "storage": "0.10",
+          "support": "0.10"
+        }
+      },
+      "roi": {
+        "roiImpactSummary": "Significant cost reduction through agile coaching automation",
+        "monthlyCostSaved": "4970.0",
+        "hoursSavedPerMonth": "83",
+        "calculatedRoi": "16566%",
+        "errorReduction": "30%",
+        "paybackPeriod": "1 day",
+        "adoptionRate": "0",
+        "satisfaction": "0/5"
+      }
+    },
+    "validations": {
+      "audience": [
+        "Internal",
+        "Consumer facing"
+      ],
+      "complianceChecks": [
+        {
+          "name": "SecurityAudit",
+          "status": "",
+          "version": "1.0",
+          "last_audit": ""
+        }
+      ]
+    },
+    "catalogPolicies": {
+      "media": {
+        "coverImage": "",
+        "galleryImages": [],
+        "demoVideo": "",
+        "architecturalDiagram": ""
+      },
+      "documentation": {
+        "wiki": "",
+        "userGuide": "",
+        "apiDocumentation": ""
+      },
+      "metricsandAnalytics": {
+        "roiMetrics": "",
+        "usageMetrics": "",
+        "slaDefinitions": "",
+        "costModel": ""
+      },
+      "metaData": {
+        "tagsAndkeywords": "user-stories, sprint-planning, retrospectives, agile-facilitation",
+        "ownerContact": "",
+        "supportChannel": ""
+      }
+    },
+    "performance_stats": [
+      {
+        "label": "Average Response Time",
+        "value": "2s"
+      },
+      {
+        "label": "Success Rate",
+        "value": "99%"
+      }
+    ],
+    "usage": {
+      "rating": "0",
+      "total_runs": "0"
+    },
+    "source": {
+      "repoUrl": "",
+      "branch": "",
+      "commit": "",
+      "artifactPath": ""
+    },
+    "dependencies": {
+      "agents": [],
+      "tools": [],
+      "packages": {
+        "python": []
+      }
+    },
+    "runtime": {
+      "runtime_name": "Python 3.11",
+      "language": "Python",
+      "python_version": "3.11",
+      "main_module": "",
+      "port": 8080,
+      "image": {
+        "ref": "",
+        "resources": {
+          "cpu": "500m",
+          "memory": "512Mi"
+        },
+        "timeouts": {
+          "invoke_seconds": "300"
+        },
+        "concurrency": {
+          "max_in_flight": "10"
+        }
+      },
+      "runtime_platforms": {
+        "supported": [
+          "AWS Bedrock"
+        ],
+        "selected": "AWS Bedrock"
+      }
+    },
+    "input_output": {
+      "input": {
+        "methods": [
+          "POST"
+        ],
+        "content_type": "application/json",
+        "input_prompt": {
+          "chat_test": {
+            "endpoint": "/api/query",
+            "method": "POST",
+            "request_body": {
+              "message": "Hello, how can you help with agile coaching?"
+            }
+          }
+        },
+        "input_parameters": {
+          "required": [
+            {
+              "name": "message",
+              "type": "String",
+              "description": "The task or query to process"
+            }
+          ],
+          "optional": [
+            {
+              "name": "session_id",
+              "type": "String",
+              "description": "Session identifier for context",
+              "pattern": "",
+              "default": "",
+              "schema": "",
+              "min": "",
+              "max": ""
+            }
+          ]
+        }
+      },
+      "output": {
+        "output_schema": {
+          "type": "object",
+          "properties": {
+            "response": {
+              "type": "string",
+              "description": "The agent's response to the query"
+            },
+            "metadata": {
+              "type": "object",
+              "description": "Additional metadata about the response"
+            }
+          },
+          "required": [
+            "response"
+          ]
+        }
+      }
+    },
+    "packaging": {
+      "entrypoint": {
+        "type": "http",
+        "route": "/api/query",
+        "health_route": "/health"
+      },
+      "configuration": {
+        "parameters": [
+          {
+            "name": "max_tokens",
+            "type": "number",
+            "required": "false",
+            "default": "8192",
+            "description": "Maximum tokens for agent response"
+          },
+          {
+            "name": "temperature",
+            "type": "number",
+            "required": "false",
+            "default": "0.7",
+            "description": "Response creativity level"
+          }
+        ]
+      },
+      "secrets": {
+        "required": [
+          {
+            "name": "API_KEY",
+            "description": "API key for accessing the LLM provider",
+            "value": "Environment variable: AWS_API_KEY"
+          }
+        ]
+      }
+    },
+    "deployment": {
+      "service_endpoint": {
+        "base_url": "https://devops11.riai-le.accenture.com/riai/agent/scrum-master",
+        "protocol": "https",
+        "port": "443",
+        "timeout": {
+          "connect_seconds": "5",
+          "read_seconds": "300"
+        },
+        "retry_policy": {
+          "max_attempts": "3",
+          "backoff_multiplier": "2",
+          "initial_delay_seconds": "1"
+        }
+      },
+      "invocation_endpoint": {
+        "type": "http",
+        "route": "/api/query"
+      },
+      "rate_limit": {
+        "requests_per_minute": "60",
+        "requests_per_hour": "1000",
+        "requests_per_day": "10000",
+        "burst_limit": "5",
+        "throttle_on_exceed": "true"
+      },
+      "error_handling": {
+        "retryable_status_codes": [
+          429,
+          500,
+          503
+        ],
+        "non_retryable_status_codes": [
+          400,
+          401,
+          403,
+          404
+        ],
+        "error_mapping": {
+          "400": "Bad request handling.",
+          "401": "Unauthorized handling.",
+          "403": "Forbidden handling.",
+          "404": "Not found handling.",
+          "429": "Rate limit handling.",
+          "500": "Server error handling.",
+          "503": "Unavailable handling."
+        }
+      },
+      "health": {
+        "readiness": {
+          "path": "/health/ready",
+          "method": "GET",
+          "initial_delay_seconds": "10",
+          "timeout_seconds": "5",
+          "expected_status_code": "200"
+        },
+        "liveness": {
+          "path": "/health/live",
+          "method": "GET",
+          "period_seconds": "30",
+          "timeout_seconds": "5",
+          "failure_threshold": "3"
+        }
+      },
+      "hasUI": {
+        "enabled": "false",
+        "config": {
+          "authentication": {
+            "type": "jwt",
+            "required": "true",
+            "headerName": "Authorization",
+            "prefix": "Bearer",
+            "tokenEndpoint": "/api/v1/token",
+            "alternativeSchemes": [
+              {
+                "type": "api-key",
+                "location": "header",
+                "headerName": "X-API-Key"
+              },
+              {
+                "type": "oauth2",
+                "location": "header",
+                "headerName": "Authorization",
+                "tokenEndpoint": "",
+                "grantType": "client_credentials",
+                "scope": "agent:read agent:write"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "environment": {
+      "provider": "AWS Bedrock",
+      "endpoint": "https://bedrock-runtime.us-east-1.amazonaws.com",
+      "api_key": "ENV:AWS_API_KEY",
+      "model_deployment": "anthropic.claude-3-5-sonnet-20241022-v2:0",
+      "api_version": "2024-06-01",
+      "configuration": {
+        "temperature": "0.7",
+        "max_tokens": "8192"
+      }
+    },
+    "permissions": {
+      "network": {
+        "default_deny": true,
+        "allow": [
+          "https://bedrock-runtime.us-east-1.amazonaws.com"
+        ]
+      },
+      "data": {
+        "classification": [
+          "Internal",
+          "Confidential"
+        ],
+        "retention_days": "30",
+        "log_redaction": [
+          "api_key",
+          "user_id",
+          "email"
+        ],
+        "encryption": {
+          "in_transit": "true",
+          "at_rest": "true"
+        }
+      }
+    },
+    "observability": {
+      "logging": {
+        "level": "INFO",
+        "framework": "Python logging"
+      },
+      "metrics": {
+        "enabled": "true"
+      },
+      "tracing": {
+        "enabled": "true"
+      }
+    },
+    "monitoring": {
+      "metrics_endpoint": "",
+      "logs_endpoint": "",
+      "tracing_enabled": "true",
+      "alerting": {
+        "enabled": "true",
+        "thresholds": {
+          "error_rate": "5%",
+          "response_time": "5s",
+          "availability": "99%"
+        }
+      }
+    }
+  },
+  {
+    "assetType": "Agent",
+    "contributionType": "Deployed",
+    "stepName": "QA Engineer",
+    "description": "Senior QA Engineer / Test Specialist with expertise in test strategy, test case design, quality assurance patterns, and defect analysis",
+    "version": "1.0.0",
+    "publisher": "AWS Bedrock",
+    "license": "MIT",
+    "lastUpdated": "2026-03-23T10:00:00Z",
+    "domain": [
+      "Technology",
+      "Finance",
+      "Healthcare",
+      "SaaS"
+    ],
+    "department": "Quality Assurance",
+    "capabilities": [
+      "test-case-design",
+      "test-strategy",
+      "defect-analysis",
+      "quality-assurance"
+    ],
+    "integration": [
+      "REST API",
+      "HTTP"
+    ],
+    "category": [
+      {
+        "name": "Industry",
+        "values": [
+          "Technology",
+          "Finance",
+          "Healthcare",
+          "SaaS"
+        ]
+      }
+    ],
+    "usecases": [
+      {
+        "title": "Test Case Design",
+        "description": "Design comprehensive test cases and test scenarios"
+      },
+      {
+        "title": "Test Strategy & Planning",
+        "description": "Create test strategies and quality assurance plans"
+      }
+    ],
+    "roiAndValue": {
+      "businessOutcomes": {
+        "expectedBusinessOutcome": "Reduce time spent on Quality Assurance tasks by 50%",
+        "problemBeingSolved": "Manual quality assurance processes are time-consuming. This agent automates the workflow."
+      },
+      "currentBaseline": {
+        "monthlyManualCost": "5000",
+        "monthlyManualHours": "100"
+      },
+      "pricing": {
+        "pricingModel": "pay-per-use",
+        "basePrice": "0",
+        "pricePerRun": "0.03",
+        "timeSavedPerRun": "300s",
+        "estimatedRunsPerMonth": "1000",
+        "estimatedMonthlyPrice": "30.0",
+        "benefits": {
+          "label": "enterprise tier",
+          "value": [
+            "24/7 availability",
+            "Domain-specific expertise",
+            "Priority support"
+          ]
+        },
+        "costBreakdown": {
+          "compute": "0.50",
+          "apiCalls": "0.30",
+          "storage": "0.10",
+          "support": "0.10"
+        }
+      },
+      "roi": {
+        "roiImpactSummary": "Significant cost reduction through quality assurance automation",
+        "monthlyCostSaved": "4970.0",
+        "hoursSavedPerMonth": "83",
+        "calculatedRoi": "16566%",
+        "errorReduction": "30%",
+        "paybackPeriod": "1 day",
+        "adoptionRate": "0",
+        "satisfaction": "0/5"
+      }
+    },
+    "validations": {
+      "audience": [
+        "Internal",
+        "Consumer facing"
+      ],
+      "complianceChecks": [
+        {
+          "name": "SecurityAudit",
+          "status": "",
+          "version": "1.0",
+          "last_audit": ""
+        }
+      ]
+    },
+    "catalogPolicies": {
+      "media": {
+        "coverImage": "",
+        "galleryImages": [],
+        "demoVideo": "",
+        "architecturalDiagram": ""
+      },
+      "documentation": {
+        "wiki": "",
+        "userGuide": "",
+        "apiDocumentation": ""
+      },
+      "metricsandAnalytics": {
+        "roiMetrics": "",
+        "usageMetrics": "",
+        "slaDefinitions": "",
+        "costModel": ""
+      },
+      "metaData": {
+        "tagsAndkeywords": "test-case-design, test-strategy, defect-analysis, quality-assurance",
+        "ownerContact": "",
+        "supportChannel": ""
+      }
+    },
+    "performance_stats": [
+      {
+        "label": "Average Response Time",
+        "value": "2s"
+      },
+      {
+        "label": "Success Rate",
+        "value": "99%"
+      }
+    ],
+    "usage": {
+      "rating": "0",
+      "total_runs": "0"
+    },
+    "source": {
+      "repoUrl": "",
+      "branch": "",
+      "commit": "",
+      "artifactPath": ""
+    },
+    "dependencies": {
+      "agents": [],
+      "tools": [],
+      "packages": {
+        "python": []
+      }
+    },
+    "runtime": {
+      "runtime_name": "Python 3.11",
+      "language": "Python",
+      "python_version": "3.11",
+      "main_module": "",
+      "port": 8080,
+      "image": {
+        "ref": "",
+        "resources": {
+          "cpu": "500m",
+          "memory": "512Mi"
+        },
+        "timeouts": {
+          "invoke_seconds": "300"
+        },
+        "concurrency": {
+          "max_in_flight": "10"
+        }
+      },
+      "runtime_platforms": {
+        "supported": [
+          "AWS Bedrock"
+        ],
+        "selected": "AWS Bedrock"
+      }
+    },
+    "input_output": {
+      "input": {
+        "methods": [
+          "POST"
+        ],
+        "content_type": "application/json",
+        "input_prompt": {
+          "chat_test": {
+            "endpoint": "/api/query",
+            "method": "POST",
+            "request_body": {
+              "message": "Hello, how can you help with quality assurance?"
+            }
+          }
+        },
+        "input_parameters": {
+          "required": [
+            {
+              "name": "message",
+              "type": "String",
+              "description": "The task or query to process"
+            }
+          ],
+          "optional": [
+            {
+              "name": "session_id",
+              "type": "String",
+              "description": "Session identifier for context",
+              "pattern": "",
+              "default": "",
+              "schema": "",
+              "min": "",
+              "max": ""
+            }
+          ]
+        }
+      },
+      "output": {
+        "output_schema": {
+          "type": "object",
+          "properties": {
+            "response": {
+              "type": "string",
+              "description": "The agent's response to the query"
+            },
+            "metadata": {
+              "type": "object",
+              "description": "Additional metadata about the response"
+            }
+          },
+          "required": [
+            "response"
+          ]
+        }
+      }
+    },
+    "packaging": {
+      "entrypoint": {
+        "type": "http",
+        "route": "/api/query",
+        "health_route": "/health"
+      },
+      "configuration": {
+        "parameters": [
+          {
+            "name": "max_tokens",
+            "type": "number",
+            "required": "false",
+            "default": "8192",
+            "description": "Maximum tokens for agent response"
+          },
+          {
+            "name": "temperature",
+            "type": "number",
+            "required": "false",
+            "default": "0.7",
+            "description": "Response creativity level"
+          }
+        ]
+      },
+      "secrets": {
+        "required": [
+          {
+            "name": "API_KEY",
+            "description": "API key for accessing the LLM provider",
+            "value": "Environment variable: AWS_API_KEY"
+          }
+        ]
+      }
+    },
+    "deployment": {
+      "service_endpoint": {
+        "base_url": "https://devops11.riai-le.accenture.com/riai/agent/tester",
+        "protocol": "https",
+        "port": "443",
+        "timeout": {
+          "connect_seconds": "5",
+          "read_seconds": "300"
+        },
+        "retry_policy": {
+          "max_attempts": "3",
+          "backoff_multiplier": "2",
+          "initial_delay_seconds": "1"
+        }
+      },
+      "invocation_endpoint": {
+        "type": "http",
+        "route": "/api/query"
+      },
+      "rate_limit": {
+        "requests_per_minute": "60",
+        "requests_per_hour": "1000",
+        "requests_per_day": "10000",
+        "burst_limit": "5",
+        "throttle_on_exceed": "true"
+      },
+      "error_handling": {
+        "retryable_status_codes": [
+          429,
+          500,
+          503
+        ],
+        "non_retryable_status_codes": [
+          400,
+          401,
+          403,
+          404
+        ],
+        "error_mapping": {
+          "400": "Bad request handling.",
+          "401": "Unauthorized handling.",
+          "403": "Forbidden handling.",
+          "404": "Not found handling.",
+          "429": "Rate limit handling.",
+          "500": "Server error handling.",
+          "503": "Unavailable handling."
+        }
+      },
+      "health": {
+        "readiness": {
+          "path": "/health/ready",
+          "method": "GET",
+          "initial_delay_seconds": "10",
+          "timeout_seconds": "5",
+          "expected_status_code": "200"
+        },
+        "liveness": {
+          "path": "/health/live",
+          "method": "GET",
+          "period_seconds": "30",
+          "timeout_seconds": "5",
+          "failure_threshold": "3"
+        }
+      },
+      "hasUI": {
+        "enabled": "false",
+        "config": {
+          "authentication": {
+            "type": "jwt",
+            "required": "true",
+            "headerName": "Authorization",
+            "prefix": "Bearer",
+            "tokenEndpoint": "/api/v1/token",
+            "alternativeSchemes": [
+              {
+                "type": "api-key",
+                "location": "header",
+                "headerName": "X-API-Key"
+              },
+              {
+                "type": "oauth2",
+                "location": "header",
+                "headerName": "Authorization",
+                "tokenEndpoint": "",
+                "grantType": "client_credentials",
+                "scope": "agent:read agent:write"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "environment": {
+      "provider": "AWS Bedrock",
+      "endpoint": "https://bedrock-runtime.us-east-1.amazonaws.com",
+      "api_key": "ENV:AWS_API_KEY",
+      "model_deployment": "anthropic.claude-3-5-sonnet-20241022-v2:0",
+      "api_version": "2024-06-01",
+      "configuration": {
+        "temperature": "0.7",
+        "max_tokens": "8192"
+      }
+    },
+    "permissions": {
+      "network": {
+        "default_deny": true,
+        "allow": [
+          "https://bedrock-runtime.us-east-1.amazonaws.com"
+        ]
+      },
+      "data": {
+        "classification": [
+          "Internal",
+          "Confidential"
+        ],
+        "retention_days": "30",
+        "log_redaction": [
+          "api_key",
+          "user_id",
+          "email"
+        ],
+        "encryption": {
+          "in_transit": "true",
+          "at_rest": "true"
+        }
+      }
+    },
+    "observability": {
+      "logging": {
+        "level": "INFO",
+        "framework": "Python logging"
+      },
+      "metrics": {
+        "enabled": "true"
+      },
+      "tracing": {
+        "enabled": "true"
+      }
+    },
+    "monitoring": {
+      "metrics_endpoint": "",
+      "logs_endpoint": "",
+      "tracing_enabled": "true",
+      "alerting": {
+        "enabled": "true",
+        "thresholds": {
+          "error_rate": "5%",
+          "response_time": "5s",
+          "availability": "99%"
+        }
+      }
+    }
+  },
+  {
+    "assetType": "Agent",
+    "contributionType": "Deployed",
+    "stepName": "UI Developer",
+    "description": "Senior UI/Frontend Developer with expertise in modern web frameworks, responsive design, component architecture, and UI performance optimization",
+    "version": "1.0.0",
+    "publisher": "AWS Bedrock",
+    "license": "MIT",
+    "lastUpdated": "2026-03-23T10:00:00Z",
+    "domain": [
+      "Technology",
+      "SaaS",
+      "E-commerce",
+      "Media"
+    ],
+    "department": "Frontend Engineering",
+    "capabilities": [
+      "react",
+      "vue",
+      "angular",
+      "responsive-design",
+      "ui-performance"
+    ],
+    "integration": [
+      "REST API",
+      "HTTP"
+    ],
+    "category": [
+      {
+        "name": "Industry",
+        "values": [
+          "Technology",
+          "SaaS",
+          "E-commerce",
+          "Media"
+        ]
+      }
+    ],
+    "usecases": [
+      {
+        "title": "UI Component Development",
+        "description": "Build reusable, accessible UI components"
+      },
+      {
+        "title": "Performance Optimization",
+        "description": "Optimize frontend performance and user experience"
+      }
+    ],
+    "roiAndValue": {
+      "businessOutcomes": {
+        "expectedBusinessOutcome": "Reduce time spent on Frontend Engineering tasks by 50%",
+        "problemBeingSolved": "Manual frontend engineering processes are time-consuming. This agent automates the workflow."
+      },
+      "currentBaseline": {
+        "monthlyManualCost": "5000",
+        "monthlyManualHours": "100"
+      },
+      "pricing": {
+        "pricingModel": "pay-per-use",
+        "basePrice": "0",
+        "pricePerRun": "0.03",
+        "timeSavedPerRun": "300s",
+        "estimatedRunsPerMonth": "1000",
+        "estimatedMonthlyPrice": "30.0",
+        "benefits": {
+          "label": "enterprise tier",
+          "value": [
+            "24/7 availability",
+            "Domain-specific expertise",
+            "Priority support"
+          ]
+        },
+        "costBreakdown": {
+          "compute": "0.50",
+          "apiCalls": "0.30",
+          "storage": "0.10",
+          "support": "0.10"
+        }
+      },
+      "roi": {
+        "roiImpactSummary": "Significant cost reduction through frontend engineering automation",
+        "monthlyCostSaved": "4970.0",
+        "hoursSavedPerMonth": "83",
+        "calculatedRoi": "16566%",
+        "errorReduction": "30%",
+        "paybackPeriod": "1 day",
+        "adoptionRate": "0",
+        "satisfaction": "0/5"
+      }
+    },
+    "validations": {
+      "audience": [
+        "Internal",
+        "Consumer facing"
+      ],
+      "complianceChecks": [
+        {
+          "name": "SecurityAudit",
+          "status": "",
+          "version": "1.0",
+          "last_audit": ""
+        }
+      ]
+    },
+    "catalogPolicies": {
+      "media": {
+        "coverImage": "",
+        "galleryImages": [],
+        "demoVideo": "",
+        "architecturalDiagram": ""
+      },
+      "documentation": {
+        "wiki": "",
+        "userGuide": "",
+        "apiDocumentation": ""
+      },
+      "metricsandAnalytics": {
+        "roiMetrics": "",
+        "usageMetrics": "",
+        "slaDefinitions": "",
+        "costModel": ""
+      },
+      "metaData": {
+        "tagsAndkeywords": "react, vue, angular, responsive-design, ui-performance",
+        "ownerContact": "",
+        "supportChannel": ""
+      }
+    },
+    "performance_stats": [
+      {
+        "label": "Average Response Time",
+        "value": "2s"
+      },
+      {
+        "label": "Success Rate",
+        "value": "99%"
+      }
+    ],
+    "usage": {
+      "rating": "0",
+      "total_runs": "0"
+    },
+    "source": {
+      "repoUrl": "",
+      "branch": "",
+      "commit": "",
+      "artifactPath": ""
+    },
+    "dependencies": {
+      "agents": [],
+      "tools": [],
+      "packages": {
+        "python": []
+      }
+    },
+    "runtime": {
+      "runtime_name": "Python 3.11",
+      "language": "Python",
+      "python_version": "3.11",
+      "main_module": "",
+      "port": 8080,
+      "image": {
+        "ref": "",
+        "resources": {
+          "cpu": "500m",
+          "memory": "512Mi"
+        },
+        "timeouts": {
+          "invoke_seconds": "300"
+        },
+        "concurrency": {
+          "max_in_flight": "10"
+        }
+      },
+      "runtime_platforms": {
+        "supported": [
+          "AWS Bedrock"
+        ],
+        "selected": "AWS Bedrock"
+      }
+    },
+    "input_output": {
+      "input": {
+        "methods": [
+          "POST"
+        ],
+        "content_type": "application/json",
+        "input_prompt": {
+          "chat_test": {
+            "endpoint": "/api/query",
+            "method": "POST",
+            "request_body": {
+              "message": "Hello, how can you help with frontend engineering?"
+            }
+          }
+        },
+        "input_parameters": {
+          "required": [
+            {
+              "name": "message",
+              "type": "String",
+              "description": "The task or query to process"
+            }
+          ],
+          "optional": [
+            {
+              "name": "session_id",
+              "type": "String",
+              "description": "Session identifier for context",
+              "pattern": "",
+              "default": "",
+              "schema": "",
+              "min": "",
+              "max": ""
+            }
+          ]
+        }
+      },
+      "output": {
+        "output_schema": {
+          "type": "object",
+          "properties": {
+            "response": {
+              "type": "string",
+              "description": "The agent's response to the query"
+            },
+            "metadata": {
+              "type": "object",
+              "description": "Additional metadata about the response"
+            }
+          },
+          "required": [
+            "response"
+          ]
+        }
+      }
+    },
+    "packaging": {
+      "entrypoint": {
+        "type": "http",
+        "route": "/api/query",
+        "health_route": "/health"
+      },
+      "configuration": {
+        "parameters": [
+          {
+            "name": "max_tokens",
+            "type": "number",
+            "required": "false",
+            "default": "8192",
+            "description": "Maximum tokens for agent response"
+          },
+          {
+            "name": "temperature",
+            "type": "number",
+            "required": "false",
+            "default": "0.7",
+            "description": "Response creativity level"
+          }
+        ]
+      },
+      "secrets": {
+        "required": [
+          {
+            "name": "API_KEY",
+            "description": "API key for accessing the LLM provider",
+            "value": "Environment variable: AWS_API_KEY"
+          }
+        ]
+      }
+    },
+    "deployment": {
+      "service_endpoint": {
+        "base_url": "https://devops11.riai-le.accenture.com/riai/agent/ui-developer",
+        "protocol": "https",
+        "port": "443",
+        "timeout": {
+          "connect_seconds": "5",
+          "read_seconds": "300"
+        },
+        "retry_policy": {
+          "max_attempts": "3",
+          "backoff_multiplier": "2",
+          "initial_delay_seconds": "1"
+        }
+      },
+      "invocation_endpoint": {
+        "type": "http",
+        "route": "/api/query"
+      },
+      "rate_limit": {
+        "requests_per_minute": "60",
+        "requests_per_hour": "1000",
+        "requests_per_day": "10000",
+        "burst_limit": "5",
+        "throttle_on_exceed": "true"
+      },
+      "error_handling": {
+        "retryable_status_codes": [
+          429,
+          500,
+          503
+        ],
+        "non_retryable_status_codes": [
+          400,
+          401,
+          403,
+          404
+        ],
+        "error_mapping": {
+          "400": "Bad request handling.",
+          "401": "Unauthorized handling.",
+          "403": "Forbidden handling.",
+          "404": "Not found handling.",
+          "429": "Rate limit handling.",
+          "500": "Server error handling.",
+          "503": "Unavailable handling."
+        }
+      },
+      "health": {
+        "readiness": {
+          "path": "/health/ready",
+          "method": "GET",
+          "initial_delay_seconds": "10",
+          "timeout_seconds": "5",
+          "expected_status_code": "200"
+        },
+        "liveness": {
+          "path": "/health/live",
+          "method": "GET",
+          "period_seconds": "30",
+          "timeout_seconds": "5",
+          "failure_threshold": "3"
+        }
+      },
+      "hasUI": {
+        "enabled": "false",
+        "config": {
+          "authentication": {
+            "type": "jwt",
+            "required": "true",
+            "headerName": "Authorization",
+            "prefix": "Bearer",
+            "tokenEndpoint": "/api/v1/token",
+            "alternativeSchemes": [
+              {
+                "type": "api-key",
+                "location": "header",
+                "headerName": "X-API-Key"
+              },
+              {
+                "type": "oauth2",
+                "location": "header",
+                "headerName": "Authorization",
+                "tokenEndpoint": "",
+                "grantType": "client_credentials",
+                "scope": "agent:read agent:write"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "environment": {
+      "provider": "AWS Bedrock",
+      "endpoint": "https://bedrock-runtime.us-east-1.amazonaws.com",
+      "api_key": "ENV:AWS_API_KEY",
+      "model_deployment": "anthropic.claude-3-5-sonnet-20241022-v2:0",
+      "api_version": "2024-06-01",
+      "configuration": {
+        "temperature": "0.7",
+        "max_tokens": "8192"
+      }
+    },
+    "permissions": {
+      "network": {
+        "default_deny": true,
+        "allow": [
+          "https://bedrock-runtime.us-east-1.amazonaws.com"
+        ]
+      },
+      "data": {
+        "classification": [
+          "Internal",
+          "Confidential"
+        ],
+        "retention_days": "30",
+        "log_redaction": [
+          "api_key",
+          "user_id",
+          "email"
+        ],
+        "encryption": {
+          "in_transit": "true",
+          "at_rest": "true"
+        }
+      }
+    },
+    "observability": {
+      "logging": {
+        "level": "INFO",
+        "framework": "Python logging"
+      },
+      "metrics": {
+        "enabled": "true"
+      },
+      "tracing": {
+        "enabled": "true"
+      }
+    },
+    "monitoring": {
+      "metrics_endpoint": "",
+      "logs_endpoint": "",
+      "tracing_enabled": "true",
+      "alerting": {
+        "enabled": "true",
+        "thresholds": {
+          "error_rate": "5%",
+          "response_time": "5s",
+          "availability": "99%"
+        }
+      }
+    }
+  },
+  {
+    "assetType": "Agent",
+    "contributionType": "Deployed",
+    "stepName": "UX Designer",
+    "description": "Senior UX Designer with expertise in user research, information architecture, interaction design, prototyping, and design systems",
+    "version": "1.0.0",
+    "publisher": "AWS Bedrock",
+    "license": "MIT",
+    "lastUpdated": "2026-03-23T10:00:00Z",
+    "domain": [
+      "Technology",
+      "SaaS",
+      "E-commerce",
+      "Healthcare"
+    ],
+    "department": "Design",
+    "capabilities": [
+      "user-research",
+      "wireframing",
+      "prototyping",
+      "design-systems",
+      "accessibility"
+    ],
+    "integration": [
+      "REST API",
+      "HTTP"
+    ],
+    "category": [
+      {
+        "name": "Industry",
+        "values": [
+          "Technology",
+          "SaaS",
+          "E-commerce",
+          "Healthcare"
+        ]
+      }
+    ],
+    "usecases": [
+      {
+        "title": "User Experience Design",
+        "description": "Design intuitive and accessible user experiences"
+      },
+      {
+        "title": "Design System Development",
+        "description": "Create comprehensive design systems and pattern libraries"
+      }
+    ],
+    "roiAndValue": {
+      "businessOutcomes": {
+        "expectedBusinessOutcome": "Reduce time spent on Design tasks by 50%",
+        "problemBeingSolved": "Manual design processes are time-consuming. This agent automates the workflow."
+      },
+      "currentBaseline": {
+        "monthlyManualCost": "5000",
+        "monthlyManualHours": "100"
+      },
+      "pricing": {
+        "pricingModel": "pay-per-use",
+        "basePrice": "0",
+        "pricePerRun": "0.03",
+        "timeSavedPerRun": "300s",
+        "estimatedRunsPerMonth": "1000",
+        "estimatedMonthlyPrice": "30.0",
+        "benefits": {
+          "label": "enterprise tier",
+          "value": [
+            "24/7 availability",
+            "Domain-specific expertise",
+            "Priority support"
+          ]
+        },
+        "costBreakdown": {
+          "compute": "0.50",
+          "apiCalls": "0.30",
+          "storage": "0.10",
+          "support": "0.10"
+        }
+      },
+      "roi": {
+        "roiImpactSummary": "Significant cost reduction through design automation",
+        "monthlyCostSaved": "4970.0",
+        "hoursSavedPerMonth": "83",
+        "calculatedRoi": "16566%",
+        "errorReduction": "30%",
+        "paybackPeriod": "1 day",
+        "adoptionRate": "0",
+        "satisfaction": "0/5"
+      }
+    },
+    "validations": {
+      "audience": [
+        "Internal",
+        "Consumer facing"
+      ],
+      "complianceChecks": [
+        {
+          "name": "SecurityAudit",
+          "status": "",
+          "version": "1.0",
+          "last_audit": ""
+        }
+      ]
+    },
+    "catalogPolicies": {
+      "media": {
+        "coverImage": "",
+        "galleryImages": [],
+        "demoVideo": "",
+        "architecturalDiagram": ""
+      },
+      "documentation": {
+        "wiki": "",
+        "userGuide": "",
+        "apiDocumentation": ""
+      },
+      "metricsandAnalytics": {
+        "roiMetrics": "",
+        "usageMetrics": "",
+        "slaDefinitions": "",
+        "costModel": ""
+      },
+      "metaData": {
+        "tagsAndkeywords": "user-research, wireframing, prototyping, design-systems, accessibility",
+        "ownerContact": "",
+        "supportChannel": ""
+      }
+    },
+    "performance_stats": [
+      {
+        "label": "Average Response Time",
+        "value": "2s"
+      },
+      {
+        "label": "Success Rate",
+        "value": "99%"
+      }
+    ],
+    "usage": {
+      "rating": "0",
+      "total_runs": "0"
+    },
+    "source": {
+      "repoUrl": "",
+      "branch": "",
+      "commit": "",
+      "artifactPath": ""
+    },
+    "dependencies": {
+      "agents": [],
+      "tools": [],
+      "packages": {
+        "python": []
+      }
+    },
+    "runtime": {
+      "runtime_name": "Python 3.11",
+      "language": "Python",
+      "python_version": "3.11",
+      "main_module": "",
+      "port": 8080,
+      "image": {
+        "ref": "",
+        "resources": {
+          "cpu": "500m",
+          "memory": "512Mi"
+        },
+        "timeouts": {
+          "invoke_seconds": "300"
+        },
+        "concurrency": {
+          "max_in_flight": "10"
+        }
+      },
+      "runtime_platforms": {
+        "supported": [
+          "AWS Bedrock"
+        ],
+        "selected": "AWS Bedrock"
+      }
+    },
+    "input_output": {
+      "input": {
+        "methods": [
+          "POST"
+        ],
+        "content_type": "application/json",
+        "input_prompt": {
+          "chat_test": {
+            "endpoint": "/api/query",
+            "method": "POST",
+            "request_body": {
+              "message": "Hello, how can you help with design?"
+            }
+          }
+        },
+        "input_parameters": {
+          "required": [
+            {
+              "name": "message",
+              "type": "String",
+              "description": "The task or query to process"
+            }
+          ],
+          "optional": [
+            {
+              "name": "session_id",
+              "type": "String",
+              "description": "Session identifier for context",
+              "pattern": "",
+              "default": "",
+              "schema": "",
+              "min": "",
+              "max": ""
+            }
+          ]
+        }
+      },
+      "output": {
+        "output_schema": {
+          "type": "object",
+          "properties": {
+            "response": {
+              "type": "string",
+              "description": "The agent's response to the query"
+            },
+            "metadata": {
+              "type": "object",
+              "description": "Additional metadata about the response"
+            }
+          },
+          "required": [
+            "response"
+          ]
+        }
+      }
+    },
+    "packaging": {
+      "entrypoint": {
+        "type": "http",
+        "route": "/api/query",
+        "health_route": "/health"
+      },
+      "configuration": {
+        "parameters": [
+          {
+            "name": "max_tokens",
+            "type": "number",
+            "required": "false",
+            "default": "8192",
+            "description": "Maximum tokens for agent response"
+          },
+          {
+            "name": "temperature",
+            "type": "number",
+            "required": "false",
+            "default": "0.7",
+            "description": "Response creativity level"
+          }
+        ]
+      },
+      "secrets": {
+        "required": [
+          {
+            "name": "API_KEY",
+            "description": "API key for accessing the LLM provider",
+            "value": "Environment variable: AWS_API_KEY"
+          }
+        ]
+      }
+    },
+    "deployment": {
+      "service_endpoint": {
+        "base_url": "https://devops11.riai-le.accenture.com/riai/agent/ux-designer",
+        "protocol": "https",
+        "port": "443",
+        "timeout": {
+          "connect_seconds": "5",
+          "read_seconds": "300"
+        },
+        "retry_policy": {
+          "max_attempts": "3",
+          "backoff_multiplier": "2",
+          "initial_delay_seconds": "1"
+        }
+      },
+      "invocation_endpoint": {
+        "type": "http",
+        "route": "/api/query"
+      },
+      "rate_limit": {
+        "requests_per_minute": "60",
+        "requests_per_hour": "1000",
+        "requests_per_day": "10000",
+        "burst_limit": "5",
+        "throttle_on_exceed": "true"
+      },
+      "error_handling": {
+        "retryable_status_codes": [
+          429,
+          500,
+          503
+        ],
+        "non_retryable_status_codes": [
+          400,
+          401,
+          403,
+          404
+        ],
+        "error_mapping": {
+          "400": "Bad request handling.",
+          "401": "Unauthorized handling.",
+          "403": "Forbidden handling.",
+          "404": "Not found handling.",
+          "429": "Rate limit handling.",
+          "500": "Server error handling.",
+          "503": "Unavailable handling."
+        }
+      },
+      "health": {
+        "readiness": {
+          "path": "/health/ready",
+          "method": "GET",
+          "initial_delay_seconds": "10",
+          "timeout_seconds": "5",
+          "expected_status_code": "200"
+        },
+        "liveness": {
+          "path": "/health/live",
+          "method": "GET",
+          "period_seconds": "30",
+          "timeout_seconds": "5",
+          "failure_threshold": "3"
+        }
+      },
+      "hasUI": {
+        "enabled": "false",
+        "config": {
+          "authentication": {
+            "type": "jwt",
+            "required": "true",
+            "headerName": "Authorization",
+            "prefix": "Bearer",
+            "tokenEndpoint": "/api/v1/token",
+            "alternativeSchemes": [
+              {
+                "type": "api-key",
+                "location": "header",
+                "headerName": "X-API-Key"
+              },
+              {
+                "type": "oauth2",
+                "location": "header",
+                "headerName": "Authorization",
+                "tokenEndpoint": "",
+                "grantType": "client_credentials",
+                "scope": "agent:read agent:write"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "environment": {
+      "provider": "AWS Bedrock",
+      "endpoint": "https://bedrock-runtime.us-east-1.amazonaws.com",
+      "api_key": "ENV:AWS_API_KEY",
+      "model_deployment": "anthropic.claude-3-5-sonnet-20241022-v2:0",
+      "api_version": "2024-06-01",
+      "configuration": {
+        "temperature": "0.7",
+        "max_tokens": "8192"
+      }
+    },
+    "permissions": {
+      "network": {
+        "default_deny": true,
+        "allow": [
+          "https://bedrock-runtime.us-east-1.amazonaws.com"
+        ]
+      },
+      "data": {
+        "classification": [
+          "Internal",
+          "Confidential"
+        ],
+        "retention_days": "30",
+        "log_redaction": [
+          "api_key",
+          "user_id",
+          "email"
+        ],
+        "encryption": {
+          "in_transit": "true",
+          "at_rest": "true"
+        }
+      }
+    },
+    "observability": {
+      "logging": {
+        "level": "INFO",
+        "framework": "Python logging"
+      },
+      "metrics": {
+        "enabled": "true"
+      },
+      "tracing": {
+        "enabled": "true"
+      }
+    },
+    "monitoring": {
+      "metrics_endpoint": "",
+      "logs_endpoint": "",
+      "tracing_enabled": "true",
+      "alerting": {
+        "enabled": "true",
+        "thresholds": {
+          "error_rate": "5%",
+          "response_time": "5s",
+          "availability": "99%"
+        }
+      }
     }
   }
-}
+]
