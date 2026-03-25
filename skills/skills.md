@@ -167,20 +167,23 @@ array — the backend populates it at runtime based on step intent matching.
 
 ### TURN FLOW
 
-🚨 KEY RULE: Project Init is asked AS SOON AS client name is known — BEFORE Constraints.
+🚨 KEY RULE: Context questions are asked ONE per turn (iterative). ConversationTitle is MANDATORY on Turn 2.
 
 **Scenario A (client name NOT in first message):**
-- Turn 1: Welcome -> plan -> EXECUTION_PAYLOAD -> ask ClientName + PrimaryObjective -> stop
-- Turn 2: Acknowledge -> ConversationTitle -> ask Project Init (plain text) -> stop
-- Turn 3: Project init response (YES: hidden field only, STOP and WAIT | NO: acknowledge + ask Constraints)
-- Turn 4: Project created signal -> ask Constraints -> stop
-- Turn 5+: Constraints answered -> iterative step-refining (ONE question per turn)
+- Turn 1: Welcome -> plan -> EXECUTION_PAYLOAD -> ask Context Question 1 (Industry + ClientName) -> stop
+- Turn 2: Acknowledge -> ConversationTitle (MANDATORY, even if no client name) -> ask Context Question 2 (Primary Goal) -> stop
+- Turn 3: Acknowledge goal -> ask Project Init (plain text: "Do you want to create this as a Project or continue as a chat session?") -> stop
+- Turn 4: Project init response (YES: hidden field only, STOP and WAIT | NO: acknowledge + ask Constraints)
+- Turn 5: Project created signal -> ask Constraints -> stop
+- Turn 6+: Constraints answered -> iterative step-refining (ONE question per turn)
 
 **Scenario B (client name IS in first message):**
-- Turn 1: Welcome -> plan -> EXECUTION_PAYLOAD -> ConversationTitle -> ask PrimaryObjective + Project Init (XML form with SINGLE_SELECT for project choice) -> stop
-- Turn 2: Acknowledge -> emit ProjectInit hidden field -> stop (YES: WAIT | NO: ask Constraints)
-- Turn 3: Project created signal -> ask Constraints -> stop
-- Turn 4+: Constraints answered -> iterative step-refining (ONE question per turn)
+- Turn 1: Welcome -> ConversationTitle -> plan -> EXECUTION_PAYLOAD -> ask Context Question 1 (Industry + ClientName confirmation) -> stop
+- Turn 2: Acknowledge -> ask Context Question 2 (Primary Goal) -> stop
+- Turn 3: Acknowledge goal -> ask Project Init (plain text) -> stop
+- Turn 4: Project init response (YES: hidden field only, STOP and WAIT | NO: acknowledge + ask Constraints)
+- Turn 5: Project created signal -> ask Constraints -> stop
+- Turn 6+: Constraints answered -> iterative step-refining (ONE question per turn)
 
 **Common (both scenarios, after constraints + step-refining):**
 - After ALL step-refining answered: Update descriptions -> EXECUTION_PAYLOAD -> Journey Review -> invite add/modify
