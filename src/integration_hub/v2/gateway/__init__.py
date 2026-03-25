@@ -2,7 +2,6 @@
 
 from .forwarding import (
     ANTHROPIC_API_KEY_HEADER,
-    authenticate_request,
     build_upstream_headers,
     build_upstream_url,
     filter_response_headers,
@@ -25,7 +24,6 @@ __all__ = [
     "HttpxUpstreamGateway",
     "UpstreamGateway",
     "UpstreamRequest",
-    "authenticate_request",
     "authentication_error",
     "buffered_response_from_upstream",
     "build_upstream_headers",

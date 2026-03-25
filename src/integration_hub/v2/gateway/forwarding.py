@@ -41,29 +41,6 @@ HOP_BY_HOP_RESPONSE_HEADERS = frozenset(
 CONTENT_LENGTH_HEADER = "content-length"
 
 
-def authenticate_request(
-    incoming_api_key: str | None,
-    hub_api_key: str | None,
-) -> bool:
-    """Verify the incoming ``x-api-key`` matches the configured Hub API key.
-
-    When ``hub_api_key`` is ``None`` authentication is effectively disabled
-    (any request passes).
-
-    Args:
-        incoming_api_key: Value of the incoming ``x-api-key`` header, if any.
-        hub_api_key: Expected Hub API key from config, or ``None`` to skip auth.
-
-    Returns:
-        ``True`` when the caller is authenticated.
-    """
-    if hub_api_key is None:
-        return True
-    if not incoming_api_key:
-        return False
-    return incoming_api_key.strip() == hub_api_key
-
-
 def build_upstream_url(base_url: str, path: str) -> str:
     """Join ``base_url`` and request path (and optional ``?query``) with a single slash.
 

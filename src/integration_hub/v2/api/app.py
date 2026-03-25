@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from contextlib import asynccontextmanager, suppress
 from typing import TYPE_CHECKING, Any
 
@@ -224,14 +225,37 @@ def create_app(  # noqa: PLR0915
 
     @app.middleware("http")
     async def api_key_middleware(request: Request, call_next):  # type: ignore[no-untyped-def]
+        start = time.monotonic()
+        client_ip = request.client.host if request.client else "unknown"
+        path = request.url.path
+        if request.url.query:
+            path = f"{path}?{request.url.query}"
+
+        _log.info(
+            "[request] %s %s | client=%s | headers=%s",
+            request.method, path, client_ip, dict(request.headers),
+        )
+
         if _valid_api_keys:
             api_key = request.headers.get("x-api-key")
             if not api_key or api_key not in _valid_api_keys:
+                elapsed = time.monotonic() - start
+                _log.warning(
+                    "[auth-rejected] %s %s | client=%s | elapsed=%.3fs",
+                    request.method, path, client_ip, elapsed,
+                )
                 return JSONResponse(
                     status_code=401,
                     content={"error": "Missing or invalid x-api-key"},
                 )
-        return await call_next(request)
+
+        response = await call_next(request)
+        elapsed = time.monotonic() - start
+        _log.info(
+            "[response] %s %s | status=%d | elapsed=%.3fs",
+            request.method, path, response.status_code, elapsed,
+        )
+        return response
 
     # Mount MCP servers
     app.mount("/mcp", mcp_http_app)

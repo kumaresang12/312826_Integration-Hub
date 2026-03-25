@@ -14,8 +14,6 @@ from typing import TYPE_CHECKING
 from fastapi.responses import Response
 
 from .gateway.forwarding import (
-    ANTHROPIC_API_KEY_HEADER,
-    authenticate_request,
     build_upstream_headers,
     build_upstream_url,
     join_path_and_query,
@@ -35,7 +33,6 @@ if TYPE_CHECKING:
 
 _log = logging.getLogger(__name__)
 
-_MISSING_API_KEY_MESSAGE = "Missing or invalid x-api-key"
 _MISSING_MARKETPLACE_KEY_MESSAGE = "Marketplace API key not configured"
 _INVALID_JSON_MESSAGE = "Request must be JSON"
 _INVALID_PAYLOAD_MESSAGE = "Request JSON payload must be an object"
@@ -86,10 +83,6 @@ async def _build_upstream_request(
         return payload_or_error
     payload = payload_or_error
     rewrite_placeholder_model(payload, config.placeholder_model, config.upstream_model)
-
-    incoming_api_key = request.headers.get(ANTHROPIC_API_KEY_HEADER)
-    if not authenticate_request(incoming_api_key, config.hub_api_key):
-        return authentication_error(_MISSING_API_KEY_MESSAGE)
 
     if not config.marketplace_api_key:
         return authentication_error(_MISSING_MARKETPLACE_KEY_MESSAGE)

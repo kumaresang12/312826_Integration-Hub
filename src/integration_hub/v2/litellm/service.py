@@ -25,7 +25,6 @@ if TYPE_CHECKING:
 
 _log = logging.getLogger(__name__)
 
-ANTHROPIC_API_KEY_HEADER = "x-api-key"
 SSE_CONTENT_TYPE = "text/event-stream"
 SSE_EVENT_CONTENT_BLOCK_DELTA = "content_block_delta"
 
@@ -81,11 +80,13 @@ def init_model_aliases(litellm_config: dict[str, object]) -> None:
 
 
 def _resolve_model(raw_model: str) -> str:
+    if raw_model.strip().lower() == "integration-hub":
+        raw_model = "default"
     resolved = _model_alias_map.get(raw_model)
     if resolved:
         return resolved
     if "/" not in raw_model:
-        return f"anthropic/{raw_model}"
+        return "default"
     return raw_model
 
 
@@ -99,7 +100,7 @@ async def forward_messages(
     marketplace_api_key: str = "",
 ) -> Response:
     """Anthropic-compatible ``/v1/messages`` via litellm with reasoning policy."""
-    result = await _parse_and_authenticate(request, anthropic_api_key, auth_key)
+    result = await _parse_payload(request, anthropic_api_key)
     if isinstance(result, Response):
         return result
 
@@ -129,8 +130,7 @@ async def forward_messages(
 
     upstream_url = f"{marketplace_base.rstrip('/')}/v1/messages"
     headers: dict[str, str] = {
-        "Content-Type": "application/json",
-        "x-api-key": api_key,
+        "Content-Type": "application/json"
     }
     if marketplace_api_key:
         headers["Authorization"] = f"Bearer {marketplace_api_key}"
@@ -160,10 +160,9 @@ async def forward_messages(
         return JSONResponse(status_code=502, content=_UPSTREAM_ERROR)
 
 
-async def _parse_and_authenticate(
+async def _parse_payload(
     request: Request,
     anthropic_api_key: str | None,
-    auth_key: str | None,
 ) -> tuple[dict[str, object], str] | Response:
     try:
         payload = await request.json()
@@ -172,11 +171,6 @@ async def _parse_and_authenticate(
 
     if not isinstance(payload, dict):
         return JSONResponse(status_code=400, content=_INVALID_PAYLOAD)
-
-    if auth_key is not None:
-        incoming = request.headers.get(ANTHROPIC_API_KEY_HEADER, "").strip()
-        if incoming != auth_key:
-            return JSONResponse(status_code=401, content=_MISSING_KEY)
 
     if not anthropic_api_key:
         return JSONResponse(status_code=401, content=_MISSING_KEY)
@@ -188,10 +182,10 @@ async def _stream_from_upstream(
     url: str, headers: dict[str, str], body: dict[str, Any],
 ) -> Response:
     """Open a streaming POST to the upstream LiteLLM proxy and relay SSE."""
-    client = httpx.AsyncClient()
+    client = httpx.AsyncClient(timeout=httpx.Timeout(120.0))
     try:
         req = client.build_request("POST", url, json=body, headers=headers)
-        resp = await client.send(req, stream=True, timeout=httpx.Timeout(120.0))
+        resp = await client.send(req, stream=True)
         if resp.status_code >= 400:
             content = await resp.aread()
             await resp.aclose()
