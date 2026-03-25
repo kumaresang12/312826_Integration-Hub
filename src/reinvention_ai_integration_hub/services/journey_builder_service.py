@@ -44,6 +44,7 @@ from repositories.tenant_config_repository import TenantConfigRepository
 from services.conversation_intent_detector import (
     ConversationIntentDetector,
     ExecutionIntentResult,
+    UnifiedIntentResult,
 )
 from services.document_processor import DocumentProcessor
 from services.document_retrieval_service import (
@@ -368,7 +369,7 @@ class JourneyBuilderService:
                     return
 
                 # ── Approval / modification request for an existing workflow ───────
-                # Only attempt approval detection when the active workflow is PLAN_READY.
+                # Only attempt classification when the active workflow is PLAN_READY.
                 # During THINKING, any user message (including form responses) should
                 # flow through to context gathering — never fire approval logic.
                 _approval_wf_id = self._extract_workflow_id_from_context(
@@ -380,11 +381,23 @@ class JourneyBuilderService:
                         _approval_wf_state = _planning_svc.get_workflow(_approval_wf_id).state
                     except Exception:
                         pass
-                approval_intent = (
-                    await self._detect_plan_approval_intent(request, tenant_config)
-                    if _approval_wf_state == WorkflowState.PLAN_READY
-                    else None
-                )
+
+                # Single unified LLM call replaces the old separate
+                # detect_plan_approval_intent + detect_execution_intent sequence.
+                _unified: UnifiedIntentResult | None = None
+                if _approval_wf_state == WorkflowState.PLAN_READY:
+                    _unified = await self._classify_intent(
+                        request, tenant_config,
+                        workflow_state=_approval_wf_state.value if _approval_wf_state else None,
+                    )
+
+                approval_intent: str | None = None
+                if _unified is not None:
+                    if _unified.is_approve:
+                        approval_intent = "approve"
+                    elif _unified.is_modify:
+                        approval_intent = "request_changes"
+
                 # When the user requests inline modifications to an existing plan the
                 # code falls through to the LLM streaming section below.  In that case
                 # MCP tools must NOT be injected: the LLM only needs the conversation
@@ -428,39 +441,45 @@ class JourneyBuilderService:
                                 # Re-use execution payload from conversation context
                                 execution_payload = self._extract_matching_payload(request.messages)
 
-                                # Emit legacy planning_approved event so the frontend
-                                # banner and agent-match hydration logic fire correctly.
-                                _pa_event: dict = {
-                                    "type": "planning_approved",
+                                # Emit planning_approved event (standard envelope).
+                                _pa_data: dict = {
                                     "workflow_id": workflow_id,
                                     "state": wf.state.value,
                                 }
                                 if execution_payload:
-                                    _pa_event["execution_payload"] = execution_payload
+                                    _pa_data["execution_payload"] = execution_payload
+                                _pa_event: dict = {
+                                    "type": "event",
+                                    "eventName": "planning_approved",
+                                    "eventStatus": "approved",
+                                    "eventMessage": "Plan approved",
+                                    "data": _pa_data,
+                                }
                                 yield f"data: {json.dumps(_pa_event)}\n\n"
 
-                                # Temporary shim: stand-in for the canvas sending an
-                                # execution_payload_ready event. Remove when canvas
-                                # integration sends its own event.
+                                # Emit execution_payload_ready event (standard envelope).
                                 if execution_payload:
                                     _ep_ready_event: dict = {
-                                        "type": "execution_payload_ready",
-                                        "workflow_id": workflow_id,
-                                        "execution_payload": execution_payload,
+                                        "type": "event",
+                                        "eventName": "execution_payload_ready",
+                                        "eventStatus": "ready",
+                                        "eventMessage": "Execution payload ready",
+                                        "data": {
+                                            "workflow_id": workflow_id,
+                                            "execution_payload": execution_payload,
+                                        },
                                     }
                                     yield f"data: {json.dumps(_ep_ready_event)}\n\n"
 
-                                # Build reply including embedded EXECUTION_PAYLOAD
+                                # Always stop after approval and wait for the
+                                # user to explicitly say "execute" in the next turn.
                                 payload_comment = ""
                                 if execution_payload:
                                     payload_json = json.dumps(execution_payload)
                                     payload_comment = f"\n\n<!-- EXECUTION_PAYLOAD ```json\n{payload_json}\n``` -->"
 
                                 reply_text = (
-                                    f"Plan **approved** ✅  Workflow `{workflow_id}` is now in "
-                                    f"`{wf.state.value}` state.\n\n"
-                                    f"Agents have been matched to each step — "
-                                    f"type **execute** to run the workflow."
+                                    f"Would you like to review step by step, execute the plan, or do you have any final amendments? "
                                     f"{payload_comment}"
                                 )
                             else:  # request_changes
@@ -548,7 +567,10 @@ class JourneyBuilderService:
                 # If it still returns None (e.g. pure greeting), treat the message
                 # as a modification request — reject back to THINKING so the LLM
                 # can handle it conversationally in the streaming block below.
-                _guard_wf_id = self._extract_workflow_id_from_context(request, tenant_id)
+                _guard_wf_id = (
+                    self._extract_workflow_id_from_context(request, tenant_id)
+                    or self._active_planning_workflows.get(tenant_id)
+                )
                 if _guard_wf_id:
                     try:
                         _guard_wf = _planning_svc.get_workflow(_guard_wf_id)
@@ -562,17 +584,41 @@ class JourneyBuilderService:
                     except Exception:
                         pass  # workflow not found or wrong state — fall through
 
-                # ── Guard: APPROVED + execution intent ────────────────────────────────
+                # ── Guard: APPROVED (or PLAN_READY) + execution intent ──────────────
                 # If the workflow is already approved and the user expresses execution intent,
                 # route straight to the executor — never silently create a new plan.
+                # Also handles PLAN_READY: if the user says "execute" at the Review Gate,
+                # auto-approve first then proceed to execution in a single turn.
                 if _guard_wf_id:
                     try:
                         _exec_guard_wf = _planning_svc.get_workflow(_guard_wf_id)
-                        if _exec_guard_wf.state == WorkflowState.APPROVED:
-                            _exec_intent = await self._detect_execution_intent(
-                                request, tenant_config
+                        if _exec_guard_wf.state in (
+                            WorkflowState.APPROVED,
+                            WorkflowState.PLAN_READY,
+                        ):
+                            # Re-use unified result from the PLAN_READY block above if
+                            # available; otherwise make a single classify_intent call.
+                            _exec_unified = _unified if _unified is not None else (
+                                await self._classify_intent(
+                                    request, tenant_config,
+                                    workflow_state=_exec_guard_wf.state.value,
+                                )
                             )
-                            if _exec_intent.should_execute:
+                            if _exec_unified.is_execute:
+                                # Auto-approve PLAN_READY workflows when user
+                                # expresses execution intent directly (e.g.
+                                # "execute the plan" at the Review Gate).
+                                if _exec_guard_wf.state == WorkflowState.PLAN_READY:
+                                    try:
+                                        _planning_svc.approve(_guard_wf_id)
+                                        logger.info(
+                                            f"Auto-approved PLAN_READY workflow {_guard_wf_id} "
+                                            f"(user expressed execution intent directly)"
+                                        )
+                                    except Exception as _auto_approve_err:
+                                        logger.warning(
+                                            f"Auto-approve failed for {_guard_wf_id}: {_auto_approve_err}"
+                                        )
                                 matching_payload = self._extract_matching_payload(request.messages)
                                 if matching_payload:
                                     logger.info(
@@ -581,10 +627,10 @@ class JourneyBuilderService:
                                     )
                                     _inline_selection = (
                                         {
-                                            "phases": _exec_intent.phases,
-                                            "step_ids": _exec_intent.step_ids,
+                                            "phases": _exec_unified.phases,
+                                            "step_ids": _exec_unified.step_ids,
                                         }
-                                        if (_exec_intent.phases or _exec_intent.step_ids)
+                                        if (_exec_unified.phases or _exec_unified.step_ids)
                                         else None
                                     )
                                     if _inline_selection:
@@ -1911,6 +1957,17 @@ class JourneyBuilderService:
     def _detect_explore_journey_response(self, request: ChatCompletionRequest) -> str | None:
         """Detect an ExploreJourney response. Returns 'yes', 'no', or None."""
         return self._intent_detector.detect_explore_journey_response(request)
+
+    async def _classify_intent(
+        self,
+        request: ChatCompletionRequest,
+        tenant_config=None,
+        workflow_state: str | None = None,
+    ) -> UnifiedIntentResult:
+        """Unified intent classification — single LLM call for approval + execution."""
+        return await self._intent_detector.classify_intent(
+            request, tenant_config, workflow_state=workflow_state
+        )
 
     async def _detect_plan_approval_intent(
         self, request: ChatCompletionRequest, tenant_config=None

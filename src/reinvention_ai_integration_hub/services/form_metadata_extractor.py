@@ -242,12 +242,69 @@ class FormMetadataExtractor:
 
         return None
 
+    def _extract_hidden_field_from_json(self, content: str, field_name: str) -> str | None:
+        """
+        Extract a HIDDEN field value from JSON metadata blocks.
+
+        Handles both code-fenced (```json ... ```) and raw inline formats
+        matching: {"metadata":{"fields":[{"name":"<field_name>","type":"HIDDEN","value":"..."}]}}
+        """
+        candidates: list[str] = []
+
+        for raw in re.findall(r"```\s*json\s*\n?([\s\S]*?)```", content, re.IGNORECASE):
+            candidates.append(raw.strip())
+
+        for m in re.finditer(r'\{"metadata"\s*:', content):
+            start = m.start()
+            depth = 0
+            for i in range(start, min(start + 500, len(content))):
+                if content[i] == "{":
+                    depth += 1
+                elif content[i] == "}":
+                    depth -= 1
+                    if depth == 0:
+                        candidates.append(content[start : i + 1])
+                        break
+
+        for raw in candidates:
+            try:
+                parsed = json.loads(raw)
+            except Exception:
+                continue
+            if not isinstance(parsed, dict) or "metadata" not in parsed:
+                continue
+            fields = parsed.get("metadata", {}).get("fields", [])
+            if not isinstance(fields, list):
+                continue
+            for field in fields:
+                if (
+                    isinstance(field, dict)
+                    and field.get("name") == field_name
+                    and (field.get("type") or "").upper() == "HIDDEN"
+                ):
+                    value = field.get("value", "")
+                    if value:
+                        return value
+        return None
+
     def extract_project_init_response(self, content: str) -> dict | None:
         """
         Extract PROJECT_INIT_RESPONSE metadata from LLM response content.
 
         Looks for metadata blocks with the hidden ProjectInit field.
         """
+        # JSON format (primary): {"metadata":{"fields":[{"name":"ProjectInit","type":"HIDDEN","value":"true"}]}}
+        json_value = self._extract_hidden_field_from_json(content, "ProjectInit")
+        if json_value is not None:
+            value = json_value.lower() == "true"
+            logger.info(f"Extracted ProjectInit (JSON): {value}")
+            return {
+                "type": "project_init_response",
+                "timestamp": datetime.utcnow().isoformat(),
+                "project_init": value,
+                "message": f"Project initialization: {'enabled' if value else 'informal session'}",
+            }
+
         # Pattern 1: Look for PROJECT_INIT_RESPONSE: followed by XML code block
         pattern = r"PROJECT_INIT_RESPONSE:\s*```(?:xml)?\s*(<metadata[\s\S]*?</metadata>)\s*```"
         match = re.search(pattern, content, re.IGNORECASE)
@@ -311,6 +368,17 @@ class FormMetadataExtractor:
         """
         Extract CONVERSATION_TITLE metadata from LLM response content.
         """
+        # JSON format (primary): {"metadata":{"fields":[{"name":"ConversationTitle","type":"HIDDEN","value":"..."}]}}
+        json_title = self._extract_hidden_field_from_json(content, "ConversationTitle")
+        if json_title:
+            logger.info(f"Extracted ConversationTitle (JSON): {json_title}")
+            return {
+                "type": "conversation_title",
+                "timestamp": datetime.utcnow().isoformat(),
+                "title": json_title,
+                "message": f"Conversation title: {json_title}",
+            }
+
         # Pattern 1: Look for CONVERSATION_TITLE: followed by XML code block
         pattern = (
             r"CONVERSATION_TITLE:\s*```(?:xml)?\s*(<metadata[\s\S]*?</metadata>)\s*```"
