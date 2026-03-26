@@ -97,13 +97,13 @@ async def select_agent(
     )
 
     try:
+        headers = {"content-type": "application/json"}
+        if marketplace_api_key:
+            headers["Authorization"] = f"Bearer {marketplace_api_key}"
         async with httpx.AsyncClient(timeout=_ROUTING_TIMEOUT) as client:
             resp = await client.post(
                 f"{marketplace_base}/v1/messages",
-                headers={
-                    "x-api-key": marketplace_api_key,
-                    "content-type": "application/json",
-                },
+                headers=headers,
                 json={
                     "model": routing_model,
                     "max_tokens": _ROUTING_MAX_TOKENS,

@@ -435,11 +435,9 @@ def create_app(  # noqa: PLR0915
         )
         return await forward_messages(
             request,
-            runtime_config.anthropic_api_key,
             runtime_config.litellm_master_key,
             routing_model=runtime_config.routing_model,
             marketplace_base=runtime_config.litellm_base,
-            marketplace_api_key=runtime_config.litellm_master_key or "",
         )
 
     # ------------------------------------------------------------------

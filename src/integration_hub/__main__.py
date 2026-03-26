@@ -33,7 +33,7 @@ def main() -> None:
     Reads ``INTEGRATION_HUB_HOST`` and ``INTEGRATION_HUB_PORT``, falling back to
     ``127.0.0.1:8787``.
     """
-    load_dotenv()
+    load_dotenv(override=True)
     host = getenv(_ENV_HOST, _DEFAULT_HOST)
     port = _parse_port(getenv(_ENV_PORT))
     uvicorn.run(_UVICORN_APP, host=host, port=port)

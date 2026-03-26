@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from json import JSONDecodeError
+from os import getenv
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -56,6 +57,17 @@ _UPSTREAM_ERROR = {
     }
 }
 
+_UPSTREAM_MODEL_ENV = "INTEGRATION_HUB_UPSTREAM_MODEL"
+
+_THINKING_UNSUPPORTED_MODEL_PREFIXES = (
+    "claude-3-haiku",
+)
+
+#Hard output-token limits per model family (Anthropic API constraints)
+_MODEL_MAX_TOKENS: dict[str, int] = {
+    "claude-3-haiku": 4096,
+}
+
 
 _model_alias_map: dict[str, str] = {}
 
@@ -81,30 +93,45 @@ def init_model_aliases(litellm_config: dict[str, object]) -> None:
 
 def _resolve_model(raw_model: str) -> str:
     if raw_model.strip().lower() == "integration-hub":
-        raw_model = "default"
-    resolved = _model_alias_map.get(raw_model)
-    if resolved:
-        return resolved
+        raw_model = getenv(_UPSTREAM_MODEL_ENV, "default").strip() or "default"
+    # Keep aliases (e.g., default/fast) intact for LiteLLM proxy routing.
+    if raw_model in _model_alias_map:
+        return raw_model
     if "/" not in raw_model:
-        return "default"
+        return raw_model or "default"
     return raw_model
+
+
+def _supports_thinking(model_name: str) -> bool:
+    normalized = model_name.strip().lower()
+    return not any(
+        normalized.startswith(prefix) for prefix in _THINKING_UNSUPPORTED_MODEL_PREFIXES
+    )
+
+
+def _cap_max_tokens(body: dict[str, Any], model_name: str) -> None:
+    normalized = model_name.strip().lower()
+    for prefix, limit in _MODEL_MAX_TOKENS.items():
+        if normalized.startswith(prefix):
+            requested = body.get("max_tokens")
+            if isinstance(requested, int) and requested > limit:
+                body["max_tokens"] = limit
+            return
 
 
 async def forward_messages(
     request: Request,
-    anthropic_api_key: str | None,
-    auth_key: str | None,
+    marketplace_api_key: str | None,
     *,
     routing_model: str = "fast",
     marketplace_base: str = "",
-    marketplace_api_key: str = "",
 ) -> Response:
     """Anthropic-compatible ``/v1/messages`` via litellm with reasoning policy."""
-    result = await _parse_payload(request, anthropic_api_key)
+    result = await _parse_payload(request, marketplace_api_key)
     if isinstance(result, Response):
         return result
 
-    payload, api_key = result
+    payload = result
 
     state = apply_reasoning_policy(payload)
     await apply_dynamic_routing(
@@ -126,6 +153,14 @@ async def forward_messages(
         k: v for k, v in payload.items() if k in _ANTHROPIC_MESSAGES_PARAMS and k != "model"
     }
     body["model"] = model_name
+    #--- Canvas compatibility fixes (uncomment when Haiku is the active model) ---
+    # thinking_enabled = getenv("IH_EXTENDED_THINKING_ENABLED", "true").lower() == "true"
+    # if "thinking" in body and (not thinking_enabled or not _supports_thinking(model_name)):
+        # Drop thinking when disabled via env or model doesn't support it.
+        # body.pop("thinking", None)
+    # Clamp max_tokens to the model's hard limit to avoid 400 errors.
+    # _cap_max_tokens(body, model_name)
+ 
     is_stream = body.get("stream", False)
 
     upstream_url = f"{marketplace_base.rstrip('/')}/v1/messages"
@@ -162,8 +197,8 @@ async def forward_messages(
 
 async def _parse_payload(
     request: Request,
-    anthropic_api_key: str | None,
-) -> tuple[dict[str, object], str] | Response:
+    marketplace_api_key: str | None,
+) -> dict[str, object] | Response:
     try:
         payload = await request.json()
     except JSONDecodeError:
@@ -172,10 +207,10 @@ async def _parse_payload(
     if not isinstance(payload, dict):
         return JSONResponse(status_code=400, content=_INVALID_PAYLOAD)
 
-    if not anthropic_api_key:
+    if not marketplace_api_key:
         return JSONResponse(status_code=401, content=_MISSING_KEY)
 
-    return payload, anthropic_api_key
+    return payload
 
 
 async def _stream_from_upstream(
