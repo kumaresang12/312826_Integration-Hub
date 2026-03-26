@@ -98,6 +98,7 @@ class AgentRegistry(BaseModel):
     industry: Optional[List[str]] = Field(None, description="Industry verticals the agent specializes in")
     region: Optional[List[str]] = Field(None, description="Deployment regions the agent operates in")
     agent_metadata: Optional[Dict[str, Any]] = Field(default_factory=dict, description="Additional metadata")
+    marketplace_info: Optional[Dict[str, Any]] = Field(default_factory=dict, description="Marketplace metadata")
     
     # Status & Lifecycle
     status: Optional[str] = Field(default="active", description="Agent status")

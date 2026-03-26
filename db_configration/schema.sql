@@ -84,6 +84,7 @@ CREATE TABLE IF NOT EXISTS agent_registry (
     industry TEXT[],                              -- Industry verticals the agent specializes in (e.g., Healthcare, Finance)
     region TEXT[],                                -- Deployment regions the agent operates in (e.g., us-east-1, eu-west-1)
     agent_metadata JSONB DEFAULT '{}',            -- Additional metadata as JSON (renamed to avoid SQLAlchemy conflict)
+    marketplace_info JSONB,                       -- Marketplace metadata (optional)
     
     -- Status & Lifecycle
     status VARCHAR(50) DEFAULT 'active',          -- Agent status: 'active', 'inactive', 'maintenance'

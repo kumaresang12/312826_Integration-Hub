@@ -56,6 +56,7 @@ class WorkflowMatchingService:
             "description": agent.description,
             "version": agent.version,
             "tags": agent.tags,
+            "marketplaceInfo": agent.marketplace_info,
             "industry": agent.industry,
             "region": agent.region,
             
