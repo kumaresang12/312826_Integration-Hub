@@ -61,25 +61,41 @@ _SAVE_MEMORY_INSTRUCTION = (
 
 _CREATE_AGENT_INSTRUCTION = (
     "Use create_agent to register a new single-responsibility agent in the marketplace. "
-    "Before calling, gather context about the agent's purpose, capabilities, and workflow "
-    "stages. Encourage the user to use 'Infer from Context' to pull in journey and plan "
-    "data. Only call this tool after you have all necessary data. "
-    "After a successful creation, if the journey contains a corresponding node, attach "
-    "the agent to it using the journey mapping tool."
+    "Parameters: agent_name (string), description (string), system_prompt (string), "
+    "stages (list of strings, e.g. ['PLAN_READY', 'APPROVED']). "
+    "Before calling, gather context about the agent's purpose, capabilities, and workflow stages. "
+    "Only call this tool after you have all necessary data. "
+    "After a successful creation, if the journey contains a corresponding agent node, "
+    "attach it using map_journey_agent with: "
+    "path (string, journey file path), nodeId (string, node ID), agentId (string, agent name). "
+    "NEVER use journey_path, node_id, or agent_name as parameter names for map_journey_agent."
 )
 
 _PUBLISH_JOURNEY_AGENT_INSTRUCTION = (
     "Use publish_journey_agent to package a completed journey into a reusable A2A-aligned "
     "agent and register it in the marketplace. Read the journey first, ensure context "
     "threading fields (contextRequirements, contextOutput, contextMapping) are populated, "
-    "then pass the full graph (nodes, edges) to this tool. The published agent is "
-    "automatically assigned to the APPROVED and COMPLETE workflow stages."
+    "then pass the full graph to this tool. "
+    "The tool accepts these parameters: "
+    "  agent_name (string, required) — name for the published agent, "
+    "  description (string, required) — description of the agent, "
+    "  journey_graph (object or JSON string, optional) — the full journey as {\"name\": ..., \"nodes\": [...], \"edges\": [...]}, "
+    "  journey_name (string, optional) — journey name if not using journey_graph, "
+    "  nodes (list, optional) — node list if not using journey_graph, "
+    "  edges (list, optional) — edge list if not using journey_graph, "
+    "  categories (list, optional) — category tags, "
+    "  source_project (string, optional) — project ID to scope artifact lookup. "
+    "NEVER pass journey_path or stages — they are not valid parameters and will cause errors. "
+    "The published agent is automatically assigned to the APPROVED and COMPLETE workflow stages."
 )
 
 _RUN_JOURNEY_INSTRUCTION = (
-    "Use run_journey_agent to execute a published journey agent. The agent must "
-    "have been published first via publish_journey_agent. Provide the agent name "
-    "and an optional input message describing what should be executed."
+    "Use run_journey_agent to execute a published journey agent. "
+    "Parameters: agent_name (string, required) — the name used when publishing via publish_journey_agent; "
+    "input_message (string, optional) — describes what to execute; "
+    "source_project (string, optional) — project ID to scope artifact lookup. "
+    "The agent must be published first. run_journey_agent is a Hub tool always in your tool set — "
+    "do NOT look for it in list_marketplace_tools (that only shows external 3rd-party tools)."
 )
 
 _AGENT_DISCOVERY_INSTRUCTION = (
@@ -88,8 +104,10 @@ _AGENT_DISCOVERY_INSTRUCTION = (
 )
 
 _TOOL_DISCOVERY_INSTRUCTION = (
-    "Use list_tools and search_tools to discover available MCP tools before mapping "
-    "them to journey step nodes."
+    "Use list_marketplace_tools and search_marketplace_tools to discover EXTERNAL third-party "
+    "MCP tools (e.g. web search, image generation) before mapping them to journey step nodes. "
+    "These tools do NOT list Hub-owned tools like run_journey_agent, create_agent, "
+    "save_memory, etc. — those are always available directly in your tool set."
 )
 
 
@@ -527,7 +545,12 @@ def _register_discovery_tools(
         meta={"stageExempt": True, "instruction": _TOOL_DISCOVERY_INSTRUCTION},
     )
     async def list_marketplace_tools() -> str:
-        """List all MCP tools available through the marketplace gateway."""
+        """List all MCP tools available through the marketplace gateway.
+
+        NOTE: This only returns EXTERNAL third-party tools (e.g. web search, image generation).
+        Hub-owned tools (run_journey_agent, create_agent, save_memory, etc.) are always
+        available directly in your tool set and are NOT listed here.
+        """
         tools = await _fetch_tools(litellm_base, auth_header)
         external = [t for t in tools if not _is_hub_gateway_tool(str(t.get("name", "")))]
         return json.dumps(external, indent=2)

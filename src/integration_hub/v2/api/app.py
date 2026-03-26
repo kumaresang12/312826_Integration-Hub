@@ -222,6 +222,27 @@ def create_app(  # noqa: PLR0915
     # x-api-key validation middleware (covers all endpoints except /health)
     # ------------------------------------------------------------------
     _valid_api_keys = frozenset(runtime_config.x_api_keys)
+    _public_get_suffixes = frozenset(
+        {
+            "/health",
+            "/workflow/stages",
+            "/agents/categories",
+            "/marketplace/assets",
+        }
+    )
+    # Canvas polls these GET paths without an API key (dynamic segments, matched by prefix).
+    _public_get_prefixes = frozenset(
+        {
+            "/v2/executions/",
+        }
+    )
+    # Canvas calls these infrastructure endpoints without an API key.
+    _public_post_suffixes = frozenset(
+        {
+            "/providers/register",
+            "/mcp",
+        }
+    )
 
     @app.middleware("http")
     async def api_key_middleware(request: Request, call_next):  # type: ignore[no-untyped-def]
@@ -236,7 +257,16 @@ def create_app(  # noqa: PLR0915
             request.method, path, client_ip, dict(request.headers),
         )
 
-        if _valid_api_keys:
+        normalized_path = request.url.path.rstrip("/") or "/"
+        is_public_get = request.method == "GET" and (
+            any(normalized_path.endswith(suffix) for suffix in _public_get_suffixes)
+            or any(request.url.path.startswith(prefix) for prefix in _public_get_prefixes)
+        )
+        is_public_post = request.method == "POST" and any(
+            normalized_path.endswith(suffix) for suffix in _public_post_suffixes
+        )
+
+        if _valid_api_keys and not is_public_get and not is_public_post:
             api_key = request.headers.get("x-api-key")
             if not api_key or api_key not in _valid_api_keys:
                 elapsed = time.monotonic() - start

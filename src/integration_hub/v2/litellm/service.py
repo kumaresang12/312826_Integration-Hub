@@ -66,6 +66,7 @@ _THINKING_UNSUPPORTED_MODEL_PREFIXES = (
 #Hard output-token limits per model family (Anthropic API constraints)
 _MODEL_MAX_TOKENS: dict[str, int] = {
     "claude-3-haiku": 4096,
+    "us.anthropic.claude-3-haiku": 4096,
 }
 
 
@@ -92,7 +93,10 @@ def init_model_aliases(litellm_config: dict[str, object]) -> None:
 
 
 def _resolve_model(raw_model: str) -> str:
-    if raw_model.strip().lower() == "integration-hub":
+    normalized = raw_model.strip().lower()
+    # Remap internal alias and any short Claude model names (e.g. canvas sends "claude-3-haiku")
+    # to the configured upstream so cloud LiteLLM receives a registered model name.
+    if normalized == "integration-hub" or normalized.startswith("claude-"):
         raw_model = getenv(_UPSTREAM_MODEL_ENV, "default").strip() or "default"
     # Keep aliases (e.g., default/fast) intact for LiteLLM proxy routing.
     if raw_model in _model_alias_map:
@@ -154,12 +158,12 @@ async def forward_messages(
     }
     body["model"] = model_name
     #--- Canvas compatibility fixes (uncomment when Haiku is the active model) ---
-    # thinking_enabled = getenv("IH_EXTENDED_THINKING_ENABLED", "true").lower() == "true"
-    # if "thinking" in body and (not thinking_enabled or not _supports_thinking(model_name)):
+    thinking_enabled = getenv("IH_EXTENDED_THINKING_ENABLED", "true").lower() == "true"
+    if "thinking" in body and (not thinking_enabled or not _supports_thinking(model_name)):
         # Drop thinking when disabled via env or model doesn't support it.
-        # body.pop("thinking", None)
+        body.pop("thinking", None)
     # Clamp max_tokens to the model's hard limit to avoid 400 errors.
-    # _cap_max_tokens(body, model_name)
+    _cap_max_tokens(body, model_name)
  
     is_stream = body.get("stream", False)
 
