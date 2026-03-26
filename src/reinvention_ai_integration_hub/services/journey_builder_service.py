@@ -291,6 +291,10 @@ class JourneyBuilderService:
                         current_weights=_rerank_weights,
                         weights_modified=True,
                     )
+                    # ── Add matches data to the re-rank event for UI update ──
+                    if _rerank_matches:
+                        _rerank_event["data"]["matches"] = _rerank_matches
+                    
                     # ── Persist re-ranked agent so approval / execution paths use it ──
                     # _step_num can be "Step: 2" or "2"; normalise to bare digit.
                     _bare_step_m = re.search(r'\d+', _step_num)

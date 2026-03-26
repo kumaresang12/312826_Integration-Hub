@@ -5813,6 +5813,15 @@
       // On re-rank confirmation, mark the step card in the left panel
       if (weightsModified) {
         markStepAsRerankedInLeftPanel(stepNum);
+        
+        // Update agent name if matches data is available
+        const matches = eventData.matches;
+        if (matches && matches.length > 0) {
+          const primaryAgent = matches[0].primaryAgent;
+          if (primaryAgent) {
+            updateStepAgentInLeftPanel(stepNum, primaryAgent.agentName || primaryAgent.agent_name);
+          }
+        }
       }
 
       // Announce in the event log
@@ -5864,6 +5873,41 @@
         void contentEl.offsetWidth; // force reflow to restart the animation
         contentEl.classList.add('reranked-flash');
         setTimeout(() => contentEl.classList.remove('reranked-flash'), 2100);
+      }
+    }
+
+    /**
+     * Update the agent name displayed in the left panel after re-ranking.
+     */
+    function updateStepAgentInLeftPanel(stepNum, newAgentName) {
+      const candidates = [`Step: ${stepNum}`, `Step:${stepNum}`, String(stepNum)];
+      let stepDiv = null;
+      for (const id of candidates) {
+        stepDiv = document.querySelector(`.workflow-step[data-step-id="${id}"]`);
+        if (stepDiv) break;
+      }
+      if (!stepDiv) {
+        document.querySelectorAll('.workflow-step').forEach(el => {
+          const badge = el.querySelector('.step-number-badge');
+          if (!badge) return;
+          const txt = badge.textContent.trim().replace(/^Step\s*:?\s*/i, '');
+          if (txt === String(stepNum)) stepDiv = el;
+        });
+      }
+      if (!stepDiv) return;
+
+      // Update the agent name in the agent badge
+      const agentBadge = stepDiv.querySelector('.step-agent-badge');
+      if (agentBadge) {
+        // Extract just the agent name part (before any existing re-ranked badge)
+        const rerankedBadge = agentBadge.querySelector('.pref-reranked-badge');
+        const rerankedHTML = rerankedBadge ? rerankedBadge.outerHTML : '';
+        
+        // Update the text content while preserving the checkmark and re-ranked badge
+        const checkmark = agentBadge.textContent.includes('✅') ? '✅ ' : '';
+        agentBadge.innerHTML = `${checkmark}${newAgentName}${rerankedHTML}`;
+        
+        log(`🔄 Updated Step ${stepNum} agent display to: ${newAgentName}`, 'event');
       }
     }
 
