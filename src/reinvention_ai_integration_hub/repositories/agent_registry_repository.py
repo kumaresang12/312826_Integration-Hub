@@ -58,6 +58,7 @@ def _record_to_agent(record) -> AgentRegistry:
         version=record.version or "1.0.0",
         tags=record.tags,
         agent_metadata=record.agent_metadata or {},
+        marketplace_info=record.marketplace_info or {},
         
         # Status & Lifecycle
         status=record.status or "active",

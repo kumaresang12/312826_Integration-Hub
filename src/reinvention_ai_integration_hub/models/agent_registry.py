@@ -96,6 +96,7 @@ class AgentRegistry(BaseModel):
     version: str = Field(default="1.0.0", description="Agent version")
     tags: Optional[List[str]] = Field(None, description="Tags for categorization")
     agent_metadata: Optional[Dict[str, Any]] = Field(default_factory=dict, description="Additional metadata")
+    marketplace_info: Optional[Dict[str, Any]] = Field(default_factory=dict, description="Marketplace metadata")
     
     # Status & Lifecycle
     status: Optional[str] = Field(default="active", description="Agent status")
