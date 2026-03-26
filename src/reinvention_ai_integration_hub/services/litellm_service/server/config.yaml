@@ -241,27 +241,45 @@ model_list:
       model: anthropic/claude-haiku-4-5-20251001
       api_key: os.environ/ANTHROPIC_API_KEY
 
+  # ==================== AWS Bedrock — production model names (match AWS LiteLLM proxy) ====================
+  # These names mirror what is registered on the shared AWS LiteLLM ALB so that
+  # local dev runs against the same model identifiers the team uses in production.
+  - model_name: google.gemma-3-27b-it
+    litellm_params:
+      model: bedrock/google.gemma-3-27b-it
+      aws_access_key_id: os.environ/AWS_ACCESS_KEY_ID
+      aws_secret_access_key: os.environ/AWS_SECRET_ACCESS_KEY
+      aws_region_name: os.environ/AWS_REGION_NAME
+
+  - model_name: qwen.qwen3-next-80b-a3b
+    litellm_params:
+      model: bedrock/qwen.qwen3-next-80b-a3b
+      aws_access_key_id: os.environ/AWS_ACCESS_KEY_ID
+      aws_secret_access_key: os.environ/AWS_SECRET_ACCESS_KEY
+      aws_region_name: os.environ/AWS_REGION_NAME
+
   # ==================== Auto Routing ====================
   # Sending model="auto" activates LiteLLM's native complexity_router.
   # The router scores each prompt in-process across 7 dimensions (no extra network call)
   # and routes to the cheapest model that can handle the complexity tier.
   #
   # Tier boundaries (composite score 0–1):
-  #   SIMPLE    < 0.25    → claude-3-haiku     (Anthropic, fast & cheap)
-  #   MEDIUM    0.25–0.50 → sonnet-4-5         (Anthropic, capable)
-  #   COMPLEX   0.50–0.75 → anthropic-sonnet-4-6 (Anthropic, advanced)
-  #   REASONING ≥ 0.75    → anthropic-sonnet-4-6 (Anthropic, most capable)
+  #   SIMPLE    < 0.25    → google.gemma-3-27b-it   (Bedrock, fast & cheap)
+  #   MEDIUM    0.25–0.50 → sonnet-4-5              (Anthropic, capable)
+  #   COMPLEX   0.50–0.75 → qwen.qwen3-next-80b-a3b  (Bedrock, advanced)
+  #   REASONING ≥ 0.75    → qwen.qwen3-next-80b-a3b  (Bedrock, most capable available)
   #
-  # AWS migration: swap tier model names to those registered on the AWS LiteLLM instance.
+  # NOTE: For local dev, Bedrock models require valid AWS credentials in
+  # services/litellm_service/.env. Without them, fallback to sonnet-4-5 (Anthropic).
   - model_name: auto
     litellm_params:
       model: auto_router/complexity_router
       complexity_router_config:
         tiers:
-          SIMPLE:    claude-3-haiku
+          SIMPLE:    google.gemma-3-27b-it
           MEDIUM:    sonnet-4-5
-          COMPLEX:   anthropic-sonnet-4-6
-          REASONING: anthropic-sonnet-4-6
+          COMPLEX:   qwen.qwen3-next-80b-a3b
+          REASONING: qwen.qwen3-next-80b-a3b
         tier_boundaries:
           simple_medium:     0.25
           medium_complex:    0.50
