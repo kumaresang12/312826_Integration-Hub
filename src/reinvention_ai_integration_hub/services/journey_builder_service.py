@@ -479,7 +479,9 @@ class JourneyBuilderService:
                                     payload_comment = f"\n\n<!-- EXECUTION_PAYLOAD ```json\n{payload_json}\n``` -->"
 
                                 reply_text = (
-                                    f"Would you like to review step by step, execute the plan, or do you have any final amendments? "
+                                    f"Your plan has been approved! "
+                                    f"Would you like to review step by step, execute the plan, "
+                                    f"or do you have any final amendments? "
                                     f"{payload_comment}"
                                 )
                             else:  # request_changes
@@ -563,10 +565,10 @@ class JourneyBuilderService:
                         return
 
                 # ── Guard: PLAN_READY + unrecognised message ────────────────────────
-                # LLM intent detection (above) handles approve/reject naturally.
-                # If it still returns None (e.g. pure greeting), treat the message
-                # as a modification request — reject back to THINKING so the LLM
-                # can handle it conversationally in the streaming block below.
+                # The deterministic gate in classify_intent guarantees that any
+                # PLAN_READY message is classified as approve / modify / execute.
+                # If we still reach here with PLAN_READY (edge case), safety-net
+                # approve so the user can proceed rather than silently losing state.
                 _guard_wf_id = (
                     self._extract_workflow_id_from_context(request, tenant_id)
                     or self._active_planning_workflows.get(tenant_id)
@@ -576,11 +578,11 @@ class JourneyBuilderService:
                         _guard_wf = _planning_svc.get_workflow(_guard_wf_id)
                         if _guard_wf.state == WorkflowState.PLAN_READY:
                             logger.info(
-                                f"[PLANNING] PLAN_READY workflow {_guard_wf_id} received "
-                                "unrecognised input — rejecting to THINKING for LLM to handle"
+                                "[PLANNING] PLAN_READY workflow %s — safety-net approving "
+                                "(deterministic gate should have caught this)",
+                                _guard_wf_id,
                             )
-                            _planning_svc.reject(_guard_wf_id)
-                            # Fall through to LLM streaming — it will respond naturally
+                            _planning_svc.approve(_guard_wf_id)
                     except Exception:
                         pass  # workflow not found or wrong state — fall through
 
@@ -620,6 +622,13 @@ class JourneyBuilderService:
                                             f"Auto-approve failed for {_guard_wf_id}: {_auto_approve_err}"
                                         )
                                 matching_payload = self._extract_matching_payload(request.messages)
+                                if not matching_payload:
+                                    matching_payload = getattr(_exec_guard_wf, "execution_payload", None)
+                                    if matching_payload:
+                                        logger.info(
+                                            "Using workflow-stored execution_payload for %s",
+                                            _guard_wf_id,
+                                        )
                                 if matching_payload:
                                     logger.info(
                                         f"APPROVED workflow {_guard_wf_id} — routing to executor "
@@ -986,8 +995,13 @@ class JourneyBuilderService:
                                     yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=False, task_name='planning', task_response='error', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(err_msg)))}\n\n"
                                     yield "data: [DONE]\n\n"
                                     return
-                    except Exception:
-                        pass  # workflow not found — fall through to new plan
+                    except Exception as _exec_guard_err:
+                        logger.warning(
+                            "Execution guard failed for workflow %s — falling through: %s",
+                            _guard_wf_id,
+                            _exec_guard_err,
+                            exc_info=True,
+                        )
 
                 # ── LLM conversation (journey_builder.md drives the flow) ─────────
                 # For new conversations: create a workflow in THINKING state.

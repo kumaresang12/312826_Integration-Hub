@@ -187,7 +187,7 @@ array — the backend populates it at runtime based on step intent matching.
 
 **Common (both scenarios, after constraints + step-refining):**
 - After ALL step-refining answered: Update descriptions -> EXECUTION_PAYLOAD -> Journey Review -> invite add/modify
-- Review Gate: "Would you like to review step by step, execute the plan, or do you have any final amendments?"
+- Review Gate: "Your plan has been approved! Would you like to review step by step, execute the plan, or do you have any final amendments?"
 - Execution: MCP inline + agent backend -> consolidated deliverable
 
 🚨 CONTEXT GATHERING — COLLECT ONLY, NO REFINEMENT:

@@ -166,6 +166,48 @@ class ConversationIntentDetector:
             if any(lbl in _label for lbl in _FORM_FIELD_LABELS):
                 return UnifiedIntentResult(intent="neither")
 
+        # ── Deterministic gate: PLAN_READY ────────────────────────────────
+        # At PLAN_READY the user is answering "Would you like to add or
+        # modify the steps?"  Only explicit modification keywords mean
+        # "modify"; everything else ("no", "looks good", "proceed", …)
+        # is treated as plan approval — no LLM call needed.
+        if workflow_state == "PLAN_READY":
+            _MODIFY_PATTERN = (
+                r"\b(add|remove|delete|modify|change|adjust|merge|split"
+                r"|reorder|replace|step\s+\d|phase\s+\d)\b"
+            )
+            _EXECUTE_PATTERN = r"\b(execute|run|start|launch|go\s+ahead|ship\s+it)\b"
+            if re.search(_MODIFY_PATTERN, text_lower):
+                logger.info("[UNIFIED_INTENT] PLAN_READY deterministic: modify")
+                return UnifiedIntentResult(intent="modify")
+            if re.search(_EXECUTE_PATTERN, text_lower):
+                logger.info("[UNIFIED_INTENT] PLAN_READY deterministic: approve_and_execute")
+                return UnifiedIntentResult(intent="approve_and_execute")
+            logger.info("[UNIFIED_INTENT] PLAN_READY deterministic: approve (no modify words)")
+            return UnifiedIntentResult(intent="approve")
+
+        # ── Deterministic gate: APPROVED ──────────────────────────────────
+        # At APPROVED the user is answering the Review Gate ("… review step
+        # by step, execute the plan, or … final amendments?").  Execution
+        # and amendment keywords are handled deterministically; only truly
+        # ambiguous messages fall through to the LLM.
+        if workflow_state == "APPROVED":
+            _EXEC_PATTERN = (
+                r"\b(execute|run|start|launch|proceed|go\s+ahead|go|yes|ship\s+it)\b"
+            )
+            _REVIEW_PATTERN = r"\b(review|step\s+by\s+step|walk\s+me\s+through|walk\s+through)\b"
+            _AMEND_PATTERN = r"\b(add|remove|delete|modify|change|adjust|amend|amendment)\b"
+            if re.search(_EXEC_PATTERN, text_lower) and not re.search(_AMEND_PATTERN, text_lower):
+                logger.info("[UNIFIED_INTENT] APPROVED deterministic: execute")
+                return UnifiedIntentResult(intent="execute")
+            if re.search(_REVIEW_PATTERN, text_lower):
+                logger.info("[UNIFIED_INTENT] APPROVED deterministic: neither (review)")
+                return UnifiedIntentResult(intent="neither")
+            if re.search(_AMEND_PATTERN, text_lower):
+                logger.info("[UNIFIED_INTENT] APPROVED deterministic: modify")
+                return UnifiedIntentResult(intent="modify")
+            # Truly ambiguous — fall through to LLM classification below
+
         # ── LLM classification (single call) ────────────────────────────────
         if tenant_config:
             try:
