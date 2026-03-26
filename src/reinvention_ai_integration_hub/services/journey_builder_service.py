@@ -260,7 +260,7 @@ class JourneyBuilderService:
             # When USER_SCORING_PREFERENCE_ENABLED=true and the request carries both
             # user_scoring_overrides and step_payload_for_rerank, skip the LLM entirely
             # and re-rank that single step using the user-supplied weights.  The result
-            # is streamed back as a user-preference-scoring-{stepNum} SSE event so the
+            # is streamed back as a user_preference_scoring SSE event so the
             # FE can refresh only that step's agent card.
             if (
                 os.getenv("USER_SCORING_PREFERENCE_ENABLED", "false").lower() == "true"
@@ -289,7 +289,7 @@ class JourneyBuilderService:
                         step_num=_step_num,
                         step_payload=_step_payload,
                         current_weights=_rerank_weights,
-                        is_reranked=True,
+                        weights_modified=True,
                     )
                     # ── Persist re-ranked agent so approval / execution paths use it ──
                     # _step_num can be "Step: 2" or "2"; normalise to bare digit.
@@ -314,8 +314,14 @@ class JourneyBuilderService:
                         exc_info=True,
                     )
                     _err_event = json.dumps({
-                        "type": f"user-preference-scoring-{_step_num}",
-                        "error": str(_rerank_exc),
+                        "type": "event",
+                        "eventName": "user_preference_scoring",
+                        "eventStatus": "error",
+                        "eventMessage": f"Failed to re-rank step {_step_num}",
+                        "data": {
+                            "step_num": _step_num,
+                            "error": str(_rerank_exc),
+                        }
                     })
                     yield f"data: {_err_event}\n\n"
                 yield "data: [DONE]\n\n"
@@ -2068,7 +2074,7 @@ class JourneyBuilderService:
         tenant_id: str,
     ) -> AsyncIterator[str]:
         """
-        Yield per-step ``user-preference-scoring-{stepNum}`` SSE events.
+        Yield per-step ``user_preference_scoring`` SSE events.
 
         Only active when ``USER_SCORING_PREFERENCE_ENABLED=true``.  Each event
         carries the step payload, the tenant's current ``ScoringWeights``, and
@@ -2109,9 +2115,10 @@ class JourneyBuilderService:
                 step_num=step_num,
                 step_payload=step_payload,
                 current_weights=current_weights,
-                is_reranked=False,
+                weights_modified=False,
             )
-            yield f"data: {json.dumps(pref_event)}\n\n"
+            event_json = json.dumps(pref_event)
+            yield f"data: {event_json}\n\n"
 
     async def _run_agent_matching_for_workflow(
         self, wf, tenant_id: str
@@ -2806,7 +2813,7 @@ class JourneyBuilderService:
                     step_num=_sw_step_num,
                     step_payload=_sw_step_payload,
                     current_weights=_sw_weights,
-                    is_reranked=False,
+                    weights_modified=False,
                 )
                 yield f"data: {json.dumps(_sw_pref_event)}\n\n"
 

@@ -437,10 +437,10 @@ class EventBuilder:
         step_num: str,
         step_payload: dict[str, Any],
         current_weights: dict[str, Any],
-        is_reranked: bool = False,
+        weights_modified: bool = False,
     ) -> dict[str, Any]:
         """
-        Create a ``user-preference-scoring-{step_num}`` SSE event.
+        Create a ``user_preference_scoring`` SSE event.
 
         Emitted after each step's agent matching when
         ``USER_SCORING_PREFERENCE_ENABLED=true``.  The FE uses it to render
@@ -448,26 +448,39 @@ class EventBuilder:
         trigger a re-rank.  Agent match details are intentionally excluded —
         this event is purely a trigger for the preference-scoring UI.
 
-        When ``is_reranked=True`` the event confirms that the backend has
-        applied the user-supplied weights; the FE should mark the step as
-        re-ranked.
+        When ``weights_modified=True`` the event indicates that the user has
+        changed the scoring weight preferences from the default tenant weights.
 
         Args:
             step_num:        Step identifier (e.g. "Step: 1").
             step_payload:    Step dict with Phase / Step No. / Step Name / Description.
             current_weights: Active ``ScoringWeights`` dict (tenant or user-supplied).
-            is_reranked:     True when the backend has applied user-override weights.
+            weights_modified: True when user has modified weights from tenant defaults.
 
         Returns:
             SSE event dictionary.
         """
+        step_name = step_payload.get('Step Name', f'Step {step_num}')
+        event_status = "weights_modified" if weights_modified else "default_weights"
+        event_message = (
+            f"Step {step_num} re-ranked with custom weights"
+            if weights_modified
+            else f"Step {step_num} preferences available"
+        )
+        
         return {
-            "type": f"user-preference-scoring-{step_num}",
-            "step_num": step_num,
-            "step_payload": step_payload,
-            "current_weights": current_weights,
-            "is_reranked": is_reranked,
-            "timestamp": time.time(),
+            "type": "event",
+            "eventName": "user_preference_scoring",
+            "eventStatus": event_status,
+            "eventMessage": event_message,
+            "data": {
+                "step_num": step_num,
+                "step_name": step_name,
+                "step_payload": step_payload,
+                "current_weights": current_weights,
+                "weights_modified": weights_modified,
+                "timestamp": time.time(),
+            }
         }
 
     @staticmethod

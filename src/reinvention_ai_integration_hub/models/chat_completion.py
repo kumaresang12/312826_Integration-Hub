@@ -212,7 +212,7 @@ class ChatCompletionRequest(BaseModel):
         None,
         description=(
             "Step payload (Phase, Step No., Step Name, Description) echoed back from the "
-            "user-preference-scoring-{stepNum} SSE event.  Required alongside "
+            "user_preference_scoring SSE event.  Required alongside "
             "user_scoring_overrides to identify which step to re-rank."
         ),
     )

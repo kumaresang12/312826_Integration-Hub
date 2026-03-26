@@ -5750,18 +5750,21 @@
     // ── End Thinking Panel ────────────────────────────────────────────────────
 
     /**
-     * Handle a user-preference-scoring-{stepNum} SSE event.
+     * Handle a user_preference_scoring event.
      * Creates or updates a preference card for that step in the side-panel.
      */
     function handleScoringPreferenceEvent(data) {
       // Normalize step_num to bare digit string ("1", "2" …) regardless of
       // whether the backend sends "1", "Step: 1", "Step:1", or 1 (integer).
-      const rawStepNum = String(data.step_num || '?');
+      // Extract data from standardized event format (new) or direct format (old)
+      const eventData = (data.eventName === 'user_preference_scoring' && data.data) ? data.data : data;
+      
+      const rawStepNum = String(eventData.step_num || '?');
       const stepNum    = rawStepNum.match(/(\d+)/)?.[1] || rawStepNum;
-      const stepPayload = data.step_payload || {};
+      const stepPayload = eventData.step_payload || {};
       const stepName  = stepPayload['Step Name'] || `Step ${stepNum}`;
-      const weights   = data.current_weights || {};
-      const isReranked = !!data.is_reranked;
+      const weights   = eventData.current_weights || {};
+      const weightsModified = !!eventData.weights_modified;
 
       // Store step_payload so the re-rank POST can echo it back to the backend
       prefStore[stepNum] = prefStore[stepNum] || {};
@@ -5778,7 +5781,7 @@
         document.getElementById('scoring-pref-body').appendChild(card);
       }
 
-      const rerankedBadge = isReranked
+      const rerankedBadge = weightsModified
         ? ' <span class="pref-reranked-badge">Re-ranked ✓</span>'
         : '';
 
@@ -5808,12 +5811,12 @@
       document.getElementById('scoring-pref-panel').classList.add('open');
 
       // On re-rank confirmation, mark the step card in the left panel
-      if (isReranked) {
+      if (weightsModified) {
         markStepAsRerankedInLeftPanel(stepNum);
       }
 
       // Announce in the event log
-      if (!isReranked) {
+      if (!weightsModified) {
         log(`⚙️ Weight preferences available for Step ${stepNum}: "${stepName}"`, 'event');
       } else {
         log(`✅ Re-ranked Step ${stepNum} — weights applied, backend will use updated agent`, 'event');
@@ -5821,7 +5824,7 @@
     }
 
     /**
-     * After the backend confirms a re-rank (is_reranked=true), add a visible
+     * After the backend confirms a re-rank (weights_modified=true), add a visible
      * "↻ re-ranked" badge to the matching step card in the left panel and
      * trigger a brief glow flash.
      * Agent details are NOT available here — the backend owns the actual
@@ -5963,7 +5966,8 @@
             if (raw === '[DONE]') break;
             try {
               const ev = JSON.parse(raw);
-              if (ev.type && ev.type.startsWith('user-preference-scoring-')) {
+              console.log('🔍 [SSE] Received event:', ev.type, ev.eventName);
+              if (ev.type === 'event' && ev.eventName === 'user_preference_scoring') {
                 handleScoringPreferenceEvent(ev);
               }
             } catch (_) { /* ignore parse errors */ }
@@ -7288,6 +7292,11 @@
                       break;
                     }
 
+                    if (eventName === 'user_preference_scoring') {
+                      handleScoringPreferenceEvent(json);
+                      break;
+                    }
+
                     if (eventName !== 'agent_activity') break;
                     const evStatus = json.eventStatus || 'Thinking';
                     const evMsg = json.eventMessage || '';
@@ -7901,14 +7910,6 @@
                   // ── End Cluster 4 planning events ───────────────────────────
 
                   default:
-                    // ── User Scoring Preference events ────────────────────────────
-                    // Check FIRST (before the _started/_completed default handler)
-                    // because user-preference-scoring-* would otherwise fall through
-                    if (json.type && json.type.startsWith('user-preference-scoring-')) {
-                      handleScoringPreferenceEvent(json);
-                      break;
-                    }
-
                     // ✅ Check for dynamic step events (<stepname>_started, <stepname>_completed, etc.)
                     if (json.type) {
                       const stepEventSuffixes = [
