@@ -122,6 +122,38 @@ class SingleShotAgentMatcher:
         return "\n".join(lines)
 
     @staticmethod
+    def _calculate_cost_efficiency(agent: AgentRegistry) -> float:
+        """Calculate cost efficiency score for an agent based on pricing.
+        
+        Formula: base_score = 1.0 - min(1.0, (ratePerRequest * 1000 + ratePerToken * 50000) / 2.0)
+        Free trial bonus: +0.1 (capped at 1.0)
+        
+        Returns a score between 0.0 and 1.0 where higher means more cost-efficient.
+        """
+        try:
+            pricing = agent.agent_card.get("pricing", {}) if agent.agent_card else {}
+            rate_per_request = pricing.get("ratePerRequest", 0.001)
+            rate_per_token = pricing.get("ratePerToken", 0.00002)
+            free_trial = pricing.get("freeTrialAvailable", False)
+            
+            # Calculate base cost score (normalized, inverted so lower cost = higher score)
+            combined_cost = (rate_per_request * 1000 + rate_per_token * 50000) / 2.0
+            base_score = 1.0 - min(1.0, combined_cost)
+            
+            # Apply free trial bonus
+            final_score = base_score
+            if free_trial:
+                final_score = min(1.0, base_score + 0.1)
+            
+            return round(final_score, 3)
+        except (AttributeError, KeyError, TypeError) as exc:
+            logger.warning(
+                f"[SingleShotMatcher] Failed to calculate cost efficiency for "
+                f"agent {agent.agent_id}: {exc}. Using default score 0.5"
+            )
+            return 0.5
+
+    @staticmethod
     def _build_agent_catalogue(agents: Sequence[AgentRegistry]) -> str:
         """Render the agent registry as a structured text block for the prompt."""
         lines: list[str] = []
@@ -130,6 +162,11 @@ class SingleShotAgentMatcher:
             lines.append(f"  Name        : {agent.agent_name}")
             lines.append(f"  Type        : {agent.agent_type}")
             lines.append(f"  Provider    : {agent.provider}")
+            
+            # Calculate and include cost efficiency score
+            cost_efficiency = SingleShotAgentMatcher._calculate_cost_efficiency(agent)
+            lines.append(f"  Cost Efficiency Score: {cost_efficiency}")
+            
             if agent.description:
                 lines.append(f"  Description : {agent.description}")
             if agent.supported_input_modes:

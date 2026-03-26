@@ -21,9 +21,9 @@ SCORING_CRITERIA_LABELS = {
         "Output mode compatibility",
         "agent.supported_output_modes",
     ),
-    "capability_fit": (
-        "Capability / tool fit",
-        "agent.capabilities (streaming, push notifications, state history)",
+    "cost_efficiency": (
+        "Cost efficiency",
+        "agent.cost_efficiency_score (0.0-1.0, higher is better)",
     ),
     "provider_fit": (
         "Provider / platform fit",

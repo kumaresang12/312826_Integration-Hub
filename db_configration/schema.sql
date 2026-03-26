@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS ih_tenant_configs (
     max_secondary_agents INTEGER DEFAULT 3,       -- Maximum number of secondary agents to include per step
     
     -- Agent matching scoring weights (configuration-driven)
-    scoring_weights JSONB DEFAULT '{"skill_relevance": 0.30, "input_mode_compatibility": 0.15, "output_mode_compatibility": 0.15, "capability_fit": 0.10, "provider_fit": 0.05, "industry_alignment": 0.10, "overall_alignment": 0.15}'::jsonb,
+    scoring_weights JSONB DEFAULT '{"skill_relevance": 0.30, "input_mode_compatibility": 0.15, "output_mode_compatibility": 0.15, "cost_efficiency": 0.10, "provider_fit": 0.05, "industry_alignment": 0.10, "overall_alignment": 0.15}'::jsonb,
     
     -- Agentic workflow settings (RIAI-937)
     agentic_mode_enabled BOOLEAN DEFAULT true,    -- Enable agentic orchestration

@@ -54,7 +54,7 @@ class TenantConfigTable(Base):
         'skill_relevance': 0.30,
         'input_mode_compatibility': 0.15,
         'output_mode_compatibility': 0.15,
-        'capability_fit': 0.10,
+        'cost_efficiency': 0.10,
         'provider_fit': 0.05,
         'industry_alignment': 0.10,
         'overall_alignment': 0.15

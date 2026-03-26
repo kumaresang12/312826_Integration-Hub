@@ -26,7 +26,7 @@ class ScoringWeights(BaseModel):
     | skill_relevance                 | agent.skills                               |
     | input_mode_compatibility        | agent.supported_input_modes                |
     | output_mode_compatibility       | agent.supported_output_modes               |
-    | capability_fit                  | agent.agent_card.capabilities              |
+    | cost_efficiency                 | agent.pricing (pre-calculated score)       |
     | provider_fit                    | agent.provider, agent.agent_type           |
     | industry_alignment              | agent.industry                             |
     | overall_alignment               | agent.description, agent.tags (holistic)   |
@@ -51,13 +51,13 @@ class ScoringWeights(BaseModel):
         le=1.0,
         description="Weight for matching agent supported output modes (agent.supported_output_modes)",
     )
-    capability_fit: float = Field(
+    cost_efficiency: float = Field(
         default=0.10,
         ge=0.0,
         le=1.0,
         description=(
-            "Weight for matching agent capabilities — streaming, push notifications, "
-            "state history (agent.agent_card.capabilities)"
+            "Weight for agent cost efficiency — lower pricing (ratePerRequest, ratePerToken) "
+            "scores higher, with free trial bonus (agent.pricing, pre-calculated)"
         ),
     )
     provider_fit: float = Field(
@@ -93,7 +93,7 @@ class ScoringWeights(BaseModel):
             "skill_relevance": self.skill_relevance,
             "input_mode_compatibility": self.input_mode_compatibility,
             "output_mode_compatibility": self.output_mode_compatibility,
-            "capability_fit": self.capability_fit,
+            "cost_efficiency": self.cost_efficiency,
             "provider_fit": self.provider_fit,
             "industry_alignment": self.industry_alignment,
             "overall_alignment": self.overall_alignment,
@@ -146,7 +146,7 @@ class UserScoringOverrides(BaseModel):
             skill_relevance=0.40,
             input_mode_compatibility=0.10,
             output_mode_compatibility=0.10,
-            capability_fit=0.10,
+            cost_efficiency=0.10,
             provider_fit=0.05,
             industry_alignment=0.15,
             overall_alignment=0.10,
@@ -166,9 +166,9 @@ class UserScoringOverrides(BaseModel):
         ..., ge=0.0, le=1.0,
         description="Weight for output mode compatibility",
     )
-    capability_fit: float = Field(
+    cost_efficiency: float = Field(
         ..., ge=0.0, le=1.0,
-        description="Weight for capability / tool fit",
+        description="Weight for cost efficiency",
     )
     provider_fit: float = Field(
         ..., ge=0.0, le=1.0,
@@ -190,7 +190,7 @@ class UserScoringOverrides(BaseModel):
             "skill_relevance": self.skill_relevance,
             "input_mode_compatibility": self.input_mode_compatibility,
             "output_mode_compatibility": self.output_mode_compatibility,
-            "capability_fit": self.capability_fit,
+            "cost_efficiency": self.cost_efficiency,
             "provider_fit": self.provider_fit,
             "industry_alignment": self.industry_alignment,
             "overall_alignment": self.overall_alignment,

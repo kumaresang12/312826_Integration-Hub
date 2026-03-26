@@ -15,7 +15,7 @@
       "skill_relevance": 0.4,
       "input_mode_compatibility": 0.05,
       "output_mode_compatibility": 0.05,
-      "capability_fit": 0.0,
+      "cost_efficiency": 0.0,
       "provider_fit": 0.1,
       "industry_alignment": 0.3,
       "overall_alignment": 0.1
