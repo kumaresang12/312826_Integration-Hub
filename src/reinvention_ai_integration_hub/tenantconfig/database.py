@@ -86,6 +86,7 @@ class AgentRegistryTable(Base):
     version = Column(String(50), default='1.0.0')
     tags = Column(ARRAY(Text), nullable=True)  # Tags for categorization
     agent_metadata = Column(JSONB, default={})  # Additional metadata (renamed from 'metadata' to avoid SQLAlchemy conflict)
+    marketplace_info = Column(JSONB, nullable=True, default={})  # Marketplace metadata (optional)
     
     # Status & Lifecycle
     status = Column(String(50), default='active')  # NEW: Agent status

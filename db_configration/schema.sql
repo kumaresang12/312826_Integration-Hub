@@ -83,6 +83,7 @@ CREATE TABLE IF NOT EXISTS agent_registry (
     version VARCHAR(50) DEFAULT '1.0.0',          -- Agent version
     tags TEXT[],                                  -- Tags for categorization and discovery
     agent_metadata JSONB DEFAULT '{}',            -- Additional metadata as JSON (renamed to avoid SQLAlchemy conflict)
+    marketplace_info JSONB,                       -- Marketplace metadata (optional)
     
     -- Status & Lifecycle
     status VARCHAR(50) DEFAULT 'active',          -- Agent status: 'active', 'inactive', 'maintenance'
