@@ -12,6 +12,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
+from integration_hub.v2.auth.dependency import TokenClaims, get_token_claims
 from integration_hub.v2.agents.definitions import get_all_categories
 from integration_hub.v2.agents.recovery import recover_runtime_agents
 from integration_hub.v2.agents.startup import register_agents_on_marketplace
@@ -219,9 +220,8 @@ def create_app(  # noqa: PLR0915
     app = FastAPI(title=APP_TITLE, lifespan=lifespan)
 
     # ------------------------------------------------------------------
-    # x-api-key validation middleware (covers all endpoints except /health)
+    # Auth middleware — delegates to AUTH_METHOD (keycloak | api_key | none)
     # ------------------------------------------------------------------
-    _valid_api_keys = frozenset(runtime_config.x_api_keys)
     _public_get_suffixes = frozenset(
         {
             "/health",
@@ -230,22 +230,11 @@ def create_app(  # noqa: PLR0915
             "/marketplace/assets",
         }
     )
-    # Canvas polls these GET paths without an API key (dynamic segments, matched by prefix).
-    _public_get_prefixes = frozenset(
-        {
-            "/v2/executions/",
-        }
-    )
-    # Canvas calls these infrastructure endpoints without an API key.
-    _public_post_suffixes = frozenset(
-        {
-            "/providers/register",
-            "/mcp",
-        }
-    )
+    _public_get_prefixes = frozenset({"/v2/executions/"})
+    _public_post_suffixes = frozenset({"/providers/register", "/mcp"})
 
     @app.middleware("http")
-    async def api_key_middleware(request: Request, call_next):  # type: ignore[no-untyped-def]
+    async def auth_middleware(request: Request, call_next):  # type: ignore[no-untyped-def]
         start = time.monotonic()
         client_ip = request.client.host if request.client else "unknown"
         path = request.url.path
@@ -266,18 +255,38 @@ def create_app(  # noqa: PLR0915
             normalized_path.endswith(suffix) for suffix in _public_post_suffixes
         )
 
-        if _valid_api_keys and not is_public_get and not is_public_post:
-            api_key = request.headers.get("x-api-key")
-            if not api_key or api_key not in _valid_api_keys:
+        if not is_public_get and not is_public_post:
+            from fastapi.security import HTTPAuthorizationCredentials
+            from integration_hub.v2.auth.dependency import (
+                X_API_KEYS,
+                _resolve_auth_method,
+                get_token_claims,
+            )
+
+            auth_method = _resolve_auth_method()
+
+            # Build lightweight FastAPI-style inputs for the dependency
+            bearer_value = None
+            raw_auth = request.headers.get("authorization", "")
+            if raw_auth.lower().startswith("bearer "):
+                bearer_value = HTTPAuthorizationCredentials(
+                    scheme="Bearer", credentials=raw_auth[7:].strip()
+                )
+
+            api_key_value = request.headers.get("x-api-key")
+
+            try:
+                get_token_claims(credentials=bearer_value, api_key=api_key_value)
+            except Exception as exc:
                 elapsed = time.monotonic() - start
                 _log.warning(
-                    "[auth-rejected] %s %s | client=%s | elapsed=%.3fs",
-                    request.method, path, client_ip, elapsed,
+                    "[auth-rejected] %s %s | client=%s | elapsed=%.3fs | reason=%s",
+                    request.method, path, client_ip, elapsed, exc,
                 )
-                return JSONResponse(
-                    status_code=401,
-                    content={"error": "Missing or invalid x-api-key"},
-                )
+                from fastapi.responses import JSONResponse as _JSONResponse
+                status_code = getattr(exc, "status_code", 401)
+                detail = getattr(exc, "detail", "Unauthorized")
+                return _JSONResponse(status_code=status_code, content={"error": detail})
 
         response = await call_next(request)
         elapsed = time.monotonic() - start
