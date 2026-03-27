@@ -12,7 +12,7 @@
     "enable_secondary_agents": true,
     "max_secondary_agents": 3,
     "allowed_models": [
-      "google.gemma-3-27b-it",
+      "gpt-4o",
       "sonnet-4-5",
       "qwen.qwen3-next-80b-a3b"
     ]
