@@ -42,7 +42,7 @@ async def list_models(
         return {
             "object": "list",
             "data": [
-                {"id": "Auto", "object": "model"},
+                {"id": "auto", "object": "model"},
                 *(
                     {"id": model_id, "object": "model"}
                     for model_id in tenant_config.allowed_models

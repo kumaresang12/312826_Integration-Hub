@@ -341,6 +341,7 @@
       background: #ffffff;
       color: var(--text-secondary);
     }
+
     /* ── End Reasoning Panel ─────────────────────────────────────────────────── */
 
     .skeleton-step {
@@ -719,10 +720,12 @@
       transition: background 0.15s, color 0.15s;
       white-space: nowrap;
     }
+
     .play-btn:hover {
       background: #16a34a;
       color: #fff;
     }
+
     .play-btn-step {
       margin-left: 0.5rem;
       font-size: 0.72rem;
@@ -736,10 +739,12 @@
       appearance: none;
       -webkit-appearance: none;
     }
+
     .step-marker-play:hover {
       transform: scale(1.18) !important;
       box-shadow: 0 4px 18px var(--accent-glow) !important;
     }
+
     .step-marker-play::after {
       content: '▶';
       position: absolute;
@@ -753,6 +758,7 @@
       opacity: 0;
       transition: opacity 0.15s;
     }
+
     .step-marker-play:hover::after {
       opacity: 1;
     }
@@ -2801,10 +2807,7 @@
                   ">
                 <option value="">- Default (env) -</option>
               </select>
-              <button
-                onclick="loadAvailableModels()"
-                title="Refresh model list"
-                style="
+              <button onclick="loadAvailableModels()" title="Refresh model list" style="
                   padding: 0.4rem 0.6rem;
                   background: var(--bg-tertiary);
                   color: var(--text-muted);
@@ -6029,9 +6032,9 @@
                           try {
                             const u = new URL(configuredEndpoint);
                             baseUrl = `${u.protocol}//${u.host}`;
-                          } catch (_) {}
+                          } catch (_) { }
                         }
-                        const evalUrl = `${baseUrl}/v1/evaluations/${evalChatId}`;
+                        const evalUrl = `${baseUrl}/v1/placholder for eval api/${evalChatId}`;
                         const evalResp = await fetch(evalUrl, {
                           headers: { 'tenant-id': tenantId || 'default' },
                         });

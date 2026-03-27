@@ -94,6 +94,20 @@ async def startup_event():
 async def shutdown_event():
     """Clean up resources on shutdown"""
     await _temporal_bootstrapper.shutdown()
+
+    # Close database connections
+    from services.agent_registry_service import get_agent_registry_service
+    try:
+        get_agent_registry_service().close()
+    except Exception as e:
+        logger.warning(f"Error closing agent registry service: {e}")
+
+    from tenantconfig.database import engine
+    try:
+        engine.dispose()
+    except Exception as e:
+        logger.warning(f"Error disposing database engine: {e}")
+
     logger.info("Journey Builder API shutdown complete")
 
 
