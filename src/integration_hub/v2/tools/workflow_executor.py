@@ -26,9 +26,23 @@ _log = logging.getLogger(__name__)
 _PROJECT_NOT_FOUND = "Error: no project found with hash '{}'. Call save_project first."
 
 
+def _coerce_gates(gates: list[str] | str | None) -> list[str]:
+    if gates is None:
+        return []
+    if isinstance(gates, str):
+        try:
+            parsed = json.loads(gates)
+            if isinstance(parsed, list):
+                return [str(g) for g in parsed]
+        except Exception:
+            pass
+        return [gates]
+    return list(gates)
+
+
 async def execute_advance_workflow(
     project_hash: str,
-    satisfied_gates: list[str],
+    satisfied_gates: list[str] | str | None,
     repo: WorkflowStateRepository,
 ) -> str:
     """Advance the workflow to the next stage after validating gates.
@@ -41,6 +55,7 @@ async def execute_advance_workflow(
     Returns:
         A result message string (success or error).
     """
+    satisfied_gates = _coerce_gates(satisfied_gates)
     current = await repo.get_stage(project_hash)
     if current is None:
         return _PROJECT_NOT_FOUND.format(project_hash)

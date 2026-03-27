@@ -82,6 +82,19 @@ class CreateAgentInput(BaseModel):
             raise ValueError(msg)
         return v
 
+    @field_validator("stages", mode="before")
+    @classmethod
+    def coerce_stages(cls, v: object) -> object:
+        if isinstance(v, str):
+            try:
+                parsed = json.loads(v)
+                if isinstance(parsed, list):
+                    return parsed
+            except Exception:
+                pass
+            return [v]
+        return v
+
     @field_validator("stages")
     @classmethod
     def must_be_valid_stages(cls, v: list[str]) -> list[str]:
@@ -112,6 +125,19 @@ class PublishJourneyAgentInput(BaseModel):
     journey_graph: str | dict[str, Any] | None = None
     categories: list[str] | None = None
     source_project: str | None = None
+
+    @field_validator("categories", mode="before")
+    @classmethod
+    def coerce_categories(cls, v: object) -> object:
+        if isinstance(v, str):
+            try:
+                parsed = json.loads(v)
+                if isinstance(parsed, list):
+                    return parsed
+            except Exception:
+                pass
+            return [v]
+        return v
 
     @field_validator("agent_name", "description")
     @classmethod
