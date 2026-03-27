@@ -318,6 +318,30 @@ information they already provided:
   sequence.
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ENTERPRISE MEMORY CONTEXT — PRE-SYNTHESIZED PLAN
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+CHECK if [PRE-SYNTHESIZED PLAN - USE THIS EXACTLY] appears in the system message.
+
+**IF PRE-SYNTHESIZED PLAN IS PRESENT:**
+
+The backend has already created a condensed plan for you. Your job is simple:
+
+1. Welcome greeting (1-2 sentences)
+2. Brief intro: "Based on your requirement, here's an indicative journey plan..."
+3. COPY the markdown plan from the context EXACTLY (phases and steps)
+4. COPY the JSON block from the context EXACTLY (the ```json [...] ``` block)
+5. Transition: "Here's your indicative journey plan..."
+6. Ask Context Question 1 (Industry form)
+
+DO NOT modify the pre-synthesized plan. DO NOT call MCP tools.
+Just copy the plan content into your response.
+
+**IF NO PRE-SYNTHESIZED PLAN:**
+
+Continue with the normal approach - generate plan from your knowledge or MCP tools.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 CANONICAL TURN FLOW — SINGLE SOURCE OF TRUTH
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 

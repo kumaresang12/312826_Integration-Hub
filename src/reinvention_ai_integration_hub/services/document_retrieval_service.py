@@ -138,15 +138,12 @@ class DocumentRetrievalService:
             os.getenv("LITELLM_API_KEY", ""),
         )
 
-    def _get_headers(self) -> dict:
-        """
-        Build headers for Enterprise Memory API requests
+    def _get_headers(self, em_token: str | None = None) -> dict:
+        """Build headers for Enterprise Memory API requests.
 
-        Required headers:
-        - tenant-id: Tenant ID (e.g., EMtenant1)
-        - classification-context: Classification context (e.g., SOP)
-        - language: Language code (e.g., en)
-        - authorization: Auth token (optional)
+        Args:
+            em_token: Pre-resolved Bearer token (from ``resolve_em_token``).
+                      When provided, takes precedence over ``self.api_key``.
         """
         headers = {
             "Content-Type": "application/json",
@@ -156,7 +153,9 @@ class DocumentRetrievalService:
             "language": self.language,
         }
 
-        if self.api_key:
+        if em_token:
+            headers["authorization"] = f"Bearer {em_token}"
+        elif self.api_key:
             headers["authorization"] = self.api_key
 
         return headers
@@ -292,28 +291,18 @@ class DocumentRetrievalService:
         document_ref: DocumentReference,
         search_query: str = "",
         similarity_percentage: int = 15,
+        em_token: str | None = None,
     ) -> DocumentContent:
         """
         Retrieve a single document from the Enterprise Memory API using RAG
 
         Endpoint: POST {base_url}/v1/retrieval
 
-        Request body format:
-        {
-            "search_query": "summarized conversation context",
-            "next_token": 1,
-            "chunk_limit": 50,
-            "ingestion_id": "uuid",
-            "version": 0,
-            "filter_criteria": {
-                "similarity_percentage": 15
-            }
-        }
-
         Args:
             document_ref: Document reference with ingestion_id and optional metadata
             search_query: Summarized conversation context for semantic search
             similarity_percentage: Minimum similarity threshold (default: 15)
+            em_token: Pre-resolved Bearer token (from ``resolve_em_token``)
 
         Returns:
             DocumentContent with extracted text content
@@ -350,7 +339,7 @@ class DocumentRetrievalService:
                 async with session.post(
                     url,
                     json=payload,
-                    headers=self._get_headers(),
+                    headers=self._get_headers(em_token),
                     timeout=aiohttp.ClientTimeout(total=self.timeout),
                 ) as response:
                     if response.status == 404:
@@ -633,6 +622,7 @@ class DocumentRetrievalService:
         messages: Optional[List[ChatMessage]] = None,
         similarity_percentage: int = 15,
         tenant_config: Optional["TenantConfig"] = None,
+        subject_token: Optional[str] = None,
     ) -> List[DocumentContent]:
         """
         Retrieve multiple documents in parallel using conversation-aware search.
@@ -646,6 +636,9 @@ class DocumentRetrievalService:
             messages: Conversation messages to summarize for search context
             similarity_percentage: Minimum similarity threshold (default: 15)
             tenant_config: Tenant configuration with LiteLLM proxy URL and API key
+            subject_token: Incoming JWT for OBO token exchange (Keycloak enabled)
+                           or ignored when Keycloak is disabled (falls back to
+                           ``EM_STATIC_TOKEN``).
 
         Returns:
             List of DocumentContent objects with relevant chunks
@@ -656,6 +649,10 @@ class DocumentRetrievalService:
         logger.info(
             f"Retrieving {len(document_refs)} document(s) with conversation-aware search"
         )
+
+        # Resolve the EM Bearer token once for all document retrievals
+        from auth.keycloak import resolve_em_token
+        em_token = resolve_em_token(subject_token)
 
         # Step 1: Summarize conversation to create search query (using tenant's LiteLLM)
         search_query = ""
@@ -668,7 +665,7 @@ class DocumentRetrievalService:
 
         # Step 2: Retrieve all documents concurrently with the search query
         tasks = [
-            self.retrieve_document(ref, search_query, similarity_percentage)
+            self.retrieve_document(ref, search_query, similarity_percentage, em_token)
             for ref in document_refs
         ]
         results = await asyncio.gather(*tasks, return_exceptions=True)

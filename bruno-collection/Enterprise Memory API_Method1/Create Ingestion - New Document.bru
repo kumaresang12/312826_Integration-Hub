@@ -1,0 +1,82 @@
+meta {
+  name: Create Ingestion - New Document
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{BASE_URL}}/v1/ingestions
+  body: multipartForm
+  auth: none
+}
+
+headers {
+  tenant-id: {{tenant_id}}
+  classification-context: {{classification_context}}
+  language: {{language}}
+  x-productCaller: bruno-api-client
+  x-transactionId: {{$guid}}
+  trace-id: {{$guid}}
+  x-api-key: riai-em-api-key
+  authorization: Bearer {{token}}
+}
+
+body:multipart-form {
+  files: @file(C:\Users\meena.madhubalan\Downloads\Application_Inventory_Apex.xlsx)
+  ~files: @file(C:\Users\meena.madhubalan\Downloads\Sample RFP.pdf)
+  ~source_id: {{project_id}}
+}
+
+script:post-response {
+  if (res.status === 200) {
+    bru.setVar("ingestion_id", res.body.ingestion_id);
+    console.log("Ingestion ID saved:", res.body.ingestion_id);
+  }
+}
+
+tests {
+  test("Status code is 200", function() {
+    expect(res.status).to.equal(200);
+  });
+  
+  test("Response contains ingestion_id", function() {
+    expect(res.body.ingestion_id).to.exist;
+    expect(res.body.ingestion_id).to.be.a('string');
+  });
+  
+  test("Status is pending", function() {
+    expect(res.body.status).to.equal("pending");
+  });
+  
+  test("Version is 1 for new document", function() {
+    expect(res.body.metadata.version).to.equal(1);
+  });
+  
+  test("Response contains required fields", function() {
+    expect(res.body.trace_id).to.exist;
+    expect(res.body.created_at).to.exist;
+    expect(res.body.filename).to.exist;
+  });
+}
+
+docs {
+  ## Create Ingestion - New Document
+  
+  Upload a new document for ingestion and processing.
+  
+  **Headers:**
+  - tenant-id: EMtenant1
+  - classification-context: SOP
+  - language: EN
+  
+  **Body:**
+  - file: PDF document to upload
+  
+  **Expected Response:**
+  - Status: 200 OK
+  - Returns ingestion_id (save this for subsequent requests)
+  - Status: "pending"
+  - Version: 1
+  
+  **Note:** Replace `sample.pdf` with path to your test PDF file.
+}

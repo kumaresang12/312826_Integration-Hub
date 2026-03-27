@@ -1,0 +1,33 @@
+meta {
+  name: Cache Reset
+  type: http
+  seq: 8
+}
+
+post {
+  url: {{BASE_URL}}/metrics/cache/reset
+  body: none
+  auth: inherit
+}
+
+headers {
+  accept: application/json
+  Authorization: Bearer {{token}}
+  tenant-id: {{tenant_id}}
+  trace-id: {{$guid}}
+  x-productCaller: bruno-api-client
+  x-transactionId: {{$guid}}
+}
+
+vars:pre-request {
+  authorization: Bearer eyJhbGciOiJSUzI1NiIsInR5cCIgOiAiSldUIiwia2lkIiA6ICJ4STJ5TF9GcDlxOVRxcHdjRUxSaTNIX0VmZlRSSHNUakltN2RDdFJqNk9jIn0.eyJleHAiOjE3NzM3NDc4OTMsImlhdCI6MTc3Mzc0NzU5MywianRpIjoibnRydHRlOjA5ZGZkZWM2LWMwYzMtNjMyZS05NTdmLTBiNThhOGE5NTc4YSIsImlzcyI6Imh0dHBzOi8vcmVpbnZlbnRpb25haS1zYW5kYm94LmFjY2VudHVyZS5jb20va2V5Y2xvYWsvcmVhbG1zL2VuZy1zYW5kYm94MSIsImF1ZCI6ImVudC1tZW0tYmFja2VuZC1jb3JlIiwic3ViIjoiMjdkNDgxNmUtYTdmMi00ZjA2LWI2YjEtYzllNjE2ZDEzZWJmIiwidHlwIjoiQmVhcmVyIiwiYXpwIjoiaHViLWJhY2tlbmQtY29yZSIsInNpZCI6IlJuUHNMLWh5NWw5UGdGTmptMkE3WHJjViIsImFjciI6IjEiLCJhbGxvd2VkLW9yaWdpbnMiOlsiaHR0cDovL2xvY2FsaG9zdDo1MDAwIl0sInJlc291cmNlX2FjY2VzcyI6eyJlbnQtbWVtLWJhY2tlbmQtY29yZSI6eyJyb2xlcyI6WyJlbV9leGVjdXRvciJdfX0sInNjb3BlIjoiZW1haWwgcHJvZmlsZSIsImVtYWlsX3ZlcmlmaWVkIjpmYWxzZSwibmFtZSI6Ik1lZW5hIE1hZGh1YmFsYW4iLCJwcmVmZXJyZWRfdXNlcm5hbWUiOiJtZWVuYS5tYWRodWJhbGFuIiwiZ2l2ZW5fbmFtZSI6Ik1lZW5hIiwiZmFtaWx5X25hbWUiOiJNYWRodWJhbGFuIiwiZW1haWwiOiJtZWVuYS5tYWRodWJhbGFuQGFjY2VudHVyZS5jb20ifQ.G3jRjjI9wM4oQEO1sDzMwSvh6dwqCuVHEBelXU_DG_0pXjfflIPPN_-f3QzAh7f7AZuCfJylVnJP0ABBQPsAQc3jA3__S1JCV6AbSbYEfKl3K5WgyRm3tU378jZ6srxj301p1Tm6SocPz9QhumYeLt0CFNQsx8n0-hheX_tYiVOLTxyxcCge1Yj_FwNyI752-xJN1F6hfuasKIUlEXu4iT7hTZFOdcc8gn9QRUTQ-zoP11F0yhY04MZDyF_HR_ahszfXJtOQLu9QUJpznRPWH7exhmWardOgUtKrDkp-rm5yLxfiBLUg6HXX7ju2DFc0htWlSnx0zwyMniEw-JU8dg
+  tenant_id: emtenant1
+  BASE_URL: https://devops11.riai-le.accenture.com/riai/enterprise-memory
+}
+
+settings {
+  encodeUrl: false
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+}

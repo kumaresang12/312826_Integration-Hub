@@ -7,6 +7,7 @@ This is a facade that delegates to focused sub-modules:
 - WorkflowPlanParser: Parses LLM output into workflow plans and runs agent matching
 - FormMetadataExtractor: Extracts structured form metadata from LLM responses
 - DocumentProcessor: Handles document retrieval and context injection
+- ContextBuilderService: Retrieves journey context from Enterprise Memory (RAG)
 """
 
 import asyncio
@@ -39,13 +40,18 @@ from models.chat_completion import (
     ChatCompletionResponse,
     ChatMessage,
 )
+from models.context_builder import ContextBuildResult, JourneyPhase
 from models.evaluation import EvaluationPhase
 from models.planning import WorkflowState
 from repositories.tenant_config_repository import TenantConfigRepository
 from services.conversation_intent_detector import (
     ConversationIntentDetector,
     ExecutionIntentResult,
-    UnifiedIntentResult,
+)
+from services.context_builder_service import (
+    ContextBuilderService,
+    detect_journey_phase,
+    get_context_builder_service,
 )
 from services.document_processor import DocumentProcessor
 from services.document_retrieval_service import (
@@ -96,6 +102,7 @@ class JourneyBuilderService:
         self._plan_parser = WorkflowPlanParser(self.workflow_matching_service)
         self._form_extractor = FormMetadataExtractor()
         self._doc_processor = DocumentProcessor()
+        self._context_builder = get_context_builder_service()
 
         # Cache for proactive proven_journey_preview results keyed by conversation_id
         # Allows MethodOne selection to reuse the pre-fetched MCP result
@@ -133,6 +140,60 @@ class JourneyBuilderService:
     ) -> None:
         """Inject document content into the conversation context"""
         self._doc_processor._inject_document_context(request, document_context)
+
+    async def _retrieve_and_inject_journey_context(
+        self,
+        request: ChatCompletionRequest,
+        phase: JourneyPhase,
+        subject_token: str | None = None,
+        tenant_config: Optional["TenantConfig"] = None,
+        transaction_id: str | None = None,
+        product_caller: str | None = None,
+    ) -> ContextBuildResult | None:
+        """Retrieve journey context from Enterprise Memory and inject into the request.
+
+        Returns ContextBuildResult if context was successfully retrieved and injected,
+        or None if retrieval was skipped or failed.
+        """
+        if not self._context_builder.should_retrieve(phase):
+            logger.debug(
+                "[CONTEXT_BUILDER] Skipping — phase=%s not active", phase.value
+            )
+            return None
+
+        try:
+            context_result = await self._context_builder.build_context_with_metadata(
+                messages=request.messages,
+                phase=phase,
+                subject_token=subject_token,
+                tenant_config=tenant_config,
+                transaction_id=transaction_id,
+                product_caller=product_caller,
+            )
+            if context_result.formatted_context:
+                DocumentProcessor.inject_journey_context(request, context_result.formatted_context)
+                logger.info(
+                    "[CONTEXT_BUILDER] Journey context injected — phase=%s, chars=%d, has_sa_plan=%s",
+                    phase.value,
+                    len(context_result.formatted_context),
+                    context_result.has_sa_plan,
+                )
+                return context_result
+
+            logger.info("[CONTEXT_BUILDER] No context returned for phase=%s", phase.value)
+            return None
+
+        except Exception as exc:
+            logger.error(
+                "[CONTEXT_BUILDER] Failed for phase=%s: %s",
+                phase.value,
+                exc,
+                exc_info=True,
+            )
+            if not self._context_builder.config.fallback_to_llm_only:
+                raise
+            logger.warning("[CONTEXT_BUILDER] Falling back to LLM-only (no EM context)")
+            return None
 
     async def chat_completion(
         self,
@@ -385,7 +446,7 @@ class JourneyBuilderService:
                     return
 
                 # ── Approval / modification request for an existing workflow ───────
-                # Only attempt classification when the active workflow is PLAN_READY.
+                # Only attempt approval detection when the active workflow is PLAN_READY.
                 # During THINKING, any user message (including form responses) should
                 # flow through to context gathering — never fire approval logic.
                 _approval_wf_id = self._extract_workflow_id_from_context(
@@ -397,23 +458,11 @@ class JourneyBuilderService:
                         _approval_wf_state = _planning_svc.get_workflow(_approval_wf_id).state
                     except Exception:
                         pass
-
-                # Single unified LLM call replaces the old separate
-                # detect_plan_approval_intent + detect_execution_intent sequence.
-                _unified: UnifiedIntentResult | None = None
-                if _approval_wf_state == WorkflowState.PLAN_READY:
-                    _unified = await self._classify_intent(
-                        request, tenant_config,
-                        workflow_state=_approval_wf_state.value if _approval_wf_state else None,
-                    )
-
-                approval_intent: str | None = None
-                if _unified is not None:
-                    if _unified.is_approve:
-                        approval_intent = "approve"
-                    elif _unified.is_modify:
-                        approval_intent = "request_changes"
-
+                approval_intent = (
+                    await self._detect_plan_approval_intent(request, tenant_config)
+                    if _approval_wf_state == WorkflowState.PLAN_READY
+                    else None
+                )
                 # When the user requests inline modifications to an existing plan the
                 # code falls through to the LLM streaming section below.  In that case
                 # MCP tools must NOT be injected: the LLM only needs the conversation
@@ -457,38 +506,29 @@ class JourneyBuilderService:
                                 # Re-use execution payload from conversation context
                                 execution_payload = self._extract_matching_payload(request.messages)
 
-                                # Emit planning_approved event (standard envelope).
-                                _pa_data: dict = {
+                                # Emit legacy planning_approved event so the frontend
+                                # banner and agent-match hydration logic fire correctly.
+                                _pa_event: dict = {
+                                    "type": "planning_approved",
                                     "workflow_id": workflow_id,
                                     "state": wf.state.value,
                                 }
                                 if execution_payload:
-                                    _pa_data["execution_payload"] = execution_payload
-                                _pa_event: dict = {
-                                    "type": "event",
-                                    "eventName": "planning_approved",
-                                    "eventStatus": "approved",
-                                    "eventMessage": "Plan approved",
-                                    "data": _pa_data,
-                                }
+                                    _pa_event["execution_payload"] = execution_payload
                                 yield f"data: {json.dumps(_pa_event)}\n\n"
 
-                                # Emit execution_payload_ready event (standard envelope).
+                                # Temporary shim: stand-in for the canvas sending an
+                                # execution_payload_ready event. Remove when canvas
+                                # integration sends its own event.
                                 if execution_payload:
                                     _ep_ready_event: dict = {
-                                        "type": "event",
-                                        "eventName": "execution_payload_ready",
-                                        "eventStatus": "ready",
-                                        "eventMessage": "Execution payload ready",
-                                        "data": {
-                                            "workflow_id": workflow_id,
-                                            "execution_payload": execution_payload,
-                                        },
+                                        "type": "execution_payload_ready",
+                                        "workflow_id": workflow_id,
+                                        "execution_payload": execution_payload,
                                     }
                                     yield f"data: {json.dumps(_ep_ready_event)}\n\n"
 
-                                # Always stop after approval and wait for the
-                                # user to explicitly say "execute" in the next turn.
+                                # Build reply including embedded EXECUTION_PAYLOAD
                                 payload_comment = ""
                                 if execution_payload:
                                     payload_json = json.dumps(execution_payload)
@@ -602,25 +642,15 @@ class JourneyBuilderService:
                     except Exception:
                         pass  # workflow not found or wrong state — fall through
 
-                # ── Guard: APPROVED (or PLAN_READY) + execution intent ──────────────
+                # ── Guard: APPROVED + execution intent ────────────────────────────────
                 # If the workflow is already approved and the user expresses execution intent,
                 # route straight to the executor — never silently create a new plan.
-                # Also handles PLAN_READY: if the user says "execute" at the Review Gate,
-                # auto-approve first then proceed to execution in a single turn.
                 if _guard_wf_id:
                     try:
                         _exec_guard_wf = _planning_svc.get_workflow(_guard_wf_id)
-                        if _exec_guard_wf.state in (
-                            WorkflowState.APPROVED,
-                            WorkflowState.PLAN_READY,
-                        ):
-                            # Re-use unified result from the PLAN_READY block above if
-                            # available; otherwise make a single classify_intent call.
-                            _exec_unified = _unified if _unified is not None else (
-                                await self._classify_intent(
-                                    request, tenant_config,
-                                    workflow_state=_exec_guard_wf.state.value,
-                                )
+                        if _exec_guard_wf.state == WorkflowState.APPROVED:
+                            _exec_intent = await self._detect_execution_intent(
+                                request, tenant_config
                             )
                             if _exec_unified.is_execute:
                                 # Auto-approve PLAN_READY workflows when user
@@ -652,10 +682,10 @@ class JourneyBuilderService:
                                     )
                                     _inline_selection = (
                                         {
-                                            "phases": _exec_unified.phases,
-                                            "step_ids": _exec_unified.step_ids,
+                                            "phases": _exec_intent.phases,
+                                            "step_ids": _exec_intent.step_ids,
                                         }
-                                        if (_exec_unified.phases or _exec_unified.step_ids)
+                                        if (_exec_intent.phases or _exec_intent.step_ids)
                                         else None
                                     )
                                     if _inline_selection:
@@ -1084,6 +1114,44 @@ class JourneyBuilderService:
                 _eval_pending = False
                 _eval_phase: EvaluationPhase | None = None
                 _eval_with_context: str | None = None
+
+                # ── Context Builder: retrieve journey context from Enterprise Memory ──
+                _journey_phase = detect_journey_phase(
+                    is_first_turn=_is_first_turn,
+                    replan_mode=_replan_mode,
+                    workflow=wf,
+                    messages=request.messages,
+                )
+                _context_result = await self._retrieve_and_inject_journey_context(
+                    request,
+                    phase=_journey_phase,
+                    subject_token=subject_token,
+                    tenant_config=tenant_config,
+                    transaction_id=transaction_id,
+                    product_caller=product_caller,
+                )
+                
+                # Emit journey_source event based on whether sa_plan was found
+                if _context_result is not None and _context_result.method_one_retrieval:
+                    _event_source = "Method1" if _context_result.has_sa_plan else "LLM"
+                    _journey_source_event = {
+                        "type": "event",
+                        "eventName": "journey_source",
+                        "eventSource": _event_source,
+                        "data": {
+                            "phase": _journey_phase.value,
+                            "has_sa_plan": _context_result.has_sa_plan,
+                            "selected_sa": _context_result.selected_sa,
+                            "sa_plan_steps": len(_context_result.sa_plan) if _context_result.sa_plan else 0,
+                        },
+                    }
+                    yield f"data: {json.dumps(_journey_source_event)}\n\n"
+                    logger.info(
+                        "[CONTEXT_BUILDER] journey_source event emitted — eventSource=%s, has_sa_plan=%s",
+                        _event_source,
+                        _context_result.has_sa_plan,
+                    )
+
                 await self._process_documents(request, tenant_config, subject_token)
                 self._inject_passthrough_prompt(request)
 
@@ -2096,17 +2164,6 @@ class JourneyBuilderService:
     def _detect_explore_journey_response(self, request: ChatCompletionRequest) -> str | None:
         """Detect an ExploreJourney response. Returns 'yes', 'no', or None."""
         return self._intent_detector.detect_explore_journey_response(request)
-
-    async def _classify_intent(
-        self,
-        request: ChatCompletionRequest,
-        tenant_config=None,
-        workflow_state: str | None = None,
-    ) -> UnifiedIntentResult:
-        """Unified intent classification — single LLM call for approval + execution."""
-        return await self._intent_detector.classify_intent(
-            request, tenant_config, workflow_state=workflow_state
-        )
 
     async def _detect_plan_approval_intent(
         self, request: ChatCompletionRequest, tenant_config=None
