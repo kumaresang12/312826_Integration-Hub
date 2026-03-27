@@ -98,6 +98,9 @@ AGENT_CREATION_SKILLS: list[AgentSkill] = [
         "name": "Agent and Tool Mapping",
         "category": "architect",
         "description": (
+            "Before calling create_agent, always call search_agents first to check if a matching "
+            "agent already exists. Only use create_agent if no suitable agent is found — never "
+            "recreate an agent that is already registered in the marketplace. "
             "Use create_agent to register a new single-responsibility agent in the marketplace. "
             "Gather context about the agent's purpose, capabilities, and workflow stages before "
             "calling. Encourage the user to use 'Infer from Context' for journey and plan data. "
