@@ -1,0 +1,9 @@
+{
+  "version": "1",
+  "name": "Enterprise Memory API -Andrew",
+  "type": "collection",
+  "ignore": [
+    "node_modules",
+    ".git"
+  ]
+}

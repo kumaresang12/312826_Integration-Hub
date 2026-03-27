@@ -1,6 +1,7 @@
 """
 Document Processor
 Handles document retrieval, processing, and injection into chat context.
+Also handles Enterprise Memory journey context injection (from Context Builder).
 
 Extracted from JourneyBuilderService for single responsibility.
 """
@@ -329,3 +330,56 @@ class DocumentProcessor:
             )
             request.messages.append(document_message)
             logger.info("Created new user message with document context")
+
+    @staticmethod
+    def inject_journey_context(
+        request: ChatCompletionRequest,
+        journey_context: str,
+    ) -> None:
+        """Inject Enterprise Memory journey context into the system prompt.
+
+        Unlike user-uploaded document context (appended to the last user message),
+        journey context from Enterprise Memory is injected into the system message
+        so the LLM treats it as authoritative reference material alongside the
+        ``journey_builder.md`` skill prompt.
+
+        This method should be called BEFORE ``inject_passthrough_prompt`` so the
+        journey context appears before the skill instructions in the system message.
+        """
+        if not journey_context:
+            return
+
+        if not request.messages:
+            return
+
+        has_system = any(msg.role == "system" for msg in request.messages)
+        if has_system:
+            for msg in request.messages:
+                if msg.role == "system":
+                    existing = msg.content or ""
+                    if isinstance(existing, str):
+                        msg.content = f"{existing}\n\n{journey_context}"
+                    elif isinstance(existing, list):
+                        existing.append({"type": "text", "text": journey_context})
+                        msg.content = existing
+                    else:
+                        msg.content = journey_context
+                    break
+        else:
+            request.messages.insert(
+                0, ChatMessage(role="system", content=journey_context)
+            )
+
+        has_synthesis = "SYNTHESIS INSTRUCTIONS" in journey_context
+        has_em_context = "[ENTERPRISE MEMORY CONTEXT" in journey_context
+        logger.info(
+            "[CONTEXT_BUILDER] Injected %d chars of journey context into system prompt "
+            "(has_em_data=%s, has_synthesis_instructions=%s)",
+            len(journey_context),
+            has_em_context,
+            has_synthesis,
+        )
+        logger.info(
+            "[CONTEXT_BUILDER] Journey context preview (first 500 chars):\n%s",
+            journey_context[:500],
+        )

@@ -2,7 +2,7 @@
   {
     "tenant_id": "ihtenant1",
     "tenant_name": "Integration Hub Tenant 1",
-    "litellm_proxy_url": "http://litellm-alb-16342650.us-east-1.elb.amazonaws.com",
+    "litellm_proxy_url": "https://reinventionai-sandbox-litellm-api.riai-le.accenture.com",
     "litellm_api_key": "sk-12345",
     "mcp_server_urls": [
       "http://RENAI-mcp-load-balancer-1651377214.us-east-1.elb.amazonaws.com:2000/mcp"
