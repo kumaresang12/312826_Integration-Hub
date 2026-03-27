@@ -32,5 +32,5 @@ async def health_check(token_claims: TokenClaims = Depends(get_token_claims)):
         "status": "healthy",
         "timestamp": datetime.utcnow().isoformat(),
         "service": "Journey Builder API",
-        "eval_mode": os.getenv("EVAL_MODE", "true").lower() == "true",
+        "eval_mode": os.getenv("EVAL_MODE", "false").lower() == "true",
     }
