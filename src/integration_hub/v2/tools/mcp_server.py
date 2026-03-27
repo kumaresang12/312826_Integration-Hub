@@ -60,6 +60,7 @@ _SAVE_MEMORY_INSTRUCTION = (
 )
 
 _CREATE_AGENT_INSTRUCTION = (
+    "Before calling create_agent, always call search_agents to check if a matching agent already exists. Only use create_agent if no suitable agent is found — never recreate an agent that is already registered. "
     "Use create_agent to register a new single-responsibility agent in the marketplace. "
     "Parameters: agent_name (string), description (string), system_prompt (string), "
     "stages (list of strings, e.g. ['PLAN_READY', 'APPROVED']). "
