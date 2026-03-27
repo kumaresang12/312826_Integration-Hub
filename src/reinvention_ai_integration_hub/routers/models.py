@@ -42,10 +42,11 @@ async def list_models(
         return {
             "object": "list",
             "data": [
-                {"id": "auto", "object": "model"},
+                {"id": "Auto", "object": "model"},
                 *(
                     {"id": model_id, "object": "model"}
                     for model_id in tenant_config.allowed_models
+                    if model_id.lower() != "auto"
                 ),
             ],
         }
@@ -63,9 +64,9 @@ async def list_models(
             resp.raise_for_status()
             body = resp.json()
             data = body.get("data", [])
-            # Prepend "auto" so it always appears first in the model list
-            if not any(m.get("id") == "auto" for m in data):
-                data = [{"id": "auto", "object": "model"}, *data]
+            # Prepend "Auto" so it always appears first in the model list
+            if not any(m.get("id", "").lower() == "auto" for m in data):
+                data = [{"id": "Auto", "object": "model"}, *data]
             return {**body, "data": data}
     except httpx.HTTPStatusError as exc:
         logger.error(
