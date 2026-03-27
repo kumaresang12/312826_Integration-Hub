@@ -350,6 +350,41 @@ def exchange_token(subject_token: str, audience: str) -> str:
         raise
 
 
+# ── Shared helper: resolve EM token ────────────────────────────────────────────
+
+
+def resolve_em_token(
+    subject_token: str | None = None,
+    audience: str = "ent-mem-backend-core",
+) -> str | None:
+    """Resolve a Bearer token for Enterprise Memory API calls.
+
+    Resolution order:
+      1. If *subject_token* is provided **and** Keycloak is enabled → OBO exchange.
+      2. If Keycloak is **disabled** and ``EM_STATIC_TOKEN`` env var is set → static token.
+      3. Otherwise → ``None`` (no auth header will be sent).
+
+    This is the single entry-point that both Context Builder and
+    Document Retrieval services should call so the logic stays in one place.
+    """
+    if subject_token and KEYCLOAK_ENABLED:
+        try:
+            token = exchange_token(subject_token, audience)
+            logger.info("resolve_em_token: OBO exchange successful for audience=%s", audience)
+            return token
+        except Exception as exc:
+            logger.error("resolve_em_token: OBO exchange failed: %s", exc)
+            return None
+
+    static_token = os.getenv("EM_STATIC_TOKEN", "").strip()
+    if not KEYCLOAK_ENABLED and static_token:
+        logger.info("resolve_em_token: Keycloak disabled — using EM_STATIC_TOKEN")
+        return static_token
+
+    logger.debug("resolve_em_token: no token available — EM calls will be unauthenticated")
+    return None
+
+
 # ── FUNCTION 3: Decision API ───────────────────────────────────────────────────
 
 

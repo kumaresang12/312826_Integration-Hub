@@ -14,7 +14,13 @@ using the SkillsLoader (Single Source of Truth pattern).
 #
 
 from .agent_ranking import AGENT_RANKING_PROMPT
+from .journey_synthesizer import JOURNEY_SYNTHESIZER_PROMPT
 from .skill_inference import SKILL_INFERENCE_PROMPT
 from .summarization import SUMMARIZATION_PROMPT
 
-__all__ = ["AGENT_RANKING_PROMPT", "SKILL_INFERENCE_PROMPT", "SUMMARIZATION_PROMPT"]
+__all__ = [
+    "AGENT_RANKING_PROMPT",
+    "JOURNEY_SYNTHESIZER_PROMPT",
+    "SKILL_INFERENCE_PROMPT",
+    "SUMMARIZATION_PROMPT",
+]
