@@ -539,8 +539,8 @@ REVIEW GATE — MANDATORY BEFORE EXECUTION
 1. CRITICAL: Write the FULL EXECUTION_PAYLOAD JSON block — if you skip the JSON,
    execution will fail or use a stale payload
 2. Ask this EXACT question (word-for-word — backend detects keywords):
-   **"Would you like to review step by step, execute the plan, or do you have
-   any final amendments?"**
+   **"Your plan has been approved! Would you like to review step by step,
+   execute the plan, or do you have any final amendments?"**
    Do NOT paraphrase. Do NOT say "Shall we proceed?" or any variation.
 3. STOP
 
