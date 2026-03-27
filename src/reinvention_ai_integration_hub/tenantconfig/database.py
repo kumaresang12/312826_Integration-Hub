@@ -49,6 +49,10 @@ class TenantConfigTable(Base):
     enable_secondary_agents = Column(Boolean, default=True, nullable=False)  # Include secondary agents in matches
     max_secondary_agents = Column(Integer, default=3, nullable=False)  # Max secondary agents per step
 
+    # Model selection (RIAI-2581)
+    # NULL means fall back to LiteLLM proxy list; populated = use this allowlist
+    allowed_models = Column(String, nullable=True)  # JSON array string of allowed model IDs
+
 
 class AgentRegistryTable(Base):
     """

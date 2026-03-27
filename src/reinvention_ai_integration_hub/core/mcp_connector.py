@@ -83,7 +83,6 @@ class MCPConnector:
         )
 
     def _get_headers(self) -> dict:
-        """Get request headers"""
         headers = {"Content-Type": "application/json"}
 
         if self.api_key:
@@ -289,15 +288,17 @@ class MCPConnector:
         payload.pop("chat_id", None)
 
         # Model-specific parameter filtering
-        # Claude/Anthropic models don't support several OpenAI-specific parameters
+        # Claude/Anthropic models don't support several OpenAI-specific parameters.
+        # "auto" uses the complexity_router which routes to Anthropic models, so apply the same filtering.
         model_name = payload.get("model", "").lower()
-        if any(name in model_name for name in ["claude", "sonnet", "opus", "haiku", "anthropic"]):
+        is_anthropic_model = any(name in model_name for name in ["claude", "sonnet", "opus", "haiku", "anthropic", "auto"])
+        if is_anthropic_model:
             payload.pop("top_p", None)
             payload.pop("presence_penalty", None)
             payload.pop("frequency_penalty", None)
             logger.debug(f"Removed top_p for Anthropic model: {model_name}")
 
-        if any(name in model_name for name in ["claude", "sonnet", "opus", "haiku", "anthropic"]):
+        if is_anthropic_model:
             # These parameters are not supported by Claude/Anthropic models
             unsupported_params = [
                 "top_p",

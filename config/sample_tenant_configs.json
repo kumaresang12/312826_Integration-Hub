@@ -10,6 +10,7 @@
     "enable_fallback_agent": true,
     "fallback_agent_id": "single-agent-001",
     "enable_secondary_agents": true,
-    "max_secondary_agents": 3
+    "max_secondary_agents": 3,
+    "allowed_models": ["google.gemma-3-27b-it", "sonnet-4-5", "qwen.qwen3-next-80b-a3b"]
   }
 ]

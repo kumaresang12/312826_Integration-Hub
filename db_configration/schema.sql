@@ -24,7 +24,12 @@ CREATE TABLE IF NOT EXISTS ih_tenant_configs (
     -- Agentic workflow settings (RIAI-937)
     agentic_mode_enabled BOOLEAN DEFAULT true,    -- Enable agentic orchestration
     max_agentic_iterations INTEGER DEFAULT 10,    -- Max tool execution loop iterations
-    tools_requiring_approval TEXT DEFAULT '["journey.run", "journey.delete", "email.send"]'  -- Tools requiring approval (JSON array)
+    tools_requiring_approval TEXT DEFAULT '["journey.run", "journey.delete", "email.send"]',  -- Tools requiring approval (JSON array)
+
+    -- Model selection (RIAI-2581)
+    -- Optional tenant-level model allowlist. When set, only these model IDs are
+    -- served by GET /v1/models and accepted for generation. NULL = use LiteLLM proxy list.
+    allowed_models TEXT DEFAULT NULL              -- JSON array of model ID strings, e.g. '["sonnet-4-5"]'
 );
 
 -- Create index for fast tenant lookup (improves query performance)

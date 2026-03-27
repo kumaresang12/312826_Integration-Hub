@@ -39,6 +39,7 @@ from models.chat_completion import (
     ChatCompletionResponse,
     ChatMessage,
 )
+from models.evaluation import EvaluationPhase
 from models.planning import WorkflowState
 from repositories.tenant_config_repository import TenantConfigRepository
 from services.conversation_intent_detector import (
@@ -53,6 +54,7 @@ from services.document_retrieval_service import (
 from services.form_metadata_extractor import FormMetadataExtractor
 from services.planning_service import PlanningService, WorkflowNotFoundError
 from services.temporal_service import get_temporal_client, get_temporal_worker
+from services.evaluation_service import get_evaluation_service
 from services.workflow_matching_service import WorkflowMatchingService
 from services.workflow_plan_parser import WorkflowPlanParser
 
@@ -165,9 +167,23 @@ class JourneyBuilderService:
             if not tenant_config:
                 raise HTTPException(status_code=404, detail=f"Tenant not found: {tenant_id}")
 
-            # Always set model from environment variable, ignore incoming payload
-            model_from_env = os.getenv("CHAT_MODEL", "gpt-5-mini")
-            request.model = model_from_env
+            # Use client-supplied model if provided; fall back to env var.
+            # If the tenant has an allowlist, validate the chosen model against it.
+            # "auto" bypasses the allowlist — it is a routing keyword, not a real model ID.
+            model_from_env = os.getenv("CHAT_MODEL", "auto")
+            chosen_model = request.model or model_from_env
+            if chosen_model.lower() != "auto" and (
+                tenant_config.allowed_models
+                and chosen_model not in tenant_config.allowed_models
+            ):
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        f"Model '{chosen_model}' is not in the allowed model list for this tenant. "
+                        f"Available: {tenant_config.allowed_models}"
+                    ),
+                )
+            request.model = chosen_model
 
             # ✅ Process documents if provided - retrieve from third-party API and inject
             # Pass tenant_config so document service can use tenant's LiteLLM for summarization
@@ -1040,9 +1056,34 @@ class JourneyBuilderService:
                         # Subsequent context-gathering turn
                         yield _emitter.thinking_in_progress()
 
-                # Set model and inject journey_builder.md prompt
-                model_from_env = os.getenv("CHAT_MODEL", "bedrock-claude-3-5-sonnet")
-                request.model = model_from_env
+                # Set model and inject journey_builder.md prompt.
+                # Validate against tenant allowlist if one is configured.
+                # "auto" bypasses the allowlist — it is a routing keyword, not a real model ID.
+                model_from_env = os.getenv("CHAT_MODEL", "auto")
+                chosen_model = request.model or model_from_env
+                if chosen_model.lower() != "auto" and (
+                    tenant_config.allowed_models
+                    and chosen_model not in tenant_config.allowed_models
+                ):
+                    raise HTTPException(
+                        status_code=400,
+                        detail=(
+                            f"Model '{chosen_model}' is not in the allowed model list for this tenant. "
+                            f"Available: {tenant_config.allowed_models}"
+                        ),
+                    )
+                request.model = chosen_model
+                # Capture raw user messages before prompt injection for optional evaluation
+                _raw_eval_messages = [
+                    {"role": m.role, "content": m.content or ""}
+                    for m in request.messages
+                    if m.role == "user"
+                ]
+                # Judge model remains env-driven even when request.model is user-selected.
+                _eval_model = model_from_env
+                _eval_pending = False
+                _eval_phase: EvaluationPhase | None = None
+                _eval_with_context: str | None = None
                 await self._process_documents(request, tenant_config, subject_token)
                 self._inject_passthrough_prompt(request)
 
@@ -1252,6 +1293,9 @@ class JourneyBuilderService:
                                 "[PLANNING] Workflow %s — draft payload embedded, staying THINKING",
                                 wf.id,
                             )
+                        _eval_phase = EvaluationPhase.INDICATIVE
+                        _eval_pending = True
+                        _eval_with_context = _full_content
                         yield _emitter.thinking_in_progress()
 
                     elif (
@@ -1316,6 +1360,9 @@ class JourneyBuilderService:
                                 execution_payload=_final_payload,
                             )
                             yield _emitter.awaiting_review_started()
+                            _eval_phase = EvaluationPhase.REFINED
+                            _eval_pending = True
+                            _eval_with_context = _full_content
                         else:
                             logger.warning(
                                 "[PLANNING] Workflow %s — agent matching failed on final plan, "
@@ -1338,14 +1385,52 @@ class JourneyBuilderService:
                             )
                         yield _emitter.thinking_in_progress()
 
+                # Optional LLM-as-judge scoring (config-driven)
+                _eval_enabled = os.getenv("EVAL_MODE", "true").lower() == "true"
+                if _eval_enabled and _eval_pending and request.chat_id and _eval_phase and _eval_with_context:
+                    asyncio.create_task(
+                        get_evaluation_service().run_evaluation(
+                            chat_id=request.chat_id,
+                            phase=_eval_phase,
+                            raw_user_messages=_raw_eval_messages,
+                            with_context_output=_eval_with_context,
+                            model=_eval_model,
+                            tenant_config=tenant_config,
+                        )
+                    )
+                    yield _response_builder.format_sse_event({
+                        "type": "evaluation_triggered",
+                        "evaluation_pending": True,
+                        "evaluation_phase": _eval_phase.value,
+                        "chat_id": request.chat_id,
+                    })
+                    logger.info(
+                        "[EVAL] Background evaluation task started — phase=%s chat_id=%s",
+                        _eval_phase.value,
+                        request.chat_id,
+                    )
+
                 yield _response_builder.build_stream_end_event()
                 yield "data: [DONE]\n\n"
                 return
             # ── End planning branch ───────────────────────────────────────────────
 
-            # Always set model from environment variable, ignore incoming payload
+            # Use client-supplied model if provided; fall back to env var.
+            # Apply same tenant allowlist check as the planning branch above.
             model_from_env = os.getenv("CHAT_MODEL", "bedrock-claude-3-5-sonnet")
-            request.model = model_from_env
+            chosen_model = request.model or model_from_env
+            if (
+                tenant_config.allowed_models
+                and chosen_model not in tenant_config.allowed_models
+            ):
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        f"Model '{chosen_model}' is not in the allowed model list for this tenant. "
+                        f"Available: {tenant_config.allowed_models}"
+                    ),
+                )
+            request.model = chosen_model
 
             # ✅ Process documents if provided - retrieve from third-party API and inject
             # Pass tenant_config so document service can use tenant's LiteLLM for summarization

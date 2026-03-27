@@ -1615,6 +1615,62 @@
       flex-wrap: wrap;
     }
 
+    .eval-panel {
+      flex: 0 0 auto;
+      display: none;
+      align-items: center;
+      gap: 1.5rem;
+      background: var(--bg-tertiary);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 0.4rem 0.75rem;
+      margin-top: 0.4rem;
+      font-size: 0.75rem;
+      color: var(--text-muted);
+    }
+
+    .eval-panel.visible {
+      display: flex;
+      flex-wrap: wrap;
+    }
+
+    .eval-panel.eval-disabled {
+      opacity: 0.45;
+      border-style: dashed;
+    }
+
+    .eval-panel .eval-label {
+      color: var(--text-muted);
+      font-weight: 600;
+      font-size: 0.7rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+
+    .eval-score {
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+    }
+
+    .eval-score .score-value {
+      color: var(--accent);
+      font-family: 'JetBrains Mono', monospace;
+      font-weight: 700;
+      font-size: 0.9rem;
+    }
+
+    .eval-score .score-value.pending {
+      color: var(--text-muted);
+      animation: pulse 1.5s ease-in-out infinite;
+    }
+
+    .eval-score .score-value.eval-off {
+      color: var(--text-muted);
+      font-style: italic;
+      font-weight: 400;
+    }
+
     .stat-item {
       display: flex;
       align-items: center;
@@ -2733,6 +2789,40 @@
             </select>
           </label>
           <label>
+            LLM Model
+            <div style="display: flex; gap: 0.5rem; align-items: center;">
+              <select id="model-select" style="
+                    flex: 1;
+                    padding: 0.5rem;
+                    background: var(--bg-tertiary);
+                    color: var(--text-primary);
+                    border: 1px solid var(--border);
+                    border-radius: 4px;
+                  ">
+                <option value="">- Default (env) -</option>
+              </select>
+              <button
+                onclick="loadAvailableModels()"
+                title="Refresh model list"
+                style="
+                  padding: 0.4rem 0.6rem;
+                  background: var(--bg-tertiary);
+                  color: var(--text-muted);
+                  border: 1px solid var(--border);
+                  border-radius: 4px;
+                  cursor: pointer;
+                  font-size: 0.85rem;
+                  line-height: 1;
+                ">↺</button>
+            </div>
+            <small id="model-select-status" style="
+                  color: var(--text-muted);
+                  font-size: 0.75rem;
+                  display: block;
+                  margin-top: 0.25rem;
+                ">Loading models...</small>
+          </label>
+          <label>
             Test Document ID (optional)
             <input type="text" id="test-doc-id" placeholder="e.g., doc-mainframe-001" />
           </label>
@@ -2810,6 +2900,18 @@
         <div class="stat-item">
           <span class="label">Characters:</span>
           <span class="value" id="stat-chars">0</span>
+        </div>
+      </div>
+
+      <div class="eval-panel" id="eval-panel">
+        <span class="eval-label" id="eval-phase-label">Eval</span>
+        <div class="eval-score">
+          <span class="eval-label">Faithfulness:</span>
+          <span class="score-value pending" id="eval-faithfulness">...</span>
+        </div>
+        <div class="eval-score">
+          <span class="eval-label">Accuracy:</span>
+          <span class="score-value pending" id="eval-accuracy">...</span>
         </div>
       </div>
 
@@ -2896,11 +2998,103 @@
     // Journey Builder mode change listener
     document.getElementById('journey-builder-mode').addEventListener('change', updateModeBadge);
 
+    // Reload model list when tenant-id changes
+    document.getElementById('tenant-id').addEventListener('change', loadAvailableModels);
+
     // Presigned URL input change listener
     document.getElementById('presigned-url').addEventListener('input', function (e) {
       const url = e.target.value.trim();
       updatePresignedUrlStatus(url.length > 0);
     });
+
+    async function loadAvailableModels() {
+      const statusEl = document.getElementById('model-select-status');
+      const select = document.getElementById('model-select');
+      const tenantId = document.getElementById('tenant-id').value.trim();
+      const token = document.getElementById('keycloak-token').value.trim();
+      const endpointVal = document.getElementById('endpoint').value.trim();
+      let baseUrl = '';
+      try {
+        const u = new URL(endpointVal);
+        baseUrl = u.origin;
+      } catch (_) {
+        statusEl.textContent = 'Invalid endpoint URL - cannot load models.';
+        return;
+      }
+
+      statusEl.textContent = 'Loading models...';
+      const currentValue = select.value;
+      const headers = { 'tenant-id': tenantId };
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+
+      try {
+        const resp = await fetch(`${baseUrl}/v1/models`, { headers });
+        if (!resp.ok) {
+          statusEl.textContent = `Could not load models (${resp.status}).`;
+          return;
+        }
+        const data = await resp.json();
+        const models = (data.data || []).map((m) => m.id).filter(Boolean);
+        if (models.length === 0) {
+          statusEl.textContent = 'No models returned by proxy.';
+          return;
+        }
+
+        select.innerHTML = '<option value="">- Default (env) -</option>';
+        models.forEach((id) => {
+          const opt = document.createElement('option');
+          opt.value = id;
+          opt.textContent = id;
+          select.appendChild(opt);
+        });
+        if (currentValue && models.includes(currentValue)) {
+          select.value = currentValue;
+        }
+        statusEl.textContent = `${models.length} model${models.length !== 1 ? 's' : ''} available.`;
+        log(`Loaded ${models.length} model(s) from LiteLLM proxy`, 'event');
+      } catch (err) {
+        statusEl.textContent = 'Error loading models - using env default.';
+        log(`Model load error: ${err.message}`, 'error');
+      }
+    }
+
+    async function loadServerConfig() {
+      const endpointVal = document.getElementById('endpoint').value.trim();
+      const tenantId = document.getElementById('tenant-id').value.trim();
+      const token = document.getElementById('keycloak-token').value.trim();
+      let baseUrl = '';
+      try {
+        const u = new URL(endpointVal);
+        baseUrl = u.origin;
+      } catch (_) { return; }
+
+      const headers = { 'tenant-id': tenantId };
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+
+      try {
+        const resp = await fetch(`${baseUrl}/health`, { headers });
+        if (!resp.ok) return;
+        const data = await resp.json();
+        window.evalModeEnabled = data.eval_mode !== false;
+      } catch (_) {
+        window.evalModeEnabled = true;
+      }
+      applyEvalPanelState();
+    }
+
+    function applyEvalPanelState() {
+      const evalPanel = document.getElementById('eval-panel');
+      if (!evalPanel) return;
+      if (!window.evalModeEnabled) {
+        // Keep the eval section completely hidden when evaluation is disabled.
+        evalPanel.classList.remove('visible', 'eval-disabled');
+      } else {
+        evalPanel.classList.remove('visible', 'eval-disabled');
+      }
+    }
+
+    loadAvailableModels();
+    loadServerConfig();
 
     function log(message, type = 'data') {
       const entry = document.createElement('div');
@@ -5696,12 +5890,14 @@
       // Get configuration values
       const agenticMode = document.getElementById('agentic-mode').checked;
       const journeyBuilderMode = document.getElementById('journey-builder-mode').value;
+      const selectedModel = document.getElementById('model-select').value;
 
       log('Starting stream request...', 'event');
       log(`Endpoint: ${endpoint}`, 'data');
       log(`Tenant ID: ${tenantId}`, 'data');
       log(`Chat ID: ${chatId}`, 'data');
       log(`Journey Builder Mode: ${journeyBuilderMode}`, 'data');
+      if (selectedModel) log(`Model: ${selectedModel}`, 'data');
       log(`Sending ${conversationHistory.length} messages (full history)`, 'event');
 
       try {
@@ -5715,6 +5911,10 @@
           journey_builder_mode: journeyBuilderMode,
           planning_mode: true,
         };
+
+        if (selectedModel) {
+          requestBody.model = selectedModel;
+        }
 
         // ✅ Include pending documents if any (from file uploads or manual test docs)
         if (pendingDocuments.length > 0) {
@@ -5801,6 +6001,102 @@
 
                 // ✅ Handle different event types from StreamResponseBuilder
                 switch (json.type) {
+                  case 'evaluation_triggered': {
+                    if (window.evalModeEnabled === false) {
+                      break;
+                    }
+                    const evalPanel = document.getElementById('eval-panel');
+                    const evalPhaseLabel = document.getElementById('eval-phase-label');
+                    const evalFaithfulness = document.getElementById('eval-faithfulness');
+                    const evalAccuracy = document.getElementById('eval-accuracy');
+                    if (evalPanel) {
+                      const phase = json.evaluation_phase || 'indicative';
+                      evalPhaseLabel.textContent =
+                        phase === 'refined' ? 'Refined Eval' : 'Indicative Eval';
+                      evalFaithfulness.textContent = '...';
+                      evalFaithfulness.className = 'score-value pending';
+                      evalAccuracy.textContent = '...';
+                      evalAccuracy.className = 'score-value pending';
+                      evalPanel.classList.remove('eval-disabled');
+                      evalPanel.classList.add('visible');
+                      log(`Evaluation triggered - phase: ${phase}`, 'event');
+
+                      const evalChatId = json.chat_id || chatId;
+                      const fetchEvalResult = async () => {
+                        const configuredEndpoint = document.getElementById('endpoint')?.value || '';
+                        let baseUrl = 'http://localhost:8002';
+                        if (configuredEndpoint) {
+                          try {
+                            const u = new URL(configuredEndpoint);
+                            baseUrl = `${u.protocol}//${u.host}`;
+                          } catch (_) {}
+                        }
+                        const evalUrl = `${baseUrl}/v1/evaluations/${evalChatId}`;
+                        const evalResp = await fetch(evalUrl, {
+                          headers: { 'tenant-id': tenantId || 'default' },
+                        });
+                        if (!evalResp.ok) return null;
+                        return evalResp.json();
+                      };
+
+                      const applyEvalResult = (evalData) => {
+                        if (evalData.status === 'failed') {
+                          evalFaithfulness.textContent = 'err';
+                          evalAccuracy.textContent = 'err';
+                        } else {
+                          evalFaithfulness.textContent = evalData.faithfulness
+                            ? evalData.faithfulness.score.toFixed(2)
+                            : 'n/a';
+                          evalAccuracy.textContent = evalData.accuracy
+                            ? evalData.accuracy.score.toFixed(2)
+                            : 'n/a';
+                        }
+                        evalFaithfulness.className = 'score-value';
+                        evalAccuracy.className = 'score-value';
+                        log(
+                          `Eval complete - faithfulness: ${evalFaithfulness.textContent} accuracy: ${evalAccuracy.textContent}`,
+                          'event'
+                        );
+                      };
+
+                      setTimeout(async () => {
+                        try {
+                          const evalData = await fetchEvalResult();
+                          if (!evalData) return;
+                          if (evalData.status === 'complete' || evalData.status === 'failed') {
+                            applyEvalResult(evalData);
+                          } else {
+                            setTimeout(async () => {
+                              try {
+                                const retryData = await fetchEvalResult();
+                                if (!retryData) return;
+                                if (retryData.status === 'complete' || retryData.status === 'failed') {
+                                  applyEvalResult(retryData);
+                                } else {
+                                  evalFaithfulness.textContent = 'timeout';
+                                  evalAccuracy.textContent = 'timeout';
+                                  evalFaithfulness.className = 'score-value';
+                                  evalAccuracy.className = 'score-value';
+                                }
+                              } catch (_) {
+                                evalFaithfulness.textContent = 'err';
+                                evalAccuracy.textContent = 'err';
+                                evalFaithfulness.className = 'score-value';
+                                evalAccuracy.className = 'score-value';
+                              }
+                            }, 20000);
+                          }
+                        } catch (_) {
+                          evalFaithfulness.textContent = 'err';
+                          evalAccuracy.textContent = 'err';
+                          evalFaithfulness.className = 'score-value';
+                          evalAccuracy.className = 'score-value';
+                        }
+                      }, 35000);
+                    }
+                    break;
+                  }
+
                   case 'stream_start':
                     // Stream started - capture session info
                     sessionId = json.session_id;
