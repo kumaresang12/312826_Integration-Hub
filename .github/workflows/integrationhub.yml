@@ -205,8 +205,6 @@ jobs:
         ENVIRONMENT_URL=/riai/environment/base_url
         KEYCLOAK_URL=/riai/integration_hub/keycloak/url
         KEYCLOAK_REALM=/riai/integration_hub/keycloak/realm
-        KEYCLOAK_CLIENT_ID=/riai/integration_hub/keycloak/backend_client_id
-        KEYCLOAK_CLIENT_SECRET=/riai/integration_hub/keycloak/backend_client_secret
         REDIRECT_URI=/riai/integration_hub/external_url
         POST_LOGOUT_REDIRECT_URI=/riai/integration_hub/external_url
         POSTGRES_HOST=/riai/aurora/cluster_endpoint
@@ -229,6 +227,11 @@ jobs:
       # Useful for validating manifests and seeing what would be deployed
 
       dry-run: ${{ inputs.dry-run }}
+      secrets:
+      secret-parameters: |
+        KEYCLOAK_CLIENT_ID=${{ secrets.KEYCLOAK_CLIENT_ID_NON_DEV }}
+        KEYCLOAK_CLIENT_SECRET=${{ secrets.KEYCLOAK_CLIENT_SECRET_NON_DEV }}
+       
 
     # Inherit all secrets from the calling workflow
     # This passes credentials or other secrets to the reusable workflow
