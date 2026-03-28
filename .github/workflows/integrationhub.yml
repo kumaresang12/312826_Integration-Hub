@@ -52,10 +52,10 @@ on:
         required: true
         type: choice
         options:
-          # - devops11
+          - devops11
           # - devops15
-          - dev01
-          - demo01
+          # - dev01
+          # - demo01
         default: "devops11"
 
       deploy:
