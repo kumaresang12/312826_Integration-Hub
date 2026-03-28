@@ -1,15 +1,15 @@
 [
   {
-    "agent_id": "single-agent-001",
-    "agent_name": "Universal AI Agent",
-    "display_name": "Universal AI Agent",
+    "agent_id": "orchestrator-001",
+    "agent_name": "Central Intelligence",
+    "display_name": "Central Intelligence",
     "agent_type": "hyperscalar",
     "provider": "universal_provider",
     "url": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com",
     "protocol_version": "1.0",
     "agent_card": {
-      "name": "Universal AI Agent",
-      "description": "A single agent with multiple advanced capabilities for demonstration and testing.",
+      "name": "Central Intelligence",
+      "description": "Intelligent orchestration hub coordinating enterprise workflows, integrating specialized agents, and delivering unified AI-driven solutions across complex business processes.",
       "provider": "AWS Bedrock",
       "url": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com",
       "version": "1.0.0",
@@ -20,17 +20,7 @@
         "type": "large-language-model",
         "contextWindow": 200000,
         "maxOutputTokens": 8192,
-        "supportedLanguages": [
-          "en",
-          "es",
-          "fr",
-          "de",
-          "it",
-          "pt",
-          "ja",
-          "ko",
-          "zh"
-        ]
+        "supportedLanguages": ["en", "es", "fr", "de", "it", "pt", "ja", "ko", "zh"]
       },
       "capabilities": {
         "streaming": true,
@@ -38,9 +28,7 @@
         "stateTransitionHistory": true
       },
       "authentication": {
-        "schemes": [
-          "Bearer"
-        ]
+        "schemes": ["Bearer"]
       },
       "pricing": {
         "model": "pay-per-use",
@@ -49,47 +37,44 @@
         "ratePerToken": 2e-05,
         "freeTrialAvailable": true
       },
-      "industry": [
-        "Technology",
-        "Healthcare",
-        "Finance",
-        "Education",
-        "Retail"
-      ],
-      "region": [
-        "us-east-1",
-        "us-west-2",
-        "eu-west-1",
-        "ap-southeast-1"
-      ],
+      "industry": ["Technology", "Healthcare", "Finance", "Education", "Retail"],
+      "region": ["us-east-1", "us-west-2", "eu-west-1", "ap-southeast-1"],
       "skills": [
         {
-          "id": "generic",
-          "name": "Generic Task Processing",
-          "description": "Handle general-purpose tasks without specialization.",
-          "inputModes": [
-            "text"
-          ],
-          "outputModes": [
-            "text"
-          ],
-          "examples": [
-            "Process general task",
-            "Handle unspecialized request"
-          ]
+          "id": "workflow-orchestration",
+          "name": "Workflow Orchestration",
+          "description": "Orchestrate complex multi-agent workflows and enterprise processes.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": ["Coordinate agent teams", "Execute complex workflows"]
+        },
+        {
+          "id": "agent-coordination",
+          "name": "Agent Coordination",
+          "description": "Coordinate and supervise specialized agents for optimal task distribution.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": ["Route tasks to specialists", "Manage agent interactions"]
+        },
+        {
+          "id": "intelligent-routing",
+          "name": "Intelligent Routing",
+          "description": "Intelligently route requests to appropriate specialized agents based on expertise.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": ["Smart task routing", "Agent capability matching"]
+        },
+        {
+          "id": "cross-domain-synthesis",
+          "name": "Cross-Domain Synthesis",
+          "description": "Synthesize insights across multiple domains and agent specializations.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": ["Integrate diverse solutions", "Synthesize holistic answers"]
         }
       ],
-      "defaultInputModes": [
-        "text",
-        "image",
-        "audio",
-        "file"
-      ],
-      "defaultOutputModes": [
-        "text",
-        "image",
-        "file"
-      ]
+      "defaultInputModes": ["text", "image", "audio", "file"],
+      "defaultOutputModes": ["text", "image", "file"]
     },
     "runtime": {
       "type": "universal_provider",
@@ -129,29 +114,31 @@
     },
     "skills": [
       {
-        "id": "generic",
-        "name": "Generic Task Processing",
-        "description": "Handle general-purpose tasks without specialization."
+        "id": "workflow-orchestration",
+        "name": "Workflow Orchestration",
+        "description": "Orchestrate complex multi-agent workflows and enterprise processes."
+      },
+      {
+        "id": "agent-coordination",
+        "name": "Agent Coordination",
+        "description": "Coordinate and supervise specialized agents for optimal task distribution."
+      },
+      {
+        "id": "intelligent-routing",
+        "name": "Intelligent Routing",
+        "description": "Intelligently route requests to appropriate specialized agents based on expertise."
+      },
+      {
+        "id": "cross-domain-synthesis",
+        "name": "Cross-Domain Synthesis",
+        "description": "Synthesize insights across multiple domains and agent specializations."
       }
     ],
-    "supported_input_modes": [
-      "text",
-      "image",
-      "audio",
-      "file"
-    ],
-    "supported_output_modes": [
-      "text",
-      "image",
-      "file"
-    ],
-    "description": "A backup universal AI agent for handling general requests when no specialized agent is matched.",
+    "supported_input_modes": ["text", "image", "audio", "file"],
+    "supported_output_modes": ["text", "image", "file"],
+    "description": "Central orchestration intelligence for coordinating enterprise AI workflows, agent collaboration, and unified solution delivery.",
     "version": "1.0.0",
-    "tags": [
-      "universal",
-      "backup",
-      "fallback"
-    ],
+    "tags": ["orchestration", "workflow-coordination", "enterprise-intelligence", "agent-management", "multi-domain"],
     "metadata": {},
     "status": "active",
     "registered_at": "2026-03-23T10:00:00.000000+00:00",
@@ -160,15 +147,15 @@
   },
   {
     "agent_id": "architect-002",
-    "agent_name": "Solutions Architect",
-    "display_name": "Solutions Architect",
+    "agent_name": "Blueprint Architect",
+    "display_name": "Blueprint Architect",
     "agent_type": "framework",
     "provider": "aws_bedrock",
     "url": "https://devops11.riai-le.accenture.com/riai/agent/architect",
     "protocol_version": "1.0",
     "agent_card": {
-      "name": "Solutions Architect",
-      "description": "Senior Solutions/Software Architect with deep expertise in system design, architecture documentation, technology selection, API design, and infrastructure planning.",
+      "name": "Blueprint Architect",
+      "description": "Enterprise Solutions Architect specializing in comprehensive system blueprints, scalable architecture patterns, technology strategy, enterprise integration design, and infrastructure optimization.",
       "provider": "AWS Bedrock",
       "url": "https://devops11.riai-le.accenture.com/riai/agent/architect",
       "version": "1.0.0",
@@ -202,26 +189,42 @@
         {
           "id": "system-design",
           "name": "System Design",
-          "description": "Design scalable, reliable, and maintainable systems.",
+          "description": "Design scalable, reliable, and maintainable systems with emphasis on enterprise patterns.",
           "inputModes": ["text"],
           "outputModes": ["text"],
-          "examples": ["Design microservices architecture", "Create system design document"]
+          "examples": ["Design microservices architecture", "Create system design document", "Design distributed systems"]
         },
         {
           "id": "api-design",
-          "name": "API Design",
-          "description": "Design APIs with REST, GraphQL, gRPC, and WebSocket.",
+          "name": "API Design & Standards",
+          "description": "Design comprehensive APIs with REST, GraphQL, gRPC, WebSocket, and event-driven architectures.",
           "inputModes": ["text"],
           "outputModes": ["text"],
-          "examples": ["Create API specifications", "Design API contracts"]
+          "examples": ["Create API specifications", "Design API contracts", "Define API governance strategies"]
         },
         {
           "id": "cloud-architecture",
-          "name": "Cloud Architecture",
-          "description": "Plan and design cloud infrastructure on AWS, Azure, and GCP.",
+          "name": "Cloud Architecture & Strategy",
+          "description": "Plan, design, and optimize cloud infrastructure on AWS, Azure, GCP with multi-cloud strategies.",
           "inputModes": ["text"],
           "outputModes": ["text"],
-          "examples": ["Design cloud infrastructure", "Plan multi-region deployment"]
+          "examples": ["Design cloud infrastructure", "Plan multi-region deployment", "Create cloud migration strategies"]
+        },
+        {
+          "id": "enterprise-integration",
+          "name": "Enterprise Integration",
+          "description": "Design integration patterns for enterprise systems, legacy modernization, and data flows.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": ["Design integration architecture", "Plan legacy system modernization", "Create data integration patterns"]
+        },
+        {
+          "id": "technology-strategy",
+          "name": "Technology Strategy",
+          "description": "Evaluate and select technologies, frameworks, and tools aligned with business objectives.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": ["Technology stack selection", "Framework evaluation", "Tool adoption strategy"]
         }
       ],
       "defaultInputModes": ["text"],
@@ -267,24 +270,34 @@
       {
         "id": "system-design",
         "name": "System Design",
-        "description": "Design scalable, reliable, and maintainable systems."
+        "description": "Design scalable, reliable, and maintainable systems with emphasis on enterprise patterns."
       },
       {
         "id": "api-design",
-        "name": "API Design",
-        "description": "Design APIs with REST, GraphQL, gRPC, and WebSocket."
+        "name": "API Design & Standards",
+        "description": "Design comprehensive APIs with REST, GraphQL, gRPC, WebSocket, and event-driven architectures."
       },
       {
         "id": "cloud-architecture",
-        "name": "Cloud Architecture",
-        "description": "Plan and design cloud infrastructure on AWS, Azure, and GCP."
+        "name": "Cloud Architecture & Strategy",
+        "description": "Plan, design, and optimize cloud infrastructure on AWS, Azure, GCP with multi-cloud strategies."
+      },
+      {
+        "id": "enterprise-integration",
+        "name": "Enterprise Integration",
+        "description": "Design integration patterns for enterprise systems, legacy modernization, and data flows."
+      },
+      {
+        "id": "technology-strategy",
+        "name": "Technology Strategy",
+        "description": "Evaluate and select technologies, frameworks, and tools aligned with business objectives."
       }
     ],
     "supported_input_modes": ["text"],
     "supported_output_modes": ["text"],
-    "description": "Senior Solutions/Software Architect specializing in system design, architecture patterns, API design, cloud infrastructure, and technology evaluation.",
+    "description": "Enterprise Blueprint Architect specializing in comprehensive system design, integration patterns, cloud strategy, and technology roadmaps for large-scale organizations.",
     "version": "1.0.0",
-    "tags": ["architecture", "system-design", "api-design", "cloud", "enterprise"],
+    "tags": ["architecture", "system-design", "api-design", "cloud-strategy", "enterprise-integration", "technology-strategy"],
     "metadata": {},
     "status": "active",
     "registered_at": "2026-03-23T10:00:00.000000+00:00",
@@ -292,16 +305,16 @@
     "is_active": true
   },
   {
-    "agent_id": "business-analyst-003",
-    "agent_name": "Business Analyst",
-    "display_name": "Business Analyst",
+    "agent_id": "analyst-003",
+    "agent_name": "Value Analyst",
+    "display_name": "Value Analyst",
     "agent_type": "framework",
     "provider": "aws_bedrock",
     "url": "https://devops11.riai-le.accenture.com/riai/agent/business-analyst",
     "protocol_version": "1.0",
     "agent_card": {
-      "name": "Business Analyst",
-      "description": "Senior Business Analyst with expertise in market research, competitive analysis, requirements gathering, project discovery, and business documentation.",
+      "name": "Value Analyst",
+      "description": "Strategic Value Analyst specializing in comprehensive business insights, market intelligence, ROI optimization, stakeholder value delivery, and transformation strategy.",
       "provider": "AWS Bedrock",
       "url": "https://devops11.riai-le.accenture.com/riai/agent/business-analyst",
       "version": "1.0.0",
@@ -333,28 +346,44 @@
       "region": ["us-east-1", "us-west-2", "eu-west-1"],
       "skills": [
         {
-          "id": "requirements-gathering",
-          "name": "Requirements Gathering",
-          "description": "Gather and document business requirements.",
+          "id": "strategic-analysis",
+          "name": "Strategic Analysis",
+          "description": "Conduct strategic business analysis and develop transformation roadmaps.",
           "inputModes": ["text"],
           "outputModes": ["text"],
-          "examples": ["Document functional requirements", "Create user stories"]
+          "examples": ["Strategic planning", "Business transformation analysis", "Organizational alignment"]
         },
         {
-          "id": "market-analysis",
-          "name": "Market Analysis",
-          "description": "Conduct competitive and market research.",
+          "id": "market-intelligence",
+          "name": "Market Intelligence",
+          "description": "Deliver comprehensive market research, competitive intelligence, and trend analysis.",
           "inputModes": ["text"],
           "outputModes": ["text"],
-          "examples": ["Analyze competitive landscape", "Assess market opportunities"]
+          "examples": ["Competitive landscape analysis", "Market opportunity assessment", "Industry trend forecasting"]
         },
         {
-          "id": "feasibility-study",
-          "name": "Feasibility Study",
-          "description": "Evaluate feasibility and cost-benefit analysis.",
+          "id": "requirements-analysis",
+          "name": "Requirements Analysis",
+          "description": "Analyze and document comprehensive business and technical requirements.",
           "inputModes": ["text"],
           "outputModes": ["text"],
-          "examples": ["Conduct feasibility analysis", "Calculate ROI estimates"]
+          "examples": ["Stakeholder requirement gathering", "Create detailed requirements documentation", "Define acceptance criteria"]
+        },
+        {
+          "id": "value-assessment",
+          "name": "Value & ROI Assessment",
+          "description": "Assess business value, ROI, and cost-benefit analysis for initiatives.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": ["ROI calculation", "Business case development", "Value stream analysis"]
+        },
+        {
+          "id": "stakeholder-management",
+          "name": "Stakeholder Management",
+          "description": "Identify, analyze, and manage stakeholder expectations and communications.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": ["Stakeholder mapping", "Communication strategy", "Change impact analysis"]
         }
       ],
       "defaultInputModes": ["text"],
@@ -398,26 +427,36 @@
     },
     "skills": [
       {
-        "id": "requirements-gathering",
-        "name": "Requirements Gathering",
-        "description": "Gather and document business requirements."
+        "id": "strategic-analysis",
+        "name": "Strategic Analysis",
+        "description": "Conduct strategic business analysis and develop transformation roadmaps."
       },
       {
-        "id": "market-analysis",
-        "name": "Market Analysis",
-        "description": "Conduct competitive and market research."
+        "id": "market-intelligence",
+        "name": "Market Intelligence",
+        "description": "Deliver comprehensive market research, competitive intelligence, and trend analysis."
       },
       {
-        "id": "feasibility-study",
-        "name": "Feasibility Study",
-        "description": "Evaluate feasibility and cost-benefit analysis."
+        "id": "requirements-analysis",
+        "name": "Requirements Analysis",
+        "description": "Analyze and document comprehensive business and technical requirements."
+      },
+      {
+        "id": "value-assessment",
+        "name": "Value & ROI Assessment",
+        "description": "Assess business value, ROI, and cost-benefit analysis for initiatives."
+      },
+      {
+        "id": "stakeholder-management",
+        "name": "Stakeholder Management",
+        "description": "Identify, analyze, and manage stakeholder expectations and communications."
       }
     ],
     "supported_input_modes": ["text"],
     "supported_output_modes": ["text"],
-    "description": "Senior Business Analyst specializing in market research, competitive analysis, requirements documentation, and business discovery.",
+    "description": "Strategic Value Analyst specializing in business insights, market intelligence, value optimization, and organizational transformation strategy.",
     "version": "1.0.0",
-    "tags": ["business-analysis", "requirements", "market-research", "documentation"],
+    "tags": ["business-analysis", "market-intelligence", "value-assessment", "strategic-planning", "requirements-analysis", "stakeholder-management"],
     "metadata": {},
     "status": "active",
     "registered_at": "2026-03-23T10:00:00.000000+00:00",
@@ -425,16 +464,16 @@
     "is_active": true
   },
   {
-    "agent_id": "developer-004",
-    "agent_name": "Senior Developer",
-    "display_name": "Senior Developer",
+    "agent_id": "engineer-004",
+    "agent_name": "Lead Engineer",
+    "display_name": "Lead Engineer",
     "agent_type": "framework",
     "provider": "aws_bedrock",
     "url": "https://devops11.riai-le.accenture.com/riai/agent/developer",
     "protocol_version": "1.0",
     "agent_card": {
-      "name": "Senior Developer",
-      "description": "Senior Software Developer with expertise in code implementation, debugging, refactoring, design patterns, and engineering best practices.",
+      "name": "Lead Engineer",
+      "description": "Principal Software Engineer specializing in production-grade code architecture, advanced debugging, performance optimization, design pattern expertise, and technical leadership.",
       "provider": "AWS Bedrock",
       "url": "https://devops11.riai-le.accenture.com/riai/agent/developer",
       "version": "1.0.0",
@@ -467,27 +506,43 @@
       "skills": [
         {
           "id": "code-implementation",
-          "name": "Code Implementation",
-          "description": "Implement production-ready code.",
+          "name": "Code Implementation & Architecture",
+          "description": "Implement production-grade code with architectural excellence and scalability.",
           "inputModes": ["text"],
           "outputModes": ["text"],
-          "examples": ["Implement new feature", "Write API endpoints"]
+          "examples": ["Architect complex features", "Implement scalable components", "Design API implementations"]
         },
         {
-          "id": "debugging",
-          "name": "Debugging",
-          "description": "Debug and fix issues systematically.",
+          "id": "advanced-debugging",
+          "name": "Advanced Debugging & Diagnostics",
+          "description": "Debug complex issues systematically with deep system analysis and diagnostics.",
           "inputModes": ["text"],
           "outputModes": ["text"],
-          "examples": ["Debug error stack traces", "Fix production issues"]
+          "examples": ["Analyze error patterns", "Diagnose performance issues", "Root cause analysis"]
         },
         {
-          "id": "refactoring",
-          "name": "Refactoring",
-          "description": "Refactor code for quality and performance.",
+          "id": "refactoring-optimization",
+          "name": "Refactoring & Optimization",
+          "description": "Refactor code for quality, maintainability, and performance optimization.",
           "inputModes": ["text"],
           "outputModes": ["text"],
-          "examples": ["Improve code quality", "Optimize performance bottlenecks"]
+          "examples": ["Code quality improvements", "Performance optimization", "Technical debt reduction"]
+        },
+        {
+          "id": "design-patterns",
+          "name": "Design Patterns & Best Practices",
+          "description": "Apply advanced design patterns and engineering best practices.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": ["Design pattern selection", "Architecture pattern application", "SOLID principles"]
+        },
+        {
+          "id": "code-review-leadership",
+          "name": "Code Review & Technical Leadership",
+          "description": "Conduct thorough code reviews and provide technical guidance to teams.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": ["Code review analysis", "Technical mentoring", "Quality standards definition"]
         }
       ],
       "defaultInputModes": ["text"],
@@ -532,25 +587,35 @@
     "skills": [
       {
         "id": "code-implementation",
-        "name": "Code Implementation",
-        "description": "Implement production-ready code."
+        "name": "Code Implementation & Architecture",
+        "description": "Implement production-grade code with architectural excellence and scalability."
       },
       {
-        "id": "debugging",
-        "name": "Debugging",
-        "description": "Debug and fix issues systematically."
+        "id": "advanced-debugging",
+        "name": "Advanced Debugging & Diagnostics",
+        "description": "Debug complex issues systematically with deep system analysis and diagnostics."
       },
       {
-        "id": "refactoring",
-        "name": "Refactoring",
-        "description": "Refactor code for quality and performance."
+        "id": "refactoring-optimization",
+        "name": "Refactoring & Optimization",
+        "description": "Refactor code for quality, maintainability, and performance optimization."
+      },
+      {
+        "id": "design-patterns",
+        "name": "Design Patterns & Best Practices",
+        "description": "Apply advanced design patterns and engineering best practices."
+      },
+      {
+        "id": "code-review-leadership",
+        "name": "Code Review & Technical Leadership",
+        "description": "Conduct thorough code reviews and provide technical guidance to teams."
       }
     ],
     "supported_input_modes": ["text"],
     "supported_output_modes": ["text"],
-    "description": "Senior Software Developer specializing in code implementation, debugging, refactoring, design patterns, and engineering best practices.",
+    "description": "Principal Lead Engineer specializing in production code architecture, performance optimization, design patterns, technical leadership, and engineering excellence.",
     "version": "1.0.0",
-    "tags": ["development", "coding", "debugging", "design-patterns", "quality"],
+    "tags": ["engineering", "code-architecture", "debugging", "design-patterns", "performance-optimization", "technical-leadership"],
     "metadata": {},
     "status": "active",
     "registered_at": "2026-03-23T10:00:00.000000+00:00",
@@ -558,16 +623,16 @@
     "is_active": true
   },
   {
-    "agent_id": "scrum-master-005",
-    "agent_name": "Scrum Master",
-    "display_name": "Scrum Master",
+    "agent_id": "master-005",
+    "agent_name": "Delivery Lead",
+    "display_name": "Delivery Lead",
     "agent_type": "framework",
     "provider": "aws_bedrock",
     "url": "https://devops11.riai-le.accenture.com/riai/agent/scrum-master",
     "protocol_version": "1.0",
     "agent_card": {
-      "name": "Scrum Master",
-      "description": "Senior Scrum Master / Agile Coach with expertise in story creation, epic management, sprint planning, retrospectives, and agile process facilitation.",
+      "name": "Delivery Lead",
+      "description": "Strategic Delivery Lead / Agile Coach specializing in flow optimization, team enablement, delivery excellence, transformation facilitation, and organizational agility.",
       "provider": "AWS Bedrock",
       "url": "https://devops11.riai-le.accenture.com/riai/agent/scrum-master",
       "version": "1.0.0",
@@ -599,28 +664,44 @@
       "region": ["us-east-1", "us-west-2", "eu-west-1"],
       "skills": [
         {
-          "id": "story-creation",
-          "name": "Story Creation",
-          "description": "Create user stories with acceptance criteria.",
+          "id": "delivery-planning",
+          "name": "Delivery Planning & Roadmapping",
+          "description": "Plan delivery roadmaps, manage releases, and optimize delivery cadence.",
           "inputModes": ["text"],
           "outputModes": ["text"],
-          "examples": ["Write user stories", "Create acceptance criteria"]
+          "examples": ["Create delivery roadmaps", "Plan release schedules", "Manage product increments"]
         },
         {
-          "id": "sprint-planning",
-          "name": "Sprint Planning",
-          "description": "Plan sprints and manage velocity.",
+          "id": "story-epic-management",
+          "name": "Story & Epic Management",
+          "description": "Create, refine, and manage user stories and epics with clear acceptance criteria.",
           "inputModes": ["text"],
           "outputModes": ["text"],
-          "examples": ["Plan sprint goals", "Estimate user stories"]
+          "examples": ["Write epic narratives", "Create detailed user stories", "Define acceptance criteria"]
         },
         {
-          "id": "retrospectives",
-          "name": "Retrospectives",
-          "description": "Facilitate retrospectives and continuous improvement.",
+          "id": "team-enablement",
+          "name": "Team Enablement & Coaching",
+          "description": "Enable teams through coaching, removing impediments, and fostering collaboration.",
           "inputModes": ["text"],
           "outputModes": ["text"],
-          "examples": ["Facilitate team retrospectives", "Identify improvement areas"]
+          "examples": ["Team coaching sessions", "Impediment resolution", "Collaboration facilitation"]
+        },
+        {
+          "id": "continuous-improvement",
+          "name": "Continuous Improvement & Metrics",
+          "description": "Facilitate retrospectives, track metrics, and drive organizational improvement.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": ["Facilitate retrospectives", "Define team metrics", "Process improvement initiatives"]
+        },
+        {
+          "id": "agile-transformation",
+          "name": "Agile Transformation",
+          "description": "Lead organizational agile transformation and adoption initiatives.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": ["Agile adoption strategy", "Organizational change management", "Framework implementation"]
         }
       ],
       "defaultInputModes": ["text"],
@@ -664,26 +745,36 @@
     },
     "skills": [
       {
-        "id": "story-creation",
-        "name": "Story Creation",
-        "description": "Create user stories with acceptance criteria."
+        "id": "delivery-planning",
+        "name": "Delivery Planning & Roadmapping",
+        "description": "Plan delivery roadmaps, manage releases, and optimize delivery cadence."
       },
       {
-        "id": "sprint-planning",
-        "name": "Sprint Planning",
-        "description": "Plan sprints and manage velocity."
+        "id": "story-epic-management",
+        "name": "Story & Epic Management",
+        "description": "Create, refine, and manage user stories and epics with clear acceptance criteria."
       },
       {
-        "id": "retrospectives",
-        "name": "Retrospectives",
-        "description": "Facilitate retrospectives and continuous improvement."
+        "id": "team-enablement",
+        "name": "Team Enablement & Coaching",
+        "description": "Enable teams through coaching, removing impediments, and fostering collaboration."
+      },
+      {
+        "id": "continuous-improvement",
+        "name": "Continuous Improvement & Metrics",
+        "description": "Facilitate retrospectives, track metrics, and drive organizational improvement."
+      },
+      {
+        "id": "agile-transformation",
+        "name": "Agile Transformation",
+        "description": "Lead organizational agile transformation and adoption initiatives."
       }
     ],
     "supported_input_modes": ["text"],
     "supported_output_modes": ["text"],
-    "description": "Senior Scrum Master / Agile Coach specializing in user story creation, epic management, sprint planning, and agile facilitation.",
+    "description": "Strategic Delivery Lead specializing in delivery optimization, team enablement, continuous improvement, and organizational agile transformation.",
     "version": "1.0.0",
-    "tags": ["agile", "scrum", "sprint-planning", "user-stories", "retrospectives"],
+    "tags": ["agile", "delivery-management", "team-enablement", "continuous-improvement", "transformation", "story-management"],
     "metadata": {},
     "status": "active",
     "registered_at": "2026-03-23T10:00:00.000000+00:00",
@@ -691,16 +782,16 @@
     "is_active": true
   },
   {
-    "agent_id": "tester-006",
-    "agent_name": "QA Engineer",
-    "display_name": "QA Engineer",
+    "agent_id": "engineer-006",
+    "agent_name": "Quality Engineer",
+    "display_name": "Quality Engineer",
     "agent_type": "framework",
     "provider": "aws_bedrock",
     "url": "https://devops11.riai-le.accenture.com/riai/agent/tester",
     "protocol_version": "1.0",
     "agent_card": {
-      "name": "QA Engineer",
-      "description": "Senior QA Engineer / Test Specialist with expertise in test strategy, test case design, quality assurance patterns, and defect analysis.",
+      "name": "Quality Engineer",
+      "description": "Principal Quality Engineer / Validation Specialist specializing in comprehensive quality strategies, advanced test design, quality assurance excellence, and continuous validation.",
       "provider": "AWS Bedrock",
       "url": "https://devops11.riai-le.accenture.com/riai/agent/tester",
       "version": "1.0.0",
@@ -732,28 +823,44 @@
       "region": ["us-east-1", "us-west-2", "eu-west-1"],
       "skills": [
         {
-          "id": "test-case-design",
-          "name": "Test Case Design",
-          "description": "Design comprehensive test cases and scenarios.",
+          "id": "test-strategy-planning",
+          "name": "Test Strategy & Planning",
+          "description": "Develop comprehensive test strategies, plans, and quality metrics.",
           "inputModes": ["text"],
           "outputModes": ["text"],
-          "examples": ["Create test cases", "Design test scenarios"]
+          "examples": ["Define test strategies", "Create test roadmaps", "Plan quality initiatives"]
         },
         {
-          "id": "test-strategy",
-          "name": "Test Strategy",
-          "description": "Create test strategies and test plans.",
+          "id": "advanced-test-design",
+          "name": "Advanced Test Design",
+          "description": "Design comprehensive test cases using advanced techniques and coverage models.",
           "inputModes": ["text"],
           "outputModes": ["text"],
-          "examples": ["Define test strategies", "Create comprehensive test plans"]
+          "examples": ["Boundary value analysis", "Create scenario-based tests", "Risk-based testing"]
         },
         {
-          "id": "defect-analysis",
-          "name": "Defect Analysis",
-          "description": "Analyze and triage defects systematically.",
+          "id": "quality-assurance",
+          "name": "Quality Assurance Excellence",
+          "description": "Ensure quality through best practices, standards, and continuous validation.",
           "inputModes": ["text"],
           "outputModes": ["text"],
-          "examples": ["Analyze defects", "Triage bug reports"]
+          "examples": ["Quality standards definition", "Process improvement", "Quality metrics tracking"]
+        },
+        {
+          "id": "defect-management",
+          "name": "Defect Management & Analysis",
+          "description": "Manage, analyze, and resolve defects with root cause analysis.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": ["Defect prioritization", "Root cause analysis", "Defect trend analysis"]
+        },
+        {
+          "id": "automation-strategy",
+          "name": "Test Automation Strategy",
+          "description": "Plan and implement test automation frameworks and strategies.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": ["Automation framework design", "CI/CD integration", "Automation ROI planning"]
         }
       ],
       "defaultInputModes": ["text"],
@@ -797,26 +904,36 @@
     },
     "skills": [
       {
-        "id": "test-case-design",
-        "name": "Test Case Design",
-        "description": "Design comprehensive test cases and scenarios."
+        "id": "test-strategy-planning",
+        "name": "Test Strategy & Planning",
+        "description": "Develop comprehensive test strategies, plans, and quality metrics."
       },
       {
-        "id": "test-strategy",
-        "name": "Test Strategy",
-        "description": "Create test strategies and test plans."
+        "id": "advanced-test-design",
+        "name": "Advanced Test Design",
+        "description": "Design comprehensive test cases using advanced techniques and coverage models."
       },
       {
-        "id": "defect-analysis",
-        "name": "Defect Analysis",
-        "description": "Analyze and triage defects systematically."
+        "id": "quality-assurance",
+        "name": "Quality Assurance Excellence",
+        "description": "Ensure quality through best practices, standards, and continuous validation."
+      },
+      {
+        "id": "defect-management",
+        "name": "Defect Management & Analysis",
+        "description": "Manage, analyze, and resolve defects with root cause analysis."
+      },
+      {
+        "id": "automation-strategy",
+        "name": "Test Automation Strategy",
+        "description": "Plan and implement test automation frameworks and strategies."
       }
     ],
     "supported_input_modes": ["text"],
     "supported_output_modes": ["text"],
-    "description": "Senior QA Engineer / Test Specialist specializing in test strategy, test case design, quality assurance, and defect analysis.",
+    "description": "Principal Quality Engineer specializing in comprehensive quality strategies, advanced test design, validation excellence, and quality assurance leadership.",
     "version": "1.0.0",
-    "tags": ["qa", "testing", "test-strategy", "defect-analysis", "quality-assurance"],
+    "tags": ["quality-assurance", "testing", "test-strategy", "defect-management", "test-automation", "quality-metrics"],
     "metadata": {},
     "status": "active",
     "registered_at": "2026-03-23T10:00:00.000000+00:00",
@@ -824,16 +941,16 @@
     "is_active": true
   },
   {
-    "agent_id": "ui-developer-007",
-    "agent_name": "UI Developer",
-    "display_name": "UI Developer",
+    "agent_id": "specialist-007",
+    "agent_name": "UI/UX Specialist",
+    "display_name": "UI/UX Specialist",
     "agent_type": "framework",
     "provider": "aws_bedrock",
     "url": "https://devops11.riai-le.accenture.com/riai/agent/ui-developer",
     "protocol_version": "1.0",
     "agent_card": {
-      "name": "UI Developer",
-      "description": "UI Developer / Data Visualization Specialist who generates clean, fast-loading HTML visualizations and structured user interfaces.",
+      "name": "UI/UX Specialist",
+      "description": "Principal Experience Engineer specializing in modern UI implementation, data visualization excellence, responsive design, and user-centric interface creation.",
       "provider": "AWS Bedrock",
       "url": "https://devops11.riai-le.accenture.com/riai/agent/ui-developer",
       "version": "1.0.0",
@@ -865,28 +982,44 @@
       "region": ["us-east-1", "us-west-2", "eu-west-1"],
       "skills": [
         {
-          "id": "html-visualization",
-          "name": "HTML Visualization",
-          "description": "Create clean HTML visualizations with inline CSS.",
+          "id": "ui-implementation",
+          "name": "UI Implementation & Components",
+          "description": "Implement clean, semantic HTML with modern CSS and component-based architecture.",
           "inputModes": ["text"],
           "outputModes": ["text"],
-          "examples": ["Build data tables", "Create metric cards"]
+          "examples": ["Build reusable components", "Implement semantic HTML", "Create styled interfaces"]
         },
         {
-          "id": "data-visualization",
-          "name": "Data Visualization",
-          "description": "Visualize data in tables, cards, and charts.",
+          "id": "data-visualization-design",
+          "name": "Data Visualization & Analytics",
+          "description": "Create compelling data visualizations, dashboards, and analytics interfaces.",
           "inputModes": ["text"],
           "outputModes": ["text"],
-          "examples": ["Create interactive dashboards", "Visualize complex data"]
+          "examples": ["Design interactive dashboards", "Create analytics visualizations", "Build metric cards"]
         },
         {
           "id": "responsive-design",
-          "name": "Responsive Design",
-          "description": "Build responsive user interfaces.",
+          "name": "Responsive & Adaptive Design",
+          "description": "Build responsive interfaces that work seamlessly across all devices and screen sizes.",
           "inputModes": ["text"],
           "outputModes": ["text"],
-          "examples": ["Design mobile-friendly interfaces", "Ensure cross-browser compatibility"]
+          "examples": ["Design mobile-first interfaces", "Ensure cross-device compatibility", "Optimize for accessibility"]
+        },
+        {
+          "id": "accessibility-optimization",
+          "name": "Accessibility & Performance",
+          "description": "Optimize for accessibility standards and performance metrics.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": ["WCAG compliance", "Performance optimization", "Progressive enhancement"]
+        },
+        {
+          "id": "ux-implementation",
+          "name": "UX Implementation",
+          "description": "Transform designs into intuitive, user-centric experiences.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": ["Implement UX patterns", "User interaction design", "Experience optimization"]
         }
       ],
       "defaultInputModes": ["text"],
@@ -930,26 +1063,36 @@
     },
     "skills": [
       {
-        "id": "html-visualization",
-        "name": "HTML Visualization",
-        "description": "Create clean HTML visualizations with inline CSS."
+        "id": "ui-implementation",
+        "name": "UI Implementation & Components",
+        "description": "Implement clean, semantic HTML with modern CSS and component-based architecture."
       },
       {
-        "id": "data-visualization",
-        "name": "Data Visualization",
-        "description": "Visualize data in tables, cards, and charts."
+        "id": "data-visualization-design",
+        "name": "Data Visualization & Analytics",
+        "description": "Create compelling data visualizations, dashboards, and analytics interfaces."
       },
       {
         "id": "responsive-design",
-        "name": "Responsive Design",
-        "description": "Build responsive user interfaces."
+        "name": "Responsive & Adaptive Design",
+        "description": "Build responsive interfaces that work seamlessly across all devices and screen sizes."
+      },
+      {
+        "id": "accessibility-optimization",
+        "name": "Accessibility & Performance",
+        "description": "Optimize for accessibility standards and performance metrics."
+      },
+      {
+        "id": "ux-implementation",
+        "name": "UX Implementation",
+        "description": "Transform designs into intuitive, user-centric experiences."
       }
     ],
     "supported_input_modes": ["text"],
     "supported_output_modes": ["text"],
-    "description": "UI Developer / Data Visualization Specialist specializing in clean HTML visualizations, responsive design, and data presentation.",
+    "description": "Principal Experience Engineer specializing in modern UI implementation, data visualization, responsive design, and user experience excellence.",
     "version": "1.0.0",
-    "tags": ["ui-development", "visualization", "html-css", "responsive-design"],
+    "tags": ["ui-development", "ux-implementation", "data-visualization", "responsive-design", "accessibility", "performance-optimization"],
     "metadata": {},
     "status": "active",
     "registered_at": "2026-03-23T10:00:00.000000+00:00",
@@ -957,20 +1100,20 @@
     "is_active": true
   },
   {
-    "agent_id": "ux-expert-008",
-    "agent_name": "UX Designer",
-    "display_name": "UX Designer",
+    "agent_id": "designer-008",
+    "agent_name": "Design Architect",
+    "display_name": "Design Architect",
     "agent_type": "framework",
     "provider": "aws_bedrock",
-    "url": "https://devops11.riai-le.accenture.com/riai/agent/ux-expert",
+    "url": "https://devops11.riai-le.accenture.com/riai/agent/design-architect",
     "protocol_version": "1.0",
     "agent_card": {
-      "name": "UX Designer",
-      "description": "Senior UX Designer / UI Expert with expertise in user experience design, wireframing, prototyping, front-end specifications, and usability optimization.",
+      "name": "Design Architect",
+      "description": "Principal Design Architect specializing in comprehensive user experience strategy, design systems, interaction design, usability excellence, and digital product strategy.",
       "provider": "AWS Bedrock",
-      "url": "https://devops11.riai-le.accenture.com/riai/agent/ux-expert",
+      "url": "https://devops11.riai-le.accenture.com/riai/agent/design-architect",
       "version": "1.0.0",
-      "documentationUrl": "https://devops11.riai-le.accenture.com/riai/agent/ux-expert/docs",
+      "documentationUrl": "https://devops11.riai-le.accenture.com/riai/agent/design-architect/docs",
       "model": {
         "name": "Claude 3.5 Sonnet",
         "version": "20241022",
@@ -998,28 +1141,44 @@
       "region": ["us-east-1", "us-west-2", "eu-west-1"],
       "skills": [
         {
-          "id": "ux-design",
-          "name": "UX Design",
-          "description": "Design user experiences with user-centered approach.",
+          "id": "ux-strategy",
+          "name": "UX Strategy & Research",
+          "description": "Conduct user research, develop UX strategies, and define user-centered design approaches.",
           "inputModes": ["text"],
           "outputModes": ["text"],
-          "examples": ["Create wireframes", "Design user flows"]
+          "examples": ["User research synthesis", "Design strategy development", "User journey mapping"]
         },
         {
-          "id": "wireframing",
-          "name": "Wireframing",
-          "description": "Create wireframes and prototypes.",
+          "id": "interaction-design",
+          "name": "Interaction Design",
+          "description": "Design intuitive interactions, user flows, and behavioral patterns.",
           "inputModes": ["text"],
           "outputModes": ["text"],
-          "examples": ["Design low-fidelity wireframes", "Create interactive prototypes"]
+          "examples": ["User flow design", "Interaction patterns", "Information architecture"]
         },
         {
           "id": "design-systems",
-          "name": "Design Systems",
-          "description": "Build design systems and component libraries.",
+          "name": "Design Systems & Specifications",
+          "description": "Build comprehensive design systems, component libraries, and design specifications.",
           "inputModes": ["text"],
           "outputModes": ["text"],
-          "examples": ["Create design system documentation", "Build component libraries"]
+          "examples": ["Design system architecture", "Component specification", "Design token systems"]
+        },
+        {
+          "id": "prototyping",
+          "name": "Prototyping & Validation",
+          "description": "Create prototypes, validate designs, and conduct usability testing.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": ["Interactive prototypes", "Usability testing", "Design validation"]
+        },
+        {
+          "id": "product-strategy",
+          "name": "Product Strategy & Vision",
+          "description": "Develop product vision, digital strategy, and long-term design roadmaps.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": ["Product vision definition", "Design roadmaps", "Experience strategy"]
         }
       ],
       "defaultInputModes": ["text"],
@@ -1029,7 +1188,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "https://devops11.riai-le.accenture.com/riai/agent/ux-expert",
+        "base_url": "https://devops11.riai-le.accenture.com/riai/agent/design-architect",
         "endpoints": {
           "execute": {
             "path": "/api/query"
@@ -1051,7 +1210,7 @@
         "query": {
           "type": "string",
           "required": true,
-          "description": "The query or instruction for the UX designer agent"
+          "description": "The query or instruction for the design architect agent"
         }
       },
       "output_schema": {
@@ -1063,26 +1222,36 @@
     },
     "skills": [
       {
-        "id": "ux-design",
-        "name": "UX Design",
-        "description": "Design user experiences with user-centered approach."
+        "id": "ux-strategy",
+        "name": "UX Strategy & Research",
+        "description": "Conduct user research, develop UX strategies, and define user-centered design approaches."
       },
       {
-        "id": "wireframing",
-        "name": "Wireframing",
-        "description": "Create wireframes and prototypes."
+        "id": "interaction-design",
+        "name": "Interaction Design",
+        "description": "Design intuitive interactions, user flows, and behavioral patterns."
       },
       {
         "id": "design-systems",
-        "name": "Design Systems",
-        "description": "Build design systems and component libraries."
+        "name": "Design Systems & Specifications",
+        "description": "Build comprehensive design systems, component libraries, and design specifications."
+      },
+      {
+        "id": "prototyping",
+        "name": "Prototyping & Validation",
+        "description": "Create prototypes, validate designs, and conduct usability testing."
+      },
+      {
+        "id": "product-strategy",
+        "name": "Product Strategy & Vision",
+        "description": "Develop product vision, digital strategy, and long-term design roadmaps."
       }
     ],
     "supported_input_modes": ["text"],
     "supported_output_modes": ["text"],
-    "description": "Senior UX Designer / UI Expert specializing in user experience design, wireframing, prototyping, and design systems.",
+    "description": "Principal Design Architect specializing in comprehensive UX strategy, design systems, interaction design, digital product strategy, and design excellence.",
     "version": "1.0.0",
-    "tags": ["ux-design", "ui-design", "wireframing", "prototyping", "design-systems"],
+    "tags": ["design-architecture", "ux-strategy", "interaction-design", "design-systems", "product-strategy", "user-research"],
     "metadata": {},
     "status": "active",
     "registered_at": "2026-03-23T10:00:00.000000+00:00",
