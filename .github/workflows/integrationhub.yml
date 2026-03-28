@@ -228,8 +228,8 @@ jobs:
 
       dry-run: ${{ inputs.dry-run }}
       secret-parameters: |
-        KEYCLOAK_CLIENT_ID=${{ secrets.KEYCLOAK_CLIENT_ID_NON_DEV }}
-        KEYCLOAK_CLIENT_SECRET=${{ secrets.KEYCLOAK_CLIENT_SECRET_NON_DEV }}
+        KEYCLOAK_CLIENT_ID= secrets.KEYCLOAK_CLIENT_ID_NON_DEV
+        KEYCLOAK_CLIENT_SECRET= secrets.KEYCLOAK_CLIENT_SECRET_NON_DEV 
        
 
     # Inherit all secrets from the calling workflow
