@@ -14,14 +14,17 @@
       "name": "method1",
       "enabled": true,
       "priority": 1,
-      "applicable_phases": ["indicative_journey", "refined_journey"],
+      "applicable_phases": [
+        "indicative_journey",
+        "refined_journey"
+      ],
       "requires_synthesis": true,
       "enterprise_memory": {
         "base_url": "${DOCUMENT_API_BASE_URL}",
         "tenant_id": "emtenant1",
         "classification_context": "method1",
         "language": "en",
-        "auth_audience": "ent-mem-backend-core",
+        "auth_audience": "${TOKEN_EXCHANGE_AUDIENCES}",
         "similarity_percentage": 50,
         "chunk_limit": 10,
         "timeout": 30,
@@ -32,13 +35,15 @@
       "name": "client_collection",
       "enabled": false,
       "priority": 2,
-      "applicable_phases": ["refined_journey"],
+      "applicable_phases": [
+        "refined_journey"
+      ],
       "enterprise_memory": {
         "base_url": "${DOCUMENT_API_BASE_URL}",
         "tenant_id": "emtenant1",
         "classification_context": "${CLIENT_CLASSIFICATION_CONTEXT}",
         "language": "en",
-        "auth_audience": "ent-mem-backend-core",
+        "auth_audience": "${TOKEN_EXCHANGE_AUDIENCES}",
         "similarity_percentage": 40,
         "chunk_limit": 15,
         "timeout": 30

@@ -53,9 +53,11 @@ _ENV_VAR_PATTERN = re.compile(r"\$\{(\w+)\}")
 
 def _interpolate_env_vars(raw: str) -> str:
     """Replace ``${VAR_NAME}`` placeholders with environment variable values."""
+
     def _replacer(match: re.Match) -> str:
         var = match.group(1)
         return os.getenv(var, match.group(0))
+
     return _ENV_VAR_PATTERN.sub(_replacer, raw)
 
 
@@ -147,7 +149,9 @@ def _get_last_assistant_content(messages: list[ChatMessage]) -> str | None:
                 return msg.content
             if isinstance(msg.content, list):
                 return " ".join(
-                    block.get("text", "") for block in msg.content if isinstance(block, dict)
+                    block.get("text", "")
+                    for block in msg.content
+                    if isinstance(block, dict)
                 )
     return None
 
@@ -277,11 +281,17 @@ class ContextBuilderService:
 
         strategy = self._config.retrieval_strategy
         if strategy == RetrievalStrategy.UNION:
-            results = await self._retrieve_union(sources, search_query, em_token, transaction_id, product_caller)
+            results = await self._retrieve_union(
+                sources, search_query, em_token, transaction_id, product_caller
+            )
         elif strategy == RetrievalStrategy.SEQUENTIAL_FALLBACK:
-            results = await self._retrieve_sequential(sources, search_query, em_token, transaction_id, product_caller)
+            results = await self._retrieve_sequential(
+                sources, search_query, em_token, transaction_id, product_caller
+            )
         else:
-            results = await self._retrieve_priority(sources, search_query, em_token, transaction_id, product_caller)
+            results = await self._retrieve_priority(
+                sources, search_query, em_token, transaction_id, product_caller
+            )
 
         if not results:
             logger.info("[CONTEXT_BUILDER] No context retrieved from any source")
@@ -293,14 +303,14 @@ class ContextBuilderService:
             len(results),
             len(formatted),
         )
-        
+
         # Extract Method One metadata from the first result that has sa_plan
         has_sa_plan = False
         selected_sa = None
         sa_plan = []
         method_one_retrieval = False
         source_name = None
-        
+
         for result in results:
             if result.method_one_retrieval:
                 method_one_retrieval = True
@@ -310,7 +320,7 @@ class ContextBuilderService:
                     selected_sa = result.selected_sa
                     sa_plan = result.sa_plan
                     break
-        
+
         return ContextBuildResult(
             formatted_context=formatted,
             has_sa_plan=has_sa_plan,
@@ -332,8 +342,12 @@ class ContextBuilderService:
         user_texts: list[str] = []
         for msg in messages:
             if msg.role == "user" and msg.content:
-                content = msg.content if isinstance(msg.content, str) else " ".join(
-                    b.get("text", "") for b in msg.content if isinstance(b, dict)
+                content = (
+                    msg.content
+                    if isinstance(msg.content, str)
+                    else " ".join(
+                        b.get("text", "") for b in msg.content if isinstance(b, dict)
+                    )
                 )
                 content = content.strip()
                 if len(content) > 5:
@@ -382,7 +396,9 @@ class ContextBuilderService:
     ) -> list[RetrievedContext]:
         """Priority strategy: return results from the first source that succeeds."""
         for source in sources:
-            result = await self._retrieve_from_source(source, query, token, transaction_id, product_caller)
+            result = await self._retrieve_from_source(
+                source, query, token, transaction_id, product_caller
+            )
             if result and result.chunks:
                 return [result]
         return []
@@ -397,7 +413,9 @@ class ContextBuilderService:
     ) -> list[RetrievedContext]:
         """Sequential fallback: try each source in order, stop at first success."""
         for source in sources:
-            result = await self._retrieve_from_source(source, query, token, transaction_id, product_caller)
+            result = await self._retrieve_from_source(
+                source, query, token, transaction_id, product_caller
+            )
             if result and result.chunks:
                 return [result]
         return []
@@ -474,15 +492,22 @@ class ContextBuilderService:
             logger.debug(
                 "[CONTEXT_BUILDER][METHOD1] API Request — url=%s, headers=%s, payload=%s",
                 url,
-                {k: ("Bearer ***" if k == "authorization" else v) for k, v in headers.items()},
+                {
+                    k: ("Bearer ***" if k == "authorization" else v)
+                    for k, v in headers.items()
+                },
                 payload,
             )
         else:
             logger.info(
                 "[CONTEXT_BUILDER] Retrieving from '%s' — url=%s, tenant=%s, "
                 "context=%s, chunk_limit=%d, similarity_pct=%d, auth=%s",
-                source.name, url, em.tenant_id, em.classification_context,
-                em.chunk_limit, em.similarity_percentage,
+                source.name,
+                url,
+                em.tenant_id,
+                em.classification_context,
+                em.chunk_limit,
+                em.similarity_percentage,
                 "Bearer ***" if token else "none",
             )
             logger.info(
@@ -515,17 +540,17 @@ class ContextBuilderService:
                         )
 
                     data = await resp.json()
-                    
+
                     # Log API response in debug mode for Method One calls
                     if em.method_one_retrieval:
                         logger.debug(
                             "[CONTEXT_BUILDER][METHOD1] API Response — %s",
                             json.dumps(data, default=str)[:2000],
                         )
-                    
+
                     chunks = data.get("chunks", [])
                     total = data.get("total_results", len(chunks))
-                    
+
                     # Extract Method One specific fields
                     llm_response = data.get("llm_response")
                     selected_sa = data.get("selected_sa")
@@ -537,7 +562,7 @@ class ContextBuilderService:
                         len(chunks),
                         total,
                     )
-                    
+
                     # Log Method One specific data if present
                     if em.method_one_retrieval and sa_plan:
                         logger.info(
@@ -592,7 +617,7 @@ class ContextBuilderService:
         """Make a simple LLM call for phase synthesis."""
         try:
             url = f"{tenant_config.litellm_proxy_url}/chat/completions"
-            
+
             # Use tenant's LiteLLM API key (same as mcp_connector)
             headers = {
                 "Content-Type": "application/json",
@@ -600,28 +625,39 @@ class ContextBuilderService:
             api_key = tenant_config.litellm_api_key
             if api_key:
                 headers["Authorization"] = f"Bearer {api_key}"
-                logger.debug("[SYNTHESIS] Using API key: %s...", api_key[:8] if len(api_key) > 8 else "***")
+                logger.debug(
+                    "[SYNTHESIS] Using API key: %s...",
+                    api_key[:8] if len(api_key) > 8 else "***",
+                )
             else:
                 logger.warning("[SYNTHESIS] No litellm_api_key in tenant_config!")
-            
+
             payload = {
                 "model": os.getenv("CHAT_MODEL", "sonnet-4-5"),
                 "messages": [{"role": "user", "content": prompt}],
                 "temperature": 0.3,  # Lower temp for consistent output
                 "max_tokens": 2000,
             }
-            
+
             logger.debug("[SYNTHESIS] Calling %s with model %s", url, payload["model"])
-            
+
             timeout = aiohttp.ClientTimeout(total=60)
             async with aiohttp.ClientSession(timeout=timeout) as session:
                 async with session.post(url, json=payload, headers=headers) as resp:
                     if resp.status != 200:
                         body = await resp.text()
-                        logger.error("[SYNTHESIS] LLM call failed: %d - %s", resp.status, body[:200])
+                        logger.error(
+                            "[SYNTHESIS] LLM call failed: %d - %s",
+                            resp.status,
+                            body[:200],
+                        )
                         return ""
                     data = await resp.json()
-                    return data.get("choices", [{}])[0].get("message", {}).get("content", "")
+                    return (
+                        data.get("choices", [{}])[0]
+                        .get("message", {})
+                        .get("content", "")
+                    )
         except Exception as exc:
             logger.error("[SYNTHESIS] LLM call error: %s", exc)
             return ""
@@ -635,13 +671,15 @@ class ContextBuilderService:
         tenant_config: "TenantConfig",
     ) -> list[dict]:
         """Use LLM to intelligently condense one phase's steps."""
-        
+
         # Build step list for this phase
-        steps_text = "\n".join([
-            f"{i+1}. {s.get('stepName', 'Step')}: {s.get('stepDescription', '')[:150]}..."
-            for i, s in enumerate(steps)
-        ])
-        
+        steps_text = "\n".join(
+            [
+                f"{i+1}. {s.get('stepName', 'Step')}: {s.get('stepDescription', '')[:150]}..."
+                for i, s in enumerate(steps)
+            ]
+        )
+
         prompt = f"""You are condensing a project phase into {min_steps}-{max_steps} high-level steps.
 
 Phase: {phase_name}
@@ -661,33 +699,45 @@ Return ONLY a JSON array, no other text:
 ]"""
 
         response = await self._call_llm_for_synthesis(prompt, tenant_config)
-        
+
         if not response:
             # Fallback: return first N steps if LLM fails
-            logger.warning("[SYNTHESIS] LLM failed for phase '%s', using fallback", phase_name)
+            logger.warning(
+                "[SYNTHESIS] LLM failed for phase '%s', using fallback", phase_name
+            )
             return [
-                {"stepName": s.get("stepName", ""), "description": s.get("stepDescription", "")[:200]}
+                {
+                    "stepName": s.get("stepName", ""),
+                    "description": s.get("stepDescription", "")[:200],
+                }
                 for s in steps[:min_steps]
             ]
-        
+
         # Parse JSON from response
         try:
             # Extract JSON array from response (may have markdown fences)
-            json_match = re.search(r'\[[\s\S]*\]', response)
+            json_match = re.search(r"\[[\s\S]*\]", response)
             if json_match:
                 parsed = json.loads(json_match.group())
                 if isinstance(parsed, list) and len(parsed) >= min_steps:
                     logger.info(
                         "[SYNTHESIS] Phase '%s': %d steps → %d condensed",
-                        phase_name, len(steps), len(parsed)
+                        phase_name,
+                        len(steps),
+                        len(parsed),
                     )
                     return parsed[:max_steps]  # Cap at max
         except (json.JSONDecodeError, TypeError) as exc:
-            logger.warning("[SYNTHESIS] JSON parse failed for phase '%s': %s", phase_name, exc)
-        
+            logger.warning(
+                "[SYNTHESIS] JSON parse failed for phase '%s': %s", phase_name, exc
+            )
+
         # Fallback
         return [
-            {"stepName": s.get("stepName", ""), "description": s.get("stepDescription", "")[:200]}
+            {
+                "stepName": s.get("stepName", ""),
+                "description": s.get("stepDescription", "")[:200],
+            }
             for s in steps[:min_steps]
         ]
 
@@ -698,7 +748,7 @@ Return ONLY a JSON array, no other text:
         tenant_config: "TenantConfig",
     ) -> list[dict]:
         """Synthesize full journey by processing each phase with LLM."""
-        
+
         # Group by phase
         phase_groups: dict[str, list[dict]] = {}
         for step in sa_plan:
@@ -706,16 +756,17 @@ Return ONLY a JSON array, no other text:
             if phase not in phase_groups:
                 phase_groups[phase] = []
             phase_groups[phase].append(step)
-        
+
         logger.info(
             "[SYNTHESIS] Starting phase-wise synthesis: %d phases, %d total steps",
-            len(phase_groups), len(sa_plan)
+            len(phase_groups),
+            len(sa_plan),
         )
-        
+
         # Process each phase with appropriate min/max based on size
         condensed_journey: list[dict] = []
         step_num = 0
-        
+
         for phase_name, steps in phase_groups.items():
             # Determine min/max based on phase size
             if len(steps) >= 30:
@@ -724,33 +775,41 @@ Return ONLY a JSON array, no other text:
                 min_steps, max_steps = 3, 5
             else:
                 min_steps, max_steps = 2, 3
-            
+
             logger.info(
                 "[SYNTHESIS] Phase '%s': %d steps → target %d-%d",
-                phase_name, len(steps), min_steps, max_steps
+                phase_name,
+                len(steps),
+                min_steps,
+                max_steps,
             )
-            
+
             # Call LLM to condense this phase
             phase_condensed = await self._synthesize_phase_with_llm(
                 phase_name, steps, min_steps, max_steps, tenant_config
             )
-            
+
             # Add to final journey with step numbers
             for step in phase_condensed:
                 step_num += 1
-                condensed_journey.append({
-                    "Step No.": f"Step: {step_num}",
-                    "Phase": phase_name,
-                    "Step Name": step.get("stepName", f"Step {step_num}"),
-                    "Description": step.get("description", ""),
-                    "Pre-Requisite": f"Step: {step_num - 1}" if step_num > 1 else None,
-                })
-        
+                condensed_journey.append(
+                    {
+                        "Step No.": f"Step: {step_num}",
+                        "Phase": phase_name,
+                        "Step Name": step.get("stepName", f"Step {step_num}"),
+                        "Description": step.get("description", ""),
+                        "Pre-Requisite": (
+                            f"Step: {step_num - 1}" if step_num > 1 else None
+                        ),
+                    }
+                )
+
         logger.info(
             "[SYNTHESIS] Completed: %d total condensed steps from %d phases",
-            len(condensed_journey), len(phase_groups)
+            len(condensed_journey),
+            len(phase_groups),
         )
-        
+
         return condensed_journey
 
     # -- formatting ----------------------------------------------------------
@@ -797,7 +856,9 @@ Return ONLY a JSON array, no other text:
                     )
                 else:
                     # Fallback: simple extraction without LLM
-                    logger.warning("[CONTEXT_BUILDER] No tenant_config, using simple extraction")
+                    logger.warning(
+                        "[CONTEXT_BUILDER] No tenant_config, using simple extraction"
+                    )
                     condensed_steps = []
                     step_num = 0
                     phase_groups: dict[str, list[dict]] = {}
@@ -806,23 +867,31 @@ Return ONLY a JSON array, no other text:
                         if phase not in phase_groups:
                             phase_groups[phase] = []
                         phase_groups[phase].append(step)
-                    
+
                     for phase_name, steps in phase_groups.items():
                         for step in steps[:2]:  # Fallback: first 2 per phase
                             step_num += 1
-                            condensed_steps.append({
-                                "Step No.": f"Step: {step_num}",
-                                "Phase": phase_name,
-                                "Step Name": step.get("stepName", ""),
-                                "Description": step.get("stepDescription", "")[:200],
-                                "Pre-Requisite": f"Step: {step_num - 1}" if step_num > 1 else None,
-                            })
+                            condensed_steps.append(
+                                {
+                                    "Step No.": f"Step: {step_num}",
+                                    "Phase": phase_name,
+                                    "Step Name": step.get("stepName", ""),
+                                    "Description": step.get("stepDescription", "")[
+                                        :200
+                                    ],
+                                    "Pre-Requisite": (
+                                        f"Step: {step_num - 1}"
+                                        if step_num > 1
+                                        else None
+                                    ),
+                                }
+                            )
 
                 # Build the pre-made plan injection
                 import json as _json
-                
+
                 sa_name = result.selected_sa or "Standard Approach"
-                
+
                 pre_made_plan = f"""
 [PRE-SYNTHESIZED PLAN - USE THIS EXACTLY]
 
@@ -858,7 +927,7 @@ INSTRUCTIONS: Copy this EXACT plan into your Turn 1 response.
 """
                 parts.append(pre_made_plan)
                 chars_used += len(pre_made_plan)
-                
+
                 logger.info(
                     "[CONTEXT_BUILDER][METHOD1] Phase-wise synthesized %d condensed steps",
                     len(condensed_steps),
@@ -867,7 +936,11 @@ INSTRUCTIONS: Copy this EXACT plan into your Turn 1 response.
                 # Fallback to chunks for non-Method One sources
                 sorted_chunks = sorted(
                     result.chunks,
-                    key=lambda c: float(c.get("cosine_similarity", 0)) if isinstance(c, dict) else 0,
+                    key=lambda c: (
+                        float(c.get("cosine_similarity", 0))
+                        if isinstance(c, dict)
+                        else 0
+                    ),
                     reverse=True,
                 )
 
@@ -876,7 +949,8 @@ INSTRUCTIONS: Copy this EXACT plan into your Turn 1 response.
                         parts.append("... [context truncated due to size limit]")
                         logger.warning(
                             "[CONTEXT_BUILDER][FORMAT] Budget exhausted at chunk %d/%d",
-                            ci, len(sorted_chunks),
+                            ci,
+                            len(sorted_chunks),
                         )
                         break
 
@@ -909,7 +983,9 @@ INSTRUCTIONS: Copy this EXACT plan into your Turn 1 response.
 
                     remaining = char_budget - chars_used
                     if len(chunk_block) > remaining:
-                        chunk_block = chunk_block[:remaining] + "\n... [chunk truncated]"
+                        chunk_block = (
+                            chunk_block[:remaining] + "\n... [chunk truncated]"
+                        )
 
                     parts.append(chunk_block)
                     chars_used += len(chunk_block)
