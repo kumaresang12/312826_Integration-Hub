@@ -32,6 +32,7 @@ from integration_hub.v2.memory.tools import (
 from integration_hub.v2.skills import (
     AGENT_CREATION_SKILLS,
     EXECUTION_SKILLS,
+    JOURNEY_CREATION_SKILLS,
     JOURNEY_PUBLISHING_SKILLS,
     MARKETPLACE_SKILLS,
     MEMORY_SKILLS,
@@ -60,12 +61,16 @@ _SAVE_MEMORY_INSTRUCTION = (
 )
 
 _CREATE_AGENT_INSTRUCTION = (
-    "Before calling create_agent, always call search_agents to check if a matching agent already exists. Only use create_agent if no suitable agent is found — never recreate an agent that is already registered. "
     "Use create_agent to register a new single-responsibility agent in the marketplace. "
+    "MANDATORY SEQUENCE — follow this exactly, no exceptions: "
+    "  1. Call list_agents to retrieve ALL agents currently registered in the marketplace. "
+    "  2. Review the full list. Only proceed to create_agent if no suitable agent exists. "
+    "  3. Before creating ANY agent, determine the COMPLETE list of all agents that need to be "
+    "     created. Call save_memory with kind='note' and title='Agent Creation Plan' to persist "
+    "     this full list before starting. Do NOT call create_agent until save_memory completes. "
+    "  4. Then, and only then, create and map all agents in sequence. "
     "Parameters: agent_name (string), description (string), system_prompt (string), "
     "stages (list of strings, e.g. ['PLAN_READY', 'APPROVED']). "
-    "Before calling, gather context about the agent's purpose, capabilities, and workflow stages. "
-    "Only call this tool after you have all necessary data. "
     "After a successful creation, if the journey contains a corresponding agent node, "
     "attach it using map_journey_agent with: "
     "path (string, journey file path), nodeId (string, node ID), agentId (string, agent name). "
@@ -615,6 +620,7 @@ def create_hub_mcp_server(
         return json.dumps(
             [
                 *AGENT_CREATION_SKILLS,
+                *JOURNEY_CREATION_SKILLS,
                 *WORKFLOW_SKILLS,
                 *JOURNEY_PUBLISHING_SKILLS,
                 *EXECUTION_SKILLS,

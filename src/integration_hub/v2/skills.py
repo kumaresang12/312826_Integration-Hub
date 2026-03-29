@@ -98,9 +98,13 @@ AGENT_CREATION_SKILLS: list[AgentSkill] = [
         "name": "Agent and Tool Mapping",
         "category": "architect",
         "description": (
-            "Before calling create_agent, always call search_agents first to check if a matching "
-            "agent already exists. Only use create_agent if no suitable agent is found — never "
-            "recreate an agent that is already registered in the marketplace. "
+            "MANDATORY SEQUENCE before any create_agent call: "
+            "  1. Call list_agents to retrieve ALL agents currently registered in the marketplace. "
+            "  2. Review the full list. Only proceed to create_agent if no suitable agent exists. "
+            "  3. Before creating ANY agent, determine the COMPLETE list of all agents that need to "
+            "     be created. Call save_memory with kind='note' and title='Agent Creation Plan' to "
+            "     persist this full list. Do NOT call create_agent until save_memory completes. "
+            "  4. Then, and only then, create and map all agents in sequence. "
             "Use create_agent to register a new single-responsibility agent in the marketplace. "
             "Gather context about the agent's purpose, capabilities, and workflow stages before "
             "calling. Encourage the user to use 'Infer from Context' for journey and plan data. "
@@ -119,6 +123,29 @@ AGENT_CREATION_SKILLS: list[AgentSkill] = [
             "For tool mapping, use map_journey_tool with the MCP-namespaced tool ID "
             "(e.g. mcp__server__tool). Verify the tool exists in the marketplace before mapping. "
             "After mapping a tool, read the journey to confirm the toolMapping is set."
+        ),
+    },
+]
+
+JOURNEY_CREATION_SKILLS: list[AgentSkill] = [
+    {
+        "id": "journey-creation-architect",
+        "name": "Journey Graph Creation",
+        "category": "architect",
+        "description": (
+            "MANDATORY SEQUENCE before calling create_journey: "
+            "  1. Design the COMPLETE journey graph in your reasoning first — determine ALL "
+            "     phases (type 'journeyPhase'), ALL steps (type 'journeyStep'), and ALL agent "
+            "     nodes (type 'agent') with unique IDs, labels, and descriptions. "
+            "  2. Design ALL edges connecting those nodes (source ID → target ID). "
+            "  3. ONLY THEN call create_journey with the full nodes and edges arrays. "
+            "  NEVER call create_journey with 0 nodes or 0 edges — an empty journey cannot "
+            "  be populated after the fact; map_journey_agent requires existing nodes. "
+            "Node format: {\"id\": \"n1\", \"type\": \"journeyStep\", "
+            "\"data\": {\"stepName\": \"...\", \"stepDescription\": \"...\"}}. "
+            "Phase nodes use type 'journeyPhase' with data.label. "
+            "Agent nodes use type 'agent' with data.label and data.description. "
+            "Edge format: {\"id\": \"e1\", \"source\": \"n1\", \"target\": \"n2\"}."
         ),
     },
 ]
