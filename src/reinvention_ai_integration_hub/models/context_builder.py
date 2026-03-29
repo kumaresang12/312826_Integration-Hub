@@ -86,7 +86,7 @@ class EnterpriseMemorySourceConfig(BaseModel):
         description="EM language header value.",
     )
     auth_audience: str = Field(
-        default="ent-mem-backend-core",
+        default="enterprise-memory-backend-core",
         description="Keycloak audience for OBO token exchange.",
     )
     similarity_percentage: int = Field(
