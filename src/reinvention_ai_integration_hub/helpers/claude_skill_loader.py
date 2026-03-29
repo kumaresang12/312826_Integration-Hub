@@ -104,6 +104,18 @@ class ClaudeSkillLoader:
         return skills
 
 
+# TODO - Market Research UMP - Demo (Not product due to scripted flow)
+# Module-level function to get the skill set from environment
+def get_skill_set() -> str:
+    """
+    Get the SKILL_SET from environment variable.
+    
+    Returns:
+        The skill set name (e.g., "ump") or empty string for default skills
+    """
+    return os.environ.get("SKILL_SET", "").lower().strip()
+
+
 # Module-level function for convenience
 def load_journey_builder_skill(mode: str = "conversational") -> str:
     """
@@ -116,11 +128,34 @@ def load_journey_builder_skill(mode: str = "conversational") -> str:
     
     Returns:
         The skill content as a string
+        
+    Note:
+        The SKILL_SET environment variable controls which skill variant to load:
+        - SKILL_SET="" or unset: loads journey_builder.md / journey_builder_form.md
+        - SKILL_SET="ump": loads ump_journey_builder.md / ump_journey_builder_form.md
     """
+    skill_set = get_skill_set()
+    
     if mode == "form":
-        skill_name = 'journey_builder_form'
+        base_skill_name = 'journey_builder_form'
     else:
-        skill_name = 'journey_builder'
+        base_skill_name = 'journey_builder'
+    
+    # Apply skill set prefix if specified
+    if skill_set:
+        skill_name = f'{skill_set}_{base_skill_name}'
+        # Check if the prefixed skill exists, fallback to base if not
+        try:
+            logger.info(f"Loading Journey Builder skill with SKILL_SET='{skill_set}': {skill_name}.md")
+            return ClaudeSkillLoader.load_skill(skill_name)
+        except FileNotFoundError:
+            logger.warning(
+                f"Skill file '{skill_name}.md' not found for SKILL_SET='{skill_set}', "
+                f"falling back to '{base_skill_name}.md'"
+            )
+            skill_name = base_skill_name
+    else:
+        skill_name = base_skill_name
     
     logger.info(f"Loading Journey Builder skill in '{mode}' mode: {skill_name}.md")
     return ClaudeSkillLoader.load_skill(skill_name)

@@ -46,7 +46,7 @@ class NormalizedStep(BaseModel):
     step_number: str = Field(..., description="Step number from plan (same as step_id)")
     name: str = Field(..., description="Step name")
     description: str | None = Field(None, description="Step description if available")
-    matched_agent_id: str = Field(..., description="Matched agent ID (or fallback)")
+    matched_agent_id: str | None = Field(None, description="Matched agent ID (None for MCP-only steps)")
     matched_agent_name: str | None = Field(None, description="Matched agent display name")
     matched_agent_provider: str | None = Field(None, description="Agent provider")
     justification: str | None = Field(None, description="Why this agent was matched")
@@ -59,10 +59,33 @@ class NormalizedStep(BaseModel):
         True,
         description="Whether this step can run concurrently with peer steps in the same wave",
     )
+
+    # TODO - Market Research UMP - Demo (Not product due to scripted flow)
+    # MCP tool resolution metadata (populated when a registered MCP tool matches this step)
+    tool_metadata: dict[str, Any] = Field(
+        default_factory=dict,
+        description="MCP tool resolution data: tool_name, tool_schema, match_score, tool_chain, etc.",
+    )
+
     agent_metadata: dict[str, Any] = Field(
         default_factory=dict,
         description="Full agent metadata from matching payload (runtime, url, "
         "skills, etc.). Carried through to avoid redundant DB lookups during execution.",
+    )
+
+    # TODO - Market Research UMP - Demo (Not product due to scripted flow)
+    # Execution mode determined by resolution cascade: tool_metadata → agent_metadata → llm-fallback
+    execution_mode: str | None = Field(
+        None,
+        description="Resolved execution mode: 'mcp' (tool), 'agent', or 'llm-fallback'",
+    )
+    mcp_tool_name: str | None = Field(
+        None,
+        description="Primary MCP tool to invoke (first entry of tool_chain), e.g. 'tavily_search'",
+    )
+    tool_chain: list[str] = Field(
+        default_factory=list,
+        description="Ordered list of MCP tools for this step, e.g. ['tavily_search', 'fetch']",
     )
 
     class Config:

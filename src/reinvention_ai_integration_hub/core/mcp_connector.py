@@ -8,9 +8,11 @@ is automatically available to the LLM.
 """
 
 import asyncio
+import copy
 import json
 import logging
 import os
+import re
 import time
 from collections.abc import AsyncIterator
 
@@ -37,6 +39,108 @@ _mcp_tool_registry: dict = {
     "last_fetched": 0.0,
     "ttl_seconds": 300,  # refresh every 5 minutes
 }
+
+# ---------------------------------------------------------------------------
+# Fields to strip from agent metadata before LLM inference (token optimization)
+# These fields are for display purposes only and don't help LLM reasoning
+# ---------------------------------------------------------------------------
+_AGENT_METADATA_EXCLUDE_KEYS = {
+    "marketplaceInfo",
+    "marketplace_info",
+}
+
+
+def _strip_marketplace_info_from_json(json_str: str) -> str:
+    """
+    Remove marketplaceInfo/marketplace_info fields from JSON content in messages.
+    
+    This reduces token usage by stripping display-only metadata that doesn't
+    aid LLM inference. The changes are done via JSON parsing to ensure safety.
+    
+    Args:
+        json_str: JSON string that may contain agent metadata with marketplaceInfo
+        
+    Returns:
+        JSON string with marketplaceInfo fields removed
+    """
+    try:
+        data = json.loads(json_str)
+        _remove_marketplace_info_recursive(data)
+        return json.dumps(data)
+    except (json.JSONDecodeError, TypeError):
+        # Not valid JSON, return as-is
+        return json_str
+
+
+def _remove_marketplace_info_recursive(obj) -> None:
+    """Recursively remove marketplaceInfo keys from a nested dict/list structure."""
+    if isinstance(obj, dict):
+        # Remove the excluded keys at this level
+        for key in list(obj.keys()):
+            if key in _AGENT_METADATA_EXCLUDE_KEYS:
+                del obj[key]
+            else:
+                _remove_marketplace_info_recursive(obj[key])
+    elif isinstance(obj, list):
+        for item in obj:
+            _remove_marketplace_info_recursive(item)
+
+
+def _sanitize_messages_for_llm(messages: list[dict]) -> list[dict]:
+    """
+    Sanitize messages before sending to LLM by removing token-heavy display-only fields.
+    
+    Specifically removes marketplaceInfo from any JSON blocks found in message content.
+    This is safe because marketplaceInfo is only used for UI display and does not
+    contribute to LLM reasoning.
+    
+    Args:
+        messages: List of message dicts from ChatCompletionRequest
+        
+    Returns:
+        Sanitized messages with marketplaceInfo stripped from JSON content
+    """
+    sanitized = []
+    
+    for msg in messages:
+        msg_copy = copy.deepcopy(msg)
+        content = msg_copy.get("content", "")
+        
+        if isinstance(content, str) and content:
+            # Look for JSON blocks in the content (```json ... ``` or bare JSON)
+            # Pattern 1: ```json ... ```
+            def replace_json_block(match):
+                json_str = match.group(1)
+                sanitized_json = _strip_marketplace_info_from_json(json_str)
+                return f"```json\n{sanitized_json}\n```"
+            
+            content = re.sub(
+                r"```json\s*([\s\S]*?)\s*```",
+                replace_json_block,
+                content
+            )
+            
+            # Pattern 2: Bare JSON arrays that look like execution payloads
+            # Match [ ... ] that contain "agentMetadata" or "primaryAgent"
+            def replace_bare_json(match):
+                json_str = match.group(0)
+                if "marketplaceInfo" in json_str or "marketplace_info" in json_str:
+                    return _strip_marketplace_info_from_json(json_str)
+                return json_str
+            
+            # Only process if there's likely marketplace info to strip
+            if "marketplaceInfo" in content or "marketplace_info" in content:
+                content = re.sub(
+                    r'\[\s*\{[\s\S]*?"agentMetadata"[\s\S]*?\}\s*\]',
+                    replace_bare_json,
+                    content
+                )
+            
+            msg_copy["content"] = content
+        
+        sanitized.append(msg_copy)
+    
+    return sanitized
 
 
 def get_tool_server_map() -> dict[str, str]:
@@ -92,7 +196,7 @@ class MCPConnector:
             headers["x-transactionId"] = self.transaction_id
 
         if self.product_caller:
-            headers["x-productCaller"] = self.product_callers
+            headers["x-productCaller"] = self.product_caller
 
         return headers
 
@@ -281,6 +385,11 @@ class MCPConnector:
         """Build request payload, injecting dynamically discovered MCP tools."""
         payload = request.model_dump(exclude_none=True, exclude={"documents"})
         payload["stream"] = stream
+
+        # Sanitize messages to remove token-heavy display-only fields (e.g., marketplaceInfo)
+        # This reduces token usage without affecting LLM reasoning quality
+        if "messages" in payload:
+            payload["messages"] = _sanitize_messages_for_llm(payload["messages"])
 
         payload.pop("agentic_mode", None)
         payload.pop("journey_builder_mode", None)

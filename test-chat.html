@@ -1,4 +1,6 @@
 <!doctype html>
+<!-- TODO - Market Research UMP - Demo (Not product due to scripted flow) -->
+<!-- toolMetadata display added for MCP tool assignments (tavily_search, creative-brief) -->
 <html lang="en">
 
 <head>
@@ -967,10 +969,14 @@
       0%,
       100% {
         box-shadow: 0 4px 12px rgba(245, 158, 11, 0.5);
+        transform: scale(1);
+        opacity: 1;
       }
 
       50% {
         box-shadow: 0 4px 20px rgba(245, 158, 11, 0.8);
+        transform: scale(1.1);
+        opacity: 0.8;
       }
     }
 
@@ -3099,6 +3105,27 @@
     loadAvailableModels();
     loadServerConfig();
 
+    // TODO - Market Research UMP - Demo (Not product due to scripted flow)
+    // Helper function to format execution label based on step data
+    function formatExecutionLabel(stepData) {
+      if (!stepData) return '❓ Unknown';
+      const mode = stepData.execution_mode;
+      const toolMeta = stepData.tool_metadata || stepData.toolMetadata;
+      if (mode === 'mcp' && toolMeta && toolMeta.tool_name) {
+        return `🔧 Tool: ${toolMeta.tool_name}`;
+      }
+      if (mode === 'agent') {
+        const name = stepData.matched_agent_name || stepData.agent_name || stepData.agent_id || 'Unknown Agent';
+        return `🤖 Agent: ${name}`;
+      }
+      if (mode === 'llm-fallback') {
+        return '🧠 LLM Fallback';
+      }
+      const fallbackName = stepData.matched_agent_name || stepData.agent_name || stepData.agent_id;
+      if (fallbackName) return `🤖 Agent: ${fallbackName}`;
+      return '❓ Unknown';
+    }
+
     function log(message, type = 'data') {
       const entry = document.createElement('div');
       entry.className = `debug-entry ${type}`;
@@ -3408,13 +3435,27 @@
           stepDiv.dataset.stepId = stepId;
 
           const _am = step.agent_match || {};
+          
+          // TODO - Market Research UMP - Demo (Not product due to scripted flow)
+          // Check for MCP tool assignment first, then fall back to agent
+          const _hasTool = !!_am.toolMetadata?.tool_name;
+          const _toolName = _am.toolMetadata?.tool_name;
           const _agentName = _am.primaryAgent?.agentName || _am.agentMetadata?.agentName;
-          const _agentBadge = _agentName
-            ? `<div class="step-agent-badge" style="color:var(--accent-green,#22c55e)">✅ ${_agentName}</div>`
-            : `<div class="step-agent-badge">🤖 Pending — approve plan to match agents</div>`;
+          
+          // Tool badge (green) vs Agent badge
+          const _executorBadge = _hasTool
+            ? `<div class="step-agent-badge" style="background: rgba(16,185,129,0.15); border-color: rgba(16,185,129,0.4); color: #34d399;">🔧 ${_toolName}</div>`
+            : _agentName
+              ? `<div class="step-agent-badge" style="color:var(--accent-green,#22c55e)">✅ ${_agentName}</div>`
+              : `<div class="step-agent-badge">🤖 Pending — approve plan to match agents</div>`;
+          
+          // Label: "Tool (MCP)" for tools, "Agent" for agents
+          const _executorLabel = _hasTool ? 'Tool (MCP)' : 'Agent';
+          
+          // Don't show skills for MCP tool steps
           const _skillList = _am.skills;
           const _skillTags =
-            _skillList && _skillList.length > 0
+            !_hasTool && _skillList && _skillList.length > 0
               ? `<div class="step-meta-item"><div class="step-meta-label">Skills</div><div class="step-meta-value">${_skillList
                 .slice(0, 4)
                 .map((s) => `<span class="skill-tag">${s}</span>`)
@@ -3436,8 +3477,8 @@
                 <div class="step-description">${step.step_description || 'No description available'}</div>
                 <div class="step-meta">
                   <div class="step-meta-item">
-                    <div class="step-meta-label">Agent</div>
-                    ${_agentBadge}
+                    <div class="step-meta-label">${_executorLabel}</div>
+                    ${_executorBadge}
                   </div>
                   ${_skillTags}
                   <div class="step-duration-container"></div>
@@ -3539,8 +3580,9 @@
                 : '';
 
           // Build skills HTML for tooltip - use agent's configured skills
+          // TODO - Market Research UMP - Demo: Don't show skills for MCP tool steps
           const skillsHtml =
-            agentMatch.skills && agentMatch.skills.length > 0
+            !agentMatch.toolMetadata?.tool_name && agentMatch.skills && agentMatch.skills.length > 0
               ? `<div class="tree-tooltip-skills">
                   ${agentMatch.skills
                 .slice(0, 4)
@@ -3565,7 +3607,10 @@
                   <div class="tree-tooltip-title">${step.step_name || 'Unnamed Step'}</div>
                   <div>${step.step_description || 'No description available'}</div>
                   <div class="tree-tooltip-agent">
-                    🤖 ${agentMatch.agentMetadata?.agentName || agentMatch.primaryAgent?.agentName || 'Pending Agent'}
+                    ${agentMatch.toolMetadata?.tool_name
+                      ? `🔧 ${agentMatch.toolMetadata.tool_name}`
+                      : `🤖 ${agentMatch.agentMetadata?.agentName || agentMatch.primaryAgent?.agentName || 'Pending Agent'}`
+                    }
                   </div>
                   ${skillsHtml}
                 </div>
@@ -3874,6 +3919,22 @@
                   ${match.stepDescription || match.step_description || 'No description available'}
                 </div>
                 <div class="step-meta">
+                  ${match.toolMetadata?.tool_name
+              ? `
+                  <div class="step-meta-item">
+                    <div class="step-meta-label">Tool (MCP)</div>
+                    <div class="step-agent-badge" style="background: rgba(16,185,129,0.15); border-color: rgba(16,185,129,0.4); color: #34d399;">
+                      🔧 ${match.toolMetadata.tool_name}
+                    </div>
+                  </div>
+                  ${match.toolMetadata.score ? `
+                  <div class="step-meta-item">
+                    <div class="step-meta-label">Match Score</div>
+                    <div class="step-meta-value">${(match.toolMetadata.score * 100).toFixed(0)}%</div>
+                  </div>
+                  ` : ''}
+                  `
+              : `
                   <div class="step-meta-item">
                     <div class="step-meta-label">Agent</div>
                     <div class="step-agent-badge">
@@ -3908,6 +3969,8 @@
                   </div>
                   `
               : ''
+            }
+                  `
             }
                   <div class="step-duration-container"></div>
                 </div>
@@ -4226,6 +4289,22 @@
                   ${step.step_description || 'No description available'}
                 </div>
                 <div class="step-meta">
+                  ${agentMatch.toolMetadata?.tool_name
+              ? `
+                  <div class="step-meta-item">
+                    <div class="step-meta-label">Tool (MCP)</div>
+                    <div class="step-agent-badge" style="background: rgba(16,185,129,0.15); border-color: rgba(16,185,129,0.4); color: #34d399;">
+                      🔧 ${agentMatch.toolMetadata.tool_name}
+                    </div>
+                  </div>
+                  ${agentMatch.toolMetadata.score ? `
+                  <div class="step-meta-item">
+                    <div class="step-meta-label">Match Score</div>
+                    <div class="step-meta-value">${(agentMatch.toolMetadata.score * 100).toFixed(0)}%</div>
+                  </div>
+                  ` : ''}
+                  `
+              : `
                   <div class="step-meta-item">
                     <div class="step-meta-label">Agent</div>
                     <div class="step-agent-badge">
@@ -4242,7 +4321,8 @@
                   `
               : ''
             }
-                  ${agentMatch.skills &&
+                  ${/* TODO - Market Research UMP - Demo: Don't show skills for MCP tool steps */
+                   !agentMatch.toolMetadata?.tool_name && agentMatch.skills &&
               agentMatch.skills.length > 0
               ? `
                   <div class="step-meta-item">
@@ -4261,6 +4341,8 @@
                   </div>
                   `
               : ''
+            }
+                  `
             }
                   <div class="step-duration-container"></div>
                 </div>
@@ -4306,24 +4388,46 @@
       // Remove existing modal if any
       closeStepModal();
 
+      // TODO - Market Research UMP - Demo (Not product due to scripted flow)
       // Parse output if it's JSON with html_content and md_content
       let htmlContent = '';
       let mdContent = '';
+      let imageUrl = '';
       let hasMultipleFormats = false;
 
       try {
         const parsed = typeof output === 'string' ? JSON.parse(output) : output;
-        if (parsed.html_content || parsed.md_content) {
-          htmlContent = parsed.html_content || '';
-          mdContent = parsed.md_content || '';
-          hasMultipleFormats = !!(htmlContent && mdContent);
+        if (parsed.image_url) {
+          imageUrl = parsed.image_url;
+        }
+        if (parsed.html_content && parsed.md_content) {
+          htmlContent = parsed.html_content;
+          mdContent = parsed.md_content;
+          hasMultipleFormats = true;
+        } else if (parsed.html_content) {
+          htmlContent = parsed.html_content;
+        } else if (parsed.md_content) {
+          htmlContent = renderMarkdown(parsed.md_content);
         } else {
-          // Fallback to original output
-          htmlContent = typeof output === 'string' ? output : JSON.stringify(output, null, 2);
+          htmlContent = renderMarkdown(typeof output === 'string' ? output : JSON.stringify(output, null, 2));
         }
       } catch (e) {
-        // Not JSON, use as-is
-        htmlContent = typeof output === 'string' ? output : JSON.stringify(output, null, 2);
+        htmlContent = renderMarkdown(typeof output === 'string' ? output : JSON.stringify(output, null, 2));
+      }
+
+      // Build image banner HTML if image_url is present
+      let imageBanner = '';
+      if (imageUrl) {
+        if (imageUrl.includes('pollinations.ai')) {
+          imageBanner = buildPollinationsImageHtml(imageUrl, 'Creative Brief Visual');
+        } else {
+          imageBanner = `<div style="text-align:center;margin-bottom:1.5rem;">
+             <img src="${imageUrl}"
+                  alt="Creative Brief Visual"
+                  style="max-width:100%;max-height:400px;border-radius:12px;box-shadow:0 4px 20px rgba(0,0,0,0.15);"
+                  onerror="this.parentElement.innerHTML='<p style=color:#999>Image could not be loaded</p>'" />
+           </div>`;
+        }
       }
 
       // Create modal overlay
@@ -4346,6 +4450,7 @@
                 <button class="modal-close" onclick="closeStepModal()">×</button>
               </div>
               <div class="modal-body">
+                ${imageBanner}
                 <div class="tab-container">
                   <div class="tab-buttons">
                     <button class="tab-button active" onclick="switchTab(event, 'html-tab')">
@@ -4379,6 +4484,7 @@
                 <button class="modal-close" onclick="closeStepModal()">×</button>
               </div>
               <div class="modal-body">
+                ${imageBanner}
                 <div style="padding: 1.5rem;">
                   ${htmlContent}
                 </div>
@@ -4399,6 +4505,86 @@
       // Add active class to clicked button and corresponding pane
       event.target.classList.add('active');
       document.getElementById(tabId).classList.add('active');
+    }
+
+    // TODO - Market Research UMP - Demo (Not product due to scripted flow)
+    // Pollinations image loader — URL is already rewritten by backend; frontend only handles deferred loading UX
+    function buildPollinationsImageHtml(url, alt) {
+      const imgId = 'synth-img-' + Date.now() + '-' + Math.random().toString(36).substr(2, 6);
+      let promptText = alt || '';
+      try {
+        const pathPart = (url.split('/image/')[1] || url.split('/prompt/')[1] || '');
+        promptText = decodeURIComponent(pathPart.split('?')[0]).substring(0, 200);
+      } catch (e) { /* keep alt */ }
+
+      window['_imgData_' + imgId] = { url, promptText, alt: alt || 'Generated Image' };
+
+      setTimeout(() => {
+        const data = window['_imgData_' + imgId];
+        if (!data) return;
+        delete window['_imgData_' + imgId];
+        const el = document.getElementById(imgId);
+        const loadDiv = document.getElementById(imgId + '-load');
+        if (!el || !loadDiv) return;
+
+        el.onload = () => {
+          el.style.display = 'block';
+          loadDiv.style.display = 'none';
+        };
+        el.onerror = () => {
+          loadDiv.innerHTML =
+            '<div style="background:linear-gradient(135deg,#1e1b4b,#312e81);border-radius:8px;padding:1.2rem;text-align:center;">' +
+            '<div style="font-size:1.8rem;margin-bottom:0.5rem;">🖼️</div>' +
+            '<div style="color:#a78bfa;font-size:0.72rem;font-weight:600;margin-bottom:0.4rem;">Visual Concept</div>' +
+            '<div style="color:#c4b5fd;font-size:0.68rem;line-height:1.4;font-style:italic;max-width:400px;margin:0 auto;">"' +
+            (data.promptText || data.alt).replace(/</g, '&lt;').replace(/"/g, '&quot;') + '"</div>' +
+            '<a href="' + data.url + '" target="_blank" style="color:#7dd3fc;font-size:0.65rem;margin-top:0.6rem;display:inline-block;">Open image URL</a></div>';
+        };
+        el.src = data.url;
+      }, 200);
+
+      const safeAlt = (alt || 'Generated Image').replace(/"/g, '&quot;');
+      return '<div style="margin:0.6rem 0;text-align:center;">' +
+        '<div id="' + imgId + '-load" style="padding:1rem;color:#999;font-size:0.75rem;text-align:center;">' +
+        '<span style="animation:pulse-glow 1.5s infinite;display:inline-block;font-size:1.5rem;">🎨</span><br>' +
+        '<span style="margin-top:0.3rem;display:inline-block;">Generating AI image... this may take 30-90 seconds</span></div>' +
+        '<img id="' + imgId + '" alt="' + safeAlt + '" style="display:none;max-width:100%;max-height:500px;border-radius:12px;box-shadow:0 4px 20px rgba(0,0,0,0.15);margin:0 auto;">' +
+        '</div>';
+    }
+
+    // TODO - Market Research UMP - Demo (Not product due to scripted flow)
+    // Lightweight markdown → HTML renderer (shared by chat & modal)
+    function renderMarkdown(md) {
+      let s = (typeof md === 'string' ? md : JSON.stringify(md, null, 2)).trim();
+      const codeBlocks = [];
+      s = s.replace(/```(\w*)\n([\s\S]*?)```/g, (_, lang, code) => {
+        codeBlocks.push(`<pre style="background:#1e1e2e;padding:0.8rem;border-radius:6px;overflow-x:auto;"><code>${code.replace(/</g,'&lt;')}</code></pre>`);
+        return `\x00CB${codeBlocks.length - 1}\x00`;
+      });
+      s = s.replace(/`([^`]+)`/g, '<code>$1</code>');
+      s = s.replace(/^#### (.+)$/gm, '<h4>$1</h4>');
+      s = s.replace(/^### (.+)$/gm, '<h3 style="font-size:1.05rem;margin:0.7em 0 0.25em;">$1</h3>');
+      s = s.replace(/^## (.+)$/gm, '<h2 style="font-size:1.15rem;margin:0.8em 0 0.3em;">$1</h2>');
+      s = s.replace(/^# (.+)$/gm, '<h1 style="font-size:1.3rem;margin:0.8em 0 0.3em;">$1</h1>');
+      s = s.replace(/^\s*[-*_]{3,}\s*$/gm, '<hr style="border:none;border-top:1px solid #444;margin:0.8em 0;">');
+      s = s.replace(/\*\*\*(.+?)\*\*\*/g, '<strong><em>$1</em></strong>');
+      s = s.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+      s = s.replace(/(?<!\*)\*([^*\n]+)\*(?!\*)/g, '<em>$1</em>');
+      s = s.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (_, alt, url) => {
+        if (url.includes('pollinations.ai')) return buildPollinationsImageHtml(url, alt);
+        return '<img src="' + url + '" alt="' + alt + '" style="max-width:100%;max-height:500px;border-radius:12px;margin:1rem 0;" />';
+      });
+      s = s.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank" style="color:#7dd3fc;">$1</a>');
+      s = s.replace(/^(\s*)[-*] (.+)$/gm, '$1<li>$2</li>');
+      s = s.replace(/((?:<li>[\s\S]*?<\/li>\s*)+)/g, '<ul style="margin:0.3em 0;padding-left:1.4em;">$1</ul>');
+      s = s.replace(/^\d+\.\s+(.+)$/gm, '<li>$1</li>');
+      s = s.replace(/\n{3,}/g, '\n\n');
+      s = s.replace(/\n\n/g, '<br><br>');
+      s = s.replace(/\n/g, '<br>');
+      s = s.replace(/(<\/h[1-4]>|<\/ul>|<\/li>|<hr[^>]*>)(<br>)+/g, '$1');
+      s = s.replace(/(<br>)+(<h[1-4][ >])/g, '$2');
+      s = s.replace(/\x00CB(\d+)\x00/g, (_, i) => codeBlocks[parseInt(i)]);
+      return s;
     }
 
     // Escape HTML for displaying in pre tag
@@ -5592,9 +5778,21 @@
                 fullContent += `\n\n---\n**✅ ${stepDisplayName}** - Completed ${dur}\n🤖 Agent: ${agentName}\n`;
                 if (stepId) updateStepState(stepId, 'completed', durationMs, stepOutput);
                 if (stepOutput) {
-                  fullContent += stepOutput.trim().startsWith('<')
+                  // TODO - Market Research UMP - Demo (Not product due to scripted flow)
+                  // Extract md_content from JSON envelope if present (MCP tool output format)
+                  let displayContent = stepOutput;
+                  try {
+                    const parsed = typeof stepOutput === 'string' ? JSON.parse(stepOutput) : stepOutput;
+                    if (parsed && parsed.md_content) {
+                      displayContent = parsed.md_content;
+                      log(`📄 Extracted md_content from JSON envelope (${displayContent.length} chars)`, 'event');
+                    }
+                  } catch (e) {
+                    // Not JSON, use as-is
+                  }
+                  fullContent += displayContent.trim().startsWith('<')
                     ? `\n📊 Output available - click step in workflow panel to view\n`
-                    : `\n${stepOutput}\n`;
+                    : `\n${displayContent}\n`;
                 }
                 updateAssistantContent(fullContent);
               } else if (stepStatus === 'failed') {
@@ -6473,33 +6671,47 @@
                     break;
 
                   case 'execution_step':
-                    // Executor step - agent execution result
+                    // Executor step - agent/tool execution result
+                    // TODO - Market Research UMP - Demo: Show Tool vs Agent
                     const stepName = json.step?.name || 'Unknown Step';
-                    const agentName = json.step?.matched_agent_name || json.agent_id;
+                    const executionLabel = formatExecutionLabel(json.step);
                     const stepOutput = json.step_output || json.result?.output || '';
                     const duration = json.result?.duration_ms
                       ? `(${json.result.duration_ms}ms)`
                       : '';
 
-                    log(`📍 Step completed: ${stepName} via ${agentName} ${duration}`, 'event');
+                    log(`📍 Step completed: ${stepName} via ${executionLabel} ${duration}`, 'event');
 
                     if (stepOutput) {
+                      // TODO - Market Research UMP - Demo (Not product due to scripted flow)
+                      // Extract md_content from JSON envelope if present (MCP tool output format)
+                      let displayContent = stepOutput;
+                      try {
+                        const parsed = typeof stepOutput === 'string' ? JSON.parse(stepOutput) : stepOutput;
+                        if (parsed && parsed.md_content) {
+                          displayContent = parsed.md_content;
+                          log(`📄 Extracted md_content from JSON envelope (${displayContent.length} chars)`, 'event');
+                        }
+                      } catch (e) {
+                        // Not JSON, use as-is
+                      }
+                      
                       // Check if output is HTML (starts with < tag)
-                      const isHTML = stepOutput.trim().startsWith('<');
+                      const isHTML = displayContent.trim().startsWith('<');
 
                       if (isHTML) {
                         // Don't render HTML in chat - it will be shown in modal
                         log(
-                          `🎨 HTML output received for step (${stepOutput.length} chars) - view in workflow panel`,
+                          `🎨 HTML output received for step (${displayContent.length} chars) - view in workflow panel`,
                           'data'
                         );
 
                         // Just show a completion message in chat
-                        fullContent += `\n\n---\n**✅ ${stepName}** (${agentName}) ${duration}\n📊 Output available - click step in workflow panel to view\n`;
+                        fullContent += `\n\n---\n**✅ ${stepName}** (${executionLabel}) ${duration}\n📊 Output available - click step in workflow panel to view\n`;
                         updateAssistantContent(fullContent);
                       } else {
                         // Plain text/markdown output
-                        fullContent += `\n\n---\n**✅ ${stepName}** (${agentName}) ${duration}\n${stepOutput}`;
+                        fullContent += `\n\n---\n**✅ ${stepName}** (${executionLabel}) ${duration}\n${displayContent}`;
                         updateAssistantContent(fullContent);
                       }
                     }
@@ -7168,15 +7380,28 @@
                         if (stepId) updateStepState(stepId, 'completed', durationMs, stepOutput);
 
                         if (stepOutput) {
-                          const isHTML = stepOutput.trim().startsWith('<');
+                          // TODO - Market Research UMP - Demo (Not product due to scripted flow)
+                          // Extract md_content from JSON envelope if present (MCP tool output format)
+                          let displayContent = stepOutput;
+                          try {
+                            const parsed = typeof stepOutput === 'string' ? JSON.parse(stepOutput) : stepOutput;
+                            if (parsed && parsed.md_content) {
+                              displayContent = parsed.md_content;
+                              log(`📄 Extracted md_content from JSON envelope (${displayContent.length} chars)`, 'event');
+                            }
+                          } catch (e) {
+                            // Not JSON, use as-is
+                          }
+                          
+                          const isHTML = displayContent.trim().startsWith('<');
                           if (isHTML) {
                             log(
-                              `🎨 HTML output received (${stepOutput.length} chars) - view in workflow panel`,
+                              `🎨 HTML output received (${displayContent.length} chars) - view in workflow panel`,
                               'data'
                             );
                             fullContent += `\n📊 Output available - click step in workflow panel to view\n`;
                           } else {
-                            fullContent += `\n${stepOutput}\n`;
+                            fullContent += `\n${displayContent}\n`;
                           }
                         }
                         updateAssistantContent(fullContent);
