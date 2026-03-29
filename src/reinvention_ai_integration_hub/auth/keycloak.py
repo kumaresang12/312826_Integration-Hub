@@ -60,7 +60,7 @@ TOKEN_AUDIENCE: str = os.getenv(
 )
 
 # Hub's own service client — used ONLY for token exchange, not for audience validation
-CLIENT_ID: str = os.getenv("KEYCLOAK_CLIENT_ID", "hub-backend-core")
+CLIENT_ID: str = os.getenv("KEYCLOAK_CLIENT_ID", "canvas-backend-core")
 CLIENT_SECRET: str = os.getenv("KEYCLOAK_CLIENT_SECRET", "")
 
 # Comma-separated list of downstream service client IDs that IH is allowed to exchange tokens for.
@@ -370,7 +370,9 @@ def resolve_em_token(
     if subject_token and KEYCLOAK_ENABLED:
         try:
             token = exchange_token(subject_token, audience)
-            logger.info("resolve_em_token: OBO exchange successful for audience=%s", audience)
+            logger.info(
+                "resolve_em_token: OBO exchange successful for audience=%s", audience
+            )
             return token
         except Exception as exc:
             logger.error("resolve_em_token: OBO exchange failed: %s", exc)
@@ -381,7 +383,9 @@ def resolve_em_token(
         logger.info("resolve_em_token: Keycloak disabled — using EM_STATIC_TOKEN")
         return static_token
 
-    logger.debug("resolve_em_token: no token available — EM calls will be unauthenticated")
+    logger.debug(
+        "resolve_em_token: no token available — EM calls will be unauthenticated"
+    )
     return None
 
 
