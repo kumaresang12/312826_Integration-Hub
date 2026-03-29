@@ -192,6 +192,7 @@ async def _execute_create_agent(
         stages=stages,
         system=system_prompt,
         categories=categories,
+        is_routing=False,
     )
     register_agent(agent)
 

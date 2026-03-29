@@ -194,7 +194,8 @@ def apply_agent_to_payload(
 
         name = tool.get("name", "?")
 
-        meta = tool.get("_meta")
+        # Accept either `_meta` (frontend) or `meta` (gateway/proxy) keys.
+        meta = tool.get("_meta") if isinstance(tool.get("_meta"), dict) else tool.get("meta")
         if not isinstance(meta, dict):
             filtered.append(tool)
             continue
@@ -243,8 +244,13 @@ def strip_routing_metadata(payload: dict[str, object]) -> None:
 
     cleaned: list[object] = []
     for tool in raw_tools:
-        if isinstance(tool, dict) and "_meta" in tool:
-            cleaned.append({k: v for k, v in tool.items() if k != "_meta"})
+        if not isinstance(tool, dict):
+            cleaned.append(tool)
+            continue
+
+        # Strip both `_meta` and `meta` keys before forwarding upstream.
+        if "_meta" in tool or "meta" in tool:
+            cleaned.append({k: v for k, v in tool.items() if k not in ("_meta", "meta")})
         else:
             cleaned.append(tool)
     payload["tools"] = cleaned

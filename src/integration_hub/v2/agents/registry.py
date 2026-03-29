@@ -31,8 +31,12 @@ def get_all_agents() -> list[AgentCard]:
 
 
 def get_agents_for_stage(stage: WorkflowStage) -> list[dict[str, object]]:
-    """Return agent dicts whose declared stages include *stage*."""
-    return [_to_dict(a) for a in _registry if stage in a.stages]
+    """Return routing-persona dicts whose declared stages include *stage*.
+
+    Only agents with ``is_routing=True`` are considered — journey agents
+    created via ``create_agent`` are excluded from the routing pool.
+    """
+    return [_to_dict(a) for a in _registry if a.is_routing and stage in a.stages]
 
 
 def get_agent_by_name(name: str) -> AgentCard | None:

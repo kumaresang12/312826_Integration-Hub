@@ -109,7 +109,8 @@ def parse_tool_metadata(tools: list[object]) -> ReasoningRegistry:
         if not isinstance(name, str) or not name:
             continue
 
-        meta = tool.get("_meta")
+        # Accept either `_meta` (frontend) or `meta` (gateway/proxy) keys.
+        meta = tool.get("_meta") if isinstance(tool.get("_meta"), dict) else tool.get("meta")
         if not isinstance(meta, dict):
             continue
 

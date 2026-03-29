@@ -78,10 +78,13 @@ _CREATE_AGENT_INSTRUCTION = (
 )
 
 _PUBLISH_JOURNEY_AGENT_INSTRUCTION = (
-    "Use publish_journey_agent to package a completed journey into a reusable A2A-aligned "
-    "agent and register it in the marketplace. Read the journey first, ensure context "
-    "threading fields (contextRequirements, contextOutput, contextMapping) are populated, "
-    "then pass the full graph to this tool. "
+    "Use publish_journey_agent to package the EXISTING completed journey into a reusable "
+    "A2A-aligned agent and register it in the marketplace. "
+    "Read the existing journey file to get its graph, then publish it as-is. "
+    "Do NOT create a new journey or modify the existing one before publishing. "
+    "Context threading fields (contextRequirements, contextOutput, contextMapping) are "
+    "OPTIONAL — do not block or delay publishing because they are absent. "
+    "Pass the full graph to this tool. "
     "The tool accepts these parameters: "
     "  agent_name (string, required) — name for the published agent, "
     "  description (string, required) — description of the agent, "
@@ -257,7 +260,6 @@ def _register_execution_tools(
     """Register workflow execution tools on *mcp*."""
 
     @mcp.tool(
-        task=True,
         meta={
             "stages": ["APPROVED", "COMPLETE"],
             "categories": ["executor"],

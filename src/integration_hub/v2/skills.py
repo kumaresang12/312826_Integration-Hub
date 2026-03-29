@@ -156,10 +156,13 @@ JOURNEY_PUBLISHING_SKILLS: list[AgentSkill] = [
         "name": "Journey Agent Publishing",
         "category": "publisher",
         "description": (
-            "Use publish_journey_agent to package a completed journey into a reusable "
-            "A2A-aligned agent. Read the journey first and ensure context threading fields "
-            "(contextRequirements, contextOutput on steps; contextMapping on edges) are "
-            "populated. Call publish_journey_agent with: "
+            "Use publish_journey_agent to package the EXISTING completed journey into a "
+            "reusable A2A-aligned agent. "
+            "IMPORTANT: Do NOT create a new journey or modify the existing one. "
+            "Read the existing journey file to get its graph, then publish it as-is. "
+            "Context threading fields (contextRequirements, contextOutput, contextMapping) "
+            "are OPTIONAL — publish the journey even if they are absent. "
+            "Call publish_journey_agent with: "
             "agent_name (string), description (string), and journey_graph (the full journey "
             "object with name/nodes/edges). Alternatively pass journey_name + nodes + edges "
             "separately. NEVER pass journey_path or stages — they are not valid parameters. "

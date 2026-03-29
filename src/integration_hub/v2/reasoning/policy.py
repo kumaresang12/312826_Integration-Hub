@@ -111,7 +111,8 @@ def infer_workflow_state(
 def _get_tool_meta(tool: object) -> dict[str, object] | None:
     """Extract ``_meta`` dict from a tool definition, if present."""
     if isinstance(tool, dict):
-        meta = tool.get("_meta")
+        # Accept either `_meta` (frontend convention) or `meta` (gateway/proxy convention).
+        meta = tool.get("_meta") if isinstance(tool.get("_meta"), dict) else tool.get("meta")
         if isinstance(meta, dict):
             return meta
     return None
