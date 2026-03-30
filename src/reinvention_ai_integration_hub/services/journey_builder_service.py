@@ -60,6 +60,9 @@ from services.document_retrieval_service import (
 )
 from services.form_metadata_extractor import FormMetadataExtractor
 from services.planning_service import PlanningService, WorkflowNotFoundError
+from reinvention_ai_integration_hub.repositories.sqlalchemy_workflow_repository import (
+    SQLAlchemyWorkflowRepository,
+)
 from services.temporal_service import get_temporal_client, get_temporal_worker
 from services.evaluation_service import get_evaluation_service
 from services.workflow_matching_service import WorkflowMatchingService
@@ -122,6 +125,17 @@ class JourneyBuilderService:
         # multi-turn conversations so subsequent requests can find, approve,
         # execute the same workflow without needing it embedded in chat content.
         self._active_planning_workflows: dict[str, str] = {}
+
+        # Initialize workflow repository (Postgres) once and reuse across requests.
+        try:
+            self.workflow_repo = SQLAlchemyWorkflowRepository()
+            logger.info("[JOURNEY_BUILDER] SQLAlchemyWorkflowRepository initialized")
+        except Exception as e:
+            logger.warning(
+                "[JOURNEY_BUILDER] Failed to initialize SQLAlchemyWorkflowRepository, falling back to in-memory: %s",
+                e,
+            )
+            self.workflow_repo = None
 
     def _inject_passthrough_prompt(self, request: ChatCompletionRequest) -> None:
         """Inject MCP passthrough system prompt into the request messages"""
@@ -397,7 +411,9 @@ class JourneyBuilderService:
 
                 _plan_start = _plan_time.time()
                 # Lazy init: PlanningService needs tenant_config, only available per-request
-                _planning_svc = PlanningService(tenant_config=tenant_config)
+                _planning_svc = PlanningService(
+                    tenant_config=tenant_config, repository=self.workflow_repo
+                )
 
                 # Clarification Q&A is now handled conversationally by journey_builder.md
                 # (no separate clarification handler needed — user answers flow through
@@ -1474,7 +1490,7 @@ class JourneyBuilderService:
                     )
 
                 if wf.state == WorkflowState.THINKING:
-                    if _plan_steps_current and not _has_existing_plan:
+                    if _plan_steps_current and _has_context_form:
                         # ── DRAFT: first time a plan has been generated ───────────
                         # No existing plan on workflow → this is the initial draft.
                         # Always stay THINKING. Show plan + run agent matching so
@@ -1531,11 +1547,8 @@ class JourneyBuilderService:
                         _eval_with_context = _full_content
                         yield _emitter.thinking_in_progress()
 
-                    elif (
-                        _plan_steps_current
-                        and _has_existing_plan
-                        and not _has_context_form
-                    ):
+                    elif _plan_steps_current:
+
                         # ── FINAL / REVISED PLAN ──────────────────────────────────
                         # Existing plan on workflow, plan steps in this
                         # response, no context form → this is the final (or revised)
@@ -1585,15 +1598,14 @@ class JourneyBuilderService:
                             yield _response_builder.format_sse_event(
                                 {"type": "content", "content": _final_comment}
                             )
-
                         if _final_payload:
                             yield _emitter.thinking_completed()
                             yield _emitter.planning_started()
                             _total_steps = len(_final_payload.get("matches", []))
+                            _planning_svc.store_execution_payload(wf.id, _final_payload)
                             _planning_svc.attach_plan_and_ready(
                                 wf.id, plan=_validated_plan
                             )
-                            _planning_svc.store_execution_payload(wf.id, _final_payload)
                             yield _emitter.planning_completed(
                                 total_steps=_total_steps,
                                 execution_payload=_final_payload,
@@ -2134,7 +2146,9 @@ class JourneyBuilderService:
                     status_code=404, detail=f"Tenant not found: {tenant_id}"
                 )
 
-            _planning_svc = PlanningService(tenant_config=tenant_config)
+            _planning_svc = PlanningService(
+                tenant_config=tenant_config, repository=self.workflow_repo
+            )
 
             try:
                 wf = _planning_svc.get_workflow(workflow_id)
