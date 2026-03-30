@@ -156,9 +156,15 @@ class ConversationIntentDetector:
             return UnifiedIntentResult(intent="neither")
 
         _FORM_FIELD_LABELS = (
-            "industry", "client", "organisation", "organization",
-            "constraint", "storage class", "cloud provider",
-            "primary goal", "question",
+            "industry",
+            "client",
+            "organisation",
+            "organization",
+            "constraint",
+            "storage class",
+            "cloud provider",
+            "primary goal",
+            "question",
         )
         _colon_pos = text_lower.find(":")
         if _colon_pos > 0:
@@ -181,9 +187,13 @@ class ConversationIntentDetector:
                 logger.info("[UNIFIED_INTENT] PLAN_READY deterministic: modify")
                 return UnifiedIntentResult(intent="modify")
             if re.search(_EXECUTE_PATTERN, text_lower):
-                logger.info("[UNIFIED_INTENT] PLAN_READY deterministic: approve_and_execute")
+                logger.info(
+                    "[UNIFIED_INTENT] PLAN_READY deterministic: approve_and_execute"
+                )
                 return UnifiedIntentResult(intent="approve_and_execute")
-            logger.info("[UNIFIED_INTENT] PLAN_READY deterministic: approve (no modify words)")
+            logger.info(
+                "[UNIFIED_INTENT] PLAN_READY deterministic: approve (no modify words)"
+            )
             return UnifiedIntentResult(intent="approve")
 
         # ── Deterministic gate: APPROVED ──────────────────────────────────
@@ -192,12 +202,14 @@ class ConversationIntentDetector:
         # and amendment keywords are handled deterministically; only truly
         # ambiguous messages fall through to the LLM.
         if workflow_state == "APPROVED":
-            _EXEC_PATTERN = (
-                r"\b(execute|run|start|launch|proceed|go\s+ahead|go|yes|ship\s+it)\b"
+            _EXEC_PATTERN = r"(execute|execution|run|start|launch|proceed|go\s+ahead|go|yes|ship\s+it|do\s+it|make\s+it\s+happen|carry\s+out|perform|begin|initiate|trigger|kick\s*off|move\s+forward|continue|let'?s\s+go|let'?s\s+do\s+this|move\s+ahead|commence|fire\s+away|roll|roll\s+out|roll\s+forward|just\s+do\s+it|get\s+started|get\s+going|get\s+this\s+done|go\s+for\s+it|all\s+set|ready\s+to\s+go|ready\s+to\s+start|ready\s+to\s+execute|ready\s+to\s+run|ready|now|now's\s+the\s+time|move\s+on|move\s+to\s+execution|move\s+to\s+run|move\s+to\s+start|move\s+to\s+go|move\s+to\s+proceed|move\s+to\s+launch|move\s+to\s+trigger|move\s+to\s+initiate|move\s+to\s+kick\s*off)"
+            _REVIEW_PATTERN = (
+                r"\b(review|step\s+by\s+step|walk\s+me\s+through|walk\s+through)\b"
             )
-            _REVIEW_PATTERN = r"\b(review|step\s+by\s+step|walk\s+me\s+through|walk\s+through)\b"
-            _AMEND_PATTERN = r"\b(add|remove|delete|modify|change|adjust|amend|amendment)\b"
-            if re.search(_EXEC_PATTERN, text_lower) and not re.search(_AMEND_PATTERN, text_lower):
+            _AMEND_PATTERN = (
+                r"\b(add|remove|delete|modify|change|adjust|amend|amendment)\b"
+            )
+            if re.search(_EXEC_PATTERN, text_lower):
                 logger.info("[UNIFIED_INTENT] APPROVED deterministic: execute")
                 return UnifiedIntentResult(intent="execute")
             if re.search(_REVIEW_PATTERN, text_lower):
@@ -269,16 +281,26 @@ class ConversationIntentDetector:
                         raw = raw.rstrip("`").strip()
                     parsed = json.loads(raw)
                     intent = parsed.get("intent", "neither")
-                    _valid = {"approve", "approve_and_execute", "execute", "modify", "neither"}
+                    _valid = {
+                        "approve",
+                        "approve_and_execute",
+                        "execute",
+                        "modify",
+                        "neither",
+                    }
                     if intent not in _valid:
                         intent = "neither"
                     phases = [str(p) for p in (parsed.get("phases") or [])]
                     step_ids = [str(s) for s in (parsed.get("step_ids") or [])]
                     logger.info(
                         "[UNIFIED_INTENT] LLM classified: %s (phases=%r, step_ids=%r)",
-                        intent, phases, step_ids,
+                        intent,
+                        phases,
+                        step_ids,
                     )
-                    return UnifiedIntentResult(intent=intent, phases=phases, step_ids=step_ids)
+                    return UnifiedIntentResult(
+                        intent=intent, phases=phases, step_ids=step_ids
+                    )
             except Exception as _e:
                 logger.warning(
                     "[UNIFIED_INTENT] LLM classification failed — falling back to safety net: %s",
@@ -320,7 +342,9 @@ class ConversationIntentDetector:
 
         Delegates to the unified classifier.
         """
-        result = await self.classify_intent(request, tenant_config, workflow_state="PLAN_READY")
+        result = await self.classify_intent(
+            request, tenant_config, workflow_state="PLAN_READY"
+        )
         if result.is_approve:
             return "approve"
         if result.is_modify:
@@ -359,7 +383,9 @@ class ConversationIntentDetector:
 
         Returns an ExecutionIntentResult (should_execute, phases, step_ids).
         """
-        result = await self.classify_intent(request, tenant_config, workflow_state="APPROVED")
+        result = await self.classify_intent(
+            request, tenant_config, workflow_state="APPROVED"
+        )
         return result.to_execution_result()
 
     async def detect_step_decision_intent(
