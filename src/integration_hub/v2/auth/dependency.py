@@ -151,14 +151,22 @@ def get_token_claims(
         return TokenClaims(realm_id="api-key", user_id="api-key-user", token_str="", raw={"auth_method": "api_key"})
 
     # ── keycloak: Full JWT validation ────────────────────────────────────────────
-    if not credentials:
+    # Canvas Anthropic SDK sends x-api-key: <jwt> for LLM calls (/v1/messages).
+    # Detect a JWT-shaped value in the x-api-key header (three dot-separated segments)
+    # and treat it the same as Authorization: Bearer <jwt>.
+    token: str | None = None
+    if credentials:
+        token = credentials.credentials.strip()
+    elif api_key and api_key.count(".") == 2:
+        token = api_key.strip()
+
+    if not token:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Missing Authorization header",
+            detail="Missing Authorization: Bearer header or x-api-key JWT",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    token = credentials.credentials.strip()
     logger.info("[AUTH] JWT authentication flow started")
 
     try:
