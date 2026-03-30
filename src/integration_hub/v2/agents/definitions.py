@@ -57,6 +57,12 @@ class AgentCard:
     Core fields (``name``, ``description``) match the A2A ``AgentCard`` spec.
     ``stages``, ``system``, and ``categories`` are domain extensions for
     workflow filtering, system-prompt injection, and category-based routing.
+
+    ``is_routing`` separates the two agent populations:
+    - ``True``  (default) — static personas (EXPLORER, ARCHITECT, …) used only
+      by the hub router to inject a system prompt and filter tools per stage.
+    - ``False`` — journey agents created via ``create_agent`` or recovered from
+      LiteLLM; callable by the execution engine but never used for routing.
     """
 
     name: str
@@ -64,6 +70,7 @@ class AgentCard:
     stages: tuple[WorkflowStage, ...]
     system: str
     categories: tuple[str, ...]
+    is_routing: bool = True
 
 
 EXPLORER = AgentCard(

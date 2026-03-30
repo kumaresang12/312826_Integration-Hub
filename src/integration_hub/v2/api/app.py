@@ -42,6 +42,7 @@ from integration_hub.v2.service import forward_request
 from integration_hub.v2.skills import (
     AGENT_CREATION_SKILLS,
     EXECUTION_SKILLS,
+    JOURNEY_CREATION_SKILLS,
     JOURNEY_PUBLISHING_SKILLS,
     WORKFLOW_SKILLS,
 )
@@ -116,6 +117,7 @@ def create_app(  # noqa: PLR0915
     register_hub_skills(
         [
             *AGENT_CREATION_SKILLS,
+            *JOURNEY_CREATION_SKILLS,
             *WORKFLOW_SKILLS,
             *JOURNEY_PUBLISHING_SKILLS,
             *EXECUTION_SKILLS,

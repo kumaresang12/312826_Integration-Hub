@@ -172,9 +172,11 @@ async def _execute_create_agent(
     litellm_api_key: str | None,
 ) -> str:
     """Create an ``AgentCard``, register it locally and on LiteLLM."""
+    _log.info("[create_agent] invoked with input: %s", tool_input)
     try:
         inp = CreateAgentInput.model_validate(tool_input)
     except Exception as exc:
+        _log.warning("[create_agent] validation failed: %s", exc)
         return f"Error: {exc}"
 
     agent_name = inp.agent_name.strip()
@@ -190,6 +192,7 @@ async def _execute_create_agent(
         stages=stages,
         system=system_prompt,
         categories=categories,
+        is_routing=False,
     )
     register_agent(agent)
 
@@ -204,12 +207,14 @@ async def _execute_create_agent(
         )
         return f"Agent '{agent_name}' registered locally but LiteLLM registration failed ({err})."
 
-    return (
+    result = (
         f"Agent '{agent_name}' created and registered successfully. "
         f"Stages: {', '.join(stages)}. Description: {description}. "
         f"If a journey agent node (type 'agent') corresponds to this agent, "
         f"attach it using the journey mapping tool."
     )
+    _log.info("[create_agent] completed: agent='%s' stages=%s", agent_name, stages)
+    return result
 
 
 async def _execute_publish_journey_agent(
@@ -219,10 +224,17 @@ async def _execute_publish_journey_agent(
     memory_repo: MemoryRepository,
 ) -> str:
     """Compile a journey into an agent, persist it, and register on LiteLLM."""
+    _log.info(
+        "[publish_journey_agent] invoked: agent_name=%s nodes=%d edges=%d",
+        tool_input.get("agent_name"),
+        len(tool_input.get("nodes") or []),
+        len(tool_input.get("edges") or []),
+    )
     try:
         inp = PublishJourneyAgentInput.model_validate(tool_input)
         inp.resolve_graph()
     except Exception as exc:
+        _log.warning("[publish_journey_agent] validation failed: %s", exc)
         return f"Error: {exc}"
 
     agent_name = inp.agent_name.strip()

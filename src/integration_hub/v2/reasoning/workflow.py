@@ -96,10 +96,14 @@ DEFAULT_STAGES: tuple[StageDefinition, ...] = (
         config=StageConfig(
             instructions=(
                 "You are in the APPROVED stage. "
-                "The user has signed off on the plan. Focus on implementation "
-                "by creating files and writing code. "
-                "When implementation is complete, advance the workflow to move "
-                "to COMPLETE. "
+                "The user has signed off on the plan. "
+                "If the plan is journey-based: the journey was already created and agents "
+                "were already mapped in PLAN_READY. Do NOT create a new journey file, "
+                "do NOT call create_journey, and do NOT recreate or rewrite the existing "
+                "journey. Call publish_journey_agent with the existing journey, then call "
+                "run_journey_agent to execute it. "
+                "If the plan is code-based: write and create source files as needed. "
+                "When implementation is complete, advance the workflow to COMPLETE. "
                 "Do NOT call create_agent in this stage — all agents must already "
                 "be created and mapped from PLAN_READY. "
                 "Use search_agents to find existing agents."

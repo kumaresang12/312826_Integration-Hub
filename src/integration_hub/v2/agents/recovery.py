@@ -73,6 +73,7 @@ def _agent_card_from_litellm(raw: dict[str, Any]) -> AgentCard | None:
         stages=stages,
         system=system,
         categories=categories,
+        is_routing=False,
     )
 
 
