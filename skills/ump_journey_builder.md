@@ -107,9 +107,14 @@ NEVER output plain text questions like:
 3. Any constraints?
 ```
 
-**CONTEXT QUESTION 1 — Industry Form (emit on Turn 1):**
 
-This form collects Client Name + Industry.
+**EXAMPLES OF CONTEXT QUESTIONS**
+
+The following are example context-gathering questions. These are not mandatory for every journey; select or generate questions based on the journey type and user context.
+
+For a technical migration, you might use:
+
+**EXAMPLE QUESTION 1 — Primary Goal Form:**
 
 ```json
 {
@@ -127,7 +132,7 @@ This form collects Client Name + Industry.
 }
 ```
 
-**CONTEXT QUESTION 2 — Primary Goal Form (ask after Context Question 1):**
+**EXAMPLE QUESTION 2 — Primary Goal Form**
 
 ```json
 {
@@ -144,7 +149,7 @@ This form collects Client Name + Industry.
 }
 ```
 
-**CONTEXT QUESTION 3 — Constraints (ask after Primary Goal):**
+**EXAMPLE QUESTION 3 — Constraints**
 
 ```json
 {
@@ -159,7 +164,12 @@ This form collects Client Name + Industry.
   ],
   "freeTextLabel": " "
 }
-```
+
+For a market research journey, you might instead ask about target audience, research scope, or campaign objectives. 
+
+CRITICAL RULE- Always tailor context questions to the journey type and user input, using the same JSON format and warm, collaborative tone.
+
+IMPORTENT RULE- Do not treat the three example questions as a fixed sequence. Use them as templates and adapt or replace as needed for the specific journey context.
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 EXECUTION_PAYLOAD SPEC
