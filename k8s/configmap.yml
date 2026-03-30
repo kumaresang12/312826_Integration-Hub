@@ -35,13 +35,15 @@ data:
 
   KEYCLOAK_URL: "${KEYCLOAK_URL}"
   KEYCLOAK_REALM: "${KEYCLOAK_REALM}"
-  KEYCLOAK_TOKEN_AUDIENCE: "integration-hub-backend-core"
+  KEYCLOAK_TOKEN_AUDIENCE: "${KEYCLOAK_TOKEN_AUDIENCE}"
 
   # Hub service client — used for OBO token exchange only
-  KEYCLOAK_CLIENT_ID: "canvas-backend-core"
+
+  KEYCLOAK_CLIENT_ID: "${KEYCLOAK_CLIENT_ID}"
   KEYCLOAK_VERIFY_SSL: "true"
   # Allowed downstream audiences for token exchange
-  TOKEN_EXCHANGE_AUDIENCES: "enterprise-memory-backend-core"
+
+  TOKEN_EXCHANGE_AUDIENCES: "${TOKEN_EXCHANGE_AUDIENCES}"
   DECISION_API_URL: ""
 
   EXECUTOR_BACKEND: "temporal"
