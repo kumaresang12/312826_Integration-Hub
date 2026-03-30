@@ -1,7 +1,7 @@
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: integration-hub
+  name: integration-hub-vs
   labels:
     app.kubernetes.io/name: integration-hub
     app.kubernetes.io/part-of: integration-hub

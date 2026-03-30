@@ -99,7 +99,10 @@ DEFAULT_STAGES: tuple[StageDefinition, ...] = (
                 "The user has signed off on the plan. Focus on implementation "
                 "by creating files and writing code. "
                 "When implementation is complete, advance the workflow to move "
-                "to COMPLETE."
+                "to COMPLETE. "
+                "Do NOT call create_agent in this stage — all agents must already "
+                "be created and mapped from PLAN_READY. "
+                "Use search_agents to find existing agents."
             ),
             mcp_enabled=True,
         ),

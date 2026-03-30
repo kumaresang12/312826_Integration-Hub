@@ -9,7 +9,7 @@ from .workflow import STAGE_PREAMBLE, get_stage_config
 HUB_TOOLS_INSTRUCTION: str = (
     "The following Integration Hub tools are available in addition to tools "
     "returned by list_marketplace_tools:\n"
-    "- create_agent: Register a new single-responsibility agent in the marketplace.\n"
+    "- create_agent: Register a new single-responsibility agent (PLAN_READY only — always call search_agents first; only create if no matching agent exists).\n"
     "- publish_journey_agent: Package a completed journey into a reusable agent.\n"
     "- advance_workflow: Move the workflow forward to the next stage.\n"
     "- return_workflow: Move the workflow back to a previous stage.\n"
