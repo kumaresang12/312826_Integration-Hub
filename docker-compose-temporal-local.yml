@@ -30,6 +30,9 @@ services:
       - POSTGRES_USER=temporal
       - POSTGRES_PWD=temporal
       - POSTGRES_SEEDS=postgresql
+      - TEMPORAL_BLOB_SIZE_WARN_LIMIT=2097152
+      - TEMPORAL_BLOB_SIZE_ERROR_LIMIT=10485760
+      - TEMPORAL_HISTORY_MAX_WORKFLOW_SIZE=100000000
     depends_on:
       postgresql:
         condition: service_healthy

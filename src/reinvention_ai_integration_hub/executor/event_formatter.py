@@ -206,6 +206,9 @@ def format_step_event_as_sse(event: StepEvent, tenant_id: str) -> str:
                     "agent_used": event.result.agent_used,
                     "metadata": event.result.metadata,
                 }
+                if event.result.structured_output:
+                    lifecycle_event["result"]["structured_output"] = event.result.structured_output
+                    lifecycle_event["structured_output"] = event.result.structured_output
                 if event.result.output:
                     lifecycle_event["step_output"] = event.result.output
 
@@ -243,6 +246,9 @@ def format_step_event_as_sse(event: StepEvent, tenant_id: str) -> str:
             "agent_used": event.result.agent_used,
             "metadata": event.result.metadata,
         }
+        if event.result.structured_output:
+            event_data["result"]["structured_output"] = event.result.structured_output
+            event_data["structured_output"] = event.result.structured_output
         if event.result.output:
             event_data["step_output"] = event.result.output
 

@@ -8,6 +8,7 @@ queries) out of the shared services/temporal_service base class.
 
 import logging
 import uuid
+from datetime import timedelta
 from typing import Any
 
 from services.temporal_service.client import TemporalClientWrapper
@@ -103,7 +104,7 @@ class ExecutorTemporalClient(TemporalClientWrapper):
 
         return workflow_id
 
-    async def query_events(self, workflow_id: str) -> list[dict[str, Any]]:
+    async def query_events(self, workflow_id: str) -> list[dict[str, Any]] | None:
         """
         Query workflow for accumulated step events.
 
@@ -119,11 +120,14 @@ class ExecutorTemporalClient(TemporalClientWrapper):
         handle = client.get_workflow_handle(workflow_id)
 
         try:
-            events = await handle.query(JourneyExecutionWorkflow.get_events)
+            events = await handle.query(
+                JourneyExecutionWorkflow.get_events,
+                rpc_timeout=timedelta(seconds=5),
+            )
             return events
         except Exception as e:
             logger.warning(f"Failed to query events for {workflow_id}: {e}")
-            return []
+            return None  # None = query failed; [] = success but no events yet
 
     async def query_status(self, workflow_id: str) -> dict[str, Any]:
         """
@@ -141,7 +145,10 @@ class ExecutorTemporalClient(TemporalClientWrapper):
         handle = client.get_workflow_handle(workflow_id)
 
         try:
-            status = await handle.query(JourneyExecutionWorkflow.get_status)
+            status = await handle.query(
+                JourneyExecutionWorkflow.get_status,
+                rpc_timeout=timedelta(seconds=5),
+            )
             return status
         except Exception as e:
             logger.warning(f"Failed to query status for {workflow_id}: {e}")
@@ -231,6 +238,56 @@ class ExecutorTemporalClient(TemporalClientWrapper):
             f"Sending step_approval_signal to {workflow_id}: step={step_id}, decision={decision}"
         )
         await handle.signal(JourneyExecutionWorkflow.step_approval_signal, payload)
+
+    async def send_user_input(
+        self,
+        workflow_id: str,
+        step_id: str,
+        user_input: dict[str, Any],
+    ) -> None:
+        """
+        Send a user_input_signal to a running workflow whose step is waiting for input.
+
+        Called by JourneyBuilderService when the user's next chat message is
+        the answer to the step's input prompt.
+
+        Args:
+            workflow_id: Temporal workflow ID
+            step_id:     Step ID that is waiting for input
+            user_input:  Dict of collected values (e.g. {"user_response": "January 2026..."})
+        """
+        client = self._get_client()
+        handle = client.get_workflow_handle(workflow_id)
+        payload = {"step_id": step_id, "user_input": user_input}
+        logger.info(
+            f"Sending user_input_signal to {workflow_id}: step={step_id}, "
+            f"input_keys={list(user_input.keys())}"
+        )
+        await handle.signal(JourneyExecutionWorkflow.user_input_signal, payload)
+
+    async def query_pending_input(self, workflow_id: str) -> dict[str, Any] | None:
+        """
+        Query whether a step is currently waiting for user input.
+
+        Returns the pending input metadata (step_id, step_name, prompt,
+        input_schema) if a step is paused, or None otherwise.
+
+        Args:
+            workflow_id: Temporal workflow ID
+
+        Returns:
+            Pending input metadata dict or None
+        """
+        client = self._get_client()
+        handle = client.get_workflow_handle(workflow_id)
+        try:
+            return await handle.query(
+                JourneyExecutionWorkflow.get_pending_input_request,
+                rpc_timeout=timedelta(seconds=5),
+            )
+        except Exception as e:
+            logger.warning(f"Failed to query pending input for {workflow_id}: {e}")
+            return None
 
     async def get_result(self, workflow_id: str) -> dict[str, Any]:
         """

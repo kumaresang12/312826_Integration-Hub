@@ -74,6 +74,7 @@ class ExecutionOrchestrator:
             dict[str, Any] | None
         ) = None,  # reserved for future local-executor filtering
         presigned_url: str | None = None,
+        attached_files: list[dict] | None = None,
     ) -> AsyncIterator[str]:
         """
         Execute a plan and stream events as SSE in real-time.
@@ -83,6 +84,7 @@ class ExecutionOrchestrator:
             execution_id: Optional execution ID
             step_selection: Optional step selection for filtering
             presigned_url: Optional presigned URL to fetch context data from
+            attached_files: Optional list of base64-encoded file dicts from the client
 
         Yields:
             SSE-formatted event strings
@@ -145,6 +147,7 @@ class ExecutionOrchestrator:
                         on_step_event=on_step_event,
                         execution_id=execution_id,
                         presigned_data=presigned_data,
+                        attached_files=attached_files,
                     )
                     logger.info(
                         f"Execution completed with status: {result.status}, "

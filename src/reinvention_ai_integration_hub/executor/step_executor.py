@@ -71,6 +71,7 @@ class StepExecutor:
         on_step_event: Callable[[StepEvent], Awaitable[None]],
         execution_id: str | None = None,
         presigned_data: dict | None = None,
+        attached_files: list[dict] | None = None,
     ) -> ExecutionResult:
         """
         Execute a normalized plan sequentially.
@@ -81,6 +82,7 @@ class StepExecutor:
             on_step_event: Async callback for step events (for SSE streaming)
             execution_id: Optional execution ID (generated if not provided)
             presigned_data: Optional presigned data dict with keys: content (bytes), content_type (str), filename (str)
+            attached_files: Optional list of base64-encoded file dicts [{filename, file_content, content_type}]
 
         Returns:
             ExecutionResult with all step outcomes
@@ -223,6 +225,13 @@ class StepExecutor:
                         f"Added presigned data to step context ({content_size} bytes, "
                         f"type: {presigned_data.get('content_type')}, "
                         f"filename: {presigned_data.get('filename')})"
+                    )
+
+                # Add attached files to context metadata if available
+                if attached_files:
+                    context.metadata["attached_files"] = attached_files
+                    logger.info(
+                        f"Added {len(attached_files)} attached file(s) to step context"
                     )
 
                 # Emit step started event

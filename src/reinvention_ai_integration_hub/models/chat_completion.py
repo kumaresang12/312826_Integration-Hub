@@ -192,6 +192,14 @@ class ChatCompletionRequest(BaseModel):
         description="Presigned URL to fetch text data from and attach to agent execution payloads",
     )
 
+    # Attached files passed directly from the client (base64-encoded)
+    # Only forwarded to the agent when the agent's input_schema declares attached_files
+    attached_files: list[dict] | None = Field(
+        None,
+        description="List of base64-encoded files attached by the user. "
+        "Each entry: {filename: str, file_content: str (base64), content_type: str}",
+    )
+
     # Journey Builder mode selection
     journey_builder_mode: str | None = Field(
         default="conversational",

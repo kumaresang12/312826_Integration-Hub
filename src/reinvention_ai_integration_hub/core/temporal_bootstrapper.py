@@ -49,6 +49,15 @@ class TemporalBootstrapper:
                 host=host, port=port, namespace=namespace
             )
 
+            # Register the client singleton immediately after connect so that
+            # get_temporal_client() is available even if the worker fails to start.
+            from services.temporal_service import (
+                set_temporal_client,
+                set_temporal_worker,
+            )
+            set_temporal_client(self._client_wrapper)
+            logger.info("Temporal client registered as singleton")
+
             # 2. Discover tenant IDs for per-tenant task queues
             tenant_ids: list[str] = []
             try:
@@ -67,27 +76,27 @@ class TemporalBootstrapper:
             except Exception as e:
                 logger.warning(f"Could not load tenant IDs for task queues: {e}")
 
-            # 3. Start the embedded worker
-            self._worker = EmbeddedTemporalWorker()
-            await self._worker.start(
-                client=self._client_wrapper._client,
-                tenant_ids=tenant_ids or None,
-            )
-
-            # Register singletons in temporal_service so any consumer can retrieve them
-            from services.temporal_service import (
-                set_temporal_client,
-                set_temporal_worker,
-            )
-
-            set_temporal_client(self._client_wrapper)
-            set_temporal_worker(self._worker)
-
-            logger.info("Temporal executor initialised (client + worker running)")
+            # 3. Start the embedded worker (best-effort — client stays usable even on failure)
+            try:
+                self._worker = EmbeddedTemporalWorker()
+                await self._worker.start(
+                    client=self._client_wrapper._client,
+                    tenant_ids=tenant_ids or None,
+                )
+                # Register the worker singleton (client was already registered above)
+                set_temporal_worker(self._worker)
+                logger.info("Temporal executor initialised (client + worker running)")
+            except Exception as worker_err:
+                logger.error(
+                    f"Embedded Temporal worker failed to start: {worker_err} — "
+                    "client is connected and usable but no activities will be processed "
+                    "by this process. Ensure the worker process is running separately.",
+                    exc_info=True,
+                )
 
         except Exception as e:
-            logger.error(f"Failed to start Temporal executor: {e}", exc_info=True)
-            logger.warning("Falling back to local executor")
+            logger.error(f"Failed to connect Temporal client: {e}", exc_info=True)
+            logger.warning("Temporal client unavailable — execution requests will fail")
 
     async def shutdown(self) -> None:
         """Stop the worker and disconnect the client."""

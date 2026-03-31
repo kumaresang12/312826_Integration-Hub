@@ -196,8 +196,46 @@ async def resolve_and_execute_step(
             f"duration: {result.duration_ms}ms"
         )
 
-        # 6. Serialize result for Temporal
-        return result.model_dump(mode="json")
+        # 6. Serialize result for Temporal.
+        # Aggressively trim large fields to stay well under Temporal/gRPC's
+        # 4 MB per-message limit (4,194,304 bytes).
+        #
+        # Fields that can be large:
+        #   • output              — raw LLM / agent text (cap at 32 KB)
+        #   • structured_output   — parsed agent JSON; keep, but cap string values
+        #   • metadata.raw_agent_response — full HTTP response body (drop entirely)
+        #
+        # structured_output is kept because downstream steps read it via
+        # _prepare_request_body (e.g. conversation_id, assistant_message).
+        _MAX_OUTPUT_CHARS = 32_000     # 32 KB — plenty for display / logging
+        _MAX_STRUCT_STR_CHARS = 16_000 # 16 KB per string field inside structured_output
+
+        result_dict = result.model_dump(mode="json")
+
+        # Trim raw output
+        if result_dict.get("output") and len(result_dict["output"]) > _MAX_OUTPUT_CHARS:
+            activity.logger.warning(
+                f"Step {result.step_id} output truncated "
+                f"({len(result_dict['output'])} → {_MAX_OUTPUT_CHARS} chars)"
+            )
+            result_dict["output"] = result_dict["output"][:_MAX_OUTPUT_CHARS]
+
+        # Drop raw_agent_response from metadata — it is the full HTTP body and
+        # is the primary driver of the oversized activity result payload.
+        if isinstance(result_dict.get("metadata"), dict):
+            result_dict["metadata"].pop("raw_agent_response", None)
+
+        # Cap individual string fields inside structured_output
+        if isinstance(result_dict.get("structured_output"), dict):
+            for _key, _val in result_dict["structured_output"].items():
+                if isinstance(_val, str) and len(_val) > _MAX_STRUCT_STR_CHARS:
+                    activity.logger.warning(
+                        f"Step {result.step_id} structured_output['{_key}'] truncated "
+                        f"({len(_val)} → {_MAX_STRUCT_STR_CHARS} chars)"
+                    )
+                    result_dict["structured_output"][_key] = _val[:_MAX_STRUCT_STR_CHARS]
+
+        return result_dict
 
     except Exception as e:
         duration_ms = int((time.time() - start_time) * 1000)

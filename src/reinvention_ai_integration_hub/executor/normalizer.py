@@ -135,7 +135,8 @@ class PlanNormalizer:
             NormalizedStep
         """
         step_number = match.get("stepNumber", "")
-        step_name = match.get("step_name", "Unnamed Step")
+        # Support both snake_case (post-parser) and camelCase (raw matching payload)
+        step_name = match.get("step_name") or match.get("stepName") or "Unnamed Step"
 
         # Extract full agent metadata from nested object
         # This includes all fields needed for execution (runtime config, skills, etc.)
@@ -146,7 +147,7 @@ class PlanNormalizer:
             step_id=step_number,  # Use raw step_number directly as step_id
             step_number=step_number,
             name=step_name,
-            description=match.get("step_description"),  # handle both camelCase and snake_case
+            description=match.get("step_description") or match.get("stepDescription"),  # handle both camelCase and snake_case
             matched_agent_id=agent_meta.get("agentId"),
             matched_agent_name=agent_meta.get("agentName"),
             matched_agent_provider=agent_meta.get("provider"),
@@ -171,7 +172,8 @@ class PlanNormalizer:
             NormalizedStep with agent metadata from matching payload
         """
         step_number = unassigned.get("stepNumber", "")
-        step_name = unassigned.get("step_name", "Unnamed Step")
+        # Support both snake_case (post-parser) and camelCase (raw matching payload)
+        step_name = unassigned.get("step_name") or unassigned.get("stepName") or "Unnamed Step"
 
         # Extract agent metadata provided by agent-matching service (for fallback agent)
         # Support both old format (agentMetadata) and new format (primaryAgent)

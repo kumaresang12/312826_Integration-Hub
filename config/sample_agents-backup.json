@@ -1,0 +1,1092 @@
+[
+  {
+    "agent_id": "single-agent-001",
+    "agent_name": "Universal AI Agent",
+    "display_name": "Universal AI Agent",
+    "agent_type": "hyperscalar",
+    "provider": "universal_provider",
+    "url": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com",
+    "protocol_version": "1.0",
+    "agent_card": {
+      "name": "Universal AI Agent",
+      "description": "A single agent with multiple advanced capabilities for demonstration and testing.",
+      "provider": "AWS Bedrock",
+      "url": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com",
+      "version": "1.0.0",
+      "documentationUrl": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com/docs",
+      "model": {
+        "name": "Claude 3.5 Sonnet",
+        "version": "20241022",
+        "type": "large-language-model",
+        "contextWindow": 200000,
+        "maxOutputTokens": 8192,
+        "supportedLanguages": [
+          "en",
+          "es",
+          "fr",
+          "de",
+          "it",
+          "pt",
+          "ja",
+          "ko",
+          "zh"
+        ]
+      },
+      "capabilities": {
+        "streaming": true,
+        "pushNotifications": false,
+        "stateTransitionHistory": true
+      },
+      "authentication": {
+        "schemes": [
+          "Bearer"
+        ]
+      },
+      "pricing": {
+        "model": "pay-per-use",
+        "currency": "USD",
+        "ratePerRequest": 0.001,
+        "ratePerToken": 2e-05,
+        "freeTrialAvailable": true
+      },
+      "industry": [
+        "Technology",
+        "Healthcare",
+        "Finance",
+        "Education",
+        "Retail"
+      ],
+      "region": [
+        "us-east-1",
+        "us-west-2",
+        "eu-west-1",
+        "ap-southeast-1"
+      ],
+      "skills": [
+        {
+          "id": "generic",
+          "name": "Generic Task Processing",
+          "description": "Handle general-purpose tasks without specialization.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text"
+          ],
+          "examples": [
+            "Process general task",
+            "Handle unspecialized request"
+          ]
+        }
+      ],
+      "defaultInputModes": [
+        "text",
+        "image",
+        "audio",
+        "file"
+      ],
+      "defaultOutputModes": [
+        "text",
+        "image",
+        "file"
+      ]
+    },
+    "runtime": {
+      "type": "universal_provider",
+      "protocol": "http",
+      "http_config": {
+        "base_url": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com",
+        "endpoints": {
+          "execute": {
+            "path": "/api/query"
+          }
+        },
+        "http_method": "POST",
+        "headers": {
+          "Content-Type": "application/json",
+          "Accept": "application/json",
+          "X-API-KEY": "ihagentkey123"
+        },
+        "timeout": 300,
+        "auth": {
+          "type": "api_key",
+          "api_key": "ihagentkey123"
+        }
+      },
+      "input_schema": {
+        "query": {
+          "type": "string",
+          "required": true,
+          "description": "The query or instruction for the agent"
+        }
+      },
+      "output_schema": {
+        "response": {
+          "type": "string",
+          "description": "The agent's response"
+        }
+      }
+    },
+    "skills": [
+      {
+        "id": "generic",
+        "name": "Generic Task Processing",
+        "description": "Handle general-purpose tasks without specialization."
+      }
+    ],
+    "supported_input_modes": [
+      "text",
+      "image",
+      "audio",
+      "file"
+    ],
+    "supported_output_modes": [
+      "text",
+      "image",
+      "file"
+    ],
+    "description": "A backup universal AI agent for handling general requests when no specialized agent is matched.",
+    "version": "1.0.0",
+    "tags": [
+      "universal",
+      "backup",
+      "fallback"
+    ],
+    "metadata": {},
+    "status": "active",
+    "registered_at": "2026-03-23T10:00:00.000000+00:00",
+    "last_executed_at": null,
+    "is_active": true
+  },
+  {
+    "agent_id": "architect-002",
+    "agent_name": "Solutions Architect",
+    "display_name": "Solutions Architect",
+    "agent_type": "framework",
+    "provider": "aws_bedrock",
+    "url": "https://devops11.riai-le.accenture.com/riai/agent/architect",
+    "protocol_version": "1.0",
+    "agent_card": {
+      "name": "Solutions Architect",
+      "description": "Senior Solutions/Software Architect with deep expertise in system design, architecture documentation, technology selection, API design, and infrastructure planning.",
+      "provider": "AWS Bedrock",
+      "url": "https://devops11.riai-le.accenture.com/riai/agent/architect",
+      "version": "1.0.0",
+      "documentationUrl": "https://devops11.riai-le.accenture.com/riai/agent/architect/docs",
+      "model": {
+        "name": "Claude 3.5 Sonnet",
+        "version": "20241022",
+        "type": "architecture-model",
+        "contextWindow": 200000,
+        "maxOutputTokens": 8192,
+        "supportedLanguages": ["en"]
+      },
+      "capabilities": {
+        "streaming": true,
+        "pushNotifications": false,
+        "stateTransitionHistory": true
+      },
+      "authentication": {
+        "schemes": ["Bearer"]
+      },
+      "pricing": {
+        "model": "pay-per-use",
+        "currency": "USD",
+        "ratePerRequest": 0.001,
+        "ratePerToken": 2e-05,
+        "freeTrialAvailable": true
+      },
+      "industry": ["Technology", "Finance", "Healthcare", "Enterprise"],
+      "region": ["us-east-1", "us-west-2", "eu-west-1"],
+      "skills": [
+        {
+          "id": "system-design",
+          "name": "System Design",
+          "description": "Design scalable, reliable, and maintainable systems.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": ["Design microservices architecture", "Create system design document"]
+        },
+        {
+          "id": "api-design",
+          "name": "API Design",
+          "description": "Design APIs with REST, GraphQL, gRPC, and WebSocket.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": ["Create API specifications", "Design API contracts"]
+        },
+        {
+          "id": "cloud-architecture",
+          "name": "Cloud Architecture",
+          "description": "Plan and design cloud infrastructure on AWS, Azure, and GCP.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": ["Design cloud infrastructure", "Plan multi-region deployment"]
+        }
+      ],
+      "defaultInputModes": ["text"],
+      "defaultOutputModes": ["text"]
+    },
+    "runtime": {
+      "type": "aws_bedrock",
+      "protocol": "http",
+      "http_config": {
+        "base_url": "https://devops11.riai-le.accenture.com/riai/agent/architect",
+        "endpoints": {
+          "execute": {
+            "path": "/api/query"
+          }
+        },
+        "http_method": "POST",
+        "headers": {
+          "Content-Type": "application/json",
+          "Accept": "application/json",
+          "X-API-KEY": "ihagentkey123"
+        },
+        "timeout": 300,
+        "auth": {
+          "type": "api_key",
+          "api_key": "ihagentkey123"
+        }
+      },
+      "input_schema": {
+        "query": {
+          "type": "string",
+          "required": true,
+          "description": "The query or instruction for the architect agent"
+        }
+      },
+      "output_schema": {
+        "response": {
+          "type": "string",
+          "description": "The agent's response"
+        }
+      }
+    },
+    "skills": [
+      {
+        "id": "system-design",
+        "name": "System Design",
+        "description": "Design scalable, reliable, and maintainable systems."
+      },
+      {
+        "id": "api-design",
+        "name": "API Design",
+        "description": "Design APIs with REST, GraphQL, gRPC, and WebSocket."
+      },
+      {
+        "id": "cloud-architecture",
+        "name": "Cloud Architecture",
+        "description": "Plan and design cloud infrastructure on AWS, Azure, and GCP."
+      }
+    ],
+    "supported_input_modes": ["text"],
+    "supported_output_modes": ["text"],
+    "description": "Senior Solutions/Software Architect specializing in system design, architecture patterns, API design, cloud infrastructure, and technology evaluation.",
+    "version": "1.0.0",
+    "tags": ["architecture", "system-design", "api-design", "cloud", "enterprise"],
+    "metadata": {},
+    "status": "active",
+    "registered_at": "2026-03-23T10:00:00.000000+00:00",
+    "last_executed_at": null,
+    "is_active": true
+  },
+  {
+    "agent_id": "business-analyst-003",
+    "agent_name": "Business Analyst",
+    "display_name": "Business Analyst",
+    "agent_type": "framework",
+    "provider": "aws_bedrock",
+    "url": "https://devops11.riai-le.accenture.com/riai/agent/business-analyst",
+    "protocol_version": "1.0",
+    "agent_card": {
+      "name": "Business Analyst",
+      "description": "Senior Business Analyst with expertise in market research, competitive analysis, requirements gathering, project discovery, and business documentation.",
+      "provider": "AWS Bedrock",
+      "url": "https://devops11.riai-le.accenture.com/riai/agent/business-analyst",
+      "version": "1.0.0",
+      "documentationUrl": "https://devops11.riai-le.accenture.com/riai/agent/business-analyst/docs",
+      "model": {
+        "name": "Claude 3.5 Sonnet",
+        "version": "20241022",
+        "type": "business-model",
+        "contextWindow": 200000,
+        "maxOutputTokens": 8192,
+        "supportedLanguages": ["en"]
+      },
+      "capabilities": {
+        "streaming": true,
+        "pushNotifications": false,
+        "stateTransitionHistory": true
+      },
+      "authentication": {
+        "schemes": ["Bearer"]
+      },
+      "pricing": {
+        "model": "pay-per-use",
+        "currency": "USD",
+        "ratePerRequest": 0.001,
+        "ratePerToken": 2e-05,
+        "freeTrialAvailable": true
+      },
+      "industry": ["Technology", "Finance", "Healthcare", "Retail", "Manufacturing"],
+      "region": ["us-east-1", "us-west-2", "eu-west-1"],
+      "skills": [
+        {
+          "id": "requirements-gathering",
+          "name": "Requirements Gathering",
+          "description": "Gather and document business requirements.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": ["Document functional requirements", "Create user stories"]
+        },
+        {
+          "id": "market-analysis",
+          "name": "Market Analysis",
+          "description": "Conduct competitive and market research.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": ["Analyze competitive landscape", "Assess market opportunities"]
+        },
+        {
+          "id": "feasibility-study",
+          "name": "Feasibility Study",
+          "description": "Evaluate feasibility and cost-benefit analysis.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": ["Conduct feasibility analysis", "Calculate ROI estimates"]
+        }
+      ],
+      "defaultInputModes": ["text"],
+      "defaultOutputModes": ["text"]
+    },
+    "runtime": {
+      "type": "aws_bedrock",
+      "protocol": "http",
+      "http_config": {
+        "base_url": "https://devops11.riai-le.accenture.com/riai/agent/business-analyst",
+        "endpoints": {
+          "execute": {
+            "path": "/api/query"
+          }
+        },
+        "http_method": "POST",
+        "headers": {
+          "Content-Type": "application/json",
+          "Accept": "application/json",
+          "X-API-KEY": "ihagentkey123"
+        },
+        "timeout": 300,
+        "auth": {
+          "type": "api_key",
+          "api_key": "ihagentkey123"
+        }
+      },
+      "input_schema": {
+        "query": {
+          "type": "string",
+          "required": true,
+          "description": "The query or instruction for the business analyst agent"
+        }
+      },
+      "output_schema": {
+        "response": {
+          "type": "string",
+          "description": "The agent's response"
+        }
+      }
+    },
+    "skills": [
+      {
+        "id": "requirements-gathering",
+        "name": "Requirements Gathering",
+        "description": "Gather and document business requirements."
+      },
+      {
+        "id": "market-analysis",
+        "name": "Market Analysis",
+        "description": "Conduct competitive and market research."
+      },
+      {
+        "id": "feasibility-study",
+        "name": "Feasibility Study",
+        "description": "Evaluate feasibility and cost-benefit analysis."
+      }
+    ],
+    "supported_input_modes": ["text"],
+    "supported_output_modes": ["text"],
+    "description": "Senior Business Analyst specializing in market research, competitive analysis, requirements documentation, and business discovery.",
+    "version": "1.0.0",
+    "tags": ["business-analysis", "requirements", "market-research", "documentation"],
+    "metadata": {},
+    "status": "active",
+    "registered_at": "2026-03-23T10:00:00.000000+00:00",
+    "last_executed_at": null,
+    "is_active": true
+  },
+  {
+    "agent_id": "developer-004",
+    "agent_name": "Senior Developer",
+    "display_name": "Senior Developer",
+    "agent_type": "framework",
+    "provider": "aws_bedrock",
+    "url": "https://devops11.riai-le.accenture.com/riai/agent/developer",
+    "protocol_version": "1.0",
+    "agent_card": {
+      "name": "Senior Developer",
+      "description": "Senior Software Developer with expertise in code implementation, debugging, refactoring, design patterns, and engineering best practices.",
+      "provider": "AWS Bedrock",
+      "url": "https://devops11.riai-le.accenture.com/riai/agent/developer",
+      "version": "1.0.0",
+      "documentationUrl": "https://devops11.riai-le.accenture.com/riai/agent/developer/docs",
+      "model": {
+        "name": "Claude 3.5 Sonnet",
+        "version": "20241022",
+        "type": "code-model",
+        "contextWindow": 200000,
+        "maxOutputTokens": 8192,
+        "supportedLanguages": ["en"]
+      },
+      "capabilities": {
+        "streaming": true,
+        "pushNotifications": false,
+        "stateTransitionHistory": true
+      },
+      "authentication": {
+        "schemes": ["Bearer"]
+      },
+      "pricing": {
+        "model": "pay-per-use",
+        "currency": "USD",
+        "ratePerRequest": 0.001,
+        "ratePerToken": 2e-05,
+        "freeTrialAvailable": true
+      },
+      "industry": ["Technology", "Finance", "Healthcare", "SaaS"],
+      "region": ["us-east-1", "us-west-2", "eu-west-1"],
+      "skills": [
+        {
+          "id": "code-implementation",
+          "name": "Code Implementation",
+          "description": "Implement production-ready code.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": ["Implement new feature", "Write API endpoints"]
+        },
+        {
+          "id": "debugging",
+          "name": "Debugging",
+          "description": "Debug and fix issues systematically.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": ["Debug error stack traces", "Fix production issues"]
+        },
+        {
+          "id": "refactoring",
+          "name": "Refactoring",
+          "description": "Refactor code for quality and performance.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": ["Improve code quality", "Optimize performance bottlenecks"]
+        }
+      ],
+      "defaultInputModes": ["text"],
+      "defaultOutputModes": ["text"]
+    },
+    "runtime": {
+      "type": "aws_bedrock",
+      "protocol": "http",
+      "http_config": {
+        "base_url": "https://devops11.riai-le.accenture.com/riai/agent/developer",
+        "endpoints": {
+          "execute": {
+            "path": "/api/query"
+          }
+        },
+        "http_method": "POST",
+        "headers": {
+          "Content-Type": "application/json",
+          "Accept": "application/json",
+          "X-API-KEY": "ihagentkey123"
+        },
+        "timeout": 300,
+        "auth": {
+          "type": "api_key",
+          "api_key": "ihagentkey123"
+        }
+      },
+      "input_schema": {
+        "query": {
+          "type": "string",
+          "required": true,
+          "description": "The query or instruction for the developer agent"
+        }
+      },
+      "output_schema": {
+        "response": {
+          "type": "string",
+          "description": "The agent's response"
+        }
+      }
+    },
+    "skills": [
+      {
+        "id": "code-implementation",
+        "name": "Code Implementation",
+        "description": "Implement production-ready code."
+      },
+      {
+        "id": "debugging",
+        "name": "Debugging",
+        "description": "Debug and fix issues systematically."
+      },
+      {
+        "id": "refactoring",
+        "name": "Refactoring",
+        "description": "Refactor code for quality and performance."
+      }
+    ],
+    "supported_input_modes": ["text"],
+    "supported_output_modes": ["text"],
+    "description": "Senior Software Developer specializing in code implementation, debugging, refactoring, design patterns, and engineering best practices.",
+    "version": "1.0.0",
+    "tags": ["development", "coding", "debugging", "design-patterns", "quality"],
+    "metadata": {},
+    "status": "active",
+    "registered_at": "2026-03-23T10:00:00.000000+00:00",
+    "last_executed_at": null,
+    "is_active": true
+  },
+  {
+    "agent_id": "scrum-master-005",
+    "agent_name": "Scrum Master",
+    "display_name": "Scrum Master",
+    "agent_type": "framework",
+    "provider": "aws_bedrock",
+    "url": "https://devops11.riai-le.accenture.com/riai/agent/scrum-master",
+    "protocol_version": "1.0",
+    "agent_card": {
+      "name": "Scrum Master",
+      "description": "Senior Scrum Master / Agile Coach with expertise in story creation, epic management, sprint planning, retrospectives, and agile process facilitation.",
+      "provider": "AWS Bedrock",
+      "url": "https://devops11.riai-le.accenture.com/riai/agent/scrum-master",
+      "version": "1.0.0",
+      "documentationUrl": "https://devops11.riai-le.accenture.com/riai/agent/scrum-master/docs",
+      "model": {
+        "name": "Claude 3.5 Sonnet",
+        "version": "20241022",
+        "type": "agile-model",
+        "contextWindow": 200000,
+        "maxOutputTokens": 8192,
+        "supportedLanguages": ["en"]
+      },
+      "capabilities": {
+        "streaming": true,
+        "pushNotifications": false,
+        "stateTransitionHistory": true
+      },
+      "authentication": {
+        "schemes": ["Bearer"]
+      },
+      "pricing": {
+        "model": "pay-per-use",
+        "currency": "USD",
+        "ratePerRequest": 0.001,
+        "ratePerToken": 2e-05,
+        "freeTrialAvailable": true
+      },
+      "industry": ["Technology", "Finance", "Healthcare", "Enterprise"],
+      "region": ["us-east-1", "us-west-2", "eu-west-1"],
+      "skills": [
+        {
+          "id": "story-creation",
+          "name": "Story Creation",
+          "description": "Create user stories with acceptance criteria.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": ["Write user stories", "Create acceptance criteria"]
+        },
+        {
+          "id": "sprint-planning",
+          "name": "Sprint Planning",
+          "description": "Plan sprints and manage velocity.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": ["Plan sprint goals", "Estimate user stories"]
+        },
+        {
+          "id": "retrospectives",
+          "name": "Retrospectives",
+          "description": "Facilitate retrospectives and continuous improvement.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": ["Facilitate team retrospectives", "Identify improvement areas"]
+        }
+      ],
+      "defaultInputModes": ["text"],
+      "defaultOutputModes": ["text"]
+    },
+    "runtime": {
+      "type": "aws_bedrock",
+      "protocol": "http",
+      "http_config": {
+        "base_url": "https://devops11.riai-le.accenture.com/riai/agent/scrum-master",
+        "endpoints": {
+          "execute": {
+            "path": "/api/query"
+          }
+        },
+        "http_method": "POST",
+        "headers": {
+          "Content-Type": "application/json",
+          "Accept": "application/json",
+          "X-API-KEY": "ihagentkey123"
+        },
+        "timeout": 300,
+        "auth": {
+          "type": "api_key",
+          "api_key": "ihagentkey123"
+        }
+      },
+      "input_schema": {
+        "query": {
+          "type": "string",
+          "required": true,
+          "description": "The query or instruction for the scrum master agent"
+        }
+      },
+      "output_schema": {
+        "response": {
+          "type": "string",
+          "description": "The agent's response"
+        }
+      }
+    },
+    "skills": [
+      {
+        "id": "story-creation",
+        "name": "Story Creation",
+        "description": "Create user stories with acceptance criteria."
+      },
+      {
+        "id": "sprint-planning",
+        "name": "Sprint Planning",
+        "description": "Plan sprints and manage velocity."
+      },
+      {
+        "id": "retrospectives",
+        "name": "Retrospectives",
+        "description": "Facilitate retrospectives and continuous improvement."
+      }
+    ],
+    "supported_input_modes": ["text"],
+    "supported_output_modes": ["text"],
+    "description": "Senior Scrum Master / Agile Coach specializing in user story creation, epic management, sprint planning, and agile facilitation.",
+    "version": "1.0.0",
+    "tags": ["agile", "scrum", "sprint-planning", "user-stories", "retrospectives"],
+    "metadata": {},
+    "status": "active",
+    "registered_at": "2026-03-23T10:00:00.000000+00:00",
+    "last_executed_at": null,
+    "is_active": true
+  },
+  {
+    "agent_id": "tester-006",
+    "agent_name": "QA Engineer",
+    "display_name": "QA Engineer",
+    "agent_type": "framework",
+    "provider": "aws_bedrock",
+    "url": "https://devops11.riai-le.accenture.com/riai/agent/tester",
+    "protocol_version": "1.0",
+    "agent_card": {
+      "name": "QA Engineer",
+      "description": "Senior QA Engineer / Test Specialist with expertise in test strategy, test case design, quality assurance patterns, and defect analysis.",
+      "provider": "AWS Bedrock",
+      "url": "https://devops11.riai-le.accenture.com/riai/agent/tester",
+      "version": "1.0.0",
+      "documentationUrl": "https://devops11.riai-le.accenture.com/riai/agent/tester/docs",
+      "model": {
+        "name": "Claude 3.5 Sonnet",
+        "version": "20241022",
+        "type": "qa-model",
+        "contextWindow": 200000,
+        "maxOutputTokens": 8192,
+        "supportedLanguages": ["en"]
+      },
+      "capabilities": {
+        "streaming": true,
+        "pushNotifications": false,
+        "stateTransitionHistory": true
+      },
+      "authentication": {
+        "schemes": ["Bearer"]
+      },
+      "pricing": {
+        "model": "pay-per-use",
+        "currency": "USD",
+        "ratePerRequest": 0.001,
+        "ratePerToken": 2e-05,
+        "freeTrialAvailable": true
+      },
+      "industry": ["Technology", "Finance", "Healthcare", "SaaS"],
+      "region": ["us-east-1", "us-west-2", "eu-west-1"],
+      "skills": [
+        {
+          "id": "test-case-design",
+          "name": "Test Case Design",
+          "description": "Design comprehensive test cases and scenarios.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": ["Create test cases", "Design test scenarios"]
+        },
+        {
+          "id": "test-strategy",
+          "name": "Test Strategy",
+          "description": "Create test strategies and test plans.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": ["Define test strategies", "Create comprehensive test plans"]
+        },
+        {
+          "id": "defect-analysis",
+          "name": "Defect Analysis",
+          "description": "Analyze and triage defects systematically.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": ["Analyze defects", "Triage bug reports"]
+        }
+      ],
+      "defaultInputModes": ["text"],
+      "defaultOutputModes": ["text"]
+    },
+    "runtime": {
+      "type": "aws_bedrock",
+      "protocol": "http",
+      "http_config": {
+        "base_url": "https://devops11.riai-le.accenture.com/riai/agent/tester",
+        "endpoints": {
+          "execute": {
+            "path": "/api/query"
+          }
+        },
+        "http_method": "POST",
+        "headers": {
+          "Content-Type": "application/json",
+          "Accept": "application/json",
+          "X-API-KEY": "ihagentkey123"
+        },
+        "timeout": 300,
+        "auth": {
+          "type": "api_key",
+          "api_key": "ihagentkey123"
+        }
+      },
+      "input_schema": {
+        "query": {
+          "type": "string",
+          "required": true,
+          "description": "The query or instruction for the QA agent"
+        }
+      },
+      "output_schema": {
+        "response": {
+          "type": "string",
+          "description": "The agent's response"
+        }
+      }
+    },
+    "skills": [
+      {
+        "id": "test-case-design",
+        "name": "Test Case Design",
+        "description": "Design comprehensive test cases and scenarios."
+      },
+      {
+        "id": "test-strategy",
+        "name": "Test Strategy",
+        "description": "Create test strategies and test plans."
+      },
+      {
+        "id": "defect-analysis",
+        "name": "Defect Analysis",
+        "description": "Analyze and triage defects systematically."
+      }
+    ],
+    "supported_input_modes": ["text"],
+    "supported_output_modes": ["text"],
+    "description": "Senior QA Engineer / Test Specialist specializing in test strategy, test case design, quality assurance, and defect analysis.",
+    "version": "1.0.0",
+    "tags": ["qa", "testing", "test-strategy", "defect-analysis", "quality-assurance"],
+    "metadata": {},
+    "status": "active",
+    "registered_at": "2026-03-23T10:00:00.000000+00:00",
+    "last_executed_at": null,
+    "is_active": true
+  },
+  {
+    "agent_id": "ui-developer-007",
+    "agent_name": "UI Developer",
+    "display_name": "UI Developer",
+    "agent_type": "framework",
+    "provider": "aws_bedrock",
+    "url": "https://devops11.riai-le.accenture.com/riai/agent/ui-developer",
+    "protocol_version": "1.0",
+    "agent_card": {
+      "name": "UI Developer",
+      "description": "UI Developer / Data Visualization Specialist who generates clean, fast-loading HTML visualizations and structured user interfaces.",
+      "provider": "AWS Bedrock",
+      "url": "https://devops11.riai-le.accenture.com/riai/agent/ui-developer",
+      "version": "1.0.0",
+      "documentationUrl": "https://devops11.riai-le.accenture.com/riai/agent/ui-developer/docs",
+      "model": {
+        "name": "Claude 3.5 Sonnet",
+        "version": "20241022",
+        "type": "ui-model",
+        "contextWindow": 200000,
+        "maxOutputTokens": 8192,
+        "supportedLanguages": ["en"]
+      },
+      "capabilities": {
+        "streaming": true,
+        "pushNotifications": false,
+        "stateTransitionHistory": true
+      },
+      "authentication": {
+        "schemes": ["Bearer"]
+      },
+      "pricing": {
+        "model": "pay-per-use",
+        "currency": "USD",
+        "ratePerRequest": 0.001,
+        "ratePerToken": 2e-05,
+        "freeTrialAvailable": true
+      },
+      "industry": ["Technology", "Finance", "SaaS", "E-commerce"],
+      "region": ["us-east-1", "us-west-2", "eu-west-1"],
+      "skills": [
+        {
+          "id": "html-visualization",
+          "name": "HTML Visualization",
+          "description": "Create clean HTML visualizations with inline CSS.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": ["Build data tables", "Create metric cards"]
+        },
+        {
+          "id": "data-visualization",
+          "name": "Data Visualization",
+          "description": "Visualize data in tables, cards, and charts.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": ["Create interactive dashboards", "Visualize complex data"]
+        },
+        {
+          "id": "responsive-design",
+          "name": "Responsive Design",
+          "description": "Build responsive user interfaces.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": ["Design mobile-friendly interfaces", "Ensure cross-browser compatibility"]
+        }
+      ],
+      "defaultInputModes": ["text"],
+      "defaultOutputModes": ["text"]
+    },
+    "runtime": {
+      "type": "aws_bedrock",
+      "protocol": "http",
+      "http_config": {
+        "base_url": "https://devops11.riai-le.accenture.com/riai/agent/ui-developer",
+        "endpoints": {
+          "execute": {
+            "path": "/api/query"
+          }
+        },
+        "http_method": "POST",
+        "headers": {
+          "Content-Type": "application/json",
+          "Accept": "application/json",
+          "X-API-KEY": "ihagentkey123"
+        },
+        "timeout": 300,
+        "auth": {
+          "type": "api_key",
+          "api_key": "ihagentkey123"
+        }
+      },
+      "input_schema": {
+        "query": {
+          "type": "string",
+          "required": true,
+          "description": "The query or instruction for the UI developer agent"
+        }
+      },
+      "output_schema": {
+        "response": {
+          "type": "string",
+          "description": "The agent's response"
+        }
+      }
+    },
+    "skills": [
+      {
+        "id": "html-visualization",
+        "name": "HTML Visualization",
+        "description": "Create clean HTML visualizations with inline CSS."
+      },
+      {
+        "id": "data-visualization",
+        "name": "Data Visualization",
+        "description": "Visualize data in tables, cards, and charts."
+      },
+      {
+        "id": "responsive-design",
+        "name": "Responsive Design",
+        "description": "Build responsive user interfaces."
+      }
+    ],
+    "supported_input_modes": ["text"],
+    "supported_output_modes": ["text"],
+    "description": "UI Developer / Data Visualization Specialist specializing in clean HTML visualizations, responsive design, and data presentation.",
+    "version": "1.0.0",
+    "tags": ["ui-development", "visualization", "html-css", "responsive-design"],
+    "metadata": {},
+    "status": "active",
+    "registered_at": "2026-03-23T10:00:00.000000+00:00",
+    "last_executed_at": null,
+    "is_active": true
+  },
+  {
+    "agent_id": "ux-expert-008",
+    "agent_name": "UX Designer",
+    "display_name": "UX Designer",
+    "agent_type": "framework",
+    "provider": "aws_bedrock",
+    "url": "https://devops11.riai-le.accenture.com/riai/agent/ux-expert",
+    "protocol_version": "1.0",
+    "agent_card": {
+      "name": "UX Designer",
+      "description": "Senior UX Designer / UI Expert with expertise in user experience design, wireframing, prototyping, front-end specifications, and usability optimization.",
+      "provider": "AWS Bedrock",
+      "url": "https://devops11.riai-le.accenture.com/riai/agent/ux-expert",
+      "version": "1.0.0",
+      "documentationUrl": "https://devops11.riai-le.accenture.com/riai/agent/ux-expert/docs",
+      "model": {
+        "name": "Claude 3.5 Sonnet",
+        "version": "20241022",
+        "type": "ux-model",
+        "contextWindow": 200000,
+        "maxOutputTokens": 8192,
+        "supportedLanguages": ["en"]
+      },
+      "capabilities": {
+        "streaming": true,
+        "pushNotifications": false,
+        "stateTransitionHistory": true
+      },
+      "authentication": {
+        "schemes": ["Bearer"]
+      },
+      "pricing": {
+        "model": "pay-per-use",
+        "currency": "USD",
+        "ratePerRequest": 0.001,
+        "ratePerToken": 2e-05,
+        "freeTrialAvailable": true
+      },
+      "industry": ["Technology", "Finance", "Healthcare", "E-commerce"],
+      "region": ["us-east-1", "us-west-2", "eu-west-1"],
+      "skills": [
+        {
+          "id": "ux-design",
+          "name": "UX Design",
+          "description": "Design user experiences with user-centered approach.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": ["Create wireframes", "Design user flows"]
+        },
+        {
+          "id": "wireframing",
+          "name": "Wireframing",
+          "description": "Create wireframes and prototypes.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": ["Design low-fidelity wireframes", "Create interactive prototypes"]
+        },
+        {
+          "id": "design-systems",
+          "name": "Design Systems",
+          "description": "Build design systems and component libraries.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": ["Create design system documentation", "Build component libraries"]
+        }
+      ],
+      "defaultInputModes": ["text"],
+      "defaultOutputModes": ["text"]
+    },
+    "runtime": {
+      "type": "aws_bedrock",
+      "protocol": "http",
+      "http_config": {
+        "base_url": "https://devops11.riai-le.accenture.com/riai/agent/ux-expert",
+        "endpoints": {
+          "execute": {
+            "path": "/api/query"
+          }
+        },
+        "http_method": "POST",
+        "headers": {
+          "Content-Type": "application/json",
+          "Accept": "application/json",
+          "X-API-KEY": "ihagentkey123"
+        },
+        "timeout": 300,
+        "auth": {
+          "type": "api_key",
+          "api_key": "ihagentkey123"
+        }
+      },
+      "input_schema": {
+        "query": {
+          "type": "string",
+          "required": true,
+          "description": "The query or instruction for the UX designer agent"
+        }
+      },
+      "output_schema": {
+        "response": {
+          "type": "string",
+          "description": "The agent's response"
+        }
+      }
+    },
+    "skills": [
+      {
+        "id": "ux-design",
+        "name": "UX Design",
+        "description": "Design user experiences with user-centered approach."
+      },
+      {
+        "id": "wireframing",
+        "name": "Wireframing",
+        "description": "Create wireframes and prototypes."
+      },
+      {
+        "id": "design-systems",
+        "name": "Design Systems",
+        "description": "Build design systems and component libraries."
+      }
+    ],
+    "supported_input_modes": ["text"],
+    "supported_output_modes": ["text"],
+    "description": "Senior UX Designer / UI Expert specializing in user experience design, wireframing, prototyping, and design systems.",
+    "version": "1.0.0",
+    "tags": ["ux-design", "ui-design", "wireframing", "prototyping", "design-systems"],
+    "metadata": {},
+    "status": "active",
+    "registered_at": "2026-03-23T10:00:00.000000+00:00",
+    "last_executed_at": null,
+    "is_active": true
+  }
+]

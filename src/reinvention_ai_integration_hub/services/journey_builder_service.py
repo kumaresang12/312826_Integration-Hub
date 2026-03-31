@@ -261,6 +261,45 @@ class JourneyBuilderService:
                         last_user_content = msg.content or ""
                         break
 
+                # ── USER-INPUT GATE: check before approval intent detection ──────
+                # If a step is paused waiting for user input, the entire message
+                # IS the input — no intent detection required.
+                try:
+                    _tc = get_temporal_client()
+                    _status = await _tc.query_status(active_wf_id)
+                    _step_waiting_input = _status.get("awaiting_user_input_for")
+                    if _step_waiting_input and last_user_content:
+                        _user_input_payload: dict = {"user_response": last_user_content}
+                        if request.attached_files:
+                            _user_input_payload["attached_files"] = request.attached_files
+                            logger.info(
+                                f"Including {len(request.attached_files)} attached file(s) "
+                                f"in user_input signal for step '{_step_waiting_input}'"
+                            )
+                        await _tc.send_user_input(
+                            active_wf_id,
+                            step_id=_step_waiting_input,
+                            user_input=_user_input_payload,
+                        )
+                        _pending_meta = _status.get("pending_user_input_meta") or {}
+                        _step_label = _pending_meta.get("step_name") or _step_waiting_input
+                        logger.info(
+                            f"User input routed for step '{_step_label}' "
+                            f"in workflow {active_wf_id}"
+                        )
+                        _ack = {
+                            "type": "content",
+                            "content": (
+                                f"\u2705 Input received for **{_step_label}**. "
+                                "Resuming execution\u2026"
+                            ),
+                        }
+                        yield f"data: {json.dumps(_ack)}\n\n"
+                        return
+                except Exception as _ui_err:
+                    logger.warning(f"User-input signal routing failed: {_ui_err}")
+                # ────────────────────────────────────────────────────────────────
+
                 decision_intent = await self._intent_detector.detect_step_decision_intent(
                     last_user_content, tenant_config
                 )
@@ -438,8 +477,21 @@ class JourneyBuilderService:
                                 # Emit plan_approved agent_activity event
                                 yield _emitter.plan_approved()
 
-                                # Re-use execution payload from conversation context
+                                # Re-use execution payload from conversation context.
+                                # Fallback to workflow-stored payload when history extraction misses.
                                 execution_payload = self._extract_matching_payload(request.messages)
+                                if not execution_payload:
+                                    _wf_payload = getattr(current_wf, "execution_payload", None)
+                                    if (
+                                        isinstance(_wf_payload, dict)
+                                        and isinstance(_wf_payload.get("matches"), list)
+                                        and len(_wf_payload["matches"]) > 0
+                                    ):
+                                        execution_payload = _wf_payload
+                                        logger.info(
+                                            "[PLANNING] Workflow %s — using stored execution_payload during approval fallback",
+                                            workflow_id,
+                                        )
 
                                 # Emit planning_approved event (standard envelope).
                                 _pa_data: dict = {
@@ -620,6 +672,18 @@ class JourneyBuilderService:
                                             f"Auto-approve failed for {_guard_wf_id}: {_auto_approve_err}"
                                         )
                                 matching_payload = self._extract_matching_payload(request.messages)
+                                if not matching_payload:
+                                    _wf_payload = getattr(_exec_guard_wf, "execution_payload", None)
+                                    if (
+                                        isinstance(_wf_payload, dict)
+                                        and isinstance(_wf_payload.get("matches"), list)
+                                        and len(_wf_payload["matches"]) > 0
+                                    ):
+                                        matching_payload = _wf_payload
+                                        logger.info(
+                                            "[PLANNING] Workflow %s — using stored execution_payload for execute intent",
+                                            _guard_wf_id,
+                                        )
                                 if matching_payload:
                                     logger.info(
                                         f"APPROVED workflow {_guard_wf_id} — routing to executor "
@@ -1158,13 +1222,16 @@ class JourneyBuilderService:
                 #
                 # State rules (no turn-counting — purely content-based):
                 #
-                #  Plan steps + no existing plan on workflow
-                #    → FIRST plan generation (draft).
+                #  Plan steps + no existing plan + context form present
+                #    → FIRST plan generation (draft) with context gathering ahead.
                 #      Run agent matching, embed payload, show draft to user.
-                #      State stays THINKING regardless of whether a form is present.
+                #      State stays THINKING so context questions can follow.
                 #
-                #  Plan steps + existing plan on workflow + no form in current response
-                #    → FINAL plan (or revised plan after rejection).
+                #  Plan steps + no context form (regardless of existing plan)
+                #    → FINAL plan. Either:
+                #        a) First plan from a workflow with no context gathering
+                #           (e.g. ART Digital Twin fixed workflow), OR
+                #        b) Revised plan after context gathering / rejection.
                 #      Run fresh agent matching, embed NEW payload, advance to PLAN_READY.
                 #
                 #  Form present (with or without plan steps)
@@ -1188,7 +1255,7 @@ class JourneyBuilderService:
                     )
 
                 if wf.state == WorkflowState.THINKING:
-                    if _plan_steps_current and not _has_existing_plan:
+                    if _plan_steps_current and not _has_existing_plan and _has_context_form:
                         # ── DRAFT: first time a plan has been generated ───────────
                         # No existing plan on workflow → this is the initial draft.
                         # Always stay THINKING. Show plan + run agent matching so
@@ -1241,16 +1308,17 @@ class JourneyBuilderService:
                         yield _emitter.thinking_in_progress()
 
                     elif (
-                        _plan_steps_current and _has_existing_plan and not _has_context_form
+                        _plan_steps_current and not _has_context_form
                     ):
                         # ── FINAL / REVISED PLAN ──────────────────────────────────
-                        # Existing plan on workflow, plan steps in this
-                        # response, no context form → this is the final (or revised)
-                        # plan after context gathering or rejection.
+                        # Plan steps in this response, no context form.
+                        # Covers both: (a) first plan from a no-context workflow
+                        # (e.g. ART Digital Twin), and (b) revised plan after
+                        # context gathering or rejection.
                         # Run fresh agent matching and advance to PLAN_READY.
                         logger.info(
                             "[PLANNING] Workflow %s — FINAL/REVISED plan (%d steps), "
-                            "existing plan present, no form → validating before agent matching",
+                            "no context form → validating before agent matching",
                             wf.id,
                             len(_plan_steps_current),
                         )

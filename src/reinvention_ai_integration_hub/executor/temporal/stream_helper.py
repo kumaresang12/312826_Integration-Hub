@@ -177,6 +177,33 @@ class TemporalExecutionStreamHelper:
             # ──────────────────────────────────────────────────────────────────
 
             # 2. Serialize plan for Temporal (Pydantic → dict)
+            # Aggressively trim agent_metadata per step to stay under Temporal's
+            # 512 KB SDK warning limit and 4 MB gRPC hard limit.
+            #
+            # Keys kept — only what activities.py/_resolve_agent_from_metadata needs:
+            #   agentId, agentName, agentType, provider  → ResolvedAgent identity
+            #   runtime                                  → http_config + schemas used
+            #                                              by _prepare_request_body /
+            #                                              _extract_output_using_schema
+            #   apiBase, apiEndpoint                     → legacy URL fallbacks
+            #
+            # Keys dropped:
+            #   configJson        — large legacy blob; only used for temperature/
+            #                       max_tokens in LiteLLM path (defaults are fine)
+            #   skills            — not read during activity execution
+            #   supportedInputModes / supportedOutputModes — not read during execution
+            #   description       — not needed at runtime
+            #   version, isActive — informational only
+            _AGENT_META_KEEP = {
+                "agentId", "agentName", "agentType", "provider",
+                "runtime", "apiBase", "apiEndpoint",
+            }
+            for _step in plan.steps:
+                if _step.agent_metadata:
+                    _step.agent_metadata = {
+                        k: v for k, v in _step.agent_metadata.items()
+                        if k in _AGENT_META_KEEP
+                    }
             plan_dict = plan.model_dump(mode="json")
 
             # 3. Ensure we have a connected Temporal client
@@ -201,6 +228,13 @@ class TemporalExecutionStreamHelper:
             # 5. Poll for events and stream as SSE
             last_event_index = 0
             terminal_states = {"success", "failed"}
+            # Track consecutive query failures so we can distinguish a workflow
+            # that is paused waiting for user input (queries fail transiently)
+            # from a workflow that has died entirely.
+            # After MAX_CONSECUTIVE_FAILURES we give up and end the stream.
+            MAX_CONSECUTIVE_FAILURES = 20   # 20 × 2 s = 40 s of no response
+            consecutive_failures = 0
+            last_known_status = "running"
 
             while True:
                 await asyncio.sleep(self._poll_interval_s)
@@ -208,24 +242,44 @@ class TemporalExecutionStreamHelper:
                 # Query for new events
                 events = await self.temporal_client.query_events(workflow_id)
 
-                # Yield only new events (events we haven't sent yet)
-                for event in events[last_event_index:]:
-                    sse_str = self._format_event_as_sse(event)
-                    if sse_str:
-                        yield sse_str
-                    last_event_index = event.get("event_index", last_event_index) + 1
-
-                # Check if workflow has reached a terminal state
-                status = await self.temporal_client.query_status(workflow_id)
-                current_status = status.get("status", "running")
-
-                if current_status in terminal_states:
-                    # One final poll to catch any remaining events
-                    events = await self.temporal_client.query_events(workflow_id)
+                if events is not None:
+                    consecutive_failures = 0
+                    # Yield only new events (events we haven't sent yet)
                     for event in events[last_event_index:]:
                         sse_str = self._format_event_as_sse(event)
                         if sse_str:
                             yield sse_str
+                        last_event_index = event.get("event_index", last_event_index) + 1
+                else:
+                    consecutive_failures += 1
+                    logger.debug(
+                        f"Query failure {consecutive_failures}/{MAX_CONSECUTIVE_FAILURES} "
+                        f"for {workflow_id} — workflow may be paused waiting for input"
+                    )
+                    if consecutive_failures >= MAX_CONSECUTIVE_FAILURES:
+                        logger.error(
+                            f"Workflow {workflow_id} unreachable after "
+                            f"{MAX_CONSECUTIVE_FAILURES} consecutive query failures — "
+                            "ending stream"
+                        )
+                        break
+                    # Keep polling — don't end the stream on transient query failures
+                    continue
+
+                # Check if workflow has reached a terminal state
+                status = await self.temporal_client.query_status(workflow_id)
+                current_status = status.get("status", last_known_status)
+                if current_status not in ("unknown", ""):
+                    last_known_status = current_status
+
+                if last_known_status in terminal_states:
+                    # One final poll to catch any remaining events
+                    events = await self.temporal_client.query_events(workflow_id)
+                    if events:
+                        for event in events[last_event_index:]:
+                            sse_str = self._format_event_as_sse(event)
+                            if sse_str:
+                                yield sse_str
                     break
 
         except Exception as e:
@@ -380,12 +434,41 @@ class TemporalExecutionStreamHelper:
         We reconstruct a StepEvent via model_validate and pass it to the shared
         event_formatter — producing byte-identical SSE to the local executor path.
 
+        ``step_waiting_for_input`` events are intercepted here and emitted as a
+        ``user_input_required`` SSE payload so the Canvas UI can render an
+        input prompt box without knowing about Temporal internals.
+
         Args:
             event: Serialized StepEvent dict from workflow state (includes event_index)
 
         Returns:
             SSE-formatted event string
         """
+        # ── Special handling: user-input gate pause ──────────────────────────
+        event_type = event.get("type", "")
+        if event_type == "step_waiting_for_input":
+            hitl_ctx = event.get("hitl_context") or {}
+            step = event.get("step") or {}
+            user_input_event = {
+                "type": "user_input_required",
+                "step_id": hitl_ctx.get("step_id") or step.get("step_id"),
+                "step_name": hitl_ctx.get("step_name") or step.get("name"),
+                "prompt": hitl_ctx.get("prompt") or event.get("message", "Please provide input to continue."),
+                "input_schema": hitl_ctx.get("input_schema"),       # None = free text
+                "timestamp": event.get("timestamp"),
+                # Also include as an assistant message so chat UI can display it
+                "message": {
+                    "role": "assistant",
+                    "content": (
+                        f"\u23f8\ufe0f **Step paused — input required**\n\n"
+                        f"{hitl_ctx.get('prompt') or event.get('message', '')}\n\n"
+                        "_Type your response and press Enter to continue execution._"
+                    ),
+                },
+            }
+            return f"data: {json.dumps(user_input_event)}\n\n"
+        # ────────────────────────────────────────────────────────────────────
+
         try:
             step_event = StepEvent.model_validate(event)
             return format_step_event_as_sse(step_event, self.tenant_id)
@@ -455,6 +538,9 @@ class TemporalExecutionStreamHelper:
                     "agent_used": result.get("agent_used"),
                     "metadata": result.get("metadata", {}),
                 }
+                if result.get("structured_output"):
+                    lifecycle_event["result"]["structured_output"] = result["structured_output"]
+                    lifecycle_event["structured_output"] = result["structured_output"]
                 if result.get("output"):
                     lifecycle_event["step_output"] = result["output"]
 

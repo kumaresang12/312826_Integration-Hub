@@ -34,6 +34,7 @@ class StepEventType(str, Enum):
     # HITL event types
     EXECUTION_AWAITING_SELECTION = "execution_awaiting_selection"
     STEP_AWAITING_APPROVAL = "step_awaiting_approval"
+    STEP_WAITING_FOR_INPUT = "step_waiting_for_input"
 
 
 class NormalizedStep(BaseModel):
@@ -58,6 +59,23 @@ class NormalizedStep(BaseModel):
     is_parallelizable: bool = Field(
         True,
         description="Whether this step can run concurrently with peer steps in the same wave",
+    )
+    requires_user_input: bool = Field(
+        False,
+        description="Whether this step must pause and collect user input before the agent is called",
+    )
+    user_input_prompt: str | None = Field(
+        None,
+        description="Question/prompt shown to the user when collecting input for this step",
+    )
+    user_input_schema: dict[str, Any] | None = Field(
+        None,
+        description="Optional JSON schema describing expected input fields (None = free text)",
+    )
+    collected_user_input: dict[str, Any] | None = Field(
+        None,
+        description="User-provided input collected at runtime; populated by the workflow gate "
+        "before the step executes and merged into the agent request payload.",
     )
     agent_metadata: dict[str, Any] = Field(
         default_factory=dict,
@@ -131,8 +149,11 @@ class StepResult(BaseModel):
     status: ExecutionStatus = Field(..., description="Execution status")
     output: str | None = Field(None, description="Agent output/response")
     error: str | None = Field(None, description="Error message if failed")
-    output: str | None = Field(None, description="Agent output/response")
-    error: str | None = Field(None, description="Error message if failed")
+    structured_output: dict[str, Any] | None = Field(
+        None,
+        description="Structured output extracted using the agent's output_schema. "
+        "Contains all fields defined in the schema with their values from the agent response.",
+    )
     duration_ms: int = Field(..., description="Execution duration in milliseconds")
     agent_used: str | None = Field(None, description="Agent ID that executed this step")
     metadata: dict[str, Any] = Field(default_factory=dict, description="Additional result metadata")

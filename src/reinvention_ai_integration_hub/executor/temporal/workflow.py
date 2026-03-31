@@ -96,6 +96,19 @@ class JourneyExecutionWorkflow:
         self._step_done_events: dict[str, asyncio.Event] = {}
         self._serial_lock: asyncio.Lock = asyncio.Lock()
         self._step_results: dict[str, str] = {}
+        # ── User-input gate state ────────────────────────────────────────────
+        self._pending_user_inputs: dict[str, asyncio.Event] = {}
+        self._collected_user_inputs: dict[str, Any] = {}
+        self._awaiting_user_input_for: str | None = None
+        self._pending_input_meta: dict[str, Any] = {}
+        # NOTE: sequencing of user-input steps is enforced by the concurrency
+        # semaphore (acquired BEFORE any user-input wait in throttled_execute).
+        # With MAX_CONCURRENT_ACTIVITIES=1 only one step can be in-flight at a
+        # time — whether waiting for user input OR executing its activity.
+        # Full serialized StepResult for each completed step, keyed by step_id.
+        # Passed as previous_results to downstream steps so they can read prior
+        # structured_output fields (e.g. conversation_id) into their request body.
+        self._completed_step_results: dict[str, dict[str, Any]] = {}
 
     @workflow.run
     async def run(
@@ -247,7 +260,10 @@ class JourneyExecutionWorkflow:
 
         try:
             # ── Launch all steps with concurrency limiting ────────────────
-            async def execute_step_with_tracking(step_dict: dict[str, Any]):
+            async def execute_step_with_tracking(
+                step_dict: dict[str, Any],
+                previous_results: list[dict[str, Any]] | None = None,
+            ):
                 """Execute a single step and track events."""
                 step_id = step_dict.get("step_id", "unknown")
                 step_name = step_dict.get("name", "Unnamed Step")
@@ -265,7 +281,7 @@ class JourneyExecutionWorkflow:
                 try:
                     step_result = await workflow.execute_activity(
                         resolve_and_execute_step,
-                        args=[step_dict, tenant_id, execution_id, []],
+                        args=[step_dict, tenant_id, execution_id, previous_results or []],
                         activity_id=_sanitize_activity_id(step_dict),
                         # Covers 3 attempts × (agent call ≤ ~5 min) + backoff headroom.
                         start_to_close_timeout=timedelta(minutes=20),
@@ -282,6 +298,9 @@ class JourneyExecutionWorkflow:
                             non_retryable_error_types=["NonRetryableStepError"],
                         ),
                     )
+
+                    # Always store full result so downstream deps can read prior outputs.
+                    self._completed_step_results[step_id] = step_result
 
                     step_status = step_result.get("status", "failed")
 
@@ -453,55 +472,159 @@ class JourneyExecutionWorkflow:
                         _mark_done("skipped")
                         return skip_result
 
-                # ── 5+6. Acquire locks then execute ───────────────────────────
-                # Non-parallelizable steps take the serial lock first so at most
-                # one of them runs at a time.  Parallelizable steps skip the lock.
-                result: dict[str, Any]
-                if not is_parallelizable:
-                    async with self._serial_lock:
-                        workflow.logger.info(
-                            f"Serial lock acquired for non-parallelizable step: {step_id}"
-                        )
-                        async with semaphore:
-                            result = await execute_step_with_tracking(step_dict)
-                else:
-                    async with semaphore:
-                        workflow.logger.info(f"Acquiring slot to execute: {step_id} ({step_name})")
-                        result = await execute_step_with_tracking(step_dict)
-                        workflow.logger.info(f"Released slot for: {step_id}")
+                # ── 4.5 Detect user-input requirement ────────────────────────
+                # Config can come from:
+                #   a) step_dict["requires_user_input"] (set by normalizer)
+                #   b) agent_metadata.runtime.http_config.user_input.required
+                _agent_meta = step_dict.get("agent_metadata") or {}
+                _ui_cfg = (
+                    (_agent_meta.get("runtime") or {})
+                    .get("http_config", {})
+                    .get("user_input", {})
+                )
+                _requires_input = step_dict.get("requires_user_input", False) or _ui_cfg.get("required", False)
 
-                # ── 7. Record outcome and release done-event ──────────────────
-                result_status = result.get("status") if isinstance(result, dict) else "unknown"
-                _mark_done(result_status if result_status in ("success", "failed") else "failed")
+                if _requires_input:
+                    _prompt = (
+                        step_dict.get("user_input_prompt")
+                        or _ui_cfg.get("prompt")
+                        or f"Please provide your input for step '{step_name}' to continue execution."
+                    )
+                    _input_schema = step_dict.get("user_input_schema") or _ui_cfg.get("input_schema")
+                    _timeout_hours = _ui_cfg.get("timeout_hours", 24)
 
-                # ── 8. HITL post-execution review gate ────────────────────────
-                if hitl and hitl.approval_mode == "post":
-                    if result_status == "success":
-                        decision = await self._hitl.wait_for_step_approval(step_dict, "post")
-                        if decision.decision == "rejected":
-                            # Soft failure: mark rejected but do NOT set _abort_flag
-                            self._steps_failed += 1
-                            self._steps_completed = max(0, self._steps_completed - 1)
-                            self._emit_event(
-                                StepEvent(
-                                    type=StepEventType.STEP_FAILED,
-                                    step=NormalizedStep.model_validate(step_dict),
-                                    message=(
-                                        f"Rejected by human reviewer: "
-                                        f"{decision.comment or 'No comment'}"
-                                    ),
-                                )
+                # ── 5. Acquire concurrency semaphore FIRST ────────────────────
+                # The semaphore is acquired here — BEFORE any user-input wait —
+                # so that steps queue up in order and a step waiting for user
+                # input holds its slot.  With MAX_CONCURRENT_ACTIVITIES=1 this
+                # guarantees strictly sequential execution: no other step can
+                # proceed (execute or prompt the user) while this step is either
+                # waiting for user input or running its activity.
+                #
+                # Non-parallelizable steps also take the serial lock (inside the
+                # semaphore) to serialise their activity execution independently
+                # of any parallel chains that may exist.
+                async with semaphore:
+                    workflow.logger.info(
+                        f"Semaphore slot acquired for step: {step_id} ({step_name})"
+                    )
+
+                    # ── 5.5 User-input wait (while holding semaphore slot) ────
+                    if _requires_input:
+                        # Register a fresh wait event for THIS step
+                        _input_event = asyncio.Event()
+                        self._pending_user_inputs[step_id] = _input_event
+                        self._awaiting_user_input_for = step_id
+                        self._pending_input_meta[step_id] = {
+                            "step_id": step_id,
+                            "step_name": step_name,
+                            "prompt": _prompt,
+                            "input_schema": _input_schema,
+                        }
+
+                        # Emit SSE event so Canvas UI shows the input-prompt card
+                        self._emit_event(
+                            StepEvent(
+                                type=StepEventType.STEP_WAITING_FOR_INPUT,
+                                step=NormalizedStep.model_validate(step_dict),
+                                message=_prompt,
+                                hitl_context=self._pending_input_meta[step_id],
                             )
-                            if isinstance(result, dict):
-                                result["status"] = "failed"
-                                result["error"] = (
-                                    f"Human reviewer rejected: {decision.comment or 'No comment'}"
-                                )
-                            workflow.logger.info(f"Step {step_id} output rejected by reviewer")
-                            # Update cached result status after post-rejection
-                            self._step_results[step_id] = "failed"
+                        )
+                        workflow.logger.info(
+                            f"Step {step_id} paused — waiting for user input "
+                            f"(timeout={_timeout_hours}h, semaphore held)"
+                        )
 
-                return result
+                        # Block until user_input_signal arrives or timeout
+                        try:
+                            await workflow.wait_condition(
+                                lambda sid=step_id: self._pending_user_inputs[sid].is_set()  # type: ignore[return-value]
+                                if sid in self._pending_user_inputs else True,
+                                timeout=timedelta(hours=_timeout_hours),
+                            )
+                        except TimeoutError:
+                            workflow.logger.warning(
+                                f"User input timeout for step {step_id} after {_timeout_hours}h — "
+                                "proceeding without user input"
+                            )
+
+                        # Attach collected input to step_dict so activity can use it
+                        _collected = self._collected_user_inputs.get(step_id, {})
+                        step_dict = {**step_dict, "collected_user_input": _collected}
+
+                        # Clear gate tracking state
+                        self._pending_user_inputs.pop(step_id, None)
+                        self._pending_input_meta.pop(step_id, None)
+                        if self._awaiting_user_input_for == step_id:
+                            self._awaiting_user_input_for = None
+
+                        workflow.logger.info(
+                            f"Step {step_id} resuming — received user input: {list(_collected.keys())}"
+                        )
+
+                    # ── 6. Execute the step activity ──────────────────────────
+                    # Pass ALL previously completed step results (in execution
+                    # order) so the activity can inject prior outputs — e.g.
+                    # conversation_id or assistant_message — into the request
+                    # body via _prepare_request_body.  With MAX_CONCURRENT=1
+                    # the dict values are always in sequential execution order.
+                    # Declared-deps-only filtering is intentionally removed: the
+                    # payload builder only uses fields that match input_schema so
+                    # passing extra results is safe and backwards-compatible.
+                    #
+                    # `output` (raw LLM text) is stripped from previous results
+                    # before passing them as activity input to keep the gRPC
+                    # payload well under Temporal's 4 MB limit.  Downstream
+                    # steps only need structured_output + status metadata.
+                    dep_prev_results: list[dict[str, Any]] = [
+                        {k: v for k, v in r.items() if k != "output"}
+                        for r in self._completed_step_results.values()
+                    ]
+
+                    result: dict[str, Any]
+                    if not is_parallelizable:
+                        async with self._serial_lock:
+                            workflow.logger.info(
+                                f"Serial lock acquired for non-parallelizable step: {step_id}"
+                            )
+                            result = await execute_step_with_tracking(step_dict, dep_prev_results)
+                    else:
+                        result = await execute_step_with_tracking(step_dict, dep_prev_results)
+                        workflow.logger.info(f"Semaphore slot released for: {step_id}")
+
+                    # ── 7. Record outcome and release done-event ──────────────
+                    result_status = result.get("status") if isinstance(result, dict) else "unknown"
+                    _mark_done(result_status if result_status in ("success", "failed") else "failed")
+
+                    # ── 8. HITL post-execution review gate ────────────────────
+                    if hitl and hitl.approval_mode == "post":
+                        if result_status == "success":
+                            decision = await self._hitl.wait_for_step_approval(step_dict, "post")
+                            if decision.decision == "rejected":
+                                # Soft failure: mark rejected but do NOT set _abort_flag
+                                self._steps_failed += 1
+                                self._steps_completed = max(0, self._steps_completed - 1)
+                                self._emit_event(
+                                    StepEvent(
+                                        type=StepEventType.STEP_FAILED,
+                                        step=NormalizedStep.model_validate(step_dict),
+                                        message=(
+                                            f"Rejected by human reviewer: "
+                                            f"{decision.comment or 'No comment'}"
+                                        ),
+                                    )
+                                )
+                                if isinstance(result, dict):
+                                    result["status"] = "failed"
+                                    result["error"] = (
+                                        f"Human reviewer rejected: {decision.comment or 'No comment'}"
+                                    )
+                                workflow.logger.info(f"Step {step_id} output rejected by reviewer")
+                                # Update cached result status after post-rejection
+                                self._step_results[step_id] = "failed"
+
+                    return result
 
             for step_dict in steps:
                 task = asyncio.create_task(throttled_execute(step_dict))
@@ -611,6 +734,34 @@ class JourneyExecutionWorkflow:
         """Signal: approve or reject a paused step."""
         self._hitl.handle_approval_signal(decision)
 
+    @workflow.signal
+    async def user_input_signal(self, payload: dict[str, Any]) -> None:
+        """
+        Signal: deliver user-provided input for a step that is waiting.
+
+        Expected payload::
+
+            {
+                "step_id": "Step: 2",
+                "user_input": {"user_response": "..."}   # or any structured dict
+            }
+        """
+        step_id = payload.get("step_id", "")
+        user_input = payload.get("user_input") or {}
+        if not step_id:
+            workflow.logger.warning("user_input_signal received without step_id — ignoring")
+            return
+
+        self._collected_user_inputs[step_id] = user_input
+        ev = self._pending_user_inputs.get(step_id)
+        if ev:
+            ev.set()
+        if self._awaiting_user_input_for == step_id:
+            self._awaiting_user_input_for = None
+        workflow.logger.info(
+            f"user_input_signal received for step {step_id}: fields={list(user_input.keys())}"
+        )
+
     @workflow.query
     def get_events(self) -> list[dict[str, Any]]:
         """
@@ -638,7 +789,25 @@ class JourneyExecutionWorkflow:
             # HITL state (used by intent detectors in execution_orchestrator)
             "awaiting_selection": self._hitl.awaiting_selection,
             "awaiting_approval_for": self._hitl.awaiting_approval_for,
+            # User-input gate state
+            "awaiting_user_input_for": self._awaiting_user_input_for,
+            "pending_user_input_meta": self._pending_input_meta.get(self._awaiting_user_input_for)
+            if self._awaiting_user_input_for else None,
         }
+
+    @workflow.query
+    def get_pending_input_request(self) -> dict[str, Any] | None:
+        """
+        Query handler: return the step currently waiting for user input.
+
+        Returns a dict with ``step_id``, ``step_name``, ``prompt``, and
+        ``input_schema``, or ``None`` if no step is currently waiting.
+        Canvas UI and JourneyBuilderService use this to determine when to
+        show an input box and how to route the next user message.
+        """
+        if self._awaiting_user_input_for:
+            return self._pending_input_meta.get(self._awaiting_user_input_for)
+        return None
 
     @workflow.update
     def get_live_state(self) -> dict[str, Any]:
@@ -682,9 +851,70 @@ class JourneyExecutionWorkflow:
     def _emit_event(self, event: StepEvent) -> None:
         """
         Serialize a StepEvent and record it for query-based retrieval.
+
+        Stored events must stay small: the entire ``_events`` list is returned
+        by the ``get_events`` query handler. With 15 steps the total must stay
+        well under Temporal's 512 KB query-response limit.
+
+        Strategy:
+        • ``result.structured_output``      — keep only the primary display field
+                                              (assistant_message / md_content etc.);
+                                              value NOT trimmed — activity already
+                                              caps it at 16 KB
+        • ``result.output``                 — set to the primary display value so
+                                              event_formatter.py can populate
+                                              ``step_output`` for the UI; capped at
+                                              4 KB (display only)
+        • ``result.metadata.raw_agent_response`` — drop entirely (full HTTP body)
+        • ``step.agent_metadata``           — drop entirely (large runtime/schema blobs)
         """
         serialized = event.model_dump(mode="json")
         # Override with workflow-safe (deterministic) time source
         serialized["timestamp"] = workflow.now().isoformat()
         serialized["event_index"] = len(self._events)
+
+        _DISPLAY_KEYS = (
+            "assistant_message", "md_content", "html_content",
+            "message", "content", "response", "text", "answer",
+        )
+        _MAX_OUTPUT_DISPLAY = 4_000  # 4 KB — enough to display in UI
+
+        # ── Trim result fields ────────────────────────────────────────────────
+        if isinstance(serialized.get("result"), dict):
+            result = serialized["result"]
+
+            # Resolve primary display value from structured_output
+            primary_display: str | None = None
+            if isinstance(result.get("structured_output"), dict):
+                so = result["structured_output"]
+                for key in _DISPLAY_KEYS:
+                    if key in so and isinstance(so[key], str) and so[key]:
+                        primary_display = so[key]
+                        # Keep only this one field — others are not rendered by UI
+                        result["structured_output"] = {key: so[key]}
+                        break
+                else:
+                    for k, v in so.items():
+                        if isinstance(v, str) and v:
+                            primary_display = v
+                            result["structured_output"] = {k: v}
+                            break
+                    else:
+                        result.pop("structured_output", None)
+
+            # Set output to primary display value (capped for size).
+            # event_formatter uses result.output to populate step_output for the UI.
+            if primary_display:
+                result["output"] = primary_display[:_MAX_OUTPUT_DISPLAY]
+            elif result.get("output") and len(result["output"]) > _MAX_OUTPUT_DISPLAY:
+                result["output"] = result["output"][:_MAX_OUTPUT_DISPLAY]
+
+            # Drop raw HTTP body stored in metadata
+            if isinstance(result.get("metadata"), dict):
+                result["metadata"].pop("raw_agent_response", None)
+
+        # ── Strip agent_metadata from step (large runtime/schema blobs) ──────
+        if isinstance(serialized.get("step"), dict):
+            serialized["step"].pop("agent_metadata", None)
+
         self._events.append(serialized)
