@@ -50,7 +50,6 @@ logger = logging.getLogger(__name__)
 
 _ENV_VAR_PATTERN = re.compile(r"\$\{(\w+)\}")
 
-
 def _interpolate_env_vars(raw: str) -> str:
     """Replace ``${VAR_NAME}`` placeholders with environment variable values."""
 
@@ -59,7 +58,6 @@ def _interpolate_env_vars(raw: str) -> str:
         return os.getenv(var, match.group(0))
 
     return _ENV_VAR_PATTERN.sub(_replacer, raw)
-
 
 def load_context_builder_config() -> ContextBuilderConfig:
     """Load and validate the Context Builder configuration.
@@ -103,11 +101,9 @@ def load_context_builder_config() -> ContextBuilderConfig:
     )
     return config
 
-
 # ---------------------------------------------------------------------------
 # Journey phase detection
 # ---------------------------------------------------------------------------
-
 
 def detect_journey_phase(
     *,
@@ -123,23 +119,30 @@ def detect_journey_phase(
 
     Decision tree (evaluated top-to-bottom, first match wins):
       1. ``replan_mode`` is True → REPLAN
-      2. ``is_first_turn`` or no workflow/plan yet → INDICATIVE_JOURNEY
+      2. ``is_first_turn`` (and no workflow yet) → INDICATIVE_JOURNEY
       3. Last assistant message contains a context-gathering form → CONTEXT_GATHERING
-      4. Otherwise → REFINED_JOURNEY
+      4. Workflow has a plan → REFINED_JOURNEY
+      5. Otherwise (no plan yet, but context gathering in progress) → CONTEXT_GATHERING
     """
     if replan_mode:
         return JourneyPhase.REPLAN
 
-    if is_first_turn or workflow is None or workflow.plan is None:
+    # Only treat as INDICATIVE_JOURNEY on the actual first turn
+    if is_first_turn and (workflow is None or workflow.plan is None):
         return JourneyPhase.INDICATIVE_JOURNEY
 
+    # Check if assistant is asking context-gathering questions
     if messages:
         last_assistant = _get_last_assistant_content(messages)
         if last_assistant and _has_context_gathering_form(last_assistant):
             return JourneyPhase.CONTEXT_GATHERING
 
-    return JourneyPhase.REFINED_JOURNEY
+    # If workflow has a plan, we're refining it
+    if workflow is not None and workflow.plan is not None:
+        return JourneyPhase.REFINED_JOURNEY
 
+    # No plan yet but not first turn → must be mid-context-gathering
+    return JourneyPhase.CONTEXT_GATHERING
 
 def _get_last_assistant_content(messages: list[ChatMessage]) -> str | None:
     """Return the text content of the most recent assistant message."""
@@ -154,7 +157,6 @@ def _get_last_assistant_content(messages: list[ChatMessage]) -> str | None:
                     if isinstance(block, dict)
                 )
     return None
-
 
 def _has_context_gathering_form(content: str) -> bool:
     """Lightweight check for a context-gathering form in assistant output.
@@ -180,11 +182,9 @@ def _has_context_gathering_form(content: str) -> bool:
 
     return False
 
-
 # ---------------------------------------------------------------------------
 # Context Builder Service
 # ---------------------------------------------------------------------------
-
 
 class ContextBuilderService:
     """Retrieves journey context from Enterprise Memory collections.
@@ -1006,17 +1006,16 @@ INSTRUCTIONS: Copy this EXACT plan into your Turn 1 response.
 
         return formatted
 
-
 # ---------------------------------------------------------------------------
 # Singleton access
 # ---------------------------------------------------------------------------
 
 _instance: ContextBuilderService | None = None
 
-
 def get_context_builder_service() -> ContextBuilderService:
     """Get or create the singleton ContextBuilderService instance."""
     global _instance
     if _instance is None:
         _instance = ContextBuilderService()
-    return _instance
+    return _instance 
+

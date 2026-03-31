@@ -1284,14 +1284,14 @@ class JourneyBuilderService:
                     messages=request.messages,
                 )
                 _context_result = None
-                # _context_result = await self._retrieve_and_inject_journey_context(
-                #     request,
-                #     phase=_journey_phase,
-                #     subject_token=subject_token,
-                #     tenant_config=tenant_config,
-                #     transaction_id=transaction_id,
-                #     product_caller=product_caller,
-                # )
+                _context_result = await self._retrieve_and_inject_journey_context(
+                    request,
+                    phase=_journey_phase,
+                    subject_token=subject_token,
+                    tenant_config=tenant_config,
+                    transaction_id=transaction_id,
+                    product_caller=product_caller,
+                )
 
                 # Emit journey_source event based on whether sa_plan was found
                 if _context_result is not None and _context_result.method_one_retrieval:
