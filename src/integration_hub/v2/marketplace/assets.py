@@ -76,22 +76,37 @@ async def _fetch_tools(
     litellm_base: str,
     litellm_api_key: str | None,
 ) -> list[dict[str, Any]]:
-    """Discover tools from the LiteLLM MCP gateway and normalise them."""
-    gateway_url = f"{litellm_base.rstrip('/')}{_MCP_GATEWAY_SUFFIX}"
-    headers = _gateway_headers(litellm_api_key)
+    """Discover tools from the LiteLLM REST API endpoint."""
+    # Use REST API instead of MCP gateway (which returns 500 errors)
+    url = f"{litellm_base.rstrip('/')}/v1/mcp/tools"
+    headers: dict[str, str] = {}
+    if litellm_api_key:
+        headers["x-litellm-api-key"] = litellm_api_key
+    
     try:
-        async with (
-            streamablehttp_client(gateway_url, headers=headers) as (read_stream, write_stream, _),
-            ClientSession(read_stream, write_stream) as session,
-        ):
-            await session.initialize()
-            result = await session.list_tools()
+        async with httpx.AsyncClient() as client:
+            resp = await client.get(url, headers=headers, timeout=30.0)
+            resp.raise_for_status()
+            data = resp.json()
+            
+            # Response format: {"tools": [...]}
+            tools_list = data.get("tools", []) if isinstance(data, dict) else []
+            
+            if not isinstance(tools_list, list):
+                return []
+            
             return [
-                {"id": t.name, "name": t.name, "description": t.description or ""}
-                for t in result.tools
+                {
+                    "id": t.get("name", ""),
+                    "name": t.get("name", ""),
+                    "description": t.get("description", ""),
+                    "server": t.get("name", "").split("_-_")[0] if "_-_" in t.get("name", "") else "",
+                }
+                for t in tools_list
+                if isinstance(t, dict)
             ]
     except Exception:
-        _log.exception("Failed to fetch tools from MCP gateway at %s", gateway_url)
+        _log.exception("Failed to fetch tools from REST API at %s", url)
         return []
 
 

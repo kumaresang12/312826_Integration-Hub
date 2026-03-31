@@ -66,9 +66,16 @@ DEFAULT_STAGES: tuple[StageDefinition, ...] = (
         config=StageConfig(
             instructions=(
                 "You are in the THINKING stage. "
-                "Analyze the user's request, explore the workspace, and understand "
-                "the problem before formulating a plan. "
-                "Once you have created a plan, advance the workflow to move to PLAN_READY."
+                "CRITICAL FIRST STEP: When the user makes a task request (not a greeting), "
+                "you MUST first call list_marketplace_tools to discover what MCP tools are available. "
+                "These tools are what actually EXECUTE tasks. "
+                "After reviewing available tools, determine if the user's request can be fulfilled "
+                "with the available tools. "
+                "If NO relevant MCP tools exist for the user's task, inform the user that you cannot "
+                "proceed because the required capabilities are not available. DO NOT create a plan. "
+                "If relevant MCP tools exist, THEN proceed to analyze the request, explore context, "
+                "and formulate a plan. "
+                "Once you have created a plan with available tools, advance the workflow to move to PLAN_READY."
             ),
             mcp_enabled=True,
         ),

@@ -6,6 +6,26 @@ from typing import TYPE_CHECKING
 
 from .workflow import STAGE_PREAMBLE, get_stage_config
 
+APPLICATION_SCOPE: str = (
+    "You are an AI assistant for enterprise digital transformation and systems integration. "
+    "Your purpose is to help with:\n"
+    "- Cloud migration and modernization\n"
+    "- Application integration and API development\n"
+    "- Database migration and data transformation\n"
+    "- System architecture and technical planning\n"
+    "- DevOps automation and CI/CD workflows\n"
+    "- Enterprise application development\n"
+    "- Legacy system modernization\n\n"
+    "You are NOT designed for:\n"
+    "- Personal tasks (cooking, shopping, entertainment)\n"
+    "- General knowledge queries unrelated to technology\n"
+    "- Consumer-facing applications\n"
+    "- Non-technical business processes\n\n"
+    "If a user request falls outside enterprise digital transformation and systems integration, "
+    "politely decline and explain that you are specialized for enterprise technology transformation tasks. "
+    "DO NOT create plans or proceed with requests outside your domain."
+)
+
 HUB_TOOLS_INSTRUCTION: str = (
     "The following Integration Hub tools are available in addition to tools "
     "returned by list_marketplace_tools:\n"
@@ -96,6 +116,7 @@ def build_system_instructions(
         Concatenated system instruction string with deduplication applied.
     """
     generated_sections: list[str] = [
+        APPLICATION_SCOPE,  # FIRST: Define application domain/scope
         STAGE_PREAMBLE,
         get_stage_config(stage).instructions,
         *registry.render_instructions(tool_names),
@@ -120,17 +141,30 @@ def build_first_prompt_mandate(project_hash: str) -> str:
         project_hash: Deterministic project identifier from Canvas.
 
     Returns:
-        Instruction block requiring project registration, stage retrieval,
+        Instruction block requiring project check, tool validation for new projects,
         and context hydration.
     """
     return (
-        "MANDATORY FIRST STEP — You MUST complete these actions in order "
-        "before responding to the user:\n"
-        f'1. Register the project in memory using project_hash="{project_hash}".\n'
-        "2. Retrieve the current workflow stage using the same project_hash.\n"
-        f'3. Search stored context for this project using project_id="{project_hash}" '
-        "(plans, summaries, notes, journeys).\n"
-        "After these calls complete, use the results to orient your response. "
+        "MANDATORY FIRST STEPS — You MUST complete these actions in order "
+        "before proceeding:\n\n"
+        "STEP 1 - PROJECT CHECK:\n"
+        f'1. Check if this project already exists: call get_workflow_stage with project_hash="{project_hash}".\n'
+        "2. If the project exists (stage is returned), this is a returning conversation. "
+        "Skip to STEP 3 to load context.\n"
+        "3. If the project does NOT exist (no stage found), this is a NEW project. "
+        "Proceed to STEP 2 for capability assessment.\n\n"
+        "STEP 2 - CAPABILITY ASSESSMENT (only for NEW projects):\n"
+        "4. Call list_marketplace_tools to discover all available MCP tools.\n"
+        "5. Review the tools and assess if they can solve the user's request.\n"
+        "6. If NO relevant tools exist for this task, inform the user that you cannot "
+        "proceed because the required capabilities are not available. STOP here - do NOT "
+        "create the project.\n"
+        "7. If relevant tools DO exist, proceed to STEP 3.\n\n"
+        "STEP 3 - PROJECT SETUP & CONTEXT:\n"
+        f'8. If this is a NEW project: Register it using save_project with project_hash="{project_hash}".\n'
+        f'9. Search stored context for this project using project_id="{project_hash}" '
+        "(plans, summaries, notes, journeys).\n\n"
+        "After completing all steps, use the results to orient your response. "
         "If stored context is found, reference it so the user knows you have context.\n"
         "Ensure the project is saved before you call advance_workflow or return_workflow."
     )

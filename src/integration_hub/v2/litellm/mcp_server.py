@@ -62,29 +62,27 @@ async def _fetch_agents(
 async def _fetch_tools(
     litellm_base: str, auth_header: str | None = None
 ) -> list[dict[str, object]]:
-    """Discover tools from litellm's MCP gateway."""
-    gateway_url = f"{litellm_base}/mcp/"
-    headers: dict[str, str] | None = None
+    """Discover tools from litellm's REST API."""
+    rest_url = f"{litellm_base}/v1/mcp/tools"
+    headers: dict[str, str] = {"Content-Type": "application/json"}
     if auth_header:
-        headers = {"Authorization": auth_header}
+        headers["Authorization"] = auth_header
     try:
-        async with (
-            httpx.AsyncClient(headers=headers, timeout=60.0) as _http_client,
-            streamable_http_client(gateway_url, http_client=_http_client) as (read_stream, write_stream, _),
-            ClientSession(read_stream, write_stream) as session,
-        ):
-            await session.initialize()
-            result = await session.list_tools()
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            response = await client.get(rest_url, headers=headers)
+            response.raise_for_status()
+            data = response.json()
+            tools = data.get("tools", [])
             return [
                 {
-                    "name": t.name,
-                    "description": t.description or "",
-                    **({"meta": dict(t.meta)} if hasattr(t, "meta") and t.meta else {}),
+                    "name": t.get("name", ""),
+                    "description": t.get("description", ""),
+                    **({"meta": t.get("meta")} if t.get("meta") else {}),
                 }
-                for t in result.tools
+                for t in tools
             ]
     except Exception:
-        _log.exception("Failed to fetch tools from MCP gateway at %s", gateway_url)
+        _log.exception("Failed to fetch tools from REST API at %s", rest_url)
         return []
 
 
