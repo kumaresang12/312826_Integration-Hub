@@ -116,15 +116,19 @@ def _sanitize_messages_for_llm(messages: list[dict]) -> list[dict]:
     """
     Sanitize messages before sending to LLM by removing token-heavy display-only fields.
 
-    Specifically removes marketplaceInfo from any JSON blocks found in message content.
-    This is safe because marketplaceInfo is only used for UI display and does not
-    contribute to LLM reasoning.
+    Specifically:
+    - Removes marketplaceInfo from any JSON blocks found in message content.
+    - Strips <!-- EXECUTION_PAYLOAD --> HTML comments that contain full agent
+      matching data (agent cards, runtime configs, credentials). This data is
+      backend-only metadata used for execution routing and is not needed by
+      the LLM for conversation reasoning.
+    - Strips <!-- workflow_id: ... --> HTML comments (backend tracking only).
 
     Args:
         messages: List of message dicts from ChatCompletionRequest
 
     Returns:
-        Sanitized messages with marketplaceInfo stripped from JSON content
+        Sanitized messages with display-only / backend-only data stripped
     """
     sanitized = []
 
@@ -133,6 +137,27 @@ def _sanitize_messages_for_llm(messages: list[dict]) -> list[dict]:
         content = msg_copy.get("content", "")
 
         if isinstance(content, str) and content:
+            # ── Fix 1: Strip <!-- EXECUTION_PAYLOAD --> HTML comments ──
+            # These contain full agent-matching results (agent cards, runtime
+            # configs, API keys) appended by the backend for execution routing.
+            # The LLM does not need this data and it consumes huge token counts.
+            content = re.sub(
+                r"<!--\s*EXECUTION_PAYLOAD\s*```(?:json)?\s*[\s\S]*?```\s*-->",
+                "",
+                content,
+            )
+
+            # ── Fix 2: Strip <!-- workflow_id: ... --> HTML comments ──
+            # Backend tracking metadata not needed by the LLM.
+            content = re.sub(
+                r"<!--\s*workflow_id:\s*[^>]*?-->",
+                "",
+                content,
+            )
+
+            # Clean up any trailing whitespace left after stripping
+            content = content.rstrip()
+
             # Look for JSON blocks in the content (```json ... ``` or bare JSON)
             # Pattern 1: ```json ... ```
             def replace_json_block(match):

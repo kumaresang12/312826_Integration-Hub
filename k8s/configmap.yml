@@ -22,7 +22,8 @@ data:
 
   # Model Configuration
   CHAT_MODEL: "sonnet-4-5"
-  SUMMARIZATION_MODEL: "sonnet-4-5"
+  SUMMARIZATION_MODEL: "haiku-4-5"
+  AGENT_MATCHING_MODEL: "haiku-4-5"
 
   # Authentication
   ENABLE_API_KEY_AUTH: "true"
