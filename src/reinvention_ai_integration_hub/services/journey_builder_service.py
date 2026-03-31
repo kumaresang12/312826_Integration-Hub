@@ -1326,15 +1326,27 @@ class JourneyBuilderService:
                 # only needs the existing plan in conversation context to revise JSON.
                 # Injecting 21 tools allows LiteLLM to make server-side tool-call
                 # round-trips that contribute 4+ minutes of avoidable latency.
+                # Also disable MCP tools when Method1 returns a pre-synthesized sa_plan
+                # to prevent the LLM from overriding/refining the indicative journey.
+                # Uses existing method_one_retrieval flag from context_builder_config.json.
+                _skip_mcp_for_method1 = (
+                    _context_result is not None
+                    and _context_result.method_one_retrieval
+                    and _context_result.has_sa_plan
+                )
                 _connector = MCPConnector(
                     tenant_config=tenant_config,
                     transaction_id=transaction_id,
                     product_caller=product_caller,
-                    include_mcp_tools=not _replan_mode,
+                    include_mcp_tools=not _replan_mode and not _skip_mcp_for_method1,
                 )
                 if _replan_mode:
                     logger.info(
                         "[PLANNING] Re-planning mode: MCP tools disabled for streaming LLM call"
+                    )
+                if _skip_mcp_for_method1:
+                    logger.info(
+                        "[PLANNING] Method1 sa_plan present: MCP tools disabled to preserve indicative journey"
                     )
                 _response_builder = StreamResponseBuilder(
                     tenant_id=tenant_id,

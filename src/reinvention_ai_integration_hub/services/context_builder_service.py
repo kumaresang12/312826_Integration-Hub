@@ -50,6 +50,7 @@ logger = logging.getLogger(__name__)
 
 _ENV_VAR_PATTERN = re.compile(r"\$\{(\w+)\}")
 
+
 def _interpolate_env_vars(raw: str) -> str:
     """Replace ``${VAR_NAME}`` placeholders with environment variable values."""
 
@@ -58,6 +59,7 @@ def _interpolate_env_vars(raw: str) -> str:
         return os.getenv(var, match.group(0))
 
     return _ENV_VAR_PATTERN.sub(_replacer, raw)
+
 
 def load_context_builder_config() -> ContextBuilderConfig:
     """Load and validate the Context Builder configuration.
@@ -101,9 +103,11 @@ def load_context_builder_config() -> ContextBuilderConfig:
     )
     return config
 
+
 # ---------------------------------------------------------------------------
 # Journey phase detection
 # ---------------------------------------------------------------------------
+
 
 def detect_journey_phase(
     *,
@@ -144,6 +148,7 @@ def detect_journey_phase(
     # No plan yet but not first turn → must be mid-context-gathering
     return JourneyPhase.CONTEXT_GATHERING
 
+
 def _get_last_assistant_content(messages: list[ChatMessage]) -> str | None:
     """Return the text content of the most recent assistant message."""
     for msg in reversed(messages):
@@ -157,6 +162,7 @@ def _get_last_assistant_content(messages: list[ChatMessage]) -> str | None:
                     if isinstance(block, dict)
                 )
     return None
+
 
 def _has_context_gathering_form(content: str) -> bool:
     """Lightweight check for a context-gathering form in assistant output.
@@ -182,9 +188,11 @@ def _has_context_gathering_form(content: str) -> bool:
 
     return False
 
+
 # ---------------------------------------------------------------------------
 # Context Builder Service
 # ---------------------------------------------------------------------------
+
 
 class ContextBuilderService:
     """Retrieves journey context from Enterprise Memory collections.
@@ -297,7 +305,7 @@ class ContextBuilderService:
             logger.info("[CONTEXT_BUILDER] No context retrieved from any source")
             return ContextBuildResult()
 
-        formatted = await self._format_context(results, tenant_config)
+        formatted = await self._format_context(results, tenant_config, phase=phase)
         logger.info(
             "[CONTEXT_BUILDER] Context ready — %d source(s), %d chars",
             len(results),
@@ -818,6 +826,7 @@ Return ONLY a JSON array, no other text:
         self,
         results: list[RetrievedContext],
         tenant_config: "TenantConfig" = None,
+        phase: JourneyPhase | None = None,
     ) -> str:
         """Format retrieved chunks into a context block for LLM injection."""
         parts: list[str] = ["[ENTERPRISE MEMORY CONTEXT START]"]
@@ -892,7 +901,28 @@ Return ONLY a JSON array, no other text:
 
                 sa_name = result.selected_sa or "Standard Approach"
 
-                pre_made_plan = f"""
+                _is_refinement = phase == JourneyPhase.REFINED_JOURNEY
+
+                if _is_refinement:
+                    pre_made_plan = f"""
+[METHOD ONE REFERENCE PLAN - PRESERVE STRUCTURE]
+
+Standard Approach: {sa_name}
+
+INSTRUCTIONS FOR REFINEMENT:
+- You MUST keep the EXACT same phases, step names, and step order from this plan.
+- Do NOT add, remove, reorder, or rename any phases or steps.
+- ONLY enrich the step DESCRIPTIONS by incorporating the user's context-gathering
+  and step-refining answers (industry, constraints, objectives, etc.).
+- Output the refined plan with the same structure but updated descriptions.
+- Then emit the EXECUTION_PAYLOAD JSON with the same step names/phases but
+  enriched descriptions.
+
+**Reference Plan (preserve structure, enrich descriptions only):**
+
+"""
+                else:
+                    pre_made_plan = f"""
 [PRE-SYNTHESIZED PLAN - USE THIS EXACTLY]
 
 Standard Approach: {sa_name}
@@ -915,7 +945,19 @@ INSTRUCTIONS: Copy this EXACT plan into your Turn 1 response.
                     pre_made_plan += f"- Step {step_no}: {step['Step Name']} — {step['Description']}\n"
 
                 # Build JSON representation
-                pre_made_plan += f"""
+                if _is_refinement:
+                    pre_made_plan += f"""
+
+**Reference JSON (preserve step names and phases, enrich descriptions only):**
+
+```json
+{_json.dumps(condensed_steps, indent=2)}
+```
+
+[END METHOD ONE REFERENCE PLAN]
+"""
+                else:
+                    pre_made_plan += f"""
 
 **JSON Block to Output (copy exactly):**
 
@@ -1006,16 +1048,17 @@ INSTRUCTIONS: Copy this EXACT plan into your Turn 1 response.
 
         return formatted
 
+
 # ---------------------------------------------------------------------------
 # Singleton access
 # ---------------------------------------------------------------------------
 
 _instance: ContextBuilderService | None = None
 
+
 def get_context_builder_service() -> ContextBuilderService:
     """Get or create the singleton ContextBuilderService instance."""
     global _instance
     if _instance is None:
         _instance = ContextBuilderService()
-    return _instance 
-
+    return _instance
