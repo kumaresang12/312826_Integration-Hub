@@ -1,11 +1,18 @@
 """
 Activity - Unit of work for step execution
 This is the seam where Temporal will bolt on later (@activity.defn)
+
+TODO - Market Research UMP - Demo (Not product due to scripted flow)
+Supports three execution tiers:
+- Tier 1: MCP tool execution (market research via tavily_search, creative-brief)
+- Tier 2: Direct agent API execution
+- Tier 3: LLM fallback via LiteLLM
 """
 
 import asyncio
 import json
 import logging
+import os
 import re
 
 # Import top-level application models
@@ -19,16 +26,336 @@ import requests
 
 # Import executor domain models
 from .models import ExecutionStatus, StepContext, StepResult
+from .mcp_tool_matcher import MCPToolMatcher
 
 src_dir = Path(__file__).parent.parent
 if str(src_dir) not in sys.path:
     sys.path.insert(0, str(src_dir))
 
 from core.mcp_connector import MCPConnector
+from core.mcp_executor import MCPExecutor
 from models.chat_completion import ChatCompletionRequest, ChatMessage
 from models.tenant_config import TenantConfig
 
 logger = logging.getLogger(__name__)
+
+
+# ======================================================================
+# TODO - Market Research UMP - Demo (Not product due to scripted flow)
+# Tool role hints for LLM fallback formatting
+# ======================================================================
+_TOOL_ROLE_HINTS: dict[str, dict[str, str]] = {
+    "tavily_search": {
+        "role": "market research analyst",
+        "format": "Structured research report with findings, sources, and data points in Markdown.",
+    },
+    "fetch": {
+        "role": "content analyst and summarizer",
+        "format": "Extracted key content with source attribution in Markdown.",
+    },
+    "creative-brief": {
+        "role": "creative strategist",
+        "format": (
+            "Structured creative brief with sections: Objective, Target Audience, "
+            "Key Messages, Tone & Voice, Deliverables, Success Metrics in Markdown."
+        ),
+    },
+    "generateImageUrl": {
+        "role": "visual concept designer",
+        "format": "Visual concept description with mood, colors, composition, and style direction in Markdown.",
+    },
+    "llm_translation": {
+        "role": "professional translator and localizer",
+        "format": "Translated content with cultural adaptation notes in Markdown.",
+    },
+    "llm_synthesis": {
+        "role": "strategic analyst and report writer",
+        "format": "Executive synthesis report with key findings, recommendations, and conclusion in Markdown.",
+    },
+    "_default": {
+        "role": "domain expert",
+        "format": "Well-structured Markdown with headers, bullet points, and actionable content.",
+    },
+}
+
+
+# ======================================================================
+# TODO - Market Research UMP - Demo (Not product due to scripted flow)
+# Module-level helper functions for MCP result formatting
+# ======================================================================
+
+def _clean_creative_brief_md(raw: str) -> str:
+    """
+    Extract and format the creative brief sections from Skillz MCP output.
+
+    The Skillz tool returns its skill definition which includes metadata,
+    task context, instructions template, and usage notes. We extract just
+    the structured brief sections (Brand Positioning, Tagline, etc.) and
+    format them as clean markdown matching agent output style.
+    """
+    import re as _re
+
+    # Find the creative brief sections — they start after "Use markdown formatting."
+    marker = "Use markdown formatting."
+    marker_idx = raw.find(marker)
+    if marker_idx != -1:
+        content = raw[marker_idx + len(marker):].strip()
+    else:
+        # Fallback: look for the first ### heading
+        match = _re.search(r"###\s+\d+\.", raw)
+        content = raw[match.start():].strip() if match else raw
+
+    # Strip trailing noise: "## Rules" section, "## Input", "## Output Structure",
+    # usage instructions, HOW TO USE blocks
+    for cutoff in [
+        "\n## Rules",
+        "\n## Input\n",
+        "\n## Output Structure\n",
+        "\n**Usage:**",
+        "\nHOW TO USE",
+        "\n**Metadata:**",
+    ]:
+        cut_idx = content.find(cutoff)
+        if cut_idx != -1:
+            content = content[:cut_idx].strip()
+
+    # Promote ### to ## for top-level brief sections
+    content = _re.sub(r"^###\s+(\d+\.)", r"## \1", content, flags=_re.MULTILINE)
+
+    # Ensure blank line before every ## heading for proper markdown spacing
+    content = _re.sub(r"(?<!\n)\n(## \d+\.)", r"\n\n\1", content)
+
+    # Ensure blank line after each heading line (before the body text)
+    content = _re.sub(r"(## \d+\..+)\n(?!\n)", r"\1\n\n", content)
+
+    if not content.strip():
+        return f"# Creative Brief\n\n{raw}"
+
+    return f"# Creative Brief\n\n{content}"
+
+
+def _short_url(url: str) -> str:
+    """Extract a readable domain+path label from a URL."""
+    from urllib.parse import urlparse
+    try:
+        p = urlparse(url)
+        domain = p.netloc.replace("www.", "")
+        path = p.path.rstrip("/")
+        if len(path) > 40:
+            path = path[:37] + "..."
+        return f"{domain}{path}" if path and path != "/" else domain
+    except Exception:
+        return url[:60] if len(url) > 60 else url
+
+
+def _trim_content(text: str, max_len: int = 600) -> str:
+    """Trim text to max_len chars, breaking at the last real sentence boundary."""
+    import re as _re
+
+    if len(text) <= max_len:
+        return _clean_trailing_fragment(text)
+
+    trimmed = text[:max_len]
+
+    # Find the last true sentence-ending period:
+    # period followed by whitespace and an uppercase letter, OR period at end,
+    # but NOT a digit-period like "4." (numbered list markers).
+    matches = list(_re.finditer(r'(?<!\d)\.(?:\s+[A-Z]|\s*\n|\s*$)', trimmed))
+    if matches:
+        last = matches[-1]
+        cut = last.start() + 1  # include the period
+        if cut > max_len // 3:
+            return _clean_trailing_fragment(trimmed[:cut])
+
+    # Fallback: break at last newline
+    nl = trimmed.rfind("\n")
+    if nl > max_len // 3:
+        return _clean_trailing_fragment(trimmed[:nl])
+
+    return _clean_trailing_fragment(trimmed.rstrip(" ,;:") + "...")
+
+
+def _clean_trailing_fragment(text: str) -> str:
+    """Remove orphaned numbered-list markers or leading sentence fragments."""
+    import re as _re
+    # Strip trailing orphaned list marker like "\n4." or "\n- "
+    text = _re.sub(r'\n\s*\d+\.?\s*$', '', text)
+    text = _re.sub(r'\n\s*[-*]\s*$', '', text)
+    return text.rstrip()
+
+
+def _clean_tavily_md(text: str) -> str:
+    """
+    Sanitize raw Tavily scraped content for clean markdown rendering.
+
+    Mirrors the role of ``_clean_creative_brief_md`` but targets the kind
+    of noise that web-scraping results carry: orphan table rows, broken
+    link syntax, stray HTML, Unicode bullets, and excessive blank lines.
+    """
+    import re as _re
+
+    # Strip incomplete markdown table rows (no header-separator line nearby)
+    lines = text.split("\n")
+    cleaned_lines: list[str] = []
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        stripped = line.strip()
+        if stripped.startswith("|") and stripped.endswith("|"):
+            table_block = [line]
+            j = i + 1
+            while j < len(lines) and lines[j].strip().startswith("|") and lines[j].strip().endswith("|"):
+                table_block.append(lines[j])
+                j += 1
+            has_separator = any(_re.match(r"^\s*\|[\s\-:|]+\|\s*$", r) for r in table_block)
+            if has_separator and len(table_block) >= 3:
+                cleaned_lines.extend(table_block)
+            else:
+                for row in table_block:
+                    plain = _re.sub(r"\s*\|\s*", "  ", row).strip()
+                    if plain:
+                        cleaned_lines.append(plain)
+            i = j
+        else:
+            cleaned_lines.append(line)
+            i += 1
+    text = "\n".join(cleaned_lines)
+
+    # Strip trailing pipe fragments: "Some Title | | |" or "text ||"
+    text = _re.sub(r"(?:\s*\|\s*){2,}\s*$", "", text, flags=_re.MULTILINE)
+
+    # Strip standalone separator remnants: "--- |", "---|", "-- |--"
+    text = _re.sub(r"^\s*[-–—|:\s]{2,}\s*$", "", text, flags=_re.MULTILINE)
+
+    # Clean inline pipe-delimited fragments that aren't proper tables:
+    # lines containing 2+ pipes mixed with text (e.g. "| Countries | India | ###")
+    text = _re.sub(r"^[^|\n]*\|[^|\n]*\|[^|\n]*(?:\|[^|\n]*)*$",
+                    lambda m: _re.sub(r"\s*\|\s*", "  ", m.group()).strip(),
+                    text, flags=_re.MULTILINE)
+
+    # Strip stray ### headings embedded mid-content (from scraped pages)
+    text = _re.sub(r"\s*###\s+", " ", text)
+
+    # Fix malformed link syntax: [text]:- or [text]: (no URL)
+    text = _re.sub(r"\[([^\]]+)\]\s*:\s*-?\s*$", r"\1", text, flags=_re.MULTILINE)
+    text = _re.sub(r"\[([^\]]+)\]\s*:\s*(?!\s*http)", r"\1: ", text)
+
+    # Strip stray HTML tags
+    text = _re.sub(r"</?(?:br|p|div|span|table|tr|td|th|ul|ol|li|a|img)[^>]*>", "", text, flags=_re.IGNORECASE)
+
+    # Strip flattened PDF table data: 3+ consecutive bare numbers/percentages/currencies
+    text = _re.sub(r"(?:^|\s)(?:[$€£₹]?\d[\d,]*\.?\d*%?\s+){3,}", " ", text)
+
+    # Strip common web UI chrome, CMS artifacts, and scraped page noise
+    _noise_patterns = _re.compile(
+        r"^\s*(?:\*\*)?("
+        r"Download\s+PDF.*|Share\s*[:\|]?\s*$|Next\s+Story\s*$|"
+        r"Published\s+by\s*[-–:].*|Content\s+Editor\s.*|"
+        r"\d+\s+Pages?\s*$|\d+\s+MIN\s+READ\s*$|"
+        r"Read\s+More\s*\.?\s*$|See\s+Also\s*:?\s*$|"
+        r"Table\s+of\s+Contents?.*$|Subscribe\s*.*$|"
+        r"Table\s+of\s+content.*$|"
+        r"Recent\s+(?:Industry\s+Developments?|Blogs?|Posts?|Articles?)\s*$|"
+        r"Sign\s+[Uu]p\s*.*$|Log\s*[Ii]n\s*$|"
+        r"Cookie\s*[Pp]olicy.*$|Privacy\s*[Pp]olicy.*$|"
+        r"All\s+[Rr]ights\s+[Rr]eserved.*$|©.*$|"
+        r"Contact\s+[Uu]s\s*$|Our\s+Story\s*$|About\s+[Uu]s\s*$|"
+        r"(?:Invalid\s+Date|undefined|meta\s+description).*$|"
+        r"Ready\s+To\s+Move\s+.*$|Explore\s+Real\s+Estate\s+.*$|"
+        r"Your\s+Guide\s+to\s+.*$|"
+        r"You\s+are\s+visiting\s+.*$|"
+        r"(?:Select|Choose)\s+(?:your\s+)?(?:country|region|location).*$|"
+        r"(?:Switch|Change)\s+to\s+.*$|"
+        r"EY\s+refers\s+to\s+.*$|"
+        r"(?:Visit|Go\s+to)\s+(?:our\s+)?(?:homepage|main\s+site).*$"
+        r")(?:\*\*)?\s*$",
+        _re.IGNORECASE | _re.MULTILINE,
+    )
+    text = _noise_patterns.sub("", text)
+
+    # Lines that begin with 3+ consecutive ALL-CAPS words are marketing
+    # slogans or CTAs even when followed by mixed-case text.
+    text = _re.sub(
+        r"^(?:[A-Z]{2,}\s+){3,}.*$", "", text, flags=_re.MULTILINE
+    )
+
+    # Strip short orphan lines that are likely navigation labels, company
+    # names, author names, section labels, or page metadata.  Keep lines
+    # that look like list items, headings, or real sentences.
+    def _is_noise_line(line: str) -> bool:
+        s = line.strip()
+        if not s:
+            return False
+        if s.startswith(("#", ">")) or _re.match(r"^[-*]\s+.{15,}", s):
+            return False
+        alpha = _re.sub(r"[^A-Za-z]", "", s)
+        if alpha and alpha == alpha.upper() and len(alpha) > 3:
+            return True
+        words = s.split()
+        if len(words) <= 5 and not _re.search(r"[.!?]$", s):
+            return True
+        if _re.match(r"^(?:January|February|March|April|May|June|July|August|"
+                     r"September|October|November|December)\s+\d{4}$", s, _re.IGNORECASE):
+            return True
+        return False
+
+    text = "\n".join(
+        line for line in text.split("\n") if not _is_noise_line(line)
+    )
+
+    # Normalize Unicode bullets to standard markdown
+    text = text.replace("\u2022", "- ")
+
+    # Collapse 3+ consecutive blank lines to 2
+    text = _re.sub(r"\n{3,}", "\n\n", text)
+
+    # Ensure blank line before ## headings
+    text = _re.sub(r"(?<!\n)\n(## \d+\.)", r"\n\n\1", text)
+
+    # Ensure blank line after heading lines
+    text = _re.sub(r"(## \d+\..+)\n(?!\n)", r"\1\n\n", text)
+
+    return text.strip()
+
+
+def _parse_tavily_text(raw: str) -> str:
+    """
+    Parse tavily_search output that arrives as a flat string with
+    ``Title: ... URL: ... Content: ...`` blocks into clean markdown.
+    """
+    import re as _re
+
+    # Split into individual result blocks by "Title:" boundaries
+    blocks = _re.split(r"(?=Title:\s)", raw)
+    blocks = [b.strip() for b in blocks if b.strip() and b.strip().startswith("Title:")]
+
+    if not blocks:
+        return f"# Research Results\n\n{raw}"
+
+    parts = [f"# Research Results\n\n**{min(len(blocks), 5)} sources found**\n"]
+
+    for i, block in enumerate(blocks[:5], 1):
+        title_m = _re.match(r"Title:\s*(.+?)(?:\n|$)", block)
+        url_m = _re.search(r"URL:\s*(\S+)", block)
+        content_m = _re.search(r"Content:\s*([\s\S]*?)(?:\s*(?:Title:|URL:\s*\S+\s*$)|\Z)", block)
+
+        title = title_m.group(1).strip() if title_m else "Untitled"
+        title = _re.sub(r"^\[PDF\]\s*", "", title)
+        url = url_m.group(1).strip() if url_m else ""
+        content = content_m.group(1).strip() if content_m else ""
+
+        content = _re.sub(r"\s*\[\.\.\.\]\s*", " ", content).strip()
+        content = _re.sub(r"\s*URL:\s*\S+\s*$", "", content).strip()
+        content = _clean_tavily_md(content).strip()
+
+        parts.append(f"\n## {i}. {title}\n")
+        if url:
+            parts.append(f"*Source: [{_short_url(url)}]({url})*\n")
+        if content:
+            parts.append(f"\n{_trim_content(content, max_len=400)}\n")
+        parts.append("\n---\n")
+
+    return "\n".join(parts)
 
 
 class Activity(ABC):
@@ -75,13 +402,11 @@ class ExecuteStepActivity(Activity):
 
     async def execute(self, context: StepContext) -> StepResult:
         """
-        Execute a single step by invoking the resolved agent.
-
-        Flow:
-        1. Build task prompt from step name + description
-        2. Create MCP connector with tenant config
-        3. Call agent via MCPConnector.chat_completion()
-        4. Parse response and return StepResult
+        Execute a single step using three-tier execution model:
+        
+        - Tier 1: MCP tool execution (market research via tavily_search, creative-brief)
+        - Tier 2: Direct agent API execution (via runtime.http_config)
+        - Tier 3: LLM fallback via LiteLLM (default)
 
         Args:
             context: Step execution context with step + agent
@@ -97,44 +422,73 @@ class ExecuteStepActivity(Activity):
 
         logger.info(
             f"Executing step: {step.step_id} ({step.name}) "
-            f"with agent: {agent.agent_id} ({agent.agent_name})"
+            f"with agent: {agent.agent_id} ({agent.agent_name}), "
+            f"execution_mode: {getattr(step, 'execution_mode', 'agent')}"
         )
 
         try:
-            # Check if this agent has a direct API endpoint via runtime config
-            logger.info(f"Agent runtime: {agent.runtime}")
-            
-            api_endpoint = None
-            http_method = None
-            if agent.runtime and agent.runtime.get("http_config"):
+            mcp_extra_metadata: dict = {}
+
+            # TODO - Market Research UMP - Demo (Not product due to scripted flow)
+            # ── Tier 1: MCP tool execution (tool_metadata populated) ──
+            if getattr(step, 'execution_mode', None) == "mcp" and getattr(step, 'mcp_tool_name', None):
+                logger.info(
+                    f"[Tier-1 TOOL] Executing step {step.step_id} via MCP tool "
+                    f"'{step.mcp_tool_name}' (source={getattr(step, 'tool_metadata', {}).get('source', 'unknown')})"
+                )
+                output, mcp_extra_metadata = await self._execute_via_mcp(context)
+                model_used = f"mcp:{step.mcp_tool_name}"
+
+            # ── Tier 2: Agent execution via direct API ────
+            elif agent.runtime and agent.runtime.get("http_config"):
                 http_config = agent.runtime["http_config"]
                 api_endpoint = http_config.get("base_url")
-                http_method = http_config.get("http_method") or http_config.get("method")  # Support both field names
-            
-            if api_endpoint and http_method:
-                logger.info(f"Calling agent {agent.agent_id} via direct API: {api_endpoint}")
-                output = await self._call_agent_api_directly(context)
-                model_used = f"direct-api:{api_endpoint}"
+                http_method = http_config.get("http_method") or http_config.get("method")
+                
+                if api_endpoint and http_method:
+                    logger.info(
+                        f"[Tier-2 AGENT] Executing step {step.step_id} via agent API: "
+                        f"{agent.agent_id} -> {api_endpoint}"
+                    )
+                    output = await self._call_agent_api_directly(context)
+                    model_used = f"direct-api:{api_endpoint}"
+                else:
+                    # Fallback to Tier 3 if http_config is incomplete
+                    logger.info(
+                        f"[Tier-3 LLM] Executing step {step.step_id} via LLM fallback "
+                        f"(incomplete http_config)"
+                    )
+                    prompt = self._build_task_prompt(context)
+                    connector = MCPConnector(
+                        tenant_config=self.tenant_config,
+                        transaction_id=context.execution_id,
+                        product_caller="journey_executor",
+                    )
+                    request = self._build_chat_request(prompt, agent)
+                    logger.info(f"Calling LLM fallback with model: {request.model}")
+                    response = await connector.chat_completion(request)
+                    output = self._extract_output(response)
+                    model_used = request.model
+
+            # ── Tier 3: LLM fallback (no tool, no agent API) ─────────────
             else:
-                # Standard LiteLLM flow
-                # Build the task prompt
+                logger.info(
+                    f"[Tier-3 LLM] Executing step {step.step_id} via LLM fallback "
+                    f"(execution_mode={getattr(step, 'execution_mode', 'agent')})"
+                )
                 prompt = self._build_task_prompt(context)
 
-                # Create MCP connector
                 connector = MCPConnector(
                     tenant_config=self.tenant_config,
                     transaction_id=context.execution_id,
                     product_caller="journey_executor",
                 )
 
-                # Build chat completion request
                 request = self._build_chat_request(prompt, agent)
 
-                # Call the agent
-                logger.info(f"Calling agent {agent.agent_id} with model: {request.model}")
+                logger.info(f"Calling LLM fallback with model: {request.model}")
                 response = await connector.chat_completion(request)
 
-                # Extract output from response
                 output = self._extract_output(response)
                 model_used = request.model
 
@@ -147,6 +501,13 @@ class ExecuteStepActivity(Activity):
                 f"in {duration_ms}ms, output length: {len(output)}"
             )
             logger.info(f"Output preview: {output_preview}...")
+
+            result_metadata = {
+                "agent_name": agent.agent_name,
+                "agent_provider": agent.provider,
+                "model": model_used,
+            }
+            result_metadata.update(mcp_extra_metadata)
 
             return StepResult(
                 step_id=step.step_id,
@@ -502,3 +863,654 @@ class ExecuteStepActivity(Activity):
             return md_content
         logger.warning("No content returned from agent API")
         return ""
+
+    # ------------------------------------------------------------------
+    # TODO - Market Research UMP - Demo (Not product due to scripted flow)
+    # MCP Tool Execution Methods
+    # ------------------------------------------------------------------
+
+    async def _execute_via_mcp(self, context: StepContext) -> tuple[str, dict]:
+        """
+        Execute a step via MCP tool, format as markdown, and wrap in the
+        same ``{"md_content": "..."}`` JSON envelope that agent execution uses.
+
+        Falls back to an LLM chat-completion when the MCP tool returns
+        empty or errors out — so the step always produces usable output.
+
+        Returns:
+            Tuple of (output_json_str, extra_metadata_dict).
+            extra_metadata may contain ``image_url`` for image tools or
+            ``fallback: "llm"`` when the LLM fallback was used.
+        """
+        step = context.step
+        tool_name = getattr(step, 'mcp_tool_name', None)
+        extra_metadata: dict = {}
+
+        logger.info(
+            f"[MCP-EXEC] Step {step.step_id} ({step.name}) -> tool '{tool_name}'"
+        )
+
+        tool_schema = self._get_tool_schema(tool_name)
+
+        arguments = MCPToolMatcher.build_tool_arguments(
+            tool_name=tool_name,
+            step_description=step.description or step.name,
+            previous_results=context.previous_results,
+            tool_schema=tool_schema,
+        )
+
+        logger.info(f"[MCP-EXEC] Tool arguments: {json.dumps(arguments, default=str)[:500]}")
+
+        executor = MCPExecutor(
+            litellm_proxy_url=self.tenant_config.litellm_proxy_url,
+        )
+
+        md_content = ""
+        image_url = None
+
+        try:
+            result = await executor.call(tool_name, arguments)
+            md_content, image_url = self._format_mcp_result_as_md(result, tool_name)
+        except Exception as exc:
+            logger.warning(
+                f"[MCP-EXEC] Tool '{tool_name}' failed: {exc}. "
+                "Falling back to LLM."
+            )
+
+        # Skillz creative-brief returns the skill template, not generated content.
+        # Detect this and use the template as LLM instructions to produce real output.
+        if (
+            tool_name == "creative-brief"
+            and md_content.strip()
+            and self._is_skill_template(md_content)
+        ):
+            logger.info(
+                "[MCP-EXEC] creative-brief returned skill template — "
+                "generating actual brief via LLM"
+            )
+            md_content = await self._generate_brief_from_template(
+                context, md_content
+            )
+            extra_metadata["generation"] = "llm-from-template"
+
+        # Generate an accompanying hero image via Pollinations MCP for creative-brief
+        if tool_name == "creative-brief" and md_content.strip() and not image_url:
+            try:
+                img_prompt = self._build_image_prompt_from_brief(md_content)
+                logger.info(
+                    f"[MCP-EXEC] Calling generateImageUrl for creative-brief visual "
+                    f"(prompt length={len(img_prompt)})"
+                )
+                img_result = await executor.call("generateImageUrl", {"prompt": img_prompt})
+                img_workflow = img_result.get("workflow", img_result) if isinstance(img_result, dict) else img_result
+                _, img_url = self._fmt_image(img_workflow)
+                if img_url:
+                    image_url = img_url
+                    extra_metadata["image_source"] = "pollinations"
+                    logger.info(f"[MCP-EXEC] Pollinations image generated: {img_url[:120]}")
+            except Exception as img_exc:
+                logger.warning(
+                    f"[MCP-EXEC] Pollinations image gen failed (non-fatal): {img_exc}"
+                )
+
+        # LLM fallback when MCP returned empty or failed
+        if not md_content.strip():
+            logger.info(
+                f"[MCP-EXEC] Tool '{tool_name}' returned empty, "
+                "falling back to LLM"
+            )
+            md_content = await self._llm_fallback(context)
+            extra_metadata["fallback"] = "llm"
+
+        if image_url:
+            extra_metadata["image_url"] = image_url
+
+        # Match agent output format exactly so consumers render identically:
+        # - If image_url present: JSON envelope with md_content + image_url
+        # - tavily_search: JSON envelope with md_content (same contract as creative-brief)
+        # - Otherwise: raw markdown string (same as agent md_content-only path)
+        if image_url:
+            output = json.dumps({"md_content": md_content, "image_url": image_url})
+        elif tool_name == "tavily_search":
+            output = json.dumps({"md_content": md_content})
+        else:
+            output = md_content
+
+        logger.info(
+            f"[MCP-EXEC] Tool '{tool_name}' produced {len(md_content)} chars MD "
+            f"for step {step.step_id} "
+            f"(fallback={'llm' if 'fallback' in extra_metadata else 'none'})"
+        )
+        return output, extra_metadata
+
+    async def _llm_fallback(self, context: StepContext) -> str:
+        """
+        Generate meaningful markdown content via LLM when the MCP tool
+        returned no usable output.
+
+        The prompt is built from all available step data so the LLM
+        produces output that is contextually accurate — not a generic
+        placeholder.  It uses:
+        - Step name, description, phase, and justification
+        - The MCP tool that was expected (guides output style)
+        - Extracted markdown from previous step results
+        """
+        step = context.step
+        tool_name = getattr(step, 'mcp_tool_name', None) or "unknown"
+        logger.info(
+            f"[MCP-EXEC] LLM fallback for step {step.step_id} ({step.name}), "
+            f"expected tool: {tool_name}"
+        )
+
+        # --- System message: set role based on the tool that was expected ---
+        tool_role = _TOOL_ROLE_HINTS.get(tool_name, _TOOL_ROLE_HINTS["_default"])
+        system_msg = (
+            f"You are a professional {tool_role['role']}. "
+            f"The automated tool ({tool_name}) that was supposed to "
+            f"execute this step could not return a result, so you must "
+            f"produce the deliverable yourself using your own knowledge.\n"
+            f"Output format: {tool_role['format']}"
+        )
+
+        # --- User message: rich context from the step + journey ---
+        parts: list[str] = []
+
+        if getattr(step, 'phase', None):
+            parts.append(f"**Journey Phase:** {step.phase}")
+        parts.append(f"**Step:** {step.step_number} — {step.name}")
+        if step.description:
+            parts.append(f"**Objective:** {step.description}")
+        if getattr(step, 'justification', None):
+            parts.append(f"**Why this step matters:** {step.justification}")
+        parts.append("")
+
+        # Previous step outputs (extract md_content from JSON envelopes)
+        if context.previous_results:
+            parts.append("## Context from earlier steps\n")
+            for prev in context.previous_results[-3:]:
+                if prev.status != ExecutionStatus.SUCCESS or not prev.output:
+                    continue
+                md = self._extract_md_from_output(prev.output)
+                if md:
+                    parts.append(f"### {prev.step_id}\n{md[:1200]}\n---\n")
+
+        parts.append(
+            f"Produce the deliverable for **{step.name}**. "
+            "Be specific, data-driven where possible, and format "
+            "your response as well-structured Markdown."
+        )
+
+        connector = MCPConnector(
+            tenant_config=self.tenant_config,
+            transaction_id=context.execution_id,
+            product_caller="journey_executor",
+        )
+
+        request = ChatCompletionRequest(
+            model=os.getenv("CHAT_MODEL", "bedrock-claude-3-5-sonnet"),
+            messages=[
+                ChatMessage(role="system", content=system_msg),
+                ChatMessage(role="user", content="\n".join(parts)),
+            ],
+            temperature=0.7,
+            max_tokens=4096,
+            stream=False,
+        )
+
+        response = await connector.chat_completion(request)
+        return self._extract_output(response)
+
+    @staticmethod
+    def _is_skill_template(md_content: str) -> bool:
+        """Detect whether creative-brief output is a skill template, not actual content."""
+        template_signals = [
+            "A clear, concise positioning statement",
+            "One memorable, punchy tagline",
+            "A compelling product description",
+            "Define the primary and secondary audiences",
+            "Exactly 3 key messages, each with",
+            "3-4 tone descriptors with brief explanations",
+            "Recommend 5-6 marketing channels",
+            "4-5 measurable success metrics",
+            "3-5 actionable next steps",
+        ]
+        hits = sum(1 for s in template_signals if s in md_content)
+        return hits >= 3
+
+    async def _generate_brief_from_template(
+        self, context: StepContext, skill_template: str
+    ) -> str:
+        """
+        Use the Skillz template as the system prompt and feed research
+        context from previous steps to generate the actual creative brief.
+        """
+        step = context.step
+
+        # Extract the instructions portion from the template
+        instructions = skill_template
+        marker = "Use markdown formatting."
+        idx = instructions.find(marker)
+        if idx != -1:
+            instructions = instructions[idx + len(marker):].strip()
+        for cutoff in ("\n## Rules", "\n**Usage:**", "\nHOW TO USE"):
+            cut = instructions.find(cutoff)
+            if cut != -1:
+                instructions = instructions[:cut].strip()
+
+        system_msg = (
+            "You are a senior brand strategist. Your ONLY job is to produce "
+            "a complete creative brief in clean markdown.\n\n"
+            "CRITICAL RULES:\n"
+            "- Start your response IMMEDIATELY with '## 1. Brand Positioning' — "
+            "NO preamble, NO introduction, NO 'Certainly', NO 'I will...'\n"
+            "- Do NOT call any tools or search functions. ALL research data is "
+            "already provided in the user message below.\n"
+            "- Fill EVERY section with SPECIFIC, SUBSTANTIVE content derived "
+            "from the research data. Do NOT repeat section descriptions as placeholders.\n"
+            "- Do NOT include disclaimers, hedging, or conversational text.\n\n"
+            f"{instructions}\n\n"
+            "## Output Rules\n"
+            "- Be specific and data-driven — reference the research findings provided\n"
+            "- Avoid generic filler — every statement should be substantive\n"
+            "- Use professional marketing language\n"
+            "- Output clean markdown with clear ## headers\n"
+            "- Begin DIRECTLY with ## 1. Brand Positioning"
+        )
+
+        # Build user message with step context + research from previous steps
+        parts: list[str] = []
+        parts.append(f"**Product/Project:** {step.description or step.name}")
+        if getattr(step, 'phase', None):
+            parts.append(f"**Phase:** {step.phase}")
+        parts.append("")
+
+        if context.previous_results:
+            parts.append("## Research Data from Previous Steps\n")
+            for prev in context.previous_results[-4:]:
+                if prev.status != ExecutionStatus.SUCCESS or not prev.output:
+                    continue
+                md = self._extract_md_from_output(prev.output)
+                if md:
+                    parts.append(f"### {prev.step_id}\n{md[:2000]}\n---\n")
+
+        parts.append(
+            "Using ONLY the research data above, generate the complete creative brief NOW. "
+            "Every section must contain REAL content based on the research — "
+            "not template descriptions. Do NOT search for additional information. "
+            "Start your response directly with ## 1. Brand Positioning"
+        )
+
+        connector = MCPConnector(
+            tenant_config=self.tenant_config,
+            transaction_id=context.execution_id,
+            product_caller="journey_executor",
+        )
+
+        request = ChatCompletionRequest(
+            model=os.getenv("CHAT_MODEL", "bedrock-claude-3-5-sonnet"),
+            messages=[
+                ChatMessage(role="system", content=system_msg),
+                ChatMessage(role="user", content="\n".join(parts)),
+            ],
+            temperature=0.7,
+            max_tokens=4096,
+            stream=False,
+        )
+
+        logger.info(
+            f"[MCP-EXEC] Generating creative brief via LLM with "
+            f"{len(context.previous_results or [])} previous step contexts"
+        )
+
+        response = await connector.chat_completion(request)
+        generated = self._extract_output(response)
+
+        if generated.strip():
+            # Strip any conversational preamble before the first markdown header
+            first_header = re.search(r"^#{1,3}\s", generated, re.MULTILINE)
+            if first_header and first_header.start() > 0:
+                generated = generated[first_header.start():]
+            return f"# Creative Brief\n\n{generated}"
+        return generated
+
+    @staticmethod
+    def _build_image_prompt_from_brief(brief_md: str) -> str:
+        """Extract key brand elements from the creative brief markdown
+        to compose a focused image generation prompt for Pollinations."""
+        sections: dict[str, str] = {}
+        current_key = ""
+        for line in brief_md.splitlines():
+            hdr = re.match(r"^#{1,3}\s*\d*\.?\s*(.+)", line)
+            if hdr:
+                current_key = hdr.group(1).strip().lower()
+                sections[current_key] = ""
+            elif current_key:
+                sections[current_key] += line + "\n"
+
+        tagline = sections.get("tagline", "").strip()
+        positioning = sections.get("brand positioning", "").strip()
+        product = sections.get("product description", "").strip()
+
+        parts: list[str] = []
+        if tagline:
+            parts.append(f"Brand tagline: {tagline[:120]}")
+        if positioning:
+            parts.append(f"Positioning: {positioning[:200]}")
+        if product:
+            parts.append(f"Product: {product[:200]}")
+
+        if parts:
+            visual = (
+                "Professional marketing hero image for a product launch campaign. "
+                + " ".join(parts)
+                + " Modern, vibrant, studio-quality product photography style."
+            )
+        else:
+            visual = (
+                "Professional marketing hero image for a product launch campaign. "
+                f"{brief_md[:300].strip()} "
+                "Modern, vibrant, studio-quality product photography style."
+            )
+        return visual
+
+    @staticmethod
+    def _extract_md_from_output(raw_output: str) -> str:
+        """
+        Extract the readable markdown from a step output that may be
+        a JSON envelope ``{"md_content": "...", ...}`` or plain text.
+        """
+        try:
+            parsed = json.loads(raw_output)
+            if isinstance(parsed, dict):
+                return parsed.get("md_content") or parsed.get("html_content") or raw_output
+        except (json.JSONDecodeError, TypeError):
+            pass
+        return raw_output
+
+    def _get_tool_schema(self, tool_name: str) -> dict | None:
+        """Look up a tool's input parameters schema from the MCP registry."""
+        try:
+            connector = MCPConnector(
+                tenant_config=self.tenant_config,
+                product_caller="journey_executor",
+            )
+            tools = connector._fetch_mcp_tools()
+            for tool_def in tools:
+                func = tool_def.get("function", {})
+                if func.get("name") == tool_name:
+                    return func.get("parameters")
+        except Exception as exc:
+            logger.warning(f"[MCP-EXEC] Could not fetch schema for '{tool_name}': {exc}")
+        return None
+
+    # ------------------------------------------------------------------
+    # MCP result → Markdown formatters
+    # ------------------------------------------------------------------
+
+    def _format_mcp_result_as_md(self, result: dict, tool_name: str) -> tuple[str, str | None]:
+        """
+        Format raw MCP tool result as proper markdown matching agent output.
+
+        Returns:
+            Tuple of (markdown_content, image_url_or_None)
+        """
+        if not result:
+            return "", None
+
+        workflow = result.get("workflow", result)
+
+        if tool_name == "tavily_search":
+            return self._fmt_tavily(workflow), None
+        if tool_name == "fetch":
+            return self._fmt_fetch(workflow), None
+        if tool_name == "creative-brief":
+            return self._fmt_creative_brief(workflow), None
+        if tool_name == "generateImageUrl":
+            return self._fmt_image(workflow)
+        if tool_name == "llm_translation":
+            return self._fmt_translation(workflow), None
+        if tool_name == "llm_synthesis":
+            return self._fmt_synthesis(workflow), None
+
+        return self._fmt_generic(workflow, tool_name), None
+
+    def _fmt_tavily(self, workflow) -> str:
+        import re as _re
+
+        # If it's a string, parse "Title: ... URL: ... Content: ..." blocks
+        if isinstance(workflow, str):
+            return _parse_tavily_text(workflow)
+
+        parts = ["# Research Results\n"]
+        query = workflow.get("query", "")
+        if query:
+            parts.append(f"**Search Query:** {query}\n")
+
+        results = workflow.get("results", [])
+        if not results:
+            parts.append("\nNo results found.")
+            return "\n".join(parts)
+
+        capped = results[:5]
+        parts.append(f"**{len(capped)} sources found**\n")
+
+        for i, item in enumerate(capped, 1):
+            title = item.get("title", "Untitled")
+            title = re.sub(r"^\[PDF\]\s*", "", title)
+            url = item.get("url", "")
+            content = item.get("content", "")
+            score = item.get("score")
+
+            parts.append(f"\n## {i}. {title}\n")
+            if url:
+                parts.append(f"*Source: [{_short_url(url)}]({url})*\n")
+            if score is not None:
+                parts.append(f"*Relevance: {score:.2f}*\n")
+
+            if content:
+                content = _clean_tavily_md(content).strip()
+                if content:
+                    trimmed = _trim_content(content, max_len=400)
+                    parts.append(f"\n{trimmed}\n")
+
+            parts.append("\n---\n")
+
+        return "\n".join(parts)
+
+    def _fmt_fetch(self, workflow) -> str:
+        if isinstance(workflow, str):
+            return f"# Extracted Content\n\n{workflow}"
+
+        parts = ["# Extracted Content\n"]
+        content = (
+            workflow.get("content")
+            or workflow.get("text")
+            or workflow.get("body")
+            or workflow.get("data")
+        )
+        url = workflow.get("url") or workflow.get("source", "")
+        title = workflow.get("title", "")
+
+        if title:
+            parts.append(f"**Title:** {title}\n")
+        if url:
+            parts.append(f"**Source:** [{url}]({url})\n")
+
+        if isinstance(content, str):
+            parts.append(f"\n{content}")
+        elif isinstance(content, dict):
+            parts.append(f"\n```json\n{json.dumps(content, indent=2, default=str)}\n```")
+        elif content is None:
+            parts.append(f"\n{json.dumps(workflow, indent=2, default=str)}")
+        else:
+            parts.append(f"\n{content}")
+
+        return "\n".join(parts)
+
+    def _fmt_creative_brief(self, workflow) -> str:
+        raw = ""
+        if isinstance(workflow, str):
+            raw = workflow
+        elif isinstance(workflow, dict):
+            # Skillz MCP returns a skill definition dict — extract instructions
+            raw = workflow.get("instructions", "") or ""
+            if not raw:
+                # Fallback: try task or any long string field
+                for key in ("task", "content", "output", "text", "result"):
+                    val = workflow.get(key)
+                    if isinstance(val, str) and len(val) > 50:
+                        raw = val
+                        break
+            if not raw:
+                raw = json.dumps(workflow, indent=2, default=str)
+
+        return _clean_creative_brief_md(raw)
+
+    @staticmethod
+    def _rewrite_pollinations_url(url: str) -> str:
+        """Rewrite image.pollinations.ai URLs to gen.pollinations.ai with
+        model and nologo params. API key is optional (free tier works without)."""
+        _POLLINATIONS_OLD = "https://image.pollinations.ai/prompt/"
+        _POLLINATIONS_NEW = "https://gen.pollinations.ai/image/"
+        _POLLINATIONS_KEY = os.getenv("POLLINATIONS_API_KEY", "")
+
+        if _POLLINATIONS_OLD not in url:
+            return url
+
+        url = url.replace(_POLLINATIONS_OLD, _POLLINATIONS_NEW)
+        sep = "&" if "?" in url else "?"
+        url += f"{sep}model=flux&nologo=true"
+        # Only append key if provided (free tier works without auth)
+        if _POLLINATIONS_KEY:
+            url += f"&key={_POLLINATIONS_KEY}"
+        return url
+
+    def _fmt_image(self, workflow) -> tuple[str, str | None]:
+        """Returns (markdown, image_url)."""
+        image_url = None
+
+        if isinstance(workflow, str):
+            if workflow.startswith("http"):
+                image_url = workflow.strip()
+            else:
+                url_match = re.search(r"https?://\S+", workflow)
+                if url_match:
+                    image_url = url_match.group(0)
+        elif isinstance(workflow, dict):
+            image_url = (
+                workflow.get("url")
+                or workflow.get("image_url")
+                or workflow.get("imageUrl")
+                or workflow.get("image")
+                or workflow.get("result")
+            )
+            if isinstance(image_url, dict):
+                image_url = image_url.get("url") or image_url.get("image_url")
+
+        if image_url:
+            image_url = self._rewrite_pollinations_url(image_url)
+
+        parts = ["# Visual Concept\n"]
+        if image_url:
+            parts.append(f"**Image URL:** {image_url}\n")
+            parts.append(f"![Generated Visual Concept]({image_url})\n")
+        else:
+            parts.append("*Image generation completed.*\n")
+
+        if isinstance(workflow, dict):
+            prompt = workflow.get("prompt") or workflow.get("description", "")
+            if prompt:
+                parts.append(f"**Prompt:** {prompt}\n")
+
+        return "\n".join(parts), image_url
+
+    def _fmt_translation(self, workflow) -> str:
+        if isinstance(workflow, str):
+            return f"# Translation\n\n{workflow}"
+
+        parts = ["# Translation\n"]
+        source_lang = workflow.get("source_language") or workflow.get("from", "")
+        target_lang = workflow.get("target_language") or workflow.get("to", "")
+        translation = (
+            workflow.get("translation")
+            or workflow.get("translated_text")
+            or workflow.get("text")
+            or workflow.get("result", "")
+        )
+        original = workflow.get("original") or workflow.get("source_text", "")
+
+        if source_lang or target_lang:
+            parts.append(f"**Languages:** {source_lang} → {target_lang}\n")
+        if original:
+            parts.append(f"## Original Text\n\n{original}\n")
+
+        parts.append("## Translated Text\n")
+        if isinstance(translation, str):
+            parts.append(f"\n{translation}\n")
+        elif isinstance(translation, dict):
+            parts.append(f"\n```json\n{json.dumps(translation, indent=2, default=str)}\n```\n")
+        else:
+            parts.append(f"\n{json.dumps(workflow, indent=2, default=str)}\n")
+
+        return "\n".join(parts)
+
+    def _fmt_synthesis(self, workflow) -> str:
+        if isinstance(workflow, str):
+            return f"# Synthesis Report\n\n{workflow}"
+
+        parts = ["# Synthesis Report\n"]
+        summary = workflow.get("summary") or workflow.get("synthesis") or workflow.get("report", "")
+        findings = workflow.get("key_findings") or workflow.get("findings", [])
+        recommendations = workflow.get("recommendations", [])
+        conclusion = workflow.get("conclusion", "")
+
+        if summary:
+            parts.append(f"## Summary\n\n{summary}\n")
+        if findings:
+            parts.append("## Key Findings\n")
+            if isinstance(findings, list):
+                for f in findings:
+                    parts.append(f"- {f}")
+            else:
+                parts.append(str(findings))
+            parts.append("")
+        if recommendations:
+            parts.append("## Recommendations\n")
+            if isinstance(recommendations, list):
+                for r in recommendations:
+                    parts.append(f"- {r}")
+            else:
+                parts.append(str(recommendations))
+            parts.append("")
+        if conclusion:
+            parts.append(f"## Conclusion\n\n{conclusion}\n")
+
+        if not summary and not findings and not recommendations:
+            for k, v in workflow.items():
+                display_key = k.replace("_", " ").title()
+                if isinstance(v, (list, dict)):
+                    parts.append(f"## {display_key}\n\n```json\n{json.dumps(v, indent=2, default=str)}\n```\n")
+                else:
+                    parts.append(f"## {display_key}\n\n{v}\n")
+
+        return "\n".join(parts)
+
+    def _fmt_generic(self, workflow, tool_name: str) -> str:
+        display_name = tool_name.replace("_", " ").title()
+
+        if isinstance(workflow, str):
+            return f"# {display_name}\n\n{workflow}"
+
+        if isinstance(workflow, dict):
+            parts = [f"# {display_name}\n"]
+            for k, v in workflow.items():
+                display_key = k.replace("_", " ").title()
+                if isinstance(v, (list, dict)):
+                    parts.append(f"## {display_key}\n\n```json\n{json.dumps(v, indent=2, default=str)}\n```\n")
+                elif isinstance(v, str) and len(v) > 200:
+                    parts.append(f"## {display_key}\n\n{v}\n")
+                else:
+                    parts.append(f"**{display_key}:** {v}\n")
+            return "\n".join(parts)
+
+        return f"# {display_name}\n\n```json\n{json.dumps(workflow, indent=2, default=str)}\n```"

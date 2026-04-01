@@ -7,13 +7,30 @@ can be loaded individually or all at once.
 
 This replaces the static discovery_system_prompt.py with a more flexible,
 maintainable Single Source of Truth (SSOT) pattern.
+
+TODO - Market Research UMP - Demo (Not product due to scripted flow)
+The SKILL_SET environment variable controls which skills file to load:
+- SKILL_SET="" or unset: loads skills/skills.md
+- SKILL_SET="ump": loads skills/ump_skills.md (if exists, else falls back)
 """
 
 import logging
+import os
 import re
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
+
+
+# TODO - Market Research UMP - Demo (Not product due to scripted flow)
+def get_skill_set() -> str:
+    """
+    Get the SKILL_SET from environment variable.
+    
+    Returns:
+        The skill set name (e.g., "ump") or empty string for default skills
+    """
+    return os.environ.get("SKILL_SET", "").lower().strip()
 
 
 class SkillsLoader:
@@ -23,6 +40,10 @@ class SkillsLoader:
     Each skill is delimited by <!-- SKILL: skill_name --> markers.
     The content between markers (or from marker to next marker) becomes
     that skill's prompt content.
+    
+    The SKILL_SET environment variable controls which skills file to load:
+    - SKILL_SET="" or unset: loads skills/skills.md
+    - SKILL_SET="ump": loads skills/ump_skills.md (if exists, else falls back)
     """
 
     def __init__(self, skills_file_path: Path | None = None):
@@ -31,7 +52,8 @@ class SkillsLoader:
 
         Args:
             skills_file_path: Optional path to skills.md file.
-                             If None, uses default location relative to this file.
+                             If None, uses default location relative to this file,
+                             considering the SKILL_SET environment variable.
         """
         if skills_file_path is None:
             # Default: skills/skills.md relative to the project root
@@ -40,7 +62,25 @@ class SkillsLoader:
             # parent.parent.parent = src/, parent.parent.parent.parent = integration-hub (project root)
             current_file = Path(__file__)
             project_root = current_file.parent.parent.parent.parent
-            skills_file_path = project_root / "skills" / "skills.md"
+            skills_dir = project_root / "skills"
+            
+            # Check SKILL_SET environment variable
+            skill_set = get_skill_set()
+            if skill_set:
+                # Try skill-set-prefixed file first (e.g., ump_skills.md)
+                prefixed_skills_file = skills_dir / f"{skill_set}_skills.md"
+                if prefixed_skills_file.exists():
+                    skills_file_path = prefixed_skills_file
+                    logger.info(f"Using SKILL_SET='{skill_set}' skills file: {skills_file_path}")
+                else:
+                    # Fall back to default skills.md
+                    skills_file_path = skills_dir / "skills.md"
+                    logger.warning(
+                        f"Skills file '{prefixed_skills_file}' not found for SKILL_SET='{skill_set}', "
+                        f"falling back to '{skills_file_path}'"
+                    )
+            else:
+                skills_file_path = skills_dir / "skills.md"
 
         self.skills_file_path = Path(skills_file_path)
         self._skills_cache: dict[str, str] | None = None

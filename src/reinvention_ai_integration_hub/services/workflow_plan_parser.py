@@ -16,6 +16,8 @@ from typing import Any
 from services.workflow_matching_service import WorkflowMatchingService
 
 from reinvention_ai_integration_hub.core.plan_validator import PlanValidator
+# TODO - Market Research UMP - Demo (Not product due to scripted flow)
+from reinvention_ai_integration_hub.executor.mcp_tool_matcher import MCPToolMatcher
 from reinvention_ai_integration_hub.models.planning import (
     Plan,
     PlanPhase,
@@ -32,6 +34,8 @@ class WorkflowPlanParser:
     def __init__(self, workflow_matching_service: WorkflowMatchingService):
         self.workflow_matching_service = workflow_matching_service
         self._plan_validator = PlanValidator()
+        # TODO - Market Research UMP - Demo (Not product due to scripted flow)
+        self._tool_matcher: MCPToolMatcher | None = None
 
     def _extract_steps_array_with_strategy(
         self, content: str
@@ -410,7 +414,84 @@ class WorkflowPlanParser:
                     exc_info=True,
                 )
 
-        # ========== PHASE 2: Match steps with real agents ==========
+        # ========== PHASE 2a: MCP Tool matching (market-research only) ==========
+        # TODO: MCP Tool matching (market-research only) - pinned tools for demo
+        tool_matches: dict[str, dict] = {}
+        logger.info(f"[TOOL-MATCH] Phase 2a: Checking if plan is market-research (steps={len(steps_array)})")
+        is_market_research = MCPToolMatcher.is_market_research_plan(content, steps_array)
+        logger.info(f"[TOOL-MATCH] is_market_research={is_market_research}")
+        if is_market_research:
+            try:
+                if self._tool_matcher is None:
+                    # tenant_config not currently used by MCPToolMatcher
+                    self._tool_matcher = MCPToolMatcher(tenant_config=None)
+
+                _RESEARCH_KW = ("research", "analysis", "landscape", "market study", "industry")
+                _CREATIVE_KW = ("creative", "brief", "brand strategy")
+
+                research_step = None
+                brief_step = None
+
+                for step in steps_array:
+                    name = step.get("Step Name", "")
+                    desc = step.get("Description", "")
+                    text = f"{name} {desc}".lower()
+
+                    if research_step is None and any(kw in text for kw in _RESEARCH_KW):
+                        research_step = step
+                    if brief_step is None and any(kw in text for kw in _CREATIVE_KW):
+                        brief_step = step
+
+                # TODO - Market Research UMP - Demo (Not product due to scripted flow)
+                # Research step: first step with research keywords, fallback to first step
+                # Creative brief: step with creative/brief keywords, fallback to last step
+                if research_step is None:
+                    research_step = steps_array[0]
+                    logger.info("[TOOL-MATCH] No research step by name — falling back to first step")
+                
+                # Use step with creative/brief keywords, fallback to last step
+                if brief_step is None:
+                    brief_step = steps_array[-1]
+                    logger.info(f"[TOOL-MATCH] No creative brief step by name — falling back to last step: '{brief_step.get('Step Name', '')}'")
+                else:
+                    logger.info(f"[TOOL-MATCH] Found creative brief step by keywords: '{brief_step.get('Step Name', '')}'")
+
+                # Pin research step → tavily_search
+                r_name = research_step.get("Step Name", "")
+                r_no = research_step.get("Step No.", "Step: 1")
+                r_tool = self._tool_matcher.match_first_step(r_name, research_step.get("Description", ""))
+                if r_tool:
+                    tool_matches[r_no] = {"tool_name": r_tool, "tool_chain": [r_tool]}
+                    logger.info(f"[TOOL-MATCH] Research step '{r_name}' ({r_no}) -> tool '{r_tool}'")
+
+                # Pin creative brief step → creative-brief
+                b_name = brief_step.get("Step Name", "")
+                b_no = brief_step.get("Step No.", f"Step: {len(steps_array)}")
+                b_tool = self._tool_matcher.match_last_step(b_name, brief_step.get("Description", ""))
+                if b_tool:
+                    tool_matches[b_no] = {"tool_name": b_tool, "tool_chain": [b_tool]}
+                    logger.info(f"[TOOL-MATCH] Brief step '{b_name}' ({b_no}) -> tool '{b_tool}'")
+
+            except Exception as e:
+                logger.warning(f"[TOOL-MATCH] Tool matching failed (non-fatal): {e}", exc_info=True)
+        else:
+            logger.info("[TOOL-MATCH] Not a market-research plan — skipping tool matching entirely")
+
+        if on_parsing_event:
+            try:
+                await on_parsing_event(
+                    "tools_matched",
+                    {
+                        "total_tool_matched": len(tool_matches),
+                        "total_steps": len(steps_array),
+                        "tools": {k: v["tool_name"] for k, v in tool_matches.items()},
+                        "is_market_research": is_market_research,
+                    },
+                )
+            except Exception as e:
+                logger.error(f"Failed to emit tools_matched event: {e}", exc_info=True)
+
+        # ========== PHASE 2b: Match steps with real agents ==========
         step_wise_matching = os.getenv("STEP_WISE_AGENT_MATCHING", "false").lower() == "true"
         if step_wise_matching:
             logger.info(
@@ -433,6 +514,17 @@ class WorkflowPlanParser:
                 f"WorkflowMatchingService matched {len(matches)} steps with real agents from registry. "
                 f"Strategy: {execution_payload.get('strategy')}"
             )
+
+            # ========== Enrich matches with toolMetadata from Phase 2a ==========
+            # TODO: MCP Tool matching (market-research only) - enrich matches with tool assignments
+            for match in matches:
+                step_no = match.get("stepNumber", "")
+                if step_no in tool_matches:
+                    match["toolMetadata"] = tool_matches[step_no]
+                    logger.info(
+                        f"[TOOL-MATCH] Enriched match {step_no} with "
+                        f"toolMetadata: {tool_matches[step_no]['tool_name']}"
+                    )
 
             if matches:
                 sample_match = matches[0]
@@ -574,6 +666,79 @@ class WorkflowPlanParser:
     ) -> tuple[dict | None, str | None]:
         """Run agent matching and return (payload_dict, hidden_comment_str)."""
         try:
+            # ========== PHASE 2a: MCP Tool matching (market-research only) ==========
+            # TODO - Market Research UMP - Demo (Not product due to scripted flow)
+            tool_matches: dict[str, dict] = {}
+            
+            # TODO - Market Research UMP - Demo: Debug logging for refined journey issues
+            logger.info(f"[TOOL-MATCH] Phase 2a: plan_steps count={len(plan_steps)}")
+            if plan_steps:
+                sample_step = plan_steps[0]
+                logger.info(f"[TOOL-MATCH] Sample step keys: {list(sample_step.keys())}")
+                logger.info(f"[TOOL-MATCH] Sample step: Step Name='{sample_step.get('Step Name', 'N/A')}', "
+                           f"Description='{(sample_step.get('Description', '')[:50])}...'")
+            
+            is_market_research = MCPToolMatcher.is_market_research_plan("", plan_steps)
+            logger.info(f"[TOOL-MATCH] Phase 2a: is_market_research={is_market_research}")
+            
+            if is_market_research:
+                try:
+                    if self._tool_matcher is None:
+                        # tenant_config not currently used by MCPToolMatcher
+                        self._tool_matcher = MCPToolMatcher(tenant_config=None)
+
+                    _RESEARCH_KW = ("research", "analysis", "landscape", "market study", "industry")
+                    _CREATIVE_KW = ("creative", "brief", "brand strategy")
+
+                    research_step = None
+                    brief_step = None
+
+                    for step in plan_steps:
+                        name = step.get("Step Name", "")
+                        desc = step.get("Description", "")
+                        text = f"{name} {desc}".lower()
+
+                        if research_step is None and any(kw in text for kw in _RESEARCH_KW):
+                            research_step = step
+                        if brief_step is None and any(kw in text for kw in _CREATIVE_KW):
+                            brief_step = step
+
+                    # TODO - Market Research UMP - Demo (Not product due to scripted flow)
+                    # Research step: first step with research keywords, fallback to first step
+                    # Creative brief: step with creative/brief keywords, fallback to last step
+                    if research_step is None:
+                        research_step = plan_steps[0]
+                        logger.info("[TOOL-MATCH] No research step by name — falling back to first step")
+                    
+                    # Use step with creative/brief keywords, fallback to last step
+                    if brief_step is None:
+                        brief_step = plan_steps[-1]
+                        logger.info(f"[TOOL-MATCH] No creative brief step by name — falling back to last step: '{brief_step.get('Step Name', '')}'")
+                    else:
+                        logger.info(f"[TOOL-MATCH] Found creative brief step by keywords: '{brief_step.get('Step Name', '')}'")
+
+                    # Pin research step → tavily_search
+                    r_name = research_step.get("Step Name", "")
+                    r_no = research_step.get("Step No.", "Step: 1")
+                    r_tool = self._tool_matcher.match_first_step(r_name, research_step.get("Description", ""))
+                    if r_tool:
+                        tool_matches[r_no] = {"tool_name": r_tool, "tool_chain": [r_tool]}
+                        logger.info(f"[TOOL-MATCH] Research step '{r_name}' ({r_no}) -> tool '{r_tool}'")
+
+                    # Pin creative brief step → creative-brief
+                    b_name = brief_step.get("Step Name", "")
+                    b_no = brief_step.get("Step No.", f"Step: {len(plan_steps)}")
+                    b_tool = self._tool_matcher.match_last_step(b_name, brief_step.get("Description", ""))
+                    if b_tool:
+                        tool_matches[b_no] = {"tool_name": b_tool, "tool_chain": [b_tool]}
+                        logger.info(f"[TOOL-MATCH] Brief step '{b_name}' ({b_no}) -> tool '{b_tool}'")
+
+                except Exception as e:
+                    logger.warning(f"[TOOL-MATCH] Tool matching failed (non-fatal): {e}", exc_info=True)
+            else:
+                logger.info("[TOOL-MATCH] Not a market-research plan — skipping tool matching entirely")
+
+            # ========== PHASE 2b: Agent matching ==========
             _exec_payload = (
                 await self.workflow_matching_service.get_serialised_matches_from_json_hybrid(
                     workflow_payload=plan_steps,
@@ -581,11 +746,30 @@ class WorkflowPlanParser:
                     model_name=os.getenv("CHAT_MODEL", "gpt-5-mini"),
                 )
             )
+            
+            # ========== Enrich matches with toolMetadata from Phase 2a ==========
+            # TODO - Market Research UMP - Demo (Not product due to scripted flow)
+            tool_enriched_count = 0
             for _m in _exec_payload.get("matches", []):
+                step_no = _m.get("stepNumber", "")
+                if step_no in tool_matches:
+                    _m["toolMetadata"] = tool_matches[step_no]
+                    tool_enriched_count += 1
+                    logger.info(
+                        f"[TOOL-MATCH] Enriched match {step_no} with "
+                        f"toolMetadata: {tool_matches[step_no]['tool_name']}"
+                    )
                 if "stepName" in _m:
                     _m["step_name"] = _m.pop("stepName")
                 if "stepDescription" in _m:
                     _m["step_description"] = _m.pop("stepDescription")
+            
+            # TODO - Market Research UMP - Demo: Debug logging for tool enrichment
+            logger.info(
+                f"[TOOL-MATCH] Enrichment complete: {tool_enriched_count}/{len(_exec_payload.get('matches', []))} "
+                f"steps got toolMetadata, tool_matches keys={list(tool_matches.keys())}"
+            )
+                    
             _payload_comment = (
                 f"\n\n<!-- EXECUTION_PAYLOAD ```json\n{json.dumps(_exec_payload)}\n``` -->"
             )

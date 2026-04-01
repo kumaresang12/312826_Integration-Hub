@@ -18,12 +18,15 @@ from .models import (
     ExecutionResult,
     ExecutionStatus,
     NormalizedPlan,
+    NormalizedStep,
     ResolvedAgent,
     StepContext,
     StepEvent,
     StepEventType,
     StepResult,
 )
+# TODO - Market Research UMP - Demo (Not product due to scripted flow)
+from .mcp_tool_matcher import MCPToolMatcher
 
 src_dir = Path(__file__).parent.parent
 if str(src_dir) not in sys.path:
@@ -63,6 +66,8 @@ class StepExecutor:
         """
         self.tenant_config = tenant_config
         self.activity = ExecuteStepActivity(tenant_config)
+        # TODO - Market Research UMP - Demo (Not product due to scripted flow)
+        self.tool_matcher = MCPToolMatcher(tenant_config=tenant_config)
 
     async def execute(
         self,
@@ -121,55 +126,14 @@ class StepExecutor:
             for step in plan.steps:
                 logger.info(f"Processing step: {step.step_id} ({step.name})")
 
-                # Resolve agent from metadata embedded in normalized step
+                # TODO - Market Research UMP - Demo (Not product due to scripted flow)
+                # Resolve execution target using 3-tier cascade: Tool → Agent → LLM fallback
                 try:
-                    # Construct ResolvedAgent directly from step's agent_metadata
-                    # This eliminates runtime database lookups
-                    # Handle both camelCase (from matching service) and snake_case field names
-                    
-                    # Extract runtime configuration (contains http_config, input_schema, output_schema)
-                    runtime_config = step.agent_metadata.get("runtime")
-                    
-                    # For legacy compatibility, extract config from runtime.http_config if available
-                    agent_config = {}
-                    if runtime_config and isinstance(runtime_config, dict):
-                        http_config = runtime_config.get("http_config", {})
-                        if http_config:
-                            agent_config = http_config  # Use http_config as the legacy config
-
-                    agent = ResolvedAgent(
-                        agent_id=step.agent_metadata.get("agent_id")
-                        or step.agent_metadata.get("agentId")
-                        or step.matched_agent_id,
-                        agent_name=step.agent_metadata.get("agent_name")
-                        or step.agent_metadata.get("agentName")
-                        or step.matched_agent_name
-                        or "Unknown",
-                        agent_type=step.agent_metadata.get("agent_type")
-                        or step.agent_metadata.get("agentType")
-                        or "generic",
-                        provider=step.agent_metadata.get("provider")
-                        or step.matched_agent_provider
-                        or "unknown",
-                        runtime=step.agent_metadata.get("runtime"),
-                        api_base=step.agent_metadata.get("api_base")
-                        or step.agent_metadata.get("apiBase"),
-                        api_endpoint=step.agent_metadata.get("api_endpoint")
-                        or step.agent_metadata.get("apiEndpoint"),
-                        config=agent_config,
-                        skills=step.agent_metadata.get("skills", []),
-                        supported_input_modes=step.agent_metadata.get("supported_input_modes")
-                        or step.agent_metadata.get("supportedInputModes", []),
-                        supported_output_modes=step.agent_metadata.get("supported_output_modes")
-                        or step.agent_metadata.get("supportedOutputModes", []),
-                        description=step.agent_metadata.get("description"),
-                        version=step.agent_metadata.get("version", "1.0.0"),
-                        is_active=step.agent_metadata.get("is_active")
-                        or step.agent_metadata.get("isActive", True),
-                    )
+                    agent = self._resolve_step_agent(step)
                     logger.info(
-                        f"Resolved agent for step {step.step_id}: "
-                        f"{agent.agent_id} ({agent.agent_name})"
+                        f"Resolved for step {step.step_id}: "
+                        f"{agent.agent_id} ({agent.agent_name}), "
+                        f"execution_mode={step.execution_mode}"
                     )
                 except Exception as e:
                     logger.error(f"Failed to resolve agent for step {step.step_id}: {e}")
@@ -178,7 +142,7 @@ class StepExecutor:
                         step_id=step.step_id,
                         status=ExecutionStatus.FAILED,
                         output=None,
-                        error=f"Agent resolution failed: {e!s}",
+                        error=f"Resolution failed: {e!s}",
                         duration_ms=0,
                         agent_used=step.matched_agent_id,
                         metadata={
@@ -374,3 +338,129 @@ class StepExecutor:
                 started_at=started_at,
                 completed_at=datetime.utcnow(),
             )
+
+    # ------------------------------------------------------------------
+    # TODO - Market Research UMP - Demo (Not product due to scripted flow)
+    # Cascading resolution: tool_metadata → agent_metadata → LLM fallback
+    # ------------------------------------------------------------------
+
+    def _resolve_step_agent(self, step: NormalizedStep) -> ResolvedAgent:
+        """
+        Resolve the execution target for a step using a 3-tier cascade:
+
+        1. **tool_metadata** — If the step already has tool_metadata (from
+           the normalizer / LLM-assigned MCP tool), or if the MCPToolMatcher
+           dynamically matches a registered MCP tool, use MCP execution.
+        2. **agent_metadata** — If a registered agent was matched to this
+           step (via the agent-matching service), use agent execution.
+        3. **LLM fallback** — No tool and no agent; the step is executed
+           via a plain LiteLLM chat completion.
+
+        Side-effects: mutates ``step.execution_mode``, ``step.mcp_tool_name``,
+        and ``step.tool_metadata`` when dynamic tool matching succeeds.
+        """
+
+        # ── Tier 1: MCP tool resolution ──────────────────────────────
+        tool_name = self._resolve_tool(step)
+        if tool_name:
+            step.execution_mode = "mcp"
+            step.mcp_tool_name = tool_name
+            logger.info(
+                f"[Tier-1 TOOL] step {step.step_id} -> MCP tool '{tool_name}'"
+            )
+            return ResolvedAgent(
+                agent_id=f"mcp-tool:{tool_name}",
+                agent_name=f"MCP:{tool_name}",
+                agent_type="mcp",
+                provider="litellm-mcp",
+                config={},
+            )
+
+        # ── Tier 2: Agent resolution ─────────────────────────────────
+        agent_id = (
+            step.agent_metadata.get("agent_id")
+            or step.agent_metadata.get("agentId")
+            or step.matched_agent_id
+        )
+        if agent_id:
+            step.execution_mode = "agent"
+            
+            # Extract runtime configuration
+            runtime_config = step.agent_metadata.get("runtime")
+            
+            # For legacy compatibility, extract config from runtime.http_config if available
+            agent_config = (
+                step.agent_metadata.get("config")
+                or step.agent_metadata.get("config_json")
+                or step.agent_metadata.get("configJson")
+                or {}
+            )
+            if runtime_config and isinstance(runtime_config, dict):
+                http_config = runtime_config.get("http_config", {})
+                if http_config and not agent_config:
+                    agent_config = http_config
+
+            logger.info(
+                f"[Tier-2 AGENT] step {step.step_id} -> agent '{agent_id}'"
+            )
+            return ResolvedAgent(
+                agent_id=agent_id,
+                agent_name=(
+                    step.agent_metadata.get("agent_name")
+                    or step.agent_metadata.get("agentName")
+                    or step.matched_agent_name
+                    or "Unknown"
+                ),
+                agent_type=(
+                    step.agent_metadata.get("agent_type")
+                    or step.agent_metadata.get("agentType")
+                    or "generic"
+                ),
+                provider=(
+                    step.agent_metadata.get("provider")
+                    or step.matched_agent_provider
+                    or "unknown"
+                ),
+                runtime=step.agent_metadata.get("runtime"),
+                api_base=step.agent_metadata.get("api_base") or step.agent_metadata.get("apiBase"),
+                api_endpoint=step.agent_metadata.get("api_endpoint") or step.agent_metadata.get("apiEndpoint"),
+                config=agent_config,
+                skills=step.agent_metadata.get("skills", []),
+                supported_input_modes=step.agent_metadata.get("supported_input_modes") or step.agent_metadata.get("supportedInputModes", []),
+                supported_output_modes=step.agent_metadata.get("supported_output_modes") or step.agent_metadata.get("supportedOutputModes", []),
+                description=step.agent_metadata.get("description"),
+                version=step.agent_metadata.get("version", "1.0.0"),
+                is_active=step.agent_metadata.get("is_active") or step.agent_metadata.get("isActive", True),
+            )
+
+        # ── Tier 3: LLM fallback ─────────────────────────────────────
+        step.execution_mode = "llm-fallback"
+        logger.info(
+            f"[Tier-3 LLM] step {step.step_id} -> LLM fallback "
+            f"(no tool or agent matched)"
+        )
+        return ResolvedAgent(
+            agent_id=f"llm-fallback:{step.step_id}",
+            agent_name="LLM Fallback",
+            agent_type="llm-fallback",
+            provider="litellm",
+            config={},
+        )
+
+    def _resolve_tool(self, step: NormalizedStep) -> str | None:
+        """
+        Resolve an MCP tool for a step.
+
+        Only steps that were pre-matched at plan-time (first step →
+        ``tavily_search``, last step → ``creative-brief``) will resolve
+        here. All other steps fall through to agent / LLM-fallback tiers.
+        """
+        if step.tool_metadata and step.tool_metadata.get("tool_name"):
+            tool_name = step.tool_metadata["tool_name"]
+            logger.info(
+                f"[Tier-1 TOOL] step {step.step_id} using pre-matched tool '{tool_name}'"
+            )
+            step.tool_chain = step.tool_metadata.get("tool_chain", [tool_name])
+            return tool_name
+
+        return None

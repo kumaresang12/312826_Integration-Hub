@@ -218,7 +218,10 @@ jobs:
         TOOLS_SERVICE_URL=/riai/tools/service_url
         TEMPORAL_ADDRESS=/riai/temporal/host
         TEMPORAL_NAMESPACE=/riai/temporal/namespace
-
+        KEYCLOAK_CLIENT_ID=/riai/canvas/keycloak/backend_client_id
+        KEYCLOAK_TOKEN_AUDIENCE=/riai/integration_hub/keycloak/backend_client_id
+        TOKEN_EXCHANGE_AUDIENCES=/riai/enterprise_memory/keycloak/backend_client_id
+        KEYCLOAK_CLIENT_SECRET=/riai/canvas/keycloak/backend_client_secret
       # Whether to fail the workflow if an SSM parameter is not found
       # Default: false (missing parameters are skipped with a warning)
       # ssm-fail-on-missing: false
@@ -227,7 +230,6 @@ jobs:
       # Useful for validating manifests and seeing what would be deployed
 
       dry-run: ${{ inputs.dry-run }}
-        
 
     # Inherit all secrets from the calling workflow
     # This passes credentials or other secrets to the reusable workflow

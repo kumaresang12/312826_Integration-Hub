@@ -468,6 +468,14 @@ class FormMetadataExtractor:
                         logger.info(
                             f"Found execution payload in {msg.role} message (HTML comment)"
                         )
+                        # TODO - Market Research UMP - Demo (Not product due to scripted flow)
+                        # Debug logging to trace toolMetadata extraction from EXECUTION_PAYLOAD
+                        for m in payload.get("matches", []):
+                            if m.get("toolMetadata"):
+                                logger.info(
+                                    f"[PAYLOAD-EXTRACT] Step {m.get('stepNumber')} has "
+                                    f"toolMetadata: {m['toolMetadata'].get('tool_name')}"
+                                )
                         return payload
                 except json.JSONDecodeError:
                     pass

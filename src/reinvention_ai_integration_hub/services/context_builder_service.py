@@ -123,22 +123,30 @@ def detect_journey_phase(
 
     Decision tree (evaluated top-to-bottom, first match wins):
       1. ``replan_mode`` is True → REPLAN
-      2. ``is_first_turn`` or no workflow/plan yet → INDICATIVE_JOURNEY
+      2. ``is_first_turn`` (and no workflow yet) → INDICATIVE_JOURNEY
       3. Last assistant message contains a context-gathering form → CONTEXT_GATHERING
-      4. Otherwise → REFINED_JOURNEY
+      4. Workflow has a plan → REFINED_JOURNEY
+      5. Otherwise (no plan yet, but context gathering in progress) → CONTEXT_GATHERING
     """
     if replan_mode:
         return JourneyPhase.REPLAN
 
-    if is_first_turn or workflow is None or workflow.plan is None:
+    # Only treat as INDICATIVE_JOURNEY on the actual first turn
+    if is_first_turn and (workflow is None or workflow.plan is None):
         return JourneyPhase.INDICATIVE_JOURNEY
 
+    # Check if assistant is asking context-gathering questions
     if messages:
         last_assistant = _get_last_assistant_content(messages)
         if last_assistant and _has_context_gathering_form(last_assistant):
             return JourneyPhase.CONTEXT_GATHERING
 
-    return JourneyPhase.REFINED_JOURNEY
+    # If workflow has a plan, we're refining it
+    if workflow is not None and workflow.plan is not None:
+        return JourneyPhase.REFINED_JOURNEY
+
+    # No plan yet but not first turn → must be mid-context-gathering
+    return JourneyPhase.CONTEXT_GATHERING
 
 
 def _get_last_assistant_content(messages: list[ChatMessage]) -> str | None:
@@ -297,7 +305,7 @@ class ContextBuilderService:
             logger.info("[CONTEXT_BUILDER] No context retrieved from any source")
             return ContextBuildResult()
 
-        formatted = await self._format_context(results, tenant_config)
+        formatted = await self._format_context(results, tenant_config, phase=phase)
         logger.info(
             "[CONTEXT_BUILDER] Context ready — %d source(s), %d chars",
             len(results),
@@ -818,6 +826,7 @@ Return ONLY a JSON array, no other text:
         self,
         results: list[RetrievedContext],
         tenant_config: "TenantConfig" = None,
+        phase: JourneyPhase | None = None,
     ) -> str:
         """Format retrieved chunks into a context block for LLM injection."""
         parts: list[str] = ["[ENTERPRISE MEMORY CONTEXT START]"]
@@ -892,7 +901,28 @@ Return ONLY a JSON array, no other text:
 
                 sa_name = result.selected_sa or "Standard Approach"
 
-                pre_made_plan = f"""
+                _is_refinement = phase == JourneyPhase.REFINED_JOURNEY
+
+                if _is_refinement:
+                    pre_made_plan = f"""
+[METHOD ONE REFERENCE PLAN - PRESERVE STRUCTURE]
+
+Standard Approach: {sa_name}
+
+INSTRUCTIONS FOR REFINEMENT:
+- You MUST keep the EXACT same phases, step names, and step order from this plan.
+- Do NOT add, remove, reorder, or rename any phases or steps.
+- ONLY enrich the step DESCRIPTIONS by incorporating the user's context-gathering
+  and step-refining answers (industry, constraints, objectives, etc.).
+- Output the refined plan with the same structure but updated descriptions.
+- Then emit the EXECUTION_PAYLOAD JSON with the same step names/phases but
+  enriched descriptions.
+
+**Reference Plan (preserve structure, enrich descriptions only):**
+
+"""
+                else:
+                    pre_made_plan = f"""
 [PRE-SYNTHESIZED PLAN - USE THIS EXACTLY]
 
 Standard Approach: {sa_name}
@@ -915,7 +945,19 @@ INSTRUCTIONS: Copy this EXACT plan into your Turn 1 response.
                     pre_made_plan += f"- Step {step_no}: {step['Step Name']} — {step['Description']}\n"
 
                 # Build JSON representation
-                pre_made_plan += f"""
+                if _is_refinement:
+                    pre_made_plan += f"""
+
+**Reference JSON (preserve step names and phases, enrich descriptions only):**
+
+```json
+{_json.dumps(condensed_steps, indent=2)}
+```
+
+[END METHOD ONE REFERENCE PLAN]
+"""
+                else:
+                    pre_made_plan += f"""
 
 **JSON Block to Output (copy exactly):**
 
