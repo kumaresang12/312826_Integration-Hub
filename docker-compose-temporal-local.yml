@@ -9,7 +9,7 @@ services:
       POSTGRES_PASSWORD: temporal
       POSTGRES_DB: temporal
     ports:
-      - "5432:5432"
+      - "5434:5432"
     networks:
       - temporal-net
     healthcheck:

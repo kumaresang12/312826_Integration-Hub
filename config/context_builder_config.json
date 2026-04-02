@@ -2,7 +2,7 @@
   "enabled": true,
   "retrieval_strategy": "priority",
   "max_context_chars": 50000,
-  "fallback_to_llm_only": true,
+  "fallback_to_llm_only": false,
   "retrieval_triggers": {
     "indicative_journey": true,
     "context_gathering": false,
