@@ -15,7 +15,7 @@ from agent_matching.agent_matching_models import (
     StepAgentMatch,
     WorkflowStep,
 )
-from agent_matching.single_shot_agent_matcher import SingleShotAgentMatcher
+from agent_matching.single_shot_agent_matcher import SingleShotAgentMatcher, _AGENT_SOURCE
 from repositories.tenant_config_repository import TenantConfigRepository
 from services.agent_registry_service import (
     AgentRegistryService,
@@ -152,6 +152,15 @@ class WorkflowMatchingService:
             # If tenant config not found, matcher.plan() will raise HybridAgentMatcherError
             if not tenant_config:
                 raise HybridAgentMatcherError(f"Tenant not found: {tenant_id}")
+
+            # When AGENT_SOURCE=litellm_a2a, re-point the matcher's source to use
+            # this tenant's own LiteLLM credentials rather than env-var defaults.
+            if _AGENT_SOURCE == "litellm_a2a":
+                from agent_matching.litellm_agent_source import LiteLLMAgentSource
+                matcher._agent_source = LiteLLMAgentSource(
+                    proxy_url=getattr(tenant_config, "litellm_proxy_url", None),
+                    api_key=getattr(tenant_config, "litellm_api_key", None),
+                )
 
             result: HybridAgentMatcherResult = await matcher.plan(
                 tenant_id=tenant_id,

@@ -57,6 +57,14 @@ _LLM_RETRY_DELAY_SECONDS = 2  # Initial delay; doubles on each retry (2s, 4s, 8s
 
 from prompts.agent_ranking import AGENT_RANKING_PROMPT  # noqa: E402
 
+# ---------------------------------------------------------------------------
+# Agent source selection
+# ---------------------------------------------------------------------------
+
+# AGENT_SOURCE=litellm_a2a  → fetch agents from LiteLLM /v1/agents (default)
+# AGENT_SOURCE=registry     → use the local IH AgentRegistryService (legacy)
+_AGENT_SOURCE = os.getenv("AGENT_SOURCE", "litellm_a2a").lower()
+
 
 # ---------------------------------------------------------------------------
 # Error type
@@ -89,8 +97,23 @@ class SingleShotAgentMatcher:
         agent_registry_service: AgentRegistryService | None = None,
         tenant_repository: TenantConfigRepository | None = None,
         model_name: str | None = None,
+        agent_source=None,
     ) -> None:
-        self._agent_service = agent_registry_service or get_agent_registry_service()
+        # agent_source overrides AGENT_SOURCE env var when supplied explicitly.
+        if agent_source is not None:
+            self._agent_source = agent_source
+        elif _AGENT_SOURCE == "litellm_a2a":
+            from agent_matching.litellm_agent_source import LiteLLMAgentSource
+            self._agent_source = LiteLLMAgentSource()
+            logger.info("[SingleShotMatcher] Agent source: LiteLLM A2A (/v1/agents)")
+        else:
+            self._agent_source = agent_registry_service or get_agent_registry_service()
+            logger.info("[SingleShotMatcher] Agent source: IH Agent Registry (local)")
+
+        # Keep _agent_service alias so callers that set it externally still work.
+        self._agent_service = (
+            agent_registry_service or get_agent_registry_service()
+        )
         self._tenant_repo = tenant_repository or TenantConfigRepository()
         self.model_name = model_name or os.getenv("AGENT_MATCHING_MODEL", "sonnet-4-5")
 
@@ -443,8 +466,14 @@ class SingleShotAgentMatcher:
         if model_override:
             self.model_name = model_override
 
-        # Load active agents
-        agents = self._agent_service.get_all_agents(active_only=True)
+        # Load active agents — supports both async (LiteLLMAgentSource) and
+        # sync (AgentRegistryService) sources via inspect.iscoroutinefunction.
+        import inspect
+        _fetch = self._agent_source.get_all_agents(active_only=True)
+        if inspect.isawaitable(_fetch):
+            agents = await _fetch
+        else:
+            agents = _fetch
         if not agents:
             raise SingleShotAgentMatcherError("No active agents available for matching")
 
