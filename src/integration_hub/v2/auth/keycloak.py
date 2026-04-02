@@ -30,7 +30,6 @@ KEYCLOAK_VERIFY_SSL       Set to "false" to disable SSL verification (dev only).
                           Default: true
 TOKEN_EXCHANGE_AUDIENCES  Comma-separated list of audiences allowed for exchange.
                           Default: ent-mem-backend-core
-DECISION_API_URL          Base URL of the Decision API (optional; role-based when unset).
 """
 
 from __future__ import annotations
@@ -71,8 +70,6 @@ TOKEN_EXCHANGE_AUDIENCES: set[str] = {
     for a in os.getenv("TOKEN_EXCHANGE_AUDIENCES", "ent-mem-backend-core").split(",")
     if a.strip()
 }
-DECISION_API_URL: str = os.getenv("DECISION_API_URL", "")
-
 ISSUER: str = f"{KEYCLOAK_URL}/realms/{REALM}"
 JWKS_URL: str = f"{ISSUER}/protocol/openid-connect/certs"
 TOKEN_ENDPOINT: str = f"{ISSUER}/protocol/openid-connect/token"
@@ -270,46 +267,15 @@ def exchange_token(subject_token: str, audience: str) -> str:
         raise
 
 
-# ── FUNCTION 3: Decision API ───────────────────────────────────────────────────
+# ── FUNCTION 3: Authorisation ────────────────────────────────────────────────
 
 
 def check_decision(token_claims: dict, resource: str, action: str) -> bool:
-    """Check whether the token holder is authorised to perform *action* on *resource*.
+    """Allow all authenticated users through.
 
-    Role-based rules (from ``resource_access.<client_id>.roles`` in the JWT):
-      - ``ih_admin``    → Allow
-      - ``ih_executor`` → Allow
-      - anything else   → Deny
-
-    When ``DECISION_API_URL`` is set, delegates to the real Decision API.
+    Access is managed at the Keycloak realm level — any user who holds a valid
+    JWT issued by the configured realm is permitted to use the hub.
     """
     sub = token_claims.get("sub", "unknown")
-    logger.info(
-        "check_decision: evaluating access — sub: %s, resource: %s, action: %s",
-        sub, resource, action,
-    )
-
-    if DECISION_API_URL:
-        # TODO: Activate when Decision API is delivered.
-        pass
-
-    # Role-based fallback
-    resource_access = token_claims.get("resource_access", {})
-    allowed_roles = {"ih_admin", "ih_executor"}
-
-    for client_roles in resource_access.values():
-        if isinstance(client_roles, dict):
-            roles = set(client_roles.get("roles", []))
-            if roles & allowed_roles:
-                logger.info("check_decision: ALLOW — sub: %s has role in %s", sub, roles & allowed_roles)
-                return True
-
-    # Also check realm-level roles
-    realm_access = token_claims.get("realm_access", {})
-    realm_roles = set(realm_access.get("roles", []))
-    if realm_roles & allowed_roles:
-        logger.info("check_decision: ALLOW — sub: %s has realm role in %s", sub, realm_roles & allowed_roles)
-        return True
-
-    logger.warning("check_decision: DENY — sub: %s has no required role", sub)
-    return False
+    logger.info("check_decision: ALLOW — sub: %s (realm-level access control)", sub)
+    return True
