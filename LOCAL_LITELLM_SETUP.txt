@@ -1,0 +1,400 @@
+Hey team, this is my progress until now:
+
+Goal: Set up LiteLLM locally as a model proxy in front of the Integration Hub backend, and validate Anthropic, AWS Bedrock, and Ollama (free local) as working model providers.
+
+Why: The deployed backend points to a cloud LiteLLM instance. Running LiteLLM locally lets us develop and test without depending on shared cloud infra, swap models freely with a single env var change, and understand how the model routing layer works — before we replicate it on the v2/Canvas extension side.
+
+Next steps: Once everyone has this running locally, we can start experimenting with adding Method1/MCP tools to the v2 backend the same way.
+
+Branch: dev — https://github.com/Accenture-NEU/312826_Integration-Hub/tree/dev
+
+--------------------------------------------------
+
+Step 1: Clone and install dependencies
+
+git clone <repo-url>
+cd 312826_Integration-Hub
+python -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+
+
+--------------------------------------------------
+
+Step 2: One-time Podman VM memory increase
+
+Ollama needs at least 8 GB RAM. The default Podman VM is only 2 GB — it will crash with an out-of-memory error without this.
+
+podman machine stop
+podman machine set --memory 10240
+podman machine start
+
+
+--------------------------------------------------
+
+Step 3: Configure your environment files
+
+3.1 — Root .env (key fields to set):
+
+LITELLM_BASE=http://localhost:4000
+LITELLM_MASTER_KEY=sk-1234
+LITELLM_SSL_VERIFY=false
+AUTH_METHOD=api_key
+X_API_KEYS=riai-dev-key-2026-c9d5a3f7,sk-lsmVqwwtiiLerATxVUt3JQ
+DATABASE_URL=postgresql://<your-mac-username>@localhost:5432/integration_hub
+INTEGRATION_HUB_HOST=127.0.0.1
+INTEGRATION_HUB_PORT=8787
+
+# Model selection (see Step 7 for all options — Bedrock recommended)
+INTEGRATION_HUB_UPSTREAM_MODEL=bedrock-haiku-35-xr
+INTEGRATION_HUB_ROUTING_MODEL=bedrock-haiku-35-xr
+
+
+3.2 — src/reinvention_ai_integration_hub/services/litellm_service/.env:
+
+AWS_ACCESS_KEY_ID=<your-aws-access-key>
+AWS_SECRET_ACCESS_KEY=<your-aws-secret-key>
+AWS_REGION_NAME=us-east-1
+ANTHROPIC_API_KEY=sk-ant-api03-<your-key>   # only needed if using Anthropic direct
+LITELLM_MASTER_KEY=sk-1234
+UI_USERNAME=admin
+UI_PASSWORD=sk-1234
+
+
+--------------------------------------------------
+
+Step 4: Setup the local database
+
+Kill any running backend first (it holds DB connections and will cause the script to hang):
+
+lsof -ti :8002 :8787 | xargs kill -9 2>/dev/null
+
+Then run:
+
+python db_configration/setup_database.py
+
+Expected output:
+  PostgreSQL connection successful
+  Created tables: agent_registry, ih_tenant_configs, ...
+  Loaded 1 tenant configuration(s)
+  Loaded 8 agent(s)
+
+
+--------------------------------------------------
+
+Step 5: Start LiteLLM + Ollama containers
+
+cd src/reinvention_ai_integration_hub/services/litellm_service
+podman compose up -d
+
+This starts three containers:
+  litellm-proxy   — LiteLLM proxy on port 4000
+  litellm-postgres — PostgreSQL for LiteLLM (internal)
+  litellm-ollama  — Ollama runtime on port 11434
+
+One-time: pull the Ollama models (~5 GB total). The compose file auto-pulls on first start, but you can also do it manually to track progress:
+
+podman exec litellm-ollama ollama pull llama3.2      # 3B — light/fast
+podman exec litellm-ollama ollama pull llama3.1:8b   # 8B — better reasoning
+
+
+--------------------------------------------------
+
+Step 6: Verify LiteLLM is running
+
+Health check:
+curl -s http://localhost:4000/health | python3 -m json.tool
+
+Test Bedrock (recommended — requires AWS creds in litellm_service/.env):
+curl -s -X POST http://localhost:4000/v1/chat/completions \
+  -H "Authorization: Bearer sk-1234" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"bedrock-haiku-35-xr","messages":[{"role":"user","content":"say hi"}],"max_tokens":20}' \
+  | python3 -c "import json,sys; d=json.load(sys.stdin); print(d['choices'][0]['message']['content'])"
+
+Test Anthropic direct (requires active credits on ANTHROPIC_API_KEY):
+curl -s -X POST http://localhost:4000/v1/chat/completions \
+  -H "Authorization: Bearer sk-1234" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"claude-3-5-haiku","messages":[{"role":"user","content":"say hi"}],"max_tokens":20}' \
+  | python3 -c "import json,sys; d=json.load(sys.stdin); print(d['choices'][0]['message']['content'])"
+
+Test Ollama (local/free — no API key needed):
+curl -s -X POST http://localhost:4000/v1/chat/completions \
+  -H "Authorization: Bearer sk-1234" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"ollama-llama3.2","messages":[{"role":"user","content":"say hi"}],"max_tokens":20}' \
+  | python3 -c "import json,sys; d=json.load(sys.stdin); print(d['choices'][0]['message']['content'])"
+
+LiteLLM UI: http://localhost:4000/ui  (login: admin / sk-1234)
+
+
+--------------------------------------------------
+
+Step 7: Start the backend
+
+For the Canvas VS Code extension (v2 API — port 8787):
+python -m integration_hub
+
+For curl testing (v1 API — port 8002), store logs in a file:
+python start_server.py > logs_dev.txt 2>&1 &
+
+
+--------------------------------------------------
+
+Step 8: Positive flow test (end-to-end)
+
+Using Bedrock (recommended):
+curl -s -X POST http://localhost:8002/v1/chat/completions \
+  -H "x-api-key: riai-dev-key-2026-c9d5a3f7" \
+  -H "tenant-id: ihtenant1" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "bedrock-haiku-35-xr",
+    "max_tokens": 500,
+    "messages": [{"role": "user", "content": "hello"}]
+  }' | python3 -m json.tool
+
+Using Anthropic direct (requires active credits):
+curl -s -X POST http://localhost:8002/v1/chat/completions \
+  -H "x-api-key: riai-dev-key-2026-c9d5a3f7" \
+  -H "tenant-id: ihtenant1" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "claude-3-5-haiku",
+    "max_tokens": 500,
+    "messages": [{"role": "user", "content": "hello"}]
+  }' | python3 -m json.tool
+
+Using Ollama (free/local — expect raw JSON in response, not clean UI format):
+curl -s -X POST http://localhost:8002/v1/chat/completions \
+  -H "x-api-key: riai-dev-key-2026-c9d5a3f7" \
+  -H "tenant-id: ihtenant1" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "ollama-llama3.1",
+    "max_tokens": 500,
+    "messages": [{"role": "user", "content": "hello"}]
+  }' | python3 -m json.tool
+
+Expected: JSON response with choices[0].message.content populated and agentic_metadata.state = "complete"
+
+
+--------------------------------------------------
+
+Step 9: Canvas VS Code extension
+
+In the extension settings, set:
+  backendUrl: http://localhost:8787/v2
+  apiKey: riai-dev-key-2026-c9d5a3f7
+  tenantId: lhtenant1
+
+
+--------------------------------------------------
+
+Step 10: Switching between models
+
+Edit the root .env and restart python -m integration_hub.
+Uncomment ONE block at a time — comment out the others.
+
+  # ---------------------------------------------------------------
+  # Option 1: AWS Bedrock — RECOMMENDED for local dev
+  # Fast (~2-5s), reliable JSON, no prepaid credits needed.
+  # Requires: AWS_ACCESS_KEY_ID + AWS_SECRET_ACCESS_KEY in litellm_service/.env
+  # ---------------------------------------------------------------
+  INTEGRATION_HUB_UPSTREAM_MODEL=bedrock-haiku-35-xr
+  INTEGRATION_HUB_ROUTING_MODEL=bedrock-haiku-35-xr
+  LITELLM_BASE=http://localhost:4000
+  LITELLM_MASTER_KEY=sk-1234
+  LITELLM_SSL_VERIFY=false
+
+  # ---------------------------------------------------------------
+  # Option 2: Anthropic Direct
+  # Requires: active credits on your ANTHROPIC_API_KEY.
+  # Dev account (sk-ant-api03-CCbejEq...) currently has no credits — returns 400.
+  # ---------------------------------------------------------------
+  # INTEGRATION_HUB_UPSTREAM_MODEL=claude-3-5-haiku
+  # INTEGRATION_HUB_ROUTING_MODEL=fast
+  # LITELLM_BASE=http://localhost:4000
+  # LITELLM_MASTER_KEY=sk-1234
+  # LITELLM_SSL_VERIFY=false
+
+  # ---------------------------------------------------------------
+  # Option 3: Ollama (free, local, no internet required)
+  # Slow (~60-90s on CPU). Inconsistent JSON — Canvas UI may show raw JSON.
+  # Use only to smoke-test the pipeline without any API keys.
+  # ---------------------------------------------------------------
+  # INTEGRATION_HUB_UPSTREAM_MODEL=ollama-llama3.1       # 8B — better quality
+  # INTEGRATION_HUB_ROUTING_MODEL=ollama-llama3.1
+  # INTEGRATION_HUB_UPSTREAM_MODEL=ollama-llama3.2       # 3B — avoid, poor JSON
+  # INTEGRATION_HUB_ROUTING_MODEL=ollama-llama3.2
+  # LITELLM_BASE=http://localhost:4000
+  # LITELLM_MASTER_KEY=sk-1234
+  # LITELLM_SSL_VERIFY=false
+
+  # ---------------------------------------------------------------
+  # Option 4: Deployed cloud LiteLLM (Accenture shared sandbox)
+  # Points at the hosted instance instead of local containers.
+  # ---------------------------------------------------------------
+  # INTEGRATION_HUB_UPSTREAM_MODEL=bedrock-haiku-35-xr
+  # INTEGRATION_HUB_ROUTING_MODEL=bedrock-haiku-35-xr
+  # LITELLM_BASE=https://reinventionai-sandbox-litellm-api.riai-le.accenture.com
+  # LITELLM_MASTER_KEY=<shared-master-key>
+  # LITELLM_SSL_VERIFY=true
+
+Note on Anthropic: The dev account (sk-ant-api03-...) has low/no credits, so requests fail with 400.
+Bedrock is the recommended alternative — uses your AWS credentials, no prepaid credits needed.
+
+Note on Ollama: Ollama works for validating the plumbing end-to-end (free, offline), but the Canvas
+extension UI will look broken because small local models don't reliably follow the strict JSON schema
+that the extension expects. Use Bedrock or Anthropic for actual UX testing.
+
+  Why the Canvas UI breaks with Ollama — more detail:
+
+  The Canvas extension does not just display plain text. Every response from the backend is expected
+  to be a structured JSON object that the extension parses and renders as interactive UI elements
+  (buttons, stage indicators, option cards, workflow steps, etc.). The system prompt instructs the
+  model to always respond in this exact schema — no plain text, no code fences, no extra explanation.
+
+  Claude (Bedrock or Anthropic) follows this contract reliably because:
+    - It has strong instruction-following at any context length
+    - It natively understands structured output requirements
+    - It never wraps JSON in markdown code fences (```json ... ```)
+    - It handles tool calls natively without emulation
+
+  Ollama local models fail at this for several reasons:
+
+  1. Schema drift — llama3.2 (3B) and llama3.1 (8B) are too small to consistently follow a complex
+     multi-field JSON schema across a long conversation. They often drop required fields, rename keys,
+     or switch to plain prose mid-conversation. When the extension receives malformed JSON or plain
+     text, it cannot parse it and falls back to rendering the raw string — which is what you see as
+     "ugly" output.
+
+  2. Code fence wrapping — local models frequently wrap JSON responses in ```json ... ``` markdown
+     blocks. The extension parser expects a raw JSON object, not a markdown-wrapped string. This
+     breaks parsing entirely.
+
+  3. Tool calling emulation — Ollama does not natively support the Anthropic tool-use format.
+     LiteLLM emulates it by prompting the model to output tool calls as JSON. This works sometimes
+     but is unreliable — the model may respond with a description of what it would do instead of
+     actually calling the tool, or call the wrong tool, or hallucinate tool arguments.
+
+  4. Slow response time — llama3.1:8b takes 60-90 seconds per response on CPU (no GPU). This is not
+     a UX-testing issue but makes iterating very slow. On an M-series Mac with GPU acceleration via
+     Podman it would be faster, but Podman's Linux VM does not have access to the host GPU.
+
+  Summary: Ollama is useful as a zero-cost sanity check that the server starts, the DB connects,
+  LiteLLM routes correctly, and the end-to-end JSON pipeline returns a 200. It is not suitable for
+  anything involving the Canvas UI, tool calling, or actual functional testing of agent behaviour.
+
+Why Claude (Bedrock) and not Ollama for the extension:
+
+  The extension was built and tuned for Claude. Here is the stark difference in practice:
+
+  +--------------------------+------------------------------+------------------------------+
+  |                          | Claude (Bedrock)             | llama3.1:8b (Ollama)         |
+  +--------------------------+------------------------------+------------------------------+
+  | JSON schema adherence    | Near-perfect, every time     | ~70-80%, often drifts        |
+  | Tool calling             | Native support, reliable     | Emulated, inconsistent       |
+  | System prompt following  | Precise                      | Best-effort                  |
+  | Response rendering       | Clean UI (buttons, stages)   | Raw JSON leaks through       |
+  | Speed                    | Fast (~2-5s)                 | Slow (~60-90s on CPU)        |
+  +--------------------------+------------------------------+------------------------------+
+
+  Bottom line: use Ollama only to confirm the server boots and the pipeline is connected.
+  For any real UX testing or demos, switch to bedrock-haiku-35-xr.
+
+
+--------------------------------------------------
+
+Step 11: Verify config file changes (already committed — just confirm after pulling)
+
+These three files were modified on the dev branch to support local Bedrock and Ollama. After pulling,
+confirm each one looks correct before starting the containers.
+
+
+11.1 — litellm_config.yaml (project root)
+
+Open the file and check that both aliases have an active ollama model line (not Anthropic).
+The file controls which model the v2 app (port 8787) maps to the internal "default" and "fast" names.
+
+It should look like this:
+
+  model_list:
+    - model_name: default
+      litellm_params:
+        model: ollama-llama3.2         # ← active
+        # model: anthropic/claude-3-5-sonnet-20240620
+        # model: bedrock-haiku-35-xr
+
+    - model_name: fast
+      litellm_params:
+        model: ollama-llama3.2         # ← active
+        # model: anthropic/claude-3-haiku-20240307
+        # model: bedrock-haiku-35-xr
+
+To switch to Bedrock: in each block, comment out the ollama line and uncomment bedrock-haiku-35-xr.
+Restart python -m integration_hub after changing this file.
+
+
+11.2 — src/.../litellm_service/server/config.yaml (LiteLLM proxy model registry)
+
+This file registers every model name that the proxy will accept. The following models were added and
+should now appear in the file. Grep to confirm:
+
+  grep "model_name:" src/reinvention_ai_integration_hub/services/litellm_service/server/config.yaml \
+    | grep -E "bedrock-haiku-35|bedrock-sonnet-35|ollama-llama"
+
+Expected output:
+  - model_name: bedrock-haiku-35-xr      ← RECOMMENDED — use this for local dev
+  - model_name: bedrock-sonnet-35-xr
+  - model_name: ollama-llama3.2
+  - model_name: ollama-llama3.1
+
+Why cross-region Bedrock (bedrock-haiku-35-xr) and not bedrock-claude-3-haiku?
+  The older standard Haiku model (anthropic.claude-3-haiku-20240307-v1:0) rejects tool calls with a
+  400 because it does not accept the "type" field in the tools array. The cross-region models
+  (us.anthropic.claude-3-5-haiku-20241022-v1:0) are newer and handle the tool-use spec correctly.
+
+
+11.3 — src/.../litellm_service/docker-compose.yml
+
+Open the file and confirm ANTHROPIC_API_KEY is present in the litellm-proxy environment block.
+Without it, the container starts with an empty key and Anthropic requests return 401 — even if
+your .env has a valid key.
+
+Look for this line under the litellm-proxy service:
+
+  environment:
+    ...
+    ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}   # ← must be here
+
+Bedrock and Ollama are not affected by this — they use AWS credentials or no key respectively.
+
+
+--------------------------------------------------
+
+Common issues and fixes:
+
+DB setup hangs at "Dropping existing tables"
+  -> Backend is holding a DB connection. Kill it first: lsof -ti :8002 :8787 | xargs kill -9
+
+DB setup fails with "duplicate key violates pg_type"
+  -> Old schema conflict. Fixed in the setup script — it now drops the entire schema cleanly.
+
+400 Bad Request on /v1/messages (routing errors in logs)
+  -> INTEGRATION_HUB_ROUTING_MODEL is set to "fast" (Anthropic alias not registered in local proxy).
+     Change it to bedrock-haiku-35-xr or ollama-llama3.1
+
+500 on /v1/agents at startup
+  -> LiteLLM OSS does not support /v1/agents (Enterprise-only feature). Safe to ignore, non-blocking.
+
+Ollama out-of-memory error
+  -> Podman VM default is 2 GB. Run: podman machine set --memory 10240
+
+Raw JSON showing in Canvas extension responses
+  -> Small model (llama3.2 3B) cannot reliably follow the Canvas JSON schema.
+     Switch to bedrock-haiku-35-xr or ollama-llama3.1 (8B).
+
+"No module named integration_hub.__main__"
+  -> venv not activated. Run: source .venv/bin/activate then retry.

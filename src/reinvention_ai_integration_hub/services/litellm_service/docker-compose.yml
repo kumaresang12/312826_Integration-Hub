@@ -56,6 +56,7 @@ services:
       STORE_MODEL_IN_DB: 'false'
 
       # Provider API Keys (from .env)
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
       AWS_REGION_NAME: ${AWS_REGION_NAME:-us-east-1}
@@ -63,6 +64,7 @@ services:
       OPENAI_API_KEY: ${OPENAI_API_KEY}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
       GEMINI_API_KEY: ${GEMINI_API_KEY}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
     volumes:
       - ./server/config.yaml:/app/config.yaml:ro
       - ./healthcheck.py:/app/healthcheck.py:ro

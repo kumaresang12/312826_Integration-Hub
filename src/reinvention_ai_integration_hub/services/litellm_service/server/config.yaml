@@ -48,12 +48,47 @@ model_list:
       model: anthropic/claude-3-haiku-20240307
       api_key: os.environ/ANTHROPIC_API_KEY
 
+  # Anthropic Claude Sonnet (production version)
   - model_name: claude-3-5-sonnet
     litellm_params:
       model: anthropic/claude-3-5-sonnet-20240620
       api_key: os.environ/ANTHROPIC_API_KEY
 
+  # Alternative Anthropic version (newer)
+  # - model_name: sonnet-4-5
+  #   litellm_params:
+  #     model: anthropic/claude-sonnet-4-5
+  #     api_key: os.environ/ANTHROPIC_API_KEY
+
   # ==================== AWS Bedrock Models ====================
+  - model_name: bedrock-haiku-35-xr
+    litellm_params:
+      model: bedrock/us.anthropic.claude-3-5-haiku-20241022-v1:0
+      aws_access_key_id: os.environ/AWS_ACCESS_KEY_ID
+      aws_secret_access_key: os.environ/AWS_SECRET_ACCESS_KEY
+      aws_region_name: os.environ/AWS_REGION_NAME
+
+  - model_name: bedrock-sonnet-35-xr
+    litellm_params:
+      model: bedrock/us.anthropic.claude-3-5-sonnet-20241022-v2:0
+      aws_access_key_id: os.environ/AWS_ACCESS_KEY_ID
+      aws_secret_access_key: os.environ/AWS_SECRET_ACCESS_KEY
+      aws_region_name: os.environ/AWS_REGION_NAME
+
+  - model_name: bedrock-haiku-3-xr
+    litellm_params:
+      model: bedrock/us.anthropic.claude-3-haiku-20240307-v1:0
+      aws_access_key_id: os.environ/AWS_ACCESS_KEY_ID
+      aws_secret_access_key: os.environ/AWS_SECRET_ACCESS_KEY
+      aws_region_name: os.environ/AWS_REGION_NAME
+
+  - model_name: bedrock-claude-3-5-haiku
+    litellm_params:
+      model: bedrock/anthropic.claude-3-5-haiku-20241022-v1:0
+      aws_access_key_id: os.environ/AWS_ACCESS_KEY_ID
+      aws_secret_access_key: os.environ/AWS_SECRET_ACCESS_KEY
+      aws_region_name: os.environ/AWS_REGION_NAME
+
   - model_name: bedrock-claude-3-5-sonnet
     litellm_params:
       model: bedrock/anthropic.claude-3-5-sonnet-20240620-v1:0
@@ -209,6 +244,7 @@ model_list:
       api_key: os.environ/TOGETHER_API_KEY
 
   # ==================== AWS Bedrock Models (via IAM credentials) ====================
+  # Production model set with advanced AI capabilities
   - model_name: bedrock-haiku-3
     litellm_params:
       model: bedrock/us.anthropic.claude-3-haiku-20240307-v1:0
@@ -298,6 +334,18 @@ model_list:
           multiStepPatterns:  0.02
           questionComplexity: 0.01
       complexity_router_default_model: sonnet-4-5
+
+  # ==================== Ollama (local, no credentials needed) ====================
+  # Uncommment to use local Ollama models instead of AWS Bedrock
+  # - model_name: ollama-llama3.2
+  #   litellm_params:
+  #     model: ollama/llama3.2
+  #     api_base: os.environ/OLLAMA_BASE_URL
+  #
+  # - model_name: ollama-llama3.1
+  #   litellm_params:
+  #     model: ollama/llama3.1:8b
+  #     api_base: os.environ/OLLAMA_BASE_URL
 
 # ==================== MCP Servers ====================
 # MCP servers defined here are synced to the database via sync_config_to_db.py
