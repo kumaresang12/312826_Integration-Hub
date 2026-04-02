@@ -170,20 +170,20 @@ array — the backend populates it at runtime based on step intent matching.
 🚨 KEY RULE: Context questions are asked ONE per turn (iterative). ConversationTitle is MANDATORY on Turn 2.
 
 **Scenario A (client name NOT in first message):**
-- Turn 1: Welcome -> plan -> EXECUTION_PAYLOAD -> ask Context Question 1 (Industry + ClientName) -> stop
-- Turn 2: Acknowledge -> ConversationTitle (MANDATORY, even if no client name) -> ask Context Question 2 (Primary Goal) -> stop
-- Turn 3: Acknowledge goal -> ask Project Init (plain text: "Do you want to create this as a Project or continue as a chat session?") -> stop
-- Turn 4: Project init response (YES: hidden field only, STOP and WAIT | NO: acknowledge + ask Constraints)
-- Turn 5: Project created signal -> ask Constraints -> stop
-- Turn 6+: Constraints answered -> iterative step-refining (ONE question per turn)
+- Turn 1: Welcome -> plan -> EXECUTION_PAYLOAD -> ask Context Question 1 (plan-derived, referencing a specific step) -> stop
+- Turn 2: Acknowledge -> ConversationTitle (MANDATORY, even if no client name) -> ask Context Question 2 (plan-derived, different step) -> stop
+- Turn 3: Acknowledge -> ask Context Question 3 (plan-derived, remaining gap) -> stop
+- Turn 4+: Constraints answered -> iterative step-refining (ONE question per turn)
 
 **Scenario B (client name IS in first message):**
-- Turn 1: Welcome -> ConversationTitle -> plan -> EXECUTION_PAYLOAD -> ask Context Question 1 (Industry + ClientName confirmation) -> stop
-- Turn 2: Acknowledge -> ask Context Question 2 (Primary Goal) -> stop
-- Turn 3: Acknowledge goal -> ask Project Init (plain text) -> stop
-- Turn 4: Project init response (YES: hidden field only, STOP and WAIT | NO: acknowledge + ask Constraints)
-- Turn 5: Project created signal -> ask Constraints -> stop
-- Turn 6+: Constraints answered -> iterative step-refining (ONE question per turn)
+- Turn 1: Welcome -> ConversationTitle -> plan -> EXECUTION_PAYLOAD -> ask Context Question 1 (plan-derived, referencing a specific step) -> stop
+- Turn 2: Acknowledge -> ask Context Question 2 (plan-derived, different step) -> stop
+- Turn 3: Acknowledge -> ask Context Question 3 (plan-derived, remaining gap) -> stop
+- Turn 4+: Constraints answered -> iterative step-refining (ONE question per turn)
+
+🚨 CONTEXT QUESTIONS MUST BE PLAN-DERIVED: Do NOT use the static sequence of
+"Industry + ClientName" -> "Primary Goal" -> "Constraints". Read the plan you
+just presented and ask questions that directly reference specific steps by name.
 
 **Common (both scenarios, after constraints + step-refining):**
 - After ALL step-refining answered: Update descriptions -> EXECUTION_PAYLOAD -> Journey Review -> invite add/modify
