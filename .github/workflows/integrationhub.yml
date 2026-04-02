@@ -201,6 +201,12 @@ jobs:
       # ─────────────────────────────────────────────────────────────────────────
       # AVAILABLE SSM PARAMETERS (from Infrastructure)
       # ─────────────────────────────────────────────────────────────────────────
+      secrets:
+        secret-parameters: |
+            KEYCLOAK_CLIENT_SECRET=${{ secrets.KEYCLOAK_CLIENT_SECRET }}
+           
+
+
       ssm-parameters: |
         ENVIRONMENT_URL=/riai/environment/base_url
         KEYCLOAK_URL=/riai/integration_hub/keycloak/url
@@ -235,4 +241,4 @@ jobs:
     # This passes credentials or other secrets to the reusable workflow
     # AWS does not require any additional secrets for this workflow since it uses GitHub OIDC for AWS credentials
     # but this allows more flexibility if additional secrets are needed in the future (e.g. for non-AWS deployments)
-    # secrets: inherit
+    secrets: inherit
