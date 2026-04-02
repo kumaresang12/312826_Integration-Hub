@@ -1558,6 +1558,26 @@ class JourneyBuilderService:
                         _eval_phase = EvaluationPhase.INDICATIVE
                         _eval_pending = True
                         _eval_with_context = _full_content
+                        # Emit indicative_journey_ready so the frontend can
+                        # create the .journey canvas file immediately after
+                        # agent matching completes on the initial draft plan.
+                        if _draft_payload:
+                            _ij_event: dict = {
+                                "type": "event",
+                                "eventName": "indicative_journey_ready",
+                                "eventStatus": "ready",
+                                "eventMessage": "Indicative journey ready with agent matching",
+                                "data": {
+                                    "workflow_id": wf.id,
+                                    "execution_payload": _draft_payload,
+                                },
+                            }
+                            yield f"data: {json.dumps(_ij_event)}\n\n"
+                            logger.info(
+                                "[PLANNING] Workflow %s — indicative_journey_ready emitted (%d matches)",
+                                wf.id,
+                                len(_draft_payload.get("matches", [])),
+                            )
                         yield _emitter.thinking_in_progress()
 
                     elif _plan_steps_current:
