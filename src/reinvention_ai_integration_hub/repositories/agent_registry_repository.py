@@ -58,6 +58,7 @@ def _record_to_agent(record) -> AgentRegistry:
         version=record.version or "1.0.0",
         tags=record.tags,
         agent_metadata=record.agent_metadata or {},
+        marketplace_info=record.marketplace_info or {},
         
         # Status & Lifecycle
         status=record.status or "active",
@@ -84,13 +85,17 @@ class AgentRegistryRepository:
         if self._mock_mode:
             config_dir = Path(os.getenv("MOCK_CONFIG_DIR", str(_DEFAULT_CONFIG_DIR)))
             self._agents_file = config_dir / "sample_agents.json"
-            self.db = None
+            self._session_factory = None
             logger.info(f"AgentRegistryRepository initialized in MOCK mode (file: {self._agents_file})")
         else:
             from tenantconfig.database import SessionLocal
-            self.db = SessionLocal()
+            self._session_factory = SessionLocal
             self._agents_file = None
-            logger.info("AgentRegistryRepository initialized with database session")
+            logger.info("AgentRegistryRepository initialized with database session factory")
+
+    def _get_session(self):
+        """Create a new database session"""
+        return self._session_factory()
 
     def _load_agents_from_file(self) -> List[dict]:
         """Load agent data from local JSON file"""
@@ -117,9 +122,10 @@ class AgentRegistryRepository:
         """
         if self._mock_mode:
             return self._mock_get_agent_by_id(agent_id)
+        db = self._get_session()
         try:
             from tenantconfig.database import AgentRegistryTable
-            agent_record = self.db.query(AgentRegistryTable).filter(
+            agent_record = db.query(AgentRegistryTable).filter(
                 AgentRegistryTable.agent_id == agent_id
             ).first()
             
@@ -134,6 +140,8 @@ class AgentRegistryRepository:
         except Exception as e:
             logger.error(f"Error reading agent from database: {str(e)}", exc_info=True)
             return None
+        finally:
+            db.close()
 
     def _mock_get_agent_by_id(self, agent_id: str) -> Optional[AgentRegistry]:
         agents_data = self._load_agents_from_file()
@@ -159,9 +167,10 @@ class AgentRegistryRepository:
         """
         if self._mock_mode:
             return self._mock_get_all_agents(active_only)
+        db = self._get_session()
         try:
             from tenantconfig.database import AgentRegistryTable
-            query = self.db.query(AgentRegistryTable)
+            query = db.query(AgentRegistryTable)
             
             if active_only:
                 query = query.filter(AgentRegistryTable.is_active == True)
@@ -175,6 +184,8 @@ class AgentRegistryRepository:
         except Exception as e:
             logger.error(f"Error reading agents from database: {str(e)}", exc_info=True)
             return []
+        finally:
+            db.close()
 
     def _mock_get_all_agents(self, active_only: bool = True) -> List[AgentRegistry]:
         agents_data = self._load_agents_from_file()
@@ -203,9 +214,10 @@ class AgentRegistryRepository:
         if self._mock_mode:
             all_agents = self._mock_get_all_agents(active_only)
             return [a for a in all_agents if a.agent_type == agent_type]
+        db = self._get_session()
         try:
             from tenantconfig.database import AgentRegistryTable
-            query = self.db.query(AgentRegistryTable).filter(
+            query = db.query(AgentRegistryTable).filter(
                 AgentRegistryTable.agent_type == agent_type
             )
             
@@ -221,6 +233,8 @@ class AgentRegistryRepository:
         except Exception as e:
             logger.error(f"Error reading agents by type: {str(e)}", exc_info=True)
             return []
+        finally:
+            db.close()
     
     def get_agents_by_provider(self, provider: str, active_only: bool = True) -> List[AgentRegistry]:
         """
@@ -236,9 +250,10 @@ class AgentRegistryRepository:
         if self._mock_mode:
             all_agents = self._mock_get_all_agents(active_only)
             return [a for a in all_agents if a.provider == provider]
+        db = self._get_session()
         try:
             from tenantconfig.database import AgentRegistryTable
-            query = self.db.query(AgentRegistryTable).filter(
+            query = db.query(AgentRegistryTable).filter(
                 AgentRegistryTable.provider == provider
             )
             
@@ -254,6 +269,8 @@ class AgentRegistryRepository:
         except Exception as e:
             logger.error(f"Error reading agents by provider: {str(e)}", exc_info=True)
             return []
+        finally:
+            db.close()
     
     def get_agents_by_tags(self, tags: List[str], active_only: bool = True) -> List[AgentRegistry]:
         """
@@ -272,9 +289,10 @@ class AgentRegistryRepository:
                 a for a in all_agents
                 if a.tags and any(tag in a.tags for tag in tags)
             ]
+        db = self._get_session()
         try:
             from tenantconfig.database import AgentRegistryTable
-            query = self.db.query(AgentRegistryTable).filter(
+            query = db.query(AgentRegistryTable).filter(
                 AgentRegistryTable.tags.overlap(tags)
             )
             
@@ -290,6 +308,8 @@ class AgentRegistryRepository:
         except Exception as e:
             logger.error(f"Error reading agents by tags: {str(e)}", exc_info=True)
             return []
+        finally:
+            db.close()
     
     def create_agent(self, agent: AgentRegistryCreate) -> bool:
         """
@@ -303,6 +323,7 @@ class AgentRegistryRepository:
         """
         if self._mock_mode:
             return self._mock_create_agent(agent)
+        db = self._get_session()
         try:
             from datetime import datetime
             from tenantconfig.database import AgentRegistryTable
@@ -329,16 +350,18 @@ class AgentRegistryRepository:
                 registered_at=agent.registered_at or datetime.now()
             )
             
-            self.db.add(agent_record)
-            self.db.commit()
+            db.add(agent_record)
+            db.commit()
             
             logger.info(f"Created agent in registry: {agent.agent_id}")
             return True
             
         except Exception as e:
             logger.error(f"Error creating agent: {str(e)}", exc_info=True)
-            self.db.rollback()
+            db.rollback()
             return False
+        finally:
+            db.close()
 
     def _mock_create_agent(self, agent: AgentRegistryCreate) -> bool:
         try:
@@ -365,9 +388,10 @@ class AgentRegistryRepository:
         """
         if self._mock_mode:
             return self._mock_update_agent(agent_id, agent_update)
+        db = self._get_session()
         try:
             from tenantconfig.database import AgentRegistryTable
-            agent_record = self.db.query(AgentRegistryTable).filter(
+            agent_record = db.query(AgentRegistryTable).filter(
                 AgentRegistryTable.agent_id == agent_id
             ).first()
             
@@ -379,15 +403,17 @@ class AgentRegistryRepository:
             for field, value in update_data.items():
                 setattr(agent_record, field, value)
             
-            self.db.commit()
+            db.commit()
             
             logger.info(f"Updated agent in registry: {agent_id}")
             return True
             
         except Exception as e:
             logger.error(f"Error updating agent: {str(e)}", exc_info=True)
-            self.db.rollback()
+            db.rollback()
             return False
+        finally:
+            db.close()
 
     def _mock_update_agent(self, agent_id: str, agent_update: AgentRegistryUpdate) -> bool:
         try:
@@ -422,9 +448,10 @@ class AgentRegistryRepository:
         """
         if self._mock_mode:
             return self._mock_delete_agent(agent_id)
+        db = self._get_session()
         try:
             from tenantconfig.database import AgentRegistryTable
-            agent_record = self.db.query(AgentRegistryTable).filter(
+            agent_record = db.query(AgentRegistryTable).filter(
                 AgentRegistryTable.agent_id == agent_id
             ).first()
             
@@ -432,16 +459,18 @@ class AgentRegistryRepository:
                 logger.warning(f"Agent not found for deletion: {agent_id}")
                 return False
             
-            self.db.delete(agent_record)
-            self.db.commit()
+            db.delete(agent_record)
+            db.commit()
             
             logger.info(f"Deleted agent from registry: {agent_id}")
             return True
             
         except Exception as e:
             logger.error(f"Error deleting agent: {str(e)}", exc_info=True)
-            self.db.rollback()
+            db.rollback()
             return False
+        finally:
+            db.close()
 
     def _mock_delete_agent(self, agent_id: str) -> bool:
         try:
@@ -484,7 +513,5 @@ class AgentRegistryRepository:
         return self.update_agent(agent_id, AgentRegistryUpdate(is_active=True))
     
     def close(self):
-        """Close database connection"""
-        if self.db:
-            self.db.close()
-        logger.info("AgentRegistryRepository connection closed")
+        """Close database connection (no-op — sessions are now per-operation)"""
+        logger.info("AgentRegistryRepository closed")

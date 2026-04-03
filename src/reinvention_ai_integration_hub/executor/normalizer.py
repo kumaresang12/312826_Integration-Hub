@@ -70,6 +70,15 @@ class PlanNormalizer:
             f"{len(unassigned)} unassigned, strategy={strategy}"
         )
 
+        # TODO - Market Research UMP - Demo (Not product due to scripted flow)
+        # Debug log to trace toolMetadata presence through normalization
+        for i, m in enumerate(matches):
+            tool_meta = m.get("toolMetadata")
+            if tool_meta:
+                logger.info(
+                    f"[NORMALIZER-DEBUG] Match {i} ({m.get('stepNumber')}) has toolMetadata: {tool_meta.get('tool_name')}"
+                )
+
         # Process matched steps
         steps: list[NormalizedStep] = []
         step_ids_seen = set()
@@ -142,6 +151,18 @@ class PlanNormalizer:
         # Support both old format (agentMetadata) and new format (primaryAgent)
         agent_meta = match.get("agentMetadata") or match.get("primaryAgent") or {}
 
+        # TODO - Market Research UMP - Demo (Not product due to scripted flow)
+        # Extract toolMetadata for MCP tool execution (market-research demo)
+        tool_meta = match.get("toolMetadata")
+        execution_mode = "mcp" if tool_meta else "agent"
+        mcp_tool_name = tool_meta.get("tool_name") if tool_meta else None
+
+        if tool_meta:
+            logger.info(
+                f"[NORMALIZER] Step {step_number} has toolMetadata: "
+                f"tool_name={mcp_tool_name}, execution_mode={execution_mode}"
+            )
+
         return NormalizedStep(
             step_id=step_number,  # Use raw step_number directly as step_id
             step_number=step_number,
@@ -155,6 +176,10 @@ class PlanNormalizer:
             depends_on=match.get("dependsOn") or [],
             is_parallelizable=match.get("isParallelizable", True),
             agent_metadata=agent_meta,  # Store full metadata for direct resolution
+            # TODO - Market Research UMP - Demo (Not product due to scripted flow)
+            tool_metadata=tool_meta or {},  # Ensure dict, not None
+            execution_mode=execution_mode,
+            mcp_tool_name=mcp_tool_name,
         )
 
     def _normalize_unassigned_step(self, unassigned: dict[str, Any]) -> NormalizedStep:
@@ -177,6 +202,12 @@ class PlanNormalizer:
         # Support both old format (agentMetadata) and new format (primaryAgent)
         agent_meta = unassigned.get("agentMetadata") or unassigned.get("primaryAgent") or {}
 
+        # TODO - Market Research UMP - Demo (Not product due to scripted flow)
+        # Extract toolMetadata for MCP tool execution (market-research demo)
+        tool_meta = unassigned.get("toolMetadata")
+        execution_mode = "mcp" if tool_meta else "agent"
+        mcp_tool_name = tool_meta.get("tool_name") if tool_meta else None
+
         logger.info(
             f"Normalizing unassigned step '{step_name}' with agent: "
             f"{agent_meta.get('agentName', 'Unknown')}"
@@ -195,6 +226,10 @@ class PlanNormalizer:
             depends_on=unassigned.get("dependsOn") or [],
             is_parallelizable=unassigned.get("isParallelizable", True),
             agent_metadata=agent_meta,  # Extract agent metadata from matching payload
+            # TODO - Market Research UMP - Demo (Not product due to scripted flow)
+            tool_metadata=tool_meta or {},  # Ensure dict, not None
+            execution_mode=execution_mode,
+            mcp_tool_name=mcp_tool_name,
         )
 
     def _sanitize_step_id(self, step_number: str) -> str:

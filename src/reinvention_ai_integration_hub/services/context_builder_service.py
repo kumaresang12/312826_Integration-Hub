@@ -1,0 +1,1064 @@
+"""
+Context Builder Service — Enterprise Memory RAG retrieval for journey planning.
+
+Retrieves journey plan context from one or more Enterprise Memory collections
+before the LLM call so the model can synthesise grounded plans.
+
+Key design decisions:
+  - Configuration-driven: collections, priorities, and phase triggers are
+    defined in ``config/context_builder_config.json``.
+  - Phase-aware: only fires on configured journey phases (indicative / refined)
+    and stays silent during context-gathering Q&A, replans, etc.
+  - Auth: reuses the existing Keycloak OBO token exchange in ``auth/keycloak.py``.
+  - Separate from DocumentRetrievalService: that service retrieves user-uploaded
+    docs by ingestion_id; this service performs open semantic search across
+    entire EM collections with no ingestion_id.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import re
+import uuid
+from pathlib import Path
+from typing import TYPE_CHECKING, Optional
+
+import aiohttp
+
+from models.context_builder import (
+    ContextBuilderConfig,
+    ContextBuildResult,
+    ContextSourceConfig,
+    JourneyPhase,
+    RetrievalStrategy,
+    RetrievedContext,
+)
+
+if TYPE_CHECKING:
+    from models.chat_completion import ChatMessage
+    from models.planning import Workflow
+    from models.tenant_config import TenantConfig
+
+logger = logging.getLogger(__name__)
+
+# ---------------------------------------------------------------------------
+# Config loading
+# ---------------------------------------------------------------------------
+
+_ENV_VAR_PATTERN = re.compile(r"\$\{(\w+)\}")
+
+
+def _interpolate_env_vars(raw: str) -> str:
+    """Replace ``${VAR_NAME}`` placeholders with environment variable values."""
+
+    def _replacer(match: re.Match) -> str:
+        var = match.group(1)
+        return os.getenv(var, match.group(0))
+
+    return _ENV_VAR_PATTERN.sub(_replacer, raw)
+
+
+def load_context_builder_config() -> ContextBuilderConfig:
+    """Load and validate the Context Builder configuration.
+
+    Resolution order:
+      1. ``CONTEXT_BUILDER_CONFIG_PATH`` env var (absolute or relative to cwd).
+      2. ``config/context_builder_config.json`` relative to the project root.
+
+    Environment variable placeholders (``${VAR}``) in string values are
+    interpolated before JSON parsing.
+    """
+    config_path = os.getenv("CONTEXT_BUILDER_CONFIG_PATH", "")
+    if not config_path:
+        project_root = Path(__file__).resolve().parents[3]
+        config_path = str(project_root / "config" / "context_builder_config.json")
+
+    path = Path(config_path)
+    if not path.exists():
+        logger.warning(
+            "[CONTEXT_BUILDER] Config file not found at %s — using defaults", path
+        )
+        return ContextBuilderConfig()
+
+    raw_text = path.read_text(encoding="utf-8")
+    interpolated = _interpolate_env_vars(raw_text)
+
+    try:
+        data = json.loads(interpolated)
+    except json.JSONDecodeError as exc:
+        logger.error(
+            "[CONTEXT_BUILDER] Invalid JSON in %s: %s — using defaults", path, exc
+        )
+        return ContextBuilderConfig()
+
+    config = ContextBuilderConfig(**data)
+    logger.info(
+        "[CONTEXT_BUILDER] Config loaded — enabled=%s, strategy=%s, sources=%d",
+        config.enabled,
+        config.retrieval_strategy.value,
+        len(config.context_sources),
+    )
+    return config
+
+
+# ---------------------------------------------------------------------------
+# Journey phase detection
+# ---------------------------------------------------------------------------
+
+
+def detect_journey_phase(
+    *,
+    is_first_turn: bool,
+    replan_mode: bool,
+    workflow: Optional[Workflow] = None,
+    messages: list[ChatMessage] | None = None,
+) -> JourneyPhase:
+    """Determine the current journey phase from pre-LLM-call signals.
+
+    The phase dictates whether the Context Builder fires and which
+    Enterprise Memory sources are queried.
+
+    Decision tree (evaluated top-to-bottom, first match wins):
+      1. ``replan_mode`` is True → REPLAN
+      2. ``is_first_turn`` (and no workflow yet) → INDICATIVE_JOURNEY
+      3. Last assistant message contains a context-gathering form → CONTEXT_GATHERING
+      4. Workflow has a plan → REFINED_JOURNEY
+      5. Otherwise (no plan yet, but context gathering in progress) → CONTEXT_GATHERING
+    """
+    if replan_mode:
+        return JourneyPhase.REPLAN
+
+    # Only treat as INDICATIVE_JOURNEY on the actual first turn
+    if is_first_turn and (workflow is None or workflow.plan is None):
+        return JourneyPhase.INDICATIVE_JOURNEY
+
+    # Check if assistant is asking context-gathering questions
+    if messages:
+        last_assistant = _get_last_assistant_content(messages)
+        if last_assistant and _has_context_gathering_form(last_assistant):
+            return JourneyPhase.CONTEXT_GATHERING
+
+    # If workflow has a plan, we're refining it
+    if workflow is not None and workflow.plan is not None:
+        return JourneyPhase.REFINED_JOURNEY
+
+    # No plan yet but not first turn → must be mid-context-gathering
+    return JourneyPhase.CONTEXT_GATHERING
+
+
+def _get_last_assistant_content(messages: list[ChatMessage]) -> str | None:
+    """Return the text content of the most recent assistant message."""
+    for msg in reversed(messages):
+        if msg.role == "assistant" and msg.content:
+            if isinstance(msg.content, str):
+                return msg.content
+            if isinstance(msg.content, list):
+                return " ".join(
+                    block.get("text", "")
+                    for block in msg.content
+                    if isinstance(block, dict)
+                )
+    return None
+
+
+def _has_context_gathering_form(content: str) -> bool:
+    """Lightweight check for a context-gathering form in assistant output.
+
+    Looks for the JSON question/options pattern emitted by ``journey_builder.md``
+    during context-gathering turns, or legacy ``<metadata>`` XML blocks.
+    """
+    for raw in re.findall(r"```\s*json\s*\n?([\s\S]*?)```", content, re.IGNORECASE):
+        raw = raw.strip()
+        try:
+            parsed = json.loads(raw)
+        except Exception:
+            continue
+        if (
+            isinstance(parsed, dict)
+            and "question" in parsed
+            and "metadata" not in parsed
+        ):
+            return True
+
+    if "<metadata>" in content and "CONTEXT_GATHERING" in content:
+        return True
+
+    return False
+
+
+# ---------------------------------------------------------------------------
+# Context Builder Service
+# ---------------------------------------------------------------------------
+
+
+class ContextBuilderService:
+    """Retrieves journey context from Enterprise Memory collections.
+
+    Lifecycle:
+      1. ``should_retrieve(phase)`` — check if retrieval is warranted.
+      2. ``build_context(...)``     — summarise query → retrieve → merge → format.
+    """
+
+    def __init__(self, config: ContextBuilderConfig | None = None):
+        self._config = config or load_context_builder_config()
+
+    @property
+    def config(self) -> ContextBuilderConfig:
+        return self._config
+
+    def reload_config(self) -> None:
+        """Hot-reload configuration from disk."""
+        self._config = load_context_builder_config()
+
+    # -- gate ----------------------------------------------------------------
+
+    def should_retrieve(self, phase: JourneyPhase) -> bool:
+        """Return True if retrieval is enabled globally AND for this phase."""
+        if not self._config.enabled:
+            return False
+        if not os.getenv("CONTEXT_BUILDER_ENABLED", "true").lower() == "true":
+            return False
+        return self._config.retrieval_triggers.is_active(phase)
+
+    # -- main entry ----------------------------------------------------------
+
+    async def build_context(
+        self,
+        *,
+        messages: list[ChatMessage],
+        phase: JourneyPhase,
+        subject_token: str | None = None,
+        tenant_config: Optional[TenantConfig] = None,
+        transaction_id: str | None = None,
+        product_caller: str | None = None,
+    ) -> str:
+        """Retrieve and format journey context from Enterprise Memory.
+
+        Returns a formatted string ready for injection into the LLM system
+        prompt, or an empty string if nothing was retrieved.
+        """
+        result = await self.build_context_with_metadata(
+            messages=messages,
+            phase=phase,
+            subject_token=subject_token,
+            tenant_config=tenant_config,
+            transaction_id=transaction_id,
+            product_caller=product_caller,
+        )
+        return result.formatted_context
+
+    async def build_context_with_metadata(
+        self,
+        *,
+        messages: list[ChatMessage],
+        phase: JourneyPhase,
+        subject_token: str | None = None,
+        tenant_config: Optional[TenantConfig] = None,
+        transaction_id: str | None = None,
+        product_caller: str | None = None,
+    ) -> ContextBuildResult:
+        """Retrieve and format journey context from Enterprise Memory with metadata.
+
+        Returns a ContextBuildResult containing the formatted context string and
+        metadata about whether sa_plan was found (for journey_source event emission).
+        """
+        sources = self._config.sources_for_phase(phase)
+        if not sources:
+            logger.info(
+                "[CONTEXT_BUILDER] No sources configured for phase=%s", phase.value
+            )
+            return ContextBuildResult()
+
+        search_query = self._build_search_query(messages)
+        if not search_query:
+            logger.warning("[CONTEXT_BUILDER] Empty search query — skipping retrieval")
+            return ContextBuildResult()
+
+        logger.info(
+            "[CONTEXT_BUILDER] phase=%s, strategy=%s, sources=%s, query=%s",
+            phase.value,
+            self._config.retrieval_strategy.value,
+            [s.name for s in sources],
+            search_query[:120],
+        )
+
+        em_token = self._exchange_token(subject_token, sources)
+
+        strategy = self._config.retrieval_strategy
+        if strategy == RetrievalStrategy.UNION:
+            results = await self._retrieve_union(
+                sources, search_query, em_token, transaction_id, product_caller
+            )
+        elif strategy == RetrievalStrategy.SEQUENTIAL_FALLBACK:
+            results = await self._retrieve_sequential(
+                sources, search_query, em_token, transaction_id, product_caller
+            )
+        else:
+            results = await self._retrieve_priority(
+                sources, search_query, em_token, transaction_id, product_caller
+            )
+
+        if not results:
+            logger.info("[CONTEXT_BUILDER] No context retrieved from any source")
+            return ContextBuildResult()
+
+        formatted = await self._format_context(results, tenant_config, phase=phase)
+        logger.info(
+            "[CONTEXT_BUILDER] Context ready — %d source(s), %d chars",
+            len(results),
+            len(formatted),
+        )
+
+        # Extract Method One metadata from the first result that has sa_plan
+        has_sa_plan = False
+        selected_sa = None
+        sa_plan = []
+        method_one_retrieval = False
+        source_name = None
+
+        for result in results:
+            if result.method_one_retrieval:
+                method_one_retrieval = True
+                source_name = result.source_name
+                if result.sa_plan:
+                    has_sa_plan = True
+                    selected_sa = result.selected_sa
+                    sa_plan = result.sa_plan
+                    break
+
+        return ContextBuildResult(
+            formatted_context=formatted,
+            has_sa_plan=has_sa_plan,
+            selected_sa=selected_sa,
+            sa_plan=sa_plan,
+            method_one_retrieval=method_one_retrieval,
+            source_name=source_name,
+        )
+
+    # -- search query --------------------------------------------------------
+
+    @staticmethod
+    def _build_search_query(messages: list[ChatMessage]) -> str:
+        """Extract a search query from the conversation messages.
+
+        Uses the user messages to construct a focused query string for
+        Enterprise Memory's vector similarity search.
+        """
+        user_texts: list[str] = []
+        for msg in messages:
+            if msg.role == "user" and msg.content:
+                content = (
+                    msg.content
+                    if isinstance(msg.content, str)
+                    else " ".join(
+                        b.get("text", "") for b in msg.content if isinstance(b, dict)
+                    )
+                )
+                content = content.strip()
+                if len(content) > 5:
+                    user_texts.append(content[:500])
+
+        if not user_texts:
+            return ""
+
+        return " ".join(user_texts[-3:])[:1000]
+
+    # -- token exchange ------------------------------------------------------
+
+    @staticmethod
+    def _exchange_token(
+        subject_token: str | None,
+        sources: list[ContextSourceConfig],
+    ) -> str | None:
+        """Resolve a Bearer token for Enterprise Memory calls.
+
+        Delegates to the shared ``resolve_em_token`` helper which handles
+        OBO exchange (Keycloak enabled) and ``EM_STATIC_TOKEN`` fallback
+        (Keycloak disabled / local testing).
+        """
+        from auth.keycloak import resolve_em_token
+
+        audiences = {s.enterprise_memory.auth_audience for s in sources}
+        if len(audiences) != 1:
+            logger.warning(
+                "[CONTEXT_BUILDER] Multiple distinct auth audiences across sources: %s. "
+                "Using the first source's audience only.",
+                audiences,
+            )
+
+        audience = next(iter(audiences))
+        return resolve_em_token(subject_token, audience)
+
+    # -- retrieval strategies ------------------------------------------------
+
+    async def _retrieve_priority(
+        self,
+        sources: list[ContextSourceConfig],
+        query: str,
+        token: str | None,
+        transaction_id: str | None,
+        product_caller: str | None,
+    ) -> list[RetrievedContext]:
+        """Priority strategy: return results from the first source that succeeds."""
+        for source in sources:
+            result = await self._retrieve_from_source(
+                source, query, token, transaction_id, product_caller
+            )
+            if result and result.chunks:
+                return [result]
+        return []
+
+    async def _retrieve_sequential(
+        self,
+        sources: list[ContextSourceConfig],
+        query: str,
+        token: str | None,
+        transaction_id: str | None,
+        product_caller: str | None,
+    ) -> list[RetrievedContext]:
+        """Sequential fallback: try each source in order, stop at first success."""
+        for source in sources:
+            result = await self._retrieve_from_source(
+                source, query, token, transaction_id, product_caller
+            )
+            if result and result.chunks:
+                return [result]
+        return []
+
+    async def _retrieve_union(
+        self,
+        sources: list[ContextSourceConfig],
+        query: str,
+        token: str | None,
+        transaction_id: str | None,
+        product_caller: str | None,
+    ) -> list[RetrievedContext]:
+        """Union strategy: query all sources in parallel, merge all results."""
+        tasks = [
+            self._retrieve_from_source(s, query, token, transaction_id, product_caller)
+            for s in sources
+        ]
+        all_results = await asyncio.gather(*tasks, return_exceptions=True)
+
+        merged: list[RetrievedContext] = []
+        for i, result in enumerate(all_results):
+            if isinstance(result, Exception):
+                logger.error(
+                    "[CONTEXT_BUILDER] Source '%s' failed: %s",
+                    sources[i].name,
+                    result,
+                )
+                continue
+            if result and result.chunks:
+                merged.append(result)
+        return merged
+
+    # -- single-source retrieval ---------------------------------------------
+
+    async def _retrieve_from_source(
+        self,
+        source: ContextSourceConfig,
+        search_query: str,
+        token: str | None,
+        transaction_id: str | None,
+        product_caller: str | None,
+    ) -> RetrievedContext | None:
+        """Call Enterprise Memory ``POST /v1/retrieval`` for a single source."""
+        em = source.enterprise_memory
+        url = f"{em.base_url.rstrip('/')}/v1/retrieval"
+
+        headers: dict[str, str] = {
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "tenant-id": em.tenant_id,
+            "classification-context": em.classification_context,
+            "language": em.language,
+            "x-productCaller": product_caller or "integration-hub",
+            "x-transactionId": transaction_id or str(uuid.uuid4()),
+            "trace_id": str(uuid.uuid4()),
+        }
+        if token:
+            headers["authorization"] = f"Bearer {token}"
+
+        payload = {
+            "search_query": search_query,
+            "chunk_limit": em.chunk_limit,
+            "filter_criteria": {
+                "similarity_percentage": em.similarity_percentage,
+            },
+        }
+
+        # Add method_one_retrieval flag if this is a Method One source
+        if em.method_one_retrieval:
+            payload["method_one_retrieval"] = True
+
+        # Log API request in debug mode for Method One calls
+        if em.method_one_retrieval:
+            logger.debug(
+                "[CONTEXT_BUILDER][METHOD1] API Request — url=%s, headers=%s, payload=%s",
+                url,
+                {
+                    k: ("Bearer ***" if k == "authorization" else v)
+                    for k, v in headers.items()
+                },
+                payload,
+            )
+        else:
+            logger.info(
+                "[CONTEXT_BUILDER] Retrieving from '%s' — url=%s, tenant=%s, "
+                "context=%s, chunk_limit=%d, similarity_pct=%d, auth=%s",
+                source.name,
+                url,
+                em.tenant_id,
+                em.classification_context,
+                em.chunk_limit,
+                em.similarity_percentage,
+                "Bearer ***" if token else "none",
+            )
+            logger.info(
+                "[CONTEXT_BUILDER] Search query for '%s': %s",
+                source.name,
+                search_query[:300],
+            )
+
+        try:
+            async with aiohttp.ClientSession() as session:
+                async with session.post(
+                    url,
+                    json=payload,
+                    headers=headers,
+                    timeout=aiohttp.ClientTimeout(total=em.timeout),
+                ) as resp:
+                    if resp.status != 200:
+                        body = await resp.text()
+                        logger.error(
+                            "[CONTEXT_BUILDER] EM API error for '%s': %d — %s",
+                            source.name,
+                            resp.status,
+                            body[:300],
+                        )
+                        return RetrievedContext(
+                            source_name=source.name,
+                            classification_context=em.classification_context,
+                            search_query=search_query,
+                            error=f"HTTP {resp.status}",
+                        )
+
+                    data = await resp.json()
+
+                    # Log API response in debug mode for Method One calls
+                    if em.method_one_retrieval:
+                        logger.debug(
+                            "[CONTEXT_BUILDER][METHOD1] API Response — %s",
+                            json.dumps(data, default=str)[:2000],
+                        )
+
+                    chunks = data.get("chunks", [])
+                    total = data.get("total_results", len(chunks))
+
+                    # Extract Method One specific fields
+                    llm_response = data.get("llm_response")
+                    selected_sa = data.get("selected_sa")
+                    sa_plan = data.get("sa_plan", [])
+
+                    logger.info(
+                        "[CONTEXT_BUILDER] '%s' returned %d chunk(s) (total_results=%d)",
+                        source.name,
+                        len(chunks),
+                        total,
+                    )
+
+                    # Log Method One specific data if present
+                    if em.method_one_retrieval and sa_plan:
+                        logger.info(
+                            "[CONTEXT_BUILDER][METHOD1] '%s' selected_sa=%s, sa_plan_steps=%d",
+                            source.name,
+                            selected_sa,
+                            len(sa_plan),
+                        )
+
+                    return RetrievedContext(
+                        source_name=source.name,
+                        classification_context=em.classification_context,
+                        chunks=chunks if isinstance(chunks, list) else [],
+                        total_results=total,
+                        search_query=search_query,
+                        requires_synthesis=source.requires_synthesis,
+                        llm_response=llm_response,
+                        selected_sa=selected_sa,
+                        sa_plan=sa_plan if isinstance(sa_plan, list) else [],
+                        method_one_retrieval=em.method_one_retrieval,
+                    )
+
+        except asyncio.TimeoutError:
+            logger.error("[CONTEXT_BUILDER] Timeout retrieving from '%s'", source.name)
+            return RetrievedContext(
+                source_name=source.name,
+                classification_context=em.classification_context,
+                search_query=search_query,
+                error="timeout",
+            )
+        except Exception as exc:
+            logger.error(
+                "[CONTEXT_BUILDER] Error retrieving from '%s': %s",
+                source.name,
+                exc,
+                exc_info=True,
+            )
+            return RetrievedContext(
+                source_name=source.name,
+                classification_context=em.classification_context,
+                search_query=search_query,
+                error=str(exc),
+            )
+
+    # -- Phase-wise LLM synthesis --------------------------------------------
+
+    async def _call_llm_for_synthesis(
+        self,
+        prompt: str,
+        tenant_config: "TenantConfig",
+    ) -> str:
+        """Make a simple LLM call for phase synthesis."""
+        try:
+            url = f"{tenant_config.litellm_proxy_url}/chat/completions"
+
+            # Use tenant's LiteLLM API key (same as mcp_connector)
+            headers = {
+                "Content-Type": "application/json",
+            }
+            api_key = tenant_config.litellm_api_key
+            if api_key:
+                headers["Authorization"] = f"Bearer {api_key}"
+                logger.debug(
+                    "[SYNTHESIS] Using API key: %s...",
+                    api_key[:8] if len(api_key) > 8 else "***",
+                )
+            else:
+                logger.warning("[SYNTHESIS] No litellm_api_key in tenant_config!")
+
+            payload = {
+                "model": os.getenv("CHAT_MODEL", "sonnet-4-5"),
+                "messages": [{"role": "user", "content": prompt}],
+                "temperature": 0.3,  # Lower temp for consistent output
+                "max_tokens": 2000,
+            }
+
+            logger.debug("[SYNTHESIS] Calling %s with model %s", url, payload["model"])
+
+            timeout = aiohttp.ClientTimeout(total=60)
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                async with session.post(url, json=payload, headers=headers) as resp:
+                    if resp.status != 200:
+                        body = await resp.text()
+                        logger.error(
+                            "[SYNTHESIS] LLM call failed: %d - %s",
+                            resp.status,
+                            body[:200],
+                        )
+                        return ""
+                    data = await resp.json()
+                    return (
+                        data.get("choices", [{}])[0]
+                        .get("message", {})
+                        .get("content", "")
+                    )
+        except Exception as exc:
+            logger.error("[SYNTHESIS] LLM call error: %s", exc)
+            return ""
+
+    async def _synthesize_phase_with_llm(
+        self,
+        phase_name: str,
+        steps: list[dict],
+        min_steps: int,
+        max_steps: int,
+        tenant_config: "TenantConfig",
+    ) -> list[dict]:
+        """Use LLM to intelligently condense one phase's steps."""
+
+        # Build step list for this phase
+        steps_text = "\n".join(
+            [
+                f"{i+1}. {s.get('stepName', 'Step')}: {s.get('stepDescription', '')[:150]}..."
+                for i, s in enumerate(steps)
+            ]
+        )
+
+        prompt = f"""You are condensing a project phase into {min_steps}-{max_steps} high-level steps.
+
+Phase: {phase_name}
+Original steps ({len(steps)} total):
+{steps_text}
+
+Instructions:
+1. Group related steps into {min_steps}-{max_steps} high-level steps
+2. Each condensed step should represent a logical grouping of activities
+3. Use clear, action-oriented step names (3-5 words)
+4. Keep descriptions to 2 sentences max
+
+Return ONLY a JSON array, no other text:
+[
+  {{"stepName": "Step Name Here", "description": "Two sentence description."}},
+  ...
+]"""
+
+        response = await self._call_llm_for_synthesis(prompt, tenant_config)
+
+        if not response:
+            # Fallback: return first N steps if LLM fails
+            logger.warning(
+                "[SYNTHESIS] LLM failed for phase '%s', using fallback", phase_name
+            )
+            return [
+                {
+                    "stepName": s.get("stepName", ""),
+                    "description": s.get("stepDescription", "")[:200],
+                }
+                for s in steps[:min_steps]
+            ]
+
+        # Parse JSON from response
+        try:
+            # Extract JSON array from response (may have markdown fences)
+            json_match = re.search(r"\[[\s\S]*\]", response)
+            if json_match:
+                parsed = json.loads(json_match.group())
+                if isinstance(parsed, list) and len(parsed) >= min_steps:
+                    logger.info(
+                        "[SYNTHESIS] Phase '%s': %d steps → %d condensed",
+                        phase_name,
+                        len(steps),
+                        len(parsed),
+                    )
+                    return parsed[:max_steps]  # Cap at max
+        except (json.JSONDecodeError, TypeError) as exc:
+            logger.warning(
+                "[SYNTHESIS] JSON parse failed for phase '%s': %s", phase_name, exc
+            )
+
+        # Fallback
+        return [
+            {
+                "stepName": s.get("stepName", ""),
+                "description": s.get("stepDescription", "")[:200],
+            }
+            for s in steps[:min_steps]
+        ]
+
+    async def _synthesize_sa_plan_phasewise(
+        self,
+        sa_plan: list[dict],
+        selected_sa: str,
+        tenant_config: "TenantConfig",
+    ) -> list[dict]:
+        """Synthesize full journey by processing each phase with LLM."""
+
+        # Group by phase
+        phase_groups: dict[str, list[dict]] = {}
+        for step in sa_plan:
+            phase = step.get("phase", "Unknown Phase")
+            if phase not in phase_groups:
+                phase_groups[phase] = []
+            phase_groups[phase].append(step)
+
+        logger.info(
+            "[SYNTHESIS] Starting phase-wise synthesis: %d phases, %d total steps",
+            len(phase_groups),
+            len(sa_plan),
+        )
+
+        # Process each phase with appropriate min/max based on size
+        condensed_journey: list[dict] = []
+        step_num = 0
+
+        for phase_name, steps in phase_groups.items():
+            # Determine min/max based on phase size
+            if len(steps) >= 30:
+                min_steps, max_steps = 5, 8
+            elif len(steps) >= 15:
+                min_steps, max_steps = 3, 5
+            else:
+                min_steps, max_steps = 2, 3
+
+            logger.info(
+                "[SYNTHESIS] Phase '%s': %d steps → target %d-%d",
+                phase_name,
+                len(steps),
+                min_steps,
+                max_steps,
+            )
+
+            # Call LLM to condense this phase
+            phase_condensed = await self._synthesize_phase_with_llm(
+                phase_name, steps, min_steps, max_steps, tenant_config
+            )
+
+            # Add to final journey with step numbers
+            for step in phase_condensed:
+                step_num += 1
+                condensed_journey.append(
+                    {
+                        "Step No.": f"Step: {step_num}",
+                        "Phase": phase_name,
+                        "Step Name": step.get("stepName", f"Step {step_num}"),
+                        "Description": step.get("description", ""),
+                        "Pre-Requisite": (
+                            f"Step: {step_num - 1}" if step_num > 1 else None
+                        ),
+                    }
+                )
+
+        logger.info(
+            "[SYNTHESIS] Completed: %d total condensed steps from %d phases",
+            len(condensed_journey),
+            len(phase_groups),
+        )
+
+        return condensed_journey
+
+    # -- formatting ----------------------------------------------------------
+
+    async def _format_context(
+        self,
+        results: list[RetrievedContext],
+        tenant_config: "TenantConfig" = None,
+        phase: JourneyPhase | None = None,
+    ) -> str:
+        """Format retrieved chunks into a context block for LLM injection."""
+        parts: list[str] = ["[ENTERPRISE MEMORY CONTEXT START]"]
+
+        char_budget = self._config.max_context_chars
+        chars_used = 0
+
+        for result in results:
+            if chars_used >= char_budget:
+                break
+
+            source_header = (
+                f"\n--- Source: {result.source_name} "
+                f"(collection: {result.classification_context}) ---"
+            )
+            parts.append(source_header)
+            chars_used += len(source_header)
+
+            # For Method One retrieval, use PHASE-WISE LLM SYNTHESIS
+            # Each phase is processed separately by LLM to condense intelligently
+            if result.method_one_retrieval:
+                if not result.sa_plan:
+                    logger.warning(
+                        "[CONTEXT_BUILDER] Method One source '%s' has no sa_plan - skipping",
+                        result.source_name,
+                    )
+                    parts.append(f"--- End Source: {result.source_name} ---")
+                    continue
+
+                # Use phase-wise LLM synthesis if tenant_config is available
+                if tenant_config:
+                    condensed_steps = await self._synthesize_sa_plan_phasewise(
+                        result.sa_plan,
+                        result.selected_sa or "Standard Approach",
+                        tenant_config,
+                    )
+                else:
+                    # Fallback: simple extraction without LLM
+                    logger.warning(
+                        "[CONTEXT_BUILDER] No tenant_config, using simple extraction"
+                    )
+                    condensed_steps = []
+                    step_num = 0
+                    phase_groups: dict[str, list[dict]] = {}
+                    for step in result.sa_plan:
+                        phase = step.get("phase", "Unknown Phase")
+                        if phase not in phase_groups:
+                            phase_groups[phase] = []
+                        phase_groups[phase].append(step)
+
+                    for phase_name, steps in phase_groups.items():
+                        for step in steps[:2]:  # Fallback: first 2 per phase
+                            step_num += 1
+                            condensed_steps.append(
+                                {
+                                    "Step No.": f"Step: {step_num}",
+                                    "Phase": phase_name,
+                                    "Step Name": step.get("stepName", ""),
+                                    "Description": step.get("stepDescription", "")[
+                                        :200
+                                    ],
+                                    "Pre-Requisite": (
+                                        f"Step: {step_num - 1}"
+                                        if step_num > 1
+                                        else None
+                                    ),
+                                }
+                            )
+
+                # Build the pre-made plan injection
+                import json as _json
+
+                sa_name = result.selected_sa or "Standard Approach"
+
+                _is_refinement = phase == JourneyPhase.REFINED_JOURNEY
+
+                if _is_refinement:
+                    pre_made_plan = f"""
+[METHOD ONE REFERENCE PLAN - PRESERVE STRUCTURE]
+
+Standard Approach: {sa_name}
+
+INSTRUCTIONS FOR REFINEMENT:
+- You MUST keep the EXACT same phases, step names, and step order from this plan.
+- Do NOT add, remove, reorder, or rename any phases or steps.
+- ONLY enrich the step DESCRIPTIONS by incorporating the user's context-gathering
+  and step-refining answers (industry, constraints, objectives, etc.).
+- Output the refined plan with the same structure but updated descriptions.
+- Then emit the EXECUTION_PAYLOAD JSON with the same step names/phases but
+  enriched descriptions.
+
+**Reference Plan (preserve structure, enrich descriptions only):**
+
+"""
+                else:
+                    pre_made_plan = f"""
+[PRE-SYNTHESIZED PLAN - USE THIS EXACTLY]
+
+Standard Approach: {sa_name}
+
+INSTRUCTIONS: Copy this EXACT plan into your Turn 1 response.
+- Present the markdown plan below
+- Then output the JSON block exactly as shown
+- Then ask Context Question 1
+
+**Markdown Plan to Output:**
+
+"""
+                # Build markdown representation
+                current_phase = ""
+                for step in condensed_steps:
+                    if step["Phase"] != current_phase:
+                        current_phase = step["Phase"]
+                        pre_made_plan += f"\n**{current_phase}**\n\n"
+                    step_no = step["Step No."].replace("Step: ", "")
+                    pre_made_plan += f"- Step {step_no}: {step['Step Name']} — {step['Description']}\n"
+
+                # Build JSON representation
+                if _is_refinement:
+                    pre_made_plan += f"""
+
+**Reference JSON (preserve step names and phases, enrich descriptions only):**
+
+```json
+{_json.dumps(condensed_steps, indent=2)}
+```
+
+[END METHOD ONE REFERENCE PLAN]
+"""
+                else:
+                    pre_made_plan += f"""
+
+**JSON Block to Output (copy exactly):**
+
+```json
+{_json.dumps(condensed_steps, indent=2)}
+```
+
+[END PRE-SYNTHESIZED PLAN]
+"""
+                parts.append(pre_made_plan)
+                chars_used += len(pre_made_plan)
+
+                logger.info(
+                    "[CONTEXT_BUILDER][METHOD1] Phase-wise synthesized %d condensed steps",
+                    len(condensed_steps),
+                )
+            else:
+                # Fallback to chunks for non-Method One sources
+                sorted_chunks = sorted(
+                    result.chunks,
+                    key=lambda c: (
+                        float(c.get("cosine_similarity", 0))
+                        if isinstance(c, dict)
+                        else 0
+                    ),
+                    reverse=True,
+                )
+
+                for ci, chunk in enumerate(sorted_chunks):
+                    if chars_used >= char_budget:
+                        parts.append("... [context truncated due to size limit]")
+                        logger.warning(
+                            "[CONTEXT_BUILDER][FORMAT] Budget exhausted at chunk %d/%d",
+                            ci,
+                            len(sorted_chunks),
+                        )
+                        break
+
+                    if not isinstance(chunk, dict):
+                        continue
+
+                    text = (
+                        chunk.get("chunk_text")
+                        or chunk.get("text")
+                        or chunk.get("content")
+                        or ""
+                    )
+                    if not text:
+                        continue
+
+                    similarity = chunk.get("similarity_percentage", "")
+                    source_file = chunk.get("file_name", "")
+                    source_id = chunk.get("source_id", "")
+
+                    meta_parts: list[str] = []
+                    if source_file:
+                        meta_parts.append(f"file: {source_file}")
+                    if source_id:
+                        meta_parts.append(f"source: {source_id}")
+                    if similarity:
+                        meta_parts.append(f"similarity: {similarity}%")
+                    meta_line = f"  [{', '.join(meta_parts)}]" if meta_parts else ""
+
+                    chunk_block = f"{meta_line}\n{text.strip()}\n"
+
+                    remaining = char_budget - chars_used
+                    if len(chunk_block) > remaining:
+                        chunk_block = (
+                            chunk_block[:remaining] + "\n... [chunk truncated]"
+                        )
+
+                    parts.append(chunk_block)
+                    chars_used += len(chunk_block)
+
+            parts.append(f"--- End Source: {result.source_name} ---")
+
+        parts.append("\n[ENTERPRISE MEMORY CONTEXT END]")
+
+        # NOTE: Removed separate journey_synthesizer prompt injection.
+        # The journey_builder.md skill already handles plan generation correctly.
+        # Adding a separate synthesizer prompt was causing LLM confusion.
+
+        formatted = "\n".join(parts)
+        logger.info(
+            "[CONTEXT_BUILDER][FORMAT] Final context block — %d total chars",
+            len(formatted),
+        )
+
+        return formatted
+
+
+# ---------------------------------------------------------------------------
+# Singleton access
+# ---------------------------------------------------------------------------
+
+_instance: ContextBuilderService | None = None
+
+
+def get_context_builder_service() -> ContextBuilderService:
+    """Get or create the singleton ContextBuilderService instance."""
+    global _instance
+    if _instance is None:
+        _instance = ContextBuilderService()
+    return _instance

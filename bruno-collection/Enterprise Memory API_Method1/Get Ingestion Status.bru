@@ -1,0 +1,67 @@
+meta {
+  name: Get Ingestion Status
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{BASE_URL}}/v1/ingestions/{{ingestion_id}}
+  body: none
+  auth: none
+}
+
+headers {
+  authorization: Bearer {{token}}
+  tenant-id: {{tenant_id}}
+  classification-context: {{classification_context}}
+  language: {{language}}
+  x-productCaller: bruno-api-client
+  x-transactionId: {{$guid}}
+  trace_id: {{$guid}}
+}
+
+tests {
+  test("Status code is 200", function() {
+    expect(res.status).to.equal(200);
+  });
+  
+  test("Response contains ingestion details", function() {
+    expect(res.body.ingestion_id).to.exist;
+    expect(res.body.status).to.exist;
+    expect(res.body.version).to.exist;
+  });
+  
+  test("Status is valid", function() {
+    const validStatuses = ["pending", "processing", "completed", "failed"];
+    expect(validStatuses).to.include(res.body.status);
+  });
+  
+  test("If completed, has processing details", function() {
+    if (res.body.status === "completed") {
+      expect(res.body.total_chunks).to.be.a('number');
+      expect(res.body.total_topics).to.be.a('number');
+    }
+  });
+}
+
+docs {
+  ## Get Ingestion Status
+  
+  Retrieve the current status of an ingestion request.
+  
+  **Headers:**
+  - tenant-id: EMtenant1
+  - classification-context: SOP
+  - language: EN
+  
+  **Path Parameter:**
+  - ingestion_id: ID returned from Create Ingestion request
+  
+  **Possible Status Values:**
+  - pending: Ingestion created, waiting for processing
+  - processing: Currently being processed
+  - completed: Processing completed successfully
+  - failed: Processing failed (check error_message)
+  
+  **Note:** Use the ingestion_id from the previous "Create Ingestion" request.
+}

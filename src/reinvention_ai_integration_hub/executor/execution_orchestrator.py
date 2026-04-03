@@ -90,6 +90,16 @@ class ExecutionOrchestrator:
         try:
             # Normalize the plan
             logger.info("Normalizing agent-matching payload into execution plan")
+            
+            # TODO - Market Research UMP - Demo (Not product due to scripted flow)
+            # Debug log to trace toolMetadata in matching_payload before normalization
+            for m in matching_payload.get("matches", []):
+                if m.get("toolMetadata"):
+                    logger.info(
+                        f"[EXEC-DEBUG] Step {m.get('stepNumber')} has toolMetadata: "
+                        f"{m['toolMetadata'].get('tool_name')}"
+                    )
+            
             plan = self.normalizer.normalize(matching_payload)
 
             logger.info(f"Normalized plan: {len(plan.steps)} steps")

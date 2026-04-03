@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime
+from typing import Optional
 
 from models.tenant_config import TenantConfig
 
@@ -21,6 +22,9 @@ from reinvention_ai_integration_hub.core.workflow_state_machine import (
     WorkflowStateMachine,
 )
 from reinvention_ai_integration_hub.models.planning import Plan, Workflow, WorkflowState
+from reinvention_ai_integration_hub.repositories.workflow_repository import (
+    WorkflowRepository,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -43,9 +47,29 @@ class PlanningService:
     # Module-level store — all PlanningService instances share this in Stage A.
     _WORKFLOW_STORE: dict[str, Workflow] = {}
 
-    def __init__(self, tenant_config: TenantConfig):
+    def __init__(
+        self,
+        tenant_config: TenantConfig,
+        repository: Optional[WorkflowRepository] = None,
+    ):
+        """Create a PlanningService.
+
+        Pass a `WorkflowRepository` to persist workflows in Postgres. If omitted,
+        the service falls back to the in-memory `_WORKFLOW_STORE` used in Stage A.
+        """
         self.tenant_config = tenant_config
         self.state_machine = WorkflowStateMachine()
+        self.repository = repository
+        if self.repository is not None:
+            logger.info(
+                "[PLANNING_SERVICE] Using WorkflowRepository persistence for tenant %s",
+                getattr(self.tenant_config, "tenant_id", "<unknown>"),
+            )
+        else:
+            logger.info(
+                "[PLANNING_SERVICE] Using in-memory Workflow store for tenant %s",
+                getattr(self.tenant_config, "tenant_id", "<unknown>"),
+            )
 
     # ------------------------------------------------------------------
     # Create workflow (no LLM call — conversation drives plan creation)
@@ -122,6 +146,18 @@ class PlanningService:
 
     def get_workflow(self, workflow_id: str) -> Workflow:
         """Return current workflow state. Raises WorkflowNotFoundError if missing."""
+        if self.repository is not None:
+            logger.info(
+                "[PLANNING_SERVICE] Retrieving workflow %s from repository", workflow_id
+            )
+            w = self.repository.get(workflow_id)
+            if w is None:
+                raise WorkflowNotFoundError(workflow_id)
+            return w
+        logger.info(
+            "[PLANNING_SERVICE] Retrieving workflow %s from in-memory store",
+            workflow_id,
+        )
         w = self._WORKFLOW_STORE.get(workflow_id)
         if w is None:
             raise WorkflowNotFoundError(workflow_id)
@@ -197,4 +233,19 @@ class PlanningService:
         return updated
 
     def _save(self, workflow: Workflow) -> None:
-        self._WORKFLOW_STORE[workflow.id] = workflow
+        if self.repository is not None:
+            logger.debug(
+                "[PLANNING_SERVICE] Saving workflow %s via repository", workflow.id
+            )
+            self.repository.save(workflow)
+            logger.info(
+                "[PLANNING_SERVICE] Persisted workflow %s to repository", workflow.id
+            )
+        else:
+            logger.debug(
+                "[PLANNING_SERVICE] Saving workflow %s to in-memory store", workflow.id
+            )
+            self._WORKFLOW_STORE[workflow.id] = workflow
+            logger.info(
+                "[PLANNING_SERVICE] Stored workflow %s in in-memory store", workflow.id
+            )

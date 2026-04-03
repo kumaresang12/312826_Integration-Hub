@@ -1,0 +1,68 @@
+meta {
+  name: Retrieve Documents - Similarity Search
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{BASE_URL}}/v1/retrieval
+  body: json
+  auth: none
+}
+
+headers {
+  tenant-id: {{tenant_id}}
+  classification-context: {{classification_context}}
+  language: {{language}}
+  x-productCaller: bruno-api-client
+  x-transactionId: {{$guid}}
+  trace_id: {{$guid}}
+  authorization: Bearer {{token}}
+}
+
+body:json {
+  {
+    "search_query": "We need ongoing support and maintenance for our custom enterprise applications after they've gone live",
+    "chunk_limit":10,
+    "filter_criteria": {
+      "similarity_percentage": 50
+    }
+  }
+}
+
+docs {
+  # Retrieve Documents - Similarity Search
+  
+  ## Description
+  Searches for similar chunks using vector similarity (cosine distance) based on a natural language query.
+  
+  ## Headers
+  - **tenant-id**: Tenant identifier (e.g., emtenant1)
+  - **classification-context**: Classification context (e.g., sop, rfp)
+  - **language**: Language code (e.g., en)
+  
+  ## Request Body
+  - **search_query**: Natural language query to search for
+  - **next_token**: Page number (starts at 1)
+  - **chunk_limit**: Number of chunks per page
+  - **filter_criteria.similarity_percentage**: Minimum similarity threshold (0-100)
+  
+  ## Response
+  Returns paginated list of matching chunks with:
+  - chunk_text: The text content
+  - cosine_similarity: Similarity score (0.0 to 1.0)
+  - similarity_percentage: Similarity as percentage
+  - file_name: Source document
+  - source_id: Use case/source identifier
+  - page_number: Page in original document
+  
+  ## Pagination
+  - To get next page, increment next_token
+  - total_pages shows how many pages available
+  - Each page returns up to chunk_limit results
+  
+  ## Example Usage
+  1. First page: next_token=1, chunk_limit=5 → Returns results 1-5
+  2. Second page: next_token=2, chunk_limit=5 → Returns results 6-10
+  3. Third page: next_token=3, chunk_limit=5 → Returns results 11-15
+}

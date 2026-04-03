@@ -21,7 +21,7 @@
 # 4. Deploy to EKS (on main branch or manual trigger)
 # =============================================================================
 name: Integration Hub Build and Deploy
-
+run-name: Integration Hub Build and Deploy | env=${{ github.event.inputs.environment || 'n/a' }} | deploy=${{ github.event.inputs.deploy || 'false' }}
 on:
   # Uncomment this section when you are ready for a full automated build+deploy
   # push:
@@ -48,7 +48,7 @@ on:
   workflow_dispatch:
     inputs:
       environment:
-        description: 'Target environment for deployment'
+        description: "Target environment for deployment"
         required: true
         type: choice
         options:
@@ -56,16 +56,16 @@ on:
           - devops15
           - dev01
           - demo01
-        default: 'devops11'
+        default: "devops11"
 
       deploy:
-        description: 'Deploy to Kubernetes after build'
+        description: "Deploy to Kubernetes after build"
         required: false
         type: boolean
         default: false
 
       dry-run:
-        description: 'Dry-run deployment (preview only)'
+        description: "Dry-run deployment (preview only)"
         required: false
         type: boolean
         default: false
@@ -112,7 +112,7 @@ jobs:
       # TEST & LINT CONFIGURATION
       # ─────────────────────────────────────────────────────────────────────────
       # Python version for running tests and linting
-      python-version: '3.11'
+      python-version: "3.11"
 
       # Dependency installation method:
       #   - 'requirements': Install from requirements.txt (default)
@@ -127,24 +127,24 @@ jobs:
 
       # Directories to lint with flake8/black/isort (space-separated)
       # This project uses 'src' for source code and 'tests' for test files
-      lint-paths: 'src tests'
+      lint-paths: "src tests"
 
       # Minimum code coverage percentage required for the build to pass
       # Tests will fail if coverage drops below this threshold
-      coverage-threshold: '0'
+      coverage-threshold: "0"
 
       # ─────────────────────────────────────────────────────────────────────────
       # ECR / DOCKER BUILD CONFIGURATION
       # ─────────────────────────────────────────────────────────────────────────
       # ECR repository name (without the full URI), containing namespace if applicable
       # The full URI is constructed as: <account>.dkr.ecr.<region>.amazonaws.com/<namespace><repo>
-      ecr-repository: 'reinvention-ai/integration-hub'
+      ecr-repository: "reinvention-ai/integration-hub"
 
       # Path to the Dockerfile relative to the repository root
       dockerfile: Dockerfile
 
       # Docker build context directory (. = repository root)
-      docker-context: '.'
+      docker-context: "."
 
       # Primary image tag - using git commit SHA for traceability
       # This ensures every build has a unique, immutable tag
@@ -160,7 +160,7 @@ jobs:
 
       # Kubernetes namespace where the application will be deployed
       # The namespace could already exist in the cluster, if not include a manifest to create it in the k8s-manifests-path
-      k8s-namespace: 'integration-hub'
+      k8s-namespace: "integration-hub"
 
       # Path to Kubernetes manifests (relative to repository root)
       # Contains deployment.yaml, service.yaml, ingress.yaml, etc.
@@ -205,8 +205,6 @@ jobs:
         ENVIRONMENT_URL=/riai/environment/base_url
         KEYCLOAK_URL=/riai/integration_hub/keycloak/url
         KEYCLOAK_REALM=/riai/integration_hub/keycloak/realm
-        KEYCLOAK_CLIENT_ID=/riai/integration_hub/keycloak/backend_client_id
-        KEYCLOAK_CLIENT_SECRET=/riai/integration_hub/keycloak/backend_client_secret
         REDIRECT_URI=/riai/integration_hub/external_url
         POST_LOGOUT_REDIRECT_URI=/riai/integration_hub/external_url
         POSTGRES_HOST=/riai/aurora/cluster_endpoint
@@ -220,14 +218,17 @@ jobs:
         TOOLS_SERVICE_URL=/riai/tools/service_url
         TEMPORAL_ADDRESS=/riai/temporal/host
         TEMPORAL_NAMESPACE=/riai/temporal/namespace
-
+        KEYCLOAK_CLIENT_ID=/riai/canvas/keycloak/backend_client_id
+        KEYCLOAK_TOKEN_AUDIENCE=/riai/integration_hub/keycloak/backend_client_id
+        TOKEN_EXCHANGE_AUDIENCES=/riai/enterprise_memory/keycloak/backend_client_id
+        KEYCLOAK_CLIENT_SECRET=/riai/canvas/keycloak/backend_client_secret
       # Whether to fail the workflow if an SSM parameter is not found
       # Default: false (missing parameters are skipped with a warning)
       # ssm-fail-on-missing: false
 
       # Dry-run mode - preview deployment without making actual changes
       # Useful for validating manifests and seeing what would be deployed
-      
+
       dry-run: ${{ inputs.dry-run }}
 
     # Inherit all secrets from the calling workflow

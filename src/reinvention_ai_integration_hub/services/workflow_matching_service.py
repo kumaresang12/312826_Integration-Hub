@@ -62,6 +62,7 @@ class WorkflowMatchingService:
             "description": agent.description,
             "version": agent.version,
             "tags": agent.tags,
+            "marketplaceInfo": agent.marketplace_info,
             # Status
             "isActive": agent.is_active,
             "createdAt": agent.created_at.isoformat() if agent.created_at else None,

@@ -24,7 +24,12 @@ CREATE TABLE IF NOT EXISTS ih_tenant_configs (
     -- Agentic workflow settings (RIAI-937)
     agentic_mode_enabled BOOLEAN DEFAULT true,    -- Enable agentic orchestration
     max_agentic_iterations INTEGER DEFAULT 10,    -- Max tool execution loop iterations
-    tools_requiring_approval TEXT DEFAULT '["journey.run", "journey.delete", "email.send"]'  -- Tools requiring approval (JSON array)
+    tools_requiring_approval TEXT DEFAULT '["journey.run", "journey.delete", "email.send"]',  -- Tools requiring approval (JSON array)
+
+    -- Model selection (RIAI-2581)
+    -- Optional tenant-level model allowlist. When set, only these model IDs are
+    -- served by GET /v1/models and accepted for generation. NULL = use LiteLLM proxy list.
+    allowed_models TEXT DEFAULT NULL              -- JSON array of model ID strings, e.g. '["sonnet-4-5"]'
 );
 
 -- Create index for fast tenant lookup (improves query performance)
@@ -78,6 +83,7 @@ CREATE TABLE IF NOT EXISTS agent_registry (
     version VARCHAR(50) DEFAULT '1.0.0',          -- Agent version
     tags TEXT[],                                  -- Tags for categorization and discovery
     agent_metadata JSONB DEFAULT '{}',            -- Additional metadata as JSON (renamed to avoid SQLAlchemy conflict)
+    marketplace_info JSONB,                       -- Marketplace metadata (optional)
     
     -- Status & Lifecycle
     status VARCHAR(50) DEFAULT 'active',          -- Agent status: 'active', 'inactive', 'maintenance'
@@ -124,3 +130,25 @@ COMMENT ON COLUMN agent_registry.registered_at IS 'Timestamp when agent was regi
 COMMENT ON COLUMN agent_registry.last_executed_at IS 'Timestamp of last execution';
 COMMENT ON COLUMN agent_registry.supported_input_modes IS 'Array of supported input modes (text, image, audio, video)';
 COMMENT ON COLUMN agent_registry.supported_output_modes IS 'Array of supported output modes (text, image, audio, video)';
+
+
+-- Create workflows table for PlanningService persistence
+CREATE TABLE IF NOT EXISTS workflows (
+    id VARCHAR(64) PRIMARY KEY,
+    tenant_id VARCHAR(100) NOT NULL,
+    goal TEXT NOT NULL,
+    state VARCHAR(50) NOT NULL,
+    plan JSONB,
+    pending_questions_xml TEXT,
+    clarification_answers TEXT,
+    tool_call_log JSONB DEFAULT '[]'::jsonb,
+    retry_count INTEGER DEFAULT 0,
+    clarification_round INTEGER DEFAULT 0,
+    execution_payload JSONB,
+    created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL,
+    updated_at TIMESTAMP WITHOUT TIME ZONE NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_workflows_tenant_id ON workflows(tenant_id);
+
+COMMENT ON TABLE workflows IS 'Persisted workflows for the PlanningService';
