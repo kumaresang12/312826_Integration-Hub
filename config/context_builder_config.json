@@ -26,7 +26,7 @@
         "language": "en",
         "auth_audience": "${TOKEN_EXCHANGE_AUDIENCES}",
         "similarity_percentage": 50,
-        "chunk_limit": 10,
+        "chunk_limit": 5,
         "timeout": 30,
         "method_one_retrieval": true
       }

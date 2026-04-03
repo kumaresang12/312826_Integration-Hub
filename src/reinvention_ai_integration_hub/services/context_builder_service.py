@@ -680,13 +680,17 @@ class ContextBuilderService:
     ) -> list[dict]:
         """Use LLM to intelligently condense one phase's steps."""
 
-        # Build step list for this phase
-        steps_text = "\n".join(
-            [
-                f"{i+1}. {s.get('stepName', 'Step')}: {s.get('stepDescription', '')[:150]}..."
-                for i, s in enumerate(steps)
-            ]
-        )
+        # Build step list for this phase — cap each description and total chars
+        # to avoid Bedrock context-window errors on large SA plans (e.g. 58 steps)
+        MAX_STEPS_FOR_SYNTHESIS = 30
+        MAX_STEP_DESC_CHARS = 100
+        MAX_STEPS_TEXT_CHARS = 3000
+        sampled_steps = steps[:MAX_STEPS_FOR_SYNTHESIS]
+        raw_lines = [
+            f"{i+1}. {s.get('stepName', 'Step')}: {s.get('stepDescription', '')[:MAX_STEP_DESC_CHARS]}"
+            for i, s in enumerate(sampled_steps)
+        ]
+        steps_text = "\n".join(raw_lines)[:MAX_STEPS_TEXT_CHARS]
 
         prompt = f"""You are condensing a project phase into {min_steps}-{max_steps} high-level steps.
 
