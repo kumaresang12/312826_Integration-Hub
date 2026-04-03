@@ -427,70 +427,50 @@ class ExecuteStepActivity(Activity):
         )
 
         try:
-            mcp_extra_metadata: dict = {}
-
-            # TODO - Market Research UMP - Demo (Not product due to scripted flow)
-            # ── Tier 1: MCP tool execution (tool_metadata populated) ──
-            if getattr(step, 'execution_mode', None) == "mcp" and getattr(step, 'mcp_tool_name', None):
+            # Check execution mode — mcp steps call tools directly, agent steps call agents
+            if step.execution_mode == "mcp" and step.tool_chain:
                 logger.info(
-                    f"[Tier-1 TOOL] Executing step {step.step_id} via MCP tool "
-                    f"'{step.mcp_tool_name}' (source={getattr(step, 'tool_metadata', {}).get('source', 'unknown')})"
+                    f"Step {step.step_id} is mcp-mode — executing Tool_Chain: {step.tool_chain}"
                 )
-                output, mcp_extra_metadata = await self._execute_via_mcp(context)
-                model_used = f"mcp:{step.mcp_tool_name}"
+                output = await self._execute_mcp_tool_chain(context)
+                model_used = f"mcp-tools:{','.join(step.tool_chain)}"
+            else:
+                # Check if this agent has a direct API endpoint via runtime config
+                logger.info(f"Agent runtime: {agent.runtime}")
 
-            # ── Tier 2: Agent execution via direct API ────
-            elif agent.runtime and agent.runtime.get("http_config"):
-                http_config = agent.runtime["http_config"]
-                api_endpoint = http_config.get("base_url")
-                http_method = http_config.get("http_method") or http_config.get("method")
-                
+                api_endpoint = None
+                http_method = None
+                if agent.runtime and agent.runtime.get("http_config"):
+                    http_config = agent.runtime["http_config"]
+                    api_endpoint = http_config.get("base_url")
+                    http_method = http_config.get("http_method") or http_config.get("method")  # Support both field names
+
                 if api_endpoint and http_method:
-                    logger.info(
-                        f"[Tier-2 AGENT] Executing step {step.step_id} via agent API: "
-                        f"{agent.agent_id} -> {api_endpoint}"
-                    )
+                    logger.info(f"Calling agent {agent.agent_id} via direct API: {api_endpoint}")
                     output = await self._call_agent_api_directly(context)
                     model_used = f"direct-api:{api_endpoint}"
                 else:
-                    # Fallback to Tier 3 if http_config is incomplete
-                    logger.info(
-                        f"[Tier-3 LLM] Executing step {step.step_id} via LLM fallback "
-                        f"(incomplete http_config)"
-                    )
+                    # Standard LiteLLM flow
+                    # Build the task prompt
                     prompt = self._build_task_prompt(context)
+
+                    # Create MCP connector
                     connector = MCPConnector(
                         tenant_config=self.tenant_config,
                         transaction_id=context.execution_id,
                         product_caller="journey_executor",
                     )
+
+                    # Build chat completion request
                     request = self._build_chat_request(prompt, agent)
-                    logger.info(f"Calling LLM fallback with model: {request.model}")
+
+                    # Call the agent
+                    logger.info(f"Calling agent {agent.agent_id} with model: {request.model}")
                     response = await connector.chat_completion(request)
+
+                    # Extract output from response
                     output = self._extract_output(response)
                     model_used = request.model
-
-            # ── Tier 3: LLM fallback (no tool, no agent API) ─────────────
-            else:
-                logger.info(
-                    f"[Tier-3 LLM] Executing step {step.step_id} via LLM fallback "
-                    f"(execution_mode={getattr(step, 'execution_mode', 'agent')})"
-                )
-                prompt = self._build_task_prompt(context)
-
-                connector = MCPConnector(
-                    tenant_config=self.tenant_config,
-                    transaction_id=context.execution_id,
-                    product_caller="journey_executor",
-                )
-
-                request = self._build_chat_request(prompt, agent)
-
-                logger.info(f"Calling LLM fallback with model: {request.model}")
-                response = await connector.chat_completion(request)
-
-                output = self._extract_output(response)
-                model_used = request.model
 
             duration_ms = int((time.time() - start_time) * 1000)
 
@@ -547,6 +527,56 @@ class ExecuteStepActivity(Activity):
                 started_at=started_at,
                 completed_at=datetime.utcnow(),
             )
+
+    async def _execute_mcp_tool_chain(self, context: StepContext) -> str:
+        """
+        Execute all tools in the step's Tool_Chain in order, chaining outputs forward.
+
+        Each tool receives the step description as its primary input plus any
+        output produced by the preceding tool in the chain.
+        Returns the concatenated results of all tool calls.
+        """
+        step = context.step
+        mcp_executor = MCPExecutor(
+            litellm_proxy_url=(
+                self.tenant_config.litellm_proxy_url
+                if self.tenant_config.litellm_proxy_url
+                else "http://localhost:4000"
+            ),
+            api_key=self.tenant_config.litellm_api_key or None,
+        )
+
+        accumulated_output: list[str] = []
+        previous_result: str | None = None
+
+        for tool_name in step.tool_chain:
+            arguments: dict = {"query": step.description or step.name}
+            if previous_result:
+                arguments["context"] = previous_result
+
+            tool_call_id = f"{step.step_id}-{tool_name}"
+            logger.info(
+                f"[MCP_CHAIN] Step {step.step_id} — calling tool '{tool_name}' "
+                f"(call_id={tool_call_id})"
+            )
+
+            result = await mcp_executor.execute(
+                tool_name=tool_name,
+                arguments=arguments,
+                tool_call_id=tool_call_id,
+            )
+
+            tool_output = result.get("content", "")
+            accumulated_output.append(f"[{tool_name}]: {tool_output}")
+            previous_result = tool_output
+
+            if result.get("status") == "error":
+                logger.warning(
+                    f"[MCP_CHAIN] Tool '{tool_name}' returned an error — "
+                    f"continuing chain with error content as context"
+                )
+
+        return "\n\n".join(accumulated_output)
 
     def _build_task_prompt(self, context: StepContext) -> str:
         """

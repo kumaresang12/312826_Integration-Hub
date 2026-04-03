@@ -176,10 +176,8 @@ class PlanNormalizer:
             depends_on=match.get("dependsOn") or [],
             is_parallelizable=match.get("isParallelizable", True),
             agent_metadata=agent_meta,  # Store full metadata for direct resolution
-            # TODO - Market Research UMP - Demo (Not product due to scripted flow)
-            tool_metadata=tool_meta or {},  # Ensure dict, not None
-            execution_mode=execution_mode,
-            mcp_tool_name=mcp_tool_name,
+            execution_mode=match.get("Execution_Mode", "agent"),
+            tool_chain=match.get("Tool_Chain", []),
         )
 
     def _normalize_unassigned_step(self, unassigned: dict[str, Any]) -> NormalizedStep:
@@ -226,10 +224,8 @@ class PlanNormalizer:
             depends_on=unassigned.get("dependsOn") or [],
             is_parallelizable=unassigned.get("isParallelizable", True),
             agent_metadata=agent_meta,  # Extract agent metadata from matching payload
-            # TODO - Market Research UMP - Demo (Not product due to scripted flow)
-            tool_metadata=tool_meta or {},  # Ensure dict, not None
-            execution_mode=execution_mode,
-            mcp_tool_name=mcp_tool_name,
+            execution_mode=unassigned.get("Execution_Mode", "agent"),
+            tool_chain=unassigned.get("Tool_Chain", []),
         )
 
     def _sanitize_step_id(self, step_number: str) -> str:

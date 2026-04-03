@@ -72,6 +72,14 @@ class NormalizedStep(BaseModel):
         description="Full agent metadata from matching payload (runtime, url, "
         "skills, etc.). Carried through to avoid redundant DB lookups during execution.",
     )
+    execution_mode: str = Field(
+        "agent",
+        description="Execution mode: 'agent' (default) or 'mcp' (call MCP tools via Tool_Chain).",
+    )
+    tool_chain: list[str] = Field(
+        default_factory=list,
+        description="Ordered list of MCP tool names to call for mcp-mode steps.",
+    )
 
     # TODO - Market Research UMP - Demo (Not product due to scripted flow)
     # Execution mode determined by resolution cascade: tool_metadata → agent_metadata → llm-fallback

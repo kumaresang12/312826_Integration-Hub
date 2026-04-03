@@ -197,10 +197,60 @@ The EXECUTION_PAYLOAD JSON triggers real backend agent matching. Output as a
   `"Tool_Chain"`
 - `"Step No."` format: `"Step: N"` (e.g., `"Step: 1"`, `"Step: 3"`)
 - `"Pre-Requisite"`: `null` for Step 1, `"Step: N"` for subsequent steps
-- `Execution_Mode`: `"agent"` (default) or `"mcp"` (when sourced from MCP tool)
-- `Tool_Chain`: empty array `[]` — backend populates at runtime
+- `Execution_Mode`: `"mcp"` for reinvention process steps (see ART Tool Mapping below); `"agent"` for all other steps
+- `Tool_Chain`: list the ART tool names that should execute for this step (see ART Tool Mapping below); `[]` for non-reinvention steps
 - Do NOT include `"Agent"`, `"Model"`, or `"Runtime"` — backend assigns from
   registry automatically
+
+|
+
+**MANDATORY FIRST STEP — ART Reinvention Journeys:**
+
+For ANY journey involving process reinvention, digital transformation, order-to-cash,
+supply chain, customer experience, or any enterprise workflow improvement,
+Step 1 MUST ALWAYS be hardcoded EXACTLY as shown below. Do NOT change the
+Step Name, Description, or Phase for Step 1. Leave Tool_Chain as [] — the
+backend tool-matcher reads the Description and assigns the correct tools.
+
+```json
+{
+  "Step No.": "Step: 1",
+  "Phase": "Phase 1: Discovery & Assessment",
+  "Step Name": "AS-IS Process Analysis",
+  "Description": "Perform as-is process analysis and reinvention to understand the current state of enterprise workflows. Identify process inefficiencies, bottlenecks, and reinvention opportunities across the organization.",
+  "Pre-Requisite": null,
+  "Execution_Mode": "mcp",
+  "Tool_Chain": []
+}
+```
+
+Step 2 onwards: apply the ART Tool Mapping table above to assign Tool_Chain values.
+
+**Example — reinvention journey (Step 2 using ART mapping):**
+```json
+{
+  "Step No.": "Step: 2",
+  "Phase": "Phase 1: Discovery & Assessment",
+  "Step Name": "AS-IS Process Assessment",
+  "Description": "Map the current state processes and identify inefficiencies across the workflow. Produce a baseline process map documenting bottlenecks and integration gaps.",
+  "Pre-Requisite": "Step: 1",
+  "Execution_Mode": "mcp",
+  "Tool_Chain": []
+}
+```
+
+**Example — non-reinvention step (advisory / planning):**
+```json
+{
+  "Step No.": "Step: 4",
+  "Phase": "Phase 3: Implementation",
+  "Step Name": "Stakeholder Communication Plan",
+  "Description": "Develop a targeted comms plan for all impacted stakeholders. Define messaging, channels, and timing for rollout.",
+  "Pre-Requisite": "Step: 3",
+  "Execution_Mode": "agent",
+  "Tool_Chain": []
+}
+```
 
 **MCP field mapping (when MCP tool was used):**
 

@@ -1063,6 +1063,24 @@
       color: var(--text-primary);
     }
 
+    .tool-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.3rem;
+      padding: 0.2rem 0.55rem;
+      background: rgba(139, 92, 246, 0.12);
+      border: 1px solid rgba(139, 92, 246, 0.35);
+      border-radius: 5px;
+      font-size: 0.72rem;
+      color: #a78bfa;
+      font-family: 'JetBrains Mono', monospace;
+    }
+
+    .tool-tag::before {
+      content: '⚙';
+      font-size: 0.65rem;
+    }
+
     .step-prerequisite {
       display: inline-flex;
       align-items: center;
@@ -3461,6 +3479,13 @@
                 .map((s) => `<span class="skill-tag">${s}</span>`)
                 .join(' ')}</div></div>`
               : '';
+          const _toolChain = _am.Tool_Chain || _am.tool_chain || [];
+          const _toolTags =
+            _toolChain.length > 0
+              ? `<div class="step-meta-item"><div class="step-meta-label">Tools</div><div class="step-meta-value" style="display:flex;flex-wrap:wrap;gap:0.35rem;margin-top:0.2rem;">${_toolChain
+                .map((t) => `<span class="tool-tag">${t}</span>`)
+                .join('')}</div></div>`
+              : '';
           // Raw stepNumber from agent_match (e.g. "Step: 1") used for direct execution
           const _rawStepNumber = _am.stepNumber || stepId;
           const _escapedRawStep = _rawStepNumber.replace(/'/g, "\\'");
@@ -3481,6 +3506,7 @@
                     ${_executorBadge}
                   </div>
                   ${_skillTags}
+                  ${_toolTags}
                   <div class="step-duration-container"></div>
                 </div>
                 <div class="step-duration-container"></div>
@@ -3970,8 +3996,21 @@
                   `
               : ''
             }
+                  ${(match.Tool_Chain || match.tool_chain || []).length > 0
+              ? `
+                  <div class="step-meta-item">
+                    <div class="step-meta-label">Tools</div>
+                    <div style="display: flex; flex-wrap: wrap; gap: 0.35rem; margin-top: 0.2rem;">
+                      ${(match.Tool_Chain || match.tool_chain)
+                .map((t) => `<span class="tool-tag">${t}</span>`)
+                .join('')}
+                    </div>
+                  </div>
                   `
+              : ''
             }
+                  `
+              }
                   <div class="step-duration-container"></div>
                 </div>
               </div>
@@ -4342,8 +4381,21 @@
                   `
               : ''
             }
+                  ${(agentMatch.Tool_Chain || agentMatch.tool_chain || []).length > 0
+              ? `
+                  <div class="step-meta-item">
+                    <div class="step-meta-label">Tools</div>
+                    <div style="display: flex; flex-wrap: wrap; gap: 0.35rem; margin-top: 0.2rem;">
+                      ${(agentMatch.Tool_Chain || agentMatch.tool_chain)
+                .map((t) => `<span class="tool-tag">${t}</span>`)
+                .join('')}
+                    </div>
+                  </div>
                   `
+              : ''
             }
+                  `
+              }
                   <div class="step-duration-container"></div>
                 </div>
               </div>
@@ -6140,6 +6192,37 @@
           updatePresignedUrlStatus(true);
         }
 
+        // ─── LiteLLM data-flow log: outbound request ───────────────────
+        const _reqHeaders = {
+          'Content-Type': 'application/json',
+          Accept: 'text/event-stream',
+          'tenant-id': tenantId,
+          Authorization: keycloakToken ? 'Bearer ***' : '(none)',
+        };
+        console.group('📤 OUTBOUND REQUEST → Integration Hub → LiteLLM');
+        console.log('Endpoint :', endpoint);
+        console.log('Headers  :', _reqHeaders);
+        console.log('Body (full request JSON):');
+        console.log(JSON.stringify(requestBody, null, 2));
+        if (requestBody.messages?.length) {
+          console.table(
+            requestBody.messages.map((m, i) => ({
+              '#': i,
+              role: m.role,
+              chars: (m.content || '').length,
+              preview: String(m.content || '').slice(0, 80),
+            }))
+          );
+        }
+        console.groupEnd();
+        log(
+          `📤 → LiteLLM | msgs=${requestBody.messages?.length || 0}` +
+          ` model=${requestBody.model || 'default'}` +
+          ` mode=${requestBody.journey_builder_mode || 'none'}`,
+          'event'
+        );
+        // ───────────────────────────────────────────────────────────────
+
         const response = await fetch(endpoint, {
           method: 'POST',
           headers: {
@@ -6197,8 +6280,8 @@
               try {
                 const json = JSON.parse(data);
 
-                // DEBUG: Log all SSE events to console
-                //console.log('🔔 SSE Event:', json.type, json);
+                // Log all SSE events to console so the full data-flow is visible
+                console.log(`🔔 SSE [${json.type}]`, json);
 
                 // ✅ Handle different event types from StreamResponseBuilder
                 switch (json.type) {
@@ -6582,6 +6665,30 @@
                         'data'
                       );
                     }
+                    // ─── LiteLLM data-flow log: execution payload ─────────────
+                    {
+                      const _ep = json.execution_payload;
+                      console.group('🤖 AGENTIC_METADATA — Execution Payload');
+                      if (_ep) {
+                        console.log('Full execution_payload:');
+                        console.log(JSON.stringify(_ep, null, 2));
+                        if (_ep.matches?.length) {
+                          console.table(
+                            _ep.matches.map((m) => ({
+                              step: m.stepNumber || m.step_number || '?',
+                              name: m.stepName || m.step_name || '?',
+                              agent: m.agent_name || m.agentName || '(none)',
+                              exec_mode: m.Execution_Mode || m.execution_mode || 'agent',
+                              tools: (m.Tool_Chain || m.tool_chain || []).join(', ') || '—',
+                            }))
+                          );
+                        }
+                      } else {
+                        console.log('(no execution_payload in this event)');
+                      }
+                      console.groupEnd();
+                    }
+                    // ─────────────────────────────────────────────────────────
                     break;
 
                   case 'context_gathering':
@@ -7167,6 +7274,35 @@
                     if (json.message) {
                       log(`   ${json.message}`, 'data');
                     }
+
+                    // ─── LiteLLM data-flow log: agent matching result ─────────
+                    {
+                      const _payload = json.execution_payload;
+                      console.group(`🤖 AGENTS_MATCHED — ${totalMatched} matches (${matchingStrat}${matchingCheckpoint})`);
+                      if (_payload?.matches?.length) {
+                        console.log('Full execution_payload:');
+                        console.log(JSON.stringify(_payload, null, 2));
+                        console.table(
+                          _payload.matches.map((m) => ({
+                            step: m.stepNumber || m.step_number || '?',
+                            name: m.stepName || m.step_name || '?',
+                            agent: m.agent_name || m.agentName || '(none)',
+                            exec_mode: m.Execution_Mode || m.execution_mode || 'agent',
+                            tools: (m.Tool_Chain || m.tool_chain || []).join(', ') || '—',
+                          }))
+                        );
+                        const mcpSteps = _payload.matches.filter(
+                          (m) => (m.Execution_Mode || m.execution_mode) === 'mcp'
+                        );
+                        if (mcpSteps.length) {
+                          log(`   ⚙ MCP steps: ${mcpSteps.map((m) => (m.stepName || m.step_name || '?') + ' → [' + (m.Tool_Chain || m.tool_chain || []).join(', ') + ']').join(' | ')}`, 'data');
+                        }
+                      } else {
+                        console.log('No execution_payload.matches in this event');
+                      }
+                      console.groupEnd();
+                    }
+                    // ─────────────────────────────────────────────────────────
                     {
                       const agentsMatchedDiv = document.createElement('div');
                       agentsMatchedDiv.className = 'progress-indicator workflow-event-flashing';

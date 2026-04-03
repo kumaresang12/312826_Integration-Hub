@@ -554,9 +554,25 @@ class MCPConnector:
                 "max_tokens": payload.get("max_tokens"),
                 "stream": payload.get("stream"),
             }
-            logger.info(
-                f"[ChatCompletion] Sending request to LiteLLM: {payload_summary}"
-            )
+            logger.info(f"[ChatCompletion] Sending request to LiteLLM: {payload_summary}")
+
+            # Log each message role/content at INFO so the conversation going to LiteLLM is visible
+            for i, msg in enumerate(payload.get("messages", [])):
+                preview = str(msg.get("content") or "")[:200].replace("\n", " ")
+                logger.info(
+                    "[ChatCompletion] msg[%d] role=%s len=%d preview=%r",
+                    i,
+                    msg.get("role"),
+                    len(str(msg.get("content") or "")),
+                    preview,
+                )
+            if "tools" in payload:
+                logger.info(
+                    "[ChatCompletion] tools injected: %s",
+                    [t["function"]["name"] for t in payload["tools"]],
+                )
+            # Full payload at DEBUG for when you need byte-for-byte inspection
+            logger.debug("[ChatCompletion] Full payload sent to LiteLLM: %s", json.dumps(payload, default=str))
 
             # Make async request
             loop = asyncio.get_event_loop()
@@ -571,7 +587,22 @@ class MCPConnector:
 
             # Parse response
             result = response.json()
-            logger.debug("Chat completion result: %s", result)
+            print(result)
+
+            # Log the raw LiteLLM response at INFO
+            usage = result.get("usage") or {}
+            choices = result.get("choices") or []
+            first_choice = choices[0] if choices else {}
+            logger.info(
+                "[ChatCompletion] LiteLLM response: model=%s finish=%s prompt_tokens=%s completion_tokens=%s",
+                result.get("model"),
+                first_choice.get("finish_reason"),
+                usage.get("prompt_tokens"),
+                usage.get("completion_tokens"),
+            )
+            if first_choice.get("message"):
+                resp_preview = str(first_choice["message"].get("content") or first_choice["message"].get("tool_calls") or "")[:300]
+                logger.info("[ChatCompletion] Response content preview: %r", resp_preview)
 
             # Convert to ChatCompletionResponse
             completion_response = ChatCompletionResponse(**result)
@@ -787,12 +818,25 @@ class MCPConnector:
             "max_tokens": payload.get("max_tokens"),
             "stream": payload.get("stream"),
         }
-        logger.info(
-            f"[ChatCompletionStream] Sending request to LiteLLM: {payload_summary}"
-        )
-        logger.debug(
-            f"[ChatCompletionStream] Full payload: {json.dumps(payload, default=str)}"
-        )
+        logger.info(f"[ChatCompletionStream] Sending request to LiteLLM: {payload_summary}")
+
+        # Log each message role/content at INFO so the conversation going to LiteLLM is visible
+        for i, msg in enumerate(payload.get("messages", [])):
+            preview = str(msg.get("content") or "")[:200].replace("\n", " ")
+            logger.info(
+                "[ChatCompletionStream] msg[%d] role=%s len=%d preview=%r",
+                i,
+                msg.get("role"),
+                len(str(msg.get("content") or "")),
+                preview,
+            )
+        if "tools" in payload:
+            logger.info(
+                "[ChatCompletionStream] tools injected: %s",
+                [t["function"]["name"] for t in payload["tools"]],
+            )
+        # Full payload at DEBUG for byte-for-byte inspection
+        logger.debug(f"[ChatCompletionStream] Full payload: {json.dumps(payload, default=str)}")
 
         # Stream from LiteLLM
         loop = asyncio.get_event_loop()

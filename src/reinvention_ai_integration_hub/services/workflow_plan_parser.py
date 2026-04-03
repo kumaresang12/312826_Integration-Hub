@@ -14,6 +14,9 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from services.workflow_matching_service import WorkflowMatchingService
+from core.mcp_connector import MCPConnector, get_tool_server_map
+from models.chat_completion import ChatCompletionRequest, ChatMessage
+from repositories.tenant_config_repository import TenantConfigRepository
 
 from reinvention_ai_integration_hub.core.plan_validator import PlanValidator
 # TODO - Market Research UMP - Demo (Not product due to scripted flow)
@@ -661,10 +664,173 @@ class WorkflowPlanParser:
 
         return constructed_response
 
+    async def _match_tools_for_mcp_steps(
+        self,
+        plan_steps: list[dict],
+        matches: list[dict],
+        tenant_id: str,
+    ) -> None:
+        """Assign Tool_Chain to every step using a single LLM call that has full journey context.
+
+        Execution_Mode is derived from the result: steps with ≥1 tool become 'mcp',
+        the rest stay 'agent'. The matches list is mutated in-place.
+        """
+        if not matches:
+            return
+
+        logger.info(
+            "[TOOL_MATCH] ════════ Tool matching started (%d steps, tenant=%s) ════════",
+            len(matches), tenant_id,
+        )
+
+        try:
+            tenant_repo = TenantConfigRepository()
+            tenant_config = tenant_repo.get_tenant_config(tenant_id)
+        except Exception as e:
+            logger.warning("[TOOL_MATCH] Could not load tenant config: %s", e)
+            for m in matches:
+                m.setdefault("Execution_Mode", "agent")
+                m.setdefault("Tool_Chain", [])
+            return
+
+        connector = MCPConnector(tenant_config=tenant_config, include_mcp_tools=False)
+        raw_tools: list[dict] = connector._fetch_mcp_tools()
+        if not raw_tools:
+            logger.warning("[TOOL_MATCH] No MCP tools in registry — skipping tool matching")
+            for m in matches:
+                m.setdefault("Execution_Mode", "agent")
+                m.setdefault("Tool_Chain", [])
+            return
+
+        # Build compact tool catalogue: name + one-line description only
+        tool_catalogue_lines = []
+        for t in raw_tools:
+            fn = t.get("function", {})
+            name = fn.get("name", "")
+            desc = (fn.get("description", "") or "").split(".")[0]  # first sentence only
+            tool_catalogue_lines.append(f"- {name}: {desc}")
+        tool_catalogue = "\n".join(tool_catalogue_lines)
+
+        # Build journey context block from plan_steps (has Phase, Step Name, Description)
+        # This is what the Journey Builder LLM generated — gives domain context
+        journey_context_lines = []
+        for ps in plan_steps:
+            journey_context_lines.append(
+                f"  [{ps.get('Phase', '')}] {ps.get('Step No.', '')}: "
+                f"{ps.get('Step Name', '')} — {ps.get('Description', '')}"
+            )
+        journey_context = "\n".join(journey_context_lines)
+
+        # Build step list with short keys — LLM must use these exact keys
+        steps_text_lines = []
+        for m in matches:
+            sn = m.get('stepNumber', '').strip()
+            steps_text_lines.append(
+                f"{sn} | {m.get('step_name', '')} | {m.get('step_description', '')}"
+            )
+        steps_text = "\n".join(steps_text_lines)
+
+        prompt = (
+            "You are a tool assignment specialist for AI-driven workflow automation.\n\n"
+            "JOURNEY CONTEXT (what the user wants to accomplish):\n"
+            f"{journey_context}\n\n"
+            "TASK: For each WORKFLOW STEP, read the step description carefully and assign "
+            "ONLY tools whose purpose directly matches what the step description says needs "
+            "to happen. A tool matches only if its function is clearly needed to accomplish "
+            "the step. If no tool clearly matches the step description, use an empty list []. "
+            "Do NOT force-fit tools. Do NOT assign a tool just because it sounds related — "
+            "the tool's action must be required by the step description. "
+            "Only use tool names exactly as listed. Order selected tools by execution sequence.\n\n"
+            f"AVAILABLE TOOLS:\n{tool_catalogue}\n\n"
+            f"WORKFLOW STEPS (format: step_key | name | description):\n{steps_text}\n\n"
+            "CRITICAL: Use ONLY the short step_key (e.g. \"Step: 1\") as the JSON key. "
+            "Do NOT include the step name or description in the key.\n\n"
+            "Respond ONLY with a compact JSON object. "
+            "Example: {\"Step: 1\":[\"tool_a\",\"tool_b\"],\"Step: 2\":[]}\n"
+            "\nJSON only — no markdown fences, no explanation, no whitespace."
+        )
+
+        logger.info(
+            "[TOOL_MATCH] Sending tool-selection prompt — %d tools, %d steps, prompt_chars=%d",
+            len(raw_tools), len(matches), len(prompt),
+        )
+
+        try:
+            request = ChatCompletionRequest(
+                model=os.getenv("AGENT_MATCHING_MODEL", "sonnet-4-5"),
+                messages=[ChatMessage(role="user", content=prompt)],
+                temperature=0.0,
+                max_tokens=2048,
+            )
+            response = await connector.chat_completion(request)
+            content = ""
+            if response.choices and response.choices[0].message:
+                content = response.choices[0].message.content or ""
+
+            # Strip markdown fences if present
+            content = content.strip()
+            if content.startswith("```"):
+                lines = content.split("\n")
+                content = "\n".join(l for l in lines if not l.strip().startswith("```"))
+
+            tool_assignments: dict[str, list[str]] = json.loads(content.strip())
+        except Exception as e:
+            logger.warning("[TOOL_MATCH] Tool selection LLM call failed: %s", e)
+            for m in matches:
+                m.setdefault("Execution_Mode", "agent")
+                m.setdefault("Tool_Chain", [])
+            return
+
+        # Build a secondary index for fuzzy key matching — the LLM sometimes uses
+        # the full "Step: 1: Name — Desc" string as a key instead of just "Step: 1".
+        fuzzy_index: dict[str, list[str]] = {}
+        for key, val in tool_assignments.items():
+            # Extract the "Step: N" prefix from longer keys
+            prefix_match = re.match(r"(Step:\s*\d+)", key)
+            if prefix_match:
+                short_key = prefix_match.group(1).strip()
+                fuzzy_index[short_key] = val
+
+        # Write Tool_Chain and derive Execution_Mode from whether tools were selected
+        for m in matches:
+            step_num = str(m.get("stepNumber", "")).strip()
+            tools = (
+                tool_assignments.get(step_num)
+                or fuzzy_index.get(step_num)
+                or []
+            )
+            m["Tool_Chain"] = tools
+            m["Execution_Mode"] = "mcp" if tools else "agent"
+            logger.info(
+                "[TOOL_MATCH] %s → Execution_Mode=%-5s Tool_Chain=%s",
+                step_num, m["Execution_Mode"], tools,
+            )
+
+        # Summary
+        mcp_steps = [m for m in matches if m.get("Execution_Mode") == "mcp"]
+        agent_steps = [m for m in matches if m.get("Execution_Mode") == "agent"]
+        logger.info(
+            "[TOOL_MATCH] ════════ Tool matching complete: %d mcp steps, %d agent steps ════════",
+            len(mcp_steps), len(agent_steps),
+        )
+        for m in mcp_steps:
+            logger.info(
+                "[TOOL_MATCH] ✅ %s '%s' → %s",
+                m.get("stepNumber", ""),
+                m.get("step_name", ""),
+                m.get("Tool_Chain", []),
+            )
+        for m in agent_steps:
+            logger.info(
+                "[TOOL_MATCH] ⬜ %s '%s' → no tools (agent mode)",
+                m.get("stepNumber", ""),
+                m.get("step_name", ""),
+            )
+
     async def run_agent_matching_and_embed(
         self, plan_steps: list[dict], workflow_id: str, tenant_id: str
     ) -> tuple[dict | None, str | None]:
-        """Run agent matching and return (payload_dict, hidden_comment_str)."""
+        """Run agent matching, resolve Tool_Chain for mcp steps, return (payload_dict, hidden_comment_str)."""
         try:
             # ========== PHASE 2a: MCP Tool matching (market-research only) ==========
             # TODO - Market Research UMP - Demo (Not product due to scripted flow)
@@ -763,13 +929,14 @@ class WorkflowPlanParser:
                     _m["step_name"] = _m.pop("stepName")
                 if "stepDescription" in _m:
                     _m["step_description"] = _m.pop("stepDescription")
-            
-            # TODO - Market Research UMP - Demo: Debug logging for tool enrichment
-            logger.info(
-                f"[TOOL-MATCH] Enrichment complete: {tool_enriched_count}/{len(_exec_payload.get('matches', []))} "
-                f"steps got toolMetadata, tool_matches keys={list(tool_matches.keys())}"
+
+            # Populate Tool_Chain for mcp-mode steps
+            await self._match_tools_for_mcp_steps(
+                plan_steps=plan_steps,
+                matches=_exec_payload.get("matches", []),
+                tenant_id=tenant_id,
             )
-                    
+
             _payload_comment = (
                 f"\n\n<!-- EXECUTION_PAYLOAD ```json\n{json.dumps(_exec_payload)}\n``` -->"
             )

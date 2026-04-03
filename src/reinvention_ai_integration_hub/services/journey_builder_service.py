@@ -2124,13 +2124,14 @@ class JourneyBuilderService:
                     f"time: {stats['elapsed_ms']}ms"
                 )
 
-        except HTTPException:
-            raise
+        except HTTPException as e:
+            logger.error(f"HTTP error in streaming: {e.status_code} {e.detail}", exc_info=True)
+            yield f"data: {json.dumps({'type': 'error', 'error': e.detail, 'status_code': e.status_code})}\n\n"
+            yield "data: [DONE]\n\n"
         except Exception as e:
             logger.error(f"Error in streaming: {e!s}", exc_info=True)
-            raise HTTPException(
-                status_code=500, detail=f"Error processing stream: {e!s}"
-            )
+            yield f"data: {json.dumps({'type': 'error', 'error': str(e)})}\n\n"
+            yield "data: [DONE]\n\n"
 
     async def execute_workflow_stream(
         self,
@@ -2366,7 +2367,8 @@ class JourneyBuilderService:
                 except Exception as _ppt_err:
                     logger.error("PPT offer failed: %s", _ppt_err, exc_info=True)
                     try:
-                        yield f"data: {json.dumps({'type': 'content', 'content': '\\n\\nAll steps executed successfully! Would you like me to generate a presentation deck?'})}\n\n"
+                        _fallback_msg = '\n\nAll steps executed successfully! Would you like me to generate a presentation deck?'
+                        yield f"data: {json.dumps({'type': 'content', 'content': _fallback_msg})}\n\n"
                     except Exception:
                         pass
 
