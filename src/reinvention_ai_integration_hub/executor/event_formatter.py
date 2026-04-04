@@ -12,9 +12,12 @@ workflow state before calling here.
 
 import contextlib
 import json
+import logging
 import sys
 from pathlib import Path
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 # Ensure src dir is on path when this module is loaded standalone
 src_dir = Path(__file__).parent.parent
@@ -86,6 +89,11 @@ def format_step_event_as_sse(event: StepEvent, tenant_id: str) -> str:
                 "workflow_id": event.workflow_id or "",
             },
         }
+        logger.info(
+            "SSE emit: journey_lifecycle/journey_run_started | workflow_id=%s total_steps=%s",
+            event.workflow_id,
+            event.total_steps,
+        )
         return EventBuilder.format_as_sse(lifecycle_event)
 
     if event_type in ("execution_complete", "execution_failed"):
@@ -112,6 +120,15 @@ def format_step_event_as_sse(event: StepEvent, tenant_id: str) -> str:
             "eventMessage": event.message or "Journey Run Completed",
             "data": event_data,
         }
+        logger.info(
+            "SSE emit: journey_lifecycle/journey_run_completed | status=%s steps_completed=%s "
+            "steps_failed=%s steps_skipped=%s total_steps=%s",
+            event_data.get("status"),
+            event_data.get("steps_completed"),
+            event_data.get("steps_failed"),
+            event_data.get("steps_skipped"),
+            event_data.get("total_steps"),
+        )
         return EventBuilder.format_as_sse(lifecycle_event)
 
     # ── HITL events ────────────────────────────────────────────────────────
@@ -134,6 +151,12 @@ def format_step_event_as_sse(event: StepEvent, tenant_id: str) -> str:
             "resolution_type": hitl_ctx.get("resolution_type", ""),
             "available_phases": hitl_ctx.get("available_phases", []),
         }
+        logger.info(
+            "SSE emit: hitl_awaiting_selection | phases=%s timeout_seconds=%s resolution_type=%s",
+            len(hitl_ctx.get("phases", [])),
+            hitl_ctx.get("timeout_seconds", 30),
+            hitl_ctx.get("resolution_type", ""),
+        )
         return f"data: {json.dumps(event_data)}\n\n"
 
     if event_type == "step_awaiting_approval":
@@ -157,6 +180,14 @@ def format_step_event_as_sse(event: StepEvent, tenant_id: str) -> str:
             "prompt": hitl_ctx.get("prompt"),
             "timeout_hours": hitl_ctx.get("timeout_hours", 24),
         }
+        logger.info(
+            "SSE emit: hitl_step_awaiting_approval | step_id=%s step_name=%s "
+            "approval_mode=%s timeout_hours=%s",
+            event.step.step_id if event.step else None,
+            event.step.name if event.step else None,
+            hitl_ctx.get("approval_mode"),
+            hitl_ctx.get("timeout_hours", 24),
+        )
         return f"data: {json.dumps(event_data)}\n\n"
 
     # ── Step-level events ──────────────────────────────────────────────────
@@ -209,6 +240,16 @@ def format_step_event_as_sse(event: StepEvent, tenant_id: str) -> str:
                 if event.result.output:
                     lifecycle_event["step_output"] = event.result.output
 
+            logger.info(
+                "SSE emit: %s | step_id=%s step_number=%s step_name=%s "
+                "agent=%s duration_ms=%s",
+                event_type,
+                step.step_id,
+                step.step_number,
+                step.name,
+                step.matched_agent_name,
+                event.result.duration_ms if event.result else None,
+            )
             return EventBuilder.format_as_sse(lifecycle_event)
 
     # ── Fallback for unrecognized / journal events ─────────────────────────
@@ -246,4 +287,9 @@ def format_step_event_as_sse(event: StepEvent, tenant_id: str) -> str:
         if event.result.output:
             event_data["step_output"] = event.result.output
 
+    logger.info(
+        "SSE emit: %s (fallback) | message=%s",
+        event_type,
+        event.message,
+    )
     return f"data: {json.dumps(event_data)}\n\n"

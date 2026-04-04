@@ -202,7 +202,7 @@ class JourneyBuilderService:
             logger.info(
                 "[CONTEXT_BUILDER] No context returned for phase=%s", phase.value
             )
-            return None
+            return context_result
 
         except Exception as exc:
             logger.error(
@@ -1292,6 +1292,66 @@ class JourneyBuilderService:
                     transaction_id=transaction_id,
                     product_caller=product_caller,
                 )
+
+                # If indicative_journey and EM retrieval failed, inject signal and let the skill handle it
+                if (
+                    _journey_phase == JourneyPhase.INDICATIVE_JOURNEY
+                    and _context_result is not None
+                    and _context_result.retrieval_failed
+                ):
+                    _em_signal = (
+                        "[EM_UNAVAILABLE]"
+                        if _context_result.retrieval_failure_reason == "em_unreachable"
+                        else "[EM_NO_MATCH]"
+                    )
+                    logger.warning(
+                        "[CONTEXT_BUILDER] EM retrieval failed for indicative_journey "
+                        "(reason=%s) — injecting %s signal",
+                        _context_result.retrieval_failure_reason,
+                        _em_signal,
+                    )
+                    # Load skill first, THEN inject signal so it appears AFTER the 56K skill content
+                    # (LLMs attend better to context near the end of the system prompt)
+                    await self._process_documents(request, tenant_config, subject_token)
+                    self._inject_passthrough_prompt(request)
+                    DocumentProcessor.inject_journey_context(request, _em_signal)
+                    _connector = MCPConnector(
+                        tenant_config=tenant_config,
+                        transaction_id=transaction_id,
+                        product_caller=product_caller,
+                        include_mcp_tools=False,
+                    )
+                    _response_builder = StreamResponseBuilder(
+                        tenant_id=tenant_id,
+                        transaction_id=transaction_id,
+                        product_caller=product_caller,
+                        model=request.model,
+                        chat_id=request.chat_id,
+                        enable_journey_context_tracking=True,
+                        conversation_messages=request.messages,
+                    )
+                    yield _emitter.thinking_completed()
+                    yield _response_builder.build_stream_start_event()
+                    _raw_stream = _connector.chat_completion_stream(request)
+                    async for _chunk in _raw_stream:
+                        if not _chunk or _chunk.strip() == "":
+                            continue
+                        if _chunk.startswith("data: "):
+                            _data_str = _chunk[6:].strip()
+                            if _data_str == "[DONE]":
+                                continue
+                            try:
+                                _data = json.loads(_data_str)
+                                _formatted = _response_builder.format_for_client(_data)
+                                if _formatted:
+                                    for _sse_event in _response_builder.buffer_content_event(_formatted):
+                                        yield _sse_event
+                            except json.JSONDecodeError:
+                                continue
+                    for _flush_event in _response_builder.flush_content_buffer():
+                        yield _flush_event
+                    yield "data: [DONE]\n\n"
+                    return
 
                 # Emit journey_source event based on whether sa_plan was found
                 if _context_result is not None and _context_result.method_one_retrieval:

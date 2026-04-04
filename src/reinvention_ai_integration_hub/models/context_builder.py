@@ -268,3 +268,5 @@ class ContextBuildResult(BaseModel):
     sa_plan: list[dict[str, Any]] = Field(default_factory=list)
     method_one_retrieval: bool = False
     source_name: str | None = None
+    retrieval_failed: bool = False
+    retrieval_failure_reason: str | None = None  # 'em_unreachable' | 'no_match'

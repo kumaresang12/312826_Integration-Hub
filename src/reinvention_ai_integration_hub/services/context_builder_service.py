@@ -124,9 +124,13 @@ def detect_journey_phase(
     Decision tree (evaluated top-to-bottom, first match wins):
       1. ``replan_mode`` is True → REPLAN
       2. ``is_first_turn`` (and no workflow yet) → INDICATIVE_JOURNEY
-      3. Last assistant message contains a context-gathering form → CONTEXT_GATHERING
-      4. Workflow has a plan → REFINED_JOURNEY
+      3. Workflow has a plan → REFINED_JOURNEY (so METHOD ONE REFERENCE PLAN is injected)
+      4. Last assistant message contains a context-gathering form → CONTEXT_GATHERING
       5. Otherwise (no plan yet, but context gathering in progress) → CONTEXT_GATHERING
+
+    NOTE: REFINED_JOURNEY is checked BEFORE context-gathering form detection.
+    This ensures that once a plan exists (from Turn 1), the [METHOD ONE REFERENCE PLAN]
+    context is always injected on subsequent turns, preserving the original step count.
     """
     if replan_mode:
         return JourneyPhase.REPLAN
@@ -135,15 +139,17 @@ def detect_journey_phase(
     if is_first_turn and (workflow is None or workflow.plan is None):
         return JourneyPhase.INDICATIVE_JOURNEY
 
-    # Check if assistant is asking context-gathering questions
+    # If workflow has a plan, we're refining it — inject the METHOD ONE REFERENCE PLAN
+    # This MUST be checked before context-gathering form detection to ensure the
+    # original plan structure is preserved and injected on every turn after Turn 1.
+    if workflow is not None and workflow.plan is not None:
+        return JourneyPhase.REFINED_JOURNEY
+
+    # Check if assistant is asking context-gathering questions (no plan yet)
     if messages:
         last_assistant = _get_last_assistant_content(messages)
         if last_assistant and _has_context_gathering_form(last_assistant):
             return JourneyPhase.CONTEXT_GATHERING
-
-    # If workflow has a plan, we're refining it
-    if workflow is not None and workflow.plan is not None:
-        return JourneyPhase.REFINED_JOURNEY
 
     # No plan yet but not first turn → must be mid-context-gathering
     return JourneyPhase.CONTEXT_GATHERING
@@ -301,14 +307,25 @@ class ContextBuilderService:
                 sources, search_query, em_token, transaction_id, product_caller
             )
 
-        if not results:
-            logger.info("[CONTEXT_BUILDER] No context retrieved from any source")
-            return ContextBuildResult()
+        # Filter to results with actual content; priority/sequential may return
+        # an empty-chunk result to preserve the error field for failure detection.
+        usable_results = [r for r in results if r.chunks]
 
-        formatted = await self._format_context(results, tenant_config, phase=phase)
+        if not usable_results:
+            reason = (
+                "em_unreachable"
+                if results and any(r.error for r in results)
+                else "no_match"
+            )
+            logger.info(
+                "[CONTEXT_BUILDER] No context retrieved from any source (reason=%s)", reason
+            )
+            return ContextBuildResult(retrieval_failed=True, retrieval_failure_reason=reason)
+
+        formatted = await self._format_context(usable_results, tenant_config, phase=phase)
         logger.info(
             "[CONTEXT_BUILDER] Context ready — %d source(s), %d chars",
-            len(results),
+            len(usable_results),
             len(formatted),
         )
 
@@ -319,7 +336,7 @@ class ContextBuilderService:
         method_one_retrieval = False
         source_name = None
 
-        for result in results:
+        for result in usable_results:
             if result.method_one_retrieval:
                 method_one_retrieval = True
                 source_name = result.source_name
@@ -402,14 +419,21 @@ class ContextBuilderService:
         transaction_id: str | None,
         product_caller: str | None,
     ) -> list[RetrievedContext]:
-        """Priority strategy: return results from the first source that succeeds."""
+        """Priority strategy: return results from the first source that succeeds.
+
+        If no source returns chunks, returns the last attempted result (without
+        chunks) so the caller can inspect the error field to distinguish between
+        a connection failure and a successful call with no matching content.
+        """
+        last_result: RetrievedContext | None = None
         for source in sources:
             result = await self._retrieve_from_source(
                 source, query, token, transaction_id, product_caller
             )
+            last_result = result
             if result and result.chunks:
                 return [result]
-        return []
+        return [last_result] if last_result is not None else []
 
     async def _retrieve_sequential(
         self,
@@ -419,14 +443,21 @@ class ContextBuilderService:
         transaction_id: str | None,
         product_caller: str | None,
     ) -> list[RetrievedContext]:
-        """Sequential fallback: try each source in order, stop at first success."""
+        """Sequential fallback: try each source in order, stop at first success.
+
+        If no source returns chunks, returns the last attempted result (without
+        chunks) so the caller can inspect the error field to distinguish between
+        a connection failure and a successful call with no matching content.
+        """
+        last_result: RetrievedContext | None = None
         for source in sources:
             result = await self._retrieve_from_source(
                 source, query, token, transaction_id, product_caller
             )
+            last_result = result
             if result and result.chunks:
                 return [result]
-        return []
+        return [last_result] if last_result is not None else []
 
     async def _retrieve_union(
         self,

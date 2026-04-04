@@ -108,6 +108,14 @@ def build_agent_activity_event(
 
 def format_sse(event: dict[str, Any]) -> str:
     """Wrap an event dict as an SSE data line ready to yield."""
+    logger.info(
+        "SSE emit: %s | eventStatus=%s eventMessage=%s status=%s workflow_id=%s",
+        event.get("eventName", event.get("type", "unknown")),
+        event.get("eventStatus", ""),
+        event.get("eventMessage", ""),
+        event.get("data", {}).get("status", ""),
+        event.get("data", {}).get("workflow_id", ""),
+    )
     return f"data: {json.dumps(event)}\n\n"
 
 

@@ -250,6 +250,13 @@ class StreamResponseBuilder:
             timestamp=self.context.start_time,
             **self.context.custom_metadata,
         )
+        logger.info(
+            "SSE emit: stream_start | tenant=%s session=%s transaction=%s model=%s",
+            self.context.tenant_id,
+            self.context.session_id,
+            self.context.transaction_id,
+            self.context.model,
+        )
         return self.format_sse_event(event)
 
     def build_stream_end_event(self) -> str:
@@ -296,6 +303,17 @@ class StreamResponseBuilder:
             total_characters=len(self.context.total_content),
             **self.context.custom_metadata,
         )
+        logger.info(
+            "SSE emit: stream_end | tenant=%s session=%s chunks=%d elapsed_ms=%d "
+            "chars=%d is_journey=%s task_type=%s",
+            self.context.tenant_id,
+            self.context.session_id,
+            self.context.chunk_index,
+            int((time.time() - self.context.start_time) * 1000),
+            len(self.context.total_content),
+            is_journey,
+            task_type,
+        )
         return self.format_sse_event(event)
 
     def build_journey_detected_event(self) -> str:
@@ -303,21 +321,28 @@ class StreamResponseBuilder:
         Build a lightweight event when journey/tool call is detected
         Client uses this to know content from here is journey data
         """
+        tool_name = (
+            self.context.last_tool_call[0]["function"]["name"]
+            if self.context.last_tool_call
+            else None
+        )
         event = {
             "type": "journey_start",
             "is_journey": True,
             "tool_call": self.context.last_tool_call,
-            "tool_name": (
-                self.context.last_tool_call[0]["function"]["name"]
-                if self.context.last_tool_call
-                else None
-            ),
+            "tool_name": tool_name,
             "metadata": MetadataBuilder(
                 tenant_id=self.context.tenant_id, session_id=self.context.session_id
             )
             .with_field("timestamp", time.time())
             .build(),
         }
+        logger.info(
+            "SSE emit: journey_start | tenant=%s session=%s tool_name=%s",
+            self.context.tenant_id,
+            self.context.session_id,
+            tool_name,
+        )
         return self.format_sse_event(event)
 
     def get_full_content(self) -> str:
@@ -369,6 +394,12 @@ class StreamResponseBuilder:
             "session_id": self.context.session_id,
             "timestamp": time.time(),
         }
+        logger.info(
+            "SSE emit: stream_error | tenant=%s session=%s error=%s",
+            self.context.tenant_id,
+            self.context.session_id,
+            error,
+        )
         return self.format_sse_event(event)
 
     def _extract_content_from_chunk(self, data: dict[str, Any]) -> str | None:
