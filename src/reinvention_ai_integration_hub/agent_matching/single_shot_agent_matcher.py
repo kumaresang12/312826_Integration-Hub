@@ -5,15 +5,10 @@ Single-Shot Agent Matcher
 Replaces the two-stage hybrid matching pipeline (LLM skill inference + A2A formula
 scoring) with a single LLM call that directly ranks agents for each workflow step.
 
-The scoring criteria previously computed by formula are embedded as explicit priority
-weighting instructions in the prompt, so the LLM reasons about them holistically:
-
-  - Skill relevance          (40%)
-  - Input mode compatibility  (15%)
-  - Output mode compatibility (15%)
-  - Capability requirements   (10%)
-  - Provider / platform fit    (5%)
-  - Overall step-agent alignment (15%)
+Each step is assigned to EITHER a registered AI agent (for reasoning / synthesis) OR a
+specific Pinkfish MCP tool (for concrete system operations such as Salesforce queries,
+web search, or Excel manipulation).  The LLM sees both catalogues in one prompt and
+decides which type of resource best suits the step.
 
 Model used: AGENT_MATCHING_MODEL env var (defaults to "sonnet-4-5")
 """
@@ -167,6 +162,25 @@ class SingleShotAgentMatcher:
             lines.append("")
         return "\n".join(lines)
 
+    @staticmethod
+    def _build_tool_catalogue(tools: list[dict]) -> str:
+        """
+        Render the MCP tool list as a structured text block for the prompt.
+
+        ``tools`` is the OpenAI-formatted list from ``_fetch_mcp_tools()``:
+          [{"type": "function", "function": {"name": ..., "description": ...}}, ...]
+        """
+        if not tools:
+            return "(no MCP tools available)"
+        lines: list[str] = []
+        for entry in tools:
+            fn = entry.get("function", {})
+            name = fn.get("name", "")
+            desc = (fn.get("description") or "")[:120]
+            if name:
+                lines.append(f"- {name}: {desc}")
+        return "\n".join(lines)
+
     # ------------------------------------------------------------------
     # LLM call
     # ------------------------------------------------------------------
@@ -177,13 +191,16 @@ class SingleShotAgentMatcher:
         agents: Sequence[AgentRegistry],
         tenant_config,
         num_agents_to_rank: int,
+        mcp_tools: list[dict] | None = None,
     ) -> str:
         """Make the single LLM call and return the raw response string."""
         agent_catalogue = self._build_agent_catalogue(agents)
         steps_text = self._build_steps_text(steps)
+        tool_catalogue = self._build_tool_catalogue(mcp_tools or [])
 
         prompt = AGENT_RANKING_PROMPT.format(
             agents=agent_catalogue,
+            tools=tool_catalogue,
             steps=steps_text,
             num_agents_to_rank=num_agents_to_rank,
         )
@@ -385,15 +402,64 @@ class SingleShotAgentMatcher:
         tenant_config,
         max_secondary: int,
         include_secondary: bool,
+        tools_by_name: dict[str, dict] | None = None,
     ) -> StepAgentMatch:
         """
         Build a StepAgentMatch for one step from the validated LLM data.
 
-        If no valid agents remain after registry validation, triggers the
-        fallback path.
+        When the LLM chose ``type: "tool"``, the result carries a ``tool_match``
+        dict and agent fields are left None.  When it chose ``type: "agent"``
+        (or type is absent for backward-compat), the existing agent-ranking path
+        runs as before.
+
+        Falls back to the tenant's fallback agent if no valid agent or tool
+        can be resolved.
         """
-        raw_ranked = step_data.get("ranked_agents", [])
         skills = step_data.get("skills", [])
+        assignment_type = step_data.get("type", "agent")
+
+        # ── Tool path ─────────────────────────────────────────────────────────
+        if assignment_type == "tool":
+            tool_entry = step_data.get("tool") or {}
+            tool_name = tool_entry.get("tool_name", "")
+            tool_score = float(tool_entry.get("score", 0.0))
+
+            if tool_name and (tools_by_name is None or tool_name in tools_by_name):
+                tool_desc = ""
+                if tools_by_name and tool_name in tools_by_name:
+                    fn = tools_by_name[tool_name].get("function", {})
+                    tool_desc = fn.get("description", "")
+
+                logger.info(
+                    "[SingleShotMatcher] Step %s → TOOL: %s (score=%.2f)",
+                    step.step_number,
+                    tool_name,
+                    tool_score,
+                )
+                return StepAgentMatch(
+                    step=step,
+                    agent=None,
+                    agent_match=None,
+                    ranked_agents=[],
+                    skills=skills,
+                    justification=f"MCP tool selected: {tool_name}",
+                    tool_match={
+                        "toolName": tool_name,
+                        "description": tool_desc,
+                        "score": tool_score,
+                    },
+                )
+            else:
+                logger.warning(
+                    "[SingleShotMatcher] Step %s: LLM chose tool %r but it is not in the "
+                    "tool catalogue — falling back to agent path.",
+                    step.step_number,
+                    tool_name,
+                )
+                # Treat as agent path by falling through below
+
+        # ── Agent path ────────────────────────────────────────────────────────
+        raw_ranked = step_data.get("ranked_agents", [])
         step_justification = step_data.get("justification", "")
 
         ranked = self._validate_and_build_ranked_list(
@@ -402,8 +468,9 @@ class SingleShotAgentMatcher:
 
         if not ranked:
             logger.warning(
-                f"[SingleShotMatcher] Step {step.step_number}: No valid agents remain after "
-                f"registry validation — triggering fallback."
+                "[SingleShotMatcher] Step %s: No valid agents remain after "
+                "registry validation — triggering fallback.",
+                step.step_number,
             )
             return self._build_fallback_match(
                 step=step,
@@ -420,11 +487,11 @@ class SingleShotAgentMatcher:
         if include_secondary and len(ranked) > 1:
             secondary_ranked = ranked[1 : max_secondary + 1]
 
-        # Use the primary agent's configured skills instead of inferred skills
+        # Use the primary agent's configured skills
         agent_skills = []
         if primary.agent and primary.agent.skills:
             agent_skills = [skill.get("id") or skill.get("name", "") for skill in primary.agent.skills]
-            agent_skills = [s for s in agent_skills if s]  # Filter out empty strings
+            agent_skills = [s for s in agent_skills if s]
 
         return StepAgentMatch(
             step=step,
@@ -479,6 +546,42 @@ class SingleShotAgentMatcher:
 
         agents_by_id: dict[str, AgentRegistry] = {a.agent_id: a for a in agents}
 
+        # ── Fetch MCP tools from the module-level cache (populated by MCPConnector) ──
+        # We import the global registry directly so we don't duplicate HTTP calls.
+        from core.mcp_connector import _mcp_tool_registry
+        mcp_tools: list[dict] = _mcp_tool_registry.get("tools", [])
+
+        # If the cache is empty, try to warm it via a lightweight MCPConnector call.
+        if not mcp_tools:
+            try:
+                tenant_config_for_tools = self._tenant_repo.get_tenant_config(tenant_id)
+                if tenant_config_for_tools:
+                    _connector = MCPConnector(
+                        tenant_config=tenant_config_for_tools,
+                        include_mcp_tools=True,
+                    )
+                    mcp_tools = _connector._fetch_mcp_tools()
+                    logger.info(
+                        "[SingleShotMatcher] Warmed MCP tool cache: %d tools", len(mcp_tools)
+                    )
+            except Exception as _tool_exc:
+                logger.warning(
+                    "[SingleShotMatcher] Could not fetch MCP tools (non-fatal): %s", _tool_exc
+                )
+
+        # Build lookup by tool name so _build_step_match can validate & enrich
+        tools_by_name: dict[str, dict] = {
+            entry.get("function", {}).get("name", ""): entry
+            for entry in mcp_tools
+            if entry.get("function", {}).get("name")
+        }
+
+        logger.info(
+            "[SingleShotMatcher] %d agents + %d MCP tools available for matching",
+            len(agents),
+            len(mcp_tools),
+        )
+
         # Load tenant config
         tenant_config = self._tenant_repo.get_tenant_config(tenant_id)
         if not tenant_config:
@@ -500,7 +603,7 @@ class SingleShotAgentMatcher:
         # ----------------------------------------------------------------
         try:
             raw_content = await self._call_llm(
-                steps, agents, tenant_config, num_agents_to_rank
+                steps, agents, tenant_config, num_agents_to_rank, mcp_tools
             )
         except Exception as exc:
             logger.warning(
@@ -590,12 +693,20 @@ class SingleShotAgentMatcher:
                     tenant_config=tenant_config,
                     max_secondary=max_secondary,
                     include_secondary=include_secondary,
+                    tools_by_name=tools_by_name,
                 )
 
             inferred_skills_map[step.step_number] = match.skills or []
 
             # Log outcome
-            if match.agent:
+            if match.tool_match:
+                logger.info(
+                    "[SingleShotMatcher] Step %s → TOOL: %s (score=%.2f)",
+                    step.step_number,
+                    match.tool_match.get("toolName"),
+                    match.tool_match.get("score", 0.0),
+                )
+            elif match.agent:
                 logger.info(
                     f"[SingleShotMatcher] Step {step.step_number} → PRIMARY: "
                     f"{match.agent.agent_id} "

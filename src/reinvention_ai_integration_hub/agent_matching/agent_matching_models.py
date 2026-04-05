@@ -83,13 +83,16 @@ class RankedAgent:
 
 @dataclass
 class StepAgentMatch:
-    """Result of matching a workflow step to an agent."""
+    """Result of matching a workflow step to an agent or MCP tool."""
     step: WorkflowStep
     agent: Optional[Any]  # Primary matched agent (highest score), AgentRegistry type
     agent_match: Optional[Any]  # Match details for primary agent, AgentMatch type
     ranked_agents: List[RankedAgent] = None  # All agents ranked by score (highest first)
     skills: List[str] = None  # Skills matched/inferred for this step
     justification: str = ""
+    # Populated when the best match is an MCP tool rather than a registered agent.
+    # Shape: {"toolName": str, "description": str, "score": float}
+    tool_match: Optional[Dict[str, Any]] = None
 
 
 class HybridAgentMatcherError(Exception):

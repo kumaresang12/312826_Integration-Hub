@@ -508,19 +508,14 @@ class MCPConnector:
                 "Extended thinking enabled globally but skipped for non-streaming request"
             )
 
-        # Inject dynamically discovered MCP tools (skipped for tool-free callers)
+        # MCP tools are injected by LiteLLM's SkillsInjectionHook at the gateway
+        # level. We only call _fetch_mcp_tools() here to populate the server map
+        # that MCPExecutor uses to route tool calls to the correct MCP server.
+        # Injecting tools ourselves AND having LiteLLM inject them caused duplicate
+        # tool definitions: "The tool X is already defined at toolConfig.tools.85."
         if self.include_mcp_tools:
-            mcp_tools = self._fetch_mcp_tools()
-            if mcp_tools:
-                payload["tools"] = mcp_tools
-                logger.info(
-                    f"Injected {len(mcp_tools)} dynamic MCP tool(s) into payload: "
-                    f"{[t['function']['name'] for t in mcp_tools]}"
-                )
-            else:
-                logger.warning(
-                    "No MCP tools discovered — LLM will respond without tool calling"
-                )
+            self._fetch_mcp_tools()  # populate server map for MCPExecutor routing
+            logger.debug("MCP tool server map refreshed (tools injected by LiteLLM gateway)")
         else:
             logger.debug("MCP tool injection skipped (include_mcp_tools=False)")
 

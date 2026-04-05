@@ -151,15 +151,18 @@ class PlanNormalizer:
         # Support both old format (agentMetadata) and new format (primaryAgent)
         agent_meta = match.get("agentMetadata") or match.get("primaryAgent") or {}
 
-        # TODO - Market Research UMP - Demo (Not product due to scripted flow)
-        # Extract toolMetadata for MCP tool execution (market-research demo)
+        # Extract toolMetadata — support both legacy 'toolMetadata' and new 'primaryTool' fields
         tool_meta = match.get("toolMetadata")
+        if not tool_meta:
+            primary_tool = match.get("primaryTool")
+            if primary_tool and primary_tool.get("toolName"):
+                tool_meta = {"tool_name": primary_tool["toolName"]}
         execution_mode = "mcp" if tool_meta else "agent"
         mcp_tool_name = tool_meta.get("tool_name") if tool_meta else None
 
         if tool_meta:
             logger.info(
-                f"[NORMALIZER] Step {step_number} has toolMetadata: "
+                f"[NORMALIZER] Step {step_number} has tool assignment: "
                 f"tool_name={mcp_tool_name}, execution_mode={execution_mode}"
             )
 
@@ -176,7 +179,6 @@ class PlanNormalizer:
             depends_on=match.get("dependsOn") or [],
             is_parallelizable=match.get("isParallelizable", True),
             agent_metadata=agent_meta,  # Store full metadata for direct resolution
-            # TODO - Market Research UMP - Demo (Not product due to scripted flow)
             tool_metadata=tool_meta or {},  # Ensure dict, not None
             execution_mode=execution_mode,
             mcp_tool_name=mcp_tool_name,
@@ -202,9 +204,12 @@ class PlanNormalizer:
         # Support both old format (agentMetadata) and new format (primaryAgent)
         agent_meta = unassigned.get("agentMetadata") or unassigned.get("primaryAgent") or {}
 
-        # TODO - Market Research UMP - Demo (Not product due to scripted flow)
-        # Extract toolMetadata for MCP tool execution (market-research demo)
+        # Extract toolMetadata — support both legacy 'toolMetadata' and new 'primaryTool' fields
         tool_meta = unassigned.get("toolMetadata")
+        if not tool_meta:
+            primary_tool = unassigned.get("primaryTool")
+            if primary_tool and primary_tool.get("toolName"):
+                tool_meta = {"tool_name": primary_tool["toolName"]}
         execution_mode = "mcp" if tool_meta else "agent"
         mcp_tool_name = tool_meta.get("tool_name") if tool_meta else None
 
@@ -226,7 +231,6 @@ class PlanNormalizer:
             depends_on=unassigned.get("dependsOn") or [],
             is_parallelizable=unassigned.get("isParallelizable", True),
             agent_metadata=agent_meta,  # Extract agent metadata from matching payload
-            # TODO - Market Research UMP - Demo (Not product due to scripted flow)
             tool_metadata=tool_meta or {},  # Ensure dict, not None
             execution_mode=execution_mode,
             mcp_tool_name=mcp_tool_name,

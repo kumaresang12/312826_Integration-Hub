@@ -631,7 +631,7 @@ class ExecuteStepActivity(Activity):
             ChatCompletionRequest
         """
         # Use model from runtime or fallback
-        model = agent.runtime.get("model") if agent.runtime else "gpt-4"
+        model = agent.runtime.get("model") if agent.runtime else "sonnet-4-5"
 
         # Extract temperature from agent config if available
         temperature = agent.config.get("temperature", 0.7)

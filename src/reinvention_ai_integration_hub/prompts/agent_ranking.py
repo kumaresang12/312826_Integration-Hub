@@ -1,12 +1,21 @@
 """Agent ranking prompt template for single-shot LLM agent matching."""
 
 AGENT_RANKING_PROMPT = """\
-You are an expert workflow analyst and AI agent selection specialist.
+You are an expert workflow analyst and AI agent/tool selection specialist.
 
-Your task is to analyse each workflow step and directly rank the available agents \
-from most to least suitable for executing that step.
+Your task is to analyse each workflow step and decide whether it is best executed by a \
+**registered AI agent** (for multi-step reasoning, analysis, or synthesis) or a \
+**specific MCP tool** (for direct, concrete operations against a system such as \
+Salesforce, Excel, or web search).
 
-## SCORING CRITERIA
+## DECISION RULE
+- Choose a **tool** when the step maps directly to a concrete system action \
+  (e.g. "query Salesforce", "search the web", "read Excel data", "create a contact").
+- Choose an **agent** when the step requires reasoning, synthesis, strategy, \
+  multi-step thinking, or orchestration across multiple sources.
+- A step receives EITHER a top-ranked agent list OR a single best tool — never both.
+
+## SCORING CRITERIA (agents)
 When ranking agents for a step, evaluate each agent holistically against the step's \
 name, description, and prerequisites using the following weighted priorities:
 
@@ -22,16 +31,20 @@ name, description, and prerequisites using the following weighted priorities:
 ## AVAILABLE AGENTS
 {agents}
 
+## AVAILABLE MCP TOOLS
+{tools}
+
 ## WORKFLOW STEPS
 {steps}
 
 ## INSTRUCTIONS
-- For EACH step, produce a ranked list of the {num_agents_to_rank} best-matching agents.
-- Assign a score between 0.00 and 1.00 for each agent (higher = better match).
-- Also list the key skills most relevant to that step as concise skill identifiers \
-  (e.g. "data-analysis", "process-automation").
-- The ranked_agents list MUST be sorted descending by score (highest first).
-- Use ONLY the agent_id values listed in the AVAILABLE AGENTS section. Do NOT invent IDs.
+- For EACH step, output ONE of two patterns:
+  - If a tool is the best fit: set `"type": "tool"` and include a `"tool"` object.
+  - If an agent is the best fit: set `"type": "agent"` and include a `"ranked_agents"` list \
+    (up to {num_agents_to_rank} agents, sorted descending by score).
+- Assign scores between 0.00 and 1.00 (higher = better match).
+- List key skill identifiers relevant to the step in every case.
+- Use ONLY agent_id values from AVAILABLE AGENTS and tool names from AVAILABLE MCP TOOLS.
 - Use the EXACT step number strings as keys (e.g. "Step: 1", not "1").
 
 Respond ONLY with a valid JSON object. Do NOT include markdown fences or any text \
@@ -39,16 +52,16 @@ outside the JSON. The JSON must follow this exact structure:
 
 {{
   "Step: 1": {{
-    "skills": ["skill-id-1", "skill-id-2"],
+    "type": "tool",
+    "skills": ["data-retrieval", "crm-integration"],
+    "tool": {{"tool_name": "exact_tool_name_here", "score": 0.95}}
+  }},
+  "Step: 2": {{
+    "type": "agent",
+    "skills": ["strategic-analysis", "synthesis"],
     "ranked_agents": [
       {{"agent_id": "agent-id-here", "score": 0.92}},
       {{"agent_id": "another-agent-id", "score": 0.74}}
-    ]
-  }},
-  "Step: 2": {{
-    "skills": ["skill-id-3"],
-    "ranked_agents": [
-      {{"agent_id": "agent-id-here", "score": 0.88}}
     ]
   }}
 }}

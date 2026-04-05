@@ -224,11 +224,15 @@ class WorkflowMatchingService:
                     "justification": match.justification,
                     "dependsOn": match.step.depends_on or [],
                     "isParallelizable": match.step.is_parallelizable,
+                    # Agent assignment — populated when an AI agent is the best fit
                     "primaryAgent": self._serialise_agent_metadata(match.agent),
                     "primaryScore": (
                         match.agent_match.match_score if match.agent_match else None
                     ),
                     "secondaryAgents": get_secondary_agents(match),
+                    # Tool assignment — populated when an MCP tool is the best fit
+                    # Shape: {"toolName": str, "description": str, "score": float}
+                    "primaryTool": match.tool_match if match.tool_match else None,
                 }
                 for match in result.matches
             ],

@@ -126,6 +126,20 @@ async def http_exception_handler(request: Request, exc: HTTPException):
     )
 
 
+@app.post("/providers/register")
+async def providers_register_compat():
+    """Canvas compatibility endpoint.
+
+    The local Journey Builder backend does not require dynamic provider
+    registration. Return a stable no-op response instead of 405 so legacy
+    frontend flows continue without errors.
+    """
+    return {
+        "status": "ok",
+        "message": "providers/register is a no-op in local Journey Builder mode",
+    }
+
+
 # Mount static files (test-chat.html, etc.) - MUST be last to not intercept API routes
 # Get project root by going up 3 directories from app.py location
 app_file = Path(__file__).resolve()

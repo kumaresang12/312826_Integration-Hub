@@ -1,11 +1,20 @@
 """Chat completion endpoints (streaming and non-streaming)."""
 
+import json
 import logging
+import time
+import uuid
 
 from auth import TokenClaims, get_token_claims
 from fastapi import APIRouter, Depends, Header, HTTPException
 from fastapi.responses import StreamingResponse
-from models.chat_completion import ChatCompletionRequest, ChatCompletionResponse
+from models.chat_completion import (
+    ChatCompletionChoice,
+    ChatCompletionRequest,
+    ChatCompletionResponse,
+    ChatCompletionUsage,
+    ChatMessage,
+)
 from services.journey_builder_service import JourneyBuilderService
 
 logger = logging.getLogger(__name__)
@@ -14,6 +23,9 @@ router = APIRouter(prefix="/v1/chat", tags=["chat"])
 
 # Shared service instance — initialised once at import time
 _journey_builder_service = JourneyBuilderService()
+
+
+
 
 
 @router.post("/completions", response_model=ChatCompletionResponse)
