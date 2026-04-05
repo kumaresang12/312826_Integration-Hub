@@ -484,9 +484,9 @@ class JourneyBuilderService:
                     return
 
                 # ── Approval / modification request for an existing workflow ───────
-                # Only attempt approval detection when the active workflow is PLAN_READY.
-                # During THINKING, any user message (including form responses) should
-                # flow through to context gathering — never fire approval logic.
+                # Attempt approval detection when the active workflow is in THINKING
+                # (Method1 flows: Proposed Journey Plan ready for approval) or PLAN_READY
+                # (legacy non-Method1 flows after context gathering).
                 _approval_wf_id = self._extract_workflow_id_from_context(
                     request, tenant_id
                 ) or self._active_planning_workflows.get(tenant_id)
@@ -501,8 +501,9 @@ class JourneyBuilderService:
 
                 # Single unified LLM call replaces the old separate
                 # detect_plan_approval_intent + detect_execution_intent sequence.
+                # For Method1 flows, approval can happen directly from THINKING state.
                 _unified: UnifiedIntentResult | None = None
-                if _approval_wf_state == WorkflowState.PLAN_READY:
+                if _approval_wf_state in (WorkflowState.PLAN_READY, WorkflowState.THINKING):
                     _unified = await self._classify_intent(
                         request,
                         tenant_config,
@@ -540,15 +541,16 @@ class JourneyBuilderService:
                     if workflow_id:
                         _emitter = AgentActivityEmitter(workflow_id=workflow_id)
                         continue_with_replan = False
+                        _proceed_to_execution = False  # Track if we should proceed to execution after approval
                         try:
                             if approval_intent == "approve":
                                 current_wf = _planning_svc.get_workflow(workflow_id)
-                                if current_wf.state != WorkflowState.PLAN_READY:
+                                # Allow approval from THINKING (Method1 flows) or PLAN_READY (legacy flows)
+                                if current_wf.state not in (WorkflowState.THINKING, WorkflowState.PLAN_READY):
                                     err_text = (
                                         f"Cannot approve workflow `{workflow_id}` while in "
                                         f"state `{current_wf.state.value}`. "
-                                        "Finish context gathering so the workflow reaches "
-                                        "`PLAN_READY`, then approve again."
+                                        "The workflow must be in THINKING or PLAN_READY state to approve."
                                     )
                                     yield f"data: {json.dumps({'type': 'content', 'content': err_text})}\n\n"
                                     yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=False, task_name='planning', task_response='invalid_transition', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(err_text)))}\n\n"
@@ -595,23 +597,41 @@ class JourneyBuilderService:
                                     }
                                     yield f"data: {json.dumps(_ep_ready_event)}\n\n"
 
-                                # Always stop after approval and wait for the
-                                # user to explicitly say "execute" in the next turn.
-                                payload_comment = ""
-                                if execution_payload:
-                                    payload_json = json.dumps(execution_payload)
-                                    payload_comment = f"\n\n<!-- EXECUTION_PAYLOAD ```json\n{payload_json}\n``` -->"
+                                # For approve_and_execute intent, skip the confirmation message
+                                # and fall through to execution handling below.
+                                if _unified is not None and _unified.is_execute:
+                                    logger.info(
+                                        "[PLANNING] Workflow %s — approve_and_execute intent: "
+                                        "skipping confirmation, proceeding to execution",
+                                        workflow_id,
+                                    )
+                                    # Don't return — let execution handling below take over
+                                else:
+                                    # Approval only — ask user to confirm execution
+                                    payload_comment = ""
+                                    if execution_payload:
+                                        payload_json = json.dumps(execution_payload)
+                                        payload_comment = f"\n\n<!-- EXECUTION_PAYLOAD ```json\n{payload_json}\n``` -->"
 
-                                reply_text = (
-                                    f"Your plan has been approved! "
-                                    f"Would you like to review step by step, execute the plan, "
-                                    f"or do you have any final amendments? "
-                                    f"{payload_comment}"
-                                )
-                            else:  # request_changes
+                                    reply_text = (
+                                        f"Your plan has been approved! "
+                                        f"Would you like to review step by step, execute the plan, "
+                                        f"or do you have any final amendments? "
+                                        f"{payload_comment}"
+                                    )
+                            else:  # request_changes / refinement
                                 wf = _planning_svc.get_workflow(workflow_id)
+                                # For PLAN_READY state (legacy flows), transition back to THINKING
+                                # For THINKING state (Method1 flows), stay in THINKING - no state change
                                 if wf.state == WorkflowState.PLAN_READY:
                                     wf = _planning_svc.reject(workflow_id)
+                                elif wf.state == WorkflowState.THINKING:
+                                    # Method1 flow: user wants refinements, stay in THINKING
+                                    wf = _planning_svc.refine(workflow_id)
+                                    logger.info(
+                                        "[PLANNING] Workflow %s staying in THINKING for user-initiated refinements",
+                                        workflow_id,
+                                    )
 
                                 last_user_msg = next(
                                     (
@@ -632,18 +652,25 @@ class JourneyBuilderService:
                                     continue_with_replan = True
                                     _replan_mode = True  # suppress MCP tools in the streaming call below
                                     logger.info(
-                                        "[PLANNING] Workflow %s moved to THINKING for inline modifications",
+                                        "[PLANNING] Workflow %s processing inline modifications in THINKING state",
                                         workflow_id,
                                     )
                                 else:
                                     reply_text = (
-                                        "Got it — I've moved the workflow back to `THINKING` for revisions.\n\n"
+                                        "Got it — I'm ready to make changes to your plan.\n\n"
                                         'Describe the adjustments (e.g. "add a compliance review step", '
                                         '"merge phases 2 and 3", "focus on AWS Glue instead of DataSync") '
                                         "and I'll revise the plan for you right away."
                                     )
 
-                            if not continue_with_replan:
+                            # For approve_and_execute, skip reply and let execution handling take over
+                            if (
+                                approval_intent == "approve"
+                                and _unified is not None
+                                and _unified.is_execute
+                            ):
+                                _proceed_to_execution = True
+                            if not continue_with_replan and not _proceed_to_execution:
                                 yield f"data: {json.dumps({'type': 'content', 'content': reply_text})}\n\n"
                                 yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='planning', task_response=approval_intent, total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(reply_text)))}\n\n"
                         except WorkflowNotFoundError:
@@ -659,10 +686,9 @@ class JourneyBuilderService:
                             except Exception:
                                 pass
                             err_text = (
-                                f"Cannot approve workflow `{workflow_id}` while in "
+                                f"Cannot perform this action on workflow `{workflow_id}` while in "
                                 f"state `{current_state}`. "
-                                "Finish context gathering so the workflow reaches "
-                                "`PLAN_READY`, then approve again."
+                                "The workflow must be in THINKING or PLAN_READY state."
                             )
                             yield f"data: {json.dumps({'type': 'content', 'content': err_text})}\n\n"
                             yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=False, task_name='planning', task_response='invalid_transition', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(err_text)))}\n\n"
@@ -674,7 +700,7 @@ class JourneyBuilderService:
                             err_text = f"Failed to {approval_intent} plan: {exc!s}"
                             yield f"data: {json.dumps({'type': 'content', 'content': err_text})}\n\n"
                             yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=False, task_name='planning', task_response='error', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(err_text)))}\n\n"
-                        if not continue_with_replan:
+                        if not continue_with_replan and not _proceed_to_execution:
                             yield "data: [DONE]\n\n"
                             return
                     else:
@@ -1693,17 +1719,23 @@ class JourneyBuilderService:
                             )
                         if _final_payload:
                             yield _emitter.thinking_completed()
-                            yield _emitter.planning_started()
                             _total_steps = len(_final_payload.get("matches", []))
                             _planning_svc.store_execution_payload(wf.id, _final_payload)
-                            _planning_svc.attach_plan_and_ready(
+                            
+                            # Always stay in THINKING state and skip Planning/Plan Ready SSE.
+                            # User can approve directly THINKING → APPROVED.
+                            # This applies to both Method1 flows AND refinement flows.
+                            _planning_svc.attach_plan_stay_thinking(
                                 wf.id, plan=_validated_plan
                             )
-                            yield _emitter.planning_completed(
-                                total_steps=_total_steps,
-                                execution_payload=_final_payload,
+                            logger.info(
+                                "[PLANNING] Workflow %s — plan attached, staying THINKING for direct approval",
+                                wf.id,
                             )
-                            yield _emitter.awaiting_review_started()
+                            # Go directly to Awaiting Review (no Planning/Plan Ready SSE)
+                            yield _emitter.awaiting_review_started(
+                                message="Your Proposed Journey Plan is ready for review"
+                            )
                             _eval_phase = EvaluationPhase.REFINED
                             _eval_pending = True
                             _eval_with_context = _full_content

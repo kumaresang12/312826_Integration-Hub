@@ -23,6 +23,10 @@ TRANSITION_MAP: dict[WorkflowState, dict[str, WorkflowState]] = {
         "plan_generated": WorkflowState.PLAN_READY,
         # plan_generated with hard errors stays in THINKING — caller re-raises
         # or retries; the state machine simply rejects if called incorrectly.
+        # Direct approval from THINKING (Method1 flows skip PLAN_READY)
+        "user_approves": WorkflowState.APPROVED,
+        # Refinement requests stay in THINKING (no state change needed)
+        "user_refines": WorkflowState.THINKING,
     },
     WorkflowState.PLAN_READY: {
         "user_approves": WorkflowState.APPROVED,

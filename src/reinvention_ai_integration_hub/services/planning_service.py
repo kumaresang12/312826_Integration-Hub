@@ -96,6 +96,9 @@ class PlanningService:
         """
         Transition THINKING → PLAN_READY, optionally attaching a formal Plan.
         Called when journey_builder.md produces an EXECUTION_PAYLOAD.
+        
+        NOTE: For Method1 flows, use attach_plan_stay_thinking() instead to
+        skip the PLAN_READY state and allow direct approval from THINKING.
         """
         workflow = self.get_workflow(workflow_id)
         updates: dict = {"updated_at": datetime.utcnow()}
@@ -105,6 +108,30 @@ class PlanningService:
         workflow = self.state_machine.transition(workflow, "plan_generated")
         self._save(workflow)
         logger.info("[PLANNING_SERVICE] Workflow %s → PLAN_READY", workflow.id)
+        return workflow
+
+    def attach_plan_stay_thinking(
+        self, workflow_id: str, plan: Plan | None = None
+    ) -> Workflow:
+        """
+        Attach a plan to the workflow but STAY in THINKING state.
+        
+        Used for Method1 flows where the Proposed Journey Plan is execution-ready
+        and the user can approve directly from THINKING → APPROVED without going
+        through PLAN_READY.
+        
+        The workflow stays in THINKING, awaiting user approval or refinement.
+        """
+        workflow = self.get_workflow(workflow_id)
+        updates: dict = {"updated_at": datetime.utcnow()}
+        if plan is not None:
+            updates["plan"] = plan
+        workflow = workflow.model_copy(update=updates)
+        self._save(workflow)
+        logger.info(
+            "[PLANNING_SERVICE] Workflow %s — plan attached, staying in THINKING (Method1 flow)",
+            workflow.id,
+        )
         return workflow
 
     # ------------------------------------------------------------------
@@ -169,8 +196,13 @@ class PlanningService:
 
     def approve(self, workflow_id: str) -> Workflow:
         """
-        Transition PLAN_READY → APPROVED.
-        Raises InvalidTransitionError if the workflow is not in PLAN_READY.
+        Transition to APPROVED state.
+        
+        Valid from:
+        - THINKING → APPROVED (Method1 flows: user approves Proposed Journey Plan directly)
+        - PLAN_READY → APPROVED (legacy non-Method1 flows)
+        
+        Raises InvalidTransitionError if the workflow is in an invalid state.
         """
         return self._apply_event(workflow_id, "user_approves")
 
@@ -180,6 +212,16 @@ class PlanningService:
         Raises InvalidTransitionError if the workflow is not in PLAN_READY.
         """
         return self._apply_event(workflow_id, "user_rejects")
+
+    def refine(self, workflow_id: str) -> Workflow:
+        """
+        Handle user refinement request — stays in THINKING state.
+        
+        For Method1 flows, when user requests changes to the Proposed Journey Plan,
+        the workflow stays in THINKING and awaits user-provided refinement instructions.
+        No state change occurs — this is a no-op transition for tracking purposes.
+        """
+        return self._apply_event(workflow_id, "user_refines")
 
     def replan(self, workflow_id: str) -> Workflow:
         """
