@@ -2,11 +2,11 @@
 
 Mounts the Pinkfish FastMCP server at /v2/_pinkfish_mcp so that LiteLLM
 running in Docker can reach it at:
-  http://host.containers.internal:8787/v2/_pinkfish_mcp/mcp
+  http://host.docker.internal:8787/v2/_pinkfish_mcp/mcp
 
 Usage:
     source .venv/bin/activate
-    python run_pinkfish_hub.py
+    python utils/run_pinkfish_hub.py
 """
 
 from __future__ import annotations
@@ -18,13 +18,13 @@ import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-# Allow imports from src/
-sys.path.insert(0, str(Path(__file__).parent / "src"))
+# Allow imports from the project root (so utils.pinkfish.server resolves)
+sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import uvicorn
 from fastapi import FastAPI
 
-from integration_hub.v2.providers.pinkfish.server import (
+from utils.pinkfish.server import (
     create_pinkfish_mcp_server,
     load_pinkfish_tools,
 )

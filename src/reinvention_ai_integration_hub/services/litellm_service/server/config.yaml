@@ -230,8 +230,15 @@ model_list:
       aws_secret_access_key: os.environ/AWS_SECRET_ACCESS_KEY
       aws_region_name: os.environ/AWS_REGION_NAME
 
-  # ==================== Anthropic Models (direct API, versioned IDs) ====================
   - model_name: sonnet-4-5
+    litellm_params:
+      model: bedrock/us.anthropic.claude-sonnet-4-20250514-v1:0
+      aws_access_key_id: os.environ/AWS_ACCESS_KEY_ID
+      aws_secret_access_key: os.environ/AWS_SECRET_ACCESS_KEY
+      aws_region_name: os.environ/AWS_REGION_NAME
+
+  # ==================== Anthropic Models (direct API, versioned IDs) ====================
+  - model_name: ant-sonnet-4-5
     litellm_params:
       model: anthropic/claude-sonnet-4-5-20250929
       api_key: os.environ/ANTHROPIC_API_KEY
@@ -261,7 +268,7 @@ model_list:
       model: bedrock/qwen.qwen3-next-80b-a3b
       aws_access_key_id: os.environ/AWS_ACCESS_KEY_ID
       aws_secret_access_key: os.environ/AWS_SECRET_ACCESS_KEY
-      aws_region_name: os.environ/AWS_REGION_NAME
+      aws_region_name: os.environ/AWS_REGION_NAME     
 
   # ==================== Auto Routing ====================
   # Sending model="auto" activates LiteLLM's native complexity_router.
@@ -304,7 +311,15 @@ model_list:
 # These are tagged with mcp_info.source = "config" for tracking
 # Users can also add servers via UI (no source field, preserved during sync)
 
-# mcp_servers:
+mcp_servers:
+  pinkfish:
+    url: 'http://host.docker.internal:8787/v2/_pinkfish_mcp/mcp'
+    transport: 'http'
+    auth_type: 'none'
+    mcp_info:
+      allow_all_keys: true
+
+# mcp_servers (disabled examples):
 #   method1:
 #     url: 'http://RENAI-mcp-load-balancer-1651377214.us-east-1.elb.amazonaws.com:2000/mcp'
 #     transport: 'http'
