@@ -159,7 +159,19 @@ class MCPExecutor:
                     )
 
                     if result.get("isError"):
-                        err_detail = result.get("content") or result
+                        # Extract plain text from the content list; avoid
+                        # serializing raw exception objects which are not
+                        # JSON-serializable and produce confusing meta-errors.
+                        content_items = result.get("content") or []
+                        if isinstance(content_items, list):
+                            err_texts = [
+                                item.get("text", "")
+                                for item in content_items
+                                if isinstance(item, dict) and item.get("text")
+                            ]
+                            err_detail = " | ".join(err_texts) if err_texts else str(content_items)
+                        else:
+                            err_detail = str(content_items)
                         raise Exception(f"MCP returned error: {err_detail}")
 
                     content = result.get("content", [])

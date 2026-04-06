@@ -26,7 +26,7 @@ import requests
 
 # Import executor domain models
 from .models import ExecutionStatus, StepContext, StepResult
-from .mcp_tool_matcher import MCPToolMatcher
+from .mcp_tool_matcher import MCPToolMatcher, _extract_md_context
 
 src_dir = Path(__file__).parent.parent
 if str(src_dir) not in sys.path:
@@ -905,25 +905,34 @@ class ExecuteStepActivity(Activity):
         )
 
         class _SyntheticPrev:
-            def __init__(self, output: str):
+            """Carries a previous in-chain tool result for context propagation.
+
+            Holds both the markdown-rendered output (for human-readable context)
+            and the raw result dict from the tool (for structured ID/value extraction).
+            """
+            def __init__(self, output: str, raw_result: dict | None = None):
                 self.output = output
+                # raw_result is the unmodified dict returned by executor.call()
+                # Used by _llm_build_tool_arguments to extract exact IDs/values.
+                self.raw_result: dict | None = raw_result
 
         chain_context = list(context.previous_results)
         md_sections: list[str] = []
         final_image_url = None
 
         for idx, current_tool in enumerate(tool_chain):
-            tool_schema = self._get_tool_schema(current_tool)
-            arguments = MCPToolMatcher.build_tool_arguments(
+            tool_description, tool_schema = self._get_tool_schema(current_tool)
+            arguments = await self._build_tool_arguments(
                 tool_name=current_tool,
-                step_description=step.description or step.name,
-                previous_results=chain_context,
+                tool_description=tool_description,
                 tool_schema=tool_schema,
+                step=step,
+                previous_results=chain_context,
             )
 
             logger.info(
-                f"[MCP-EXEC] Tool {idx + 1}/{len(tool_chain)} '{current_tool}' args: "
-                f"{json.dumps(arguments, default=str)[:500]}"
+                f"[MCP-EXEC] Tool {idx + 1}/{len(tool_chain)} '{current_tool}' "
+                f"payload: {json.dumps(arguments, default=str, indent=2)}"
             )
 
             current_md = ""
@@ -985,7 +994,24 @@ class ExecuteStepActivity(Activity):
                 if len(tool_chain) > 1:
                     section_md = f"## Tool: {current_tool}\n\n{current_md}"
                 md_sections.append(section_md)
-                chain_context.append(_SyntheticPrev(current_md))
+
+                # Converse: when the chain has more tools ahead, let the LLM
+                # synthesize this tool's output into focused context for the
+                # next tool.  Opt-in via IH_TOOL_CONVERSE=true.
+                _is_last_tool = idx == len(tool_chain) - 1
+                _use_converse = (
+                    os.getenv("IH_TOOL_CONVERSE", "false").lower() == "true"
+                    and len(tool_chain) > 1
+                    and not _is_last_tool
+                )
+                if _use_converse:
+                    context_for_next = await self._converse_tool_result(
+                        current_md, current_tool, tool_chain[idx + 1], step, chain_context
+                    )
+                    chain_context.append(_SyntheticPrev(context_for_next, raw_result=result))
+                else:
+                    chain_context.append(_SyntheticPrev(current_md, raw_result=result))
+
                 extra_metadata["tools_executed"].append(current_tool)
 
             if current_image_url:
@@ -1096,6 +1122,446 @@ class ExecuteStepActivity(Activity):
 
         response = await connector.chat_completion(request)
         return self._extract_output(response)
+
+    # ------------------------------------------------------------------
+    # LLM-generated tool payload
+    # ------------------------------------------------------------------
+
+    async def _build_tool_arguments(
+        self,
+        tool_name: str,
+        tool_schema: dict | None,
+        step,
+        previous_results: list,
+        tool_description: str | None = None,
+    ) -> dict:
+        """
+        Build arguments for a tool call.
+
+        For all non-known tools that have a JSON schema, an LLM generates
+        the exact argument dict by reading the schema descriptions and the
+        current step context.  This is the default behaviour.
+
+        Set IH_LLM_TOOL_PAYLOAD=false to force heuristic-only mode.
+
+        Falls back to MCPToolMatcher.build_tool_arguments() (heuristic) on
+        any LLM failure or when the feature flag is explicitly disabled.
+        """
+        _HEURISTIC_ONLY_TOOLS = {"tavily_search", "creative-brief", "generateImageUrl"}
+
+        # LLM payload generation is ON by default for all non-known tools that
+        # have a schema.  Set IH_LLM_TOOL_PAYLOAD=false to force heuristic only
+        # (opt-out model — previously was opt-in with default "false").
+        use_llm_payload = (
+            os.getenv("IH_LLM_TOOL_PAYLOAD", "true").lower() != "false"
+            and tool_name not in _HEURISTIC_ONLY_TOOLS
+            and tool_schema is not None
+        )
+
+        if use_llm_payload:
+            try:
+                args = await self._llm_build_tool_arguments(
+                    tool_name, tool_schema, step, previous_results, tool_description
+                )
+                return self._filter_args_to_schema(args, tool_schema, tool_name)
+            except Exception as exc:
+                logger.warning(
+                    f"[MCP-EXEC] LLM payload generation failed for '{tool_name}': {exc}. "
+                    "Falling back to heuristic."
+                )
+
+        # For non-heuristic tools with no schema we cannot safely guess args.
+        # Sending a wrong param (e.g. `query`) causes validation errors, while
+        # sending {} is safe for list/no-arg tools and fails cleanly for others.
+        if tool_name not in _HEURISTIC_ONLY_TOOLS and tool_schema is None:
+            logger.info(
+                f"[MCP-EXEC] No schema available for '{tool_name}' — sending empty args"
+            )
+            return {}
+
+        args = MCPToolMatcher.build_tool_arguments(
+            tool_name=tool_name,
+            step_description=step.description or step.name,
+            previous_results=previous_results,
+            tool_schema=tool_schema,
+        )
+        filtered = self._filter_args_to_schema(args, tool_schema, tool_name)
+
+        # If heuristic produced no valid args but the tool has required fields,
+        # use the LLM to generate a proper payload — regardless of the
+        # IH_LLM_TOOL_PAYLOAD flag.  Sending empty strings causes tools to
+        # crash internally with a JSONDecodeError.
+        if not filtered and tool_schema is not None and tool_name not in _HEURISTIC_ONLY_TOOLS:
+            required = tool_schema.get("required", [])
+            if required:
+                logger.info(
+                    f"[MCP-EXEC] Heuristic produced no valid args for '{tool_name}' "
+                    f"(required fields: {required}) — using LLM to generate payload"
+                )
+                try:
+                    llm_args = await self._llm_build_tool_arguments(
+                        tool_name, tool_schema, step, previous_results, tool_description
+                    )
+                    return self._filter_args_to_schema(llm_args, tool_schema, tool_name)
+                except Exception as exc:
+                    logger.warning(
+                        f"[MCP-EXEC] LLM payload also failed for '{tool_name}': {exc}. "
+                        "Sending empty args — tool will fail with a clean error."
+                    )
+                    return {}
+
+        return filtered
+
+    @staticmethod
+    def _filter_args_to_schema(
+        args: dict, schema: dict | None, tool_name: str
+    ) -> dict:
+        """
+        Remove any keys from *args* that are not declared in the tool's
+        JSON schema ``properties``.  Prevents "Unexpected keyword argument"
+        errors from tools with strict parameter validation.
+
+        If the schema has no ``properties`` definition, the args are
+        returned unchanged so existing behaviour is preserved.
+
+        If filtering would leave the dict empty (all generated keys were
+        invalid), the required fields from the schema are filled with
+        an empty string rather than sending no payload at all.
+        """
+        if not schema:
+            # No schema info at all — cannot validate, pass through unchanged.
+            return args
+
+        allowed = set(schema.get("properties", {}).keys())
+        if not allowed:
+            # Schema present but declares no properties → tool takes no arguments.
+            # Do NOT pass through — any heuristic args we generated are invalid.
+            logger.info(
+                f"[MCP-EXEC] '{tool_name}' schema declares no properties — sending empty args"
+            )
+            return {}
+
+        props = schema.get("properties", {})
+        filtered = {k: v for k, v in args.items() if k in allowed}
+
+        # Type coercion: ensure value types match what the schema declares.
+        # Mismatched types (e.g. string sent where object expected) cause tools
+        # to call json.loads() internally and crash with JSONDecodeError.
+        type_coerced: dict = {}
+        for k, v in filtered.items():
+            prop_type = props.get(k, {}).get("type")
+            if prop_type == "object":
+                if isinstance(v, dict):
+                    type_coerced[k] = v
+                elif isinstance(v, str):
+                    try:
+                        parsed_obj = json.loads(v)
+                        if isinstance(parsed_obj, dict):
+                            type_coerced[k] = parsed_obj
+                        else:
+                            logger.warning(
+                                f"[MCP-EXEC] Dropping '{k}' for '{tool_name}': "
+                                f"schema expects object, parsed value is {type(parsed_obj).__name__}"
+                            )
+                    except json.JSONDecodeError:
+                        logger.warning(
+                            f"[MCP-EXEC] Dropping '{k}' for '{tool_name}': "
+                            "schema expects object but value is a plain string"
+                        )
+                else:
+                    logger.warning(
+                        f"[MCP-EXEC] Dropping '{k}' for '{tool_name}': "
+                        f"schema expects object, got {type(v).__name__}"
+                    )
+            elif prop_type == "array":
+                if isinstance(v, list):
+                    type_coerced[k] = v
+                else:
+                    logger.warning(
+                        f"[MCP-EXEC] Dropping '{k}' for '{tool_name}': "
+                        f"schema expects array, got {type(v).__name__}"
+                    )
+            else:
+                type_coerced[k] = v
+
+        if len(type_coerced) < len(filtered):
+            dropped = set(filtered.keys()) - set(type_coerced.keys())
+            logger.info(
+                f"[MCP-EXEC] Type-coercion dropped args for '{tool_name}': {dropped}"
+            )
+        filtered = type_coerced
+
+        if not filtered:
+            # Do NOT fill required fields with empty strings — tools that receive
+            # "" for object/integer/required params crash internally with
+            # JSONDecodeError. Return empty dict; _build_tool_arguments will
+            # attempt LLM generation for required fields.
+            required = schema.get("required", [])
+            if required:
+                logger.warning(
+                    f"[MCP-EXEC] All generated keys for '{tool_name}' were outside "
+                    f"the schema (required: {required}) — returning empty dict for LLM retry"
+                )
+            else:
+                logger.warning(
+                    f"[MCP-EXEC] All generated keys for '{tool_name}' were outside "
+                    "the schema and no required fields declared — sending empty args"
+                )
+            return {}
+
+        stripped = set(args.keys()) - set(filtered.keys())
+        if stripped:
+            logger.info(
+                f"[MCP-EXEC] Stripped unsupported args for '{tool_name}': {stripped}"
+            )
+
+        return filtered
+
+    @staticmethod
+    def _extract_raw_tool_outputs(previous_results: list) -> str:
+        """
+        Extract raw JSON outputs from previous in-chain tool results.
+
+        ``_SyntheticPrev`` objects carry the original dict returned by
+        ``executor.call()`` in their ``raw_result`` attribute.  This helper
+        serialises those dicts so the LLM can find exact IDs and values
+        (e.g. variant_id, item_id) to pass to the next tool.
+
+        Falls back to the ``output`` string when ``raw_result`` is absent
+        (e.g. for real StepResult objects from earlier workflow steps).
+        """
+        if not previous_results:
+            return ""
+        parts: list[str] = []
+        for pr in previous_results[-5:]:
+            raw_result = getattr(pr, "raw_result", None)
+            if raw_result is not None:
+                try:
+                    parts.append(json.dumps(raw_result, default=str, ensure_ascii=False)[:3000])
+                except Exception:
+                    pass
+            else:
+                # Fallback for real StepResult — use the stored output string
+                output = getattr(pr, "output", None) or ""
+                if output:
+                    parts.append(output[:1500])
+        return "\n\n---\n\n".join(parts) if parts else ""
+
+    async def _llm_build_tool_arguments(
+        self,
+        tool_name: str,
+        tool_schema: dict,
+        step,
+        previous_results: list,
+        tool_description: str | None = None,
+    ) -> dict:
+        """
+        Call the LLM to generate exact tool arguments from the tool's JSON
+        schema, tool description, and step context.  Raises on parse failure
+        so the caller can fall back to heuristic.
+        """
+        schema_str = json.dumps(tool_schema, indent=2)
+
+        # Raw JSON outputs let the LLM extract exact IDs/values from previous
+        # tool responses (e.g. variant_id from workbench_list response).
+        raw_outputs = self._extract_raw_tool_outputs(previous_results)
+        # Markdown context for human-readable narrative.
+        prev_md = _extract_md_context(previous_results)
+
+        user_parts = [
+            f"Tool to call: {tool_name}",
+        ]
+        # Include the tool's own description — it explains what the tool does
+        # and often clarifies expected parameter formats (e.g. JSON-encoded arrays).
+        if tool_description:
+            user_parts.append(f"Tool description: {tool_description}")
+        user_parts.extend([
+            f"Tool input JSON schema:\n{schema_str}",
+            "",
+            f"Step name: {step.name}",
+            f"Step description: {step.description or step.name}",
+        ])
+        if getattr(step, "phase", None):
+            user_parts.append(f"Journey phase: {step.phase}")
+
+        if raw_outputs:
+            # Chain context available — instruct LLM to extract exact values from it.
+            user_parts.extend([
+                "",
+                "## Raw output from previous tool(s) in this chain",
+                "IMPORTANT: Extract the exact parameter values needed (IDs, names, etc.) "
+                "directly from this raw JSON. Do NOT invent or guess values.",
+                raw_outputs,
+                "",
+                "Generate ONLY a valid JSON object with the exact arguments extracted from "
+                "the raw output above.",
+                "Rules:",
+                "- Extract all required values from the raw JSON — do NOT invent values.",
+                "- If the raw output contains a list, use the first or most relevant item.",
+                "- Match all required fields from the schema exactly.",
+                "- Output raw JSON only — no markdown fences, no comments, no explanation.",
+            ])
+            system_content = (
+                "You are a JSON payload generator for MCP tool calls. "
+                "Extract the exact parameter values from the provided raw tool outputs "
+                "and produce a valid JSON argument object matching the given schema. "
+                "NEVER invent values — always extract them from the raw output. "
+                "Output only raw JSON, no fences, no comments."
+            )
+        else:
+            # No prior chain context — generate values from the schema field descriptions
+            # and step description.  This is the first-tool-in-chain case.
+            if prev_md:
+                user_parts.extend(["", "## Context from previous steps:", prev_md[:2000]])
+            user_parts.extend([
+                "",
+                "Generate ONLY a valid JSON object with appropriate arguments for this tool.",
+                "Rules:",
+                "- Use the step description and each field's 'description' in the schema "
+                "to determine the correct value and format.",
+                "- Pay careful attention to field descriptions — some fields expect "
+                "JSON-encoded values (e.g. arrays serialized as a string).",
+                "- Match all required fields from the schema exactly.",
+                "- Output raw JSON only — no markdown fences, no comments, no explanation.",
+            ])
+            system_content = (
+                "You are a JSON payload generator for MCP tool calls. "
+                "Generate appropriate parameter values based on the tool's JSON schema "
+                "field descriptions and the step description. "
+                "Read each field's 'description' carefully — some fields expect "
+                "JSON-encoded content (e.g. a string containing a JSON array). "
+                "Output only raw JSON, no fences, no comments."
+            )
+
+        logger.info(
+            f"[MCP-EXEC] LLM payload generation for '{tool_name}': "
+            f"context={'chain_raw' if raw_outputs else 'step_description'}, "
+            f"prev_results={len(previous_results)}"
+        )
+
+        connector = MCPConnector(
+            tenant_config=self.tenant_config,
+            transaction_id="payload-gen",
+            product_caller="journey_executor",
+        )
+        request = ChatCompletionRequest(
+            model=os.getenv("CHAT_MODEL", "bedrock-claude-3-5-sonnet"),
+            messages=[
+                ChatMessage(role="system", content=system_content),
+                ChatMessage(role="user", content="\n".join(user_parts)),
+            ],
+            max_tokens=512,
+            temperature=0.0,
+            stream=False,
+        )
+
+        response = await connector.chat_completion(request)
+        raw = self._extract_output(response).strip()
+
+        logger.info(
+            f"[MCP-EXEC] LLM raw response for '{tool_name}' payload "
+            f"(len={len(raw)}): {raw[:300]!r}"
+        )
+
+        if not raw:
+            raise ValueError(
+                f"LLM returned empty response for '{tool_name}' payload generation. "
+                "Model may have refused due to missing context or content guardrails."
+            )
+
+        # Strip markdown code fences the model may have added anyway
+        if raw.startswith("```"):
+            lines = raw.split("\n")
+            raw = "\n".join(lines[1:-1]) if len(lines) > 2 else raw
+
+        parsed = json.loads(raw)  # raises JSONDecodeError — caller falls back to heuristic
+        if not isinstance(parsed, dict):
+            raise ValueError(f"LLM returned non-dict payload: {type(parsed)}")
+
+        logger.info(
+            f"[MCP-EXEC] LLM-generated payload for '{tool_name}': "
+            f"{json.dumps(parsed, default=str)[:300]}"
+        )
+        return parsed
+
+    # ------------------------------------------------------------------
+    # Converse: LLM synthesis between tool calls
+    # ------------------------------------------------------------------
+
+    async def _converse_tool_result(
+        self,
+        tool_result_md: str,
+        completed_tool: str,
+        next_tool: str,
+        step,
+        chain_context: list,
+    ) -> str:
+        """
+        After a tool returns output, call the LLM to synthesize that output
+        into focused context for the next tool in the chain.
+
+        Only called when IH_TOOL_CONVERSE=true and the chain has multiple
+        tools.  Falls back to the raw tool result on any failure so the
+        main chain is never interrupted.
+        """
+        prev_md = _extract_md_context(chain_context)
+
+        user_parts = [
+            f"You have just received output from the '{completed_tool}' tool.",
+            f"The next tool to be called is '{next_tool}'.",
+            f"Step objective: {step.description or step.name}",
+            "",
+            "## Tool output received:",
+            tool_result_md[:3000],
+        ]
+        if prev_md:
+            user_parts.extend(["", "## Earlier context:", prev_md[:1000]])
+        user_parts.extend([
+            "",
+            f"Synthesize the key findings from this tool output into a concise, "
+            f"actionable context summary (max 500 words) that will be passed as "
+            f"input context to the next tool ('{next_tool}'). "
+            "Focus only on what is directly useful for the next step. "
+            "Output plain Markdown — no preamble, no meta-commentary.",
+        ])
+
+        connector = MCPConnector(
+            tenant_config=self.tenant_config,
+            transaction_id="converse",
+            product_caller="journey_executor",
+        )
+        request = ChatCompletionRequest(
+            model=os.getenv("CHAT_MODEL", "bedrock-claude-3-5-sonnet"),
+            messages=[
+                ChatMessage(
+                    role="system",
+                    content=(
+                        "You are a context synthesizer in a multi-tool execution pipeline. "
+                        "Distill tool outputs into focused, actionable context for the next tool."
+                    ),
+                ),
+                ChatMessage(role="user", content="\n".join(user_parts)),
+            ],
+            max_tokens=1024,
+            temperature=0.3,
+            stream=False,
+        )
+
+        try:
+            response = await connector.chat_completion(request)
+            synthesized = self._extract_output(response).strip()
+            if synthesized:
+                logger.info(
+                    f"[MCP-EXEC] Converse: synthesized {len(tool_result_md)} chars from "
+                    f"'{completed_tool}' into {len(synthesized)} chars for '{next_tool}'"
+                )
+                return synthesized
+        except Exception as exc:
+            logger.warning(
+                f"[MCP-EXEC] Converse LLM call failed for '{completed_tool}' → '{next_tool}': {exc}"
+            )
+
+        return tool_result_md  # fallback: pass raw tool output unchanged
 
     @staticmethod
     def _is_skill_template(md_content: str) -> bool:
@@ -1264,8 +1730,13 @@ class ExecuteStepActivity(Activity):
             pass
         return raw_output
 
-    def _get_tool_schema(self, tool_name: str) -> dict | None:
-        """Look up a tool's input parameters schema from the MCP registry."""
+    def _get_tool_schema(self, tool_name: str) -> tuple[str | None, dict | None]:
+        """Look up a tool's description and input parameters schema from the MCP registry.
+
+        Returns:
+            Tuple of (tool_description, parameters_schema).
+            Either value may be None if not found or on error.
+        """
         try:
             connector = MCPConnector(
                 tenant_config=self.tenant_config,
@@ -1275,10 +1746,10 @@ class ExecuteStepActivity(Activity):
             for tool_def in tools:
                 func = tool_def.get("function", {})
                 if func.get("name") == tool_name:
-                    return func.get("parameters")
+                    return func.get("description"), func.get("parameters")
         except Exception as exc:
             logger.warning(f"[MCP-EXEC] Could not fetch schema for '{tool_name}': {exc}")
-        return None
+        return None, None
 
     # ------------------------------------------------------------------
     # MCP result → Markdown formatters
