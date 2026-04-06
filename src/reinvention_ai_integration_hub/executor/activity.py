@@ -883,101 +883,138 @@ class ExecuteStepActivity(Activity):
             ``fallback: "llm"`` when the LLM fallback was used.
         """
         step = context.step
-        tool_name = getattr(step, 'mcp_tool_name', None)
-        extra_metadata: dict = {}
+        primary_tool = getattr(step, "mcp_tool_name", None)
+        tool_chain = list(getattr(step, "tool_chain", []) or [])
+        if not tool_chain and primary_tool:
+            tool_chain = [primary_tool]
+        if not primary_tool and tool_chain:
+            primary_tool = tool_chain[0]
+
+        extra_metadata: dict = {
+            "tool_chain": tool_chain,
+            "tools_executed": [],
+        }
 
         logger.info(
-            f"[MCP-EXEC] Step {step.step_id} ({step.name}) -> tool '{tool_name}'"
+            f"[MCP-EXEC] Step {step.step_id} ({step.name}) -> tool_chain={tool_chain}"
         )
-
-        tool_schema = self._get_tool_schema(tool_name)
-
-        arguments = MCPToolMatcher.build_tool_arguments(
-            tool_name=tool_name,
-            step_description=step.description or step.name,
-            previous_results=context.previous_results,
-            tool_schema=tool_schema,
-        )
-
-        logger.info(f"[MCP-EXEC] Tool arguments: {json.dumps(arguments, default=str)[:500]}")
 
         executor = MCPExecutor(
             litellm_proxy_url=self.tenant_config.litellm_proxy_url,
+            api_key=self.tenant_config.litellm_api_key,
         )
 
-        md_content = ""
-        image_url = None
+        class _SyntheticPrev:
+            def __init__(self, output: str):
+                self.output = output
 
-        try:
-            result = await executor.call(tool_name, arguments)
-            md_content, image_url = self._format_mcp_result_as_md(result, tool_name)
-        except Exception as exc:
-            logger.warning(
-                f"[MCP-EXEC] Tool '{tool_name}' failed: {exc}. "
-                "Falling back to LLM."
+        chain_context = list(context.previous_results)
+        md_sections: list[str] = []
+        final_image_url = None
+
+        for idx, current_tool in enumerate(tool_chain):
+            tool_schema = self._get_tool_schema(current_tool)
+            arguments = MCPToolMatcher.build_tool_arguments(
+                tool_name=current_tool,
+                step_description=step.description or step.name,
+                previous_results=chain_context,
+                tool_schema=tool_schema,
             )
 
-        # Skillz creative-brief returns the skill template, not generated content.
-        # Detect this and use the template as LLM instructions to produce real output.
-        if (
-            tool_name == "creative-brief"
-            and md_content.strip()
-            and self._is_skill_template(md_content)
-        ):
             logger.info(
-                "[MCP-EXEC] creative-brief returned skill template — "
-                "generating actual brief via LLM"
+                f"[MCP-EXEC] Tool {idx + 1}/{len(tool_chain)} '{current_tool}' args: "
+                f"{json.dumps(arguments, default=str)[:500]}"
             )
-            md_content = await self._generate_brief_from_template(
-                context, md_content
-            )
-            extra_metadata["generation"] = "llm-from-template"
 
-        # Generate an accompanying hero image via Pollinations MCP for creative-brief
-        if tool_name == "creative-brief" and md_content.strip() and not image_url:
+            current_md = ""
+            current_image_url = None
+
             try:
-                img_prompt = self._build_image_prompt_from_brief(md_content)
-                logger.info(
-                    f"[MCP-EXEC] Calling generateImageUrl for creative-brief visual "
-                    f"(prompt length={len(img_prompt)})"
-                )
-                img_result = await executor.call("generateImageUrl", {"prompt": img_prompt})
-                img_workflow = img_result.get("workflow", img_result) if isinstance(img_result, dict) else img_result
-                _, img_url = self._fmt_image(img_workflow)
-                if img_url:
-                    image_url = img_url
-                    extra_metadata["image_source"] = "pollinations"
-                    logger.info(f"[MCP-EXEC] Pollinations image generated: {img_url[:120]}")
-            except Exception as img_exc:
+                result = await executor.call(current_tool, arguments)
+                current_md, current_image_url = self._format_mcp_result_as_md(result, current_tool)
+            except Exception as exc:
                 logger.warning(
-                    f"[MCP-EXEC] Pollinations image gen failed (non-fatal): {img_exc}"
+                    f"[MCP-EXEC] Tool '{current_tool}' failed for step {step.step_id}: {exc}"
                 )
+                continue
 
-        # LLM fallback when MCP returned empty or failed
-        if not md_content.strip():
+            # Skillz creative-brief returns the skill template, not generated content.
+            # Detect this and use the template as LLM instructions to produce real output.
+            if (
+                current_tool == "creative-brief"
+                and current_md.strip()
+                and self._is_skill_template(current_md)
+            ):
+                logger.info(
+                    "[MCP-EXEC] creative-brief returned skill template — "
+                    "generating actual brief via LLM"
+                )
+                current_md = await self._generate_brief_from_template(
+                    context, current_md
+                )
+                extra_metadata["generation"] = "llm-from-template"
+
+            # Generate an accompanying hero image via Pollinations MCP for creative-brief
+            # only when image tool is not already part of the explicit tool chain.
+            if (
+                current_tool == "creative-brief"
+                and current_md.strip()
+                and not current_image_url
+                and "generateImageUrl" not in tool_chain
+            ):
+                try:
+                    img_prompt = self._build_image_prompt_from_brief(current_md)
+                    logger.info(
+                        f"[MCP-EXEC] Calling generateImageUrl for creative-brief visual "
+                        f"(prompt length={len(img_prompt)})"
+                    )
+                    img_result = await executor.call("generateImageUrl", {"prompt": img_prompt})
+                    img_workflow = img_result.get("workflow", img_result) if isinstance(img_result, dict) else img_result
+                    _, img_url = self._fmt_image(img_workflow)
+                    if img_url:
+                        current_image_url = img_url
+                        extra_metadata["image_source"] = "pollinations"
+                        logger.info(f"[MCP-EXEC] Pollinations image generated: {img_url[:120]}")
+                except Exception as img_exc:
+                    logger.warning(
+                        f"[MCP-EXEC] Pollinations image gen failed (non-fatal): {img_exc}"
+                    )
+
+            if current_md.strip():
+                section_md = current_md
+                if len(tool_chain) > 1:
+                    section_md = f"## Tool: {current_tool}\n\n{current_md}"
+                md_sections.append(section_md)
+                chain_context.append(_SyntheticPrev(current_md))
+                extra_metadata["tools_executed"].append(current_tool)
+
+            if current_image_url:
+                final_image_url = current_image_url
+
+        md_content = "\n\n".join(md_sections).strip()
+
+        # LLM fallback when MCP chain returned empty or fully failed.
+        if not md_content:
             logger.info(
-                f"[MCP-EXEC] Tool '{tool_name}' returned empty, "
+                f"[MCP-EXEC] Tool chain {tool_chain} returned empty for step {step.step_id}, "
                 "falling back to LLM"
             )
             md_content = await self._llm_fallback(context)
             extra_metadata["fallback"] = "llm"
 
-        if image_url:
-            extra_metadata["image_url"] = image_url
+        if final_image_url:
+            extra_metadata["image_url"] = final_image_url
 
-        # Match agent output format exactly so consumers render identically:
-        # - If image_url present: JSON envelope with md_content + image_url
-        # - tavily_search: JSON envelope with md_content (same contract as creative-brief)
-        # - Otherwise: raw markdown string (same as agent md_content-only path)
-        if image_url:
-            output = json.dumps({"md_content": md_content, "image_url": image_url})
-        elif tool_name == "tavily_search":
+        # Match existing output contracts to avoid frontend regressions.
+        if final_image_url:
+            output = json.dumps({"md_content": md_content, "image_url": final_image_url})
+        elif primary_tool == "tavily_search" and len(tool_chain) == 1:
             output = json.dumps({"md_content": md_content})
         else:
             output = md_content
 
         logger.info(
-            f"[MCP-EXEC] Tool '{tool_name}' produced {len(md_content)} chars MD "
+            f"[MCP-EXEC] Tool chain {tool_chain} produced {len(md_content)} chars MD "
             f"for step {step.step_id} "
             f"(fallback={'llm' if 'fallback' in extra_metadata else 'none'})"
         )

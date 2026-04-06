@@ -17,7 +17,7 @@ from services.workflow_matching_service import WorkflowMatchingService
 
 from reinvention_ai_integration_hub.core.plan_validator import PlanValidator
 # TODO - Market Research UMP - Demo (Not product due to scripted flow)
-from reinvention_ai_integration_hub.executor.mcp_tool_matcher import MCPToolMatcher
+from reinvention_ai_integration_hub.executor.mcp_tool_matcher import DynamicMCPToolMatcher, MCPToolMatcher
 from reinvention_ai_integration_hub.models.planning import (
     Plan,
     PlanPhase,
@@ -475,7 +475,17 @@ class WorkflowPlanParser:
             except Exception as e:
                 logger.warning(f"[TOOL-MATCH] Tool matching failed (non-fatal): {e}", exc_info=True)
         else:
-            logger.info("[TOOL-MATCH] Not a market-research plan — skipping tool matching entirely")
+            # ========== Generic dynamic tool matching (non-market-research plans) ==========
+            try:
+                from repositories.tenant_config_repository import TenantConfigRepository
+                _tenant_config = TenantConfigRepository().get_tenant_config(tenant_id)
+                if _tenant_config:
+                    logger.info("[TOOL-MATCH] Running generic dynamic tool matching via DynamicMCPToolMatcher")
+                    tool_matches = await DynamicMCPToolMatcher().match_steps(steps_array, _tenant_config)
+                else:
+                    logger.warning(f"[TOOL-MATCH] Tenant config not found for '{tenant_id}' — skipping dynamic matching")
+            except Exception as e:
+                logger.warning(f"[TOOL-MATCH] Dynamic tool matching failed (non-fatal): {e}", exc_info=True)
 
         if on_parsing_event:
             try:
@@ -736,7 +746,17 @@ class WorkflowPlanParser:
                 except Exception as e:
                     logger.warning(f"[TOOL-MATCH] Tool matching failed (non-fatal): {e}", exc_info=True)
             else:
-                logger.info("[TOOL-MATCH] Not a market-research plan — skipping tool matching entirely")
+                # ========== Generic dynamic tool matching (non-market-research plans) ==========
+                try:
+                    from repositories.tenant_config_repository import TenantConfigRepository
+                    _tenant_config = TenantConfigRepository().get_tenant_config(tenant_id)
+                    if _tenant_config:
+                        logger.info("[TOOL-MATCH] Running generic dynamic tool matching via DynamicMCPToolMatcher")
+                        tool_matches = await DynamicMCPToolMatcher().match_steps(plan_steps, _tenant_config)
+                    else:
+                        logger.warning(f"[TOOL-MATCH] Tenant config not found for '{tenant_id}' — skipping dynamic matching")
+                except Exception as e:
+                    logger.warning(f"[TOOL-MATCH] Dynamic tool matching failed (non-fatal): {e}", exc_info=True)
 
             # ========== PHASE 2b: Agent matching ==========
             _exec_payload = (
