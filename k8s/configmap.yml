@@ -37,9 +37,9 @@ data:
   PINKFISH_EXCEL_PCID: 'nhDoJDxvEHJ8QVp7YKyz'
 
   # Document API Configuration
-  DOCUMENT_API_BASE_URL: "https://devops11.riai-le.accenture.com/keycloak/riai/enterprise-memory"
+  DOCUMENT_API_BASE_URL: "https://devops11.riai-le.accenture.com/riai/enterprise-memory"
   DOCUMENT_API_LANGUAGE: "en"
-  DOCUMENT_API_CLASSIFICATION_CONTEXT: "sop"
+  DOCUMENT_API_CLASSIFICATION_CONTEXT: "method1"
   DOCUMENT_API_TENANT_ID: "emtenant1"
 
   KEYCLOAK_URL: "https://devops11.riai-le.accenture.com/keycloak"
