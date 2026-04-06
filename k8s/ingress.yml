@@ -2,7 +2,7 @@ apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   name: integration-hub
-  namespace: integration-hub
+  namespace: integration-hub-v3
   labels:
     app.kubernetes.io/name: integration-hub
     app.kubernetes.io/component: api
@@ -23,7 +23,7 @@ spec:
     # Replace with your actual domain
     - http:
         paths:
-          - path: /riai/integration-hub(/|$)(.*)
+          - path: /riai/integration-hub-v3(/|$)(.*)
             pathType: ImplementationSpecific
             backend:
               service:

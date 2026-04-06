@@ -160,7 +160,7 @@ jobs:
 
       # Kubernetes namespace where the application will be deployed
       # The namespace could already exist in the cluster, if not include a manifest to create it in the k8s-manifests-path
-      k8s-namespace: "integration-hub"
+      k8s-namespace: "integration-hub-v3"
 
       # Path to Kubernetes manifests (relative to repository root)
       # Contains deployment.yaml, service.yaml, ingress.yaml, etc.
