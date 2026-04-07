@@ -188,6 +188,8 @@ def format_step_event_as_sse(event: StepEvent, tenant_id: str) -> str:
                 "name": step.name,
                 "matched_agent_id": step.matched_agent_id,
                 "matched_agent_name": step.matched_agent_name,
+                "mcp_tool_name": getattr(step, "mcp_tool_name", None),
+                "tool_chain": getattr(step, "tool_chain", None) or None,
             }
 
             # Result sub-object + convenience `step_output` field
@@ -226,6 +228,8 @@ def format_step_event_as_sse(event: StepEvent, tenant_id: str) -> str:
             "name": event.step.name,
             "matched_agent_id": event.step.matched_agent_id,
             "matched_agent_name": event.step.matched_agent_name,
+            "mcp_tool_name": getattr(event.step, "mcp_tool_name", None),
+            "tool_chain": getattr(event.step, "tool_chain", None) or None,
         }
 
     if event.result:

@@ -495,6 +495,7 @@ class WorkflowPlanParser:
                         "total_tool_matched": len(tool_matches),
                         "total_steps": len(steps_array),
                         "tools": {k: v["tool_name"] for k, v in tool_matches.items()},
+                        "tool_chains": {k: v.get("tool_chain", [v["tool_name"]]) for k, v in tool_matches.items()},
                         "is_market_research": is_market_research,
                     },
                 )
@@ -527,13 +528,19 @@ class WorkflowPlanParser:
 
             # ========== Enrich matches with toolMetadata from Phase 2a ==========
             # TODO: MCP Tool matching (market-research only) - enrich matches with tool assignments
+            # Build a canonical lookup to handle key format mismatches between
+            # tool_matches (keyed by "Step No." e.g. "Step: 1") and stepNumber
+            # from the agent-matching service (may be "1", "step-1", "Step 1", etc.)
+            from reinvention_ai_integration_hub.executor.mcp_tool_matcher import _canonical_step_key as _csk
+            canonical_tool_matches = {_csk(k): v for k, v in tool_matches.items()}
             for match in matches:
                 step_no = match.get("stepNumber", "")
-                if step_no in tool_matches:
-                    match["toolMetadata"] = tool_matches[step_no]
+                tool_meta = tool_matches.get(step_no) or canonical_tool_matches.get(_csk(step_no))
+                if tool_meta:
+                    match["toolMetadata"] = tool_meta
                     logger.info(
                         f"[TOOL-MATCH] Enriched match {step_no} with "
-                        f"toolMetadata: {tool_matches[step_no]['tool_name']}"
+                        f"toolMetadata: {tool_meta['tool_name']} chain={tool_meta.get('tool_chain')}"
                     )
 
             if matches:
@@ -769,15 +776,19 @@ class WorkflowPlanParser:
             
             # ========== Enrich matches with toolMetadata from Phase 2a ==========
             # TODO - Market Research UMP - Demo (Not product due to scripted flow)
+            # Build canonical lookup to handle key format mismatches
+            from reinvention_ai_integration_hub.executor.mcp_tool_matcher import _canonical_step_key as _csk
+            canonical_tool_matches = {_csk(k): v for k, v in tool_matches.items()}
             tool_enriched_count = 0
             for _m in _exec_payload.get("matches", []):
                 step_no = _m.get("stepNumber", "")
-                if step_no in tool_matches:
-                    _m["toolMetadata"] = tool_matches[step_no]
+                tool_meta = tool_matches.get(step_no) or canonical_tool_matches.get(_csk(step_no))
+                if tool_meta:
+                    _m["toolMetadata"] = tool_meta
                     tool_enriched_count += 1
                     logger.info(
                         f"[TOOL-MATCH] Enriched match {step_no} with "
-                        f"toolMetadata: {tool_matches[step_no]['tool_name']}"
+                        f"toolMetadata: {tool_meta['tool_name']} chain={tool_meta.get('tool_chain')}"
                     )
                 if "stepName" in _m:
                     _m["step_name"] = _m.pop("stepName")

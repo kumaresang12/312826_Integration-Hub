@@ -285,14 +285,17 @@ _DYNAMIC_MATCHING_PROMPT = (
 )
 
 _DYNAMIC_SINGLE_STEP_PROMPT = (
-    "You are a tool-routing assistant. Choose the best MCP tool chain for one workflow step "
-    "using the tool descriptions below.\n\n"
+     "You are a tool-routing assistant. Given a list of available MCP tools and a list "
+    "of workflow steps, decide which tools (if any) best fit each step based on the "
+    "step's name and description compared to the tool's description.\n\n"
     "Rules:\n"
-    "- Base the decision on the step name and step description.\n"
-    "- Use tool descriptions as the main source of truth.\n"
-    "- Include dependent/supporting tools only when they are truly needed to complete the step.\n"
-    "- Return null if no tool is a meaningful fit.\n"
-    "- Use only tool names from the available tools list.\n\n"
+    "- Only assign tools when their purpose closely matches what the step needs to DO.\n"
+    "- Include dependent/supporting tools if they are needed to complete the full step flow.\n"
+    "- You may assign multiple tools in a meaningful execution order (tool chain).\n"
+    "- If no tools are suitable for a step, assign null.\n"
+    "- Do not force a match — it is acceptable for most or all steps to have null.\n"
+    "- A tool may be assigned to multiple steps if appropriate.\n"
+    "- Use only tool names from the available MCP tools list.\n\n"
     "Available MCP tools:\n{tools_section}\n\n"
     "Step Number: {step_no}\n"
     "Step Name: {step_name}\n"
@@ -501,7 +504,7 @@ class DynamicMCPToolMatcher:
             f'- "{t["function"]["name"]}": {t["function"].get("description", "No description")}'
             for t in tools
         )
-        prompt = _DYNAMIC_SINGLE_STEP_PROMPT.format(
+        prompt = _DYNAMIC_MATCHING_PROMPT.format(
             tools_section=tools_section,
             step_no=step_no,
             step_name=step_name,

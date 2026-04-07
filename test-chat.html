@@ -3112,6 +3112,10 @@
       const mode = stepData.execution_mode;
       const toolMeta = stepData.tool_metadata || stepData.toolMetadata;
       if (mode === 'mcp' && toolMeta && toolMeta.tool_name) {
+        const chain = toolMeta.tool_chain || stepData.tool_chain || [];
+        if (chain.length > 1) {
+          return `🔧 ${chain.length} tools: ${chain.join(' → ')}`;
+        }
         return `🔧 Tool: ${toolMeta.tool_name}`;
       }
       if (mode === 'agent') {
@@ -3440,17 +3444,24 @@
           // Check for MCP tool assignment first, then fall back to agent
           const _hasTool = !!_am.toolMetadata?.tool_name;
           const _toolName = _am.toolMetadata?.tool_name;
+          const _toolChain = _am.toolMetadata?.tool_chain || _am.tool_chain || [];
           const _agentName = _am.primaryAgent?.agentName || _am.agentMetadata?.agentName;
           
+          // Build tool display: show full chain if multiple tools, else single name
+          const _toolDisplay = _toolChain.length > 1
+            ? `${_toolChain[0]} <span style="opacity:0.75;font-size:0.8em">(+${_toolChain.length - 1} more)</span>`
+            : _toolName;
+          const _toolTitle = _toolChain.length > 1 ? _toolChain.join(' → ') : _toolName;
+
           // Tool badge (green) vs Agent badge
           const _executorBadge = _hasTool
-            ? `<div class="step-agent-badge" style="background: rgba(16,185,129,0.15); border-color: rgba(16,185,129,0.4); color: #34d399;">🔧 ${_toolName}</div>`
+            ? `<div class="step-agent-badge" title="${_toolTitle}" style="background: rgba(16,185,129,0.15); border-color: rgba(16,185,129,0.4); color: #34d399;">🔧 ${_toolDisplay}</div>`
             : _agentName
               ? `<div class="step-agent-badge" style="color:var(--accent-green,#22c55e)">✅ ${_agentName}</div>`
               : `<div class="step-agent-badge">🤖 Pending — approve plan to match agents</div>`;
           
           // Label: "Tool (MCP)" for tools, "Agent" for agents
-          const _executorLabel = _hasTool ? 'Tool (MCP)' : 'Agent';
+          const _executorLabel = _hasTool ? (_toolChain.length > 1 ? `Tools (MCP ×${_toolChain.length})` : 'Tool (MCP)') : 'Agent';
           
           // Don't show skills for MCP tool steps
           const _skillList = _am.skills;
@@ -3608,7 +3619,12 @@
                   <div>${step.step_description || 'No description available'}</div>
                   <div class="tree-tooltip-agent">
                     ${agentMatch.toolMetadata?.tool_name
-                      ? `🔧 ${agentMatch.toolMetadata.tool_name}`
+                      ? (() => {
+                          const _tc = agentMatch.toolMetadata.tool_chain || agentMatch.tool_chain || [];
+                          return _tc.length > 1
+                            ? `🔧 ${_tc.length} tools: ${_tc.join(' → ')}`
+                            : `🔧 ${agentMatch.toolMetadata.tool_name}`;
+                        })()
                       : `🤖 ${agentMatch.agentMetadata?.agentName || agentMatch.primaryAgent?.agentName || 'Pending Agent'}`
                     }
                   </div>
@@ -3920,11 +3936,18 @@
                 </div>
                 <div class="step-meta">
                   ${match.toolMetadata?.tool_name
-              ? `
+              ? (() => {
+                  const _tc = match.toolMetadata.tool_chain || match.tool_chain || [];
+                  const _label = _tc.length > 1 ? `Tools (MCP ×${_tc.length})` : 'Tool (MCP)';
+                  const _display = _tc.length > 1
+                    ? `${_tc[0]} <span style="opacity:0.75;font-size:0.8em">(+${_tc.length - 1} more)</span>`
+                    : match.toolMetadata.tool_name;
+                  const _title = _tc.length > 1 ? _tc.join(' → ') : match.toolMetadata.tool_name;
+                  return `
                   <div class="step-meta-item">
-                    <div class="step-meta-label">Tool (MCP)</div>
-                    <div class="step-agent-badge" style="background: rgba(16,185,129,0.15); border-color: rgba(16,185,129,0.4); color: #34d399;">
-                      🔧 ${match.toolMetadata.tool_name}
+                    <div class="step-meta-label">${_label}</div>
+                    <div class="step-agent-badge" title="${_title}" style="background: rgba(16,185,129,0.15); border-color: rgba(16,185,129,0.4); color: #34d399;">
+                      🔧 ${_display}
                     </div>
                   </div>
                   ${match.toolMetadata.score ? `
@@ -3933,7 +3956,8 @@
                     <div class="step-meta-value">${(match.toolMetadata.score * 100).toFixed(0)}%</div>
                   </div>
                   ` : ''}
-                  `
+                  `;
+              })()
               : `
                   <div class="step-meta-item">
                     <div class="step-meta-label">Agent</div>
@@ -4290,11 +4314,18 @@
                 </div>
                 <div class="step-meta">
                   ${agentMatch.toolMetadata?.tool_name
-              ? `
+              ? (() => {
+                  const _tc = agentMatch.toolMetadata.tool_chain || agentMatch.tool_chain || [];
+                  const _label = _tc.length > 1 ? `Tools (MCP ×${_tc.length})` : 'Tool (MCP)';
+                  const _display = _tc.length > 1
+                    ? `${_tc[0]} <span style="opacity:0.75;font-size:0.8em">(+${_tc.length - 1} more)</span>`
+                    : agentMatch.toolMetadata.tool_name;
+                  const _title = _tc.length > 1 ? _tc.join(' → ') : agentMatch.toolMetadata.tool_name;
+                  return `
                   <div class="step-meta-item">
-                    <div class="step-meta-label">Tool (MCP)</div>
-                    <div class="step-agent-badge" style="background: rgba(16,185,129,0.15); border-color: rgba(16,185,129,0.4); color: #34d399;">
-                      🔧 ${agentMatch.toolMetadata.tool_name}
+                    <div class="step-meta-label">${_label}</div>
+                    <div class="step-agent-badge" title="${_title}" style="background: rgba(16,185,129,0.15); border-color: rgba(16,185,129,0.4); color: #34d399;">
+                      🔧 ${_display}
                     </div>
                   </div>
                   ${agentMatch.toolMetadata.score ? `
@@ -4303,7 +4334,8 @@
                     <div class="step-meta-value">${(agentMatch.toolMetadata.score * 100).toFixed(0)}%</div>
                   </div>
                   ` : ''}
-                  `
+                  `;
+              })()
               : `
                   <div class="step-meta-item">
                     <div class="step-meta-label">Agent</div>
@@ -5766,16 +5798,24 @@
               const durationMs = evData.duration_ms ?? json.result?.duration_ms ?? null;
               const stepOutput = evData.output ?? json.step_output ?? json.result?.output ?? null;
               const stepError = evData.error ?? json.result?.error ?? '';
+              // Tool chain from step event (populated after backend fixes)
+              const stepToolChain = json.step?.tool_chain || [];
+              const stepMcpTool = json.step?.mcp_tool_name;
+              const stepExecutorLabel = stepToolChain.length > 1
+                ? `🔧 Tools: ${stepToolChain.join(' → ')}`
+                : stepMcpTool
+                  ? `🔧 Tool: ${stepMcpTool}`
+                  : `🤖 Agent: ${agentName}`;
 
               if (stepStatus === 'started') {
-                log(`▶️ Step started: ${stepDisplayName} (${agentName})`, 'event');
-                fullContent += `\n\n---\n**▶️ ${stepDisplayName}** - Started\n🤖 Agent: ${agentName}\n`;
+                log(`▶️ Step started: ${stepDisplayName} (${stepMcpTool || agentName})`, 'event');
+                fullContent += `\n\n---\n**▶️ ${stepDisplayName}** - Started\n${stepExecutorLabel}\n`;
                 if (stepId) updateStepState(stepId, 'in-progress');
                 updateAssistantContent(fullContent);
               } else if (stepStatus === 'completed') {
                 const dur = durationMs ? `(${durationMs}ms)` : '';
                 log(`✅ Step completed: ${stepDisplayName} ${dur}`, 'event');
-                fullContent += `\n\n---\n**✅ ${stepDisplayName}** - Completed ${dur}\n🤖 Agent: ${agentName}\n`;
+                fullContent += `\n\n---\n**✅ ${stepDisplayName}** - Completed ${dur}\n${stepExecutorLabel}\n`;
                 if (stepId) updateStepState(stepId, 'completed', durationMs, stepOutput);
                 if (stepOutput) {
                   // TODO - Market Research UMP - Demo (Not product due to scripted flow)
@@ -5797,7 +5837,7 @@
                 updateAssistantContent(fullContent);
               } else if (stepStatus === 'failed') {
                 log(`❌ Step failed: ${stepDisplayName} — ${stepError}`, 'error');
-                fullContent += `\n\n---\n**❌ ${stepDisplayName}** - Failed\n🤖 Agent: ${agentName}\n`;
+                fullContent += `\n\n---\n**❌ ${stepDisplayName}** - Failed\n${stepExecutorLabel}\n`;
                 if (stepError) fullContent += `❗ Error: ${stepError}\n`;
                 if (stepId) updateStepState(stepId, 'failed', durationMs, null);
                 updateAssistantContent(fullContent);
@@ -7362,21 +7402,29 @@
                         json.output ??
                         null;
                       const stepError = evData.error ?? json.result?.error ?? json.error ?? '';
+                      // Tool chain from step event (populated after backend fixes)
+                      const stepToolChain = json.step?.tool_chain || [];
+                      const stepMcpTool = json.step?.mcp_tool_name;
+                      const stepExecutorLabel = stepToolChain.length > 1
+                        ? `🔧 Tools: ${stepToolChain.join(' → ')}`
+                        : stepMcpTool
+                          ? `🔧 Tool: ${stepMcpTool}`
+                          : `🤖 Agent: ${agentName}`;
 
                       if (stepStatus === 'started') {
-                        log(`▶️ Step started: ${stepDisplayName} (${agentName})`, 'event');
+                        log(`▶️ Step started: ${stepDisplayName} (${stepMcpTool || agentName})`, 'event');
                         fullContent += `\n\n---\n**▶️ ${stepDisplayName}** - Started\n`;
-                        fullContent += `🤖 Agent: ${agentName}\n`;
+                        fullContent += `${stepExecutorLabel}\n`;
                         if (stepId) updateStepState(stepId, 'in-progress');
                         updateAssistantContent(fullContent);
                       } else if (stepStatus === 'completed') {
                         const duration = durationMs ? `(${durationMs}ms)` : '';
                         log(
-                          `✅ Step completed: ${stepDisplayName} (${agentName}) ${duration}`,
+                          `✅ Step completed: ${stepDisplayName} (${stepMcpTool || agentName}) ${duration}`,
                           'event'
                         );
                         fullContent += `\n\n---\n**✅ ${stepDisplayName}** - Completed ${duration}\n`;
-                        fullContent += `🤖 Agent: ${agentName}\n`;
+                        fullContent += `${stepExecutorLabel}\n`;
                         if (stepId) updateStepState(stepId, 'completed', durationMs, stepOutput);
 
                         if (stepOutput) {
@@ -7408,7 +7456,7 @@
                       } else if (stepStatus === 'failed') {
                         log(`❌ Step failed: ${stepDisplayName} - ${stepError}`, 'error');
                         fullContent += `\n\n---\n**❌ ${stepDisplayName}** - Failed\n`;
-                        fullContent += `🤖 Agent: ${agentName}\n`;
+                        fullContent += `${stepExecutorLabel}\n`;
                         if (stepError) fullContent += `❗ Error: ${stepError}\n`;
                         if (stepId) updateStepState(stepId, 'failed', durationMs, null);
                         updateAssistantContent(fullContent);
@@ -7926,6 +7974,12 @@
                           json.agent_id ||
                           'Unknown Agent';
                         const eventAction = matchedSuffix.substring(1); // Remove leading underscore
+                        // Tool chain from step event
+                        const _stc = json.step?.tool_chain || [];
+                        const _smcp = json.step?.mcp_tool_name;
+                        const _selabel = _stc.length > 1
+                          ? `🔧 Tools: ${_stc.join(' → ')}`
+                          : _smcp ? `🔧 Tool: ${_smcp}` : `🤖 Agent: ${agentName}`;
 
                         // Determine emoji and color based on event type
                         let emoji = '▶️';
@@ -7934,9 +7988,9 @@
                         if (matchedSuffix === '_started') {
                           emoji = '▶️';
                           statusText = 'Started';
-                          log(`▶️ Step started: ${stepDisplayName} (${agentName})`, 'event');
+                          log(`▶️ Step started: ${stepDisplayName} (${_smcp || agentName})`, 'event');
                           fullContent += `\n\n---\n**${emoji} ${stepDisplayName}** - ${statusText}\n`;
-                          fullContent += `🤖 Agent: ${agentName}\n`;
+                          fullContent += `${_selabel}\n`;
 
                           // ✅ Update workflow step state to in-progress
                           let stepId =
@@ -7957,12 +8011,12 @@
                           statusText = 'Completed';
                           const duration = json.duration_ms ? `(${json.duration_ms}ms)` : '';
                           log(
-                            `✅ Step completed: ${stepDisplayName} (${agentName}) ${duration}`,
+                            `✅ Step completed: ${stepDisplayName} (${_smcp || agentName}) ${duration}`,
                             'event'
                           );
 
                           fullContent += `\n\n---\n**${emoji} ${stepDisplayName}** - ${statusText} ${duration}\n`;
-                          fullContent += `🤖 Agent: ${agentName}\n`;
+                          fullContent += `${_selabel}\n`;
 
                           // ✅ Update workflow step state to completed
                           let stepId =
@@ -8020,7 +8074,7 @@
                           statusText = 'Failed';
                           log(`❌ Step failed: ${stepDisplayName} - ${json.error}`, 'error');
                           fullContent += `\n\n---\n**${emoji} ${stepDisplayName}** - ${statusText}\n`;
-                          fullContent += `🤖 Agent: ${agentName}\n`;
+                          fullContent += `${_selabel}\n`;
                           if (json.error) fullContent += `❗ Error: ${json.error}\n`;
 
                           // ✅ Update workflow step state to failed
