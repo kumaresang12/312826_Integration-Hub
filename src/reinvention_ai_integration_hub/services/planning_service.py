@@ -90,26 +90,6 @@ class PlanningService:
     # Plan attachment (called when EXECUTION_PAYLOAD is detected in stream)
     # ------------------------------------------------------------------
 
-    def attach_plan_and_ready(
-        self, workflow_id: str, plan: Plan | None = None
-    ) -> Workflow:
-        """
-        Transition THINKING → PLAN_READY, optionally attaching a formal Plan.
-        Called when journey_builder.md produces an EXECUTION_PAYLOAD.
-        
-        NOTE: For Method1 flows, use attach_plan_stay_thinking() instead to
-        skip the PLAN_READY state and allow direct approval from THINKING.
-        """
-        workflow = self.get_workflow(workflow_id)
-        updates: dict = {"updated_at": datetime.utcnow()}
-        if plan is not None:
-            updates["plan"] = plan
-        workflow = workflow.model_copy(update=updates)
-        workflow = self.state_machine.transition(workflow, "plan_generated")
-        self._save(workflow)
-        logger.info("[PLANNING_SERVICE] Workflow %s → PLAN_READY", workflow.id)
-        return workflow
-
     def attach_plan_stay_thinking(
         self, workflow_id: str, plan: Plan | None = None
     ) -> Workflow:
@@ -137,35 +117,6 @@ class PlanningService:
     # ------------------------------------------------------------------
     # Replan (user modification request)
     # ------------------------------------------------------------------
-
-    def reject_for_replan(
-        self, workflow_id: str, modification_notes: str = ""
-    ) -> Workflow:
-        """
-        Transition PLAN_READY → THINKING so the conversation can regenerate
-        the plan with the user's modification context.
-        """
-        workflow = self.get_workflow(workflow_id)
-        if modification_notes:
-            existing = workflow.clarification_answers or ""
-            separator = "\n\n" if existing else ""
-            enriched = (
-                existing
-                + separator
-                + f"User modification request: {modification_notes}"
-            )
-            workflow = workflow.model_copy(
-                update={
-                    "clarification_answers": enriched,
-                    "pending_questions_xml": None,
-                    "updated_at": datetime.utcnow(),
-                }
-            )
-            self._save(workflow)
-        workflow = self.state_machine.transition(workflow, "user_rejects")
-        self._save(workflow)
-        logger.info("[PLANNING_SERVICE] Workflow %s rejected for replan", workflow.id)
-        return workflow
 
     # ------------------------------------------------------------------
     # Read
@@ -196,20 +147,15 @@ class PlanningService:
 
     def approve(self, workflow_id: str) -> Workflow:
         """
-        Transition to APPROVED state.
-        
-        Valid from:
-        - THINKING → APPROVED (Method1 flows: user approves Proposed Journey Plan directly)
-        - PLAN_READY → APPROVED (legacy non-Method1 flows)
-        
-        Raises InvalidTransitionError if the workflow is in an invalid state.
+        Transition THINKING → APPROVED.
+        Called when the user approves the Proposed Journey Plan.
+        Raises InvalidTransitionError if the workflow is not in THINKING state.
         """
         return self._apply_event(workflow_id, "user_approves")
 
     def reject(self, workflow_id: str) -> Workflow:
         """
-        Transition PLAN_READY → THINKING (triggers re-planning on next call).
-        Raises InvalidTransitionError if the workflow is not in PLAN_READY.
+        Kept for state-machine completeness. Not used in normal Method1 flow.
         """
         return self._apply_event(workflow_id, "user_rejects")
 
@@ -225,20 +171,9 @@ class PlanningService:
 
     def replan(self, workflow_id: str) -> Workflow:
         """
-        Transition back to THINKING so the conversation can regenerate the plan.
-        Valid from PLAN_READY (via user_rejects) or APPROVED (via replan event).
+        Transition APPROVED → THINKING so the conversation can regenerate the plan.
         """
-        workflow = self.get_workflow(workflow_id)
-        if workflow.state == WorkflowState.PLAN_READY:
-            return self._apply_event(workflow_id, "user_rejects")
-        elif workflow.state == WorkflowState.APPROVED:
-            return self._apply_event(workflow_id, "replan")
-        else:
-            raise InvalidTransitionError(
-                from_state=workflow.state,
-                event="replan",
-                allowed=self.state_machine.allowed_events(workflow),
-            )
+        return self._apply_event(workflow_id, "replan")
 
     def pause(self, workflow_id: str) -> Workflow:
         """Transition LIVE → PAUSED."""

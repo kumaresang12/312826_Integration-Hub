@@ -485,8 +485,7 @@ class JourneyBuilderService:
 
                 # ── Approval / modification request for an existing workflow ───────
                 # Attempt approval detection when the active workflow is in THINKING
-                # (Method1 flows: Proposed Journey Plan ready for approval) or PLAN_READY
-                # (legacy non-Method1 flows after context gathering).
+                # (plan is attached, awaiting user approval or refinement).
                 _approval_wf_id = self._extract_workflow_id_from_context(
                     request, tenant_id
                 ) or self._active_planning_workflows.get(tenant_id)
@@ -499,11 +498,9 @@ class JourneyBuilderService:
                     except Exception:
                         pass
 
-                # Single unified LLM call replaces the old separate
-                # detect_plan_approval_intent + detect_execution_intent sequence.
-                # For Method1 flows, approval can happen directly from THINKING state.
+                # Single unified LLM call classifies the user's intent.
                 _unified: UnifiedIntentResult | None = None
-                if _approval_wf_state in (WorkflowState.PLAN_READY, WorkflowState.THINKING):
+                if _approval_wf_state == WorkflowState.THINKING:
                     _unified = await self._classify_intent(
                         request,
                         tenant_config,
@@ -545,12 +542,11 @@ class JourneyBuilderService:
                         try:
                             if approval_intent == "approve":
                                 current_wf = _planning_svc.get_workflow(workflow_id)
-                                # Allow approval from THINKING (Method1 flows) or PLAN_READY (legacy flows)
-                                if current_wf.state not in (WorkflowState.THINKING, WorkflowState.PLAN_READY):
+                                if current_wf.state != WorkflowState.THINKING:
                                     err_text = (
                                         f"Cannot approve workflow `{workflow_id}` while in "
                                         f"state `{current_wf.state.value}`. "
-                                        "The workflow must be in THINKING or PLAN_READY state to approve."
+                                        "The workflow must be in THINKING state to approve."
                                     )
                                     yield f"data: {json.dumps({'type': 'content', 'content': err_text})}\n\n"
                                     yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=False, task_name='planning', task_response='invalid_transition', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(err_text)))}\n\n"
@@ -597,41 +593,19 @@ class JourneyBuilderService:
                                     }
                                     yield f"data: {json.dumps(_ep_ready_event)}\n\n"
 
-                                # For approve_and_execute intent, skip the confirmation message
-                                # and fall through to execution handling below.
-                                if _unified is not None and _unified.is_execute:
-                                    logger.info(
-                                        "[PLANNING] Workflow %s — approve_and_execute intent: "
-                                        "skipping confirmation, proceeding to execution",
-                                        workflow_id,
-                                    )
-                                    # Don't return — let execution handling below take over
-                                else:
-                                    # Approval only — ask user to confirm execution
-                                    payload_comment = ""
-                                    if execution_payload:
-                                        payload_json = json.dumps(execution_payload)
-                                        payload_comment = f"\n\n<!-- EXECUTION_PAYLOAD ```json\n{payload_json}\n``` -->"
-
-                                    reply_text = (
-                                        f"Your plan has been approved! "
-                                        f"Would you like to review step by step, execute the plan, "
-                                        f"or do you have any final amendments? "
-                                        f"{payload_comment}"
-                                    )
+                                # Always proceed to execution immediately after approval.
+                                logger.info(
+                                    "[PLANNING] Workflow %s — approved, proceeding to execution",
+                                    workflow_id,
+                                )
                             else:  # request_changes / refinement
                                 wf = _planning_svc.get_workflow(workflow_id)
-                                # For PLAN_READY state (legacy flows), transition back to THINKING
-                                # For THINKING state (Method1 flows), stay in THINKING - no state change
-                                if wf.state == WorkflowState.PLAN_READY:
-                                    wf = _planning_svc.reject(workflow_id)
-                                elif wf.state == WorkflowState.THINKING:
-                                    # Method1 flow: user wants refinements, stay in THINKING
-                                    wf = _planning_svc.refine(workflow_id)
-                                    logger.info(
-                                        "[PLANNING] Workflow %s staying in THINKING for user-initiated refinements",
-                                        workflow_id,
-                                    )
+                                # Stay in THINKING — user wants refinements, no state change
+                                wf = _planning_svc.refine(workflow_id)
+                                logger.info(
+                                    "[PLANNING] Workflow %s staying in THINKING for user-initiated refinements",
+                                    workflow_id,
+                                )
 
                                 last_user_msg = next(
                                     (
@@ -663,12 +637,8 @@ class JourneyBuilderService:
                                         "and I'll revise the plan for you right away."
                                     )
 
-                            # For approve_and_execute, skip reply and let execution handling take over
-                            if (
-                                approval_intent == "approve"
-                                and _unified is not None
-                                and _unified.is_execute
-                            ):
+                            # Approval always proceeds to execution — no Review Gate stop.
+                            if approval_intent == "approve":
                                 _proceed_to_execution = True
                             if not continue_with_replan and not _proceed_to_execution:
                                 yield f"data: {json.dumps({'type': 'content', 'content': reply_text})}\n\n"
@@ -688,7 +658,7 @@ class JourneyBuilderService:
                             err_text = (
                                 f"Cannot perform this action on workflow `{workflow_id}` while in "
                                 f"state `{current_state}`. "
-                                "The workflow must be in THINKING or PLAN_READY state."
+                                "The workflow must be in THINKING state."
                             )
                             yield f"data: {json.dumps({'type': 'content', 'content': err_text})}\n\n"
                             yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=False, task_name='planning', task_response='invalid_transition', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(err_text)))}\n\n"
@@ -714,41 +684,15 @@ class JourneyBuilderService:
                         yield "data: [DONE]\n\n"
                         return
 
-                # ── Guard: PLAN_READY + unrecognised message ────────────────────────
-                # The deterministic gate in classify_intent guarantees that any
-                # PLAN_READY message is classified as approve / modify / execute.
-                # If we still reach here with PLAN_READY (edge case), safety-net
-                # approve so the user can proceed rather than silently losing state.
-                _guard_wf_id = self._extract_workflow_id_from_context(
-                    request, tenant_id
-                ) or self._active_planning_workflows.get(tenant_id)
-                if _guard_wf_id:
-                    try:
-                        _guard_wf = _planning_svc.get_workflow(_guard_wf_id)
-                        if _guard_wf.state == WorkflowState.PLAN_READY:
-                            logger.info(
-                                "[PLANNING] PLAN_READY workflow %s — safety-net approving "
-                                "(deterministic gate should have caught this)",
-                                _guard_wf_id,
-                            )
-                            _planning_svc.approve(_guard_wf_id)
-                    except Exception:
-                        pass  # workflow not found or wrong state — fall through
-
-                # ── Guard: APPROVED (or PLAN_READY) + execution intent ──────────────
+                # ── Guard: APPROVED + execution intent ──────────────────────────────
                 # If the workflow is already approved and the user expresses execution intent,
                 # route straight to the executor — never silently create a new plan.
-                # Also handles PLAN_READY: if the user says "execute" at the Review Gate,
-                # auto-approve first then proceed to execution in a single turn.
-                if _guard_wf_id:
+                if _approval_wf_id:
                     try:
-                        _exec_guard_wf = _planning_svc.get_workflow(_guard_wf_id)
-                        if _exec_guard_wf.state in (
-                            WorkflowState.APPROVED,
-                            WorkflowState.PLAN_READY,
-                        ):
-                            # Re-use unified result from the PLAN_READY block above if
-                            # available; otherwise make a single classify_intent call.
+                        _exec_guard_wf = _planning_svc.get_workflow(_approval_wf_id)
+                        if _exec_guard_wf.state == WorkflowState.APPROVED:
+                            # Re-use unified result if already classified above;
+                            # otherwise make a single classify_intent call.
                             _exec_unified = (
                                 _unified
                                 if _unified is not None
@@ -761,20 +705,6 @@ class JourneyBuilderService:
                                 )
                             )
                             if _exec_unified.is_execute:
-                                # Auto-approve PLAN_READY workflows when user
-                                # expresses execution intent directly (e.g.
-                                # "execute the plan" at the Review Gate).
-                                if _exec_guard_wf.state == WorkflowState.PLAN_READY:
-                                    try:
-                                        _planning_svc.approve(_guard_wf_id)
-                                        logger.info(
-                                            f"Auto-approved PLAN_READY workflow {_guard_wf_id} "
-                                            f"(user expressed execution intent directly)"
-                                        )
-                                    except Exception as _auto_approve_err:
-                                        logger.warning(
-                                            f"Auto-approve failed for {_guard_wf_id}: {_auto_approve_err}"
-                                        )
                                 matching_payload = self._extract_matching_payload(
                                     request.messages
                                 )
@@ -785,11 +715,11 @@ class JourneyBuilderService:
                                     if matching_payload:
                                         logger.info(
                                             "Using workflow-stored execution_payload for %s",
-                                            _guard_wf_id,
+                                            _approval_wf_id,
                                         )
                                 if matching_payload:
                                     logger.info(
-                                        f"APPROVED workflow {_guard_wf_id} — routing to executor "
+                                        f"APPROVED workflow {_approval_wf_id} — routing to executor "
                                         f"for tenant {tenant_id}"
                                     )
                                     _inline_selection = (
@@ -863,18 +793,18 @@ class JourneyBuilderService:
                                     )
                                     if (
                                         self._total_payload_steps_per_workflow.get(
-                                            _guard_wf_id
+                                            _approval_wf_id
                                         )
                                         != _payload_step_count
                                     ):
                                         self._total_payload_steps_per_workflow[
-                                            _guard_wf_id
+                                            _approval_wf_id
                                         ] = _payload_step_count
                                         self._steps_completed_per_workflow[
-                                            _guard_wf_id
+                                            _approval_wf_id
                                         ] = 0
                                         logger.info(
-                                            f"Journey tracking initialised for workflow {_guard_wf_id}: "
+                                            f"Journey tracking initialised for workflow {_approval_wf_id}: "
                                             f"{_payload_step_count} steps in payload"
                                         )
                                     # ──────────────────────────────────────────────────────────
@@ -892,7 +822,7 @@ class JourneyBuilderService:
                                     _workflow_registered = False
                                     # Emit executing agent_activity event
                                     _exec_emitter = AgentActivityEmitter(
-                                        workflow_id=_guard_wf_id
+                                        workflow_id=_approval_wf_id
                                     )
                                     yield _exec_emitter.executing_started(
                                         total_steps=_payload_step_count
@@ -1082,25 +1012,25 @@ class JourneyBuilderService:
                                     if not getattr(helper, "_hitl_intercepted", False):
                                         _done = (
                                             self._steps_completed_per_workflow.get(
-                                                _guard_wf_id, 0
+                                                _approval_wf_id, 0
                                             )
                                             + execution_counts["steps_completed"]
                                         )
                                         self._steps_completed_per_workflow[
-                                            _guard_wf_id
+                                            _approval_wf_id
                                         ] = _done
                                         _total = (
                                             self._total_payload_steps_per_workflow.get(
-                                                _guard_wf_id, 0
+                                                _approval_wf_id, 0
                                             )
                                         )
                                         logger.info(
-                                            f"Journey progress [{_guard_wf_id}]: "
+                                            f"Journey progress [{_approval_wf_id}]: "
                                             f"{_done}/{_total} steps completed"
                                         )
                                         if _total > 0 and _done >= _total:
                                             logger.info(
-                                                f"Full journey executed for workflow {_guard_wf_id}: "
+                                                f"Full journey executed for workflow {_approval_wf_id}: "
                                                 f"all {_total} steps completed across all runs."
                                             )
                                     # ────────────────────────────────────────────────────────
@@ -1142,10 +1072,10 @@ class JourneyBuilderService:
                                     # Only fires when the global tracker confirms ALL steps across
                                     # all partial runs are done — never on HITL intercept or partial runs.
                                     _total = self._total_payload_steps_per_workflow.get(
-                                        _guard_wf_id, 0
+                                        _approval_wf_id, 0
                                     )
                                     _done = self._steps_completed_per_workflow.get(
-                                        _guard_wf_id, 0
+                                        _approval_wf_id, 0
                                     )
                                     if (
                                         _total > 0
@@ -1155,7 +1085,7 @@ class JourneyBuilderService:
                                         # Transition APPROVED → COMPLETE now that the full journey is confirmed
                                         try:
                                             completed_wf = _planning_svc.complete(
-                                                _guard_wf_id
+                                                _approval_wf_id
                                             )
                                             yield _exec_emitter.executing_completed(
                                                 total_steps=execution_counts.get(
@@ -1165,7 +1095,7 @@ class JourneyBuilderService:
                                             yield _exec_emitter.journey_complete()
                                         except Exception as _complete_err:
                                             logger.warning(
-                                                f"Failed to transition workflow {_guard_wf_id} to COMPLETE: {_complete_err}"
+                                                f"Failed to transition workflow {_approval_wf_id} to COMPLETE: {_complete_err}"
                                             )
 
                                         logger.info(
@@ -1210,7 +1140,7 @@ class JourneyBuilderService:
                                     # Execution intent but payload missing — emit a clear error
                                     # rather than silently creating a new plan with "execute" as goal.
                                     logger.warning(
-                                        f"Execution intent detected for APPROVED workflow {_guard_wf_id} "
+                                        f"Execution intent detected for APPROVED workflow {_approval_wf_id} "
                                         f"but no execution_payload found in conversation history."
                                     )
                                     err_msg = (
@@ -1225,7 +1155,7 @@ class JourneyBuilderService:
                     except Exception as _exec_guard_err:
                         logger.warning(
                             "Execution guard failed for workflow %s — falling through: %s",
-                            _guard_wf_id,
+                            _approval_wf_id,
                             _exec_guard_err,
                             exc_info=True,
                         )
@@ -1240,8 +1170,7 @@ class JourneyBuilderService:
                     request, tenant_id
                 )
 
-                # Track whether this is the first turn for this workflow
-                _is_first_turn = False
+                # Resolve or create the workflow for this request.
                 if _existing_wf_id:
                     try:
                         wf = _planning_svc.get_workflow(_existing_wf_id)
@@ -1250,27 +1179,25 @@ class JourneyBuilderService:
                             wf = _planning_svc.create_workflow(
                                 goal=goal, tenant_id=tenant_id
                             )
-                            _is_first_turn = True
                     except WorkflowNotFoundError:
                         wf = _planning_svc.create_workflow(
                             goal=goal, tenant_id=tenant_id
                         )
-                        _is_first_turn = True
                 else:
                     wf = _planning_svc.create_workflow(goal=goal, tenant_id=tenant_id)
-                    _is_first_turn = True
 
                 # Register this workflow as the active one for the tenant
                 self._active_planning_workflows[tenant_id] = wf.id
 
                 _emitter = AgentActivityEmitter(workflow_id=wf.id)
 
-                # Emit activity events based on conversation stage
+                # Emit activity events based on conversation stage.
+                # No plan yet → this is the first planning turn (even if prior
+                # turns were greetings); plan exists → refining/context-gathering.
                 if wf.state == WorkflowState.THINKING:
-                    if _is_first_turn:
+                    if wf.plan is None:
                         yield _emitter.thinking_started()
                     else:
-                        # Subsequent context-gathering turn
                         yield _emitter.thinking_in_progress()
 
                 # Set model and inject journey_builder.md prompt.
@@ -1304,7 +1231,6 @@ class JourneyBuilderService:
 
                 # ── Context Builder: retrieve journey context from Enterprise Memory ──
                 _journey_phase = detect_journey_phase(
-                    is_first_turn=_is_first_turn,
                     replan_mode=_replan_mode,
                     workflow=wf,
                     messages=request.messages,
@@ -1319,33 +1245,47 @@ class JourneyBuilderService:
                     product_caller=product_caller,
                 )
 
-                # If indicative_journey and EM retrieval failed, inject signal and let the skill handle it
-                if (
-                    _journey_phase == JourneyPhase.INDICATIVE_JOURNEY
-                    and _context_result is not None
-                    and _context_result.retrieval_failed
-                ):
-                    _em_signal = (
-                        "[EM_UNAVAILABLE]"
-                        if _context_result.retrieval_failure_reason == "em_unreachable"
-                        else "[EM_NO_MATCH]"
-                    )
-                    logger.warning(
-                        "[CONTEXT_BUILDER] EM retrieval failed for indicative_journey "
-                        "(reason=%s) — injecting %s signal",
-                        _context_result.retrieval_failure_reason,
-                        _em_signal,
-                    )
+                # If indicative_journey and Method1 did not return a valid sa_plan,
+                # inject the appropriate error signal and stop. Covers:
+                #   - Hard failures (EM unreachable)          → [EM_UNAVAILABLE]
+                #   - Soft failures (no matching sa_plan)     → [EM_NO_MATCH]
+                # Non-Method1 context-gathering flow has been removed.
+                _em_signal: str | None = None
+                if _journey_phase == JourneyPhase.INDICATIVE_JOURNEY and _context_result is not None:
+                    if _context_result.retrieval_failed:
+                        _em_signal = (
+                            "[EM_UNAVAILABLE]"
+                            if _context_result.retrieval_failure_reason == "em_unreachable"
+                            else "[EM_NO_MATCH]"
+                        )
+                        logger.warning(
+                            "[CONTEXT_BUILDER] EM retrieval failed for indicative_journey "
+                            "(reason=%s) — injecting %s signal",
+                            _context_result.retrieval_failure_reason,
+                            _em_signal,
+                        )
+                    elif _context_result.method_one_retrieval and not _context_result.has_sa_plan:
+                        _em_signal = "[EM_NO_MATCH]"
+                        logger.warning(
+                            "[CONTEXT_BUILDER] Method1 returned no sa_plan for indicative_journey "
+                            "— injecting [EM_NO_MATCH] (non-Method1 flow is disabled)"
+                        )
+
+                if _em_signal is not None:
                     # Load skill first, THEN inject signal so it appears AFTER the 56K skill content
                     # (LLMs attend better to context near the end of the system prompt)
                     await self._process_documents(request, tenant_config, subject_token)
                     self._inject_passthrough_prompt(request)
                     DocumentProcessor.inject_journey_context(request, _em_signal)
+                    # Keep MCP tools enabled so the LLM can still use the Method1 MCP tool
+                    # directly as a fallback, or generate a plan from its own knowledge.
+                    # Disabling them here forced the LLM into context-gathering with no
+                    # way out when EM was unreachable.
                     _connector = MCPConnector(
                         tenant_config=tenant_config,
                         transaction_id=transaction_id,
                         product_caller=product_caller,
-                        include_mcp_tools=False,
+                        include_mcp_tools=not _replan_mode,
                     )
                     _response_builder = StreamResponseBuilder(
                         tenant_id=tenant_id,

@@ -143,12 +143,12 @@
         "base_url": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com",
         "endpoints": {
           "execute": {
-            "path": "/api/mixquery"
+            "path": "/api/query"
           }
         },
         "http_method": "POST",
         "headers": {
-          "Content-Type": "multipart/form-data",
+          "Content-Type": "application/json",
           "Accept": "application/json",
           "X-API-KEY": "ihagentkey123"
         },
