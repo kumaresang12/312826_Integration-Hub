@@ -27,20 +27,28 @@ data:
 
   # Authentication
   ENABLE_API_KEY_AUTH: "true"
+  PINKFISH_API_URL: 'https://app-api.app.pinkfish.ai'
+  PINKFISH_MCP_URL: 'https://mcp.app.pinkfish.ai'
+  PINKFISH_API_KEY: 'pf_live_uhjmigsl8o3dd7dbphg1cxzj31kd9rr2'
+  PINKFISH_ORG_ID: '133738997602'
+  PINKFISH_SERVER: 'salesforce'
+  PINKFISH_TOKEN: ''
+  PINKFISH_SALESFORCE_PCID: 'ySICTJXxWfAvoNT2eJJD'
+  PINKFISH_EXCEL_PCID: 'nhDoJDxvEHJ8QVp7YKyz'
 
   # Document API Configuration
   DOCUMENT_API_BASE_URL: "https://devops11.riai-le.accenture.com/riai/enterprise-memory"
   DOCUMENT_API_LANGUAGE: "en"
-  DOCUMENT_API_CLASSIFICATION_CONTEXT: "sop"
+  DOCUMENT_API_CLASSIFICATION_CONTEXT: "method1"
   DOCUMENT_API_TENANT_ID: "emtenant1"
 
   KEYCLOAK_URL: "https://devops11.riai-le.accenture.com/keycloak"
   KEYCLOAK_REALM: "riai-sec"
-  KEYCLOAK_TOKEN_AUDIENCE: "integration-hub-backend-core"
+  KEYCLOAK_TOKEN_AUDIENCE: "canvas-backend-core"
 
   # Hub service client — used for OBO token exchange only
 
-  KEYCLOAK_CLIENT_ID: "integration-hub-backend-core"
+  KEYCLOAK_CLIENT_ID: "canvas-backend-core"
   KEYCLOAK_VERIFY_SSL: "true"
   # Allowed downstream audiences for token exchange
 
@@ -61,6 +69,7 @@ data:
   IH_EXTENDED_THINKING_BUDGET_TOKENS: "1024"
   IH_EXTENDED_THINKING_DISPLAY: "summarized"
   IH_EXTENDED_THINKING_MODELS: "claude-3-7-sonnet,sonnet-4,opus-4,haiku-4,sonnat"
+  AGENT_SOURCE: "registry"
 
   # Agentic Mode
   AGENTIC_MODE_ENABLED: "true"
@@ -77,7 +86,7 @@ data:
   INTEGRATION_HUB_PLACEHOLDER_MODEL: "integration-hub"
 
   # Auth Configuration
-  AUTH_METHOD: "api_key"
+  AUTH_METHOD: "keycloak"
   ANTHROPIC_API_KEY: "sk-12345"
   X_API_KEYS: "demo-api-key-123,test-key-456,riai-dev-key-2026-c9d5a3f7"
   DOCUMENT_API_KEY: "APIkey"

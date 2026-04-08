@@ -1,0 +1,26 @@
+services:
+  pinkfish-hub:
+    build:
+      context: ..
+      dockerfile: utils/Dockerfile.pinkfish
+    image: integration-hub-pinkfish:latest
+    container_name: integration-hub-pinkfish
+    ports:
+      - "8787:8787"
+    environment:
+      - INTEGRATION_HUB_HOST=${INTEGRATION_HUB_HOST:-0.0.0.0}
+      - INTEGRATION_HUB_PORT=${INTEGRATION_HUB_PORT:-8787}
+      - PINKFISH_API_URL=${PINKFISH_API_URL:-https://app-api.app.pinkfish.ai}
+      - PINKFISH_MCP_URL=${PINKFISH_MCP_URL:-https://mcp.app.pinkfish.ai}
+      - PINKFISH_API_KEY=${PINKFISH_API_KEY:-}
+      - PINKFISH_ORG_ID=${PINKFISH_ORG_ID:-}
+      - PINKFISH_SALESFORCE_PCID=${PINKFISH_SALESFORCE_PCID:-}
+      - PINKFISH_EXCEL_PCID=${PINKFISH_EXCEL_PCID:-}
+      - PINKFISH_SERVERS=${PINKFISH_SERVERS:-web-search,web-scraping,pinkfish-sidekick,salesforce,microsoft-excel}
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8787/docs', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
