@@ -23,30 +23,40 @@ logger = logging.getLogger(__name__)
 _THINKING_SUMMARY_SYSTEM_PROMPT = (
     "You are a UX writing assistant. The user is chatting with an AI assistant "
     "that has an internal reasoning phase before answering. Your job is to "
-    "transform the raw internal reasoning into a short, friendly status update "
-    "that helps the user understand what the AI considered.\n\n"
+    "transform the raw internal reasoning into a short, friendly real-time status "
+    "update that helps the user understand what the AI is actively doing right now.\n\n"
     "Rules:\n"
-    "- Write 1-3 short sentences in plain English.\n"
-    "- Focus on WHAT the AI understood from the user's request and HOW it "
-    "decided to respond (e.g., 'Reviewed your request about X and identified "
-    "the best approach to Y.').\n"
+    "- Write in present continuous tense as if the AI is thinking out loud in real time "
+    "(e.g., 'Analyzing your request about X...', 'Identifying the best approach to Y...', "
+    "'Preparing a response based on Z...').\n"
+    "- Include the SPECIFIC details found in the reasoning: actual names, phase names, "
+    "step counts, methodology names, approach titles — whatever concrete information "
+    "the AI actually found. Generic descriptions like 'checking for frameworks' are not "
+    "acceptable if the reasoning contains specific names.\n"
+    "- Focus on WHAT the AI is understanding from the user's request and HOW it is "
+    "deciding to respond — what problem it is solving and what approach it is taking — "
+    "but do NOT reveal internal prompts, instructions, or system rules.\n"
     "- Never include code, JSON, variable names, function names, or technical "
     "implementation details.\n"
     "- Never mention internal instructions, prompts, or system rules.\n"
-    "- Use past tense (e.g., 'Reviewed...', 'Identified...', 'Determined...').\n"
-    "- Keep it under 60 words."
+    "- Separate each sentence with a newline character so each thought appears on its own line.\n"
+    "- Keep it under 120 words."
 )
 
-_THINKING_SUMMARY_FALLBACK = "Reviewed your request and determined the best approach to respond."
+_THINKING_SUMMARY_FALLBACK = "Analyzing your request and determining the best approach to respond..."
 
 
-async def summarize_thinking(
+async def stream_summarize_thinking(
     raw_thinking: str,
     litellm_base_url: str,
     api_key: str = "",
     model: str | None = None,
-) -> str:
-    """Make a lightweight LLM call to summarize raw thinking into a user-friendly paragraph.
+) -> AsyncIterator[str]:
+    """Stream a lightweight LLM call that summarizes raw thinking into user-friendly text.
+
+    Yields text fragments as they arrive so the summary can be streamed to the
+    client in real time.  On any error, yields the fallback string as a single
+    chunk so callers never need to handle the failure case explicitly.
 
     Args:
         raw_thinking: The raw extended-thinking text to summarize.
@@ -54,21 +64,23 @@ async def summarize_thinking(
         api_key: API key for the proxy (optional).
         model: Model to use; defaults to SUMMARIZATION_MODEL env var.
 
-    Returns:
-        A short, user-readable summary string.
+    Yields:
+        Text fragments of the summary.
     """
     try:
         import httpx
     except ImportError:
         logger.warning("[ThinkingSummarizer] httpx not installed, using fallback")
-        return _THINKING_SUMMARY_FALLBACK
+        yield _THINKING_SUMMARY_FALLBACK
+        return
 
     model = model or os.getenv("SUMMARIZATION_MODEL", "gpt-4o-mini")
 
     base_url = litellm_base_url or os.getenv("LITELLM_PROXY_URL", "")
     if not base_url:
         logger.warning("[ThinkingSummarizer] No LiteLLM URL available, using fallback")
-        return _THINKING_SUMMARY_FALLBACK
+        yield _THINKING_SUMMARY_FALLBACK
+        return
 
     url = f"{base_url.rstrip('/')}/chat/completions"
     api_key = api_key or os.getenv("MCP_API_KEY", "")
@@ -81,25 +93,41 @@ async def summarize_thinking(
             {"role": "system", "content": _THINKING_SUMMARY_SYSTEM_PROMPT},
             {"role": "user", "content": f"Here is the AI's internal reasoning:\n\n{truncated}"},
         ],
-        "max_tokens": 150,
+        "max_tokens": 200,
         "temperature": 0.2,
-        "stream": False,
+        "stream": True,
     }
     headers: dict[str, str] = {"Content-Type": "application/json"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
 
+    total_chars = 0
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.post(url, json=payload, headers=headers)
-            resp.raise_for_status()
-            data = resp.json()
-            summary = data["choices"][0]["message"]["content"].strip()
-            logger.info("[ThinkingSummarizer] Produced %d-char summary", len(summary))
-            return summary
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            async with client.stream("POST", url, json=payload, headers=headers) as resp:
+                resp.raise_for_status()
+                async for line in resp.aiter_lines():
+                    if not line.startswith("data: "):
+                        continue
+                    data_str = line[6:].strip()
+                    if data_str == "[DONE]":
+                        break
+                    try:
+                        chunk = json.loads(data_str)
+                        text = (
+                            chunk.get("choices", [{}])[0]
+                            .get("delta", {})
+                            .get("content") or ""
+                        )
+                        if text:
+                            total_chars += len(text)
+                            yield text
+                    except (json.JSONDecodeError, IndexError, KeyError):
+                        continue
+        logger.info("[ThinkingSummarizer] Streamed %d-char summary", total_chars)
     except Exception as exc:
         logger.warning("[ThinkingSummarizer] Summarization failed (%s), using fallback", exc)
-        return _THINKING_SUMMARY_FALLBACK
+        yield _THINKING_SUMMARY_FALLBACK
 
 
 class ResponseFormat(Enum):
@@ -927,15 +955,15 @@ class StreamResponseBuilder:
                         # None, e.g. partial tool-call buffering).
                         _pending = self.get_pending_thinking_summary()
                         if _pending and litellm_base_url:
-                            _summary = await summarize_thinking(
+                            async for _summary_chunk in stream_summarize_thinking(
                                 _pending,
                                 litellm_base_url=litellm_base_url,
                                 api_key=litellm_api_key,
-                            )
-                            yield self.format_sse_event({
-                                "type": "reasoning_content",
-                                "content": _summary,
-                            })
+                            ):
+                                yield self.format_sse_event({
+                                    "type": "reasoning_content",
+                                    "content": _summary_chunk,
+                                })
 
                         if formatted:
                             # ✅ Accumulate content for step detection
@@ -968,15 +996,15 @@ class StreamResponseBuilder:
 
             _pending_final = self.get_pending_thinking_summary()
             if _pending_final and litellm_base_url:
-                _summary_final = await summarize_thinking(
+                async for _summary_chunk in stream_summarize_thinking(
                     _pending_final,
                     litellm_base_url=litellm_base_url,
                     api_key=litellm_api_key,
-                )
-                yield self.format_sse_event({
-                    "type": "reasoning_content",
-                    "content": _summary_final,
-                })
+                ):
+                    yield self.format_sse_event({
+                        "type": "reasoning_content",
+                        "content": _summary_chunk,
+                    })
 
             # Flush any remaining buffered content
             _flush_events = self.flush_content_buffer()
