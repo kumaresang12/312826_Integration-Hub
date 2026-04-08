@@ -238,20 +238,27 @@ def format_step_event_as_sse(event: StepEvent, tenant_id: str) -> str:
                     "metadata": event.result.metadata,
                 }
                 if event.result.output:
-                    lifecycle_event["step_output"] = event.result.output
                     # Only orchestrator-001 (universal_provider / Polymorphic Agent) returns
                     # a combined JSON envelope {"html_content": ..., "md_content": ...}.
-                    # Framework agents (devops11) return plain MD strings — do NOT attempt
-                    # to JSON-parse their output.
+                    # Framework agents (devops11) return plain MD strings.
+                    # For orchestrator-001: extract both fields, and set step_output to
+                    # md_content so the frontend receives consistent plain-text for storage
+                    # while html_content is available separately for rich rendering.
                     if step.matched_agent_id == "orchestrator-001":
                         try:
                             _parsed = json.loads(event.result.output)
-                            if isinstance(_parsed, dict) and "md_content" in _parsed:
-                                lifecycle_event["md_content"] = _parsed["md_content"]
-                                if "html_content" in _parsed:
-                                    lifecycle_event["html_content"] = _parsed["html_content"]
+                            if isinstance(_parsed, dict):
+                                _md = _parsed.get("md_content", "")
+                                _html = _parsed.get("html_content", "")
+                                lifecycle_event["step_output"] = _md or _html
+                                if _md:
+                                    lifecycle_event["md_content"] = _md
+                                if _html:
+                                    lifecycle_event["html_content"] = _html
                         except (json.JSONDecodeError, TypeError):
-                            pass
+                            lifecycle_event["step_output"] = event.result.output
+                    else:
+                        lifecycle_event["step_output"] = event.result.output
 
             logger.info(
                 "SSE emit: %s | step_id=%s step_number=%s step_name=%s "
