@@ -98,6 +98,7 @@ class AgenticOrchestrator:
         # api_key intentionally omitted — MCPExecutor resolves via MCP_API_KEY env var
         self.mcp_executor = MCPExecutor(
             litellm_proxy_url=tenant_config.litellm_proxy_url,
+            allowed_server_ids=tenant_config.mcp_server_urls,
         )
 
         # Tool call handler (approval checks, execution, decision responses)

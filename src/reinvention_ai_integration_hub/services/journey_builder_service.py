@@ -127,15 +127,23 @@ class JourneyBuilderService:
         self._active_planning_workflows: dict[str, str] = {}
 
         # Initialize workflow repository (Postgres) once and reuse across requests.
-        try:
-            self.workflow_repo = SQLAlchemyWorkflowRepository()
-            logger.info("[JOURNEY_BUILDER] SQLAlchemyWorkflowRepository initialized")
-        except Exception as e:
-            logger.warning(
-                "[JOURNEY_BUILDER] Failed to initialize SQLAlchemyWorkflowRepository, falling back to in-memory: %s",
-                e,
+        # Skip DB connection entirely in mock/local mode to avoid timeouts.
+        mock_mode = os.getenv("MOCK_CONFIG", "false").lower().strip() == "true"
+        if mock_mode:
+            logger.info(
+                "[JOURNEY_BUILDER] MOCK_CONFIG=true — skipping SQLAlchemyWorkflowRepository"
             )
             self.workflow_repo = None
+        else:
+            try:
+                self.workflow_repo = SQLAlchemyWorkflowRepository()
+                logger.info("[JOURNEY_BUILDER] SQLAlchemyWorkflowRepository initialized")
+            except Exception as e:
+                logger.warning(
+                    "[JOURNEY_BUILDER] Failed to initialize SQLAlchemyWorkflowRepository, falling back to in-memory: %s",
+                    e,
+                )
+                self.workflow_repo = None
 
     def _inject_passthrough_prompt(self, request: ChatCompletionRequest) -> None:
         """Inject MCP passthrough system prompt into the request messages"""
@@ -268,6 +276,38 @@ class JourneyBuilderService:
                     ),
                 )
             request.model = chosen_model
+
+            # ── Project Context: parse, clean, inject metadata & retrieve docs ──
+            _project_ctx = ContextBuilderService.parse_project_context(
+                request.messages
+            )
+            if _project_ctx:
+                for _msg in request.messages:
+                    if (
+                        _msg.role == "user"
+                        and isinstance(_msg.content, str)
+                        and "<!-- PROJECT_CONTEXT" in _msg.content
+                    ):
+                        _msg.content = (
+                            ContextBuilderService.clean_project_context_from_content(
+                                _msg.content
+                            )
+                        )
+                DocumentProcessor.inject_project_context(request, _project_ctx)
+                if _project_ctx.documents:
+                    _proj_doc_ctx = (
+                        await self._context_builder.retrieve_project_documents(
+                            _project_ctx,
+                            request.messages,
+                            subject_token=subject_token,
+                            transaction_id=transaction_id,
+                            product_caller=product_caller,
+                        )
+                    )
+                    if _proj_doc_ctx:
+                        DocumentProcessor.inject_journey_context(
+                            request, _proj_doc_ctx
+                        )
 
             # ✅ Process documents if provided - retrieve from third-party API and inject
             # Pass tenant_config so document service can use tenant's LiteLLM for summarization
@@ -1275,6 +1315,48 @@ class JourneyBuilderService:
                 _eval_pending = False
                 _eval_phase: EvaluationPhase | None = None
                 _eval_with_context: str | None = None
+
+                # ── Project Context: parse, clean, inject metadata & retrieve docs ──
+                _project_ctx = ContextBuilderService.parse_project_context(
+                    request.messages
+                )
+                if _project_ctx:
+                    # Clean PROJECT_CONTEXT block from user messages so it
+                    # does not pollute search queries or LLM input.
+                    for _msg in request.messages:
+                        if (
+                            _msg.role == "user"
+                            and isinstance(_msg.content, str)
+                            and "<!-- PROJECT_CONTEXT" in _msg.content
+                        ):
+                            _msg.content = (
+                                ContextBuilderService.clean_project_context_from_content(
+                                    _msg.content
+                                )
+                            )
+
+                    # Inject project metadata into system prompt (always)
+                    DocumentProcessor.inject_project_context(request, _project_ctx)
+
+                    # Retrieve project document context via EM API
+                    if _project_ctx.documents:
+                        _proj_doc_ctx = (
+                            await self._context_builder.retrieve_project_documents(
+                                _project_ctx,
+                                request.messages,
+                                subject_token=subject_token,
+                                transaction_id=transaction_id,
+                                product_caller=product_caller,
+                            )
+                        )
+                        if _proj_doc_ctx:
+                            DocumentProcessor.inject_journey_context(
+                                request, _proj_doc_ctx
+                            )
+                            logger.info(
+                                "[PROJECT_CONTEXT] Project document context injected — %d chars",
+                                len(_proj_doc_ctx),
+                            )
 
                 # ── Context Builder: retrieve journey context from Enterprise Memory ──
                 _journey_phase = detect_journey_phase(
@@ -2519,6 +2601,7 @@ class JourneyBuilderService:
 
             executor = MCPExecutor(
                 litellm_proxy_url=tenant_config.litellm_proxy_url,
+                allowed_server_ids=tenant_config.mcp_server_urls,
                 # api_key intentionally omitted — resolved via MCP_API_KEY env var
             )
             mcp_result = await asyncio.wait_for(

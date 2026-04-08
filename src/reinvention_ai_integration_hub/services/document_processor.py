@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Optional
 from fastapi import HTTPException
 from helpers.claude_skill_loader import load_journey_builder_skill
 from models.chat_completion import ChatCompletionRequest, ChatMessage
+from models.context_builder import ProjectContext
 from services.document_retrieval_service import get_document_retrieval_service
 
 if TYPE_CHECKING:
@@ -382,4 +383,77 @@ class DocumentProcessor:
         logger.info(
             "[CONTEXT_BUILDER] Journey context preview (first 500 chars):\n%s",
             journey_context[:500],
+        )
+
+    @staticmethod
+    def inject_project_context(
+        request: ChatCompletionRequest,
+        project_context: ProjectContext,
+    ) -> None:
+        """Inject project context metadata into the system prompt.
+
+        The project context block is prepended to (or inserted as) the system
+        message so the LLM is aware of project-level information on every turn.
+        When a client name is present the block instructs the LLM to skip
+        asking for it during context gathering.
+        """
+        parts: list[str] = [
+            "[PROJECT CONTEXT START]",
+            f"Project Name: {project_context.project_name}",
+        ]
+        if project_context.project_id:
+            parts.append(f"Project ID: {project_context.project_id}")
+        parts.append(f"Description: {project_context.description}")
+        if project_context.client:
+            parts.append(f"Client: {project_context.client}")
+        if project_context.industry:
+            parts.append(f"Industry: {', '.join(project_context.industry)}")
+        # When client AND industry are already known, instruct the LLM to skip
+        # context-gathering questions that duplicate this information.
+        known_fields: list[str] = []
+        if project_context.client:
+            known_fields.append("client/account name")
+        if project_context.industry:
+            known_fields.append("industry")
+        if known_fields:
+            fields_str = " and ".join(known_fields)
+            parts.append(
+                f"NOTE: The {fields_str} is already known from the project context. "
+                f"Do NOT ask the user for {fields_str} during context gathering. "
+                "Skip any context-gathering questions whose answers are already "
+                "provided above and proceed to the next unanswered question."
+            )
+        parts.append("[PROJECT CONTEXT END]")
+
+        project_block = "\n".join(parts)
+
+        if not request.messages:
+            request.messages.insert(
+                0, ChatMessage(role="system", content=project_block)
+            )
+            return
+
+        has_system = any(msg.role == "system" for msg in request.messages)
+        if has_system:
+            for msg in request.messages:
+                if msg.role == "system":
+                    existing = msg.content or ""
+                    if isinstance(existing, str):
+                        msg.content = f"{project_block}\n\n{existing}"
+                    elif isinstance(existing, list):
+                        existing.insert(
+                            0, {"type": "text", "text": project_block}
+                        )
+                        msg.content = existing
+                    else:
+                        msg.content = project_block
+                    break
+        else:
+            request.messages.insert(
+                0, ChatMessage(role="system", content=project_block)
+            )
+
+        logger.info(
+            "[PROJECT_CONTEXT] Injected %d chars of project context into system prompt",
+            len(project_block),
         )

@@ -12,7 +12,15 @@ class TenantConfig(BaseModel):
     tenant_name: str = Field(..., description="Tenant name")
     litellm_proxy_url: str = Field(..., description="LiteLLM proxy URL")
     litellm_api_key: Optional[str] = Field(None, description="API key for proxy")
-    mcp_server_urls: List[str] = Field(default_factory=list, description="List of MCP server URLs")
+    mcp_server_urls: List[str] = Field(
+        default_factory=list,
+        description=(
+            "List of MCP server IDs (UUIDs) that this tenant is allowed to use. "
+            "When non-empty, only tools belonging to these servers are injected "
+            "into LLM payloads. An empty list means all discovered tools are available. "
+            "(Field retains its legacy name for DB-column compatibility.)"
+        ),
+    )
     enable_fallback_agent: bool = Field(default=True, description="Enable fallback agent for unmatched steps")
     fallback_agent_id: Optional[str] = Field(None, description="Agent ID to use as fallback (if enable_fallback_agent is True)")
     
