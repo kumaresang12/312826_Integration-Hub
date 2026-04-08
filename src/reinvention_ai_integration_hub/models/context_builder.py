@@ -192,6 +192,25 @@ class RetrievalTriggers(BaseModel):
 # ---------------------------------------------------------------------------
 
 
+class ProjectContextConfig(BaseModel):
+    """Configuration for project-level context — always mandatory across all phases.
+
+    Unlike strategy-based ``context_sources``, the project context is not
+    subject to the retrieval strategy or phase triggers.  When a project
+    context block is present in the user's message, this config governs
+    how the associated project documents are retrieved from Enterprise Memory.
+    """
+
+    enabled: bool = Field(
+        default=True,
+        description="Toggle project context handling on/off.",
+    )
+    enterprise_memory: EnterpriseMemorySourceConfig = Field(
+        default=None,
+        description="Enterprise Memory settings for retrieving project documents.",
+    )
+
+
 class ContextBuilderConfig(BaseModel):
     """Root configuration for the Context Builder.
 
@@ -222,7 +241,14 @@ class ContextBuilderConfig(BaseModel):
     )
     context_sources: list[ContextSourceConfig] = Field(
         default_factory=list,
-        description="Ordered list of Enterprise Memory sources.",
+        description="Ordered list of Enterprise Memory sources (strategy-based).",
+    )
+    project_context: ProjectContextConfig = Field(
+        default_factory=ProjectContextConfig,
+        description=(
+            "Project-level context config — always mandatory across all phases. "
+            "Not subject to retrieval strategy or priority ordering."
+        ),
     )
 
     def sources_for_phase(self, phase: JourneyPhase) -> list[ContextSourceConfig]:
@@ -240,6 +266,34 @@ class ContextBuilderConfig(BaseModel):
 # ---------------------------------------------------------------------------
 # Result container returned by the Context Builder
 # ---------------------------------------------------------------------------
+
+
+# ---------------------------------------------------------------------------
+# Project Context — parsed from <!-- PROJECT_CONTEXT --> blocks in user messages
+# ---------------------------------------------------------------------------
+
+
+class ProjectDocument(BaseModel):
+    """A document reference within project context."""
+
+    ingestion_id: str = Field(
+        ...,
+        description="Enterprise Memory ingestion ID for this document.",
+    )
+
+
+class ProjectContext(BaseModel):
+    """Parsed project context from the UI/client ``<!-- PROJECT_CONTEXT -->`` block."""
+
+    project_name: str = Field(default="", description="Name of the project.")
+    project_id: str = Field(default="", description="Unique project identifier (mapped to source_id in EM API).")
+    description: str = Field(default="", description="Project description.")
+    client: str = Field(default="", description="Client / account name.")
+    industry: list[str] = Field(default_factory=list, description="Industry tags.")
+    documents: list[ProjectDocument] = Field(
+        default_factory=list,
+        description="Documents attached to the project (with ingestion IDs).",
+    )
 
 
 class RetrievedContext(BaseModel):

@@ -23,6 +23,7 @@ import logging
 import os
 import re
 import uuid
+from collections import OrderedDict
 from pathlib import Path
 from typing import TYPE_CHECKING, Optional
 
@@ -33,6 +34,7 @@ from models.context_builder import (
     ContextBuildResult,
     ContextSourceConfig,
     JourneyPhase,
+    ProjectContext,
     RetrievalStrategy,
     RetrievedContext,
 )
@@ -123,16 +125,19 @@ def detect_journey_phase(
 
     Decision tree (evaluated top-to-bottom, first match wins):
       1. ``replan_mode`` is True → REPLAN
-      2. ``is_first_turn`` (and no workflow yet) → INDICATIVE_JOURNEY
+      2. No plan exists yet (workflow is None or has no plan) → INDICATIVE_JOURNEY
+         (covers both the first turn and a follow-up after a greeting-only turn)
       3. Last assistant message contains a context-gathering form → CONTEXT_GATHERING
       4. Workflow has a plan → REFINED_JOURNEY
-      5. Otherwise (no plan yet, but context gathering in progress) → CONTEXT_GATHERING
+      5. Otherwise → CONTEXT_GATHERING
     """
     if replan_mode:
         return JourneyPhase.REPLAN
 
-    # Only treat as INDICATIVE_JOURNEY on the actual first turn
-    if is_first_turn and (workflow is None or workflow.plan is None):
+    # No plan produced yet → still in the indicative-journey phase.
+    # This covers: (a) actual first turn, (b) follow-up after a greeting-only
+    # turn where no plan was generated.
+    if workflow is None or workflow.plan is None:
         return JourneyPhase.INDICATIVE_JOURNEY
 
     # Check if assistant is asking context-gathering questions
@@ -204,6 +209,12 @@ class ContextBuilderService:
 
     def __init__(self, config: ContextBuilderConfig | None = None):
         self._config = config or load_context_builder_config()
+        # Cache for project document context keyed by frozenset of ingestion IDs.
+        # Once retrieved, project documents don't change mid-conversation, so we
+        # avoid redundant EM API calls on subsequent turns.
+        # Bounded to 128 entries — oldest evicted on overflow.
+        self._project_doc_cache: OrderedDict[frozenset[str], str] = OrderedDict()
+        self._project_doc_cache_max = 128
 
     @property
     def config(self) -> ContextBuilderConfig:
@@ -366,6 +377,182 @@ class ContextBuilderService:
 
         return " ".join(user_texts[-3:])[:1000]
 
+    # -- project context parsing ---------------------------------------------
+
+    _PROJECT_CONTEXT_RE = re.compile(
+        r"<!--\s*PROJECT_CONTEXT\s*-->\s*(.*?)\s*<!--\s*PROJECT_CONTEXT_END\s*-->",
+        re.DOTALL,
+    )
+
+    @staticmethod
+    def parse_project_context(messages: list[ChatMessage]) -> ProjectContext | None:
+        """Extract ``<!-- PROJECT_CONTEXT -->`` JSON from user messages.
+
+        Scans all user messages (earliest first) for the HTML-comment-wrapped
+        JSON block sent by the UI.  Returns a ``ProjectContext`` on success,
+        or ``None`` if no block is found or parsing fails.
+        """
+        for msg in messages:
+            if msg.role != "user":
+                continue
+            content = msg.text_content
+            if not content:
+                continue
+            match = ContextBuilderService._PROJECT_CONTEXT_RE.search(content)
+            if match:
+                try:
+                    data = json.loads(match.group(1))
+                    ctx = ProjectContext(**data)
+                    logger.info(
+                        "[PROJECT_CONTEXT] Parsed — project=%s, client=%s, docs=%d",
+                        ctx.project_name,
+                        ctx.client,
+                        len(ctx.documents),
+                    )
+                    return ctx
+                except (json.JSONDecodeError, Exception) as exc:
+                    logger.warning(
+                        "[PROJECT_CONTEXT] Failed to parse PROJECT_CONTEXT block: %s",
+                        exc,
+                    )
+        return None
+
+    @staticmethod
+    def clean_project_context_from_content(content: str) -> str:
+        """Strip ``<!-- PROJECT_CONTEXT -->`` block and ``<!-- USER_PROMPT_START -->``
+        marker from a message's content, leaving only the user's actual prompt.
+        """
+        cleaned = ContextBuilderService._PROJECT_CONTEXT_RE.sub("", content)
+        cleaned = re.sub(r"<!--\s*USER_PROMPT_START\s*-->", "", cleaned)
+        return cleaned.strip()
+
+    # -- project document retrieval ------------------------------------------
+
+    async def retrieve_project_documents(
+        self,
+        project_context: ProjectContext,
+        messages: list[ChatMessage],
+        subject_token: str | None = None,
+        transaction_id: str | None = None,
+        product_caller: str | None = None,
+    ) -> str:
+        """Retrieve project document context from Enterprise Memory using ingestion IDs.
+
+        Uses the top-level ``project_context`` config (mandatory, not
+        subject to retrieval strategy or priority).  Calls the EM retrieval
+        API for each ingestion ID in the project context.  Returns a
+        formatted context block using ``llm_response`` from each retrieval
+        result, or an empty string if nothing was retrieved.
+
+        Results are cached by the set of ingestion IDs so that subsequent
+        turns within the same conversation reuse the cached context without
+        making redundant EM API calls.
+        """
+        if not project_context.documents:
+            return ""
+
+        # --- cache lookup (keyed by ingestion ID set) -----------------------
+        cache_key = frozenset(doc.ingestion_id for doc in project_context.documents)
+        cached = self._project_doc_cache.get(cache_key)
+        if cached is not None:
+            # Move to end so LRU eviction works correctly
+            self._project_doc_cache.move_to_end(cache_key)
+            logger.info(
+                "[PROJECT_CONTEXT] Cache hit — returning %d chars (key=%s)",
+                len(cached),
+                list(cache_key)[:3],
+            )
+            return cached
+
+        pc_cfg = self._config.project_context
+        if not pc_cfg.enabled or pc_cfg.enterprise_memory is None:
+            logger.warning(
+                "[PROJECT_CONTEXT] project_context is disabled or has no EM config — "
+                "skipping document retrieval"
+            )
+            return ""
+
+        # Build a synthetic ContextSourceConfig so we can reuse _retrieve_from_source
+        source = ContextSourceConfig(
+            name="project_documents",
+            enabled=True,
+            priority=1,
+            applicable_phases=list(JourneyPhase),
+            requires_synthesis=False,
+            enterprise_memory=pc_cfg.enterprise_memory,
+        )
+
+        # For project document retrieval, prefer the project description/name
+        # over the user's conversational message (which may be a generic greeting
+        # or save confirmation like "The project has been successfully saved.").
+        search_query = (
+            project_context.description
+            or project_context.project_name
+            or self._build_search_query(messages)
+        )
+
+        em_token = self._exchange_token(subject_token, [source])
+
+        results: list[RetrievedContext] = []
+        for doc in project_context.documents:
+            result = await self._retrieve_from_source(
+                source,
+                search_query,
+                em_token,
+                transaction_id,
+                product_caller,
+                ingestion_id=doc.ingestion_id,
+                source_id=project_context.project_id or None,
+            )
+            if result and (result.llm_response or result.chunks):
+                results.append(result)
+                logger.info(
+                    "[PROJECT_CONTEXT] Retrieved doc ingestion_id=%s — "
+                    "llm_response=%d chars, chunks=%d",
+                    doc.ingestion_id,
+                    len(result.llm_response) if result.llm_response else 0,
+                    len(result.chunks),
+                )
+
+        if not results:
+            logger.info("[PROJECT_CONTEXT] No document content retrieved from EM")
+            return ""
+
+        parts: list[str] = ["[PROJECT DOCUMENTS CONTEXT START]"]
+        for result in results:
+            if result.llm_response:
+                parts.append(result.llm_response)
+            elif result.chunks:
+                for chunk in result.chunks:
+                    text = (
+                        chunk.get("chunk_text")
+                        or chunk.get("text")
+                        or chunk.get("content")
+                        or ""
+                    )
+                    if text:
+                        parts.append(text.strip())
+        parts.append("[PROJECT DOCUMENTS CONTEXT END]")
+
+        formatted = "\n\n".join(parts)
+        logger.info(
+            "[PROJECT_CONTEXT] Document context ready — %d source(s), %d chars",
+            len(results),
+            len(formatted),
+        )
+
+        # --- cache write ----------------------------------------------------
+        self._project_doc_cache[cache_key] = formatted
+        if len(self._project_doc_cache) > self._project_doc_cache_max:
+            self._project_doc_cache.popitem(last=False)  # evict oldest
+        logger.info(
+            "[PROJECT_CONTEXT] Cached result (key=%s, cache_size=%d)",
+            list(cache_key)[:3],
+            len(self._project_doc_cache),
+        )
+
+        return formatted
+
     # -- token exchange ------------------------------------------------------
 
     @staticmethod
@@ -465,8 +652,15 @@ class ContextBuilderService:
         token: str | None,
         transaction_id: str | None,
         product_caller: str | None,
+        ingestion_id: str | None = None,
+        source_id: str | None = None,
     ) -> RetrievedContext | None:
-        """Call Enterprise Memory ``POST /v1/retrieval`` for a single source."""
+        """Call Enterprise Memory ``POST /v1/retrieval`` for a single source.
+
+        When *ingestion_id* is provided it is included in the payload so the
+        retrieval is scoped to a specific ingested document.  When *source_id*
+        is provided (mapped from project_id) it is also included.
+        """
         em = source.enterprise_memory
         url = f"{em.base_url.rstrip('/')}/v1/retrieval"
 
@@ -494,6 +688,14 @@ class ContextBuilderService:
         # Add method_one_retrieval flag if this is a Method One source
         if em.method_one_retrieval:
             payload["method_one_retrieval"] = True
+
+        # Add ingestion_id when retrieving a specific document (project docs)
+        if ingestion_id:
+            payload["ingestion_id"] = ingestion_id
+
+        # Add source_id (mapped from project_id) when available
+        if source_id:
+            payload["source_id"] = source_id
 
         # Log API request in debug mode for Method One calls
         if em.method_one_retrieval:
