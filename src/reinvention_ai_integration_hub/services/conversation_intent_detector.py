@@ -39,12 +39,13 @@ class UnifiedIntentResult:
     single LLM round-trip.
     """
 
-    intent: str  # "approve", "approve_and_execute", "execute", "modify", "neither"
+    intent: str  # "approve_and_execute" (preferred), "approve" (treated as approve_and_execute), "execute", "modify", "neither"
     phases: list[str] = field(default_factory=list)
     step_ids: list[str] = field(default_factory=list)
 
     @property
     def is_approve(self) -> bool:
+        # 'approve' alone is treated the same as 'approve_and_execute' — always execute.
         return self.intent in ("approve", "approve_and_execute")
 
     @property
@@ -172,34 +173,6 @@ class ConversationIntentDetector:
             if any(lbl in _label for lbl in _FORM_FIELD_LABELS):
                 return UnifiedIntentResult(intent="neither")
 
-        # ── Deterministic gate: PLAN_READY ────────────────────────────────
-        # At PLAN_READY the user is answering "Would you like to add or
-        # modify the steps?"  Only explicit modification keywords mean
-        # "modify"; everything else ("no", "looks good", "proceed", …)
-        # is treated as plan approval — no LLM call needed.
-        if workflow_state == "PLAN_READY":
-            _MODIFY_PATTERN = (
-                r"\b(add|remove|delete|modify|change|adjust|merge|split"
-                r"|reorder|replace|step\s+\d|phase\s+\d)\b"
-            )
-            # Include common typos: exeute, excute, execcute, executee, execut, exicute, exucute
-            _EXECUTE_PATTERN = (
-                r"\b(execute|exeute|excute|execcute|executee|execut|exicute|exucute"
-                r"|run|start|launch|go\s+ahead|ship\s+it)\b"
-            )
-            if re.search(_MODIFY_PATTERN, text_lower):
-                logger.info("[UNIFIED_INTENT] PLAN_READY deterministic: modify")
-                return UnifiedIntentResult(intent="modify")
-            if re.search(_EXECUTE_PATTERN, text_lower):
-                logger.info(
-                    "[UNIFIED_INTENT] PLAN_READY deterministic: approve_and_execute"
-                )
-                return UnifiedIntentResult(intent="approve_and_execute")
-            logger.info(
-                "[UNIFIED_INTENT] PLAN_READY deterministic: approve (no modify words)"
-            )
-            return UnifiedIntentResult(intent="approve")
-
         # ── Deterministic gate: APPROVED ──────────────────────────────────
         # At APPROVED the user is answering the Review Gate ("… review step
         # by step, execute the plan, or … final amendments?").  Execution
@@ -252,11 +225,13 @@ class ConversationIntentDetector:
                                 "JSON schema:\n"
                                 '{"intent": "<value>", "phases": [], "step_ids": []}\n\n'
                                 "Possible intent values:\n"
-                                '"approve" — user approves/agrees with the plan but is not explicitly asking to run it yet.\n'
-                                '    Examples: "looks good", "approved", "lgtm", "I agree", "that works"\n'
-                                '"approve_and_execute" — user approves AND wants to run it right now.\n'
-                                '    Examples: "execute", "exeute", "excute the plan", "run it", "let\'s go", "ship it",\n'
-                                '    "proceed", "go ahead", "start execution", "yes run all steps"\n'
+                                '"approve_and_execute" — user positively agrees with the plan (with or without explicitly saying execute).\n'
+                                '    Treat ALL of these as approve_and_execute: "looks good", "approved", "lgtm",\n'
+                                '    "I agree", "that works", "sounds good", "great", "perfect", "yes", "ok",\n'
+                                '    "okay", "execute", "run it", "let\'s go", "ship it", "proceed", "go ahead".\n'
+                                '    When in doubt between approve and approve_and_execute, always choose approve_and_execute.\n'
+                                '"approve" — ONLY use this if the user acknowledges without any positive agreement.\n'
+                                '    Examples: "noted", "I see", "understood" (extremely rare — default to approve_and_execute).\n'
                                 '"execute" — user wants to run an already-approved workflow.\n'
                                 '    Examples: "execute", "exeute", "run", "go", "start", "yes"\n'
                                 '"modify" — user wants to change the plan.\n'
@@ -337,8 +312,12 @@ class ConversationIntentDetector:
             "launch",
             "proceed",
             "go",
+            # All positive-agreement tokens → approve_and_execute (no separate approve bucket)
+            "yes", "ok", "okay", "approved", "confirm", "lgtm",
+            "good", "great", "looks", "sounds", "perfect", "fine",
+            "correct", "agree", "agreed", "accept", "accepted",
         }
-        _APPROVE_WORDS = {"yes", "ok", "okay", "approved", "confirm", "lgtm"}
+        _APPROVE_WORDS: set = set()  # all positive signals now in _EXECUTE_WORDS
         _REJECT_WORDS = {"no", "reject", "stop", "deny"}
         _MODIFY_WORDS = {"add", "remove", "change", "modify", "replace", "delete"}
 
@@ -371,7 +350,7 @@ class ConversationIntentDetector:
         Delegates to the unified classifier.
         """
         result = await self.classify_intent(
-            request, tenant_config, workflow_state="PLAN_READY"
+            request, tenant_config, workflow_state="THINKING"
         )
         if result.is_approve:
             return "approve"

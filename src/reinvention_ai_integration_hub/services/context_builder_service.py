@@ -111,7 +111,6 @@ def load_context_builder_config() -> ContextBuilderConfig:
 
 def detect_journey_phase(
     *,
-    is_first_turn: bool,
     replan_mode: bool,
     workflow: Optional[Workflow] = None,
     messages: list[ChatMessage] | None = None,
@@ -123,26 +122,27 @@ def detect_journey_phase(
 
     Decision tree (evaluated top-to-bottom, first match wins):
       1. ``replan_mode`` is True → REPLAN
-      2. ``is_first_turn`` (and no workflow yet) → INDICATIVE_JOURNEY
+      2. No plan exists yet (workflow is None or workflow.plan is None) → INDICATIVE_JOURNEY
       3. Workflow has a plan → REFINED_JOURNEY (so METHOD ONE REFERENCE PLAN is injected)
       4. Last assistant message contains a context-gathering form → CONTEXT_GATHERING
       5. Otherwise (no plan yet, but context gathering in progress) → CONTEXT_GATHERING
 
     NOTE: REFINED_JOURNEY is checked BEFORE context-gathering form detection.
-    This ensures that once a plan exists (from Turn 1), the [METHOD ONE REFERENCE PLAN]
+    This ensures that once a plan exists, the [METHOD ONE REFERENCE PLAN]
     context is always injected on subsequent turns, preserving the original step count.
     """
     if replan_mode:
         return JourneyPhase.REPLAN
 
-    # Only treat as INDICATIVE_JOURNEY on the actual first turn
-    if is_first_turn and (workflow is None or workflow.plan is None):
+    # No plan yet — this is an indicative (first-planning) turn regardless of
+    # how many conversational messages have already been exchanged.
+    if workflow is None or workflow.plan is None:
         return JourneyPhase.INDICATIVE_JOURNEY
 
     # If workflow has a plan, we're refining it — inject the METHOD ONE REFERENCE PLAN
     # This MUST be checked before context-gathering form detection to ensure the
-    # original plan structure is preserved and injected on every turn after Turn 1.
-    if workflow is not None and workflow.plan is not None:
+    # original plan structure is preserved and injected on every subsequent turn.
+    if workflow.plan is not None:
         return JourneyPhase.REFINED_JOURNEY
 
     # Check if assistant is asking context-gathering questions (no plan yet)
@@ -151,7 +151,7 @@ def detect_journey_phase(
         if last_assistant and _has_context_gathering_form(last_assistant):
             return JourneyPhase.CONTEXT_GATHERING
 
-    # No plan yet but not first turn → must be mid-context-gathering
+    # No plan yet — must be mid-context-gathering
     return JourneyPhase.CONTEXT_GATHERING
 
 
@@ -322,7 +322,7 @@ class ContextBuilderService:
             )
             return ContextBuildResult(retrieval_failed=True, retrieval_failure_reason=reason)
 
-        formatted = await self._format_context(usable_results, tenant_config, phase=phase)
+        formatted, condensed_steps = await self._format_context(usable_results, tenant_config, phase=phase)
         logger.info(
             "[CONTEXT_BUILDER] Context ready — %d source(s), %d chars",
             len(usable_results),
@@ -351,6 +351,7 @@ class ContextBuilderService:
             has_sa_plan=has_sa_plan,
             selected_sa=selected_sa,
             sa_plan=sa_plan,
+            condensed_steps=condensed_steps,
             method_one_retrieval=method_one_retrieval,
             source_name=source_name,
         )
@@ -858,9 +859,16 @@ Return ONLY a JSON array, no other text:
         results: list[RetrievedContext],
         tenant_config: "TenantConfig" = None,
         phase: JourneyPhase | None = None,
-    ) -> str:
-        """Format retrieved chunks into a context block for LLM injection."""
+    ) -> tuple[str, list[dict]]:
+        """Format retrieved chunks into a context block for LLM injection.
+
+        Returns a tuple of (formatted_string, condensed_steps) where condensed_steps
+        is the list of Method1-synthesised steps (empty list if not applicable).
+        The caller stores condensed_steps so the plan can be applied by code rather
+        than relying on the LLM to reproduce the JSON block.
+        """
         parts: list[str] = ["[ENTERPRISE MEMORY CONTEXT START]"]
+        _all_condensed_steps: list[dict] = []
 
         char_budget = self._config.max_context_chars
         chars_used = 0
@@ -894,6 +902,8 @@ Return ONLY a JSON array, no other text:
                         result.selected_sa or "Standard Approach",
                         tenant_config,
                     )
+                    # Capture for code-side plan injection (avoids LLM JSON copy)
+                    _all_condensed_steps = condensed_steps
                 else:
                     # Fallback: simple extraction without LLM
                     logger.warning(
@@ -954,16 +964,15 @@ INSTRUCTIONS FOR REFINEMENT:
 """
                 else:
                     pre_made_plan = f"""
-[PRE-SYNTHESIZED PLAN - USE THIS EXACTLY]
+[PRE-SYNTHESIZED PLAN]
 
 Standard Approach: {sa_name}
 
-INSTRUCTIONS: Copy this EXACT plan into your Turn 1 response.
-- Present the markdown plan below
-- Then output the JSON block exactly as shown
-- Then ask Context Question 1
+INSTRUCTIONS: Present this plan to the user.
+- Output the markdown plan below exactly as shown
+- Then ask the APPROVAL QUESTION
 
-**Markdown Plan to Output:**
+**Markdown Plan:**
 
 """
                 # Build markdown representation
@@ -988,16 +997,7 @@ INSTRUCTIONS: Copy this EXACT plan into your Turn 1 response.
 [END METHOD ONE REFERENCE PLAN]
 """
                 else:
-                    pre_made_plan += f"""
-
-**JSON Block to Output (copy exactly):**
-
-```json
-{_json.dumps(condensed_steps, indent=2)}
-```
-
-[END PRE-SYNTHESIZED PLAN]
-"""
+                    pre_made_plan += "\n[END PRE-SYNTHESIZED PLAN]\n"
                 parts.append(pre_made_plan)
                 chars_used += len(pre_made_plan)
 
@@ -1077,7 +1077,7 @@ INSTRUCTIONS: Copy this EXACT plan into your Turn 1 response.
             len(formatted),
         )
 
-        return formatted
+        return formatted, _all_condensed_steps
 
 
 # ---------------------------------------------------------------------------

@@ -850,17 +850,38 @@ class ExecuteStepActivity(Activity):
             f"Response contains - HTML: {len(html_content)} chars, MD: {len(md_content)} chars"
         )
 
-        # Return as JSON string if both formats are present, otherwise return HTML only
-        if html_content and md_content:
-            output = json.dumps({"html_content": html_content, "md_content": md_content})
-            logger.info(f"Returning combined output with both formats ({len(output)} chars)")
-            return output
-        if html_content:
-            logger.info(f"Returning HTML content only ({len(html_content)} chars)")
-            return html_content
-        if md_content:
-            logger.info(f"Returning MD content only ({len(md_content)} chars)")
-            return md_content
+        # orchestrator-001 (universal_provider / Polymorphic Agent) returns a
+        # combined JSON envelope {"html_content": ..., "md_content": ...} which
+        # event_formatter parses to surface html_content / md_content as
+        # top-level SSE fields.
+        # Framework agents (devops11) return plain MD strings — return as-is so
+        # the frontend can render them directly without JSON parsing.
+        is_orchestrator = agent.agent_id == "orchestrator-001"
+
+        if is_orchestrator:
+            # Always wrap in envelope so event_formatter can extract fields
+            # regardless of whether html_content, md_content, or both are set.
+            if html_content or md_content:
+                output = json.dumps({"html_content": html_content, "md_content": md_content})
+                if html_content and md_content:
+                    logger.info(f"Returning combined JSON envelope with both formats ({len(output)} chars)")
+                elif html_content:
+                    logger.info(f"Returning JSON envelope with HTML only ({len(html_content)} chars)")
+                else:
+                    logger.info(f"Returning JSON envelope with MD only ({len(md_content)} chars)")
+                return output
+        else:
+            # Framework agents — return the richer content directly as a string
+            if html_content and md_content:
+                output = json.dumps({"html_content": html_content, "md_content": md_content})
+                logger.info(f"Returning combined output with both formats ({len(output)} chars)")
+                return output
+            if html_content:
+                logger.info(f"Returning HTML content only ({len(html_content)} chars)")
+                return html_content
+            if md_content:
+                logger.info(f"Returning MD content only ({len(md_content)} chars)")
+                return md_content
         logger.warning("No content returned from agent API")
         return ""
 

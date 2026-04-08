@@ -26,7 +26,7 @@ services:
   # LiteLLM Proxy Server
   litellm:
     image: ghcr.io/berriai/litellm:main-latest
-    container_name: litellm-proxy
+    container_name: litellm-proxy-ih
     restart: unless-stopped
     depends_on:
       postgres:
