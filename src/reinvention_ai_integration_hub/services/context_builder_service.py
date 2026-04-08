@@ -322,7 +322,7 @@ class ContextBuilderService:
             )
             return ContextBuildResult(retrieval_failed=True, retrieval_failure_reason=reason)
 
-        formatted = await self._format_context(usable_results, tenant_config, phase=phase)
+        formatted, condensed_steps = await self._format_context(usable_results, tenant_config, phase=phase)
         logger.info(
             "[CONTEXT_BUILDER] Context ready — %d source(s), %d chars",
             len(usable_results),
@@ -351,6 +351,7 @@ class ContextBuilderService:
             has_sa_plan=has_sa_plan,
             selected_sa=selected_sa,
             sa_plan=sa_plan,
+            condensed_steps=condensed_steps,
             method_one_retrieval=method_one_retrieval,
             source_name=source_name,
         )
@@ -858,9 +859,16 @@ Return ONLY a JSON array, no other text:
         results: list[RetrievedContext],
         tenant_config: "TenantConfig" = None,
         phase: JourneyPhase | None = None,
-    ) -> str:
-        """Format retrieved chunks into a context block for LLM injection."""
+    ) -> tuple[str, list[dict]]:
+        """Format retrieved chunks into a context block for LLM injection.
+
+        Returns a tuple of (formatted_string, condensed_steps) where condensed_steps
+        is the list of Method1-synthesised steps (empty list if not applicable).
+        The caller stores condensed_steps so the plan can be applied by code rather
+        than relying on the LLM to reproduce the JSON block.
+        """
         parts: list[str] = ["[ENTERPRISE MEMORY CONTEXT START]"]
+        _all_condensed_steps: list[dict] = []
 
         char_budget = self._config.max_context_chars
         chars_used = 0
@@ -894,6 +902,8 @@ Return ONLY a JSON array, no other text:
                         result.selected_sa or "Standard Approach",
                         tenant_config,
                     )
+                    # Capture for code-side plan injection (avoids LLM JSON copy)
+                    _all_condensed_steps = condensed_steps
                 else:
                     # Fallback: simple extraction without LLM
                     logger.warning(
@@ -954,16 +964,15 @@ INSTRUCTIONS FOR REFINEMENT:
 """
                 else:
                     pre_made_plan = f"""
-[PRE-SYNTHESIZED PLAN - USE THIS EXACTLY]
+[PRE-SYNTHESIZED PLAN]
 
 Standard Approach: {sa_name}
 
-INSTRUCTIONS: Copy this EXACT plan into your Turn 1 response.
-- Present the markdown plan below
-- Then output the JSON block exactly as shown
+INSTRUCTIONS: Present this plan to the user.
+- Output the markdown plan below exactly as shown
 - Then ask the APPROVAL QUESTION
 
-**Markdown Plan to Output:**
+**Markdown Plan:**
 
 """
                 # Build markdown representation
@@ -988,16 +997,7 @@ INSTRUCTIONS: Copy this EXACT plan into your Turn 1 response.
 [END METHOD ONE REFERENCE PLAN]
 """
                 else:
-                    pre_made_plan += f"""
-
-**JSON Block to Output (copy exactly):**
-
-```json
-{_json.dumps(condensed_steps, indent=2)}
-```
-
-[END PRE-SYNTHESIZED PLAN]
-"""
+                    pre_made_plan += "\n[END PRE-SYNTHESIZED PLAN]\n"
                 parts.append(pre_made_plan)
                 chars_used += len(pre_made_plan)
 
@@ -1077,7 +1077,7 @@ INSTRUCTIONS: Copy this EXACT plan into your Turn 1 response.
             len(formatted),
         )
 
-        return formatted
+        return formatted, _all_condensed_steps
 
 
 # ---------------------------------------------------------------------------

@@ -1520,6 +1520,26 @@ class JourneyBuilderService:
                 # Check if workflow already has a plan attached
                 _has_existing_plan = wf.plan is not None
 
+                # When Method1 returned a pre-synthesised plan, the condensed_steps
+                # are already available in code — no need to rely on the LLM to
+                # reproduce the JSON block.  Override whatever the LLM extracted
+                # (or failed to extract) with the authoritative code-side steps.
+                # Only applies on the first turn (no existing plan) so that user-
+                # approved or revised plans are not overwritten on subsequent turns.
+                if (
+                    not _has_existing_plan
+                    and _skip_mcp_for_method1
+                    and _context_result is not None
+                    and _context_result.condensed_steps
+                ):
+                    logger.info(
+                        "[PLANNING] Method1 code-side override: using %d condensed steps "
+                        "(LLM extracted: %s steps)",
+                        len(_context_result.condensed_steps),
+                        len(_plan_steps_current) if _plan_steps_current else 0,
+                    )
+                    _plan_steps_current = _context_result.condensed_steps
+
                 async def _run_agent_matching_and_embed(plan_steps):
                     """Run agent matching and return (payload_dict, hidden_comment_str)."""
                     return await self._plan_parser.run_agent_matching_and_embed(

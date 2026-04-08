@@ -239,6 +239,19 @@ def format_step_event_as_sse(event: StepEvent, tenant_id: str) -> str:
                 }
                 if event.result.output:
                     lifecycle_event["step_output"] = event.result.output
+                    # Only orchestrator-001 (universal_provider / Polymorphic Agent) returns
+                    # a combined JSON envelope {"html_content": ..., "md_content": ...}.
+                    # Framework agents (devops11) return plain MD strings — do NOT attempt
+                    # to JSON-parse their output.
+                    if step.matched_agent_id == "orchestrator-001":
+                        try:
+                            _parsed = json.loads(event.result.output)
+                            if isinstance(_parsed, dict) and "md_content" in _parsed:
+                                lifecycle_event["md_content"] = _parsed["md_content"]
+                                if "html_content" in _parsed:
+                                    lifecycle_event["html_content"] = _parsed["html_content"]
+                        except (json.JSONDecodeError, TypeError):
+                            pass
 
             logger.info(
                 "SSE emit: %s | step_id=%s step_number=%s step_name=%s "

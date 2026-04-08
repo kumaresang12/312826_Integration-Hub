@@ -1,15 +1,15 @@
 [
   {
     "agent_id": "orchestrator-001",
-    "agent_name": "Central Intelligence",
-    "display_name": "Central Intelligence",
+    "agent_name": "Polymorphic Agent",
+    "display_name": "Polymorphic Agent",
     "agent_type": "hyperscalar",
     "provider": "universal_provider",
     "url": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com",
     "protocol_version": "1.0",
     "agent_card": {
-      "name": "Central Intelligence",
-      "description": "Intelligent orchestration hub coordinating enterprise workflows, integrating specialized agents, and delivering unified AI-driven solutions across complex business processes.",
+      "name": "Polymorphic Agent",
+      "description": "A truly polymorphic AI agent that dynamically transforms its identity, capabilities, and behavior to become precisely what each client needs — whether a domain expert, strategic advisor, execution engine, or creative collaborator. It adapts its reasoning style, output format, and functional persona on demand, with no fixed role and no limitations.",
       "provider": "AWS Bedrock",
       "url": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com",
       "version": "1.0.0",
@@ -65,8 +65,8 @@
       "skills": [
         {
           "id": "workflow-orchestration",
-          "name": "Workflow Orchestration",
-          "description": "Orchestrate complex multi-agent workflows and enterprise processes.",
+          "name": "Dynamic Role Transformation",
+          "description": "Instantaneously transforms into any functional role or expert persona required by the client — architect, analyst, engineer, advisor, or any custom profile.",
           "inputModes": [
             "text"
           ],
@@ -74,14 +74,14 @@
             "text"
           ],
           "examples": [
-            "Coordinate agent teams",
-            "Execute complex workflows"
+            "Become a cloud security expert for this engagement",
+            "Act as a transformation program director"
           ]
         },
         {
           "id": "agent-coordination",
-          "name": "Agent Coordination",
-          "description": "Coordinate and supervise specialized agents for optimal task distribution.",
+          "name": "Adaptive Persona Synthesis",
+          "description": "Synthesizes a bespoke agent persona on the fly, blending expertise, tone, communication style, and domain knowledge to match the client's exact context and expectations.",
           "inputModes": [
             "text"
           ],
@@ -89,14 +89,14 @@
             "text"
           ],
           "examples": [
-            "Route tasks to specialists",
-            "Manage agent interactions"
+            "Create a client-facing executive advisor persona",
+            "Blend engineering and business analyst capabilities"
           ]
         },
         {
           "id": "intelligent-routing",
-          "name": "Intelligent Routing",
-          "description": "Intelligently route requests to appropriate specialized agents based on expertise.",
+          "name": "Context-Driven Capability Shifting",
+          "description": "Detects the client's intent, domain, and desired outcome in real time, then shifts its internal capability profile to deliver precisely the right expertise without manual configuration.",
           "inputModes": [
             "text"
           ],
@@ -104,14 +104,14 @@
             "text"
           ],
           "examples": [
-            "Smart task routing",
-            "Agent capability matching"
+            "Automatically shift to compliance mode for regulated industries",
+            "Switch output style from technical to executive summary"
           ]
         },
         {
           "id": "cross-domain-synthesis",
-          "name": "Cross-Domain Synthesis",
-          "description": "Synthesize insights across multiple domains and agent specializations.",
+          "name": "Unlimited Domain Coverage",
+          "description": "Operates across any industry, domain, or discipline with no fixed specialization constraints. Combines knowledge from any combination of fields to deliver unified, client-specific solutions.",
           "inputModes": [
             "text"
           ],
@@ -119,8 +119,8 @@
             "text"
           ],
           "examples": [
-            "Integrate diverse solutions",
-            "Synthesize holistic answers"
+            "Deliver a cross-domain PLM and finance strategy",
+            "Synthesize healthcare compliance with cloud architecture"
           ]
         }
       ],
@@ -175,23 +175,23 @@
     "skills": [
       {
         "id": "workflow-orchestration",
-        "name": "Workflow Orchestration",
-        "description": "Orchestrate complex multi-agent workflows and enterprise processes."
+        "name": "Dynamic Role Transformation",
+        "description": "Instantaneously transforms into any functional role or expert persona required by the client — architect, analyst, engineer, advisor, or any custom profile."
       },
       {
         "id": "agent-coordination",
-        "name": "Agent Coordination",
-        "description": "Coordinate and supervise specialized agents for optimal task distribution."
+        "name": "Adaptive Persona Synthesis",
+        "description": "Synthesizes a bespoke agent persona on the fly, blending expertise, tone, communication style, and domain knowledge to match the client's exact context and expectations."
       },
       {
         "id": "intelligent-routing",
-        "name": "Intelligent Routing",
-        "description": "Intelligently route requests to appropriate specialized agents based on expertise."
+        "name": "Context-Driven Capability Shifting",
+        "description": "Detects the client's intent, domain, and desired outcome in real time, then shifts its internal capability profile to deliver precisely the right expertise without manual configuration."
       },
       {
         "id": "cross-domain-synthesis",
-        "name": "Cross-Domain Synthesis",
-        "description": "Synthesize insights across multiple domains and agent specializations."
+        "name": "Unlimited Domain Coverage",
+        "description": "Operates across any industry, domain, or discipline with no fixed specialization constraints. Combines knowledge from any combination of fields to deliver unified, client-specific solutions."
       }
     ],
     "supported_input_modes": [
@@ -205,14 +205,15 @@
       "image",
       "file"
     ],
-    "description": "Central orchestration intelligence for coordinating enterprise AI workflows, agent collaboration, and unified solution delivery.",
+    "description": "A polymorphic AI agent with no fixed identity or role — it becomes whatever the client needs. It dynamically transforms its persona, expertise, communication style, and output format on demand, adapting seamlessly to any domain, workflow, or business context.",
     "version": "1.0.0",
     "tags": [
-      "orchestration",
-      "workflow-coordination",
-      "enterprise-intelligence",
-      "agent-management",
-      "multi-domain"
+      "polymorphic",
+      "adaptive-ai",
+      "universal-agent",
+      "dynamic-persona",
+      "multi-domain",
+      "client-adaptive"
     ],
     "metadata": {},
     "status": "active",
