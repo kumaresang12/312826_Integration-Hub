@@ -1225,6 +1225,19 @@ class JourneyBuilderService:
                                 goal=goal, tenant_id=tenant_id
                             )
                             _is_first_turn = True
+                        elif wf.state == WorkflowState.APPROVED and ConversationIntentDetector.is_new_journey_goal(goal):
+                            # User started a new journey while a previous plan
+                            # was still approved — execution/review intents were
+                            # already handled above; reaching here means the
+                            # message is not about the existing plan.
+                            logger.info(
+                                "[PLANNING] APPROVED workflow %s but new journey goal detected — creating fresh workflow",
+                                _existing_wf_id,
+                            )
+                            wf = _planning_svc.create_workflow(
+                                goal=goal, tenant_id=tenant_id
+                            )
+                            _is_first_turn = True
                     except WorkflowNotFoundError:
                         wf = _planning_svc.create_workflow(
                             goal=goal, tenant_id=tenant_id
@@ -1611,22 +1624,46 @@ class JourneyBuilderService:
                             yield _response_builder.format_sse_event(
                                 {"type": "content", "content": _final_comment}
                             )
+
+                        # Detect review-gate response: the LLM confirmed approval
+                        # but the backend's intent classifier missed it.  Emit
+                        # plan_approved instead of re-emitting the full
+                        # thinking → planning → awaiting_review cycle.
+                        _is_review_gate = (
+                            "Your plan has been approved" in _full_content
+                        )
+
                         if _final_payload:
-                            yield _emitter.thinking_completed()
-                            yield _emitter.planning_started()
                             _total_steps = len(_final_payload.get("matches", []))
                             _planning_svc.store_execution_payload(wf.id, _final_payload)
                             _planning_svc.attach_plan_and_ready(
                                 wf.id, plan=_validated_plan
                             )
-                            yield _emitter.planning_completed(
-                                total_steps=_total_steps,
-                                execution_payload=_final_payload,
-                            )
-                            yield _emitter.awaiting_review_started()
-                            _eval_phase = EvaluationPhase.REFINED
-                            _eval_pending = True
-                            _eval_with_context = _full_content
+
+                            if _is_review_gate:
+                                # Review gate — advance straight to APPROVED
+                                try:
+                                    _planning_svc.approve(wf.id)
+                                except Exception:
+                                    pass
+                                yield _emitter.plan_approved()
+                                logger.info(
+                                    "[PLANNING] Workflow %s — review gate detected in LLM "
+                                    "output, emitted plan_approved (skipped thinking/"
+                                    "planning/awaiting_review cycle)",
+                                    wf.id,
+                                )
+                            else:
+                                yield _emitter.thinking_completed()
+                                yield _emitter.planning_started()
+                                yield _emitter.planning_completed(
+                                    total_steps=_total_steps,
+                                    execution_payload=_final_payload,
+                                )
+                                yield _emitter.awaiting_review_started()
+                                _eval_phase = EvaluationPhase.REFINED
+                                _eval_pending = True
+                                _eval_with_context = _full_content
                         else:
                             logger.warning(
                                 "[PLANNING] Workflow %s — agent matching failed on final plan, "
