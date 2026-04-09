@@ -17,6 +17,7 @@ resources:
   - configmap.yml
   - secret.yml
   - deployment.yml
+  - deployment-pinkfish.yml
   - service.yml
   # - hpa.yml
   - ingress.yml
