@@ -66,6 +66,18 @@ class UnifiedIntentResult:
 class ConversationIntentDetector:
     """Detects user intents from conversation messages."""
 
+    @staticmethod
+    def is_new_journey_goal(text: str) -> bool:
+        """Return True if the message describes a new journey/goal, not an action on an existing plan."""
+        text_lower = text.lower()
+        _NEW_GOAL_PATTERN = (
+            r"(?:i\s+want\s+to|i\s+need\s+to|i(?:'d| would)\s+like\s+to"
+            r"|help\s+me|can\s+you|could\s+you"
+            r"|new\s+(?:product|project|service|app|application|platform"
+            r"|business|initiative|journey|idea|venture|startup|company))"
+        )
+        return bool(re.search(_NEW_GOAL_PATTERN, text_lower)) and len(text_lower.split()) > 6
+
     def detect_ppt_response(self, request: ChatCompletionRequest) -> str | None:
         """Detect a GeneratePPT response. Returns 'yes', 'no', or None."""
         if not request.messages:
@@ -171,6 +183,18 @@ class ConversationIntentDetector:
             _label = text_lower[:_colon_pos].strip()
             if any(lbl in _label for lbl in _FORM_FIELD_LABELS):
                 return UnifiedIntentResult(intent="neither")
+
+        # ── Detect new journey/goal requests ──────────────────────────────
+        # Long messages describing a new product/project/initiative should
+        # NOT be classified as execution/approval of an existing workflow —
+        # regardless of stray keywords like "launch" or "start".
+        if self.is_new_journey_goal(last_user_msg):
+            logger.info(
+                "[UNIFIED_INTENT] New journey goal detected, returning neither "
+                "(workflow_state=%s)",
+                workflow_state,
+            )
+            return UnifiedIntentResult(intent="neither")
 
         # ── Deterministic gate: PLAN_READY ────────────────────────────────
         # At PLAN_READY the user is answering "Would you like to add or
