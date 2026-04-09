@@ -35,7 +35,7 @@ logging.basicConfig(
 )
 _log = logging.getLogger(__name__)
 
-HOST = os.environ.get("INTEGRATION_HUB_HOST", "0.0.0.0")
+HOST = os.environ.get("INTEGRATION_HUB_HOST", "0.0.0.0") or "0.0.0.0"
 PORT = int(os.environ.get("INTEGRATION_HUB_PORT", "8787"))
 
 # Build pinkfish FastMCP server and its ASGI app
@@ -66,4 +66,4 @@ async def health():
 
 
 if __name__ == "__main__":
-    uvicorn.run(app, host=HOST, port=PORT)
+    uvicorn.run(app, host="0.0.0.0", port=PORT, log_level="info")
