@@ -33,7 +33,7 @@ from fastapi import HTTPException
 from helpers.claude_skill_loader import load_journey_builder_skill
 from helpers.event_builder import EventBuilder, TaskResponse, TaskType
 from helpers.metadata_builder import MetadataBuilder
-from helpers.stream_response_builder import StreamResponseBuilder, summarize_thinking
+from helpers.stream_response_builder import StreamResponseBuilder, stream_summarize_thinking
 from models.chat_completion import (
     AgenticState,
     ChatCompletionRequest,
@@ -1405,17 +1405,17 @@ class JourneyBuilderService:
                                     _response_builder.get_pending_thinking_summary()
                                 )
                                 if _pending_thinking:
-                                    _summary = await summarize_thinking(
+                                    async for _summary_chunk in stream_summarize_thinking(
                                         _pending_thinking,
                                         litellm_base_url=tenant_config.litellm_proxy_url,
                                         api_key=tenant_config.litellm_api_key or "",
-                                    )
-                                    yield _response_builder.format_sse_event(
-                                        {
-                                            "type": "reasoning_content",
-                                            "content": _summary,
-                                        }
-                                    )
+                                    ):
+                                        yield _response_builder.format_sse_event(
+                                            {
+                                                "type": "reasoning_content",
+                                                "content": _summary_chunk,
+                                            }
+                                        )
 
                                 if _formatted:
                                     for (
@@ -1447,17 +1447,17 @@ class JourneyBuilderService:
                     _response_builder.get_pending_thinking_summary()
                 )
                 if _pending_thinking_final:
-                    _summary_final = await summarize_thinking(
+                    async for _summary_chunk in stream_summarize_thinking(
                         _pending_thinking_final,
                         litellm_base_url=tenant_config.litellm_proxy_url,
                         api_key=tenant_config.litellm_api_key or "",
-                    )
-                    yield _response_builder.format_sse_event(
-                        {
-                            "type": "reasoning_content",
-                            "content": _summary_final,
-                        }
-                    )
+                    ):
+                        yield _response_builder.format_sse_event(
+                            {
+                                "type": "reasoning_content",
+                                "content": _summary_chunk,
+                            }
+                        )
 
                 # Flush any remaining buffered content
                 _flush_events = _response_builder.flush_content_buffer()
