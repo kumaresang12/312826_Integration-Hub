@@ -1,0 +1,98 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: integration-hub-pinkfish
+  namespace: integration-hub-v3
+  labels:
+    app.kubernetes.io/name: integration-hub
+    app.kubernetes.io/component: pinkfish
+    app.kubernetes.io/part-of: integration-hub
+    app.kubernetes.io/version: 1.0.0
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  replicas: 1
+  revisionHistoryLimit: 5
+  progressDeadlineSeconds: 600
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: integration-hub
+      app.kubernetes.io/component: pinkfish
+      app.kubernetes.io/part-of: integration-hub
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  template:
+    metadata:
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8787"
+        prometheus.io/path: /metrics
+      labels:
+        app.kubernetes.io/name: integration-hub
+        app.kubernetes.io/component: pinkfish
+        app.kubernetes.io/part-of: integration-hub
+        app.kubernetes.io/version: 1.0.0
+        app.kubernetes.io/managed-by: kustomize
+    spec:
+      serviceAccountName: integration-hub
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/name: integration-hub
+                topologyKey: kubernetes.io/hostname
+      containers:
+        - name: pinkfish-hub
+          image: reinvention-ai/integration-hub-v3:latest
+          imagePullPolicy: Always
+          command: ["python", "utils/run_pinkfish_hub.py"]
+          ports:
+            - name: pinkfish
+              containerPort: 8787
+              protocol: TCP
+          env:
+            - name: PYTHONUNBUFFERED
+              value: "1"
+            - name: INTEGRATION_HUB_HOST
+              value: "0.0.0.0"
+            - name: INTEGRATION_HUB_PORT
+              value: "8787"
+            - name: PINKFISH_SERVERS
+              value: "web-search,web-scraping,pinkfish-sidekick,salesforce,microsoft-excel"
+          envFrom:
+            - configMapRef:
+                name: integration-hub-config
+            - secretRef:
+                name: integration-hub-secrets
+          resources:
+            requests:
+              cpu: 200m
+              memory: 512Mi
+            limits:
+              cpu: 1000m
+              memory: 1Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
