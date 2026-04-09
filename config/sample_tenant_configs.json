@@ -8,7 +8,7 @@
       "http://RENAI-mcp-load-balancer-1651377214.us-east-1.elb.amazonaws.com:2000/mcp"
     ],
     "enable_fallback_agent": true,
-    "fallback_agent_id": "single-agent-001",
+    "fallback_agent_id": "orchestrator-001",
     "enable_secondary_agents": true,
     "max_secondary_agents": 3,
     "allowed_models": [
