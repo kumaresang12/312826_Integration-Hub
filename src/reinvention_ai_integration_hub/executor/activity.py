@@ -21,6 +21,7 @@ import time
 from abc import ABC, abstractmethod
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import requests
 
@@ -1066,49 +1067,105 @@ class ExecuteStepActivity(Activity):
             agent_runtime = context.agent.runtime or {}
             presigned_data = context.metadata.get("presigned_data")
 
-            # ── HITL: pre-execution checks (approval, file upload, conversational) ──
             # Look ahead at the next tool schema for list-selection context
             next_tool_schema: dict | None = None
             if idx + 1 < len(tool_chain):
                 _, next_tool_schema = self._get_tool_schema(tool_chain[idx + 1])
 
-            # Build preliminary args to detect missing inputs
-            preliminary_args = await self._build_tool_arguments(
-                tool_name=current_tool,
-                tool_description=tool_description,
-                tool_schema=tool_schema,
-                step=step,
-                previous_results=chain_context,
-            )
-
-            # Check list-selection first (from previous tool's raw result)
+            # ── HITL Step 0: List selection from previous tool's raw result ──
+            # If the previous tool returned a list, the user must pick an item
+            # BEFORE the LLM can generate the payload (the selection is context).
+            selected_value = None
             if _prev_raw_result is not None:
-                hitl_ctx = HITLDetector.detect(
+                list_hitl_ctx = HITLDetector.check_list_selection(
+                    _prev_raw_result, next_tool_schema
+                )
+                if list_hitl_ctx:
+                    response = await self._hitl_pause(context, list_hitl_ctx)
+                    if response and response.selected_value is not None:
+                        selected_value = response.selected_value
+                        logger.info(
+                            f"[HITL] LIST_SELECTION: user selected value "
+                            f"for tool '{current_tool}'"
+                        )
+
+            # ── HITL Step 1 & 2: LLM checks tool schema/description, then ──
+            # ──   generates payload from previous tool responses + context  ──
+            # Tools with known heuristics bypass LLM analysis.
+            _HEURISTIC_ONLY_TOOLS = {"tavily_search", "creative-brief", "generateImageUrl"}
+            llm_missing_fields: list[dict] = []
+
+            if (
+                current_tool not in _HEURISTIC_ONLY_TOOLS
+                and tool_schema is not None
+            ):
+                payload_result = await self._llm_analyze_tool_payload(
                     tool_name=current_tool,
                     tool_description=tool_description,
                     tool_schema=tool_schema,
-                    resolved_args=preliminary_args,
-                    previous_raw_result=_prev_raw_result,
-                    next_tool_schema=next_tool_schema,
-                    agent_runtime=agent_runtime,
-                    presigned_data=presigned_data,
+                    step=step,
+                    previous_results=chain_context,
+                    selected_value=selected_value,
                 )
-                if hitl_ctx and hitl_ctx["scenario"] == HITLScenario.LIST_SELECTION:
-                    response = await self._hitl_pause(context, hitl_ctx)
-                    if response and response.selected_value is not None:
-                        # Inject the selected value into preliminary_args
-                        # Try to fill the first required non-array parameter
-                        required_params = tool_schema.get("required", []) if tool_schema else []
-                        for rp in required_params:
-                            if rp not in preliminary_args:
-                                preliminary_args[rp] = response.selected_value
-                                logger.info(
-                                    f"[HITL] LIST_SELECTION: injected selected value "
-                                    f"into param '{rp}' for tool '{current_tool}'"
-                                )
-                                break
+                preliminary_args = payload_result["arguments"]
+                llm_missing_fields = payload_result.get("missing_fields", [])
+            else:
+                # Heuristic-only tools or no schema — use existing builder
+                preliminary_args = await self._build_tool_arguments(
+                    tool_name=current_tool,
+                    tool_description=tool_description,
+                    tool_schema=tool_schema,
+                    step=step,
+                    previous_results=chain_context,
+                )
 
-            # Now run non-list HITL checks with the resolved args
+            # Inject list-selection value into args if applicable
+            if selected_value is not None:
+                required_params = tool_schema.get("required", []) if tool_schema else []
+                for rp in required_params:
+                    if rp not in preliminary_args:
+                        preliminary_args[rp] = selected_value
+                        logger.info(
+                            f"[HITL] LIST_SELECTION: injected selected value "
+                            f"into param '{rp}' for tool '{current_tool}'"
+                        )
+                        break
+
+            # ── HITL Step 3: Pause for fields the LLM could not fill ────────
+            # If the LLM identified required fields whose values are not
+            # available from any context, pause the workflow and request those
+            # specific values from the user.
+            if llm_missing_fields:
+                missing_hitl_ctx = {
+                    "scenario": HITLScenario.MISSING_INPUT,
+                    "message": (
+                        f"Tool '{current_tool}' requires input that could not be "
+                        "resolved from available context. Please provide the "
+                        "missing values."
+                    ),
+                    "tool_name": current_tool,
+                    "missing_params": llm_missing_fields,
+                }
+                response = await self._hitl_pause(context, missing_hitl_ctx)
+                if response:
+                    provided = getattr(response, "provided_inputs", None) or {}
+                    if isinstance(provided, dict):
+                        # Use LLM to map user-provided values to exact schema fields
+                        preliminary_args = await self._llm_map_hitl_values(
+                            tool_name=current_tool,
+                            tool_description=tool_description,
+                            tool_schema=tool_schema,
+                            user_provided=provided,
+                            missing_fields=llm_missing_fields,
+                            existing_args=preliminary_args,
+                        )
+                        logger.info(
+                            f"[HITL] MISSING_INPUT: LLM-mapped user values "
+                            f"{list(provided.keys())} for tool '{current_tool}'"
+                        )
+
+            # ── Other HITL checks (approval, file_upload, conversational) ───
+            # MISSING_INPUT is already handled above via LLM-driven analysis.
             hitl_ctx = HITLDetector.detect(
                 tool_name=current_tool,
                 tool_description=tool_description,
@@ -1120,7 +1177,7 @@ class ExecuteStepActivity(Activity):
                 presigned_data=presigned_data,
             )
 
-            if hitl_ctx:
+            if hitl_ctx and hitl_ctx["scenario"] != HITLScenario.MISSING_INPUT:
                 scenario = hitl_ctx["scenario"]
                 response = await self._hitl_pause(context, hitl_ctx)
 
@@ -1131,10 +1188,6 @@ class ExecuteStepActivity(Activity):
                                 f"[HITL] APPROVAL rejected for tool '{current_tool}' — skipping"
                             )
                             continue
-
-                    elif scenario == HITLScenario.MISSING_INPUT:
-                        # Merge human-provided values into args
-                        preliminary_args.update(response.provided_inputs or {})
 
                     elif scenario == HITLScenario.FILE_UPLOAD:
                         if response.file_content:
@@ -1781,6 +1834,364 @@ class ExecuteStepActivity(Activity):
             f"{json.dumps(parsed, default=str)[:300]}"
         )
         return parsed
+
+    # ------------------------------------------------------------------
+    # LLM-driven payload analysis (schema check + generation + gap detection)
+    # ------------------------------------------------------------------
+
+    async def _llm_analyze_tool_payload(
+        self,
+        tool_name: str,
+        tool_description: str | None,
+        tool_schema: dict | None,
+        step,
+        previous_results: list,
+        selected_value: Any = None,
+    ) -> dict:
+        """
+        LLM-driven tool payload analysis and generation.
+
+        Implements the three-step HITL flow:
+          1. LLM examines the tool's schema and description to understand
+             what fields are required and what they mean.
+          2. LLM generates field values by extracting data from previous
+             tool responses and the current step context.
+          3. LLM identifies which REQUIRED fields it could NOT fill because
+             the information is not available in any provided context.
+
+        Returns:
+            {
+                "arguments": {<field>: <value>, ...},
+                "missing_fields": [
+                    {"name": "...", "type": "...", "description": "...", "reason": "..."},
+                    ...
+                ]
+            }
+
+        On any LLM failure, falls back to the heuristic _build_tool_arguments
+        with an empty missing_fields list (so the existing schema-based HITL
+        check in HITLDetector.detect() still catches gaps).
+        """
+        if not tool_schema:
+            return {"arguments": {}, "missing_fields": []}
+
+        schema_str = json.dumps(tool_schema, indent=2)
+        raw_outputs = self._extract_raw_tool_outputs(previous_results)
+        prev_md = _extract_md_context(previous_results)
+
+        user_parts = [
+            f"Tool to call: {tool_name}",
+        ]
+        if tool_description:
+            user_parts.append(f"Tool description: {tool_description}")
+        user_parts.extend([
+            f"Tool input JSON schema:\n{schema_str}",
+            "",
+            f"Step name: {step.name}",
+            f"Step description: {step.description or step.name}",
+        ])
+        if getattr(step, "phase", None):
+            user_parts.append(f"Journey phase: {step.phase}")
+
+        if selected_value is not None:
+            user_parts.extend([
+                "",
+                "## User-selected value from previous tool's list output",
+                f"Selected: {json.dumps(selected_value, default=str)}",
+            ])
+
+        if raw_outputs:
+            user_parts.extend([
+                "",
+                "## Raw output from previous tool(s) in this chain",
+                "IMPORTANT: Extract exact parameter values (IDs, names, etc.) "
+                "directly from this data. Do NOT invent values.",
+                raw_outputs,
+            ])
+        if prev_md:
+            user_parts.extend([
+                "",
+                "## Context from previous steps:",
+                prev_md[:2000],
+            ])
+
+        user_parts.extend([
+            "",
+            "Analyze the tool schema and all available context above, then "
+            "respond with a JSON object containing exactly TWO keys:",
+            "",
+            '1. "arguments": An object with all fields you CAN confidently fill '
+            "from the context provided above.",
+            "   - Extract exact values (IDs, names, URLs, etc.) from the raw tool "
+            "outputs when available.",
+            "   - Use the step description and each field's schema description to "
+            "determine appropriate values when raw data is not available.",
+            "   - Do NOT include fields where you would have to guess or invent values.",
+            "",
+            '2. "missing_fields": An array of objects for REQUIRED fields (listed in '
+            'the schema\'s "required" array) that you CANNOT fill because the '
+            "information is NOT present in any of the context above.",
+            "   Each object must have:",
+            '   - "name": the field name from the schema',
+            '   - "type": the field type from the schema',
+            '   - "description": the field description from the schema',
+            '   - "reason": a brief explanation of why you cannot fill this field',
+            "",
+            "Rules:",
+            "- NEVER invent, guess, or hallucinate values for required fields.",
+            "- If a required field's value is clearly available in the context, "
+            "put it in arguments.",
+            "- If a required field's value is NOT available in the context, "
+            "put it in missing_fields.",
+            "- Optional fields you cannot fill should simply be omitted — "
+            "do NOT put them in missing_fields.",
+            "- If the missing_fields array is empty (all required fields can be "
+            "filled), return an empty array [].",
+            "- Output raw JSON only — no markdown fences, no comments, no "
+            "explanation.",
+        ])
+
+        system_content = (
+            "You are a precise tool payload analyzer for MCP tool calls. "
+            "Given a tool's JSON schema, its description, and all available "
+            "context (previous tool outputs, step description), you must: "
+            "1) Fill argument fields with values extracted from the provided "
+            "context, and 2) Identify REQUIRED arguments that need human input "
+            "because the values are not available in the context. "
+            "Respond with a JSON object containing 'arguments' and "
+            "'missing_fields' keys. NEVER invent values — accuracy is "
+            "critical. Output only raw JSON."
+        )
+
+        logger.info(
+            f"[MCP-EXEC] LLM payload analysis for '{tool_name}': "
+            f"context={'chain_raw' if raw_outputs else 'step_description'}, "
+            f"prev_results={len(previous_results)}"
+        )
+
+        try:
+            connector = MCPConnector(
+                tenant_config=self.tenant_config,
+                transaction_id="payload-analyze",
+                product_caller="journey_executor",
+            )
+            request = ChatCompletionRequest(
+                model=os.getenv("CHAT_MODEL", "bedrock-claude-3-5-sonnet"),
+                messages=[
+                    ChatMessage(role="system", content=system_content),
+                    ChatMessage(role="user", content="\n".join(user_parts)),
+                ],
+                max_tokens=1024,
+                temperature=0.0,
+                stream=False,
+            )
+
+            response = await connector.chat_completion(request)
+            raw = self._extract_output(response).strip()
+
+            logger.info(
+                f"[MCP-EXEC] LLM analysis response for '{tool_name}' "
+                f"(len={len(raw)}): {raw[:500]!r}"
+            )
+
+            if not raw:
+                raise ValueError("LLM returned empty analysis response")
+
+            # Strip markdown fences if present
+            if raw.startswith("```"):
+                lines = raw.split("\n")
+                raw = "\n".join(lines[1:-1]) if len(lines) > 2 else raw
+
+            parsed = json.loads(raw)
+            if not isinstance(parsed, dict):
+                raise ValueError(f"LLM analysis returned non-dict: {type(parsed)}")
+
+            arguments = parsed.get("arguments", {})
+            missing_fields = parsed.get("missing_fields", [])
+
+            if not isinstance(arguments, dict):
+                arguments = {}
+            if not isinstance(missing_fields, list):
+                missing_fields = []
+
+            # Filter arguments to match schema-allowed keys and types
+            arguments = self._filter_args_to_schema(arguments, tool_schema, tool_name)
+
+            # Validate missing_fields: only keep entries for truly required params
+            valid_missing: list[dict] = []
+            required_set = set(tool_schema.get("required", []))
+            properties = tool_schema.get("properties", {})
+            for mf in missing_fields:
+                if isinstance(mf, dict) and mf.get("name") in required_set:
+                    # Skip fields already present in arguments (LLM inconsistency)
+                    if mf["name"] in arguments:
+                        continue
+                    # Enrich with schema info if LLM didn't provide it
+                    prop = properties.get(mf["name"], {})
+                    mf.setdefault("type", prop.get("type", "string"))
+                    mf.setdefault("description", prop.get("description", ""))
+                    if prop.get("enum"):
+                        mf["enum"] = prop["enum"]
+                    valid_missing.append(mf)
+
+            logger.info(
+                f"[MCP-EXEC] LLM analysis for '{tool_name}': "
+                f"filled={list(arguments.keys())}, "
+                f"missing={[m['name'] for m in valid_missing]}"
+            )
+
+            return {"arguments": arguments, "missing_fields": valid_missing}
+
+        except Exception as exc:
+            logger.warning(
+                f"[MCP-EXEC] LLM payload analysis failed for '{tool_name}': {exc}. "
+                "Falling back to heuristic _build_tool_arguments."
+            )
+            # Fallback: use existing _build_tool_arguments (no missing_fields)
+            fallback_args = await self._build_tool_arguments(
+                tool_name=tool_name,
+                tool_description=tool_description,
+                tool_schema=tool_schema,
+                step=step,
+                previous_results=previous_results,
+            )
+            return {"arguments": fallback_args, "missing_fields": []}
+
+    # ------------------------------------------------------------------
+    # LLM-driven mapping of HITL-provided values to schema fields
+    # ------------------------------------------------------------------
+
+    async def _llm_map_hitl_values(
+        self,
+        tool_name: str,
+        tool_description: str | None,
+        tool_schema: dict | None,
+        user_provided: dict,
+        missing_fields: list[dict],
+        existing_args: dict,
+    ) -> dict:
+        """
+        Use the LLM to map user-provided HITL values to the exact schema
+        fields of the tool.
+
+        The LLM receives:
+          - The full tool schema (properties, types, descriptions)
+          - The tool description
+          - The missing fields that were requested
+          - The raw user-provided key/value pairs
+          - The already-built arguments
+
+        It returns a merged argument dict with user values placed in the
+        correct schema fields.
+
+        Falls back to naive dict.update on any failure.
+        """
+        if not tool_schema or not user_provided:
+            existing_args.update(user_provided)
+            return existing_args
+
+        schema_str = json.dumps(tool_schema, indent=2)
+        missing_str = json.dumps(missing_fields, indent=2)
+        user_str = json.dumps(user_provided, indent=2)
+        existing_str = json.dumps(existing_args, indent=2)
+
+        system_content = (
+            "You are a precise field-mapping assistant for MCP tool calls. "
+            "Given a tool's JSON schema, its description, the list of "
+            "missing fields that were requested from the user, the raw "
+            "values the user provided, and the already-built arguments, "
+            "you must produce a final merged arguments object where every "
+            "user-provided value is mapped to the CORRECT schema field. "
+            "Output only raw JSON — no markdown fences, no explanation."
+        )
+
+        user_parts = [
+            f"Tool: {tool_name}",
+        ]
+        if tool_description:
+            user_parts.append(f"Tool description: {tool_description}")
+        user_parts.extend([
+            f"\nTool input JSON schema:\n{schema_str}",
+            f"\nAlready-built arguments (do NOT discard these):\n{existing_str}",
+            f"\nMissing fields that were requested from the user:\n{missing_str}",
+            f"\nRaw values the user provided:\n{user_str}",
+            "",
+            "Instructions:",
+            "1. For each user-provided value, determine which schema field "
+            "it belongs to by matching on field name, field description, "
+            "field type, and the missing_fields context.",
+            "2. If a user-provided key exactly matches a schema property "
+            "name, map it directly.",
+            "3. If a user-provided key does NOT match a schema property "
+            "name, use the field descriptions and types to find the best "
+            "match among the missing_fields.",
+            "4. Merge the mapped values into the existing arguments.",
+            "5. Coerce values to the expected type when possible "
+            "(e.g., string '42' -> integer 42 if field type is integer).",
+            "6. Return the final merged arguments object as raw JSON.",
+            "7. Do NOT remove or modify any existing arguments.",
+            "8. Do NOT invent values — only use what the user provided.",
+        ])
+
+        try:
+            connector = MCPConnector(
+                tenant_config=self.tenant_config,
+                transaction_id="hitl-map-values",
+                product_caller="journey_executor",
+            )
+            request = ChatCompletionRequest(
+                model=os.getenv("CHAT_MODEL", "bedrock-claude-3-5-sonnet"),
+                messages=[
+                    ChatMessage(role="system", content=system_content),
+                    ChatMessage(role="user", content="\n".join(user_parts)),
+                ],
+                max_tokens=1024,
+                temperature=0.0,
+                stream=False,
+            )
+
+            response = await connector.chat_completion(request)
+            raw = self._extract_output(response).strip()
+
+            if not raw:
+                raise ValueError("LLM returned empty mapping response")
+
+            # Strip markdown fences if present
+            if raw.startswith("```"):
+                lines = raw.split("\n")
+                raw = "\n".join(lines[1:-1]) if len(lines) > 2 else raw
+
+            mapped = json.loads(raw)
+            if not isinstance(mapped, dict):
+                raise ValueError(f"LLM mapping returned non-dict: {type(mapped)}")
+
+            # Validate: only keep keys that exist in schema properties
+            properties = tool_schema.get("properties", {})
+            validated: dict = dict(existing_args)
+            for k, v in mapped.items():
+                if k in properties:
+                    validated[k] = v
+                else:
+                    logger.warning(
+                        f"[HITL] LLM mapped key '{k}' not in schema for "
+                        f"'{tool_name}' — skipping"
+                    )
+
+            logger.info(
+                f"[HITL] LLM mapped HITL values for '{tool_name}': "
+                f"user_keys={list(user_provided.keys())} -> "
+                f"mapped_keys={list(validated.keys())}"
+            )
+            return validated
+
+        except Exception as exc:
+            logger.warning(
+                f"[HITL] LLM value mapping failed for '{tool_name}': {exc}. "
+                "Falling back to naive dict.update."
+            )
+            fallback = dict(existing_args)
+            fallback.update(user_provided)
+            return fallback
 
     # ------------------------------------------------------------------
     # Converse: LLM synthesis between tool calls

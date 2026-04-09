@@ -106,6 +106,9 @@ class JourneyExecutionWorkflow:
         self._step_done_events: dict[str, asyncio.Event] = {}
         self._serial_lock: asyncio.Lock = asyncio.Lock()
         self._step_results: dict[str, str] = {}
+        # Accumulated full step result dicts so later steps can use them
+        # as previous_results context for LLM payload generation.
+        self._step_result_dicts: dict[str, dict[str, Any]] = {}
 
     @workflow.run
     async def run(
@@ -265,6 +268,21 @@ class JourneyExecutionWorkflow:
                 step_name = step_dict.get("name", "Unnamed Step")
                 self._current_step = step_id
 
+                # Build previous_results from all completed steps so the
+                # LLM payload analyzer can extract values from earlier steps.
+                # Uses depends_on for ordering preference but includes ALL
+                # completed results so transitive context is available.
+                depends_on: list[str] = step_dict.get("depends_on") or []
+                previous_results_for_step: list[dict[str, Any]] = []
+                # First add direct dependencies (in declared order)
+                for dep_id in depends_on:
+                    if dep_id in self._step_result_dicts:
+                        previous_results_for_step.append(self._step_result_dicts[dep_id])
+                # Then add remaining completed steps (preserves broader context)
+                for sid, sdict in self._step_result_dicts.items():
+                    if sid not in depends_on:
+                        previous_results_for_step.append(sdict)
+
                 # Emit step started event
                 self._emit_event(
                     StepEvent(
@@ -282,7 +300,7 @@ class JourneyExecutionWorkflow:
                     try:
                         step_result = await workflow.execute_activity(
                             resolve_and_execute_step,
-                            args=[_current_step_dict, tenant_id, execution_id, []],
+                            args=[_current_step_dict, tenant_id, execution_id, previous_results_for_step],
                             activity_id=_sanitize_activity_id(_current_step_dict),
                             # Covers 3 attempts × (agent call ≤ ~5 min) + backoff headroom.
                             start_to_close_timeout=timedelta(minutes=20),
@@ -704,6 +722,10 @@ class JourneyExecutionWorkflow:
 
                 # ── 7. Record outcome and release done-event ──────────────────
                 result_status = result.get("status") if isinstance(result, dict) else "unknown"
+                # Store full result dict so downstream steps can use it as
+                # previous_results context for LLM payload generation.
+                if isinstance(result, dict) and result_status == "success":
+                    self._step_result_dicts[step_id] = result
                 _mark_done(result_status if result_status in ("success", "failed") else "failed")
 
                 # ── 8. HITL post-execution review gate ────────────────────────
