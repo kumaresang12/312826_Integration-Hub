@@ -1066,6 +1066,13 @@
       color: var(--text-primary);
     }
 
+    .step-tool-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.4rem;
+      margin-top: 0.25rem;
+    }
+
     .step-prerequisite {
       display: inline-flex;
       align-items: center;
@@ -3450,15 +3457,14 @@
           const _toolChain = _am.toolMetadata?.tool_chain || _am.tool_chain || [];
           const _agentName = _am.primaryAgent?.agentName || _am.agentMetadata?.agentName;
           
-          // Build tool display: show full chain if multiple tools, else single name
-          const _toolDisplay = _toolChain.length > 1
-            ? `${_toolChain[0]} <span style="opacity:0.75;font-size:0.8em">(+${_toolChain.length - 1} more)</span>`
-            : _toolName;
-          const _toolTitle = _toolChain.length > 1 ? _toolChain.join(' → ') : _toolName;
+          // Build tool display: each tool gets its own chip
+          const _toolChips = (_toolChain.length > 0 ? _toolChain : [_toolName])
+            .map(t => `<div class="step-agent-badge" style="background: rgba(16,185,129,0.15); border-color: rgba(16,185,129,0.4); color: #34d399;">🔧 ${t}</div>`)
+            .join('');
 
           // Tool badge (green) vs Agent badge
           const _executorBadge = _hasTool
-            ? `<div class="step-agent-badge" title="${_toolTitle}" style="background: rgba(16,185,129,0.15); border-color: rgba(16,185,129,0.4); color: #34d399;">🔧 ${_toolDisplay}</div>`
+            ? `<div class="step-tool-chips">${_toolChips}</div>`
             : _agentName
               ? `<div class="step-agent-badge" style="color:var(--accent-green,#22c55e)">✅ ${_agentName}</div>`
               : `<div class="step-agent-badge">🤖 Pending — approve plan to match agents</div>`;
@@ -3941,17 +3947,14 @@
                   ${match.toolMetadata?.tool_name
               ? (() => {
                   const _tc = match.toolMetadata.tool_chain || match.tool_chain || [];
-                  const _label = _tc.length > 1 ? `Tools (MCP Ã—${_tc.length})` : 'Tool (MCP)';
-                  const _display = _tc.length > 1
-                    ? `${_tc[0]} <span style="opacity:0.75;font-size:0.8em">(+${_tc.length - 1} more)</span>`
-                    : match.toolMetadata.tool_name;
-                  const _title = _tc.length > 1 ? _tc.join(' → ') : match.toolMetadata.tool_name;
+                  const _label = _tc.length > 1 ? `Tools (MCP ×${_tc.length})` : 'Tool (MCP)';
+                  const _chips = (_tc.length > 0 ? _tc : [match.toolMetadata.tool_name])
+                    .map(t => `<div class="step-agent-badge" style="background: rgba(16,185,129,0.15); border-color: rgba(16,185,129,0.4); color: #34d399;">🔧 ${t}</div>`)
+                    .join('');
                   return `
                   <div class="step-meta-item">
                     <div class="step-meta-label">${_label}</div>
-                    <div class="step-agent-badge" title="${_title}" style="background: rgba(16,185,129,0.15); border-color: rgba(16,185,129,0.4); color: #34d399;">
-                      🔧 ${_display}
-                    </div>
+                    <div class="step-tool-chips">${_chips}</div>
                   </div>
                   ${match.toolMetadata.score ? `
                   <div class="step-meta-item">
@@ -4319,17 +4322,14 @@
                   ${agentMatch.toolMetadata?.tool_name
               ? (() => {
                   const _tc = agentMatch.toolMetadata.tool_chain || agentMatch.tool_chain || [];
-                  const _label = _tc.length > 1 ? `Tools (MCP Ã—${_tc.length})` : 'Tool (MCP)';
-                  const _display = _tc.length > 1
-                    ? `${_tc[0]} <span style="opacity:0.75;font-size:0.8em">(+${_tc.length - 1} more)</span>`
-                    : agentMatch.toolMetadata.tool_name;
-                  const _title = _tc.length > 1 ? _tc.join(' → ') : agentMatch.toolMetadata.tool_name;
+                  const _label = _tc.length > 1 ? `Tools (MCP ×${_tc.length})` : 'Tool (MCP)';
+                  const _chips2 = (_tc.length > 0 ? _tc : [agentMatch.toolMetadata.tool_name])
+                    .map(t => `<div class="step-agent-badge" style="background: rgba(16,185,129,0.15); border-color: rgba(16,185,129,0.4); color: #34d399;">🔧 ${t}</div>`)
+                    .join('');
                   return `
                   <div class="step-meta-item">
                     <div class="step-meta-label">${_label}</div>
-                    <div class="step-agent-badge" title="${_title}" style="background: rgba(16,185,129,0.15); border-color: rgba(16,185,129,0.4); color: #34d399;">
-                      🔧 ${_display}
-                    </div>
+                    <div class="step-tool-chips">${_chips2}</div>
                   </div>
                   ${agentMatch.toolMetadata.score ? `
                   <div class="step-meta-item">
