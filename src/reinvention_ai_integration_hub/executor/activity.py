@@ -25,7 +25,8 @@ from pathlib import Path
 import requests
 
 # Import executor domain models
-from .models import ExecutionStatus, StepContext, StepResult
+from .hitl_detector import HITLDetector, HITLScenario
+from .models import ExecutionStatus, StepContext, StepEvent, StepEventType, StepResult
 from .mcp_tool_matcher import MCPToolMatcher, _extract_md_context
 
 src_dir = Path(__file__).parent.parent
@@ -358,6 +359,22 @@ def _parse_tavily_text(raw: str) -> str:
     return "\n".join(parts)
 
 
+class _TemporalHITLResponse:
+    """
+    Thin dict wrapper that makes a Temporal-injected HITL response dict
+    look like a HITLToolResponse for the _execute_via_mcp consuming code.
+    """
+
+    def __init__(self, data: dict) -> None:
+        self._data = data
+
+    def __getattr__(self, name: str):
+        return self._data.get(name)
+
+    def get(self, key: str, default=None):
+        return self._data.get(key, default)
+
+
 class Activity(ABC):
     """
     Abstract base class for activities.
@@ -399,6 +416,127 @@ class ExecuteStepActivity(Activity):
             tenant_config: Tenant configuration for MCP connector
         """
         self.tenant_config = tenant_config
+
+    # ------------------------------------------------------------------
+    # HITL pause / resume helper
+    # ------------------------------------------------------------------
+
+    _SCENARIO_TO_EVENT_TYPE: dict[str, str] = {
+        HITLScenario.LIST_SELECTION:  "tool_awaiting_list_selection",
+        HITLScenario.MISSING_INPUT:   "tool_awaiting_missing_input",
+        HITLScenario.FILE_UPLOAD:     "tool_awaiting_file_upload",
+        HITLScenario.CONVERSATIONAL:  "tool_awaiting_conversational",
+        HITLScenario.APPROVAL:        "tool_awaiting_approval",
+        HITLScenario.TOOL_FAILURE:    "tool_awaiting_failure_action",
+    }
+
+    async def _hitl_pause(
+        self,
+        context: StepContext,
+        hitl_ctx: dict,
+        timeout_seconds: float = 300.0,
+    ):
+        """
+        Emit a HITL pause SSE event and wait for a human response.
+
+        Two execution paths:
+
+        **Local path** (asyncio queue):
+          - Writes the SSE event via ``on_step_event``.
+          - Awaits a ``HITLToolResponse`` from the per-execution ``hitl_queue``.
+          - Returns the response (or None on timeout).
+
+        **Temporal path** (signal / re-run):
+          - ``context.metadata["temporal_hitl_raise"] = True`` is set by the
+            Temporal activity wrapper.
+          - ``context.metadata["injected_hitl_response"]`` carries the human's
+            response that was forwarded via ``hitl_tool_response_signal``.
+          - When a response is already injected, return it immediately so the
+            re-run of the activity applies the human's choices.
+          - When no response is present yet, raise ``RuntimeError`` with the
+            ``HITL_REQUIRED:<json>`` prefix so the Temporal activity catches it
+            and raises ``ApplicationError(type="HITLRequired")`` for the workflow
+            to intercept, emit the HITL SSE event, and wait for the signal.
+        """
+        # ── Temporal path ────────────────────────────────────────────────────
+        if context.metadata.get("temporal_hitl_raise"):
+            injected = context.metadata.get("injected_hitl_response")
+            if injected:
+                # Workflow re-ran the activity with the human's response already attached
+                if injected.get("tool_name") == hitl_ctx.get("tool_name"):
+                    # Exact match — consume and return the human's decision
+                    logger.info(
+                        f"[HITL-TEMPORAL] Injected response for tool "
+                        f"'{hitl_ctx.get('tool_name')}': decision={injected.get('decision')}"
+                    )
+                    # Clear so subsequent tools in this chain don't accidentally reuse it
+                    context.metadata.pop("injected_hitl_response", None)
+                    return _TemporalHITLResponse(injected)
+                else:
+                    # The injected response targets a DIFFERENT tool further in the chain.
+                    # Auto-skip the current (also-failing) tool so the chain can advance
+                    # to the tool that actually has a pending human response.
+                    # Without this, re-running the activity from scratch would cause the
+                    # first failing tool to raise HITL_REQUIRED again, creating an
+                    # infinite loop when multiple tools in the same chain fail.
+                    logger.info(
+                        f"[HITL-TEMPORAL] Auto-skipping tool '{hitl_ctx.get('tool_name')}' "
+                        f"(injected response targets '{injected.get('tool_name')}') "
+                        f"to avoid recursive HITL loop"
+                    )
+                    return _TemporalHITLResponse(
+                        {"decision": "skip", "tool_name": hitl_ctx.get("tool_name")}
+                    )
+            # No injected response yet — signal the workflow to pause
+            raise RuntimeError(
+                f"HITL_REQUIRED:{json.dumps(hitl_ctx, default=str)}"
+            )
+
+        # ── Local path (asyncio queue) ───────────────────────────────────────
+        hitl_queue = context.metadata.get("hitl_queue")
+        on_step_event = context.metadata.get("on_step_event")
+
+        if hitl_queue is None or on_step_event is None:
+            # No HITL wired up – execution continues without pausing
+            logger.warning(
+                f"[HITL] No hitl_queue/on_step_event in context for step "
+                f"{context.step.step_id} — skipping pause"
+            )
+            return None
+
+        scenario = hitl_ctx.get("scenario", "")
+        event_type_str = self._SCENARIO_TO_EVENT_TYPE.get(scenario, "tool_awaiting_approval")
+
+        # Use timeout_hours from hitl_ctx when present
+        if "timeout_hours" in hitl_ctx:
+            timeout_seconds = hitl_ctx["timeout_hours"] * 3600
+
+        event = StepEvent(
+            type=StepEventType(event_type_str),
+            step=context.step,
+            message=hitl_ctx.get("message", "Human input required."),
+            hitl_context=hitl_ctx,
+        )
+        await on_step_event(event)
+
+        logger.info(
+            f"[HITL] Paused step {context.step.step_id} waiting for "
+            f"{scenario} response (timeout={timeout_seconds}s)"
+        )
+
+        try:
+            response = await asyncio.wait_for(hitl_queue.get(), timeout=timeout_seconds)
+            logger.info(
+                f"[HITL] Received response for step {context.step.step_id}: "
+                f"scenario={response.scenario}, decision={response.decision}"
+            )
+            return response
+        except asyncio.TimeoutError:
+            logger.warning(
+                f"[HITL] Timeout waiting for human response on step "
+                f"{context.step.step_id} — continuing automatically"
+            )
+            return None
 
     async def execute(self, context: StepContext) -> StepResult:
         """
@@ -893,6 +1031,7 @@ class ExecuteStepActivity(Activity):
         extra_metadata: dict = {
             "tool_chain": tool_chain,
             "tools_executed": [],
+            "tool_chain_results": [],  # per-tool results for real-time streaming
         }
 
         logger.info(
@@ -919,16 +1058,112 @@ class ExecuteStepActivity(Activity):
         chain_context = list(context.previous_results)
         md_sections: list[str] = []
         final_image_url = None
+        # Track the raw result of the previous tool for list-selection detection
+        _prev_raw_result = None
 
         for idx, current_tool in enumerate(tool_chain):
             tool_description, tool_schema = self._get_tool_schema(current_tool)
-            arguments = await self._build_tool_arguments(
+            agent_runtime = context.agent.runtime or {}
+            presigned_data = context.metadata.get("presigned_data")
+
+            # ── HITL: pre-execution checks (approval, file upload, conversational) ──
+            # Look ahead at the next tool schema for list-selection context
+            next_tool_schema: dict | None = None
+            if idx + 1 < len(tool_chain):
+                _, next_tool_schema = self._get_tool_schema(tool_chain[idx + 1])
+
+            # Build preliminary args to detect missing inputs
+            preliminary_args = await self._build_tool_arguments(
                 tool_name=current_tool,
                 tool_description=tool_description,
                 tool_schema=tool_schema,
                 step=step,
                 previous_results=chain_context,
             )
+
+            # Check list-selection first (from previous tool's raw result)
+            if _prev_raw_result is not None:
+                hitl_ctx = HITLDetector.detect(
+                    tool_name=current_tool,
+                    tool_description=tool_description,
+                    tool_schema=tool_schema,
+                    resolved_args=preliminary_args,
+                    previous_raw_result=_prev_raw_result,
+                    next_tool_schema=next_tool_schema,
+                    agent_runtime=agent_runtime,
+                    presigned_data=presigned_data,
+                )
+                if hitl_ctx and hitl_ctx["scenario"] == HITLScenario.LIST_SELECTION:
+                    response = await self._hitl_pause(context, hitl_ctx)
+                    if response and response.selected_value is not None:
+                        # Inject the selected value into preliminary_args
+                        # Try to fill the first required non-array parameter
+                        required_params = tool_schema.get("required", []) if tool_schema else []
+                        for rp in required_params:
+                            if rp not in preliminary_args:
+                                preliminary_args[rp] = response.selected_value
+                                logger.info(
+                                    f"[HITL] LIST_SELECTION: injected selected value "
+                                    f"into param '{rp}' for tool '{current_tool}'"
+                                )
+                                break
+
+            # Now run non-list HITL checks with the resolved args
+            hitl_ctx = HITLDetector.detect(
+                tool_name=current_tool,
+                tool_description=tool_description,
+                tool_schema=tool_schema,
+                resolved_args=preliminary_args,
+                previous_raw_result=None,  # list-selection already handled above
+                next_tool_schema=None,
+                agent_runtime=agent_runtime,
+                presigned_data=presigned_data,
+            )
+
+            if hitl_ctx:
+                scenario = hitl_ctx["scenario"]
+                response = await self._hitl_pause(context, hitl_ctx)
+
+                if response:
+                    if scenario == HITLScenario.APPROVAL:
+                        if response.decision in ("rejected", "abort"):
+                            logger.info(
+                                f"[HITL] APPROVAL rejected for tool '{current_tool}' — skipping"
+                            )
+                            continue
+
+                    elif scenario == HITLScenario.MISSING_INPUT:
+                        # Merge human-provided values into args
+                        preliminary_args.update(response.provided_inputs or {})
+
+                    elif scenario == HITLScenario.FILE_UPLOAD:
+                        if response.file_content:
+                            # Replace presigned_data in context with file from human
+                            context.metadata["presigned_data"] = {
+                                "content": response.file_content,
+                                "content_type": response.content_type or "application/octet-stream",
+                                "filename": response.file_name or "upload",
+                            }
+                            presigned_data = context.metadata["presigned_data"]
+
+                    elif scenario == HITLScenario.CONVERSATIONAL:
+                        # Inject user message as the primary parameter
+                        if response.user_message:
+                            _conv_params = list(
+                                (tool_schema or {}).get("required", [])
+                            )
+                            if _conv_params:
+                                preliminary_args[_conv_params[0]] = response.user_message
+                else:
+                    # No response (timeout) – skip approval/file scenarios; continue others
+                    if scenario in (HITLScenario.APPROVAL, HITLScenario.FILE_UPLOAD):
+                        logger.warning(
+                            f"[HITL] Timeout waiting for {scenario} on tool '{current_tool}' — skipping"
+                        )
+                        continue
+
+            # Use preliminary_args (possibly enriched by HITL) as final arguments
+            arguments = preliminary_args
 
             logger.info(
                 f"[MCP-EXEC] Tool {idx + 1}/{len(tool_chain)} '{current_tool}' "
@@ -937,15 +1172,45 @@ class ExecuteStepActivity(Activity):
 
             current_md = ""
             current_image_url = None
+            _prev_raw_result = None
 
-            try:
-                result = await executor.call(current_tool, arguments)
-                current_md, current_image_url = self._format_mcp_result_as_md(result, current_tool)
-            except Exception as exc:
-                logger.warning(
-                    f"[MCP-EXEC] Tool '{current_tool}' failed for step {step.step_id}: {exc}"
-                )
-                continue
+            # ── Execute with HITL failure handling ──────────────────────────
+            _retry_count = 0
+            _max_retries = 1
+            while True:
+                try:
+                    result = await executor.call(current_tool, arguments)
+                    _prev_raw_result = result
+                    current_md, current_image_url = self._format_mcp_result_as_md(result, current_tool)
+                    break
+                except Exception as exc:
+                    logger.warning(
+                        f"[MCP-EXEC] Tool '{current_tool}' failed for step {step.step_id}: {exc}"
+                    )
+                    failure_ctx = HITLDetector.check_tool_failure(
+                        current_tool, exc, _retry_count, _max_retries
+                    )
+                    if failure_ctx:
+                        response = await self._hitl_pause(context, failure_ctx)
+                        if response:
+                            if response.decision == "retry":
+                                _retry_count += 1
+                                _max_retries += 1  # allow one more retry
+                                logger.info(
+                                    f"[HITL] Retrying tool '{current_tool}' on human request"
+                                )
+                                continue
+                            elif response.decision == "abort":
+                                raise RuntimeError(
+                                    f"Tool '{current_tool}' aborted by human: {exc}"
+                                ) from exc
+                            # "skip" – fall through and continue to next tool
+                        # timeout or skip → treat as soft failure
+                        break
+                    else:
+                        # Retries still available – retry automatically
+                        _retry_count += 1
+                        continue
 
             # Skillz creative-brief returns the skill template, not generated content.
             # Detect this and use the template as LLM instructions to produce real output.
@@ -1013,6 +1278,39 @@ class ExecuteStepActivity(Activity):
                     chain_context.append(_SyntheticPrev(current_md, raw_result=result))
 
                 extra_metadata["tools_executed"].append(current_tool)
+
+                # ── Emit per-tool result event ────────────────────────────
+                _tool_result_entry = {
+                    "tool_name": current_tool,
+                    "tool_index": idx,
+                    "total_tools": len(tool_chain),
+                    "tool_output": current_md,
+                    "tool_status": "success",
+                }
+                extra_metadata["tool_chain_results"].append(_tool_result_entry)
+
+                # Local (non-Temporal) path: emit immediately for real-time streaming.
+                _on_step_event = context.metadata.get("on_step_event")
+                if _on_step_event and len(tool_chain) > 1:
+                    _tool_event = StepEvent(
+                        type=StepEventType.TOOL_RESULT,
+                        step=context.step,
+                        message=f"Tool {idx + 1}/{len(tool_chain)}: {current_tool}",
+                        hitl_context=_tool_result_entry,
+                    )
+                    await _on_step_event(_tool_event)
+
+                # Temporal path: signal the workflow so the event is emitted
+                # in real-time (before the activity returns).  The workflow's
+                # tool_result_signal handler calls _emit_event immediately.
+                _signal_tool_result = context.metadata.get("_signal_tool_result")
+                if _signal_tool_result and len(tool_chain) > 1:
+                    try:
+                        await _signal_tool_result(_tool_result_entry)
+                    except Exception as _sig_err:
+                        logger.warning(
+                            f"[MCP-EXEC] Tool result signal failed (non-fatal): {_sig_err}"
+                        )
 
             if current_image_url:
                 final_image_url = current_image_url

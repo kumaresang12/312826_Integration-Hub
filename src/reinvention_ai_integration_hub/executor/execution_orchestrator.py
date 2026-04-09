@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from .event_formatter import format_step_event_as_sse
-from .models import ExecutionStatus, StepEvent, StepEventType
+from .models import ExecutionStatus, HITLToolResponse, StepEvent, StepEventType
 from .normalizer import PlanNormalizer
 from .presigned_url_fetcher import PresignedURLFetcher
 from .step_executor import StepExecutor
@@ -65,6 +65,33 @@ class ExecutionOrchestrator:
         self.tenant_id = tenant_id
         self.normalizer = PlanNormalizer()
         self.executor = StepExecutor(tenant_config)
+
+    def submit_hitl_response(
+        self,
+        execution_id: str,
+        response: HITLToolResponse,
+    ) -> bool:
+        """
+        Submit a human response for an in-flight HITL pause.
+
+        The response is placed into the per-execution HITL queue consumed
+        by the paused activity.  Returns True if a queue was found and the
+        response placed, False when the execution_id is not (or no longer)
+        active.
+        """
+        queue = self.executor.get_hitl_queue(execution_id)
+        if queue is None:
+            logger.warning(
+                f"[HITL] submit_hitl_response: no active HITL queue for execution {execution_id}"
+            )
+            return False
+        # put_nowait is safe because we never overflow: one HITL pause at a time
+        queue.put_nowait(response)
+        logger.info(
+            f"[HITL] Queued HITL response for execution {execution_id}: "
+            f"scenario={response.scenario}, decision={response.decision}"
+        )
+        return True
 
     async def execute_and_stream(
         self,
@@ -134,6 +161,15 @@ class ExecutionOrchestrator:
             # Sentinel value to signal completion
             DONE = object()
 
+            # Ensure execution_id is set before registering the HITL queue
+            import uuid as _uuid
+            if not execution_id:
+                execution_id = f"exec-{_uuid.uuid4().hex[:12]}"
+
+            # Create a HITL response queue and register it for this execution
+            hitl_response_queue: asyncio.Queue = asyncio.Queue()
+            self.executor.register_hitl_queue(execution_id, hitl_response_queue)
+
             async def on_step_event(event: StepEvent):
                 """Put events into queue as they occur"""
                 await event_queue.put(event)
@@ -169,6 +205,9 @@ class ExecutionOrchestrator:
                     await event_queue.put(e)
                     await event_queue.put(DONE)
                     raise
+                finally:
+                    # Always clean up the HITL queue when execution ends
+                    self.executor.unregister_hitl_queue(execution_id)
 
             # Start execution in background
             executor_task = asyncio.create_task(run_executor())

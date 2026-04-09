@@ -19,7 +19,7 @@ from typing import Any
 
 from temporalio import workflow
 from temporalio.common import RetryPolicy
-from temporalio.exceptions import ApplicationError
+from temporalio.exceptions import ActivityError, ApplicationError
 
 # Maximum concurrent activities (configurable via env var)
 # Default to 1 (sequential) because agent backend cannot handle concurrency
@@ -42,6 +42,16 @@ with workflow.unsafe.imports_passed_through():
         expand_selection_with_deps,
     )
     from executor.temporal.hitl_handler import HITLHandler
+
+    # Expose tool-level HITL event type names for convenient access in workflow code
+    _TOOL_HITL_AWAITING_TYPES = {
+        StepEventType.TOOL_AWAITING_LIST_SELECTION,
+        StepEventType.TOOL_AWAITING_MISSING_INPUT,
+        StepEventType.TOOL_AWAITING_FILE_UPLOAD,
+        StepEventType.TOOL_AWAITING_CONVERSATIONAL,
+        StepEventType.TOOL_AWAITING_APPROVAL,
+        StepEventType.TOOL_AWAITING_FAILURE_ACTION,
+    }
 
 
 def _sanitize_activity_id(step_dict: dict[str, Any]) -> str:
@@ -239,7 +249,7 @@ class JourneyExecutionWorkflow:
                 type=StepEventType.EXECUTION_START,
                 message=f"Starting execution of {len(steps)} steps (max {max_concurrent} concurrent)",
                 total_steps=len(steps),
-                workflow_id=execution_id,
+                workflow_id=workflow.info().workflow_id,
             )
         )
 
@@ -249,6 +259,8 @@ class JourneyExecutionWorkflow:
             # ── Launch all steps with concurrency limiting ────────────────
             async def execute_step_with_tracking(step_dict: dict[str, Any]):
                 """Execute a single step and track events."""
+                import json as _json
+
                 step_id = step_dict.get("step_id", "unknown")
                 step_name = step_dict.get("name", "Unnamed Step")
                 self._current_step = step_id
@@ -262,31 +274,251 @@ class JourneyExecutionWorkflow:
                     )
                 )
 
-                try:
-                    step_result = await workflow.execute_activity(
-                        resolve_and_execute_step,
-                        args=[step_dict, tenant_id, execution_id, []],
-                        activity_id=_sanitize_activity_id(step_dict),
-                        # Covers 3 attempts × (agent call ≤ ~5 min) + backoff headroom.
-                        start_to_close_timeout=timedelta(minutes=20),
-                        heartbeat_timeout=timedelta(minutes=6),
-                        retry_policy=RetryPolicy(
-                            # 5s → 10s → 20s backoff — gives agent backend time to recover.
-                            initial_interval=timedelta(seconds=5),
-                            backoff_coefficient=2.0,
-                            maximum_interval=timedelta(seconds=60),
-                            maximum_attempts=3,  # 1 original + 2 retries
-                            # Stop immediately for deterministic 4xx errors;
-                            # only RetryableStepError (transient 5xx / network)
-                            # will consume retry attempts.
-                            non_retryable_error_types=["NonRetryableStepError"],
-                        ),
-                    )
+                # HITL loop: re-run the activity after each tool-level HITL pause
+                # (at most 10 tool interactions per step to guard against loops)
+                _max_hitl_rounds = 10
+                _current_step_dict = dict(step_dict)
+                for _hitl_round in range(_max_hitl_rounds):
+                    try:
+                        step_result = await workflow.execute_activity(
+                            resolve_and_execute_step,
+                            args=[_current_step_dict, tenant_id, execution_id, []],
+                            activity_id=_sanitize_activity_id(_current_step_dict),
+                            # Covers 3 attempts × (agent call ≤ ~5 min) + backoff headroom.
+                            start_to_close_timeout=timedelta(minutes=20),
+                            heartbeat_timeout=timedelta(minutes=6),
+                            retry_policy=RetryPolicy(
+                                # 5s → 10s → 20s backoff — gives agent backend time to recover.
+                                initial_interval=timedelta(seconds=5),
+                                backoff_coefficient=2.0,
+                                maximum_interval=timedelta(seconds=60),
+                                maximum_attempts=3,  # 1 original + 2 retries
+                                # Stop immediately for deterministic 4xx errors;
+                                # only RetryableStepError (transient 5xx / network)
+                                # will consume retry attempts.
+                                non_retryable_error_types=["NonRetryableStepError", "HITLRequired"],
+                            ),
+                        )
+                        # Activity completed successfully (or with a normal failure)
+                        break
 
+                    except (ActivityError, ApplicationError) as _act_err:
+                        # Unwrap ActivityError → ApplicationError (Temporal wraps activity
+                        # failures in ActivityError whose `cause` is the ApplicationError)
+                        app_err = _act_err
+                        if isinstance(_act_err, ActivityError) and isinstance(_act_err.cause, ApplicationError):
+                            app_err = _act_err.cause
+
+                        is_hitl_required = (
+                            isinstance(app_err, ApplicationError) and app_err.type == "HITLRequired"
+                        )
+
+                        if is_hitl_required:
+                            # ── HITL signal raised by _hitl_pause() in the activity ──
+                            hitl_msg = str(app_err.message) or ""
+                            hitl_ctx: dict = {}
+                            if hitl_msg.startswith("HITL_REQUIRED:"):
+                                try:
+                                    hitl_ctx = _json.loads(hitl_msg[len("HITL_REQUIRED:"):])
+                                except Exception:
+                                    hitl_ctx = {"message": hitl_msg}
+                            else:
+                                hitl_ctx = {"message": hitl_msg}
+                        else:
+                            # ── Regular activity failure (e.g. NonRetryableStepError) ──
+                            # Surface it as a tool_failure HITL so the user can decide to
+                            # retry, skip, or abort — instead of crashing the workflow.
+                            error_str = (
+                                str(app_err.message)
+                                if isinstance(app_err, ApplicationError)
+                                else str(_act_err)
+                            )
+                            hitl_ctx = {
+                                "scenario": "tool_failure",
+                                "message": (
+                                    f"Step '{step_name}' failed. "
+                                    "Choose how to proceed: retry, skip, or abort."
+                                ),
+                                "tool_name": step_name,
+                                "error": error_str,
+                                "options": ["retry", "skip", "abort"],
+                            }
+
+                        tool_name = hitl_ctx.get("tool_name", step_name)
+                        scenario = hitl_ctx.get("scenario", "tool_failure")
+                        timeout_hours = hitl_ctx.get("timeout_hours", 1.0)
+
+                        # Emit the HITL SSE event so the frontend renders the pause UI
+                        event_type_map = {
+                            "list_selection":  StepEventType.TOOL_AWAITING_LIST_SELECTION,
+                            "missing_input":   StepEventType.TOOL_AWAITING_MISSING_INPUT,
+                            "file_upload":     StepEventType.TOOL_AWAITING_FILE_UPLOAD,
+                            "conversational":  StepEventType.TOOL_AWAITING_CONVERSATIONAL,
+                            "approval":        StepEventType.TOOL_AWAITING_APPROVAL,
+                            "tool_failure":    StepEventType.TOOL_AWAITING_FAILURE_ACTION,
+                        }
+                        sse_event_type = event_type_map.get(
+                            scenario, StepEventType.TOOL_AWAITING_FAILURE_ACTION
+                        )
+                        self._emit_event(
+                            StepEvent(
+                                type=sse_event_type,
+                                step=NormalizedStep.model_validate(_current_step_dict),
+                                message=hitl_ctx.get("message", "Human input required."),
+                                hitl_context=hitl_ctx,
+                            )
+                        )
+
+                        # Wait for the hitl_tool_response_signal
+                        response = await self._hitl.wait_for_tool_hitl(
+                            step_id=step_id,
+                            tool_name=tool_name,
+                            scenario=scenario,
+                            timeout_hours=timeout_hours,
+                        )
+
+                        if response is None:
+                            # Timeout — decide based on scenario
+                            workflow.logger.warning(
+                                f"[HITL-TOOL] Timeout waiting for human response "
+                                f"for {step_id}/{tool_name} ({scenario}) — applying default action"
+                            )
+                            if scenario not in ("approval", "file_upload", "tool_failure"):
+                                # Non-blocking scenarios: inject empty response and retry
+                                _current_step_dict = dict(_current_step_dict)
+                                _current_step_dict["_hitl_response"] = {}
+                                continue
+                            if scenario == "tool_failure":
+                                # Timeout on failure decision → abort the step
+                                self._steps_failed += 1
+                                self._abort_flag = True
+                                timeout_fail = StepResult(
+                                    step_id=step_id,
+                                    status=ExecutionStatus.FAILED,
+                                    output=None,
+                                    error=f"HITL timeout: step '{step_name}' aborted (no response)",
+                                    duration_ms=0,
+                                ).model_dump(mode="json")
+                                self._emit_event(
+                                    StepEvent(
+                                        type=StepEventType.STEP_FAILED,
+                                        step=NormalizedStep.model_validate(_current_step_dict),
+                                        message=f"Step aborted (HITL timeout): {step_name}",
+                                    )
+                                )
+                                return timeout_fail
+                            # approval / file_upload timeout → skip the step
+                            self._steps_skipped += 1
+                            skip_result = StepResult(
+                                step_id=step_id,
+                                status=ExecutionStatus.SKIPPED,
+                                duration_ms=0,
+                                metadata={"skipped_reason": f"hitl_timeout_{scenario}"},
+                            ).model_dump(mode="json")
+                            self._emit_event(
+                                StepEvent(
+                                    type=StepEventType.STEP_SKIPPED,
+                                    step=NormalizedStep.model_validate(_current_step_dict),
+                                    message=f"Skipped (HITL timeout for {scenario}): {step_name}",
+                                )
+                            )
+                            return skip_result
+
+                        # ── Response received — handle decision ──────────────
+                        decision = (
+                            response.get("decision")
+                            if isinstance(response, dict)
+                            else getattr(response, "decision", None)
+                        )
+
+                        if scenario == "tool_failure" and decision == "abort":
+                            # User chose to abort this step entirely
+                            self._steps_failed += 1
+                            self._abort_flag = True
+                            abort_result = StepResult(
+                                step_id=step_id,
+                                status=ExecutionStatus.FAILED,
+                                output=None,
+                                error=f"Step '{step_name}' aborted by user via HITL",
+                                duration_ms=0,
+                            ).model_dump(mode="json")
+                            self._emit_event(
+                                StepEvent(
+                                    type=StepEventType.STEP_FAILED,
+                                    step=NormalizedStep.model_validate(_current_step_dict),
+                                    message=f"Step aborted by user: {step_name}",
+                                )
+                            )
+                            return abort_result
+
+                        if scenario == "tool_failure" and decision == "skip":
+                            # Inject skip so _hitl_pause() in the activity returns it
+                            # and the tool chain continues past the failing tool.
+                            _current_step_dict = dict(_current_step_dict)
+                            _current_step_dict["_hitl_response"] = (
+                                response if isinstance(response, dict)
+                                else {"decision": "skip", "tool_name": tool_name}
+                            )
+                            workflow.logger.info(
+                                f"[HITL-TOOL] User chose 'skip' for '{tool_name}' "
+                                f"in step {step_id} — re-running activity with skip injected"
+                            )
+                            continue
+
+                        if scenario == "tool_failure" and decision == "retry":
+                            # Re-run the activity from scratch — no injection needed
+                            workflow.logger.info(
+                                f"[HITL-TOOL] User chose 'retry' for '{tool_name}' "
+                                f"in step {step_id} — re-running activity"
+                            )
+                            _current_step_dict = {
+                                k: v for k, v in _current_step_dict.items()
+                                if k != "_hitl_response"
+                            }
+                            continue
+
+                        if scenario == "tool_failure" and decision == "skill":
+                            # User provided skill context — treat as skip for the failing
+                            # tool and let the LLM fallback handle the step.
+                            # "skill" is not a native retry/abort/skip, so inject it as
+                            # a skip-equivalent so the chain can advance past the failing tool.
+                            _current_step_dict = dict(_current_step_dict)
+                            _current_step_dict["_hitl_response"] = (
+                                response if isinstance(response, dict)
+                                else {"decision": "skip", "tool_name": tool_name}
+                            )
+                            workflow.logger.info(
+                                f"[HITL-TOOL] User provided 'skill' response for '{tool_name}' "
+                                f"in step {step_id} — injecting as skip to advance tool chain"
+                            )
+                            continue
+
+                        # ── Pre-execution HITL (approval, missing_input, etc.) ─────────
+                        # or tool_failure with unrecognised/missing decision → inject + retry
+                        _current_step_dict = dict(_current_step_dict)
+                        _current_step_dict["_hitl_response"] = (
+                            response if isinstance(response, dict)
+                            else {"decision": decision}
+                        )
+                        workflow.logger.info(
+                            f"[HITL-TOOL] Re-running activity for step {step_id} "
+                            f"with injected HITL response (scenario={scenario}, decision={decision})"
+                        )
+                        # Continue to next round of the HITL loop
+                        continue
+
+                # ------ end HITL loop for this step ------
+                # Wrap outcome processing in try/except for unexpected failures
+                try:
                     step_status = step_result.get("status", "failed")
 
                     if step_status == "success":
                         self._steps_completed += 1
+
+                        # Per-tool TOOL_RESULT events are now emitted in real-time
+                        # via the tool_result_signal handler (activity signals the
+                        # workflow after each tool).  No batch emission needed here.
+
                         self._emit_event(
                             StepEvent(
                                 type=StepEventType.STEP_COMPLETED,
@@ -310,7 +542,7 @@ class JourneyExecutionWorkflow:
                     return step_result
 
                 except Exception as e:
-                    # Activity failed after all retries
+                    # Activity failed after all retries (non-HITL error)
                     self._steps_failed += 1
                     self._abort_flag = True
                     error_result = StepResult(
@@ -611,6 +843,40 @@ class JourneyExecutionWorkflow:
         """Signal: approve or reject a paused step."""
         self._hitl.handle_approval_signal(decision)
 
+    @workflow.signal
+    async def hitl_tool_response_signal(self, payload: dict[str, Any]) -> None:
+        """
+        Signal: human response to a tool-level HITL pause.
+
+        Payload mirrors HITLToolResponse fields:
+            step_id, tool_name, scenario, decision,
+            selected_value, provided_inputs, file_content,
+            file_name, content_type, user_message, comment
+        """
+        self._hitl.handle_tool_hitl_signal(payload)
+
+    @workflow.signal
+    async def tool_result_signal(self, tool_result: dict[str, Any]) -> None:
+        """
+        Signal: real-time per-tool result from within the running activity.
+
+        Sent by the activity after each MCP tool completes so the UI receives
+        a TOOL_RESULT SSE event immediately — before the full step finishes.
+        The activity captures its own workflow_id/run_id via activity.info()
+        and signals back here for each tool in a multi-tool chain.
+        """
+        self._emit_event(
+            StepEvent(
+                type=StepEventType.TOOL_RESULT,
+                message=(
+                    f"Tool {tool_result.get('tool_index', 0) + 1}/"
+                    f"{tool_result.get('total_tools', 1)}: "
+                    f"{tool_result.get('tool_name', '')}"
+                ),
+                hitl_context=tool_result,
+            )
+        )
+
     @workflow.query
     def get_events(self) -> list[dict[str, Any]]:
         """
@@ -638,6 +904,7 @@ class JourneyExecutionWorkflow:
             # HITL state (used by intent detectors in execution_orchestrator)
             "awaiting_selection": self._hitl.awaiting_selection,
             "awaiting_approval_for": self._hitl.awaiting_approval_for,
+            "awaiting_tool_hitl_for": self._hitl.awaiting_tool_hitl_for,
         }
 
     @workflow.update

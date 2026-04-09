@@ -232,6 +232,30 @@ class ExecutorTemporalClient(TemporalClientWrapper):
         )
         await handle.signal(JourneyExecutionWorkflow.step_approval_signal, payload)
 
+    async def send_hitl_tool_response(
+        self,
+        workflow_id: str,
+        payload: dict[str, Any],
+    ) -> None:
+        """
+        Send a hitl_tool_response_signal to a running workflow paused at a
+        tool-level HITL gate (list_selection, missing_input, file_upload,
+        conversational, approval, or tool_failure).
+
+        Args:
+            workflow_id: Temporal workflow ID of the paused execution
+            payload:     HITLToolResponse dict — must include at least
+                         ``step_id``, ``tool_name``, and ``scenario``.
+        """
+        client = self._get_client()
+        handle = client.get_workflow_handle(workflow_id)
+        logger.info(
+            f"Sending hitl_tool_response_signal to {workflow_id}: "
+            f"step={payload.get('step_id')}, tool={payload.get('tool_name')}, "
+            f"scenario={payload.get('scenario')}"
+        )
+        await handle.signal(JourneyExecutionWorkflow.hitl_tool_response_signal, payload)
+
     async def get_result(self, workflow_id: str) -> dict[str, Any]:
         """
         Wait for and return the final workflow result.

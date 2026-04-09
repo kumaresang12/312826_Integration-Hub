@@ -159,6 +159,78 @@ def format_step_event_as_sse(event: StepEvent, tenant_id: str) -> str:
         }
         return f"data: {json.dumps(event_data)}\n\n"
 
+    # ── Tool-level HITL events ─────────────────────────────────────────────
+
+    _TOOL_HITL_EVENT_TYPES = {
+        "tool_awaiting_list_selection",
+        "tool_awaiting_missing_input",
+        "tool_awaiting_file_upload",
+        "tool_awaiting_conversational",
+        "tool_awaiting_approval",
+        "tool_awaiting_failure_action",
+    }
+
+    if event_type in _TOOL_HITL_EVENT_TYPES:
+        hitl_ctx = event.hitl_context or {}
+        step_info = None
+        if event.step:
+            step_info = {
+                "step_id": event.step.step_id,
+                "step_number": event.step.step_number,
+                "name": event.step.name,
+            }
+        event_data: dict[str, Any] = {
+            "type": "event",
+            "eventName": event_type,
+            "timestamp": ts,
+            "message": event.message,
+            "step": step_info,
+            "scenario": hitl_ctx.get("scenario", ""),
+            "tool_name": hitl_ctx.get("tool_name", ""),
+        }
+        # Scenario-specific fields
+        if event_type == "tool_awaiting_list_selection":
+            event_data["items"] = hitl_ctx.get("items", [])
+            event_data["total_items"] = hitl_ctx.get("total_items", 0)
+        elif event_type == "tool_awaiting_missing_input":
+            event_data["missing_params"] = hitl_ctx.get("missing_params", [])
+        elif event_type == "tool_awaiting_file_upload":
+            event_data["file_params"] = hitl_ctx.get("file_params", [])
+        elif event_type == "tool_awaiting_conversational":
+            event_data["prompt"] = hitl_ctx.get("prompt", "")
+        elif event_type == "tool_awaiting_approval":
+            event_data["approval_mode"] = hitl_ctx.get("approval_mode", "pre")
+            event_data["timeout_hours"] = hitl_ctx.get("timeout_hours", 24)
+        elif event_type == "tool_awaiting_failure_action":
+            event_data["error"] = hitl_ctx.get("error", "")
+            event_data["options"] = hitl_ctx.get("options", ["retry", "skip", "abort"])
+        return f"data: {json.dumps(event_data)}\n\n"
+
+    # ── Per-tool real-time result event ────────────────────────────────────
+
+    if event_type == "tool_result":
+        tr = event.hitl_context or {}
+        step_info = None
+        if event.step:
+            step_info = {
+                "step_id": event.step.step_id,
+                "step_number": event.step.step_number,
+                "name": event.step.name,
+            }
+        event_data = {
+            "type": "event",
+            "eventName": "tool_result",
+            "timestamp": ts,
+            "message": event.message,
+            "step": step_info,
+            "tool_name": tr.get("tool_name", ""),
+            "tool_index": tr.get("tool_index", 0),
+            "total_tools": tr.get("total_tools", 1),
+            "tool_output": tr.get("tool_output", ""),
+            "tool_status": tr.get("tool_status", "success"),
+        }
+        return f"data: {json.dumps(event_data)}\n\n"
+
     # ── Step-level events ──────────────────────────────────────────────────
 
     if event.step:
