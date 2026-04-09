@@ -20,6 +20,16 @@ metadata:
 spec:
   ingressClassName: nginx
   rules:
+    - http:
+        paths:
+          - path: /riai/integration-hub-v3-pinkfish(/|$)(.*)
+            pathType: ImplementationSpecific
+            backend:
+              service:
+                name: integration-hub-pinkfish
+                port:
+                  name: pinkfish
+   
     # Replace with your actual domain
     - http:
         paths:
