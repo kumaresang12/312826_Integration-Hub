@@ -138,7 +138,7 @@ jobs:
       # ─────────────────────────────────────────────────────────────────────────
       # ECR repository name (without the full URI), containing namespace if applicable
       # The full URI is constructed as: <account>.dkr.ecr.<region>.amazonaws.com/<namespace><repo>
-      ecr-repository: "reinvention-ai/integration-hub"
+      ecr-repository: "reinvention-ai/integration-hub-v3"
 
       # Path to the Dockerfile relative to the repository root
       dockerfile: Dockerfile
@@ -172,8 +172,8 @@ jobs:
 
       # Placeholder string in manifests to replace with the full ECR image URI
       # The workflow will replace 'golden-fastapi-template' with the actual
-      # ECR URI like: 123456789.dkr.ecr.us-east-1.amazonaws.com/reinvention-ai/integration-hub:abc123
-      image-placeholder: reinvention-ai/integration-hub:latest
+      # ECR URI like: 123456789.dkr.ecr.us-east-1.amazonaws.com/reinvention-ai/integration-hub-v3:abc123
+      image-placeholder: reinvention-ai/integration-hub-v3:latest
 
       # Whether to use kustomize for manifest generation
       # When true, runs 'kustomize build' on the manifests path
