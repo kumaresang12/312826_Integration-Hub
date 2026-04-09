@@ -15,7 +15,7 @@ COPY requirements.txt ./
 
 # Install Python dependencies
 RUN pip install --no-cache-dir -r requirements.txt
-RUN pip install --no-cache-dir fastmcp>=2.13.3
+RUN pip install --no-cache-dir fastmcp==3.1.1
 
 # Copy application code
 COPY . .
