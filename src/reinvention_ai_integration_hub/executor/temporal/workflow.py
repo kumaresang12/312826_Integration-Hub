@@ -13,12 +13,9 @@ durable execution guarantees:
 
 import asyncio
 import os
-import re
-from datetime import timedelta
 from typing import Any
 
 from temporalio import workflow
-from temporalio.common import RetryPolicy
 from temporalio.exceptions import ApplicationError
 
 # Maximum concurrent activities (configurable via env var)
@@ -35,37 +32,23 @@ with workflow.unsafe.imports_passed_through():
         StepEventType,
         StepResult,
     )
-    from executor.temporal.activities import resolve_and_execute_step
     from executor.temporal.dag_utils import (
         build_execution_dag,
         detect_dag_cycle,
         expand_selection_with_deps,
     )
     from executor.temporal.hitl_handler import HITLHandler
+    from executor.temporal.tool_execution_handler import ToolExecutionHandler
 
-
-def _sanitize_activity_id(step_dict: dict[str, Any]) -> str:
-    """
-    Build a human-readable activity_id from the step payload.
-
-    Temporal requires activity_id to be unique within a workflow execution
-    and to contain only alphanumerics, hyphens, and underscores.
-
-    Examples:
-        "Step: 1" + "Legacy Assessment" → "step-1_Legacy-Assessment"
-    """
-    raw_name = step_dict.get("name", "step")
-    raw_id = step_dict.get("step_id", step_dict.get("step_number", "unknown"))
-
-    # Normalise step_id: "Step: 3" → "step-3"
-    num_match = re.search(r"(\d+)", str(raw_id))
-    step_tag = f"step-{num_match.group(1)}" if num_match else str(raw_id)
-
-    # Sanitise step name: keep alphanumerics, hyphens, underscores, spaces → hyphens
-    safe_name = re.sub(r"[^a-zA-Z0-9_\- ]", "", raw_name).strip()
-    safe_name = re.sub(r"\s+", "-", safe_name)[:60]  # cap length
-
-    return f"{step_tag}_{safe_name}"
+    # Expose tool-level HITL event type names for convenient access in workflow code
+    _TOOL_HITL_AWAITING_TYPES = {
+        StepEventType.TOOL_AWAITING_LIST_SELECTION,
+        StepEventType.TOOL_AWAITING_MISSING_INPUT,
+        StepEventType.TOOL_AWAITING_FILE_UPLOAD,
+        StepEventType.TOOL_AWAITING_CONVERSATIONAL,
+        StepEventType.TOOL_AWAITING_APPROVAL,
+        StepEventType.TOOL_AWAITING_FAILURE_ACTION,
+    }
 
 
 @workflow.defn
@@ -96,6 +79,10 @@ class JourneyExecutionWorkflow:
         self._step_done_events: dict[str, asyncio.Event] = {}
         self._serial_lock: asyncio.Lock = asyncio.Lock()
         self._step_results: dict[str, str] = {}
+        # Accumulated full step result dicts so later steps can use them
+        # as previous_results context for LLM payload generation.
+        self._step_result_dicts: dict[str, dict[str, Any]] = {}
+        self._step_tool_result_checkpoints: dict[str, list[dict[str, Any]]] = {}
 
     @workflow.run
     async def run(
@@ -239,7 +226,7 @@ class JourneyExecutionWorkflow:
                 type=StepEventType.EXECUTION_START,
                 message=f"Starting execution of {len(steps)} steps (max {max_concurrent} concurrent)",
                 total_steps=len(steps),
-                workflow_id=execution_id,
+                workflow_id=workflow.info().workflow_id,
             )
         )
 
@@ -247,264 +234,12 @@ class JourneyExecutionWorkflow:
 
         try:
             # ── Launch all steps with concurrency limiting ────────────────
-            async def execute_step_with_tracking(step_dict: dict[str, Any]):
-                """Execute a single step and track events."""
-                step_id = step_dict.get("step_id", "unknown")
-                step_name = step_dict.get("name", "Unnamed Step")
-                self._current_step = step_id
-
-                # Emit step started event
-                self._emit_event(
-                    StepEvent(
-                        type=StepEventType.STEP_STARTED,
-                        step=NormalizedStep.model_validate(step_dict),
-                        message=f"Starting step: {step_name}",
-                    )
-                )
-
-                try:
-                    step_result = await workflow.execute_activity(
-                        resolve_and_execute_step,
-                        args=[step_dict, tenant_id, execution_id, []],
-                        activity_id=_sanitize_activity_id(step_dict),
-                        # Covers 3 attempts × (agent call ≤ ~5 min) + backoff headroom.
-                        start_to_close_timeout=timedelta(minutes=20),
-                        heartbeat_timeout=timedelta(minutes=6),
-                        retry_policy=RetryPolicy(
-                            # 5s → 10s → 20s backoff — gives agent backend time to recover.
-                            initial_interval=timedelta(seconds=5),
-                            backoff_coefficient=2.0,
-                            maximum_interval=timedelta(seconds=60),
-                            maximum_attempts=3,  # 1 original + 2 retries
-                            # Stop immediately for deterministic 4xx errors;
-                            # only RetryableStepError (transient 5xx / network)
-                            # will consume retry attempts.
-                            non_retryable_error_types=["NonRetryableStepError"],
-                        ),
-                    )
-
-                    step_status = step_result.get("status", "failed")
-
-                    if step_status == "success":
-                        self._steps_completed += 1
-                        self._emit_event(
-                            StepEvent(
-                                type=StepEventType.STEP_COMPLETED,
-                                step=NormalizedStep.model_validate(step_dict),
-                                result=StepResult.model_validate(step_result),
-                                message=f"Completed step: {step_name}",
-                            )
-                        )
-                    else:
-                        self._steps_failed += 1
-                        self._abort_flag = True
-                        self._emit_event(
-                            StepEvent(
-                                type=StepEventType.STEP_FAILED,
-                                step=NormalizedStep.model_validate(step_dict),
-                                result=StepResult.model_validate(step_result),
-                                message=f"Step failed: {step_result.get('error', 'Unknown error')}",
-                            )
-                        )
-
-                    return step_result
-
-                except Exception as e:
-                    # Activity failed after all retries
-                    self._steps_failed += 1
-                    self._abort_flag = True
-                    error_result = StepResult(
-                        step_id=step_id,
-                        status=ExecutionStatus.FAILED,
-                        output=None,
-                        error=str(e),
-                        duration_ms=0,
-                        agent_used=step_dict.get("matched_agent_id"),
-                        metadata={"error_type": type(e).__name__},
-                    )
-
-                    self._emit_event(
-                        StepEvent(
-                            type=StepEventType.STEP_FAILED,
-                            step=NormalizedStep.model_validate(step_dict),
-                            result=error_result,
-                            message=f"Step failed after retries: {e}",
-                        )
-                    )
-
-                    workflow.logger.error(f"Step {step_id} failed after all retries: {e}")
-
-                    return error_result.model_dump(mode="json")
-
-            # Create tasks for all steps
             tasks = []
             semaphore = asyncio.Semaphore(max_concurrent)
-
-            async def throttled_execute(step_dict: dict[str, Any]):
-                """
-                Execute one step with DAG-aware dependency waiting,
-                concurrency throttling, and HITL gate support.
-
-                Execution order:
-                  1. Wait for all declared deps to reach a terminal state.
-                  2. If any dep failed/skipped → skip self immediately.
-                  3. Check abort flag (from unrelated failures).
-                  4. HITL pre-approval gate (if configured).
-                  5. Acquire serial lock if isParallelizable=False (serialises
-                     non-parallel steps among themselves; other chains proceed).
-                  6. Acquire concurrency semaphore slot.
-                  7. Execute the step activity.
-                  8. Release semaphore + serial lock (if held).
-                  9. HITL post-review gate (if configured).
-                 10. Set this step's done-event so downstream deps can unblock.
-                """
-                step_id = step_dict.get("step_id", "unknown")
-                step_name = step_dict.get("name", "Unnamed Step")
-                is_parallelizable = step_dict.get("is_parallelizable", True)
-                depends_on: list[str] = step_dict.get("depends_on") or []
-
-                def _mark_done(status: str) -> None:
-                    """Record final status and release the done-event."""
-                    self._step_results[step_id] = status
-                    ev = self._step_done_events.get(step_id)
-                    if ev:
-                        ev.set()
-
-                # ── 1. Wait for declared dependencies ────────────────────────
-                for dep_id in depends_on:
-                    dep_event = self._step_done_events.get(dep_id)
-                    if dep_event:
-                        await dep_event.wait()
-                    # If dep is not in the execution set we just continue
-                    # (it was filtered out by initial selection or doesn't exist).
-
-                # ── 2. Cascade-skip if any dep failed or was skipped ──────────
-                failed_deps = [
-                    d for d in depends_on if self._step_results.get(d) in ("failed", "skipped")
-                ]
-                if failed_deps:
-                    self._steps_skipped += 1
-                    skip_result = StepResult(
-                        step_id=step_id,
-                        status=ExecutionStatus.SKIPPED,
-                        duration_ms=0,
-                        metadata={
-                            "skipped_reason": "dependency_failed",
-                            "failed_deps": failed_deps,
-                        },
-                    ).model_dump(mode="json")
-                    self._emit_event(
-                        StepEvent(
-                            type=StepEventType.STEP_SKIPPED,
-                            step=NormalizedStep.model_validate(step_dict),
-                            message=(
-                                f"Skipped — dependency step(s) did not succeed: {failed_deps}"
-                            ),
-                        )
-                    )
-                    workflow.logger.info(
-                        f"Cascade-skipped {step_id}: deps {failed_deps} failed/skipped"
-                    )
-                    _mark_done("skipped")
-                    return skip_result
-
-                # ── 3. Fail-fast: skip if unrelated step already failed ────────
-                if self._abort_flag:
-                    self._steps_skipped += 1
-                    self._emit_event(
-                        StepEvent(
-                            type=StepEventType.STEP_SKIPPED,
-                            step=NormalizedStep.model_validate(step_dict),
-                            message=f"Skipped (earlier step failed): {step_name}",
-                        )
-                    )
-                    workflow.logger.info(f"Skipped step (abort flag set): {step_id} ({step_name})")
-                    skip_result = StepResult(
-                        step_id=step_id,
-                        status=ExecutionStatus.SKIPPED,
-                        duration_ms=0,
-                        metadata={"skipped_reason": "earlier_step_failed"},
-                    ).model_dump(mode="json")
-                    _mark_done("skipped")
-                    return skip_result
-
-                # ── 4. HITL pre-execution approval gate ───────────────────────
-                hitl = self._hitl.get_hitl_config(step_dict)
-                if hitl and hitl.approval_mode == "pre":
-                    decision = await self._hitl.wait_for_step_approval(step_dict, "pre")
-                    if decision.decision != "approved":
-                        self._steps_skipped += 1
-                        self._emit_event(
-                            StepEvent(
-                                type=StepEventType.STEP_SKIPPED,
-                                step=NormalizedStep.model_validate(step_dict),
-                                message=f"Skipped (pre-approval {decision.decision}): {step_name}",
-                            )
-                        )
-                        workflow.logger.info(
-                            f"Step {step_id} skipped after pre-approval '{decision.decision}'"
-                        )
-                        skip_result = StepResult(
-                            step_id=step_id,
-                            status=ExecutionStatus.SKIPPED,
-                            duration_ms=0,
-                            metadata={"skipped_reason": f"pre_approval_{decision.decision}"},
-                        ).model_dump(mode="json")
-                        _mark_done("skipped")
-                        return skip_result
-
-                # ── 5+6. Acquire locks then execute ───────────────────────────
-                # Non-parallelizable steps take the serial lock first so at most
-                # one of them runs at a time.  Parallelizable steps skip the lock.
-                result: dict[str, Any]
-                if not is_parallelizable:
-                    async with self._serial_lock:
-                        workflow.logger.info(
-                            f"Serial lock acquired for non-parallelizable step: {step_id}"
-                        )
-                        async with semaphore:
-                            result = await execute_step_with_tracking(step_dict)
-                else:
-                    async with semaphore:
-                        workflow.logger.info(f"Acquiring slot to execute: {step_id} ({step_name})")
-                        result = await execute_step_with_tracking(step_dict)
-                        workflow.logger.info(f"Released slot for: {step_id}")
-
-                # ── 7. Record outcome and release done-event ──────────────────
-                result_status = result.get("status") if isinstance(result, dict) else "unknown"
-                _mark_done(result_status if result_status in ("success", "failed") else "failed")
-
-                # ── 8. HITL post-execution review gate ────────────────────────
-                if hitl and hitl.approval_mode == "post":
-                    if result_status == "success":
-                        decision = await self._hitl.wait_for_step_approval(step_dict, "post")
-                        if decision.decision == "rejected":
-                            # Soft failure: mark rejected but do NOT set _abort_flag
-                            self._steps_failed += 1
-                            self._steps_completed = max(0, self._steps_completed - 1)
-                            self._emit_event(
-                                StepEvent(
-                                    type=StepEventType.STEP_FAILED,
-                                    step=NormalizedStep.model_validate(step_dict),
-                                    message=(
-                                        f"Rejected by human reviewer: "
-                                        f"{decision.comment or 'No comment'}"
-                                    ),
-                                )
-                            )
-                            if isinstance(result, dict):
-                                result["status"] = "failed"
-                                result["error"] = (
-                                    f"Human reviewer rejected: {decision.comment or 'No comment'}"
-                                )
-                            workflow.logger.info(f"Step {step_id} output rejected by reviewer")
-                            # Update cached result status after post-rejection
-                            self._step_results[step_id] = "failed"
-
-                return result
+            tool_handler = ToolExecutionHandler(self, tenant_id, execution_id, semaphore)
 
             for step_dict in steps:
-                task = asyncio.create_task(throttled_execute(step_dict))
+                task = asyncio.create_task(tool_handler.throttled_execute(step_dict))
                 tasks.append(task)
 
             # Wait for all steps to complete
@@ -611,6 +346,48 @@ class JourneyExecutionWorkflow:
         """Signal: approve or reject a paused step."""
         self._hitl.handle_approval_signal(decision)
 
+    @workflow.signal
+    async def hitl_tool_response_signal(self, payload: dict[str, Any]) -> None:
+        """
+        Signal: human response to a tool-level HITL pause.
+
+        Payload mirrors HITLToolResponse fields:
+            step_id, tool_name, scenario, decision,
+            selected_value, provided_inputs, file_content,
+            file_name, content_type, user_message, comment
+        """
+        self._hitl.handle_tool_hitl_signal(payload)
+
+    @workflow.signal
+    async def tool_result_signal(self, tool_result: dict[str, Any]) -> None:
+        """
+        Signal: real-time per-tool result from within the running activity.
+
+        Sent by the activity after each MCP tool completes so the UI receives
+        a TOOL_RESULT SSE event immediately — before the full step finishes.
+        The activity captures its own workflow_id/run_id via activity.info()
+        and signals back here for each tool in a multi-tool chain.
+        """
+        self._emit_event(
+            StepEvent(
+                type=StepEventType.TOOL_RESULT,
+                message=(
+                    f"Tool {tool_result.get('tool_index', 0) + 1}/"
+                    f"{tool_result.get('total_tools', 1)}: "
+                    f"{tool_result.get('tool_name', '')}"
+                ),
+                hitl_context=tool_result,
+            )
+        )
+        step_id = tool_result.get("step_id")
+        tool_index = tool_result.get("tool_index")
+        if step_id and isinstance(tool_index, int):
+            checkpoints = self._step_tool_result_checkpoints.setdefault(step_id, [])
+            checkpoints = [entry for entry in checkpoints if entry.get("tool_index") != tool_index]
+            checkpoints.append(tool_result)
+            checkpoints.sort(key=lambda entry: entry.get("tool_index", -1))
+            self._step_tool_result_checkpoints[step_id] = checkpoints
+
     @workflow.query
     def get_events(self) -> list[dict[str, Any]]:
         """
@@ -638,6 +415,7 @@ class JourneyExecutionWorkflow:
             # HITL state (used by intent detectors in execution_orchestrator)
             "awaiting_selection": self._hitl.awaiting_selection,
             "awaiting_approval_for": self._hitl.awaiting_approval_for,
+            "awaiting_tool_hitl_for": self._hitl.awaiting_tool_hitl_for,
         }
 
     @workflow.update

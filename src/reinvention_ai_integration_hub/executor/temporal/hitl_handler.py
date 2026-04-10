@@ -5,6 +5,8 @@ Encapsulates HITL state management, step selection resolution, and
 approval gate logic. Extracted from JourneyExecutionWorkflow for SRP.
 """
 
+import json
+
 from datetime import timedelta
 from typing import Any
 
@@ -35,6 +37,20 @@ class HITLHandler:
         self.pending_approvals: dict[str, HITLDecision] = {}
         self.awaiting_approval_for: str | None = None
         self.awaiting_selection: bool = False
+
+    @staticmethod
+    def build_tool_hitl_key(
+        step_id: str,
+        tool_name: str,
+        scenario: str,
+        tool_index: int | None = None,
+    ) -> str:
+        """Build a stable key for a specific tool-level HITL pause."""
+        return json.dumps(
+            [step_id, tool_name, tool_index, scenario],
+            separators=(",", ":"),
+            ensure_ascii=False,
+        )
 
     def resolve_selection(
         self,
@@ -249,4 +265,116 @@ class HITLHandler:
         workflow.logger.info(
             f"Step approval signal received: step_id={step_id}, "
             f"decision={decision.get('decision')}"
+        )
+
+    # ------------------------------------------------------------------
+    # Tool-level HITL (list_selection, missing_input, file_upload,
+    # conversational, approval, tool_failure)
+    # ------------------------------------------------------------------
+
+    # Pending tool HITL responses keyed by "{step_id}:{tool_name}"
+    # Set once by handle_tool_hitl_signal(), consumed by wait_for_tool_hitl().
+    @property
+    def _pending_tool_responses(self) -> dict[str, dict[str, Any]]:
+        if not hasattr(self, "_tool_responses"):
+            self._tool_responses: dict[str, dict[str, Any]] = {}
+        return self._tool_responses
+
+    # Whether a tool HITL pause is currently active (for get_status reporting)
+    @property
+    def awaiting_tool_hitl_for(self) -> str | None:
+        if not hasattr(self, "_awaiting_tool_hitl_for"):
+            self._awaiting_tool_hitl_for: str | None = None
+        return self._awaiting_tool_hitl_for
+
+    @awaiting_tool_hitl_for.setter
+    def awaiting_tool_hitl_for(self, value: str | None) -> None:
+        self._awaiting_tool_hitl_for = value
+
+    async def wait_for_tool_hitl(
+        self,
+        step_id: str,
+        tool_name: str,
+        scenario: str,
+        tool_index: int | None = None,
+        timeout_hours: float = 1.0,
+    ) -> dict[str, Any] | None:
+        """
+        Pause the workflow activity and wait for a hitl_tool_response_signal.
+
+        Returns the response payload dict provided by the human, or None on
+        timeout (caller should apply the default/skip behaviour for the scenario).
+
+        The activity that triggers this pause must relay the HITL event via
+        the workflow's _emit_event path before calling this method.
+        """
+        key = self.build_tool_hitl_key(step_id, tool_name, scenario, tool_index)
+        self.awaiting_tool_hitl_for = key
+
+        workflow.logger.info(
+            f"[HITL-TOOL] Waiting for tool response: key={key}, scenario={scenario}, "
+            f"timeout={timeout_hours}h"
+        )
+
+        try:
+            await workflow.wait_condition(
+                lambda: key in self._pending_tool_responses,
+                timeout=timedelta(hours=timeout_hours),
+            )
+            response = self._pending_tool_responses.pop(key)
+            workflow.logger.info(
+                f"[HITL-TOOL] Response received for {key}: "
+                f"decision={response.get('decision')}"
+            )
+            return response
+        except TimeoutError:
+            workflow.logger.warning(
+                f"[HITL-TOOL] Timeout waiting for tool response: key={key} — "
+                "continuing with default behaviour"
+            )
+            return None
+        finally:
+            self.awaiting_tool_hitl_for = None
+
+    def handle_tool_hitl_signal(self, payload: dict[str, Any]) -> None:
+        """
+        Process an incoming hitl_tool_response_signal.
+
+        Expected payload keys:
+            step_id   – step that is paused
+            tool_name – tool that triggered the HITL
+            + all HITLToolResponse fields (decision, selected_value, etc.)
+        """
+        step_id = payload.get("step_id", "")
+        tool_name = payload.get("tool_name", "")
+        scenario = payload.get("scenario", "")
+        if not step_id or not tool_name:
+            workflow.logger.warning(
+                "hitl_tool_response_signal received without step_id/tool_name — ignoring"
+            )
+            return
+
+        tool_index = payload.get("tool_index")
+        key = self.build_tool_hitl_key(step_id, tool_name, scenario, tool_index)
+
+        if tool_index is None and self.awaiting_tool_hitl_for:
+            try:
+                awaiting_step_id, awaiting_tool_name, awaiting_tool_index, awaiting_scenario = json.loads(
+                    self.awaiting_tool_hitl_for
+                )
+            except Exception:
+                awaiting_step_id = awaiting_tool_name = awaiting_scenario = None
+                awaiting_tool_index = None
+            if (
+                awaiting_step_id == step_id
+                and awaiting_tool_name == tool_name
+                and awaiting_scenario == scenario
+                and awaiting_tool_index is not None
+            ):
+                key = self.awaiting_tool_hitl_for
+
+        self._pending_tool_responses[key] = payload
+        workflow.logger.info(
+            f"[HITL-TOOL] Signal stored for {key}: "
+            f"scenario={payload.get('scenario')}, decision={payload.get('decision')}"
         )

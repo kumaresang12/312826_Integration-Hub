@@ -1,11 +1,13 @@
 """Direct execution endpoint — streams a previously approved workflow via Temporal."""
 
 import logging
+from typing import Any
 
 from auth import TokenClaims, get_token_claims
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Body, Depends, Header, HTTPException
 from fastapi.responses import StreamingResponse
 from models.execute_request import ExecuteRequest
+from services.temporal_service import get_temporal_client
 # Reuse the same JourneyBuilderService singleton as the chat router so that
 # _active_temporal_workflows (used for in-flight HITL routing) is shared.
 from routers.chat import _journey_builder_service
@@ -60,3 +62,73 @@ async def execute_stream(
     except Exception as e:
         logger.error("Error in execute stream: %s", e, exc_info=True)
         raise HTTPException(status_code=500, detail=f"Internal error: {e!s}")
+
+
+@router.post("/{workflow_id}/hitl-tool-response")
+async def submit_hitl_tool_response(
+    workflow_id: str,
+    payload: dict[str, Any] = Body(...),
+    token_claims: TokenClaims = Depends(get_token_claims),
+    tenant_id: str = Header(..., alias="tenant-id", description="Tenant ID"),
+):
+    """
+    Submit a human response to a tool-level HITL gate inside a running Temporal workflow.
+
+    The payload must include:
+    - ``step_id``   — ID of the paused step
+    - ``tool_name`` — name of the tool that triggered the HITL gate
+    - ``scenario``  — one of: list_selection | missing_input | file_upload |
+                      conversational | approval | tool_failure
+
+    Scenario-specific optional fields:
+    - ``selected_value``  — for list_selection
+    - ``provided_inputs`` — dict of param→value for missing_input
+    - ``file_content``    — base64 file content for file_upload
+    - ``file_name``       — original filename for file_upload
+    - ``content_type``    — MIME type for file_upload
+    - ``user_message``    — freeform text for conversational
+    - ``decision``        — "approved"/"rejected"/"retry"/"skip"/"abort" for approval/tool_failure
+    - ``comment``         — optional human comment for any scenario
+    """
+    temporal_client = get_temporal_client()
+    if temporal_client is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Temporal client is not connected — executor backend may be set to local.",
+        )
+
+    required_fields = {"step_id", "tool_name", "scenario"}
+    missing = required_fields - payload.keys()
+    if missing:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Missing required fields in payload: {', '.join(sorted(missing))}",
+        )
+
+    try:
+        logger.info(
+            "HITL tool response — tenant: %s, workflow: %s, step: %s, tool: %s, scenario: %s",
+            tenant_id,
+            workflow_id,
+            payload.get("step_id"),
+            payload.get("tool_name"),
+            payload.get("scenario"),
+        )
+        await temporal_client.send_hitl_tool_response(
+            workflow_id=workflow_id,
+            payload=payload,
+        )
+        return {
+            "status": "accepted",
+            "message": (
+                f"HITL response for tool '{payload['tool_name']}' "
+                f"(scenario: {payload['scenario']}) sent to workflow {workflow_id}."
+            ),
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(
+            "Error sending HITL tool response to workflow %s: %s", workflow_id, e, exc_info=True
+        )
+        raise HTTPException(status_code=500, detail=f"Failed to send HITL signal: {e!s}")

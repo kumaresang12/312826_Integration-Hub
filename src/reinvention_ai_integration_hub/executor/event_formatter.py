@@ -122,7 +122,9 @@ def format_step_event_as_sse(event: StepEvent, tenant_id: str) -> str:
         # back as a chat message which is picked up by detect_selection_intent().
         hitl_ctx = event.hitl_context or {}
         event_data = {
-            "type": "hitl_awaiting_selection",
+            "type": "event",
+            "eventName": "HITL_request",
+            "input_type": "execution_awaiting_selection",
             "timestamp": ts,
             "message": event.message,
             "phases": hitl_ctx.get("phases", []),
@@ -149,13 +151,89 @@ def format_step_event_as_sse(event: StepEvent, tenant_id: str) -> str:
                 "name": event.step.name,
             }
         event_data = {
-            "type": "hitl_step_awaiting_approval",
+            "type": "event",
+            "eventName": "HITL_request",
+            "input_type": "step_awaiting_approval",
             "timestamp": ts,
             "message": event.message,
             "step": step_info,
             "approval_mode": hitl_ctx.get("approval_mode"),
             "prompt": hitl_ctx.get("prompt"),
             "timeout_hours": hitl_ctx.get("timeout_hours", 24),
+        }
+        return f"data: {json.dumps(event_data)}\n\n"
+
+    # ── Tool-level HITL events ─────────────────────────────────────────────
+
+    _TOOL_HITL_EVENT_TYPES = {
+        "tool_awaiting_list_selection",
+        "tool_awaiting_missing_input",
+        "tool_awaiting_file_upload",
+        "tool_awaiting_conversational",
+        "tool_awaiting_approval",
+        "tool_awaiting_failure_action",
+    }
+
+    if event_type in _TOOL_HITL_EVENT_TYPES:
+        hitl_ctx = event.hitl_context or {}
+        step_info = None
+        if event.step:
+            step_info = {
+                "step_id": event.step.step_id,
+                "step_number": event.step.step_number,
+                "name": event.step.name,
+            }
+        event_data: dict[str, Any] = {
+            "type": "event",
+            "eventName": "HITL_request",
+            "input_type": event_type,
+            "timestamp": ts,
+            "message": event.message,
+            "step": step_info,
+            "scenario": hitl_ctx.get("scenario", ""),
+            "tool_name": hitl_ctx.get("tool_name", ""),
+            "tool_index": hitl_ctx.get("tool_index"),
+        }
+        # Scenario-specific fields
+        if event_type == "tool_awaiting_list_selection":
+            event_data["items"] = hitl_ctx.get("items", [])
+            event_data["total_items"] = hitl_ctx.get("total_items", 0)
+        elif event_type == "tool_awaiting_missing_input":
+            event_data["missing_params"] = hitl_ctx.get("missing_params", [])
+        elif event_type == "tool_awaiting_file_upload":
+            event_data["file_params"] = hitl_ctx.get("file_params", [])
+        elif event_type == "tool_awaiting_conversational":
+            event_data["prompt"] = hitl_ctx.get("prompt", "")
+        elif event_type == "tool_awaiting_approval":
+            event_data["approval_mode"] = hitl_ctx.get("approval_mode", "pre")
+            event_data["timeout_hours"] = hitl_ctx.get("timeout_hours", 24)
+        elif event_type == "tool_awaiting_failure_action":
+            event_data["error"] = hitl_ctx.get("error", "")
+            event_data["options"] = hitl_ctx.get("options", ["retry", "skip", "abort"])
+        return f"data: {json.dumps(event_data)}\n\n"
+
+    # ── Per-tool real-time result event ────────────────────────────────────
+
+    if event_type == "tool_result":
+        tr = event.hitl_context or {}
+        step_info = None
+        if event.step:
+            step_info = {
+                "step_id": event.step.step_id,
+                "step_number": event.step.step_number,
+                "name": event.step.name,
+            }
+        event_data = {
+            "type": "event",
+            "eventName": "tool_result",
+            "timestamp": ts,
+            "message": event.message,
+            "step": step_info,
+            "tool_name": tr.get("tool_name", ""),
+            "tool_index": tr.get("tool_index", 0),
+            "total_tools": tr.get("total_tools", 1),
+            "tool_output": tr.get("tool_output", ""),
+            "tool_status": tr.get("tool_status", "success"),
         }
         return f"data: {json.dumps(event_data)}\n\n"
 
@@ -188,6 +266,8 @@ def format_step_event_as_sse(event: StepEvent, tenant_id: str) -> str:
                 "name": step.name,
                 "matched_agent_id": step.matched_agent_id,
                 "matched_agent_name": step.matched_agent_name,
+                "mcp_tool_name": getattr(step, "mcp_tool_name", None),
+                "tool_chain": getattr(step, "tool_chain", None) or None,
             }
 
             # Result sub-object + convenience `step_output` field
@@ -226,6 +306,8 @@ def format_step_event_as_sse(event: StepEvent, tenant_id: str) -> str:
             "name": event.step.name,
             "matched_agent_id": event.step.matched_agent_id,
             "matched_agent_name": event.step.matched_agent_name,
+            "mcp_tool_name": getattr(event.step, "mcp_tool_name", None),
+            "tool_chain": getattr(event.step, "tool_chain", None) or None,
         }
 
     if event.result:

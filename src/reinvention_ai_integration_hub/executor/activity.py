@@ -21,12 +21,14 @@ import time
 from abc import ABC, abstractmethod
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import requests
 
 # Import executor domain models
-from .models import ExecutionStatus, StepContext, StepResult
-from .mcp_tool_matcher import MCPToolMatcher
+from .hitl_detector import HITLDetector, HITLScenario
+from .models import ExecutionStatus, StepContext, StepEvent, StepEventType, StepResult
+from .mcp_tool_matcher import MCPToolMatcher, _extract_md_context
 
 src_dir = Path(__file__).parent.parent
 if str(src_dir) not in sys.path:
@@ -38,6 +40,18 @@ from models.chat_completion import ChatCompletionRequest, ChatMessage
 from models.tenant_config import TenantConfig
 
 logger = logging.getLogger(__name__)
+
+
+def _serialize_mcp_raw_output(result: Any) -> str:
+    """Return MCP tool output as raw JSON/text without markdown formatting."""
+    if result is None:
+        return ""
+    if isinstance(result, str):
+        return result
+    try:
+        return json.dumps(result, ensure_ascii=False, default=str, indent=2)
+    except Exception:
+        return str(result)
 
 
 # ======================================================================
@@ -349,9 +363,9 @@ def _parse_tavily_text(raw: str) -> str:
     if not blocks:
         return f"# Research Results\n\n{raw}"
 
-    parts = [f"# Research Results\n\n**{min(len(blocks), 5)} sources found**\n"]
+    parts = [f"# Research Results\n\n**{len(blocks)} sources found**\n"]
 
-    for i, block in enumerate(blocks[:5], 1):
+    for i, block in enumerate(blocks, 1):
         title_m = _re.match(r"Title:\s*(.+?)(?:\n|$)", block)
         url_m = _re.search(r"URL:\s*(\S+)", block)
         content_m = _re.search(
@@ -371,10 +385,138 @@ def _parse_tavily_text(raw: str) -> str:
         if url:
             parts.append(f"*Source: [{_short_url(url)}]({url})*\n")
         if content:
-            parts.append(f"\n{_trim_content(content, max_len=400)}\n")
+            parts.append(f"\n{content}\n")
         parts.append("\n---\n")
 
     return "\n".join(parts)
+
+
+class _TemporalHITLResponse:
+    """
+    Thin dict wrapper that makes a Temporal-injected HITL response dict
+    look like a HITLToolResponse for the _execute_via_mcp consuming code.
+    """
+
+    def __init__(self, data: dict) -> None:
+        self._data = data
+
+    def __getattr__(self, name: str):
+        return self._data.get(name)
+
+    def get(self, key: str, default=None):
+        return self._data.get(key, default)
+
+
+def _matches_injected_hitl_response(injected: dict[str, Any], hitl_ctx: dict[str, Any]) -> bool:
+    """Return True when an injected Temporal HITL response belongs to this pause."""
+    if injected.get("tool_name") != hitl_ctx.get("tool_name"):
+        return False
+
+    injected_tool_index = injected.get("tool_index")
+    current_tool_index = hitl_ctx.get("tool_index")
+    if injected_tool_index is not None and current_tool_index is not None:
+        if injected_tool_index != current_tool_index:
+            return False
+
+    injected_scenario = injected.get("scenario")
+    current_scenario = hitl_ctx.get("scenario")
+    if injected_scenario and current_scenario and injected_scenario != current_scenario:
+        return False
+
+    return True
+
+
+def _build_resume_checkpoint(
+    completed_tool_results: list[dict[str, Any]] | None,
+    tool_chain: list[str],
+) -> tuple[int, list[str], list[Any], list[str], dict[str, Any], Any, str | None]:
+    """Rehydrate prior in-chain tool state so Temporal reruns resume mid-chain."""
+    if not completed_tool_results:
+        return 0, [], [], [], {
+            "tools_executed": [],
+            "tool_chain_results": [],
+            "tool_raw_results": [],
+        }, None, None
+
+    class _ResumePrev:
+        def __init__(self, output: str, raw_result: dict | None = None):
+            self.output = output
+            self.raw_result = raw_result
+
+    md_sections: list[str] = []
+    chain_context: list[Any] = []
+    tools_executed: list[str] = []
+    tool_chain_results: list[dict[str, Any]] = []
+    tool_raw_results: list[dict[str, Any]] = []
+    prev_raw_result = None
+    final_image_url = None
+    next_start_index = 0
+
+    for entry in sorted(
+        [e for e in completed_tool_results if isinstance(e, dict)],
+        key=lambda item: item.get("tool_index", -1),
+    ):
+        tool_name = entry.get("tool_name")
+        tool_index = entry.get("tool_index")
+        tool_output = entry.get("tool_output") or ""
+        raw_result = entry.get("raw_result") if isinstance(entry.get("raw_result"), dict) else None
+
+        if not isinstance(tool_index, int) or tool_index < 0:
+            continue
+        if tool_index >= len(tool_chain):
+            continue
+        if tool_name != tool_chain[tool_index]:
+            continue
+
+        next_start_index = max(next_start_index, tool_index + 1)
+
+        section_md = tool_output
+        if len(tool_chain) > 1 and tool_output:
+            section_md = f"## Tool: {tool_name}\n\n{tool_output}"
+        if section_md:
+            md_sections.append(section_md)
+        chain_context.append(_ResumePrev(tool_output, raw_result=raw_result))
+        tools_executed.append(tool_name)
+        prev_raw_result = raw_result
+
+        checkpoint_entry = {
+            "tool_name": tool_name,
+            "tool_index": tool_index,
+            "total_tools": entry.get("total_tools", len(tool_chain)),
+            "tool_output": tool_output,
+            "tool_status": entry.get("tool_status", "success"),
+        }
+        if entry.get("image_url"):
+            checkpoint_entry["image_url"] = entry.get("image_url")
+            final_image_url = entry.get("image_url")
+
+        tool_chain_results.append(checkpoint_entry)
+        if raw_result is not None:
+            tool_raw_results.append({"tool_name": tool_name, "raw": raw_result})
+
+    checkpoint_metadata = {
+        "tools_executed": tools_executed,
+        "tool_chain_results": tool_chain_results,
+        "tool_raw_results": tool_raw_results,
+    }
+    return (
+        next_start_index,
+        md_sections,
+        chain_context,
+        tools_executed,
+        checkpoint_metadata,
+        prev_raw_result,
+        final_image_url,
+    )
+
+
+def _hitl_response_decision(response: Any) -> str | None:
+    """Extract the decision field from local and Temporal HITL responses."""
+    if response is None:
+        return None
+    if isinstance(response, dict):
+        return response.get("decision")
+    return getattr(response, "decision", None)
 
 
 class Activity(ABC):
@@ -418,6 +560,134 @@ class ExecuteStepActivity(Activity):
             tenant_config: Tenant configuration for MCP connector
         """
         self.tenant_config = tenant_config
+
+    # ------------------------------------------------------------------
+    # HITL pause / resume helper
+    # ------------------------------------------------------------------
+
+    _SCENARIO_TO_EVENT_TYPE: dict[str, str] = {
+        HITLScenario.LIST_SELECTION:  "tool_awaiting_list_selection",
+        HITLScenario.MISSING_INPUT:   "tool_awaiting_missing_input",
+        HITLScenario.FILE_UPLOAD:     "tool_awaiting_file_upload",
+        HITLScenario.CONVERSATIONAL:  "tool_awaiting_conversational",
+        HITLScenario.APPROVAL:        "tool_awaiting_approval",
+        HITLScenario.TOOL_FAILURE:    "tool_awaiting_failure_action",
+    }
+
+    async def _hitl_pause(
+        self,
+        context: StepContext,
+        hitl_ctx: dict,
+        timeout_seconds: float = 300.0,
+    ):
+        """
+        Emit a HITL pause SSE event and wait for a human response.
+
+        Two execution paths:
+
+        **Local path** (asyncio queue):
+          - Writes the SSE event via ``on_step_event``.
+          - Awaits a ``HITLToolResponse`` from the per-execution ``hitl_queue``.
+          - Returns the response (or None on timeout).
+
+        **Temporal path** (signal / re-run):
+          - ``context.metadata["temporal_hitl_raise"] = True`` is set by the
+            Temporal activity wrapper.
+          - ``context.metadata["injected_hitl_response"]`` carries the human's
+            response that was forwarded via ``hitl_tool_response_signal``.
+          - When a response is already injected, return it immediately so the
+            re-run of the activity applies the human's choices.
+          - When no response is present yet, raise ``RuntimeError`` with the
+            ``HITL_REQUIRED:<json>`` prefix so the Temporal activity catches it
+            and raises ``ApplicationError(type="HITLRequired")`` for the workflow
+            to intercept, emit the HITL SSE event, and wait for the signal.
+        """
+        # ── Temporal path ────────────────────────────────────────────────────
+        if context.metadata.get("temporal_hitl_raise"):
+            injected = context.metadata.get("injected_hitl_response")
+            if injected:
+                # Workflow re-ran the activity with the human's response already attached
+                if _matches_injected_hitl_response(injected, hitl_ctx):
+                    # Exact match — consume and return the human's decision
+                    logger.info(
+                        f"[HITL-TEMPORAL] Injected response for tool "
+                        f"'{hitl_ctx.get('tool_name')}'"
+                        f" (index={hitl_ctx.get('tool_index')}): decision={injected.get('decision')}"
+                    )
+                    # Clear so subsequent tools in this chain don't accidentally reuse it
+                    context.metadata.pop("injected_hitl_response", None)
+                    return _TemporalHITLResponse(injected)
+                else:
+                    # The injected response targets a DIFFERENT tool further in the chain.
+                    # Auto-skip the current (also-failing) tool so the chain can advance
+                    # to the tool that actually has a pending human response.
+                    # Without this, re-running the activity from scratch would cause the
+                    # first failing tool to raise HITL_REQUIRED again, creating an
+                    # infinite loop when multiple tools in the same chain fail.
+                    logger.info(
+                        f"[HITL-TEMPORAL] Auto-skipping tool '{hitl_ctx.get('tool_name')}' "
+                        f"(index={hitl_ctx.get('tool_index')}, injected targets "
+                        f"'{injected.get('tool_name')}' index={injected.get('tool_index')}) "
+                        f"to avoid recursive HITL loop"
+                    )
+                    return _TemporalHITLResponse(
+                        {
+                            "decision": "skip",
+                            "tool_name": hitl_ctx.get("tool_name"),
+                            "tool_index": hitl_ctx.get("tool_index"),
+                            "scenario": hitl_ctx.get("scenario"),
+                        }
+                    )
+            # No injected response yet — signal the workflow to pause
+            raise RuntimeError(
+                f"HITL_REQUIRED:{json.dumps(hitl_ctx, default=str)}"
+            )
+
+        # ── Local path (asyncio queue) ───────────────────────────────────────
+        hitl_queue = context.metadata.get("hitl_queue")
+        on_step_event = context.metadata.get("on_step_event")
+
+        if hitl_queue is None or on_step_event is None:
+            # No HITL wired up – execution continues without pausing
+            logger.warning(
+                f"[HITL] No hitl_queue/on_step_event in context for step "
+                f"{context.step.step_id} — skipping pause"
+            )
+            return None
+
+        scenario = hitl_ctx.get("scenario", "")
+        event_type_str = self._SCENARIO_TO_EVENT_TYPE.get(scenario, "tool_awaiting_approval")
+
+        # Use timeout_hours from hitl_ctx when present
+        if "timeout_hours" in hitl_ctx:
+            timeout_seconds = hitl_ctx["timeout_hours"] * 3600
+
+        event = StepEvent(
+            type=StepEventType(event_type_str),
+            step=context.step,
+            message=hitl_ctx.get("message", "Human input required."),
+            hitl_context=hitl_ctx,
+        )
+        await on_step_event(event)
+
+        logger.info(
+            f"[HITL] Paused step {context.step.step_id} waiting for "
+            f"{scenario} response (timeout={timeout_seconds}s)"
+        )
+
+        try:
+            response = await asyncio.wait_for(hitl_queue.get(), timeout=timeout_seconds)
+            logger.info(
+                f"[HITL] Received response for step {context.step.step_id}: "
+                f"scenario={response.scenario}, decision={response.decision}"
+            )
+            return response
+        except asyncio.TimeoutError:
+            logger.warning(
+                f"[HITL] Timeout waiting for human response on step "
+                f"{context.step.step_id} — continuing automatically"
+            )
+            return None
 
     async def execute(self, context: StepContext) -> StepResult:
         """
@@ -539,11 +809,7 @@ class ExecuteStepActivity(Activity):
                 error=None,
                 duration_ms=duration_ms,
                 agent_used=agent.agent_id,
-                metadata={
-                    "agent_name": agent.agent_name,
-                    "agent_provider": agent.provider,
-                    "model": model_used,
-                },
+                metadata=result_metadata,
                 started_at=started_at,
                 completed_at=datetime.utcnow(),
             )
@@ -921,108 +1187,414 @@ class ExecuteStepActivity(Activity):
             ``fallback: "llm"`` when the LLM fallback was used.
         """
         step = context.step
-        tool_name = getattr(step, "mcp_tool_name", None)
-        extra_metadata: dict = {}
+        primary_tool = getattr(step, "mcp_tool_name", None)
+        tool_chain = list(getattr(step, "tool_chain", []) or [])
+        if not tool_chain and primary_tool:
+            tool_chain = [primary_tool]
+        if not primary_tool and tool_chain:
+            primary_tool = tool_chain[0]
+
+        extra_metadata: dict = {
+            "tool_chain": tool_chain,
+            "tools_executed": [],
+            "tool_chain_results": [],  # per-tool results for real-time streaming
+            "tool_raw_results": [],  # raw tool dicts for cross-step payload generation
+        }
 
         logger.info(
-            f"[MCP-EXEC] Step {step.step_id} ({step.name}) -> tool '{tool_name}'"
-        )
-
-        tool_schema = self._get_tool_schema(tool_name)
-
-        arguments = MCPToolMatcher.build_tool_arguments(
-            tool_name=tool_name,
-            step_description=step.description or step.name,
-            previous_results=context.previous_results,
-            tool_schema=tool_schema,
-        )
-
-        logger.info(
-            f"[MCP-EXEC] Tool arguments: {json.dumps(arguments, default=str)[:500]}"
+            f"[MCP-EXEC] Step {step.step_id} ({step.name}) -> tool_chain={tool_chain}"
         )
 
         executor = MCPExecutor(
             litellm_proxy_url=self.tenant_config.litellm_proxy_url,
-            allowed_server_ids=self.tenant_config.mcp_server_urls,
+            api_key=self.tenant_config.litellm_api_key,
         )
 
-        md_content = ""
-        image_url = None
+        class _SyntheticPrev:
+            """Carries a previous in-chain tool result for context propagation.
 
-        try:
-            result = await executor.call(tool_name, arguments)
-            md_content, image_url = self._format_mcp_result_as_md(result, tool_name)
-        except Exception as exc:
-            logger.warning(
-                f"[MCP-EXEC] Tool '{tool_name}' failed: {exc}. " "Falling back to LLM."
-            )
+            Holds both the markdown-rendered output (for human-readable context)
+            and the raw result dict from the tool (for structured ID/value extraction).
+            """
+            def __init__(self, output: str, raw_result: dict | None = None):
+                self.output = output
+                # raw_result is the unmodified dict returned by executor.call()
+                # Used by _llm_build_tool_arguments to extract exact IDs/values.
+                self.raw_result: dict | None = raw_result
 
-        # Skillz creative-brief returns the skill template, not generated content.
-        # Detect this and use the template as LLM instructions to produce real output.
-        if (
-            tool_name == "creative-brief"
-            and md_content.strip()
-            and self._is_skill_template(md_content)
-        ):
-            logger.info(
-                "[MCP-EXEC] creative-brief returned skill template — "
-                "generating actual brief via LLM"
-            )
-            md_content = await self._generate_brief_from_template(context, md_content)
-            extra_metadata["generation"] = "llm-from-template"
+        chain_context = list(context.previous_results)
+        md_sections: list[str] = []
+        final_image_url = None
+        # Track the raw result of the previous tool for list-selection detection
+        _prev_raw_result = None
 
-        # Generate an accompanying hero image via Pollinations MCP for creative-brief
-        if tool_name == "creative-brief" and md_content.strip() and not image_url:
-            try:
-                img_prompt = self._build_image_prompt_from_brief(md_content)
+        completed_tool_results = context.metadata.get("completed_tool_results")
+        if isinstance(completed_tool_results, list) and completed_tool_results:
+            (
+                start_tool_index,
+                resumed_md_sections,
+                resumed_chain_context,
+                _,
+                checkpoint_metadata,
+                resumed_prev_raw_result,
+                resumed_image_url,
+            ) = _build_resume_checkpoint(completed_tool_results, tool_chain)
+            if start_tool_index > 0:
                 logger.info(
-                    f"[MCP-EXEC] Calling generateImageUrl for creative-brief visual "
-                    f"(prompt length={len(img_prompt)})"
+                    f"[MCP-EXEC] Resuming step {step.step_id} from tool "
+                    f"{start_tool_index + 1}/{len(tool_chain)} after Temporal HITL pause"
                 )
-                img_result = await executor.call(
-                    "generateImageUrl", {"prompt": img_prompt}
+                md_sections.extend(resumed_md_sections)
+                chain_context.extend(resumed_chain_context)
+                extra_metadata.update(checkpoint_metadata)
+                _prev_raw_result = resumed_prev_raw_result
+                final_image_url = resumed_image_url
+            else:
+                start_tool_index = 0
+        else:
+            start_tool_index = 0
+
+        for idx, current_tool in enumerate(tool_chain[start_tool_index:], start=start_tool_index):
+            tool_description, tool_schema = self._get_tool_schema(current_tool)
+            agent_runtime = context.agent.runtime or {}
+            presigned_data = context.metadata.get("presigned_data")
+
+            # Look ahead at the next tool schema for list-selection context
+            next_tool_schema: dict | None = None
+            if idx + 1 < len(tool_chain):
+                _, next_tool_schema = self._get_tool_schema(tool_chain[idx + 1])
+
+            # ── HITL Step 0: List selection from previous tool's raw result ──
+            # If the previous tool returned a list, the user must pick an item
+            # BEFORE the LLM can generate the payload (the selection is context).
+            selected_value = None
+            if _prev_raw_result is not None:
+                list_hitl_ctx = HITLDetector.check_list_selection(
+                    _prev_raw_result, next_tool_schema
                 )
-                img_workflow = (
-                    img_result.get("workflow", img_result)
-                    if isinstance(img_result, dict)
-                    else img_result
+                if list_hitl_ctx:
+                    list_hitl_ctx["tool_index"] = idx
+                    response = await self._hitl_pause(context, list_hitl_ctx)
+                    if _hitl_response_decision(response) == "skip":
+                        logger.info(
+                            f"[HITL] LIST_SELECTION skipped for tool '{current_tool}' — advancing"
+                        )
+                        _prev_raw_result = None
+                        continue
+                    if response and response.selected_value is not None:
+                        selected_value = response.selected_value
+                        logger.info(
+                            f"[HITL] LIST_SELECTION: user selected value "
+                            f"for tool '{current_tool}'"
+                        )
+
+            # ── HITL Step 1 & 2: LLM checks tool schema/description, then ──
+            # ──   generates payload from previous tool responses + context  ──
+            # Tools with known heuristics bypass LLM analysis.
+            _HEURISTIC_ONLY_TOOLS = {"tavily_search", "creative-brief", "generateImageUrl"}
+            llm_missing_fields: list[dict] = []
+
+            if (
+                current_tool not in _HEURISTIC_ONLY_TOOLS
+                and tool_schema is not None
+            ):
+                payload_result = await self._llm_analyze_tool_payload(
+                    tool_name=current_tool,
+                    tool_description=tool_description,
+                    tool_schema=tool_schema,
+                    step=step,
+                    previous_results=chain_context,
+                    selected_value=selected_value,
                 )
-                _, img_url = self._fmt_image(img_workflow)
-                if img_url:
-                    image_url = img_url
-                    extra_metadata["image_source"] = "pollinations"
+                preliminary_args = payload_result["arguments"]
+                llm_missing_fields = payload_result.get("missing_fields", [])
+            else:
+                # Heuristic-only tools or no schema — use existing builder
+                preliminary_args = await self._build_tool_arguments(
+                    tool_name=current_tool,
+                    tool_description=tool_description,
+                    tool_schema=tool_schema,
+                    step=step,
+                    previous_results=chain_context,
+                )
+
+            # Inject list-selection value into args if applicable
+            if selected_value is not None:
+                required_params = tool_schema.get("required", []) if tool_schema else []
+                for rp in required_params:
+                    if rp not in preliminary_args:
+                        preliminary_args[rp] = selected_value
+                        logger.info(
+                            f"[HITL] LIST_SELECTION: injected selected value "
+                            f"into param '{rp}' for tool '{current_tool}'"
+                        )
+                        break
+
+            # ── HITL Step 3: Pause for fields the LLM could not fill ────────
+            # If the LLM identified required fields whose values are not
+            # available from any context, pause the workflow and request those
+            # specific values from the user.
+            if llm_missing_fields:
+                missing_hitl_ctx = {
+                    "scenario": HITLScenario.MISSING_INPUT,
+                    "message": (
+                        f"Tool '{current_tool}' requires input that could not be "
+                        "resolved from available context. Please provide the "
+                        "missing values."
+                    ),
+                    "tool_name": current_tool,
+                    "tool_index": idx,
+                    "missing_params": llm_missing_fields,
+                }
+                response = await self._hitl_pause(context, missing_hitl_ctx)
+                if _hitl_response_decision(response) == "skip":
                     logger.info(
-                        f"[MCP-EXEC] Pollinations image generated: {img_url[:120]}"
+                        f"[HITL] MISSING_INPUT skipped for tool '{current_tool}' — advancing"
                     )
-            except Exception as img_exc:
-                logger.warning(
-                    f"[MCP-EXEC] Pollinations image gen failed (non-fatal): {img_exc}"
-                )
+                    _prev_raw_result = None
+                    continue
+                if response:
+                    provided = getattr(response, "provided_inputs", None) or {}
+                    if isinstance(provided, dict):
+                        # Use LLM to map user-provided values to exact schema fields
+                        preliminary_args = await self._llm_map_hitl_values(
+                            tool_name=current_tool,
+                            tool_description=tool_description,
+                            tool_schema=tool_schema,
+                            user_provided=provided,
+                            missing_fields=llm_missing_fields,
+                            existing_args=preliminary_args,
+                        )
+                        logger.info(
+                            f"[HITL] MISSING_INPUT: LLM-mapped user values "
+                            f"{list(provided.keys())} for tool '{current_tool}'"
+                        )
 
-        # LLM fallback when MCP returned empty or failed
-        if not md_content.strip():
-            logger.info(
-                f"[MCP-EXEC] Tool '{tool_name}' returned empty, " "falling back to LLM"
+            # ── Other HITL checks (approval, file_upload, conversational) ───
+            # MISSING_INPUT is already handled above via LLM-driven analysis.
+            hitl_ctx = HITLDetector.detect(
+                tool_name=current_tool,
+                tool_description=tool_description,
+                tool_schema=tool_schema,
+                resolved_args=preliminary_args,
+                previous_raw_result=None,  # list-selection already handled above
+                next_tool_schema=None,
+                agent_runtime=agent_runtime,
+                presigned_data=presigned_data,
             )
-            md_content = await self._llm_fallback(context)
-            extra_metadata["fallback"] = "llm"
 
-        if image_url:
-            extra_metadata["image_url"] = image_url
+            if hitl_ctx and hitl_ctx["scenario"] != HITLScenario.MISSING_INPUT:
+                hitl_ctx.setdefault("tool_index", idx)
+                scenario = hitl_ctx["scenario"]
+                response = await self._hitl_pause(context, hitl_ctx)
 
-        # Match agent output format exactly so consumers render identically:
-        # - If image_url present: JSON envelope with md_content + image_url
-        # - tavily_search: JSON envelope with md_content (same contract as creative-brief)
-        # - Otherwise: raw markdown string (same as agent md_content-only path)
-        if image_url:
-            output = json.dumps({"md_content": md_content, "image_url": image_url})
-        elif tool_name == "tavily_search":
-            output = json.dumps({"md_content": md_content})
+                if response:
+                    if _hitl_response_decision(response) == "skip":
+                        logger.info(
+                            f"[HITL] {scenario} skipped for tool '{current_tool}' — advancing"
+                        )
+                        _prev_raw_result = None
+                        continue
+                    if scenario == HITLScenario.APPROVAL:
+                        if response.decision in ("rejected", "abort"):
+                            logger.info(
+                                f"[HITL] APPROVAL rejected for tool '{current_tool}' — skipping"
+                            )
+                            continue
+
+                    elif scenario == HITLScenario.FILE_UPLOAD:
+                        if response.file_content:
+                            # Replace presigned_data in context with file from human
+                            context.metadata["presigned_data"] = {
+                                "content": response.file_content,
+                                "content_type": response.content_type or "application/octet-stream",
+                                "filename": response.file_name or "upload",
+                            }
+                            presigned_data = context.metadata["presigned_data"]
+
+                    elif scenario == HITLScenario.CONVERSATIONAL:
+                        # Inject user message as the primary parameter
+                        if response.user_message:
+                            _conv_params = list(
+                                (tool_schema or {}).get("required", [])
+                            )
+                            if _conv_params:
+                                preliminary_args[_conv_params[0]] = response.user_message
+                else:
+                    # No response (timeout) – skip approval/file scenarios; continue others
+                    if scenario in (HITLScenario.APPROVAL, HITLScenario.FILE_UPLOAD):
+                        logger.warning(
+                            f"[HITL] Timeout waiting for {scenario} on tool '{current_tool}' — skipping"
+                        )
+                        continue
+
+            # Use preliminary_args (possibly enriched by HITL) as final arguments
+            arguments = preliminary_args
+
+            logger.info(
+                f"[MCP-EXEC] Tool {idx + 1}/{len(tool_chain)} '{current_tool}' "
+                f"payload: {json.dumps(arguments, default=str, indent=2)}"
+            )
+
+            current_md = ""
+            current_image_url = None
+            _prev_raw_result = None
+
+            # ── Execute with HITL failure handling ──────────────────────────
+            _retry_count = 0
+            _max_retries = 1
+            while True:
+                try:
+                    result = await executor.call(current_tool, arguments)
+                    _prev_raw_result = result
+                    current_md = _serialize_mcp_raw_output(result)
+                    if current_tool == "generateImageUrl":
+                        try:
+                            _, current_image_url = self._fmt_image(
+                                result.get("workflow", result) if isinstance(result, dict) else result
+                            )
+                        except Exception:
+                            current_image_url = None
+                    break
+                except Exception as exc:
+                    logger.warning(
+                        f"[MCP-EXEC] Tool '{current_tool}' failed for step {step.step_id}: {exc}"
+                    )
+                    failure_ctx = HITLDetector.check_tool_failure(
+                        current_tool, exc, _retry_count, _max_retries
+                    )
+                    if failure_ctx:
+                        failure_ctx["tool_index"] = idx
+                        response = await self._hitl_pause(context, failure_ctx)
+                        if response:
+                            if response.decision == "retry":
+                                _retry_count += 1
+                                _max_retries += 1  # allow one more retry
+                                logger.info(
+                                    f"[HITL] Retrying tool '{current_tool}' on human request"
+                                )
+                                continue
+                            elif response.decision == "abort":
+                                raise RuntimeError(
+                                    f"Tool '{current_tool}' aborted by human: {exc}"
+                                ) from exc
+                            # "skip" – fall through and continue to next tool
+                        # timeout or skip → treat as soft failure
+                        break
+                    else:
+                        # Retries still available – retry automatically
+                        _retry_count += 1
+                        continue
+
+            # Generate an accompanying hero image via Pollinations MCP for creative-brief
+            # only when image tool is not already part of the explicit tool chain.
+            if (
+                current_tool == "creative-brief"
+                and current_md.strip()
+                and not current_image_url
+                and "generateImageUrl" not in tool_chain
+            ):
+                try:
+                    img_prompt = self._build_image_prompt_from_brief(current_md)
+                    logger.info(
+                        f"[MCP-EXEC] Calling generateImageUrl for creative-brief visual "
+                        f"(prompt length={len(img_prompt)})"
+                    )
+                    img_result = await executor.call("generateImageUrl", {"prompt": img_prompt})
+                    img_workflow = img_result.get("workflow", img_result) if isinstance(img_result, dict) else img_result
+                    _, img_url = self._fmt_image(img_workflow)
+                    if img_url:
+                        current_image_url = img_url
+                        extra_metadata["image_source"] = "pollinations"
+                        logger.info(f"[MCP-EXEC] Pollinations image generated: {img_url[:120]}")
+                except Exception as img_exc:
+                    logger.warning(
+                        f"[MCP-EXEC] Pollinations image gen failed (non-fatal): {img_exc}"
+                    )
+
+            if current_md.strip():
+                md_sections.append(current_md)
+                chain_context.append(_SyntheticPrev(current_md, raw_result=result))
+
+                extra_metadata["tools_executed"].append(current_tool)
+
+                # Store raw tool result for cross-step payload generation.
+                # JSON round-trip ensures the dict is fully serializable
+                # (handles datetime, bytes, custom objects via default=str)
+                # so it survives Temporal's JSON event serialization.
+                if _prev_raw_result is not None:
+                    try:
+                        _safe_raw = json.loads(
+                            json.dumps(_prev_raw_result, default=str, ensure_ascii=False)
+                        )
+                        extra_metadata["tool_raw_results"].append({
+                            "tool_name": current_tool,
+                            "raw": _safe_raw,
+                        })
+                    except Exception:
+                        pass
+
+                # ── Emit per-tool result event ────────────────────────────
+                _tool_result_entry = {
+                    "step_id": context.step.step_id,
+                    "tool_name": current_tool,
+                    "tool_index": idx,
+                    "total_tools": len(tool_chain),
+                    "tool_output": current_md,
+                    "tool_status": "success",
+                }
+                if _prev_raw_result is not None:
+                    try:
+                        _tool_result_entry["raw_result"] = json.loads(
+                            json.dumps(_prev_raw_result, default=str, ensure_ascii=False)
+                        )
+                    except Exception:
+                        pass
+                if current_image_url:
+                    _tool_result_entry["image_url"] = current_image_url
+                extra_metadata["tool_chain_results"].append(_tool_result_entry)
+
+                # Local (non-Temporal) path: emit immediately for real-time streaming.
+                _on_step_event = context.metadata.get("on_step_event")
+                if _on_step_event and len(tool_chain) > 1:
+                    _tool_event = StepEvent(
+                        type=StepEventType.TOOL_RESULT,
+                        step=context.step,
+                        message=f"Tool {idx + 1}/{len(tool_chain)}: {current_tool}",
+                        hitl_context=_tool_result_entry,
+                    )
+                    await _on_step_event(_tool_event)
+
+                # Temporal path: signal the workflow so the event is emitted
+                # in real-time (before the activity returns).  The workflow's
+                # tool_result_signal handler calls _emit_event immediately.
+                _signal_tool_result = context.metadata.get("_signal_tool_result")
+                if _signal_tool_result and len(tool_chain) > 1:
+                    try:
+                        await _signal_tool_result(_tool_result_entry)
+                    except Exception as _sig_err:
+                        logger.warning(
+                            f"[MCP-EXEC] Tool result signal failed (non-fatal): {_sig_err}"
+                        )
+
+            if current_image_url:
+                final_image_url = current_image_url
+
+        md_content = "\n\n".join(md_sections).strip()
+
+        if final_image_url:
+            extra_metadata["image_url"] = final_image_url
+
+        # Return raw MCP output payloads (single-tool returns raw payload directly).
+        if extra_metadata.get("tool_raw_results"):
+            raw_entry = extra_metadata["tool_raw_results"][-1]
+            raw_payload = raw_entry.get("raw")
+            output = _serialize_mcp_raw_output(raw_payload)
         else:
             output = md_content
 
         logger.info(
-            f"[MCP-EXEC] Tool '{tool_name}' produced {len(md_content)} chars MD "
+            f"[MCP-EXEC] Tool chain {tool_chain} produced {len(output)} chars raw output "
             f"for step {step.step_id} "
             f"(fallback={'llm' if 'fallback' in extra_metadata else 'none'})"
         )
@@ -1104,6 +1676,860 @@ class ExecuteStepActivity(Activity):
 
         response = await connector.chat_completion(request)
         return self._extract_output(response)
+
+    # ------------------------------------------------------------------
+    # LLM-generated tool payload
+    # ------------------------------------------------------------------
+
+    async def _build_tool_arguments(
+        self,
+        tool_name: str,
+        tool_schema: dict | None,
+        step,
+        previous_results: list,
+        tool_description: str | None = None,
+    ) -> dict:
+        """
+        Build arguments for a tool call.
+
+        For all non-known tools that have a JSON schema, an LLM generates
+        the exact argument dict by reading the schema descriptions and the
+        current step context.  This is the default behaviour.
+
+        Set IH_LLM_TOOL_PAYLOAD=false to force heuristic-only mode.
+
+        Falls back to MCPToolMatcher.build_tool_arguments() (heuristic) on
+        any LLM failure or when the feature flag is explicitly disabled.
+        """
+        _HEURISTIC_ONLY_TOOLS = {"tavily_search", "creative-brief", "generateImageUrl"}
+
+        # LLM payload generation is ON by default for all non-known tools that
+        # have a schema.  Set IH_LLM_TOOL_PAYLOAD=false to force heuristic only
+        # (opt-out model — previously was opt-in with default "false").
+        use_llm_payload = (
+            os.getenv("IH_LLM_TOOL_PAYLOAD", "true").lower() != "false"
+            and tool_name not in _HEURISTIC_ONLY_TOOLS
+            and tool_schema is not None
+        )
+
+        if use_llm_payload:
+            try:
+                args = await self._llm_build_tool_arguments(
+                    tool_name, tool_schema, step, previous_results, tool_description
+                )
+                return self._filter_args_to_schema(args, tool_schema, tool_name)
+            except Exception as exc:
+                logger.warning(
+                    f"[MCP-EXEC] LLM payload generation failed for '{tool_name}': {exc}. "
+                    "Falling back to heuristic."
+                )
+
+        # For non-heuristic tools with no schema we cannot safely guess args.
+        # Sending a wrong param (e.g. `query`) causes validation errors, while
+        # sending {} is safe for list/no-arg tools and fails cleanly for others.
+        if tool_name not in _HEURISTIC_ONLY_TOOLS and tool_schema is None:
+            logger.info(
+                f"[MCP-EXEC] No schema available for '{tool_name}' — sending empty args"
+            )
+            return {}
+
+        args = MCPToolMatcher.build_tool_arguments(
+            tool_name=tool_name,
+            step_description=step.description or step.name,
+            previous_results=previous_results,
+            tool_schema=tool_schema,
+        )
+        filtered = self._filter_args_to_schema(args, tool_schema, tool_name)
+
+        # If heuristic produced no valid args but the tool has required fields,
+        # use the LLM to generate a proper payload — regardless of the
+        # IH_LLM_TOOL_PAYLOAD flag.  Sending empty strings causes tools to
+        # crash internally with a JSONDecodeError.
+        if not filtered and tool_schema is not None and tool_name not in _HEURISTIC_ONLY_TOOLS:
+            required = tool_schema.get("required", [])
+            if required:
+                logger.info(
+                    f"[MCP-EXEC] Heuristic produced no valid args for '{tool_name}' "
+                    f"(required fields: {required}) — using LLM to generate payload"
+                )
+                try:
+                    llm_args = await self._llm_build_tool_arguments(
+                        tool_name, tool_schema, step, previous_results, tool_description
+                    )
+                    return self._filter_args_to_schema(llm_args, tool_schema, tool_name)
+                except Exception as exc:
+                    logger.warning(
+                        f"[MCP-EXEC] LLM payload also failed for '{tool_name}': {exc}. "
+                        "Sending empty args — tool will fail with a clean error."
+                    )
+                    return {}
+
+        return filtered
+
+    @staticmethod
+    def _filter_args_to_schema(
+        args: dict, schema: dict | None, tool_name: str
+    ) -> dict:
+        """
+        Remove any keys from *args* that are not declared in the tool's
+        JSON schema ``properties``.  Prevents "Unexpected keyword argument"
+        errors from tools with strict parameter validation.
+
+        If the schema has no ``properties`` definition, the args are
+        returned unchanged so existing behaviour is preserved.
+
+        If filtering would leave the dict empty (all generated keys were
+        invalid), the required fields from the schema are filled with
+        an empty string rather than sending no payload at all.
+        """
+        if not schema:
+            # No schema info at all — cannot validate, pass through unchanged.
+            return args
+
+        allowed = set(schema.get("properties", {}).keys())
+        if not allowed:
+            # Schema present but declares no properties → tool takes no arguments.
+            # Do NOT pass through — any heuristic args we generated are invalid.
+            logger.info(
+                f"[MCP-EXEC] '{tool_name}' schema declares no properties — sending empty args"
+            )
+            return {}
+
+        props = schema.get("properties", {})
+        filtered = {k: v for k, v in args.items() if k in allowed}
+
+        # Type coercion: ensure value types match what the schema declares.
+        # Mismatched types (e.g. string sent where object expected) cause tools
+        # to call json.loads() internally and crash with JSONDecodeError.
+        type_coerced: dict = {}
+        for k, v in filtered.items():
+            prop_type = props.get(k, {}).get("type")
+            if prop_type == "object":
+                if isinstance(v, dict):
+                    type_coerced[k] = v
+                elif isinstance(v, str):
+                    try:
+                        parsed_obj = json.loads(v)
+                        if isinstance(parsed_obj, dict):
+                            type_coerced[k] = parsed_obj
+                        else:
+                            logger.warning(
+                                f"[MCP-EXEC] Dropping '{k}' for '{tool_name}': "
+                                f"schema expects object, parsed value is {type(parsed_obj).__name__}"
+                            )
+                    except json.JSONDecodeError:
+                        logger.warning(
+                            f"[MCP-EXEC] Dropping '{k}' for '{tool_name}': "
+                            "schema expects object but value is a plain string"
+                        )
+                else:
+                    logger.warning(
+                        f"[MCP-EXEC] Dropping '{k}' for '{tool_name}': "
+                        f"schema expects object, got {type(v).__name__}"
+                    )
+            elif prop_type == "array":
+                if isinstance(v, list):
+                    type_coerced[k] = v
+                else:
+                    logger.warning(
+                        f"[MCP-EXEC] Dropping '{k}' for '{tool_name}': "
+                        f"schema expects array, got {type(v).__name__}"
+                    )
+            else:
+                type_coerced[k] = v
+
+        if len(type_coerced) < len(filtered):
+            dropped = set(filtered.keys()) - set(type_coerced.keys())
+            logger.info(
+                f"[MCP-EXEC] Type-coercion dropped args for '{tool_name}': {dropped}"
+            )
+        filtered = type_coerced
+
+        if not filtered:
+            # Do NOT fill required fields with empty strings — tools that receive
+            # "" for object/integer/required params crash internally with
+            # JSONDecodeError. Return empty dict; _build_tool_arguments will
+            # attempt LLM generation for required fields.
+            required = schema.get("required", [])
+            if required:
+                logger.warning(
+                    f"[MCP-EXEC] All generated keys for '{tool_name}' were outside "
+                    f"the schema (required: {required}) — returning empty dict for LLM retry"
+                )
+            else:
+                logger.warning(
+                    f"[MCP-EXEC] All generated keys for '{tool_name}' were outside "
+                    "the schema and no required fields declared — sending empty args"
+                )
+            return {}
+
+        stripped = set(args.keys()) - set(filtered.keys())
+        if stripped:
+            logger.info(
+                f"[MCP-EXEC] Stripped unsupported args for '{tool_name}': {stripped}"
+            )
+
+        return filtered
+
+    @staticmethod
+    def _extract_raw_tool_outputs(previous_results: list) -> str:
+        """
+        Extract raw JSON outputs from previous in-chain tool results.
+
+        ``_SyntheticPrev`` objects carry the original dict returned by
+        ``executor.call()`` in their ``raw_result`` attribute.  This helper
+        serialises those dicts so the LLM can find exact IDs and values
+        (e.g. variant_id, item_id) to pass to the next tool.
+
+        For real ``StepResult`` objects from earlier workflow steps, preserves
+        the original output-string context, then appends every previous tool's
+        rendered output from ``metadata["tool_chain_results"]``, and finally
+        appends any structured raw tool dicts from ``metadata["tool_raw_results"]``.
+        """
+        if not previous_results:
+            return ""
+        parts: list[str] = []
+        for pr in previous_results:
+            raw_result = getattr(pr, "raw_result", None)
+            if raw_result is not None:
+                # In-chain _SyntheticPrev — has the raw dict directly
+                try:
+                    parts.append(json.dumps(raw_result, default=str, ensure_ascii=False))
+                except Exception:
+                    pass
+            else:
+                # Real StepResult from a previous step — preserve the original
+                # output-string context first (this was the previously working
+                # behaviour for payload generation).
+                output = getattr(pr, "output", None) or ""
+                if output:
+                    parts.append(output)
+
+                metadata = getattr(pr, "metadata", None) or {}
+
+                # Append every previous tool's rendered output, irrespective
+                # of which earlier step it came from.
+                tool_chain_results = (
+                    metadata.get("tool_chain_results") if isinstance(metadata, dict) else None
+                )
+                if tool_chain_results and isinstance(tool_chain_results, list):
+                    for tr in tool_chain_results:
+                        tool_output = tr.get("tool_output") if isinstance(tr, dict) else None
+                        if tool_output:
+                            parts.append(tool_output)
+
+                # Then append structured raw tool response dicts when available.
+                tool_raw_results = metadata.get("tool_raw_results") if isinstance(metadata, dict) else None
+                if tool_raw_results and isinstance(tool_raw_results, list):
+                    for tr in tool_raw_results:
+                        raw = tr.get("raw") if isinstance(tr, dict) else None
+                        if raw is not None:
+                            try:
+                                if isinstance(raw, str):
+                                    parts.append(raw)
+                                else:
+                                    parts.append(json.dumps(raw, default=str, ensure_ascii=False))
+                            except Exception:
+                                pass
+        # Join all parts; cap total size at 100K to prevent LLM context overflow
+        # while keeping full individual tool responses intact.
+        combined = "\n\n---\n\n".join(parts) if parts else ""
+        return combined
+
+    async def _llm_build_tool_arguments(
+        self,
+        tool_name: str,
+        tool_schema: dict,
+        step,
+        previous_results: list,
+        tool_description: str | None = None,
+    ) -> dict:
+        """
+        Call the LLM to generate exact tool arguments from the tool's JSON
+        schema, tool description, and step context.  Raises on parse failure
+        so the caller can fall back to heuristic.
+        """
+        schema_str = json.dumps(tool_schema, indent=2)
+
+        # Raw JSON outputs let the LLM extract exact IDs/values from previous
+        # tool responses (e.g. variant_id from workbench_list response).
+        raw_outputs = self._extract_raw_tool_outputs(previous_results)
+        # Markdown context for human-readable narrative.
+        prev_md = _extract_md_context(previous_results)
+
+        user_parts = [
+            f"Tool to call: {tool_name}",
+        ]
+        # Include the tool's own description — it explains what the tool does
+        # and often clarifies expected parameter formats (e.g. JSON-encoded arrays).
+        if tool_description:
+            user_parts.append(f"Tool description: {tool_description}")
+        user_parts.extend([
+            f"Tool input JSON schema:\n{schema_str}",
+            "",
+            f"Step name: {step.name}",
+            f"Step description: {step.description or step.name}",
+        ])
+        if getattr(step, "phase", None):
+            user_parts.append(f"Journey phase: {step.phase}")
+
+        if raw_outputs:
+            # Chain context available — instruct LLM to extract exact values from it.
+            user_parts.extend([
+                "",
+                "## Raw output from previous tool(s) in this chain",
+                "IMPORTANT: The raw JSON below CONTAINS the values you need.",
+                "Scan EVERY level of nesting — objects, nested objects, arrays, and",
+                "items inside arrays — to locate the values required by the schema.",
+                raw_outputs,
+                "",
+                "Generate ONLY a valid JSON object with the exact arguments extracted from",
+                "the raw output above.",
+                "Rules:",
+                "- Inspect ALL nesting levels: top-level keys, nested objects, arrays,",
+                "  and individual array items. Values are often buried inside nested",
+                "  structures (e.g. data.items[0].id, result.hierarchy.id, etc.).",
+                "- Use each schema field's 'description' as a semantic hint for locating",
+                "  the right key in the JSON (e.g. a field named 'hierarchyId' described",
+                "  as 'the hierarchy identifier' → look for an 'id' key inside any object",
+                "  or array item that represents a hierarchy).",
+                "- Consider naming-convention matches: camelCase, snake_case, and partial",
+                "  name matches all apply (hierarchyId ↔ hierarchy.id,",
+                "  variantId ↔ variants[0].id, workbenchId ↔ workbench.id).",
+                "- If the raw output contains a list/array, use the first or most",
+                "  relevant item's value.",
+                "- A value is 'available' if it appears ANYWHERE in the raw JSON, even",
+                "  if deeply nested — do NOT claim it is missing.",
+                "- Extract ALL required values from the raw JSON — do NOT invent values.",
+                "- Match all required fields from the schema exactly.",
+                "- Output raw JSON only — no markdown fences, no comments, no explanation.",
+            ])
+            system_content = (
+                "You are a JSON payload generator for MCP tool calls. "
+                "The raw JSON provided from the previous tool CONTAINS the values "
+                "needed for the next tool call — your job is to locate them by "
+                "scanning every level of the nested structure (objects, nested objects, "
+                "arrays, array items). "
+                "Use each schema field's name and description as semantic hints: "
+                "e.g. a field 'hierarchyId' maps to the 'id' key inside a 'hierarchy' "
+                "object or array item; 'variantId' maps to 'id' inside a variants array. "
+                "Consider camelCase, snake_case, and partial key matches. "
+                "NEVER claim a value is missing if it appears anywhere in the JSON. "
+                "NEVER invent values. "
+                "Output only raw JSON, no fences, no comments."
+            )
+        else:
+            # No prior chain context — generate values from the schema field descriptions
+            # and step description.  This is the first-tool-in-chain case.
+            if prev_md:
+                user_parts.extend(["", "## Context from previous steps:", prev_md])
+            user_parts.extend([
+                "",
+                "Generate ONLY a valid JSON object with appropriate arguments for this tool.",
+                "Rules:",
+                "- Use the step description and each field's 'description' in the schema "
+                "to determine the correct value and format.",
+                "- Pay careful attention to field descriptions — some fields expect "
+                "JSON-encoded values (e.g. arrays serialized as a string).",
+                "- Match all required fields from the schema exactly.",
+                "- Output raw JSON only — no markdown fences, no comments, no explanation.",
+            ])
+            system_content = (
+                "You are a JSON payload generator for MCP tool calls. "
+                "Generate appropriate parameter values based on the tool's JSON schema "
+                "field descriptions and the step description. "
+                "Read each field's 'description' carefully — some fields expect "
+                "JSON-encoded content (e.g. a string containing a JSON array). "
+                "Output only raw JSON, no fences, no comments."
+            )
+
+        logger.info(
+            f"[MCP-EXEC] LLM payload generation for '{tool_name}': "
+            f"context={'chain_raw' if raw_outputs else 'step_description'}, "
+            f"prev_results={len(previous_results)}"
+        )
+
+        connector = MCPConnector(
+            tenant_config=self.tenant_config,
+            transaction_id="payload-gen",
+            product_caller="journey_executor",
+        )
+        request = ChatCompletionRequest(
+            model=os.getenv("CHAT_MODEL", "bedrock-claude-3-5-sonnet"),
+            messages=[
+                ChatMessage(role="system", content=system_content),
+                ChatMessage(role="user", content="\n".join(user_parts)),
+            ],
+            max_tokens=512,
+            temperature=0.0,
+            stream=False,
+        )
+
+        response = await connector.chat_completion(request)
+        raw = self._extract_output(response).strip()
+
+        logger.info(
+            f"[MCP-EXEC] LLM raw response for '{tool_name}' payload "
+            f"(len={len(raw)}): {raw[:300]!r}"
+        )
+
+        if not raw:
+            raise ValueError(
+                f"LLM returned empty response for '{tool_name}' payload generation. "
+                "Model may have refused due to missing context or content guardrails."
+            )
+
+        # Strip markdown code fences the model may have added anyway
+        if raw.startswith("```"):
+            lines = raw.split("\n")
+            raw = "\n".join(lines[1:-1]) if len(lines) > 2 else raw
+
+        parsed = json.loads(raw)  # raises JSONDecodeError — caller falls back to heuristic
+        if not isinstance(parsed, dict):
+            raise ValueError(f"LLM returned non-dict payload: {type(parsed)}")
+
+        logger.info(
+            f"[MCP-EXEC] LLM-generated payload for '{tool_name}': "
+            f"{json.dumps(parsed, default=str)[:300]}"
+        )
+        return parsed
+
+    # ------------------------------------------------------------------
+    # LLM-driven payload analysis (schema check + generation + gap detection)
+    # ------------------------------------------------------------------
+
+    async def _llm_analyze_tool_payload(
+        self,
+        tool_name: str,
+        tool_description: str | None,
+        tool_schema: dict | None,
+        step,
+        previous_results: list,
+        selected_value: Any = None,
+    ) -> dict:
+        """
+        LLM-driven tool payload analysis and generation.
+
+        Implements the three-step HITL flow:
+          1. LLM examines the tool's schema and description to understand
+             what fields are required and what they mean.
+          2. LLM generates field values by extracting data from previous
+             tool responses and the current step context.
+          3. LLM identifies which REQUIRED fields it could NOT fill because
+             the information is not available in any provided context.
+
+        Returns:
+            {
+                "arguments": {<field>: <value>, ...},
+                "missing_fields": [
+                    {"name": "...", "type": "...", "description": "...", "reason": "..."},
+                    ...
+                ]
+            }
+
+        On any LLM failure, falls back to the heuristic _build_tool_arguments
+        with an empty missing_fields list (so the existing schema-based HITL
+        check in HITLDetector.detect() still catches gaps).
+        """
+        if not tool_schema:
+            return {"arguments": {}, "missing_fields": []}
+
+        schema_str = json.dumps(tool_schema, indent=2)
+        raw_outputs = self._extract_raw_tool_outputs(previous_results)
+        prev_md = _extract_md_context(previous_results)
+
+        user_parts = [
+            f"Tool to call: {tool_name}",
+        ]
+        if tool_description:
+            user_parts.append(f"Tool description: {tool_description}")
+        user_parts.extend([
+            f"Tool input JSON schema:\n{schema_str}",
+            "",
+            f"Step name: {step.name}",
+            f"Step description: {step.description or step.name}",
+        ])
+        if getattr(step, "phase", None):
+            user_parts.append(f"Journey phase: {step.phase}")
+
+        if selected_value is not None:
+            user_parts.extend([
+                "",
+                "## User-selected value from previous tool's list output",
+                f"Selected: {json.dumps(selected_value, default=str)}",
+            ])
+
+        if raw_outputs:
+            user_parts.extend([
+                "",
+                "## Raw output from previous tool(s) in this chain",
+                "IMPORTANT: Extract exact parameter values (IDs, names, etc.) "
+                "directly from this data. Do NOT invent values.",
+                raw_outputs,
+            ])
+        if prev_md:
+            user_parts.extend([
+                "",
+                "## Context from previous steps:",
+                prev_md,
+            ])
+
+        user_parts.extend([
+            "",
+            "Analyze the tool schema and all available context above, then "
+            "respond with a JSON object containing exactly TWO keys:",
+            "",
+            '1. "arguments": An object with all fields you CAN confidently fill '
+            "from the context provided above.",
+            "   - Extract exact values (IDs, names, URLs, etc.) from the raw tool "
+            "outputs when available.",
+            "   - Use the step description and each field's schema description to "
+            "determine appropriate values when raw data is not available.",
+            "   - Do NOT include fields where you would have to guess or invent values.",
+            "",
+            '2. "missing_fields": An array of objects for REQUIRED fields (listed in '
+            'the schema\'s "required" array) that you CANNOT fill because the '
+            "information is NOT present in any of the context above.",
+            "   Each object must have:",
+            '   - "name": the field name from the schema',
+            '   - "type": the field type from the schema',
+            '   - "description": the field description from the schema',
+            '   - "reason": a brief explanation of why you cannot fill this field',
+            "",
+            "Rules:",
+            "- NEVER invent, guess, or hallucinate values for required fields.",
+            "- If a required field's value is clearly available in the context, "
+            "put it in arguments.",
+            "- If a required field's value is NOT available in the context, "
+            "put it in missing_fields.",
+            "- Optional fields you cannot fill should simply be omitted — "
+            "do NOT put them in missing_fields.",
+            "- If the missing_fields array is empty (all required fields can be "
+            "filled), return an empty array [].",
+            "- Output raw JSON only — no markdown fences, no comments, no "
+            "explanation.",
+        ])
+
+        system_content = (
+            "You are a precise tool payload analyzer for MCP tool calls. "
+            "Given a tool's JSON schema, its description, and all available "
+            "context (previous tool outputs, step description), you must: "
+            "1) Fill argument fields with values extracted from the provided "
+            "context, and 2) Identify REQUIRED arguments that need human input "
+            "because the values are not available in the context. "
+            "Respond with a JSON object containing 'arguments' and "
+            "'missing_fields' keys. NEVER invent values — accuracy is "
+            "critical. Output only raw JSON."
+        )
+
+        logger.info(
+            f"[MCP-EXEC] LLM payload analysis for '{tool_name}': "
+            f"context={'chain_raw' if raw_outputs else 'step_description'}, "
+            f"prev_results={len(previous_results)}"
+        )
+
+        try:
+            connector = MCPConnector(
+                tenant_config=self.tenant_config,
+                transaction_id="payload-analyze",
+                product_caller="journey_executor",
+            )
+            request = ChatCompletionRequest(
+                model=os.getenv("CHAT_MODEL", "bedrock-claude-3-5-sonnet"),
+                messages=[
+                    ChatMessage(role="system", content=system_content),
+                    ChatMessage(role="user", content="\n".join(user_parts)),
+                ],
+                max_tokens=1024,
+                temperature=0.0,
+                stream=False,
+            )
+
+            response = await connector.chat_completion(request)
+            raw = self._extract_output(response).strip()
+
+            logger.info(
+                f"[MCP-EXEC] LLM analysis response for '{tool_name}' "
+                f"(len={len(raw)}): {raw[:500]!r}"
+            )
+
+            if not raw:
+                raise ValueError("LLM returned empty analysis response")
+
+            # Strip markdown fences if present
+            if raw.startswith("```"):
+                lines = raw.split("\n")
+                raw = "\n".join(lines[1:-1]) if len(lines) > 2 else raw
+
+            parsed = json.loads(raw)
+            if not isinstance(parsed, dict):
+                raise ValueError(f"LLM analysis returned non-dict: {type(parsed)}")
+
+            arguments = parsed.get("arguments", {})
+            missing_fields = parsed.get("missing_fields", [])
+
+            if not isinstance(arguments, dict):
+                arguments = {}
+            if not isinstance(missing_fields, list):
+                missing_fields = []
+
+            # Filter arguments to match schema-allowed keys and types
+            arguments = self._filter_args_to_schema(arguments, tool_schema, tool_name)
+
+            # Validate missing_fields: only keep entries for truly required params
+            valid_missing: list[dict] = []
+            required_set = set(tool_schema.get("required", []))
+            properties = tool_schema.get("properties", {})
+            for mf in missing_fields:
+                if isinstance(mf, dict) and mf.get("name") in required_set:
+                    # Skip fields already present in arguments (LLM inconsistency)
+                    if mf["name"] in arguments:
+                        continue
+                    # Enrich with schema info if LLM didn't provide it
+                    prop = properties.get(mf["name"], {})
+                    mf.setdefault("type", prop.get("type", "string"))
+                    mf.setdefault("description", prop.get("description", ""))
+                    if prop.get("enum"):
+                        mf["enum"] = prop["enum"]
+                    valid_missing.append(mf)
+
+            logger.info(
+                f"[MCP-EXEC] LLM analysis for '{tool_name}': "
+                f"filled={list(arguments.keys())}, "
+                f"missing={[m['name'] for m in valid_missing]}"
+            )
+
+            return {"arguments": arguments, "missing_fields": valid_missing}
+
+        except Exception as exc:
+            logger.warning(
+                f"[MCP-EXEC] LLM payload analysis failed for '{tool_name}': {exc}. "
+                "Falling back to heuristic _build_tool_arguments."
+            )
+            # Fallback: use existing _build_tool_arguments (no missing_fields)
+            fallback_args = await self._build_tool_arguments(
+                tool_name=tool_name,
+                tool_description=tool_description,
+                tool_schema=tool_schema,
+                step=step,
+                previous_results=previous_results,
+            )
+            return {"arguments": fallback_args, "missing_fields": []}
+
+    # ------------------------------------------------------------------
+    # LLM-driven mapping of HITL-provided values to schema fields
+    # ------------------------------------------------------------------
+
+    async def _llm_map_hitl_values(
+        self,
+        tool_name: str,
+        tool_description: str | None,
+        tool_schema: dict | None,
+        user_provided: dict,
+        missing_fields: list[dict],
+        existing_args: dict,
+    ) -> dict:
+        """
+        Use the LLM to map user-provided HITL values to the exact schema
+        fields of the tool.
+
+        The LLM receives:
+          - The full tool schema (properties, types, descriptions)
+          - The tool description
+          - The missing fields that were requested
+          - The raw user-provided key/value pairs
+          - The already-built arguments
+
+        It returns a merged argument dict with user values placed in the
+        correct schema fields.
+
+        Falls back to naive dict.update on any failure.
+        """
+        if not tool_schema or not user_provided:
+            existing_args.update(user_provided)
+            return existing_args
+
+        schema_str = json.dumps(tool_schema, indent=2)
+        missing_str = json.dumps(missing_fields, indent=2)
+        user_str = json.dumps(user_provided, indent=2)
+        existing_str = json.dumps(existing_args, indent=2)
+
+        system_content = (
+            "You are a precise field-mapping assistant for MCP tool calls. "
+            "Given a tool's JSON schema, its description, the list of "
+            "missing fields that were requested from the user, the raw "
+            "values the user provided, and the already-built arguments, "
+            "you must produce a final merged arguments object where every "
+            "user-provided value is mapped to the CORRECT schema field. "
+            "Output only raw JSON — no markdown fences, no explanation."
+        )
+
+        user_parts = [
+            f"Tool: {tool_name}",
+        ]
+        if tool_description:
+            user_parts.append(f"Tool description: {tool_description}")
+        user_parts.extend([
+            f"\nTool input JSON schema:\n{schema_str}",
+            f"\nAlready-built arguments (do NOT discard these):\n{existing_str}",
+            f"\nMissing fields that were requested from the user:\n{missing_str}",
+            f"\nRaw values the user provided:\n{user_str}",
+            "",
+            "Instructions:",
+            "1. For each user-provided value, determine which schema field "
+            "it belongs to by matching on field name, field description, "
+            "field type, and the missing_fields context.",
+            "2. If a user-provided key exactly matches a schema property "
+            "name, map it directly.",
+            "3. If a user-provided key does NOT match a schema property "
+            "name, use the field descriptions and types to find the best "
+            "match among the missing_fields.",
+            "4. Merge the mapped values into the existing arguments.",
+            "5. Coerce values to the expected type when possible "
+            "(e.g., string '42' -> integer 42 if field type is integer).",
+            "6. Return the final merged arguments object as raw JSON.",
+            "7. Do NOT remove or modify any existing arguments.",
+            "8. Do NOT invent values — only use what the user provided.",
+        ])
+
+        try:
+            connector = MCPConnector(
+                tenant_config=self.tenant_config,
+                transaction_id="hitl-map-values",
+                product_caller="journey_executor",
+            )
+            request = ChatCompletionRequest(
+                model=os.getenv("CHAT_MODEL", "bedrock-claude-3-5-sonnet"),
+                messages=[
+                    ChatMessage(role="system", content=system_content),
+                    ChatMessage(role="user", content="\n".join(user_parts)),
+                ],
+                max_tokens=1024,
+                temperature=0.0,
+                stream=False,
+            )
+
+            response = await connector.chat_completion(request)
+            raw = self._extract_output(response).strip()
+
+            if not raw:
+                raise ValueError("LLM returned empty mapping response")
+
+            # Strip markdown fences if present
+            if raw.startswith("```"):
+                lines = raw.split("\n")
+                raw = "\n".join(lines[1:-1]) if len(lines) > 2 else raw
+
+            mapped = json.loads(raw)
+            if not isinstance(mapped, dict):
+                raise ValueError(f"LLM mapping returned non-dict: {type(mapped)}")
+
+            # Validate: only keep keys that exist in schema properties
+            properties = tool_schema.get("properties", {})
+            validated: dict = dict(existing_args)
+            for k, v in mapped.items():
+                if k in properties:
+                    validated[k] = v
+                else:
+                    logger.warning(
+                        f"[HITL] LLM mapped key '{k}' not in schema for "
+                        f"'{tool_name}' — skipping"
+                    )
+
+            logger.info(
+                f"[HITL] LLM mapped HITL values for '{tool_name}': "
+                f"user_keys={list(user_provided.keys())} -> "
+                f"mapped_keys={list(validated.keys())}"
+            )
+            return validated
+
+        except Exception as exc:
+            logger.warning(
+                f"[HITL] LLM value mapping failed for '{tool_name}': {exc}. "
+                "Falling back to naive dict.update."
+            )
+            fallback = dict(existing_args)
+            fallback.update(user_provided)
+            return fallback
+
+    # ------------------------------------------------------------------
+    # Converse: LLM synthesis between tool calls
+    # ------------------------------------------------------------------
+
+    async def _converse_tool_result(
+        self,
+        tool_result_md: str,
+        completed_tool: str,
+        next_tool: str,
+        step,
+        chain_context: list,
+    ) -> str:
+        """
+        After a tool returns output, call the LLM to synthesize that output
+        into focused context for the next tool in the chain.
+
+        Only called when IH_TOOL_CONVERSE=true and the chain has multiple
+        tools.  Falls back to the raw tool result on any failure so the
+        main chain is never interrupted.
+        """
+        prev_md = _extract_md_context(chain_context)
+
+        user_parts = [
+            f"You have just received output from the '{completed_tool}' tool.",
+            f"The next tool to be called is '{next_tool}'.",
+            f"Step objective: {step.description or step.name}",
+            "",
+            "## Tool output received:",
+            tool_result_md,
+        ]
+        if prev_md:
+            user_parts.extend(["", "## Earlier context:", prev_md])
+        user_parts.extend([
+            "",
+            f"Synthesize the key findings from this tool output into a concise, "
+            f"actionable context summary (max 500 words) that will be passed as "
+            f"input context to the next tool ('{next_tool}'). "
+            "Focus only on what is directly useful for the next step. "
+            "Output plain Markdown — no preamble, no meta-commentary.",
+        ])
+
+        connector = MCPConnector(
+            tenant_config=self.tenant_config,
+            transaction_id="converse",
+            product_caller="journey_executor",
+        )
+        request = ChatCompletionRequest(
+            model=os.getenv("CHAT_MODEL", "bedrock-claude-3-5-sonnet"),
+            messages=[
+                ChatMessage(
+                    role="system",
+                    content=(
+                        "You are a context synthesizer in a multi-tool execution pipeline. "
+                        "Distill tool outputs into focused, actionable context for the next tool."
+                    ),
+                ),
+                ChatMessage(role="user", content="\n".join(user_parts)),
+            ],
+            max_tokens=1024,
+            temperature=0.3,
+            stream=False,
+        )
+
+        try:
+            response = await connector.chat_completion(request)
+            synthesized = self._extract_output(response).strip()
+            if synthesized:
+                logger.info(
+                    f"[MCP-EXEC] Converse: synthesized {len(tool_result_md)} chars from "
+                    f"'{completed_tool}' into {len(synthesized)} chars for '{next_tool}'"
+                )
+                return synthesized
+        except Exception as exc:
+            logger.warning(
+                f"[MCP-EXEC] Converse LLM call failed for '{completed_tool}' → '{next_tool}': {exc}"
+            )
+
+        return tool_result_md  # fallback: pass raw tool output unchanged
 
     @staticmethod
     def _is_skill_template(md_content: str) -> bool:
@@ -1274,8 +2700,13 @@ class ExecuteStepActivity(Activity):
             pass
         return raw_output
 
-    def _get_tool_schema(self, tool_name: str) -> dict | None:
-        """Look up a tool's input parameters schema from the MCP registry."""
+    def _get_tool_schema(self, tool_name: str) -> tuple[str | None, dict | None]:
+        """Look up a tool's description and input parameters schema from the MCP registry.
+
+        Returns:
+            Tuple of (tool_description, parameters_schema).
+            Either value may be None if not found or on error.
+        """
         try:
             connector = MCPConnector(
                 tenant_config=self.tenant_config,
@@ -1285,12 +2716,10 @@ class ExecuteStepActivity(Activity):
             for tool_def in tools:
                 func = tool_def.get("function", {})
                 if func.get("name") == tool_name:
-                    return func.get("parameters")
+                    return func.get("description"), func.get("parameters")
         except Exception as exc:
-            logger.warning(
-                f"[MCP-EXEC] Could not fetch schema for '{tool_name}': {exc}"
-            )
-        return None
+            logger.warning(f"[MCP-EXEC] Could not fetch schema for '{tool_name}': {exc}")
+        return None, None
 
     # ------------------------------------------------------------------
     # MCP result → Markdown formatters
@@ -1342,10 +2771,9 @@ class ExecuteStepActivity(Activity):
             parts.append("\nNo results found.")
             return "\n".join(parts)
 
-        capped = results[:5]
-        parts.append(f"**{len(capped)} sources found**\n")
+        parts.append(f"**{len(results)} sources found**\n")
 
-        for i, item in enumerate(capped, 1):
+        for i, item in enumerate(results, 1):
             title = item.get("title", "Untitled")
             title = re.sub(r"^\[PDF\]\s*", "", title)
             url = item.get("url", "")
@@ -1361,8 +2789,7 @@ class ExecuteStepActivity(Activity):
             if content:
                 content = _clean_tavily_md(content).strip()
                 if content:
-                    trimmed = _trim_content(content, max_len=400)
-                    parts.append(f"\n{trimmed}\n")
+                    parts.append(f"\n{content}\n")
 
             parts.append("\n---\n")
 

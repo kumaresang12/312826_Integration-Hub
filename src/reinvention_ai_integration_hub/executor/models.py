@@ -34,6 +34,15 @@ class StepEventType(str, Enum):
     # HITL event types
     EXECUTION_AWAITING_SELECTION = "execution_awaiting_selection"
     STEP_AWAITING_APPROVAL = "step_awaiting_approval"
+    # Fine-grained HITL tool-level events
+    TOOL_AWAITING_LIST_SELECTION = "tool_awaiting_list_selection"
+    TOOL_AWAITING_MISSING_INPUT  = "tool_awaiting_missing_input"
+    TOOL_AWAITING_FILE_UPLOAD    = "tool_awaiting_file_upload"
+    TOOL_AWAITING_CONVERSATIONAL = "tool_awaiting_conversational"
+    TOOL_AWAITING_APPROVAL       = "tool_awaiting_approval"
+    TOOL_AWAITING_FAILURE_ACTION = "tool_awaiting_failure_action"
+    # Per-tool real-time result event
+    TOOL_RESULT = "tool_result"
 
 
 class NormalizedStep(BaseModel):
@@ -243,6 +252,60 @@ class HITLDecision(BaseModel):
     approved_by: str | None = Field(None, description="Identifier of the approver (optional)")
     comment: str | None = Field(None, description="Optional reviewer comment")
     timestamp: datetime = Field(default_factory=datetime.utcnow, description="Decision timestamp")
+
+
+class HITLToolResponse(BaseModel):
+    """
+    Human response to a tool-level HITL pause event.
+    Submitted via ExecutionOrchestrator.submit_hitl_response() and placed into
+    the per-execution HITL queue consumed by StepExecutor.
+
+    The ``scenario`` field identifies which kind of HITL pause this answers:
+
+    - list_selection:   ``selected_value`` contains the chosen item from the list.
+    - missing_input:    ``provided_inputs`` contains {param_name: value} pairs.
+    - file_upload:      ``file_content`` (bytes) + ``file_name`` + ``content_type``.
+    - conversational:   ``user_message`` contains the free-text reply.
+    - approval:         ``decision`` is "approved" | "rejected" | "abort".
+    - tool_failure:     ``decision`` is "retry" | "skip" | "abort".
+    """
+
+    execution_id: str = Field(..., description="Execution ID this response belongs to")
+    step_id: str = Field(..., description="Step ID currently paused")
+    tool_name: str = Field(..., description="Tool name that triggered the pause")
+    tool_index: int | None = Field(None, description="Zero-based tool index within the step tool chain")
+    scenario: str = Field(..., description="HITL scenario (matches HITLScenario enum value)")
+
+    # List selection
+    selected_value: Any | None = Field(None, description="Selected item for list_selection scenario")
+
+    # Missing input
+    provided_inputs: dict[str, Any] = Field(
+        default_factory=dict, description="Provided values for missing_input scenario {param: value}"
+    )
+
+    # File upload
+    file_content: bytes | None = Field(None, description="Raw file bytes for file_upload scenario")
+    file_name: str | None = Field(None, description="Filename for file_upload scenario")
+    content_type: str | None = Field(None, description="MIME type for file_upload scenario")
+
+    # Conversational
+    user_message: str | None = Field(None, description="User message for conversational scenario")
+
+    # Approval / failure action
+    decision: str | None = Field(
+        None,
+        description=(
+            "Decision for approval/tool_failure scenarios: "
+            "'approved'|'rejected'|'retry'|'skip'|'abort'"
+        ),
+    )
+
+    comment: str | None = Field(None, description="Optional human comment")
+    timestamp: datetime = Field(default_factory=datetime.utcnow, description="Response timestamp")
+
+    class Config:
+        arbitrary_types_allowed = True
 
 
 class ExecutionResult(BaseModel):

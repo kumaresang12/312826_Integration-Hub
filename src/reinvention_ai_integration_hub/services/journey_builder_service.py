@@ -2505,7 +2505,12 @@ class JourneyBuilderService:
                 except Exception as _ppt_err:
                     logger.error("PPT offer failed: %s", _ppt_err, exc_info=True)
                     try:
-                        yield f"data: {json.dumps({'type': 'content', 'content': '\\n\\nAll steps executed successfully! Would you like me to generate a presentation deck?'})}\n\n"
+                        fallback_content = (
+                            "\n\nAll steps executed successfully! "
+                            "Would you like me to generate a presentation deck?"
+                        )
+                        fallback_event = {"type": "content", "content": fallback_content}
+                        yield f"data: {json.dumps(fallback_event)}\n\n"
                     except Exception:
                         pass
 

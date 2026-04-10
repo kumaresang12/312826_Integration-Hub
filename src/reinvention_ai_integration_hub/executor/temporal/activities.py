@@ -13,6 +13,7 @@ eliminating the need for DB lookups during execution.
 """
 
 import logging
+import os
 import time
 from datetime import datetime
 from typing import Any
@@ -46,6 +47,22 @@ from repositories.agent_registry_repository import (
     AgentRegistryRepository,
 )  # noqa: E402
 from repositories.tenant_config_repository import TenantConfigRepository  # noqa: E402
+
+# ── Temporal client used exclusively for per-tool result signals ─────────
+# Created lazily (first use) and reused across calls on the same host.
+_signal_client_cache: dict[str, Any] = {}
+
+
+async def _get_or_create_signal_client():
+    """Return a cached Temporal SDK client for per-tool result signalling."""
+    from temporalio.client import Client as _TClient  # local import to avoid sandbox issues
+
+    url = os.getenv("EXECUTOR_TEMPORAL_ADDRESS", "localhost:7233")
+    namespace = os.getenv("EXECUTOR_TEMPORAL_NAMESPACE", "default")
+    cache_key = f"{url}:{namespace}"
+    if cache_key not in _signal_client_cache:
+        _signal_client_cache[cache_key] = await _TClient.connect(url, namespace=namespace)
+    return _signal_client_cache[cache_key]
 
 
 def _resolve_agent_from_metadata(step: NormalizedStep) -> ResolvedAgent:
@@ -178,13 +195,22 @@ async def resolve_and_execute_step(
                 pass  # Skip malformed previous results
 
         # 3. Build StepContext
+        # Inject injected HITL response (if the workflow is re-running this activity
+        # after receiving a hitl_tool_response_signal) into context metadata so that
+        # _execute_via_mcp can apply the human-provided values.
+        injected_hitl_response: dict | None = step_dict.get("_hitl_response")
+        completed_tool_results: list[dict[str, Any]] = step_dict.get("_completed_tool_results") or []
         context = StepContext(
             step=step,
             agent=agent,
             tenant_id=tenant_id,
             execution_id=execution_id,
             previous_results=deserialized_previous,
-            metadata={"executor_backend": "temporal"},
+            metadata={
+                "executor_backend": "temporal",
+                **({"injected_hitl_response": injected_hitl_response} if injected_hitl_response else {}),
+                **({"completed_tool_results": completed_tool_results} if completed_tool_results else {}),
+            },
         )
 
         # 4. Load tenant config (cached after first call for this tenant)
@@ -192,6 +218,29 @@ async def resolve_and_execute_step(
 
         # 5. Execute via existing business logic
         step_activity = ExecuteStepActivity(tenant_config)
+
+        # Wire a minimal "emit HITL event" callback so that when the activity
+        # detects a HITL scenario it raises HITLRequired instead of blocking.
+        # ExecuteStepActivity._hitl_pause() checks for hitl_queue first; when it
+        # is absent it returns None (no-op).  For the Temporal path we raise a
+        # special ApplicationError so the workflow can intercept it.
+        context.metadata["temporal_hitl_raise"] = True
+
+        # ── Per-tool real-time streaming via workflow signals ─────────────────
+        # When the MCP tool chain has multiple tools, signal the parent workflow
+        # after each tool completes so the workflow can emit a TOOL_RESULT SSE
+        # event immediately (rather than batching them all after the step ends).
+        _act_info = activity.info()
+        _wf_id = _act_info.workflow_id
+        _wf_run_id = _act_info.workflow_run_id
+
+        async def _signal_tool_result(tool_result: dict) -> None:
+            _client = await _get_or_create_signal_client()
+            handle = _client.get_workflow_handle(_wf_id, run_id=_wf_run_id)
+            await handle.signal("tool_result_signal", tool_result)
+
+        context.metadata["_signal_tool_result"] = _signal_tool_result
+
         result = await step_activity.execute(context)
 
         # ── Translate application-level failures into Temporal signals ────────
@@ -201,6 +250,14 @@ async def resolve_and_execute_step(
         # for transient errors and the UI shows the correct ActivityTaskFailed
         # event instead of a misleading green ActivityTaskCompleted.
         if result.status == ExecutionStatus.FAILED:
+            # Check if this is a HITL Required signal raised by _hitl_pause
+            if result.error and result.error.startswith("HITL_REQUIRED:"):
+                # Re-raise as a non-retryable HITL signal for the workflow to intercept
+                raise ApplicationError(
+                    message=result.error,
+                    non_retryable=True,
+                    type="HITLRequired",
+                )
             is_retryable, reason = classify_step_failure(
                 error=result.error,
                 error_type=(result.metadata or {}).get("error_type"),

@@ -160,11 +160,12 @@ class PlanNormalizer:
         tool_meta = match.get("toolMetadata")
         execution_mode = "mcp" if tool_meta else "agent"
         mcp_tool_name = tool_meta.get("tool_name") if tool_meta else None
+        tool_chain = tool_meta.get("tool_chain", [mcp_tool_name] if mcp_tool_name else []) if tool_meta else []
 
         if tool_meta:
             logger.info(
                 f"[NORMALIZER] Step {step_number} has toolMetadata: "
-                f"tool_name={mcp_tool_name}, execution_mode={execution_mode}"
+                f"tool_name={mcp_tool_name}, tool_chain={tool_chain}, execution_mode={execution_mode}"
             )
 
         return NormalizedStep(
@@ -186,6 +187,7 @@ class PlanNormalizer:
             tool_metadata=tool_meta or {},  # Ensure dict, not None
             execution_mode=execution_mode,
             mcp_tool_name=mcp_tool_name,
+            tool_chain=tool_chain,
         )
 
     def _normalize_unassigned_step(self, unassigned: dict[str, Any]) -> NormalizedStep:
@@ -216,6 +218,7 @@ class PlanNormalizer:
         tool_meta = unassigned.get("toolMetadata")
         execution_mode = "mcp" if tool_meta else "agent"
         mcp_tool_name = tool_meta.get("tool_name") if tool_meta else None
+        tool_chain = tool_meta.get("tool_chain", [mcp_tool_name] if mcp_tool_name else []) if tool_meta else []
 
         logger.info(
             f"Normalizing unassigned step '{step_name}' with agent: "
@@ -241,6 +244,7 @@ class PlanNormalizer:
             tool_metadata=tool_meta or {},  # Ensure dict, not None
             execution_mode=execution_mode,
             mcp_tool_name=mcp_tool_name,
+            tool_chain=tool_chain,
         )
 
     def _sanitize_step_id(self, step_number: str) -> str:

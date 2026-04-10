@@ -3,6 +3,7 @@ Step Executor - Sequential plan execution engine
 This is what becomes a @workflow.defn when migrating to Temporal
 """
 
+import asyncio
 import logging
 
 # Import top-level models
@@ -17,6 +18,7 @@ from .activity import ExecuteStepActivity
 from .models import (
     ExecutionResult,
     ExecutionStatus,
+    HITLToolResponse,
     NormalizedPlan,
     NormalizedStep,
     ResolvedAgent,
@@ -71,8 +73,21 @@ class StepExecutor:
         self.activity = ExecuteStepActivity(tenant_config)
         # TODO - Market Research UMP - Demo (Not product due to scripted flow)
         self.tool_matcher = MCPToolMatcher(tenant_config=tenant_config)
-        # Registry service used to hydrate agent details from agentId at execution time
-        self._agent_registry = AgentRegistryService()
+        # Per-execution HITL queue: production by orchestrator, consumed by activity
+        # Keyed by execution_id, value is asyncio.Queue[HITLToolResponse]
+        self._hitl_queues: dict[str, asyncio.Queue] = {}
+
+    def register_hitl_queue(self, execution_id: str, queue: asyncio.Queue) -> None:
+        """Register a HITL response queue for a specific execution."""
+        self._hitl_queues[execution_id] = queue
+        logger.info(f"[HITL] Registered HITL queue for execution {execution_id}")
+
+    def unregister_hitl_queue(self, execution_id: str) -> None:
+        """Unregister and discard the HITL queue for an execution."""
+        self._hitl_queues.pop(execution_id, None)
+
+    def get_hitl_queue(self, execution_id: str) -> asyncio.Queue | None:
+        return self._hitl_queues.get(execution_id)
 
     async def execute(
         self,
@@ -195,6 +210,12 @@ class StepExecutor:
                         f"type: {presigned_data.get('content_type')}, "
                         f"filename: {presigned_data.get('filename')})"
                     )
+
+                # Pass the HITL queue into context so the activity can pause and wait
+                hitl_queue = self._hitl_queues.get(execution_id)
+                if hitl_queue is not None:
+                    context.metadata["hitl_queue"] = hitl_queue
+                    context.metadata["on_step_event"] = on_step_event
 
                 # Emit step started event
                 await on_step_event(

@@ -17,7 +17,7 @@ from services.workflow_matching_service import WorkflowMatchingService
 
 from reinvention_ai_integration_hub.core.plan_validator import PlanValidator
 # TODO - Market Research UMP - Demo (Not product due to scripted flow)
-from reinvention_ai_integration_hub.executor.mcp_tool_matcher import MCPToolMatcher
+from reinvention_ai_integration_hub.executor.mcp_tool_matcher import DynamicMCPToolMatcher, MCPToolMatcher
 from reinvention_ai_integration_hub.models.planning import (
     Plan,
     PlanPhase,
@@ -76,6 +76,41 @@ class WorkflowPlanParser:
         return [str(value).strip()] if str(value).strip() else []
 
     @staticmethod
+    def _reference_aliases(value: str | None) -> set[str]:
+        """
+        Build a set of aliases for dependency/step references.
+
+        Supports exact id, lowercase, snake_case, and compact alphanumeric forms
+        so references like "workbench_details", "Workbench Details", and
+        "workbenchdetails" can map to the same step.
+        """
+        if not value:
+            return set()
+
+        raw = str(value).strip()
+        if not raw:
+            return set()
+
+        aliases = {raw}
+
+        lower = raw.lower()
+        aliases.add(lower)
+
+        # camelCase/PascalCase -> snake_case before canonical cleanup
+        camel_snake = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", raw).lower()
+        aliases.add(camel_snake)
+
+        for candidate in (raw, lower, camel_snake):
+            snake = re.sub(r"[^a-z0-9]+", "_", candidate.lower()).strip("_")
+            compact = re.sub(r"[^a-z0-9]+", "", candidate.lower())
+            if snake:
+                aliases.add(snake)
+            if compact:
+                aliases.add(compact)
+
+        return {a for a in aliases if a}
+
+    @staticmethod
     def _derive_rationale(content: str | None) -> str:
         """Create a lightweight rationale for stored plans when the LLM emits steps only."""
         if not content:
@@ -107,7 +142,16 @@ class WorkflowPlanParser:
             if step_number is not None:
                 step_number = str(step_number).strip()
 
+            source_step_id = (
+                item.get("id")
+                or item.get("step_id")
+                or item.get("stepId")
+                or item.get("Step ID")
+            )
+            source_step_id = str(source_step_id).strip() if source_step_id else None
+
             step = PlanStep(
+                **({"id": source_step_id} if source_step_id else {}),
                 step_number=step_number,
                 step_name=str(
                     item.get("Step Name")
@@ -128,12 +172,22 @@ class WorkflowPlanParser:
 
             raw_dependency_refs = self._split_dependency_references(
                 item.get("depends_on")
-            ) or self._split_dependency_references(item.get("Pre-Requisite"))
+            ) or self._split_dependency_references(
+                item.get("dependsOn")
+            ) or self._split_dependency_references(
+                item.get("Pre-Requisite")
+            ) or self._split_dependency_references(
+                item.get("pre_requisite")
+            )
 
             phases[phase_name].append((step, raw_dependency_refs))
-            step_id_by_ref[step.id] = step.id
+            for alias in self._reference_aliases(step.id):
+                step_id_by_ref.setdefault(alias, step.id)
             if step_number:
-                step_id_by_ref[step_number] = step.id
+                for alias in self._reference_aliases(step_number):
+                    step_id_by_ref.setdefault(alias, step.id)
+            for alias in self._reference_aliases(step.step_name):
+                step_id_by_ref.setdefault(alias, step.id)
 
         plan_phases: list[PlanPhase] = []
         for phase_name in phase_order:
@@ -141,7 +195,12 @@ class WorkflowPlanParser:
             for step, raw_dependency_refs in phases[phase_name]:
                 resolved_dependencies: list[str] = []
                 for dependency in raw_dependency_refs:
-                    resolved_dependencies.append(step_id_by_ref.get(dependency, dependency))
+                    resolved = dependency
+                    for alias in self._reference_aliases(dependency):
+                        if alias in step_id_by_ref:
+                            resolved = step_id_by_ref[alias]
+                            break
+                    resolved_dependencies.append(resolved)
                 step.depends_on = resolved_dependencies
                 resolved_steps.append(step)
             plan_phases.append(PlanPhase(phase_name=phase_name, steps=resolved_steps))
@@ -215,7 +274,6 @@ class WorkflowPlanParser:
                             "Step Name": task.step_name,
                             "Description": task.step_description or task.step_name,
                             "Pre-Requisite": prereq,
-                            "depends_on": task.depends_on or [],
                             "is_parallelizable": task.is_parallelizable,
                         }
                     )
@@ -290,7 +348,6 @@ class WorkflowPlanParser:
                                         ),
                                     ),
                                     "Pre-Requisite": item.get("Pre-Requisite"),
-                                    "depends_on": item.get("depends_on", []),
                                     "is_parallelizable": item.get("is_parallelizable", False),
                                 }
                             )
@@ -331,7 +388,6 @@ class WorkflowPlanParser:
                                 "Step Name": name,
                                 "Description": name,
                                 "Pre-Requisite": None,
-                                "depends_on": [],
                                 "is_parallelizable": False,
                             }
                         )
@@ -475,7 +531,17 @@ class WorkflowPlanParser:
             except Exception as e:
                 logger.warning(f"[TOOL-MATCH] Tool matching failed (non-fatal): {e}", exc_info=True)
         else:
-            logger.info("[TOOL-MATCH] Not a market-research plan — skipping tool matching entirely")
+            # ========== Generic dynamic tool matching (non-market-research plans) ==========
+            try:
+                from repositories.tenant_config_repository import TenantConfigRepository
+                _tenant_config = TenantConfigRepository().get_tenant_config(tenant_id)
+                if _tenant_config:
+                    logger.info("[TOOL-MATCH] Running generic dynamic tool matching via DynamicMCPToolMatcher")
+                    tool_matches = await DynamicMCPToolMatcher().match_steps(steps_array, _tenant_config)
+                else:
+                    logger.warning(f"[TOOL-MATCH] Tenant config not found for '{tenant_id}' — skipping dynamic matching")
+            except Exception as e:
+                logger.warning(f"[TOOL-MATCH] Dynamic tool matching failed (non-fatal): {e}", exc_info=True)
 
         if on_parsing_event:
             try:
@@ -485,6 +551,7 @@ class WorkflowPlanParser:
                         "total_tool_matched": len(tool_matches),
                         "total_steps": len(steps_array),
                         "tools": {k: v["tool_name"] for k, v in tool_matches.items()},
+                        "tool_chains": {k: v.get("tool_chain", [v["tool_name"]]) for k, v in tool_matches.items()},
                         "is_market_research": is_market_research,
                     },
                 )
@@ -517,13 +584,19 @@ class WorkflowPlanParser:
 
             # ========== Enrich matches with toolMetadata from Phase 2a ==========
             # TODO: MCP Tool matching (market-research only) - enrich matches with tool assignments
+            # Build a canonical lookup to handle key format mismatches between
+            # tool_matches (keyed by "Step No." e.g. "Step: 1") and stepNumber
+            # from the agent-matching service (may be "1", "step-1", "Step 1", etc.)
+            from reinvention_ai_integration_hub.executor.mcp_tool_matcher import _canonical_step_key as _csk
+            canonical_tool_matches = {_csk(k): v for k, v in tool_matches.items()}
             for match in matches:
                 step_no = match.get("stepNumber", "")
-                if step_no in tool_matches:
-                    match["toolMetadata"] = tool_matches[step_no]
+                tool_meta = tool_matches.get(step_no) or canonical_tool_matches.get(_csk(step_no))
+                if tool_meta:
+                    match["toolMetadata"] = tool_meta
                     logger.info(
                         f"[TOOL-MATCH] Enriched match {step_no} with "
-                        f"toolMetadata: {tool_matches[step_no]['tool_name']}"
+                        f"toolMetadata: {tool_meta['tool_name']} chain={tool_meta.get('tool_chain')}"
                     )
 
             if matches:
@@ -736,7 +809,17 @@ class WorkflowPlanParser:
                 except Exception as e:
                     logger.warning(f"[TOOL-MATCH] Tool matching failed (non-fatal): {e}", exc_info=True)
             else:
-                logger.info("[TOOL-MATCH] Not a market-research plan — skipping tool matching entirely")
+                # ========== Generic dynamic tool matching (non-market-research plans) ==========
+                try:
+                    from repositories.tenant_config_repository import TenantConfigRepository
+                    _tenant_config = TenantConfigRepository().get_tenant_config(tenant_id)
+                    if _tenant_config:
+                        logger.info("[TOOL-MATCH] Running generic dynamic tool matching via DynamicMCPToolMatcher")
+                        tool_matches = await DynamicMCPToolMatcher().match_steps(plan_steps, _tenant_config)
+                    else:
+                        logger.warning(f"[TOOL-MATCH] Tenant config not found for '{tenant_id}' — skipping dynamic matching")
+                except Exception as e:
+                    logger.warning(f"[TOOL-MATCH] Dynamic tool matching failed (non-fatal): {e}", exc_info=True)
 
             # ========== PHASE 2b: Agent matching ==========
             _exec_payload = (
@@ -749,15 +832,19 @@ class WorkflowPlanParser:
             
             # ========== Enrich matches with toolMetadata from Phase 2a ==========
             # TODO - Market Research UMP - Demo (Not product due to scripted flow)
+            # Build canonical lookup to handle key format mismatches
+            from reinvention_ai_integration_hub.executor.mcp_tool_matcher import _canonical_step_key as _csk
+            canonical_tool_matches = {_csk(k): v for k, v in tool_matches.items()}
             tool_enriched_count = 0
             for _m in _exec_payload.get("matches", []):
                 step_no = _m.get("stepNumber", "")
-                if step_no in tool_matches:
-                    _m["toolMetadata"] = tool_matches[step_no]
+                tool_meta = tool_matches.get(step_no) or canonical_tool_matches.get(_csk(step_no))
+                if tool_meta:
+                    _m["toolMetadata"] = tool_meta
                     tool_enriched_count += 1
                     logger.info(
                         f"[TOOL-MATCH] Enriched match {step_no} with "
-                        f"toolMetadata: {tool_matches[step_no]['tool_name']}"
+                        f"toolMetadata: {tool_meta['tool_name']} chain={tool_meta.get('tool_chain')}"
                     )
                 if "stepName" in _m:
                     _m["step_name"] = _m.pop("stepName")
