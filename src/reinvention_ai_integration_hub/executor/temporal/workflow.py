@@ -109,6 +109,7 @@ class JourneyExecutionWorkflow:
         # Accumulated full step result dicts so later steps can use them
         # as previous_results context for LLM payload generation.
         self._step_result_dicts: dict[str, dict[str, Any]] = {}
+        self._step_tool_result_checkpoints: dict[str, list[dict[str, Any]]] = {}
 
     @workflow.run
     async def run(
@@ -392,6 +393,7 @@ class JourneyExecutionWorkflow:
                             step_id=step_id,
                             tool_name=tool_name,
                             scenario=scenario,
+                            tool_index=hitl_ctx.get("tool_index"),
                             timeout_hours=timeout_hours,
                         )
 
@@ -405,6 +407,9 @@ class JourneyExecutionWorkflow:
                                 # Non-blocking scenarios: inject empty response and retry
                                 _current_step_dict = dict(_current_step_dict)
                                 _current_step_dict["_hitl_response"] = {}
+                                _current_step_dict["_completed_tool_results"] = list(
+                                    self._step_tool_result_checkpoints.get(step_id, [])
+                                )
                                 continue
                             if scenario == "tool_failure":
                                 # Timeout on failure decision → abort the step
@@ -473,9 +478,17 @@ class JourneyExecutionWorkflow:
                             # Inject skip so _hitl_pause() in the activity returns it
                             # and the tool chain continues past the failing tool.
                             _current_step_dict = dict(_current_step_dict)
+                            _current_step_dict["_completed_tool_results"] = list(
+                                self._step_tool_result_checkpoints.get(step_id, [])
+                            )
                             _current_step_dict["_hitl_response"] = (
                                 response if isinstance(response, dict)
-                                else {"decision": "skip", "tool_name": tool_name}
+                                else {
+                                    "decision": "skip",
+                                    "tool_name": tool_name,
+                                    "tool_index": hitl_ctx.get("tool_index"),
+                                    "scenario": scenario,
+                                }
                             )
                             workflow.logger.info(
                                 f"[HITL-TOOL] User chose 'skip' for '{tool_name}' "
@@ -491,7 +504,7 @@ class JourneyExecutionWorkflow:
                             )
                             _current_step_dict = {
                                 k: v for k, v in _current_step_dict.items()
-                                if k != "_hitl_response"
+                                if k not in {"_hitl_response", "_completed_tool_results"}
                             }
                             continue
 
@@ -501,9 +514,17 @@ class JourneyExecutionWorkflow:
                             # "skill" is not a native retry/abort/skip, so inject it as
                             # a skip-equivalent so the chain can advance past the failing tool.
                             _current_step_dict = dict(_current_step_dict)
+                            _current_step_dict["_completed_tool_results"] = list(
+                                self._step_tool_result_checkpoints.get(step_id, [])
+                            )
                             _current_step_dict["_hitl_response"] = (
                                 response if isinstance(response, dict)
-                                else {"decision": "skip", "tool_name": tool_name}
+                                else {
+                                    "decision": "skip",
+                                    "tool_name": tool_name,
+                                    "tool_index": hitl_ctx.get("tool_index"),
+                                    "scenario": scenario,
+                                }
                             )
                             workflow.logger.info(
                                 f"[HITL-TOOL] User provided 'skill' response for '{tool_name}' "
@@ -514,9 +535,17 @@ class JourneyExecutionWorkflow:
                         # ── Pre-execution HITL (approval, missing_input, etc.) ─────────
                         # or tool_failure with unrecognised/missing decision → inject + retry
                         _current_step_dict = dict(_current_step_dict)
+                        _current_step_dict["_completed_tool_results"] = list(
+                            self._step_tool_result_checkpoints.get(step_id, [])
+                        )
                         _current_step_dict["_hitl_response"] = (
                             response if isinstance(response, dict)
-                            else {"decision": decision}
+                            else {
+                                "decision": decision,
+                                "tool_name": tool_name,
+                                "tool_index": hitl_ctx.get("tool_index"),
+                                "scenario": scenario,
+                            }
                         )
                         workflow.logger.info(
                             f"[HITL-TOOL] Re-running activity for step {step_id} "
@@ -532,6 +561,7 @@ class JourneyExecutionWorkflow:
 
                     if step_status == "success":
                         self._steps_completed += 1
+                        self._step_tool_result_checkpoints.pop(step_dict.get("step_id", ""), None)
 
                         # Per-tool TOOL_RESULT events are now emitted in real-time
                         # via the tool_result_signal handler (activity signals the
@@ -548,6 +578,7 @@ class JourneyExecutionWorkflow:
                     else:
                         self._steps_failed += 1
                         self._abort_flag = True
+                        self._step_tool_result_checkpoints.pop(step_dict.get("step_id", ""), None)
                         self._emit_event(
                             StepEvent(
                                 type=StepEventType.STEP_FAILED,
@@ -898,6 +929,14 @@ class JourneyExecutionWorkflow:
                 hitl_context=tool_result,
             )
         )
+        step_id = tool_result.get("step_id")
+        tool_index = tool_result.get("tool_index")
+        if step_id and isinstance(tool_index, int):
+            checkpoints = self._step_tool_result_checkpoints.setdefault(step_id, [])
+            checkpoints = [entry for entry in checkpoints if entry.get("tool_index") != tool_index]
+            checkpoints.append(tool_result)
+            checkpoints.sort(key=lambda entry: entry.get("tool_index", -1))
+            self._step_tool_result_checkpoints[step_id] = checkpoints
 
     @workflow.query
     def get_events(self) -> list[dict[str, Any]]:

@@ -187,6 +187,7 @@ def format_step_event_as_sse(event: StepEvent, tenant_id: str) -> str:
             "step": step_info,
             "scenario": hitl_ctx.get("scenario", ""),
             "tool_name": hitl_ctx.get("tool_name", ""),
+            "tool_index": hitl_ctx.get("tool_index"),
         }
         # Scenario-specific fields
         if event_type == "tool_awaiting_list_selection":

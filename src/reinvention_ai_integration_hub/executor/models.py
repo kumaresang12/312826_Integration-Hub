@@ -273,6 +273,7 @@ class HITLToolResponse(BaseModel):
     execution_id: str = Field(..., description="Execution ID this response belongs to")
     step_id: str = Field(..., description="Step ID currently paused")
     tool_name: str = Field(..., description="Tool name that triggered the pause")
+    tool_index: int | None = Field(None, description="Zero-based tool index within the step tool chain")
     scenario: str = Field(..., description="HITL scenario (matches HITLScenario enum value)")
 
     # List selection

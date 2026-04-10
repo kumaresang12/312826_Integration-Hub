@@ -170,6 +170,7 @@ async def resolve_and_execute_step(
         # after receiving a hitl_tool_response_signal) into context metadata so that
         # _execute_via_mcp can apply the human-provided values.
         injected_hitl_response: dict | None = step_dict.get("_hitl_response")
+        completed_tool_results: list[dict[str, Any]] = step_dict.get("_completed_tool_results") or []
         context = StepContext(
             step=step,
             agent=agent,
@@ -179,6 +180,7 @@ async def resolve_and_execute_step(
             metadata={
                 "executor_backend": "temporal",
                 **({"injected_hitl_response": injected_hitl_response} if injected_hitl_response else {}),
+                **({"completed_tool_results": completed_tool_results} if completed_tool_results else {}),
             },
         )
 

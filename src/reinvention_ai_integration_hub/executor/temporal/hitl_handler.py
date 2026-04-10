@@ -5,6 +5,8 @@ Encapsulates HITL state management, step selection resolution, and
 approval gate logic. Extracted from JourneyExecutionWorkflow for SRP.
 """
 
+import json
+
 from datetime import timedelta
 from typing import Any
 
@@ -35,6 +37,20 @@ class HITLHandler:
         self.pending_approvals: dict[str, HITLDecision] = {}
         self.awaiting_approval_for: str | None = None
         self.awaiting_selection: bool = False
+
+    @staticmethod
+    def build_tool_hitl_key(
+        step_id: str,
+        tool_name: str,
+        scenario: str,
+        tool_index: int | None = None,
+    ) -> str:
+        """Build a stable key for a specific tool-level HITL pause."""
+        return json.dumps(
+            [step_id, tool_name, tool_index, scenario],
+            separators=(",", ":"),
+            ensure_ascii=False,
+        )
 
     def resolve_selection(
         self,
@@ -280,6 +296,7 @@ class HITLHandler:
         step_id: str,
         tool_name: str,
         scenario: str,
+        tool_index: int | None = None,
         timeout_hours: float = 1.0,
     ) -> dict[str, Any] | None:
         """
@@ -291,7 +308,7 @@ class HITLHandler:
         The activity that triggers this pause must relay the HITL event via
         the workflow's _emit_event path before calling this method.
         """
-        key = f"{step_id}:{tool_name}"
+        key = self.build_tool_hitl_key(step_id, tool_name, scenario, tool_index)
         self.awaiting_tool_hitl_for = key
 
         workflow.logger.info(
@@ -330,13 +347,32 @@ class HITLHandler:
         """
         step_id = payload.get("step_id", "")
         tool_name = payload.get("tool_name", "")
+        scenario = payload.get("scenario", "")
         if not step_id or not tool_name:
             workflow.logger.warning(
                 "hitl_tool_response_signal received without step_id/tool_name — ignoring"
             )
             return
 
-        key = f"{step_id}:{tool_name}"
+        tool_index = payload.get("tool_index")
+        key = self.build_tool_hitl_key(step_id, tool_name, scenario, tool_index)
+
+        if tool_index is None and self.awaiting_tool_hitl_for:
+            try:
+                awaiting_step_id, awaiting_tool_name, awaiting_tool_index, awaiting_scenario = json.loads(
+                    self.awaiting_tool_hitl_for
+                )
+            except Exception:
+                awaiting_step_id = awaiting_tool_name = awaiting_scenario = None
+                awaiting_tool_index = None
+            if (
+                awaiting_step_id == step_id
+                and awaiting_tool_name == tool_name
+                and awaiting_scenario == scenario
+                and awaiting_tool_index is not None
+            ):
+                key = self.awaiting_tool_hitl_for
+
         self._pending_tool_responses[key] = payload
         workflow.logger.info(
             f"[HITL-TOOL] Signal stored for {key}: "

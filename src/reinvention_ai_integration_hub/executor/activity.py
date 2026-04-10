@@ -376,6 +376,109 @@ class _TemporalHITLResponse:
         return self._data.get(key, default)
 
 
+def _matches_injected_hitl_response(injected: dict[str, Any], hitl_ctx: dict[str, Any]) -> bool:
+    """Return True when an injected Temporal HITL response belongs to this pause."""
+    if injected.get("tool_name") != hitl_ctx.get("tool_name"):
+        return False
+
+    injected_tool_index = injected.get("tool_index")
+    current_tool_index = hitl_ctx.get("tool_index")
+    if injected_tool_index is not None and current_tool_index is not None:
+        if injected_tool_index != current_tool_index:
+            return False
+
+    injected_scenario = injected.get("scenario")
+    current_scenario = hitl_ctx.get("scenario")
+    if injected_scenario and current_scenario and injected_scenario != current_scenario:
+        return False
+
+    return True
+
+
+def _build_resume_checkpoint(
+    completed_tool_results: list[dict[str, Any]] | None,
+    tool_chain: list[str],
+) -> tuple[int, list[str], list[Any], list[str], dict[str, Any], Any, str | None]:
+    """Rehydrate prior in-chain tool state so Temporal reruns resume mid-chain."""
+    if not completed_tool_results:
+        return 0, [], [], [], {
+            "tools_executed": [],
+            "tool_chain_results": [],
+            "tool_raw_results": [],
+        }, None, None
+
+    class _ResumePrev:
+        def __init__(self, output: str, raw_result: dict | None = None):
+            self.output = output
+            self.raw_result = raw_result
+
+    md_sections: list[str] = []
+    chain_context: list[Any] = []
+    tools_executed: list[str] = []
+    tool_chain_results: list[dict[str, Any]] = []
+    tool_raw_results: list[dict[str, Any]] = []
+    prev_raw_result = None
+    final_image_url = None
+    next_start_index = 0
+
+    for entry in sorted(
+        [e for e in completed_tool_results if isinstance(e, dict)],
+        key=lambda item: item.get("tool_index", -1),
+    ):
+        tool_name = entry.get("tool_name")
+        tool_index = entry.get("tool_index")
+        tool_output = entry.get("tool_output") or ""
+        raw_result = entry.get("raw_result") if isinstance(entry.get("raw_result"), dict) else None
+
+        if not isinstance(tool_index, int) or tool_index < 0:
+            continue
+        if tool_index >= len(tool_chain):
+            continue
+        if tool_name != tool_chain[tool_index]:
+            continue
+
+        next_start_index = max(next_start_index, tool_index + 1)
+
+        section_md = tool_output
+        if len(tool_chain) > 1 and tool_output:
+            section_md = f"## Tool: {tool_name}\n\n{tool_output}"
+        if section_md:
+            md_sections.append(section_md)
+        chain_context.append(_ResumePrev(tool_output, raw_result=raw_result))
+        tools_executed.append(tool_name)
+        prev_raw_result = raw_result
+
+        checkpoint_entry = {
+            "tool_name": tool_name,
+            "tool_index": tool_index,
+            "total_tools": entry.get("total_tools", len(tool_chain)),
+            "tool_output": tool_output,
+            "tool_status": entry.get("tool_status", "success"),
+        }
+        if entry.get("image_url"):
+            checkpoint_entry["image_url"] = entry.get("image_url")
+            final_image_url = entry.get("image_url")
+
+        tool_chain_results.append(checkpoint_entry)
+        if raw_result is not None:
+            tool_raw_results.append({"tool_name": tool_name, "raw": raw_result})
+
+    checkpoint_metadata = {
+        "tools_executed": tools_executed,
+        "tool_chain_results": tool_chain_results,
+        "tool_raw_results": tool_raw_results,
+    }
+    return (
+        next_start_index,
+        md_sections,
+        chain_context,
+        tools_executed,
+        checkpoint_metadata,
+        prev_raw_result,
+        final_image_url,
+    )
+
+
 class Activity(ABC):
     """
     Abstract base class for activities.
@@ -464,11 +567,12 @@ class ExecuteStepActivity(Activity):
             injected = context.metadata.get("injected_hitl_response")
             if injected:
                 # Workflow re-ran the activity with the human's response already attached
-                if injected.get("tool_name") == hitl_ctx.get("tool_name"):
+                if _matches_injected_hitl_response(injected, hitl_ctx):
                     # Exact match — consume and return the human's decision
                     logger.info(
                         f"[HITL-TEMPORAL] Injected response for tool "
-                        f"'{hitl_ctx.get('tool_name')}': decision={injected.get('decision')}"
+                        f"'{hitl_ctx.get('tool_name')}'"
+                        f" (index={hitl_ctx.get('tool_index')}): decision={injected.get('decision')}"
                     )
                     # Clear so subsequent tools in this chain don't accidentally reuse it
                     context.metadata.pop("injected_hitl_response", None)
@@ -482,11 +586,17 @@ class ExecuteStepActivity(Activity):
                     # infinite loop when multiple tools in the same chain fail.
                     logger.info(
                         f"[HITL-TEMPORAL] Auto-skipping tool '{hitl_ctx.get('tool_name')}' "
-                        f"(injected response targets '{injected.get('tool_name')}') "
+                        f"(index={hitl_ctx.get('tool_index')}, injected targets "
+                        f"'{injected.get('tool_name')}' index={injected.get('tool_index')}) "
                         f"to avoid recursive HITL loop"
                     )
                     return _TemporalHITLResponse(
-                        {"decision": "skip", "tool_name": hitl_ctx.get("tool_name")}
+                        {
+                            "decision": "skip",
+                            "tool_name": hitl_ctx.get("tool_name"),
+                            "tool_index": hitl_ctx.get("tool_index"),
+                            "scenario": hitl_ctx.get("scenario"),
+                        }
                     )
             # No injected response yet — signal the workflow to pause
             raise RuntimeError(
@@ -655,11 +765,7 @@ class ExecuteStepActivity(Activity):
                 error=None,
                 duration_ms=duration_ms,
                 agent_used=agent.agent_id,
-                metadata={
-                    "agent_name": agent.agent_name,
-                    "agent_provider": agent.provider,
-                    "model": model_used,
-                },
+                metadata=result_metadata,
                 started_at=started_at,
                 completed_at=datetime.utcnow(),
             )
@@ -1033,6 +1139,7 @@ class ExecuteStepActivity(Activity):
             "tool_chain": tool_chain,
             "tools_executed": [],
             "tool_chain_results": [],  # per-tool results for real-time streaming
+            "tool_raw_results": [],  # truncated raw tool dicts for cross-step payload generation
         }
 
         logger.info(
@@ -1062,7 +1169,33 @@ class ExecuteStepActivity(Activity):
         # Track the raw result of the previous tool for list-selection detection
         _prev_raw_result = None
 
-        for idx, current_tool in enumerate(tool_chain):
+        completed_tool_results = context.metadata.get("completed_tool_results")
+        if isinstance(completed_tool_results, list) and completed_tool_results:
+            (
+                start_tool_index,
+                resumed_md_sections,
+                resumed_chain_context,
+                _,
+                checkpoint_metadata,
+                resumed_prev_raw_result,
+                resumed_image_url,
+            ) = _build_resume_checkpoint(completed_tool_results, tool_chain)
+            if start_tool_index > 0:
+                logger.info(
+                    f"[MCP-EXEC] Resuming step {step.step_id} from tool "
+                    f"{start_tool_index + 1}/{len(tool_chain)} after Temporal HITL pause"
+                )
+                md_sections.extend(resumed_md_sections)
+                chain_context.extend(resumed_chain_context)
+                extra_metadata.update(checkpoint_metadata)
+                _prev_raw_result = resumed_prev_raw_result
+                final_image_url = resumed_image_url
+            else:
+                start_tool_index = 0
+        else:
+            start_tool_index = 0
+
+        for idx, current_tool in enumerate(tool_chain[start_tool_index:], start=start_tool_index):
             tool_description, tool_schema = self._get_tool_schema(current_tool)
             agent_runtime = context.agent.runtime or {}
             presigned_data = context.metadata.get("presigned_data")
@@ -1081,6 +1214,7 @@ class ExecuteStepActivity(Activity):
                     _prev_raw_result, next_tool_schema
                 )
                 if list_hitl_ctx:
+                    list_hitl_ctx["tool_index"] = idx
                     response = await self._hitl_pause(context, list_hitl_ctx)
                     if response and response.selected_value is not None:
                         selected_value = response.selected_value
@@ -1144,6 +1278,7 @@ class ExecuteStepActivity(Activity):
                         "missing values."
                     ),
                     "tool_name": current_tool,
+                    "tool_index": idx,
                     "missing_params": llm_missing_fields,
                 }
                 response = await self._hitl_pause(context, missing_hitl_ctx)
@@ -1178,6 +1313,7 @@ class ExecuteStepActivity(Activity):
             )
 
             if hitl_ctx and hitl_ctx["scenario"] != HITLScenario.MISSING_INPUT:
+                hitl_ctx.setdefault("tool_index", idx)
                 scenario = hitl_ctx["scenario"]
                 response = await self._hitl_pause(context, hitl_ctx)
 
@@ -1244,6 +1380,7 @@ class ExecuteStepActivity(Activity):
                         current_tool, exc, _retry_count, _max_retries
                     )
                     if failure_ctx:
+                        failure_ctx["tool_index"] = idx
                         response = await self._hitl_pause(context, failure_ctx)
                         if response:
                             if response.decision == "retry":
@@ -1332,14 +1469,40 @@ class ExecuteStepActivity(Activity):
 
                 extra_metadata["tools_executed"].append(current_tool)
 
+                # Store raw tool result for cross-step payload generation.
+                # JSON round-trip ensures the dict is fully serializable
+                # (handles datetime, bytes, custom objects via default=str)
+                # so it survives Temporal's JSON event serialization.
+                if _prev_raw_result is not None:
+                    try:
+                        _safe_raw = json.loads(
+                            json.dumps(_prev_raw_result, default=str, ensure_ascii=False)
+                        )
+                        extra_metadata["tool_raw_results"].append({
+                            "tool_name": current_tool,
+                            "raw": _safe_raw,
+                        })
+                    except Exception:
+                        pass
+
                 # ── Emit per-tool result event ────────────────────────────
                 _tool_result_entry = {
+                    "step_id": context.step.step_id,
                     "tool_name": current_tool,
                     "tool_index": idx,
                     "total_tools": len(tool_chain),
                     "tool_output": current_md,
                     "tool_status": "success",
                 }
+                if _prev_raw_result is not None:
+                    try:
+                        _tool_result_entry["raw_result"] = json.loads(
+                            json.dumps(_prev_raw_result, default=str, ensure_ascii=False)
+                        )
+                    except Exception:
+                        pass
+                if current_image_url:
+                    _tool_result_entry["image_url"] = current_image_url
                 extra_metadata["tool_chain_results"].append(_tool_result_entry)
 
                 # Local (non-Temporal) path: emit immediately for real-time streaming.
@@ -1678,25 +1841,75 @@ class ExecuteStepActivity(Activity):
         serialises those dicts so the LLM can find exact IDs and values
         (e.g. variant_id, item_id) to pass to the next tool.
 
-        Falls back to the ``output`` string when ``raw_result`` is absent
-        (e.g. for real StepResult objects from earlier workflow steps).
+        For real ``StepResult`` objects from earlier workflow steps, preserves
+        the original output-string context, then appends every previous tool's
+        rendered output from ``metadata["tool_chain_results"]``, and finally
+        appends any structured raw tool dicts from ``metadata["tool_raw_results"]``.
         """
         if not previous_results:
             return ""
         parts: list[str] = []
-        for pr in previous_results[-5:]:
+        for pr in previous_results:
             raw_result = getattr(pr, "raw_result", None)
             if raw_result is not None:
+                # In-chain _SyntheticPrev — has the raw dict directly
                 try:
-                    parts.append(json.dumps(raw_result, default=str, ensure_ascii=False)[:3000])
+                    parts.append(json.dumps(raw_result, default=str, ensure_ascii=False))
                 except Exception:
                     pass
             else:
-                # Fallback for real StepResult — use the stored output string
+                # Real StepResult from a previous step — preserve the original
+                # output-string context first (this was the previously working
+                # behaviour for payload generation).
                 output = getattr(pr, "output", None) or ""
                 if output:
-                    parts.append(output[:1500])
-        return "\n\n---\n\n".join(parts) if parts else ""
+                    parts.append(output)
+
+                metadata = getattr(pr, "metadata", None) or {}
+
+                # Append every previous tool's rendered output, irrespective
+                # of which earlier step it came from.
+                tool_chain_results = (
+                    metadata.get("tool_chain_results") if isinstance(metadata, dict) else None
+                )
+                if tool_chain_results and isinstance(tool_chain_results, list):
+                    for tr in tool_chain_results:
+                        tool_output = tr.get("tool_output") if isinstance(tr, dict) else None
+                        if tool_output:
+                            parts.append(tool_output)
+
+                # Then append structured raw tool response dicts when available.
+                tool_raw_results = metadata.get("tool_raw_results") if isinstance(metadata, dict) else None
+                if tool_raw_results and isinstance(tool_raw_results, list):
+                    for tr in tool_raw_results:
+                        raw = tr.get("raw") if isinstance(tr, dict) else None
+                        if raw is not None:
+                            try:
+                                if isinstance(raw, str):
+                                    parts.append(raw)
+                                else:
+                                    parts.append(json.dumps(raw, default=str, ensure_ascii=False))
+                            except Exception:
+                                pass
+        # Join all parts; cap total size at 100K to prevent LLM context overflow
+        # while keeping full individual tool responses intact.
+        combined = "\n\n---\n\n".join(parts) if parts else ""
+        if len(combined) > 100_000:
+            logger.warning(
+                f"[MCP-EXEC] _extract_raw_tool_outputs: combined size "
+                f"{len(combined)} exceeds 100K, truncating to last entries"
+            )
+            # Keep adding from the end until we reach ~100K
+            trimmed_parts: list[str] = []
+            total = 0
+            for p in reversed(parts):
+                if total + len(p) > 100_000 and trimmed_parts:
+                    break
+                trimmed_parts.append(p)
+                total += len(p)
+            trimmed_parts.reverse()
+            combined = "\n\n---\n\n".join(trimmed_parts)
+        return combined
 
     async def _llm_build_tool_arguments(
         self,
