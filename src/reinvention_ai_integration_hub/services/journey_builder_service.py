@@ -30,7 +30,7 @@ from core.workflow_state_machine import InvalidTransitionError
 from executor.execution_orchestrator import ExecutionOrchestrator
 from executor.temporal import TemporalExecutionStreamHelper
 from fastapi import HTTPException
-from helpers.claude_skill_loader import load_journey_builder_skill
+from helpers.claude_skill_loader import load_journey_builder_skill, load_ask_mode_skill
 from helpers.event_builder import EventBuilder, TaskResponse, TaskType
 from helpers.metadata_builder import MetadataBuilder
 from helpers.stream_response_builder import StreamResponseBuilder, summarize_thinking
@@ -444,6 +444,243 @@ class JourneyBuilderService:
                             return
                     except Exception as _hitl_err:
                         logger.warning(f"HITL: approval signal failed: {_hitl_err}")
+
+            # ── Ask Mode: simple Q&A from enterprise memory ──────────────────
+            # When ask_mode=True the entire journey planning pipeline is bypassed.
+            # We retrieve context from ask-mode sources (sorted by priority),
+            # inject the ask_mode.md skill, and stream the LLM answer directly.
+            if getattr(request, "ask_mode", False):
+                import time as _ask_time
+
+                _ask_start = _ask_time.time()
+                logger.info("[ASK_MODE] Ask mode activated for tenant=%s", tenant_id)
+
+                # Resolve model
+                model_from_env = os.getenv("CHAT_MODEL", "auto")
+                chosen_model = request.model or model_from_env
+                if chosen_model.lower() != "auto" and (
+                    tenant_config.allowed_models
+                    and chosen_model not in tenant_config.allowed_models
+                ):
+                    raise HTTPException(
+                        status_code=400,
+                        detail=(
+                            f"Model '{chosen_model}' is not in the allowed model list for this tenant. "
+                            f"Available: {tenant_config.allowed_models}"
+                        ),
+                    )
+                request.model = chosen_model
+
+                # Inject ask_mode.md skill FIRST — REPLACE any existing system
+                # message entirely so the journey-builder instructions are not
+                # visible to the model in ask mode.
+                _ask_skill = load_ask_mode_skill()
+                # Remove any existing system messages
+                request.messages = [
+                    _msg for _msg in request.messages if _msg.role != "system"
+                ]
+                request.messages.insert(
+                    0, ChatMessage(role="system", content=_ask_skill)
+                )
+                logger.info(
+                    "[ASK_MODE] ask_mode.md skill injected — %d chars",
+                    len(_ask_skill),
+                )
+
+                # Retrieve ask-mode context from enterprise memory
+                _ask_result = await self._context_builder.build_ask_mode_context(
+                    messages=request.messages,
+                    subject_token=subject_token,
+                    transaction_id=transaction_id,
+                    product_caller=product_caller,
+                )
+
+                # ── Confidence gate: no context or low similarity ─────────
+                # Only applies when a real search was attempted (i.e. actual
+                # user question, not a greeting or confirmation like "hi"/"yes").
+                # When search was NOT attempted, fall through to the LLM with
+                # just the ask_mode.md skill — it handles greetings naturally.
+                # Threshold is configurable via ASK_MODE_MIN_SIMILARITY (default 50%).
+                _ask_min_similarity = float(
+                    os.getenv("ASK_MODE_MIN_SIMILARITY", "50")
+                )
+                _search_tried = _ask_result.search_attempted
+                _no_context = _search_tried and not _ask_result.has_context
+                _low_confidence = (
+                    _search_tried
+                    and _ask_result.has_context
+                    and _ask_result.avg_similarity < _ask_min_similarity
+                )
+
+                if _no_context or _low_confidence:
+                    _reason = (
+                        "no matching context"
+                        if _no_context
+                        else f"low confidence (avg similarity {_ask_result.avg_similarity:.1f}%)"
+                    )
+                    logger.info(
+                        "[ASK_MODE] Knowledge gap detected — %s", _reason
+                    )
+
+                    _gap_msg = (
+                        "Reinvention AI was not able to map your query to any existing knowledge base "
+                        "to give a very accurate, fine-tuned answer for your use case.\n\n"
+                        "We can still give you an answer that is AI-generated. "
+                        "Let us know if you would like to proceed.\n\n"
+                        "*We have logged the gap and our product engineers will be looking at "
+                        "fine-tuning as soon as possible.*\n\n"
+                        "```json\n"
+                        "{\n"
+                        '  "question": "Would you like to proceed with an AI-generated answer?",\n'
+                        '  "options": [\n'
+                        '    {"value": "0", "label": "Yes, proceed with AI-generated answer"},\n'
+                        '    {"value": "1", "label": "No, thank you"}\n'
+                        "  ]\n"
+                        "}\n"
+                        "```"
+                    )
+
+                    # Emit a knowledge_gap event for telemetry / UI tracking
+                    _gap_event = {
+                        "type": "event",
+                        "eventName": "ask_mode_knowledge_gap",
+                        "data": {
+                            "reason": _reason,
+                            "avg_similarity": _ask_result.avg_similarity,
+                            "max_similarity": _ask_result.max_similarity,
+                            "total_chunks": _ask_result.total_chunks,
+                            "sources": _ask_result.source_names,
+                        },
+                    }
+
+                    _elapsed = int((_ask_time.time() - _ask_start) * 1000)
+
+                    _response_builder = StreamResponseBuilder(
+                        tenant_id=tenant_id,
+                        transaction_id=transaction_id,
+                        product_caller=product_caller,
+                        model=request.model,
+                        chat_id=request.chat_id,
+                    )
+                    yield _response_builder.build_stream_start_event()
+                    yield f"data: {json.dumps(_gap_event)}\n\n"
+                    yield f"data: {json.dumps({'type': 'content', 'content': _gap_msg})}\n\n"
+                    yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='ask_mode', task_response='knowledge_gap', total_time_ms=_elapsed, total_chunks=0, total_characters=len(_gap_msg)))}\n\n"
+                    yield "data: [DONE]\n\n"
+                    return
+
+                # Inject EM context into system prompt (only when retrieval succeeded)
+                if _ask_result.has_context:
+                    DocumentProcessor.inject_journey_context(
+                        request, _ask_result.formatted_context
+                    )
+                    logger.info(
+                        "[ASK_MODE] Enterprise memory context injected — %d chars, "
+                        "avg_sim=%.1f%%, max_sim=%.1f%%",
+                        len(_ask_result.formatted_context),
+                        _ask_result.avg_similarity,
+                        _ask_result.max_similarity,
+                    )
+                elif not _search_tried:
+                    logger.info(
+                        "[ASK_MODE] No search attempted (greeting/short message) — "
+                        "proceeding with skill instructions only"
+                    )
+
+                # Stream LLM response (no MCP tools, no planning)
+                _connector = MCPConnector(
+                    tenant_config=tenant_config,
+                    transaction_id=transaction_id,
+                    product_caller=product_caller,
+                    include_mcp_tools=False,
+                )
+
+                _response_builder = StreamResponseBuilder(
+                    tenant_id=tenant_id,
+                    transaction_id=transaction_id,
+                    product_caller=product_caller,
+                    model=request.model,
+                    chat_id=request.chat_id,
+                )
+
+                yield _response_builder.build_stream_start_event()
+
+                # ── ask_mode_context event ────────────────────────────────
+                # Emitted once before content starts so Canvas knows:
+                #   answer_source == "enterprise_memory"  → render markdown
+                #                                           + show source badge
+                #   answer_source == "conversational"     → render markdown
+                #                                           (no badge — greeting/filler)
+                _ask_context_event = {
+                    "type": "event",
+                    "eventName": "ask_mode_context",
+                    "data": {
+                        "answer_source": (
+                            "enterprise_memory"
+                            if _ask_result.has_context
+                            else "conversational"
+                        ),
+                        "search_attempted": _search_tried,
+                        "sources": _ask_result.source_names,
+                        "avg_similarity": round(_ask_result.avg_similarity, 1),
+                        "max_similarity": round(_ask_result.max_similarity, 1),
+                        "total_chunks": _ask_result.total_chunks,
+                    },
+                }
+                yield f"data: {json.dumps(_ask_context_event)}\n\n"
+                logger.info(
+                    "[ASK_MODE] ask_mode_context event emitted — answer_source=%s, "
+                    "sources=%s, avg_sim=%.1f%%",
+                    _ask_context_event["data"]["answer_source"],
+                    _ask_result.source_names,
+                    _ask_result.avg_similarity,
+                )
+
+                _raw_stream = _connector.chat_completion_stream(request)
+                try:
+                    async for _chunk in _raw_stream:
+                        if not _chunk or _chunk.strip() == "":
+                            continue
+                        if _chunk.startswith("data: "):
+                            _data_str = _chunk[6:].strip()
+                            if _data_str == "[DONE]":
+                                continue
+                            try:
+                                _data = json.loads(_data_str)
+                                _formatted = _response_builder.format_for_client(
+                                    _data
+                                )
+                                if _formatted:
+                                    for _sse in _response_builder.buffer_content_event(
+                                        _formatted
+                                    ):
+                                        yield _sse
+                            except json.JSONDecodeError:
+                                continue
+                except Exception as _ask_err:
+                    logger.error(
+                        "[ASK_MODE] LLM stream error for tenant %s: %s",
+                        tenant_id,
+                        _ask_err,
+                        exc_info=True,
+                    )
+
+                # Flush remaining buffer
+                for _flush in _response_builder.flush_content_buffer():
+                    yield _flush
+
+                _full = _response_builder.get_full_content()
+                _elapsed = int((_ask_time.time() - _ask_start) * 1000)
+                logger.info(
+                    "[ASK_MODE] Response complete — %d chars, %d ms",
+                    len(_full),
+                    _elapsed,
+                )
+
+                # Stream end event
+                yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='ask_mode', task_response='complete', total_time_ms=_elapsed, total_chunks=1, total_characters=len(_full)))}\n\n"
+                yield "data: [DONE]\n\n"
+                return
 
             # ── Cluster 4 Stage A: Governed Planning Shell ────────────────────────────
             # planning_mode is always True — every request goes through PlanningService.

@@ -1538,6 +1538,77 @@
       border-color: var(--accent);
     }
 
+    /* Chat Mode Toggle */
+    .chat-mode-toggle {
+      display: flex;
+      background: var(--bg-tertiary);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+
+    .chat-mode-toggle .mode-btn {
+      flex: 1;
+      padding: 0.5rem 0.75rem;
+      border: none;
+      background: transparent;
+      color: var(--text-muted);
+      font-family: 'Sora', sans-serif;
+      font-size: 0.8rem;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.25s ease;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.35rem;
+    }
+
+    .chat-mode-toggle .mode-btn:hover {
+      color: var(--text-primary);
+      background: rgba(124, 58, 237, 0.08);
+    }
+
+    .chat-mode-toggle .mode-btn.active {
+      background: linear-gradient(135deg, var(--gradient-start), var(--gradient-end));
+      color: #fff;
+      font-weight: 600;
+    }
+
+    .chat-mode-indicator {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.3rem;
+      padding: 0.2rem 0.6rem;
+      border-radius: 999px;
+      font-size: 0.7rem;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      margin-left: 0.5rem;
+    }
+
+    .chat-mode-indicator.agent {
+      background: rgba(124, 58, 237, 0.15);
+      color: #a78bfa;
+      border: 1px solid rgba(124, 58, 237, 0.3);
+    }
+
+    .chat-mode-indicator.ask {
+      background: rgba(16, 185, 129, 0.15);
+      color: #34d399;
+      border: 1px solid rgba(16, 185, 129, 0.3);
+    }
+
+    [data-theme='light'] .chat-mode-indicator.agent {
+      background: rgba(124, 58, 237, 0.1);
+      color: #7c3aed;
+    }
+
+    [data-theme='light'] .chat-mode-indicator.ask {
+      background: rgba(16, 185, 129, 0.1);
+      color: #059669;
+    }
+
     .debug-panel {
       flex: 0 0 auto;
       background: var(--bg-secondary);
@@ -2783,6 +2854,18 @@
             </small>
           </label>
           <label>
+            Chat Mode
+            <div class="chat-mode-toggle" id="chat-mode-toggle">
+              <button type="button" class="mode-btn active" data-mode="agent" onclick="setChatMode('agent')">
+                🤖 Agent
+              </button>
+              <button type="button" class="mode-btn" data-mode="ask" onclick="setChatMode('ask')">
+                💬 Ask
+              </button>
+            </div>
+          </label>
+
+          <label>
             <input type="checkbox" id="agentic-mode" checked style="margin-right: 0.5rem" />
             🤖 Agentic Mode (Custom Journey Generation)
           </label>
@@ -2859,7 +2942,9 @@
         </div>
         <div class="welcome-message">
           <h2>🚀 Stream Test Interface</h2>
-          <p>Test your SSE streaming endpoint in real-time</p>
+          <p>Test your SSE streaming endpoint in real-time
+            <span class="chat-mode-indicator agent" id="chat-mode-badge">🤖 Agent</span>
+          </p>
           <div class="suggestions">
             <div class="suggestion-chip" onclick="sendSuggestion('Generate the workflow for S3 file upload')">
               S3 upload workflow
@@ -2961,6 +3046,36 @@
     const modeText = document.getElementById('mode-text');
 
     let isStreaming = false;
+
+    // ✅ CHAT MODE — 'agent' (journey builder) or 'ask' (enterprise Q&A)
+    let currentChatMode = 'agent';
+
+    function setChatMode(mode) {
+      const previousMode = currentChatMode;
+      currentChatMode = mode;
+      // Update toggle buttons
+      document.querySelectorAll('#chat-mode-toggle .mode-btn').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.mode === mode);
+      });
+      // Update badge in welcome area
+      const badge = document.getElementById('chat-mode-badge');
+      if (badge) {
+        badge.className = 'chat-mode-indicator ' + mode;
+        badge.textContent = mode === 'ask' ? 'Ask' : 'Agent';
+      }
+      // Update header mode text
+      if (modeText) {
+        modeText.textContent = mode === 'ask' ? 'Ask Mode' : 'Agent Mode';
+      }
+      log(`Chat mode switched to: ${mode} (ask_mode=${mode === 'ask'})`, 'event');
+
+      // Fire a greeting to IH when switching to ask mode so the LLM returns
+      // the ask mode welcome message. Only fires once per mode switch.
+      if (mode === 'ask' && previousMode !== 'ask') {
+        log('[ASK_MODE] Firing greeting request to IH API...', 'event');
+        sendMessage('hi');
+      }
+    }
 
     let currentAssistantMessage = null;
 
@@ -6073,7 +6188,13 @@
       }
 
       // ✅ Add user message to conversation history (always — intent detection needs it)
-      conversationHistory.push({ role: 'user', content: message });
+      // Include chatMode metadata when in ask mode so IH receives the mode signal.
+      const askMode = (currentChatMode === 'ask');
+      if (askMode) {
+        conversationHistory.push({ role: 'user', content: message, chatMode: 'ask' });
+      } else {
+        conversationHistory.push({ role: 'user', content: message });
+      }
 
       isStreaming = true;
       sendBtn.disabled = true;
@@ -6092,12 +6213,14 @@
       const agenticMode = document.getElementById('agentic-mode').checked;
       const journeyBuilderMode = document.getElementById('journey-builder-mode').value;
       const selectedModel = document.getElementById('model-select').value;
+      const chatMode = currentChatMode || 'agent';
 
       log('Starting stream request...', 'event');
       log(`Endpoint: ${endpoint}`, 'data');
       log(`Tenant ID: ${tenantId}`, 'data');
       log(`Chat ID: ${chatId}`, 'data');
       log(`Journey Builder Mode: ${journeyBuilderMode}`, 'data');
+      log(`Chat Mode: ${chatMode} (ask_mode=${chatMode === 'ask'})`, 'data');
       if (selectedModel) log(`Model: ${selectedModel}`, 'data');
       log(`Sending ${conversationHistory.length} messages (full history)`, 'event');
 
@@ -6111,6 +6234,7 @@
           agentic_mode: agenticMode,
           journey_builder_mode: journeyBuilderMode,
           planning_mode: true,
+          ask_mode: chatMode === 'ask',
         };
 
         if (selectedModel) {
