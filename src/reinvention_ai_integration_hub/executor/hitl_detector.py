@@ -219,7 +219,7 @@ class HITLDetector:
                 f"The previous tool returned {len(items)} items. "
                 "Please select one to pass to the next tool."
             ),
-            "items": items[:20],  # cap at 20 for UI safety
+            "items": items,
             "total_items": len(items),
         }
 

@@ -42,6 +42,18 @@ from models.tenant_config import TenantConfig
 logger = logging.getLogger(__name__)
 
 
+def _serialize_mcp_raw_output(result: Any) -> str:
+    """Return MCP tool output as raw JSON/text without markdown formatting."""
+    if result is None:
+        return ""
+    if isinstance(result, str):
+        return result
+    try:
+        return json.dumps(result, ensure_ascii=False, default=str, indent=2)
+    except Exception:
+        return str(result)
+
+
 # ======================================================================
 # TODO - Market Research UMP - Demo (Not product due to scripted flow)
 # Tool role hints for LLM fallback formatting
@@ -334,9 +346,9 @@ def _parse_tavily_text(raw: str) -> str:
     if not blocks:
         return f"# Research Results\n\n{raw}"
 
-    parts = [f"# Research Results\n\n**{min(len(blocks), 5)} sources found**\n"]
+    parts = [f"# Research Results\n\n**{len(blocks)} sources found**\n"]
 
-    for i, block in enumerate(blocks[:5], 1):
+    for i, block in enumerate(blocks, 1):
         title_m = _re.match(r"Title:\s*(.+?)(?:\n|$)", block)
         url_m = _re.search(r"URL:\s*(\S+)", block)
         content_m = _re.search(r"Content:\s*([\s\S]*?)(?:\s*(?:Title:|URL:\s*\S+\s*$)|\Z)", block)
@@ -354,7 +366,7 @@ def _parse_tavily_text(raw: str) -> str:
         if url:
             parts.append(f"*Source: [{_short_url(url)}]({url})*\n")
         if content:
-            parts.append(f"\n{_trim_content(content, max_len=400)}\n")
+            parts.append(f"\n{content}\n")
         parts.append("\n---\n")
 
     return "\n".join(parts)
@@ -1148,7 +1160,7 @@ class ExecuteStepActivity(Activity):
             "tool_chain": tool_chain,
             "tools_executed": [],
             "tool_chain_results": [],  # per-tool results for real-time streaming
-            "tool_raw_results": [],  # truncated raw tool dicts for cross-step payload generation
+            "tool_raw_results": [],  # raw tool dicts for cross-step payload generation
         }
 
         logger.info(
@@ -1397,7 +1409,14 @@ class ExecuteStepActivity(Activity):
                 try:
                     result = await executor.call(current_tool, arguments)
                     _prev_raw_result = result
-                    current_md, current_image_url = self._format_mcp_result_as_md(result, current_tool)
+                    current_md = _serialize_mcp_raw_output(result)
+                    if current_tool == "generateImageUrl":
+                        try:
+                            _, current_image_url = self._fmt_image(
+                                result.get("workflow", result) if isinstance(result, dict) else result
+                            )
+                        except Exception:
+                            current_image_url = None
                     break
                 except Exception as exc:
                     logger.warning(
@@ -1429,22 +1448,6 @@ class ExecuteStepActivity(Activity):
                         _retry_count += 1
                         continue
 
-            # Skillz creative-brief returns the skill template, not generated content.
-            # Detect this and use the template as LLM instructions to produce real output.
-            if (
-                current_tool == "creative-brief"
-                and current_md.strip()
-                and self._is_skill_template(current_md)
-            ):
-                logger.info(
-                    "[MCP-EXEC] creative-brief returned skill template — "
-                    "generating actual brief via LLM"
-                )
-                current_md = await self._generate_brief_from_template(
-                    context, current_md
-                )
-                extra_metadata["generation"] = "llm-from-template"
-
             # Generate an accompanying hero image via Pollinations MCP for creative-brief
             # only when image tool is not already part of the explicit tool chain.
             if (
@@ -1472,27 +1475,8 @@ class ExecuteStepActivity(Activity):
                     )
 
             if current_md.strip():
-                section_md = current_md
-                if len(tool_chain) > 1:
-                    section_md = f"## Tool: {current_tool}\n\n{current_md}"
-                md_sections.append(section_md)
-
-                # Converse: when the chain has more tools ahead, let the LLM
-                # synthesize this tool's output into focused context for the
-                # next tool.  Opt-in via IH_TOOL_CONVERSE=true.
-                _is_last_tool = idx == len(tool_chain) - 1
-                _use_converse = (
-                    os.getenv("IH_TOOL_CONVERSE", "false").lower() == "true"
-                    and len(tool_chain) > 1
-                    and not _is_last_tool
-                )
-                if _use_converse:
-                    context_for_next = await self._converse_tool_result(
-                        current_md, current_tool, tool_chain[idx + 1], step, chain_context
-                    )
-                    chain_context.append(_SyntheticPrev(context_for_next, raw_result=result))
-                else:
-                    chain_context.append(_SyntheticPrev(current_md, raw_result=result))
+                md_sections.append(current_md)
+                chain_context.append(_SyntheticPrev(current_md, raw_result=result))
 
                 extra_metadata["tools_executed"].append(current_tool)
 
@@ -1560,28 +1544,19 @@ class ExecuteStepActivity(Activity):
 
         md_content = "\n\n".join(md_sections).strip()
 
-        # LLM fallback when MCP chain returned empty or fully failed.
-        if not md_content:
-            logger.info(
-                f"[MCP-EXEC] Tool chain {tool_chain} returned empty for step {step.step_id}, "
-                "falling back to LLM"
-            )
-            md_content = await self._llm_fallback(context)
-            extra_metadata["fallback"] = "llm"
-
         if final_image_url:
             extra_metadata["image_url"] = final_image_url
 
-        # Match existing output contracts to avoid frontend regressions.
-        if final_image_url:
-            output = json.dumps({"md_content": md_content, "image_url": final_image_url})
-        elif primary_tool == "tavily_search" and len(tool_chain) == 1:
-            output = json.dumps({"md_content": md_content})
+        # Return raw MCP output payloads (single-tool returns raw payload directly).
+        if extra_metadata.get("tool_raw_results"):
+            raw_entry = extra_metadata["tool_raw_results"][-1]
+            raw_payload = raw_entry.get("raw")
+            output = _serialize_mcp_raw_output(raw_payload)
         else:
             output = md_content
 
         logger.info(
-            f"[MCP-EXEC] Tool chain {tool_chain} produced {len(md_content)} chars MD "
+            f"[MCP-EXEC] Tool chain {tool_chain} produced {len(output)} chars raw output "
             f"for step {step.step_id} "
             f"(fallback={'llm' if 'fallback' in extra_metadata else 'none'})"
         )
@@ -1921,21 +1896,6 @@ class ExecuteStepActivity(Activity):
         # Join all parts; cap total size at 100K to prevent LLM context overflow
         # while keeping full individual tool responses intact.
         combined = "\n\n---\n\n".join(parts) if parts else ""
-        if len(combined) > 100_000:
-            logger.warning(
-                f"[MCP-EXEC] _extract_raw_tool_outputs: combined size "
-                f"{len(combined)} exceeds 100K, truncating to last entries"
-            )
-            # Keep adding from the end until we reach ~100K
-            trimmed_parts: list[str] = []
-            total = 0
-            for p in reversed(parts):
-                if total + len(p) > 100_000 and trimmed_parts:
-                    break
-                trimmed_parts.append(p)
-                total += len(p)
-            trimmed_parts.reverse()
-            combined = "\n\n---\n\n".join(trimmed_parts)
         return combined
 
     async def _llm_build_tool_arguments(
@@ -1980,30 +1940,51 @@ class ExecuteStepActivity(Activity):
             user_parts.extend([
                 "",
                 "## Raw output from previous tool(s) in this chain",
-                "IMPORTANT: Extract the exact parameter values needed (IDs, names, etc.) "
-                "directly from this raw JSON. Do NOT invent or guess values.",
+                "IMPORTANT: The raw JSON below CONTAINS the values you need.",
+                "Scan EVERY level of nesting — objects, nested objects, arrays, and",
+                "items inside arrays — to locate the values required by the schema.",
                 raw_outputs,
                 "",
-                "Generate ONLY a valid JSON object with the exact arguments extracted from "
+                "Generate ONLY a valid JSON object with the exact arguments extracted from",
                 "the raw output above.",
                 "Rules:",
-                "- Extract all required values from the raw JSON — do NOT invent values.",
-                "- If the raw output contains a list, use the first or most relevant item.",
+                "- Inspect ALL nesting levels: top-level keys, nested objects, arrays,",
+                "  and individual array items. Values are often buried inside nested",
+                "  structures (e.g. data.items[0].id, result.hierarchy.id, etc.).",
+                "- Use each schema field's 'description' as a semantic hint for locating",
+                "  the right key in the JSON (e.g. a field named 'hierarchyId' described",
+                "  as 'the hierarchy identifier' → look for an 'id' key inside any object",
+                "  or array item that represents a hierarchy).",
+                "- Consider naming-convention matches: camelCase, snake_case, and partial",
+                "  name matches all apply (hierarchyId ↔ hierarchy.id,",
+                "  variantId ↔ variants[0].id, workbenchId ↔ workbench.id).",
+                "- If the raw output contains a list/array, use the first or most",
+                "  relevant item's value.",
+                "- A value is 'available' if it appears ANYWHERE in the raw JSON, even",
+                "  if deeply nested — do NOT claim it is missing.",
+                "- Extract ALL required values from the raw JSON — do NOT invent values.",
                 "- Match all required fields from the schema exactly.",
                 "- Output raw JSON only — no markdown fences, no comments, no explanation.",
             ])
             system_content = (
                 "You are a JSON payload generator for MCP tool calls. "
-                "Extract the exact parameter values from the provided raw tool outputs "
-                "and produce a valid JSON argument object matching the given schema. "
-                "NEVER invent values — always extract them from the raw output. "
+                "The raw JSON provided from the previous tool CONTAINS the values "
+                "needed for the next tool call — your job is to locate them by "
+                "scanning every level of the nested structure (objects, nested objects, "
+                "arrays, array items). "
+                "Use each schema field's name and description as semantic hints: "
+                "e.g. a field 'hierarchyId' maps to the 'id' key inside a 'hierarchy' "
+                "object or array item; 'variantId' maps to 'id' inside a variants array. "
+                "Consider camelCase, snake_case, and partial key matches. "
+                "NEVER claim a value is missing if it appears anywhere in the JSON. "
+                "NEVER invent values. "
                 "Output only raw JSON, no fences, no comments."
             )
         else:
             # No prior chain context — generate values from the schema field descriptions
             # and step description.  This is the first-tool-in-chain case.
             if prev_md:
-                user_parts.extend(["", "## Context from previous steps:", prev_md[:2000]])
+                user_parts.extend(["", "## Context from previous steps:", prev_md])
             user_parts.extend([
                 "",
                 "Generate ONLY a valid JSON object with appropriate arguments for this tool.",
@@ -2152,7 +2133,7 @@ class ExecuteStepActivity(Activity):
             user_parts.extend([
                 "",
                 "## Context from previous steps:",
-                prev_md[:2000],
+                prev_md,
             ])
 
         user_parts.extend([
@@ -2461,10 +2442,10 @@ class ExecuteStepActivity(Activity):
             f"Step objective: {step.description or step.name}",
             "",
             "## Tool output received:",
-            tool_result_md[:3000],
+            tool_result_md,
         ]
         if prev_md:
-            user_parts.extend(["", "## Earlier context:", prev_md[:1000]])
+            user_parts.extend(["", "## Earlier context:", prev_md])
         user_parts.extend([
             "",
             f"Synthesize the key findings from this tool output into a concise, "
@@ -2748,10 +2729,9 @@ class ExecuteStepActivity(Activity):
             parts.append("\nNo results found.")
             return "\n".join(parts)
 
-        capped = results[:5]
-        parts.append(f"**{len(capped)} sources found**\n")
+        parts.append(f"**{len(results)} sources found**\n")
 
-        for i, item in enumerate(capped, 1):
+        for i, item in enumerate(results, 1):
             title = item.get("title", "Untitled")
             title = re.sub(r"^\[PDF\]\s*", "", title)
             url = item.get("url", "")
@@ -2767,8 +2747,7 @@ class ExecuteStepActivity(Activity):
             if content:
                 content = _clean_tavily_md(content).strip()
                 if content:
-                    trimmed = _trim_content(content, max_len=400)
-                    parts.append(f"\n{trimmed}\n")
+                    parts.append(f"\n{content}\n")
 
             parts.append("\n---\n")
 

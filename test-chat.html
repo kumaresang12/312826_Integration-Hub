@@ -6445,8 +6445,6 @@
         'border-radius:10px;margin:0.5rem 0;font-family:inherit;overflow:hidden;',
       ].join('');
 
-      // Truncate output preview for the header badge
-      const previewText = toolOutput.replace(/\s+/g, ' ').trim().substring(0, 80);
       const hasOutput   = toolOutput.trim().length > 0;
 
       card.innerHTML = `
@@ -6460,8 +6458,7 @@
             ${stepName ? `<span style="font-weight:400;color:#64748b;font-size:0.8rem;"> — ${stepName}</span>` : ''}
           </span>
           ${hasOutput
-            ? `<span style="font-size:0.75rem;color:#64748b;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${previewText}…</span>
-               <span style="color:#94a3b8;font-size:0.8rem;margin-left:0.25rem;">▼</span>`
+            ? `<span style="color:#94a3b8;font-size:0.8rem;margin-left:0.25rem;">▼</span>`
             : `<span style="font-size:0.75rem;color:${statusColor};">${toolStatus}</span>`}
         </div>
         ${hasOutput ? `
@@ -6469,7 +6466,7 @@
              style="border-top:1px solid ${borderColor};padding:0.75rem 1rem;
                     font-size:0.83rem;color:#334155;white-space:pre-wrap;word-break:break-word;
                     max-height:320px;overflow-y:auto;background:#fff;">
-${toolOutput.substring(0, 4000)}${toolOutput.length > 4000 ? '\n…(truncated)' : ''}
+${toolOutput}
         </div>` : ''}
       `;
 

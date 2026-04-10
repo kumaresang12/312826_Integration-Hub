@@ -226,7 +226,7 @@ def _extract_md_context(previous_results: list | None) -> str:
         raw = getattr(pr, "output", None) or ""
         md = _extract_md_from_output(raw)
         if md:
-            snippets.append(md[:800])
+            snippets.append(md)
     return "\n\n---\n\n".join(snippets) if snippets else ""
 
 
