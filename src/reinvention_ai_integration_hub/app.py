@@ -35,14 +35,14 @@ from routers.evaluation import router as evaluation_router
 from routers.execute import router as execute_router
 from routers.health import router as health_router
 from routers.models import router as models_router
+from routers.agents import router as agents_router
 
 # Configure logging — read LOG_LEVEL from environment, default to INFO
 log_level_str = os.getenv("LOG_LEVEL", "INFO").upper()
 log_level = getattr(logging, log_level_str, logging.INFO)
 
 logging.basicConfig(
-    level=log_level, 
-    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+    level=log_level, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 )
 logger = logging.getLogger(__name__)
 
@@ -68,6 +68,7 @@ app.include_router(chat_router)
 app.include_router(evaluation_router)
 app.include_router(models_router)
 app.include_router(execute_router)
+app.include_router(agents_router)
 
 
 # ---------------------------------------------------------------------------
@@ -97,12 +98,14 @@ async def shutdown_event():
 
     # Close database connections
     from services.agent_registry_service import get_agent_registry_service
+
     try:
         get_agent_registry_service().close()
     except Exception as e:
         logger.warning(f"Error closing agent registry service: {e}")
 
     from tenantconfig.database import engine
+
     try:
         engine.dispose()
     except Exception as e:

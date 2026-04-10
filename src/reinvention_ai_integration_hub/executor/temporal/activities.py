@@ -42,22 +42,28 @@ from executor.models import (  # noqa: E402
     StepResult,
 )
 from executor.temporal.errors import classify_step_failure  # noqa: E402
+from repositories.agent_registry_repository import (
+    AgentRegistryRepository,
+)  # noqa: E402
 from repositories.tenant_config_repository import TenantConfigRepository  # noqa: E402
 
 
 def _resolve_agent_from_metadata(step: NormalizedStep) -> ResolvedAgent:
     """
-    Build a ResolvedAgent directly from the agent_metadata carried in the step payload.
+    Build a ResolvedAgent from the agent_metadata carried in the step payload.
 
-    This eliminates the per-step DB lookup.  All required fields were already
-    populated by the agent-matching stage and carried through by the normalizer.
+    Sparse metadata (only agentId) is carried by design; full agent details
+    (runtime, http_config, etc.) are hydrated from the registry if missing.
 
-    Falls back to minimal defaults when metadata fields are missing.
+    This ensures Tier-2 Agent API execution works by fetching runtime config
+    on demand instead of falling back to Tier-3 LLM.
     """
     meta = step.agent_metadata or {}
+    agent_id = meta.get("agentId") or step.matched_agent_id
 
-    return ResolvedAgent(
-        agent_id=meta.get("agentId") or step.matched_agent_id,
+    # Start with metadata fields (sparse payload)
+    resolved = ResolvedAgent(
+        agent_id=agent_id,
         agent_name=meta.get("agentName") or step.matched_agent_name or "Unknown Agent",
         agent_type=meta.get("agentType", "hyperscalar"),
         provider=meta.get("provider") or step.matched_agent_provider or "unknown",
@@ -72,6 +78,29 @@ def _resolve_agent_from_metadata(step: NormalizedStep) -> ResolvedAgent:
         version=meta.get("version", "1.0.0"),
         is_active=meta.get("isActive", True),
     )
+
+    # Hydrate from registry if runtime is missing (sparse metadata case)
+    if agent_id and not resolved.runtime:
+        try:
+            repo = AgentRegistryRepository()
+            full_agent = repo.get_agent_by_id(agent_id)
+            if full_agent:
+                # Enrich with full agent details
+                resolved.runtime = full_agent.runtime
+                resolved.agent_name = resolved.agent_name or full_agent.agent_name
+                resolved.description = resolved.description or full_agent.description
+                resolved.skills = resolved.skills or (full_agent.skills or [])
+                logger.info(
+                    f"[AGENT_HYDRATION] Loaded full agent {agent_id} from registry: "
+                    f"runtime={'http_config' in str(resolved.runtime).lower()}"
+                )
+        except Exception as e:
+            logger.warning(
+                f"[AGENT_HYDRATION] Failed to hydrate agent {agent_id} from registry: {e}"
+            )
+            # Continue with sparse metadata; Executor will use Tier-3 fallback if needed
+
+    return resolved
 
 
 # ── Tenant config cache (same tenant for all steps in one journey) ──────

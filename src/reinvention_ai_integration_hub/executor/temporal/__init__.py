@@ -26,6 +26,7 @@ from .activities import resolve_and_execute_step
 
 # Import only what's needed for the workflow/activity (worker startup)
 # These are safe - they don't pull in models/repositories/HTTP libraries
+from .planning_workflow import PlanningWorkflow
 from .workflow import JourneyExecutionWorkflow
 
 # Lazy imports for modules that have problematic dependencies
@@ -41,6 +42,7 @@ __all__ = [
     "EmbeddedTemporalWorker",
     "ExecutorTemporalClient",
     "JourneyExecutionWorkflow",
+    "PlanningWorkflow",
     "TemporalClientWrapper",
     "TemporalExecutionStreamHelper",
     "resolve_and_execute_step",

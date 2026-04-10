@@ -84,6 +84,7 @@ _TOOL_ROLE_HINTS: dict[str, dict[str, str]] = {
 # Module-level helper functions for MCP result formatting
 # ======================================================================
 
+
 def _clean_creative_brief_md(raw: str) -> str:
     """
     Extract and format the creative brief sections from Skillz MCP output.
@@ -99,11 +100,11 @@ def _clean_creative_brief_md(raw: str) -> str:
     marker = "Use markdown formatting."
     marker_idx = raw.find(marker)
     if marker_idx != -1:
-        content = raw[marker_idx + len(marker):].strip()
+        content = raw[marker_idx + len(marker) :].strip()
     else:
         # Fallback: look for the first ### heading
         match = _re.search(r"###\s+\d+\.", raw)
-        content = raw[match.start():].strip() if match else raw
+        content = raw[match.start() :].strip() if match else raw
 
     # Strip trailing noise: "## Rules" section, "## Input", "## Output Structure",
     # usage instructions, HOW TO USE blocks
@@ -137,6 +138,7 @@ def _clean_creative_brief_md(raw: str) -> str:
 def _short_url(url: str) -> str:
     """Extract a readable domain+path label from a URL."""
     from urllib.parse import urlparse
+
     try:
         p = urlparse(url)
         domain = p.netloc.replace("www.", "")
@@ -160,7 +162,7 @@ def _trim_content(text: str, max_len: int = 600) -> str:
     # Find the last true sentence-ending period:
     # period followed by whitespace and an uppercase letter, OR period at end,
     # but NOT a digit-period like "4." (numbered list markers).
-    matches = list(_re.finditer(r'(?<!\d)\.(?:\s+[A-Z]|\s*\n|\s*$)', trimmed))
+    matches = list(_re.finditer(r"(?<!\d)\.(?:\s+[A-Z]|\s*\n|\s*$)", trimmed))
     if matches:
         last = matches[-1]
         cut = last.start() + 1  # include the period
@@ -178,9 +180,10 @@ def _trim_content(text: str, max_len: int = 600) -> str:
 def _clean_trailing_fragment(text: str) -> str:
     """Remove orphaned numbered-list markers or leading sentence fragments."""
     import re as _re
+
     # Strip trailing orphaned list marker like "\n4." or "\n- "
-    text = _re.sub(r'\n\s*\d+\.?\s*$', '', text)
-    text = _re.sub(r'\n\s*[-*]\s*$', '', text)
+    text = _re.sub(r"\n\s*\d+\.?\s*$", "", text)
+    text = _re.sub(r"\n\s*[-*]\s*$", "", text)
     return text.rstrip()
 
 
@@ -204,10 +207,16 @@ def _clean_tavily_md(text: str) -> str:
         if stripped.startswith("|") and stripped.endswith("|"):
             table_block = [line]
             j = i + 1
-            while j < len(lines) and lines[j].strip().startswith("|") and lines[j].strip().endswith("|"):
+            while (
+                j < len(lines)
+                and lines[j].strip().startswith("|")
+                and lines[j].strip().endswith("|")
+            ):
                 table_block.append(lines[j])
                 j += 1
-            has_separator = any(_re.match(r"^\s*\|[\s\-:|]+\|\s*$", r) for r in table_block)
+            has_separator = any(
+                _re.match(r"^\s*\|[\s\-:|]+\|\s*$", r) for r in table_block
+            )
             if has_separator and len(table_block) >= 3:
                 cleaned_lines.extend(table_block)
             else:
@@ -229,9 +238,12 @@ def _clean_tavily_md(text: str) -> str:
 
     # Clean inline pipe-delimited fragments that aren't proper tables:
     # lines containing 2+ pipes mixed with text (e.g. "| Countries | India | ###")
-    text = _re.sub(r"^[^|\n]*\|[^|\n]*\|[^|\n]*(?:\|[^|\n]*)*$",
-                    lambda m: _re.sub(r"\s*\|\s*", "  ", m.group()).strip(),
-                    text, flags=_re.MULTILINE)
+    text = _re.sub(
+        r"^[^|\n]*\|[^|\n]*\|[^|\n]*(?:\|[^|\n]*)*$",
+        lambda m: _re.sub(r"\s*\|\s*", "  ", m.group()).strip(),
+        text,
+        flags=_re.MULTILINE,
+    )
 
     # Strip stray ### headings embedded mid-content (from scraped pages)
     text = _re.sub(r"\s*###\s+", " ", text)
@@ -241,7 +253,12 @@ def _clean_tavily_md(text: str) -> str:
     text = _re.sub(r"\[([^\]]+)\]\s*:\s*(?!\s*http)", r"\1: ", text)
 
     # Strip stray HTML tags
-    text = _re.sub(r"</?(?:br|p|div|span|table|tr|td|th|ul|ol|li|a|img)[^>]*>", "", text, flags=_re.IGNORECASE)
+    text = _re.sub(
+        r"</?(?:br|p|div|span|table|tr|td|th|ul|ol|li|a|img)[^>]*>",
+        "",
+        text,
+        flags=_re.IGNORECASE,
+    )
 
     # Strip flattened PDF table data: 3+ consecutive bare numbers/percentages/currencies
     text = _re.sub(r"(?:^|\s)(?:[$€£₹]?\d[\d,]*\.?\d*%?\s+){3,}", " ", text)
@@ -275,9 +292,7 @@ def _clean_tavily_md(text: str) -> str:
 
     # Lines that begin with 3+ consecutive ALL-CAPS words are marketing
     # slogans or CTAs even when followed by mixed-case text.
-    text = _re.sub(
-        r"^(?:[A-Z]{2,}\s+){3,}.*$", "", text, flags=_re.MULTILINE
-    )
+    text = _re.sub(r"^(?:[A-Z]{2,}\s+){3,}.*$", "", text, flags=_re.MULTILINE)
 
     # Strip short orphan lines that are likely navigation labels, company
     # names, author names, section labels, or page metadata.  Keep lines
@@ -294,14 +309,16 @@ def _clean_tavily_md(text: str) -> str:
         words = s.split()
         if len(words) <= 5 and not _re.search(r"[.!?]$", s):
             return True
-        if _re.match(r"^(?:January|February|March|April|May|June|July|August|"
-                     r"September|October|November|December)\s+\d{4}$", s, _re.IGNORECASE):
+        if _re.match(
+            r"^(?:January|February|March|April|May|June|July|August|"
+            r"September|October|November|December)\s+\d{4}$",
+            s,
+            _re.IGNORECASE,
+        ):
             return True
         return False
 
-    text = "\n".join(
-        line for line in text.split("\n") if not _is_noise_line(line)
-    )
+    text = "\n".join(line for line in text.split("\n") if not _is_noise_line(line))
 
     # Normalize Unicode bullets to standard markdown
     text = text.replace("\u2022", "- ")
@@ -337,7 +354,9 @@ def _parse_tavily_text(raw: str) -> str:
     for i, block in enumerate(blocks[:5], 1):
         title_m = _re.match(r"Title:\s*(.+?)(?:\n|$)", block)
         url_m = _re.search(r"URL:\s*(\S+)", block)
-        content_m = _re.search(r"Content:\s*([\s\S]*?)(?:\s*(?:Title:|URL:\s*\S+\s*$)|\Z)", block)
+        content_m = _re.search(
+            r"Content:\s*([\s\S]*?)(?:\s*(?:Title:|URL:\s*\S+\s*$)|\Z)", block
+        )
 
         title = title_m.group(1).strip() if title_m else "Untitled"
         title = _re.sub(r"^\[PDF\]\s*", "", title)
@@ -403,7 +422,7 @@ class ExecuteStepActivity(Activity):
     async def execute(self, context: StepContext) -> StepResult:
         """
         Execute a single step using three-tier execution model:
-        
+
         - Tier 1: MCP tool execution (market research via tavily_search, creative-brief)
         - Tier 2: Direct agent API execution (via runtime.http_config)
         - Tier 3: LLM fallback via LiteLLM (default)
@@ -431,7 +450,9 @@ class ExecuteStepActivity(Activity):
 
             # TODO - Market Research UMP - Demo (Not product due to scripted flow)
             # ── Tier 1: MCP tool execution (tool_metadata populated) ──
-            if getattr(step, 'execution_mode', None) == "mcp" and getattr(step, 'mcp_tool_name', None):
+            if getattr(step, "execution_mode", None) == "mcp" and getattr(
+                step, "mcp_tool_name", None
+            ):
                 logger.info(
                     f"[Tier-1 TOOL] Executing step {step.step_id} via MCP tool "
                     f"'{step.mcp_tool_name}' (source={getattr(step, 'tool_metadata', {}).get('source', 'unknown')})"
@@ -443,8 +464,10 @@ class ExecuteStepActivity(Activity):
             elif agent.runtime and agent.runtime.get("http_config"):
                 http_config = agent.runtime["http_config"]
                 api_endpoint = http_config.get("base_url")
-                http_method = http_config.get("http_method") or http_config.get("method")
-                
+                http_method = http_config.get("http_method") or http_config.get(
+                    "method"
+                )
+
                 if api_endpoint and http_method:
                     logger.info(
                         f"[Tier-2 AGENT] Executing step {step.step_id} via agent API: "
@@ -530,7 +553,8 @@ class ExecuteStepActivity(Activity):
             error_msg = str(e)
 
             logger.error(
-                f"Step {step.step_id} failed after {duration_ms}ms: {error_msg}", exc_info=True
+                f"Step {step.step_id} failed after {duration_ms}ms: {error_msg}",
+                exc_info=True,
             )
 
             return StepResult(
@@ -619,7 +643,9 @@ class ExecuteStepActivity(Activity):
 
         return "\n".join(prompt_parts)
 
-    def _build_chat_request(self, prompt: str, agent: "ResolvedAgent") -> ChatCompletionRequest:
+    def _build_chat_request(
+        self, prompt: str, agent: "ResolvedAgent"
+    ) -> ChatCompletionRequest:
         """
         Build ChatCompletionRequest for the agent.
 
@@ -631,7 +657,7 @@ class ExecuteStepActivity(Activity):
             ChatCompletionRequest
         """
         # Use model from runtime or fallback
-        model = agent.runtime.get("model") if agent.runtime else "gpt-4"
+        model = agent.runtime.get("model") if agent.runtime else "gpt-4o"
 
         # Extract temperature from agent config if available
         temperature = agent.config.get("temperature", 0.7)
@@ -702,7 +728,9 @@ class ExecuteStepActivity(Activity):
         # Normalize content type (remove charset and other parameters)
         content_type_normalized = content_type.lower().split(";")[0].strip()
 
-        logger.info(f"Preparing request body for Content-Type: {content_type_normalized}")
+        logger.info(
+            f"Preparing request body for Content-Type: {content_type_normalized}"
+        )
 
         if content_type_normalized == "application/json":
             # JSON payload - return as dict for json parameter
@@ -736,7 +764,9 @@ class ExecuteStepActivity(Activity):
             return form_data, None
 
         # Default to JSON for unknown content types
-        logger.warning(f"Unknown Content-Type: {content_type_normalized}, defaulting to JSON")
+        logger.warning(
+            f"Unknown Content-Type: {content_type_normalized}, defaulting to JSON"
+        )
         return base_data, None
 
     async def _call_agent_api_directly(self, context: StepContext) -> str:
@@ -758,8 +788,10 @@ class ExecuteStepActivity(Activity):
 
         # Extract HTTP config from runtime
         if not agent.runtime or not agent.runtime.get("http_config"):
-            raise ValueError(f"Agent {agent.agent_id} has no runtime HTTP configuration")
-        
+            raise ValueError(
+                f"Agent {agent.agent_id} has no runtime HTTP configuration"
+            )
+
         http_config = agent.runtime["http_config"]
         base_url = http_config.get("base_url")
         endpoints = http_config.get("endpoints", {})
@@ -767,10 +799,10 @@ class ExecuteStepActivity(Activity):
         http_method = http_config.get("http_method", "POST")
         headers = http_config.get("headers", {})
         timeout = http_config.get("timeout", 300)
-        
+
         # Build full URL
         api_url = f"{base_url}{execute_path}"
-        
+
         logger.info(f"Direct API call to {api_url}")
         logger.info(f"HTTP Method: {http_method}")
 
@@ -823,7 +855,9 @@ class ExecuteStepActivity(Activity):
             request_kwargs["headers"] = headers
 
         # Execute single HTTP POST request
-        response = await loop.run_in_executor(None, lambda: requests.post(**request_kwargs))
+        response = await loop.run_in_executor(
+            None, lambda: requests.post(**request_kwargs)
+        )
 
         # Check response status
         if response.status_code == 422:
@@ -852,8 +886,12 @@ class ExecuteStepActivity(Activity):
 
         # Return as JSON string if both formats are present, otherwise return HTML only
         if html_content and md_content:
-            output = json.dumps({"html_content": html_content, "md_content": md_content})
-            logger.info(f"Returning combined output with both formats ({len(output)} chars)")
+            output = json.dumps(
+                {"html_content": html_content, "md_content": md_content}
+            )
+            logger.info(
+                f"Returning combined output with both formats ({len(output)} chars)"
+            )
             return output
         if html_content:
             logger.info(f"Returning HTML content only ({len(html_content)} chars)")
@@ -883,7 +921,7 @@ class ExecuteStepActivity(Activity):
             ``fallback: "llm"`` when the LLM fallback was used.
         """
         step = context.step
-        tool_name = getattr(step, 'mcp_tool_name', None)
+        tool_name = getattr(step, "mcp_tool_name", None)
         extra_metadata: dict = {}
 
         logger.info(
@@ -899,7 +937,9 @@ class ExecuteStepActivity(Activity):
             tool_schema=tool_schema,
         )
 
-        logger.info(f"[MCP-EXEC] Tool arguments: {json.dumps(arguments, default=str)[:500]}")
+        logger.info(
+            f"[MCP-EXEC] Tool arguments: {json.dumps(arguments, default=str)[:500]}"
+        )
 
         executor = MCPExecutor(
             litellm_proxy_url=self.tenant_config.litellm_proxy_url,
@@ -914,8 +954,7 @@ class ExecuteStepActivity(Activity):
             md_content, image_url = self._format_mcp_result_as_md(result, tool_name)
         except Exception as exc:
             logger.warning(
-                f"[MCP-EXEC] Tool '{tool_name}' failed: {exc}. "
-                "Falling back to LLM."
+                f"[MCP-EXEC] Tool '{tool_name}' failed: {exc}. " "Falling back to LLM."
             )
 
         # Skillz creative-brief returns the skill template, not generated content.
@@ -929,9 +968,7 @@ class ExecuteStepActivity(Activity):
                 "[MCP-EXEC] creative-brief returned skill template — "
                 "generating actual brief via LLM"
             )
-            md_content = await self._generate_brief_from_template(
-                context, md_content
-            )
+            md_content = await self._generate_brief_from_template(context, md_content)
             extra_metadata["generation"] = "llm-from-template"
 
         # Generate an accompanying hero image via Pollinations MCP for creative-brief
@@ -942,13 +979,21 @@ class ExecuteStepActivity(Activity):
                     f"[MCP-EXEC] Calling generateImageUrl for creative-brief visual "
                     f"(prompt length={len(img_prompt)})"
                 )
-                img_result = await executor.call("generateImageUrl", {"prompt": img_prompt})
-                img_workflow = img_result.get("workflow", img_result) if isinstance(img_result, dict) else img_result
+                img_result = await executor.call(
+                    "generateImageUrl", {"prompt": img_prompt}
+                )
+                img_workflow = (
+                    img_result.get("workflow", img_result)
+                    if isinstance(img_result, dict)
+                    else img_result
+                )
                 _, img_url = self._fmt_image(img_workflow)
                 if img_url:
                     image_url = img_url
                     extra_metadata["image_source"] = "pollinations"
-                    logger.info(f"[MCP-EXEC] Pollinations image generated: {img_url[:120]}")
+                    logger.info(
+                        f"[MCP-EXEC] Pollinations image generated: {img_url[:120]}"
+                    )
             except Exception as img_exc:
                 logger.warning(
                     f"[MCP-EXEC] Pollinations image gen failed (non-fatal): {img_exc}"
@@ -957,8 +1002,7 @@ class ExecuteStepActivity(Activity):
         # LLM fallback when MCP returned empty or failed
         if not md_content.strip():
             logger.info(
-                f"[MCP-EXEC] Tool '{tool_name}' returned empty, "
-                "falling back to LLM"
+                f"[MCP-EXEC] Tool '{tool_name}' returned empty, " "falling back to LLM"
             )
             md_content = await self._llm_fallback(context)
             extra_metadata["fallback"] = "llm"
@@ -997,7 +1041,7 @@ class ExecuteStepActivity(Activity):
         - Extracted markdown from previous step results
         """
         step = context.step
-        tool_name = getattr(step, 'mcp_tool_name', None) or "unknown"
+        tool_name = getattr(step, "mcp_tool_name", None) or "unknown"
         logger.info(
             f"[MCP-EXEC] LLM fallback for step {step.step_id} ({step.name}), "
             f"expected tool: {tool_name}"
@@ -1016,12 +1060,12 @@ class ExecuteStepActivity(Activity):
         # --- User message: rich context from the step + journey ---
         parts: list[str] = []
 
-        if getattr(step, 'phase', None):
+        if getattr(step, "phase", None):
             parts.append(f"**Journey Phase:** {step.phase}")
         parts.append(f"**Step:** {step.step_number} — {step.name}")
         if step.description:
             parts.append(f"**Objective:** {step.description}")
-        if getattr(step, 'justification', None):
+        if getattr(step, "justification", None):
             parts.append(f"**Why this step matters:** {step.justification}")
         parts.append("")
 
@@ -1092,7 +1136,7 @@ class ExecuteStepActivity(Activity):
         marker = "Use markdown formatting."
         idx = instructions.find(marker)
         if idx != -1:
-            instructions = instructions[idx + len(marker):].strip()
+            instructions = instructions[idx + len(marker) :].strip()
         for cutoff in ("\n## Rules", "\n**Usage:**", "\nHOW TO USE"):
             cut = instructions.find(cutoff)
             if cut != -1:
@@ -1121,7 +1165,7 @@ class ExecuteStepActivity(Activity):
         # Build user message with step context + research from previous steps
         parts: list[str] = []
         parts.append(f"**Product/Project:** {step.description or step.name}")
-        if getattr(step, 'phase', None):
+        if getattr(step, "phase", None):
             parts.append(f"**Phase:** {step.phase}")
         parts.append("")
 
@@ -1170,7 +1214,7 @@ class ExecuteStepActivity(Activity):
             # Strip any conversational preamble before the first markdown header
             first_header = re.search(r"^#{1,3}\s", generated, re.MULTILINE)
             if first_header and first_header.start() > 0:
-                generated = generated[first_header.start():]
+                generated = generated[first_header.start() :]
             return f"# Creative Brief\n\n{generated}"
         return generated
 
@@ -1223,7 +1267,9 @@ class ExecuteStepActivity(Activity):
         try:
             parsed = json.loads(raw_output)
             if isinstance(parsed, dict):
-                return parsed.get("md_content") or parsed.get("html_content") or raw_output
+                return (
+                    parsed.get("md_content") or parsed.get("html_content") or raw_output
+                )
         except (json.JSONDecodeError, TypeError):
             pass
         return raw_output
@@ -1241,14 +1287,18 @@ class ExecuteStepActivity(Activity):
                 if func.get("name") == tool_name:
                     return func.get("parameters")
         except Exception as exc:
-            logger.warning(f"[MCP-EXEC] Could not fetch schema for '{tool_name}': {exc}")
+            logger.warning(
+                f"[MCP-EXEC] Could not fetch schema for '{tool_name}': {exc}"
+            )
         return None
 
     # ------------------------------------------------------------------
     # MCP result → Markdown formatters
     # ------------------------------------------------------------------
 
-    def _format_mcp_result_as_md(self, result: dict, tool_name: str) -> tuple[str, str | None]:
+    def _format_mcp_result_as_md(
+        self, result: dict, tool_name: str
+    ) -> tuple[str, str | None]:
         """
         Format raw MCP tool result as proper markdown matching agent output.
 
@@ -1340,7 +1390,9 @@ class ExecuteStepActivity(Activity):
         if isinstance(content, str):
             parts.append(f"\n{content}")
         elif isinstance(content, dict):
-            parts.append(f"\n```json\n{json.dumps(content, indent=2, default=str)}\n```")
+            parts.append(
+                f"\n```json\n{json.dumps(content, indent=2, default=str)}\n```"
+            )
         elif content is None:
             parts.append(f"\n{json.dumps(workflow, indent=2, default=str)}")
         else:
@@ -1449,7 +1501,9 @@ class ExecuteStepActivity(Activity):
         if isinstance(translation, str):
             parts.append(f"\n{translation}\n")
         elif isinstance(translation, dict):
-            parts.append(f"\n```json\n{json.dumps(translation, indent=2, default=str)}\n```\n")
+            parts.append(
+                f"\n```json\n{json.dumps(translation, indent=2, default=str)}\n```\n"
+            )
         else:
             parts.append(f"\n{json.dumps(workflow, indent=2, default=str)}\n")
 
@@ -1460,7 +1514,11 @@ class ExecuteStepActivity(Activity):
             return f"# Synthesis Report\n\n{workflow}"
 
         parts = ["# Synthesis Report\n"]
-        summary = workflow.get("summary") or workflow.get("synthesis") or workflow.get("report", "")
+        summary = (
+            workflow.get("summary")
+            or workflow.get("synthesis")
+            or workflow.get("report", "")
+        )
         findings = workflow.get("key_findings") or workflow.get("findings", [])
         recommendations = workflow.get("recommendations", [])
         conclusion = workflow.get("conclusion", "")
@@ -1490,7 +1548,9 @@ class ExecuteStepActivity(Activity):
             for k, v in workflow.items():
                 display_key = k.replace("_", " ").title()
                 if isinstance(v, (list, dict)):
-                    parts.append(f"## {display_key}\n\n```json\n{json.dumps(v, indent=2, default=str)}\n```\n")
+                    parts.append(
+                        f"## {display_key}\n\n```json\n{json.dumps(v, indent=2, default=str)}\n```\n"
+                    )
                 else:
                     parts.append(f"## {display_key}\n\n{v}\n")
 
@@ -1507,7 +1567,9 @@ class ExecuteStepActivity(Activity):
             for k, v in workflow.items():
                 display_key = k.replace("_", " ").title()
                 if isinstance(v, (list, dict)):
-                    parts.append(f"## {display_key}\n\n```json\n{json.dumps(v, indent=2, default=str)}\n```\n")
+                    parts.append(
+                        f"## {display_key}\n\n```json\n{json.dumps(v, indent=2, default=str)}\n```\n"
+                    )
                 elif isinstance(v, str) and len(v) > 200:
                     parts.append(f"## {display_key}\n\n{v}\n")
                 else:

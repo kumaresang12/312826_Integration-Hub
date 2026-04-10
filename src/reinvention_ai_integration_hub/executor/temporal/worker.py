@@ -17,9 +17,13 @@ import os
 
 from temporalio.client import Client
 from temporalio.worker import Worker
-from temporalio.worker.workflow_sandbox import SandboxedWorkflowRunner, SandboxRestrictions
+from temporalio.worker.workflow_sandbox import (
+    SandboxedWorkflowRunner,
+    SandboxRestrictions,
+)
 
 from .activities import resolve_and_execute_step
+from .planning_workflow import PlanningWorkflow
 from .workflow import JourneyExecutionWorkflow
 
 logger = logging.getLogger(__name__)
@@ -77,25 +81,43 @@ class EmbeddedTemporalWorker:
                         If *None* or empty, only the default queue is started.
         """
         if self._running:
-            logger.warning("Temporal worker is already running - ignoring duplicate start()")
+            logger.warning(
+                "Temporal worker is already running - ignoring duplicate start()"
+            )
             return
 
+        # Execution task queues (JourneyExecutionWorkflow)
         task_queues: list[str] = []
 
         # Default / fallback queue
         default_queue = os.getenv("EXECUTOR_TASK_QUEUE", "ih-tasks-default")
         task_queues.append(default_queue)
 
-        # Per-tenant queues
+        # Per-tenant execution queues
         if tenant_ids:
             for tid in tenant_ids:
                 queue_name = f"ih-tasks-{tid}"
                 if queue_name not in task_queues:
                     task_queues.append(queue_name)
 
+        # Planning task queues (PlanningWorkflow)
+        planning_queues: list[str] = []
+        default_planning_queue = os.getenv("PLANNING_TASK_QUEUE", "ih-planning-default")
+        planning_queues.append(default_planning_queue)
+
+        if tenant_ids:
+            for tid in tenant_ids:
+                queue_name = f"ih-planning-{tid}"
+                if queue_name not in planning_queues:
+                    planning_queues.append(queue_name)
+
         logger.info(
-            f"Starting Temporal workers on {len(task_queues)} task queue(s): "
+            f"Starting Temporal workers on {len(task_queues)} execution queue(s): "
             f"{', '.join(task_queues)}"
+        )
+        logger.info(
+            f"Starting Temporal workers on {len(planning_queues)} planning queue(s): "
+            f"{', '.join(planning_queues)}"
         )
 
         # Configure workflow sandbox to pass through modules that are only used in activities
@@ -146,22 +168,39 @@ class EmbeddedTemporalWorker:
         self._client = client
 
         for queue in task_queues:
-            self._start_worker_for_queue(queue)
+            self._start_worker_for_queue(queue, worker_type="execution")
+
+        for queue in planning_queues:
+            self._start_worker_for_queue(queue, worker_type="planning")
 
         self._running = True
         logger.info("All Temporal workers started")
 
-    def _start_worker_for_queue(self, queue: str) -> None:
+    def _start_worker_for_queue(
+        self, queue: str, worker_type: str = "execution"
+    ) -> None:
         """Spin up a single Worker + asyncio.Task for *queue* (internal, no-lock)."""
-        worker = Worker(
-            self._client,
-            task_queue=queue,
-            workflows=[JourneyExecutionWorkflow],
-            activities=[resolve_and_execute_step],
-            max_concurrent_activities=self._max_concurrent_activities,
-            max_concurrent_workflow_task_polls=self._max_concurrent_workflow_tasks,
-            workflow_runner=self._workflow_runner,
-        )
+        if worker_type == "planning":
+            # Planning workers only run PlanningWorkflow (no activities)
+            worker = Worker(
+                self._client,
+                task_queue=queue,
+                workflows=[PlanningWorkflow],
+                activities=[],
+                max_concurrent_workflow_task_polls=self._max_concurrent_workflow_tasks,
+                workflow_runner=self._workflow_runner,
+            )
+        else:
+            # Execution workers run JourneyExecutionWorkflow + activities
+            worker = Worker(
+                self._client,
+                task_queue=queue,
+                workflows=[JourneyExecutionWorkflow],
+                activities=[resolve_and_execute_step],
+                max_concurrent_activities=self._max_concurrent_activities,
+                max_concurrent_workflow_task_polls=self._max_concurrent_workflow_tasks,
+                workflow_runner=self._workflow_runner,
+            )
         self._workers.append(worker)
         task = asyncio.create_task(
             self._run_worker(worker, queue),
@@ -172,25 +211,35 @@ class EmbeddedTemporalWorker:
 
     async def ensure_queue(self, tenant_id: str) -> None:
         """
-        Ensure a worker is polling on the task queue for *tenant_id*.
+        Ensure workers are polling on the task queues for *tenant_id*.
 
         Called dynamically when a new tenant triggers their first workflow.
-        If the queue is already registered this is a no-op (O(1) set lookup).
+        If the queues are already registered this is a no-op (O(1) set lookup).
 
         Args:
-            tenant_id: Tenant identifier (queue becomes ``ih-tasks-{tenant_id}``)
+            tenant_id: Tenant identifier
         """
-        queue_name = f"ih-tasks-{tenant_id}"
-        if queue_name in self._registered_queues:
-            return
+        exec_queue = f"ih-tasks-{tenant_id}"
+        plan_queue = f"ih-planning-{tenant_id}"
+
         if not self._running or self._client is None:
             logger.warning(
-                f"Cannot register queue {queue_name}: worker not running or client missing"
+                "Cannot register queues for %s: worker not running or client missing",
+                tenant_id,
             )
             return
-        logger.info(f"Dynamically registering new Temporal worker for queue: {queue_name}")
-        self._start_worker_for_queue(queue_name)
-        logger.info(f"Worker for {queue_name} started dynamically")
+
+        if exec_queue not in self._registered_queues:
+            logger.info(
+                f"Dynamically registering execution worker for queue: {exec_queue}"
+            )
+            self._start_worker_for_queue(exec_queue, worker_type="execution")
+
+        if plan_queue not in self._registered_queues:
+            logger.info(
+                f"Dynamically registering planning worker for queue: {plan_queue}"
+            )
+            self._start_worker_for_queue(plan_queue, worker_type="planning")
 
     async def _run_worker(self, worker: Worker, queue_name: str) -> None:
         """
@@ -204,7 +253,9 @@ class EmbeddedTemporalWorker:
             logger.info(f"Temporal worker running on queue: {queue_name}")
             await worker.run()
         except asyncio.CancelledError:
-            logger.info(f"Temporal worker on {queue_name} cancelled - shutting down gracefully")
+            logger.info(
+                f"Temporal worker on {queue_name} cancelled - shutting down gracefully"
+            )
         except Exception:
             logger.exception(f"Temporal worker on {queue_name} crashed")
 

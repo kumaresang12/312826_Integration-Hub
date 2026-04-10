@@ -25,6 +25,7 @@ from .models import (
     StepEventType,
     StepResult,
 )
+
 # TODO - Market Research UMP - Demo (Not product due to scripted flow)
 from .mcp_tool_matcher import MCPToolMatcher
 
@@ -33,6 +34,7 @@ if str(src_dir) not in sys.path:
     sys.path.insert(0, str(src_dir))
 
 from models.tenant_config import TenantConfig
+from services.agent_registry_service import AgentRegistryService
 
 logger = logging.getLogger(__name__)
 
@@ -42,8 +44,9 @@ class StepExecutor:
     Sequential executor for normalized plans.
     Walks through steps one by one and executes them via activity.
 
-    Agent resolution is now embedded in the normalized plan via agent_metadata,
-    eliminating runtime database lookups during execution.
+    Agent configuration is hydrated from the AgentRegistryService at execution
+    time using the agentId stored in the slim execution payload. The registry
+    service maintains an in-memory cache (5-minute TTL) so lookups are fast.
 
     When migrating to Temporal:
     - Add @workflow.defn class decorator
@@ -68,6 +71,8 @@ class StepExecutor:
         self.activity = ExecuteStepActivity(tenant_config)
         # TODO - Market Research UMP - Demo (Not product due to scripted flow)
         self.tool_matcher = MCPToolMatcher(tenant_config=tenant_config)
+        # Registry service used to hydrate agent details from agentId at execution time
+        self._agent_registry = AgentRegistryService()
 
     async def execute(
         self,
@@ -136,7 +141,9 @@ class StepExecutor:
                         f"execution_mode={step.execution_mode}"
                     )
                 except Exception as e:
-                    logger.error(f"Failed to resolve agent for step {step.step_id}: {e}")
+                    logger.error(
+                        f"Failed to resolve agent for step {step.step_id}: {e}"
+                    )
                     # Build a stub result so the failure is counted and the error is surfaced
                     stub_result = StepResult(
                         step_id=step.step_id,
@@ -231,7 +238,9 @@ class StepExecutor:
             # Emit STEP_SKIPPED events for any steps that were never reached
             # (happens after an early break due to failure)
             for skipped_step in plan.steps[len(results) :]:
-                logger.info(f"Emitting skipped event for unreached step: {skipped_step.step_id}")
+                logger.info(
+                    f"Emitting skipped event for unreached step: {skipped_step.step_id}"
+                )
                 await on_step_event(
                     StepEvent(
                         type=StepEventType.STEP_SKIPPED,
@@ -244,7 +253,9 @@ class StepExecutor:
             total_duration_ms = int((time.time() - start_time) * 1000)
             completed_at = datetime.utcnow()
 
-            steps_completed = sum(1 for r in results if r.status == ExecutionStatus.SUCCESS)
+            steps_completed = sum(
+                1 for r in results if r.status == ExecutionStatus.SUCCESS
+            )
             steps_failed = sum(1 for r in results if r.status == ExecutionStatus.FAILED)
             steps_skipped = len(plan.steps) - len(results)
 
@@ -314,7 +325,9 @@ class StepExecutor:
             return execution_result
 
         except Exception as e:
-            logger.error(f"Execution {execution_id} failed with exception: {e}", exc_info=True)
+            logger.error(
+                f"Execution {execution_id} failed with exception: {e}", exc_info=True
+            )
 
             total_duration_ms = int((time.time() - start_time) * 1000)
 
@@ -330,8 +343,12 @@ class StepExecutor:
                 status=ExecutionStatus.FAILED,
                 steps=results,
                 total_duration_ms=total_duration_ms,
-                steps_completed=sum(1 for r in results if r.status == ExecutionStatus.SUCCESS),
-                steps_failed=sum(1 for r in results if r.status == ExecutionStatus.FAILED),
+                steps_completed=sum(
+                    1 for r in results if r.status == ExecutionStatus.SUCCESS
+                ),
+                steps_failed=sum(
+                    1 for r in results if r.status == ExecutionStatus.FAILED
+                ),
                 steps_skipped=len(plan.steps) - len(results),
                 error=str(e),
                 metadata={"execution_id": execution_id},
@@ -365,9 +382,7 @@ class StepExecutor:
         if tool_name:
             step.execution_mode = "mcp"
             step.mcp_tool_name = tool_name
-            logger.info(
-                f"[Tier-1 TOOL] step {step.step_id} -> MCP tool '{tool_name}'"
-            )
+            logger.info(f"[Tier-1 TOOL] step {step.step_id} -> MCP tool '{tool_name}'")
             return ResolvedAgent(
                 agent_id=f"mcp-tool:{tool_name}",
                 agent_name=f"MCP:{tool_name}",
@@ -384,11 +399,37 @@ class StepExecutor:
         )
         if agent_id:
             step.execution_mode = "agent"
-            
-            # Extract runtime configuration
+
+            # Hydrate full agent details from registry (slim payload only carries agentId).
+            # Falls back to whatever partial metadata exists in agent_metadata (legacy/test).
+            registry_agent = self._agent_registry.get_agent_by_id(agent_id)
+            if registry_agent:
+                logger.info(
+                    f"[Tier-2 AGENT] step {step.step_id} -> agent '{agent_id}' (hydrated from registry)"
+                )
+                return ResolvedAgent(
+                    agent_id=registry_agent.agent_id,
+                    agent_name=registry_agent.agent_name,
+                    agent_type=registry_agent.agent_type,
+                    provider=registry_agent.provider,
+                    runtime=registry_agent.runtime,
+                    api_base=registry_agent.url,
+                    api_endpoint=None,
+                    config={},
+                    skills=registry_agent.skills or [],
+                    supported_input_modes=registry_agent.supported_input_modes or [],
+                    supported_output_modes=registry_agent.supported_output_modes or [],
+                    description=registry_agent.description,
+                    version=registry_agent.version or "1.0.0",
+                    is_active=registry_agent.is_active,
+                )
+
+            # Registry miss — fall back to partial metadata embedded in payload (legacy)
+            logger.warning(
+                f"[Tier-2 AGENT] step {step.step_id}: agent '{agent_id}' not found in registry, "
+                "using embedded agent_metadata (legacy fallback)"
+            )
             runtime_config = step.agent_metadata.get("runtime")
-            
-            # For legacy compatibility, extract config from runtime.http_config if available
             agent_config = (
                 step.agent_metadata.get("config")
                 or step.agent_metadata.get("config_json")
@@ -400,9 +441,6 @@ class StepExecutor:
                 if http_config and not agent_config:
                     agent_config = http_config
 
-            logger.info(
-                f"[Tier-2 AGENT] step {step.step_id} -> agent '{agent_id}'"
-            )
             return ResolvedAgent(
                 agent_id=agent_id,
                 agent_name=(
@@ -422,15 +460,20 @@ class StepExecutor:
                     or "unknown"
                 ),
                 runtime=step.agent_metadata.get("runtime"),
-                api_base=step.agent_metadata.get("api_base") or step.agent_metadata.get("apiBase"),
-                api_endpoint=step.agent_metadata.get("api_endpoint") or step.agent_metadata.get("apiEndpoint"),
+                api_base=step.agent_metadata.get("api_base")
+                or step.agent_metadata.get("apiBase"),
+                api_endpoint=step.agent_metadata.get("api_endpoint")
+                or step.agent_metadata.get("apiEndpoint"),
                 config=agent_config,
                 skills=step.agent_metadata.get("skills", []),
-                supported_input_modes=step.agent_metadata.get("supported_input_modes") or step.agent_metadata.get("supportedInputModes", []),
-                supported_output_modes=step.agent_metadata.get("supported_output_modes") or step.agent_metadata.get("supportedOutputModes", []),
+                supported_input_modes=step.agent_metadata.get("supported_input_modes")
+                or step.agent_metadata.get("supportedInputModes", []),
+                supported_output_modes=step.agent_metadata.get("supported_output_modes")
+                or step.agent_metadata.get("supportedOutputModes", []),
                 description=step.agent_metadata.get("description"),
                 version=step.agent_metadata.get("version", "1.0.0"),
-                is_active=step.agent_metadata.get("is_active") or step.agent_metadata.get("isActive", True),
+                is_active=step.agent_metadata.get("is_active")
+                or step.agent_metadata.get("isActive", True),
             )
 
         # ── Tier 3: LLM fallback ─────────────────────────────────────

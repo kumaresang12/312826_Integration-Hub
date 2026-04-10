@@ -14,6 +14,9 @@ headers {
   tenant-id: ihtenant1
   accept: text/event-stream
   content-type: application/json
+  Authorization: Bearer {{token}}
+  x-productCaller: bruno-api-client
+  x-transactionId: {{$guid}}
 }
 
 body:json {

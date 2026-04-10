@@ -1,0 +1,26 @@
+meta {
+  name: List Agents
+  type: http
+  seq: 7
+}
+
+get {
+  url: http://localhost:8001/v1/agents?active_only=true
+  body: none
+  auth: none
+}
+
+params:query {
+  active_only: true
+}
+
+headers {
+  tenant-id: ihtenant1
+  accept: application/json
+  Authorization: Bearer {{token}}
+}
+
+settings {
+  encodeUrl: true
+  timeout: 0
+}

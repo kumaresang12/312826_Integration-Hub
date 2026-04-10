@@ -1,0 +1,22 @@
+meta {
+  name: List Models
+  type: http
+  seq: 6
+}
+
+get {
+  url: http://localhost:8001/v1/models
+  body: none
+  auth: none
+}
+
+headers {
+  tenant-id: ihtenant1
+  accept: application/json
+  Authorization: Bearer {{token}}
+}
+
+settings {
+  encodeUrl: true
+  timeout: 0
+}

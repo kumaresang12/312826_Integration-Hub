@@ -60,6 +60,10 @@ from services.document_retrieval_service import (
 )
 from services.form_metadata_extractor import FormMetadataExtractor
 from services.planning_service import PlanningService, WorkflowNotFoundError
+from services.temporal_planning_adapter import (
+    TemporalPlanningAdapter,
+    WorkflowNotFoundError as TemporalWorkflowNotFoundError,
+)
 from reinvention_ai_integration_hub.repositories.sqlalchemy_workflow_repository import (
     SQLAlchemyWorkflowRepository,
 )
@@ -137,7 +141,9 @@ class JourneyBuilderService:
         else:
             try:
                 self.workflow_repo = SQLAlchemyWorkflowRepository()
-                logger.info("[JOURNEY_BUILDER] SQLAlchemyWorkflowRepository initialized")
+                logger.info(
+                    "[JOURNEY_BUILDER] SQLAlchemyWorkflowRepository initialized"
+                )
             except Exception as e:
                 logger.warning(
                     "[JOURNEY_BUILDER] Failed to initialize SQLAlchemyWorkflowRepository, falling back to in-memory: %s",
@@ -278,9 +284,7 @@ class JourneyBuilderService:
             request.model = chosen_model
 
             # ── Project Context: parse, clean, inject metadata & retrieve docs ──
-            _project_ctx = ContextBuilderService.parse_project_context(
-                request.messages
-            )
+            _project_ctx = ContextBuilderService.parse_project_context(request.messages)
             if _project_ctx:
                 for _msg in request.messages:
                     if (
@@ -305,9 +309,7 @@ class JourneyBuilderService:
                         )
                     )
                     if _proj_doc_ctx:
-                        DocumentProcessor.inject_journey_context(
-                            request, _proj_doc_ctx
-                        )
+                        DocumentProcessor.inject_journey_context(request, _proj_doc_ctx)
 
             # ✅ Process documents if provided - retrieve from third-party API and inject
             # Pass tenant_config so document service can use tenant's LiteLLM for summarization
@@ -450,10 +452,18 @@ class JourneyBuilderService:
                 import time as _plan_time
 
                 _plan_start = _plan_time.time()
-                # Lazy init: PlanningService needs tenant_config, only available per-request
-                _planning_svc = PlanningService(
-                    tenant_config=tenant_config, repository=self.workflow_repo
-                )
+                # Lazy init: PlanningService needs tenant_config, only available per-request.
+                # When EXECUTOR_BACKEND=temporal, use TemporalPlanningAdapter so workflow
+                # state lives in Temporal (multi-container safe) instead of in-memory/_WORKFLOW_STORE.
+                _executor_backend_for_planning = os.getenv(
+                    "EXECUTOR_BACKEND", "local"
+                ).lower()
+                if _executor_backend_for_planning == "temporal":
+                    _planning_svc = TemporalPlanningAdapter(tenant_config=tenant_config)
+                else:
+                    _planning_svc = PlanningService(
+                        tenant_config=tenant_config, repository=self.workflow_repo
+                    )
 
                 # Clarification Q&A is now handled conversationally by journey_builder.md
                 # (no separate clarification handler needed — user answers flow through
@@ -533,8 +543,8 @@ class JourneyBuilderService:
                 _approval_wf_state = None
                 if _approval_wf_id:
                     try:
-                        _approval_wf_state = _planning_svc.get_workflow(
-                            _approval_wf_id
+                        _approval_wf_state = (
+                            await _planning_svc.get_workflow(_approval_wf_id)
                         ).state
                     except Exception:
                         pass
@@ -582,7 +592,9 @@ class JourneyBuilderService:
                         continue_with_replan = False
                         try:
                             if approval_intent == "approve":
-                                current_wf = _planning_svc.get_workflow(workflow_id)
+                                current_wf = await _planning_svc.get_workflow(
+                                    workflow_id
+                                )
                                 if current_wf.state != WorkflowState.PLAN_READY:
                                     err_text = (
                                         f"Cannot approve workflow `{workflow_id}` while in "
@@ -595,7 +607,7 @@ class JourneyBuilderService:
                                     yield "data: [DONE]\n\n"
                                     return
 
-                                wf = _planning_svc.approve(workflow_id)
+                                wf = await _planning_svc.approve(workflow_id)
 
                                 # Emit plan_approved agent_activity event
                                 yield _emitter.plan_approved()
@@ -649,9 +661,9 @@ class JourneyBuilderService:
                                     f"{payload_comment}"
                                 )
                             else:  # request_changes
-                                wf = _planning_svc.get_workflow(workflow_id)
+                                wf = await _planning_svc.get_workflow(workflow_id)
                                 if wf.state == WorkflowState.PLAN_READY:
-                                    wf = _planning_svc.reject(workflow_id)
+                                    wf = await _planning_svc.reject(workflow_id)
 
                                 last_user_msg = next(
                                     (
@@ -693,8 +705,8 @@ class JourneyBuilderService:
                         except (InvalidTransitionError, HubInvalidTransitionError):
                             current_state = "unknown"
                             try:
-                                current_state = _planning_svc.get_workflow(
-                                    workflow_id
+                                current_state = (
+                                    await _planning_svc.get_workflow(workflow_id)
                                 ).state.value
                             except Exception:
                                 pass
@@ -738,14 +750,14 @@ class JourneyBuilderService:
                 ) or self._active_planning_workflows.get(tenant_id)
                 if _guard_wf_id:
                     try:
-                        _guard_wf = _planning_svc.get_workflow(_guard_wf_id)
+                        _guard_wf = await _planning_svc.get_workflow(_guard_wf_id)
                         if _guard_wf.state == WorkflowState.PLAN_READY:
                             logger.info(
                                 "[PLANNING] PLAN_READY workflow %s — safety-net approving "
                                 "(deterministic gate should have caught this)",
                                 _guard_wf_id,
                             )
-                            _planning_svc.approve(_guard_wf_id)
+                            await _planning_svc.approve(_guard_wf_id)
                     except Exception:
                         pass  # workflow not found or wrong state — fall through
 
@@ -756,7 +768,7 @@ class JourneyBuilderService:
                 # auto-approve first then proceed to execution in a single turn.
                 if _guard_wf_id:
                     try:
-                        _exec_guard_wf = _planning_svc.get_workflow(_guard_wf_id)
+                        _exec_guard_wf = await _planning_svc.get_workflow(_guard_wf_id)
                         if _exec_guard_wf.state in (
                             WorkflowState.APPROVED,
                             WorkflowState.PLAN_READY,
@@ -780,7 +792,7 @@ class JourneyBuilderService:
                                 # "execute the plan" at the Review Gate).
                                 if _exec_guard_wf.state == WorkflowState.PLAN_READY:
                                     try:
-                                        _planning_svc.approve(_guard_wf_id)
+                                        await _planning_svc.approve(_guard_wf_id)
                                         logger.info(
                                             f"Auto-approved PLAN_READY workflow {_guard_wf_id} "
                                             f"(user expressed execution intent directly)"
@@ -1168,7 +1180,7 @@ class JourneyBuilderService:
                                     ):
                                         # Transition APPROVED → COMPLETE now that the full journey is confirmed
                                         try:
-                                            completed_wf = _planning_svc.complete(
+                                            completed_wf = await _planning_svc.complete(
                                                 _guard_wf_id
                                             )
                                             yield _exec_emitter.executing_completed(
@@ -1258,10 +1270,10 @@ class JourneyBuilderService:
                 _is_first_turn = False
                 if _existing_wf_id:
                     try:
-                        wf = _planning_svc.get_workflow(_existing_wf_id)
+                        wf = await _planning_svc.get_workflow(_existing_wf_id)
                         if wf.state == WorkflowState.COMPLETE:
                             # Prior journey is done — start fresh
-                            wf = _planning_svc.create_workflow(
+                            wf = await _planning_svc.create_workflow(
                                 goal=goal, tenant_id=tenant_id
                             )
                             _is_first_turn = True
@@ -1279,12 +1291,14 @@ class JourneyBuilderService:
                             )
                             _is_first_turn = True
                     except WorkflowNotFoundError:
-                        wf = _planning_svc.create_workflow(
+                        wf = await _planning_svc.create_workflow(
                             goal=goal, tenant_id=tenant_id
                         )
                         _is_first_turn = True
                 else:
-                    wf = _planning_svc.create_workflow(goal=goal, tenant_id=tenant_id)
+                    wf = await _planning_svc.create_workflow(
+                        goal=goal, tenant_id=tenant_id
+                    )
                     _is_first_turn = True
 
                 # Register this workflow as the active one for the tenant
@@ -1342,10 +1356,8 @@ class JourneyBuilderService:
                             and isinstance(_msg.content, str)
                             and "<!-- PROJECT_CONTEXT" in _msg.content
                         ):
-                            _msg.content = (
-                                ContextBuilderService.clean_project_context_from_content(
-                                    _msg.content
-                                )
+                            _msg.content = ContextBuilderService.clean_project_context_from_content(
+                                _msg.content
                             )
 
                     # Inject project metadata into system prompt (always)
@@ -1717,8 +1729,10 @@ class JourneyBuilderService:
 
                         if _final_payload:
                             _total_steps = len(_final_payload.get("matches", []))
-                            _planning_svc.store_execution_payload(wf.id, _final_payload)
-                            _planning_svc.attach_plan_and_ready(
+                            await _planning_svc.store_execution_payload(
+                                wf.id, _final_payload
+                            )
+                            await _planning_svc.attach_plan_and_ready(
                                 wf.id, plan=_validated_plan
                             )
 
@@ -2141,7 +2155,7 @@ class JourneyBuilderService:
                     ) or self._active_planning_workflows.get(tenant_id)
                     if _agentic_store_wf_id:
                         try:
-                            _planning_svc.store_execution_payload(
+                            await _planning_svc.store_execution_payload(
                                 _agentic_store_wf_id, execution_payload
                             )
                         except Exception as _store_err:
@@ -2278,13 +2292,19 @@ class JourneyBuilderService:
                     status_code=404, detail=f"Tenant not found: {tenant_id}"
                 )
 
-            _planning_svc = PlanningService(
-                tenant_config=tenant_config, repository=self.workflow_repo
-            )
+            _executor_backend_for_planning = os.getenv(
+                "EXECUTOR_BACKEND", "local"
+            ).lower()
+            if _executor_backend_for_planning == "temporal":
+                _planning_svc = TemporalPlanningAdapter(tenant_config=tenant_config)
+            else:
+                _planning_svc = PlanningService(
+                    tenant_config=tenant_config, repository=self.workflow_repo
+                )
 
             try:
-                wf = _planning_svc.get_workflow(workflow_id)
-            except WorkflowNotFoundError:
+                wf = await _planning_svc.get_workflow(workflow_id)
+            except (WorkflowNotFoundError, TemporalWorkflowNotFoundError):
                 raise HTTPException(
                     status_code=404, detail=f"Workflow {workflow_id} not found."
                 )
@@ -2451,7 +2471,7 @@ class JourneyBuilderService:
             _done = self._steps_completed_per_workflow.get(workflow_id, 0)
             if _total > 0 and _done >= _total and execution_counts.get("total_steps"):
                 try:
-                    completed_wf = _planning_svc.complete(workflow_id)
+                    completed_wf = await _planning_svc.complete(workflow_id)
                     yield _exec_emitter.executing_completed(
                         total_steps=execution_counts.get("total_steps", 0),
                     )

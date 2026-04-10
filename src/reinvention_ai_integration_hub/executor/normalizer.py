@@ -111,14 +111,18 @@ class PlanNormalizer:
         # Remap depends_on: the LLM matching service emits sanitized IDs (e.g. "step-1")
         # but step_id is the raw stepNumber (e.g. "Step: 1"). Build a reverse lookup so
         # dependency edges resolve correctly in the DAG.
-        sanitized_to_step_id = {self._sanitize_step_id(s.step_id): s.step_id for s in steps}
+        sanitized_to_step_id = {
+            self._sanitize_step_id(s.step_id): s.step_id for s in steps
+        }
         for s in steps:
             remapped = []
             for dep in s.depends_on:
                 if dep in sanitized_to_step_id:
                     remapped.append(sanitized_to_step_id[dep])
                 else:
-                    remapped.append(dep)  # already in raw format or unknown — pass through
+                    remapped.append(
+                        dep
+                    )  # already in raw format or unknown — pass through
             s.depends_on = remapped
 
         logger.info(f"Normalized {len(steps)} steps total")
@@ -146,9 +150,9 @@ class PlanNormalizer:
         step_number = match.get("stepNumber", "")
         step_name = match.get("step_name", "Unnamed Step")
 
-        # Extract full agent metadata from nested object
-        # This includes all fields needed for execution (runtime config, skills, etc.)
-        # Support both old format (agentMetadata) and new format (primaryAgent)
+        # Slim payload format: primaryAgent / agentMetadata carries only {"agentId": "..."}
+        # Full agent details are hydrated from the registry at execution time.
+        # Support both field names for backward compatibility.
         agent_meta = match.get("agentMetadata") or match.get("primaryAgent") or {}
 
         # TODO - Market Research UMP - Demo (Not product due to scripted flow)
@@ -167,7 +171,9 @@ class PlanNormalizer:
             step_id=step_number,  # Use raw step_number directly as step_id
             step_number=step_number,
             name=step_name,
-            description=match.get("step_description"),  # handle both camelCase and snake_case
+            description=match.get(
+                "step_description"
+            ),  # handle both camelCase and snake_case
             matched_agent_id=agent_meta.get("agentId"),
             matched_agent_name=agent_meta.get("agentName"),
             matched_agent_provider=agent_meta.get("provider"),
@@ -198,9 +204,12 @@ class PlanNormalizer:
         step_number = unassigned.get("stepNumber", "")
         step_name = unassigned.get("step_name", "Unnamed Step")
 
-        # Extract agent metadata provided by agent-matching service (for fallback agent)
-        # Support both old format (agentMetadata) and new format (primaryAgent)
-        agent_meta = unassigned.get("agentMetadata") or unassigned.get("primaryAgent") or {}
+        # Slim payload format: primaryAgent / agentMetadata carries only {"agentId": "..."}
+        # Full agent details are hydrated from the registry at execution time.
+        # Support both field names for backward compatibility.
+        agent_meta = (
+            unassigned.get("agentMetadata") or unassigned.get("primaryAgent") or {}
+        )
 
         # TODO - Market Research UMP - Demo (Not product due to scripted flow)
         # Extract toolMetadata for MCP tool execution (market-research demo)
@@ -221,7 +230,9 @@ class PlanNormalizer:
             matched_agent_id=agent_meta.get("agentId"),
             matched_agent_name=agent_meta.get("agentName"),
             matched_agent_provider=agent_meta.get("provider"),
-            justification=unassigned.get("justification", "Agent assigned by matching service"),
+            justification=unassigned.get(
+                "justification", "Agent assigned by matching service"
+            ),
             phase=unassigned.get("phase"),
             depends_on=unassigned.get("dependsOn") or [],
             is_parallelizable=unassigned.get("isParallelizable", True),
