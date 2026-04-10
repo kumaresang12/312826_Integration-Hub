@@ -265,6 +265,7 @@ class ContextBuilderService:
         tenant_config: Optional[TenantConfig] = None,
         transaction_id: str | None = None,
         product_caller: str | None = None,
+        activity_log=None,  # RequestActivityLog | None
     ) -> ContextBuildResult:
         """Retrieve and format journey context from Enterprise Memory with metadata.
 
@@ -320,6 +321,14 @@ class ContextBuilderService:
             logger.info(
                 "[CONTEXT_BUILDER] No context retrieved from any source (reason=%s)", reason
             )
+            if activity_log is not None:
+                from helpers.request_activity_log import ActivityCategory
+                _em_msg = (
+                    "Enterprise Memory unavailable — using model knowledge"
+                    if reason == "em_unreachable"
+                    else "No matching content found in Enterprise Memory"
+                )
+                activity_log.add(ActivityCategory.EM_RETRIEVAL, _em_msg)
             return ContextBuildResult(retrieval_failed=True, retrieval_failure_reason=reason)
 
         formatted, condensed_steps = await self._format_context(usable_results, tenant_config, phase=phase)
@@ -328,6 +337,23 @@ class ContextBuilderService:
             len(usable_results),
             len(formatted),
         )
+
+        if activity_log is not None:
+            from helpers.request_activity_log import ActivityCategory
+            _source_names = ", ".join(
+                r.source_name for r in usable_results if r.source_name
+            ) or "Enterprise Memory"
+            _total_chunks = sum(len(r.chunks) for r in usable_results)
+            activity_log.add(
+                ActivityCategory.EM_RETRIEVAL,
+                f"Retrieved {_total_chunks} chunk(s) from Enterprise Memory "
+                f"({len(formatted):,} chars, collection: {_source_names})",
+            )
+            if condensed_steps:
+                activity_log.add(
+                    ActivityCategory.CONTEXT,
+                    f"Synthesised {len(condensed_steps)} condensed steps from journey knowledge",
+                )
 
         # Extract Method One metadata from the first result that has sa_plan
         has_sa_plan = False

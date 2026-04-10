@@ -512,6 +512,7 @@ class SingleShotAgentMatcher:
         steps: Sequence[WorkflowStep],
         *,
         model_override: str | None = None,
+        activity_log=None,  # RequestActivityLog | None
     ) -> HybridAgentMatcherResult:
         """
         Perform single-shot LLM agent matching for all workflow steps.
@@ -725,6 +726,15 @@ class SingleShotAgentMatcher:
                     )
 
             matches.append(match)
+
+        if activity_log is not None:
+            from helpers.request_activity_log import ActivityCategory
+            _distinct_agents = len({m.agent.agent_id for m in matches if m.agent})
+            activity_log.add(
+                ActivityCategory.AGENT_MATCHING,
+                f"Matched {len(matches)} step(s) to {_distinct_agents} distinct agent(s) "
+                f"using {self.model_name}",
+            )
 
         return HybridAgentMatcherResult(
             matches=matches,

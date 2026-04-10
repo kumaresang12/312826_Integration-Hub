@@ -34,6 +34,7 @@ from helpers.claude_skill_loader import load_journey_builder_skill
 from helpers.event_builder import EventBuilder, TaskResponse, TaskType
 from helpers.metadata_builder import MetadataBuilder
 from helpers.stream_response_builder import StreamResponseBuilder, stream_summarize_thinking
+from helpers.request_activity_log import RequestActivityLog, ActivityCategory
 from models.chat_completion import (
     AgenticState,
     ChatCompletionRequest,
@@ -166,6 +167,7 @@ class JourneyBuilderService:
         tenant_config: Optional["TenantConfig"] = None,
         transaction_id: str | None = None,
         product_caller: str | None = None,
+        activity_log=None,  # RequestActivityLog | None
     ) -> ContextBuildResult | None:
         """Retrieve journey context from Enterprise Memory and inject into the request.
 
@@ -185,6 +187,7 @@ class JourneyBuilderService:
                 subject_token=subject_token,
                 tenant_config=tenant_config,
                 transaction_id=transaction_id,
+                activity_log=activity_log,
                 product_caller=product_caller,
             )
             if context_result.formatted_context:
@@ -410,6 +413,9 @@ class JourneyBuilderService:
                 import time as _plan_time
 
                 _plan_start = _plan_time.time()
+                # Per-request activity log — collects facts from services for
+                # the thinking summarizer (EM retrieval, model routing, etc.)
+                _activity_log = RequestActivityLog()
                 # Lazy init: PlanningService needs tenant_config, only available per-request
                 _planning_svc = PlanningService(
                     tenant_config=tenant_config, repository=self.workflow_repo
@@ -1243,6 +1249,7 @@ class JourneyBuilderService:
                     tenant_config=tenant_config,
                     transaction_id=transaction_id,
                     product_caller=product_caller,
+                    activity_log=_activity_log,
                 )
 
                 # If indicative_journey and Method1 did not return a valid sa_plan,
@@ -1365,6 +1372,7 @@ class JourneyBuilderService:
                     transaction_id=transaction_id,
                     product_caller=product_caller,
                     include_mcp_tools=not _replan_mode and not _skip_mcp_for_method1,
+                    activity_log=_activity_log,
                 )
                 if _replan_mode:
                     logger.info(
@@ -1409,6 +1417,7 @@ class JourneyBuilderService:
                                         _pending_thinking,
                                         litellm_base_url=tenant_config.litellm_proxy_url,
                                         api_key=tenant_config.litellm_api_key or "",
+                                        activity_entries=_activity_log.drain(),
                                     ):
                                         yield _response_builder.format_sse_event(
                                             {
@@ -1451,6 +1460,7 @@ class JourneyBuilderService:
                         _pending_thinking_final,
                         litellm_base_url=tenant_config.litellm_proxy_url,
                         api_key=tenant_config.litellm_api_key or "",
+                        activity_entries=_activity_log.drain(),
                     ):
                         yield _response_builder.format_sse_event(
                             {
@@ -1546,6 +1556,7 @@ class JourneyBuilderService:
                         plan_steps=plan_steps,
                         workflow_id=wf.id,
                         tenant_id=tenant_id,
+                        activity_log=_activity_log,
                     )
 
                 if wf.state == WorkflowState.THINKING:
@@ -2014,7 +2025,7 @@ class JourneyBuilderService:
                     async def run_parsing():
                         try:
                             result = await self._parse_workflow_plan_from_content(
-                                content, tenant_id, on_parsing_event=on_parsing_event
+                                content, tenant_id, on_parsing_event=on_parsing_event, activity_log=_activity_log
                             )
                             await parsing_event_queue.put({"_DONE_": True})  # Sentinel
                             return result
@@ -2120,6 +2131,7 @@ class JourneyBuilderService:
                     request.model,
                     chat_id=request.chat_id,
                     conversation_messages=request.messages,  # ✅ Pass conversation for stateless step tracking
+                    activity_log=_activity_log,
                 ):
                     yield chunk
 
@@ -2149,6 +2161,7 @@ class JourneyBuilderService:
                     tenant_config=tenant_config,
                     transaction_id=transaction_id,
                     product_caller=product_caller,
+                    activity_log=_activity_log,
                 )
 
                 # ✅ Create StreamResponseBuilder to handle metadata injection
@@ -2171,6 +2184,7 @@ class JourneyBuilderService:
                     raw_stream,
                     litellm_base_url=tenant_config.litellm_proxy_url,
                     litellm_api_key=tenant_config.litellm_api_key or "",
+                    activity_log=_activity_log,
                 ):
                     yield chunk
 
@@ -2459,10 +2473,10 @@ class JourneyBuilderService:
         return self._plan_parser.render_plan_markdown(wf)
 
     async def _run_agent_matching_for_workflow(
-        self, wf, tenant_id: str
+        self, wf, tenant_id: str, activity_log=None
     ) -> tuple[dict | None, int, int]:
         """Build step payload from workflow plan and run hybrid agent matching."""
-        return await self._plan_parser.run_agent_matching_for_workflow(wf, tenant_id)
+        return await self._plan_parser.run_agent_matching_for_workflow(wf, tenant_id, activity_log=activity_log)
 
     def _build_workflow_state_transition_event(
         self,
@@ -2708,10 +2722,11 @@ class JourneyBuilderService:
         content: str,
         tenant_id: str,
         on_parsing_event: Callable[[str, dict], Awaitable[None]] | None = None,
+        activity_log=None,
     ) -> dict | None:
         """Parse LLM text to detect a workflow plan and assign agents."""
         return await self._plan_parser.parse_workflow_plan_from_content(
-            content, tenant_id, on_parsing_event
+            content, tenant_id, on_parsing_event, activity_log=activity_log
         )
 
     def _construct_narrative_with_real_agents(
@@ -2730,10 +2745,11 @@ class JourneyBuilderService:
         tenant_id: str,
         model: str,
         accumulated_matches: list,
+        activity_log=None,
     ) -> dict:
         """Run agent matching for the step described in a context event."""
         return await self._plan_parser.match_agent_for_context_event(
-            context_event, tenant_id, model, accumulated_matches
+            context_event, tenant_id, model, accumulated_matches, activity_log=activity_log
         )
 
     async def _convert_response_to_stream(
@@ -2745,6 +2761,7 @@ class JourneyBuilderService:
         model: str,
         chat_id: str | None = None,
         conversation_messages: list | None = None,
+        activity_log=None,
     ) -> AsyncIterator[str]:
         """
         Convert a ChatCompletionResponse to SSE stream chunks
@@ -3086,6 +3103,7 @@ class JourneyBuilderService:
                 tenant_id=tenant_id,
                 model=model,
                 accumulated_matches=accumulated_matches,
+                activity_log=activity_log,
             )
 
         # ── Step 3: Emit the final context event (once at end) ──
