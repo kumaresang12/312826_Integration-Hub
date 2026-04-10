@@ -479,6 +479,15 @@ def _build_resume_checkpoint(
     )
 
 
+def _hitl_response_decision(response: Any) -> str | None:
+    """Extract the decision field from local and Temporal HITL responses."""
+    if response is None:
+        return None
+    if isinstance(response, dict):
+        return response.get("decision")
+    return getattr(response, "decision", None)
+
+
 class Activity(ABC):
     """
     Abstract base class for activities.
@@ -1216,6 +1225,12 @@ class ExecuteStepActivity(Activity):
                 if list_hitl_ctx:
                     list_hitl_ctx["tool_index"] = idx
                     response = await self._hitl_pause(context, list_hitl_ctx)
+                    if _hitl_response_decision(response) == "skip":
+                        logger.info(
+                            f"[HITL] LIST_SELECTION skipped for tool '{current_tool}' — advancing"
+                        )
+                        _prev_raw_result = None
+                        continue
                     if response and response.selected_value is not None:
                         selected_value = response.selected_value
                         logger.info(
@@ -1282,6 +1297,12 @@ class ExecuteStepActivity(Activity):
                     "missing_params": llm_missing_fields,
                 }
                 response = await self._hitl_pause(context, missing_hitl_ctx)
+                if _hitl_response_decision(response) == "skip":
+                    logger.info(
+                        f"[HITL] MISSING_INPUT skipped for tool '{current_tool}' — advancing"
+                    )
+                    _prev_raw_result = None
+                    continue
                 if response:
                     provided = getattr(response, "provided_inputs", None) or {}
                     if isinstance(provided, dict):
@@ -1318,6 +1339,12 @@ class ExecuteStepActivity(Activity):
                 response = await self._hitl_pause(context, hitl_ctx)
 
                 if response:
+                    if _hitl_response_decision(response) == "skip":
+                        logger.info(
+                            f"[HITL] {scenario} skipped for tool '{current_tool}' — advancing"
+                        )
+                        _prev_raw_result = None
+                        continue
                     if scenario == HITLScenario.APPROVAL:
                         if response.decision in ("rejected", "abort"):
                             logger.info(
