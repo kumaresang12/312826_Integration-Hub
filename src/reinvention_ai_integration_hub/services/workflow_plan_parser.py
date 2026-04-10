@@ -198,7 +198,7 @@ class WorkflowPlanParser:
         return "".join(lines)
 
     async def run_agent_matching_for_workflow(
-        self, wf, tenant_id: str, activity_log=None
+        self, wf, tenant_id: str
     ) -> tuple[dict | None, int, int]:
         """Build step payload from workflow plan and run hybrid agent matching."""
         steps_array: list[dict] = []
@@ -228,7 +228,6 @@ class WorkflowPlanParser:
                 workflow_payload=steps_array,
                 tenant_id=tenant_id,
                 model_name=os.getenv("CHAT_MODEL", "gpt-5-mini"),
-                activity_log=activity_log,
             )
         )
 
@@ -347,7 +346,6 @@ class WorkflowPlanParser:
         content: str,
         tenant_id: str,
         on_parsing_event: Callable[[str, dict], Awaitable[None]] | None = None,
-        activity_log=None,
     ) -> dict | None:
         """
         Parse the LLM's text content to detect a workflow plan and use WorkflowMatchingService
@@ -508,7 +506,6 @@ class WorkflowPlanParser:
                     workflow_payload=steps_array,
                     tenant_id=tenant_id,
                     model_name=os.getenv("CHAT_MODEL", "gpt-5-mini"),
-                    activity_log=activity_log,
                 )
             )
 
@@ -665,7 +662,7 @@ class WorkflowPlanParser:
         return constructed_response
 
     async def run_agent_matching_and_embed(
-        self, plan_steps: list[dict], workflow_id: str, tenant_id: str, activity_log=None
+        self, plan_steps: list[dict], workflow_id: str, tenant_id: str
     ) -> tuple[dict | None, str | None]:
         """Run agent matching and return (payload_dict, hidden_comment_str)."""
         try:
@@ -747,7 +744,6 @@ class WorkflowPlanParser:
                     workflow_payload=plan_steps,
                     tenant_id=tenant_id,
                     model_name=os.getenv("CHAT_MODEL", "gpt-5-mini"),
-                    activity_log=activity_log,
                 )
             )
             
@@ -792,7 +788,6 @@ class WorkflowPlanParser:
         tenant_id: str,
         model: str,
         accumulated_matches: list,
-        activity_log=None,
     ) -> dict:
         """
         Run agent matching for the step described in a context event.
@@ -821,7 +816,6 @@ class WorkflowPlanParser:
                 workflow_payload=[workflow_step],
                 tenant_id=tenant_id,
                 model_name=model,
-                activity_log=activity_log,
             )
             if step_matches.get("matches"):
                 accumulated_matches.extend(step_matches["matches"])

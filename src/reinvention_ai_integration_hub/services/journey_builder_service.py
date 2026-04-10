@@ -83,6 +83,39 @@ logger.info("Journey Builder skill loaded from skills/journey_builder.md")
 logger.info(f"Skill size: {len(MCP_PASSTHROUGH_PROMPT)} characters")
 
 
+def _build_agent_assignment_hint(payload: dict) -> str:
+    """Build a human-readable agent-assignment line for the thinking panel.
+
+    Groups matches by primary agent name and lists the step names each agent
+    is handling.  Returns an empty string when there are no matches.
+
+    Example output::
+
+        Assigning specialist agents — Journey Architect handling Assess Current
+        State, Define Target Architecture; Change Expert handling Stakeholder
+        Alignment...
+    """
+    matches = payload.get("matches", [])
+    if not matches:
+        return ""
+
+    agent_steps: dict[str, list[str]] = {}
+    for m in matches:
+        agent_name = (m.get("primaryAgent") or {}).get("agentName") or "Assigned Agent"
+        step_name = m.get("stepName") or m.get("step_name") or ""
+        agent_steps.setdefault(agent_name, []).append(step_name)
+
+    parts = []
+    for agent_name, steps in list(agent_steps.items())[:5]:
+        step_list = ", ".join(s for s in steps[:3] if s)
+        suffix = "..." if len(steps) > 3 else ""
+        parts.append(f"{agent_name} handling {step_list}{suffix}")
+
+    if not parts:
+        return ""
+    return "Assigning specialist agents — " + "; ".join(parts) + "..."
+
+
 class JourneyBuilderService:
     """
     Facade for journey building with MCP backend and tenant configuration.
@@ -167,7 +200,6 @@ class JourneyBuilderService:
         tenant_config: Optional["TenantConfig"] = None,
         transaction_id: str | None = None,
         product_caller: str | None = None,
-        activity_log=None,  # RequestActivityLog | None
     ) -> ContextBuildResult | None:
         """Retrieve journey context from Enterprise Memory and inject into the request.
 
@@ -187,7 +219,6 @@ class JourneyBuilderService:
                 subject_token=subject_token,
                 tenant_config=tenant_config,
                 transaction_id=transaction_id,
-                activity_log=activity_log,
                 product_caller=product_caller,
             )
             if context_result.formatted_context:
@@ -416,6 +447,17 @@ class JourneyBuilderService:
                 # Per-request activity log — collects facts from services for
                 # the thinking summarizer (EM retrieval, model routing, etc.)
                 _activity_log = RequestActivityLog()
+                from helpers.event_bus import EventBus
+                EventBus.setup_request(_activity_log)
+                # Capture the user's intent as the first log entry so the
+                # summarizer can anchor the narrative on the actual request.
+                _last_user_msg = next(
+                    (m.content for m in reversed(request.messages) if m.role == "user"), ""
+                ) or ""
+                EventBus.publish(
+                    ActivityCategory.REQUEST_INTENT,
+                    _last_user_msg[:80].strip(),
+                )
                 # Lazy init: PlanningService needs tenant_config, only available per-request
                 _planning_svc = PlanningService(
                     tenant_config=tenant_config, repository=self.workflow_repo
@@ -1249,7 +1291,6 @@ class JourneyBuilderService:
                     tenant_config=tenant_config,
                     transaction_id=transaction_id,
                     product_caller=product_caller,
-                    activity_log=_activity_log,
                 )
 
                 # If indicative_journey and Method1 did not return a valid sa_plan,
@@ -1372,7 +1413,6 @@ class JourneyBuilderService:
                     transaction_id=transaction_id,
                     product_caller=product_caller,
                     include_mcp_tools=not _replan_mode and not _skip_mcp_for_method1,
-                    activity_log=_activity_log,
                 )
                 if _replan_mode:
                     logger.info(
@@ -1556,7 +1596,6 @@ class JourneyBuilderService:
                         plan_steps=plan_steps,
                         workflow_id=wf.id,
                         tenant_id=tenant_id,
-                        activity_log=_activity_log,
                     )
 
                 if wf.state == WorkflowState.THINKING:
@@ -1635,6 +1674,15 @@ class JourneyBuilderService:
                                 wf.id,
                                 len(_draft_payload.get("matches", [])),
                             )
+                            # Emit a direct agent-assignment hint into the thinking panel.
+                            # This fires after matching completes (too late for the summarizer)
+                            # so we hand-format it as a reasoning_content SSE event here.
+                            _agent_hint = _build_agent_assignment_hint(_draft_payload)
+                            if _agent_hint:
+                                yield _response_builder.format_sse_event({
+                                    "type": "reasoning_content",
+                                    "content": _agent_hint + "\n",
+                                })
                         yield _emitter.thinking_in_progress()
 
                     elif _plan_steps_current:
@@ -1691,6 +1739,13 @@ class JourneyBuilderService:
                         if _final_payload:
                             yield _emitter.thinking_completed()
                             _total_steps = len(_final_payload.get("matches", []))
+                            # Emit a direct agent-assignment hint into the thinking panel.
+                            _agent_hint = _build_agent_assignment_hint(_final_payload)
+                            if _agent_hint:
+                                yield _response_builder.format_sse_event({
+                                    "type": "reasoning_content",
+                                    "content": _agent_hint + "\n",
+                                })
                             _planning_svc.store_execution_payload(wf.id, _final_payload)
                             
                             # Always stay in THINKING state and skip Planning/Plan Ready SSE.
@@ -2025,7 +2080,7 @@ class JourneyBuilderService:
                     async def run_parsing():
                         try:
                             result = await self._parse_workflow_plan_from_content(
-                                content, tenant_id, on_parsing_event=on_parsing_event, activity_log=_activity_log
+                                content, tenant_id, on_parsing_event=on_parsing_event
                             )
                             await parsing_event_queue.put({"_DONE_": True})  # Sentinel
                             return result
@@ -2131,7 +2186,6 @@ class JourneyBuilderService:
                     request.model,
                     chat_id=request.chat_id,
                     conversation_messages=request.messages,  # ✅ Pass conversation for stateless step tracking
-                    activity_log=_activity_log,
                 ):
                     yield chunk
 
@@ -2161,7 +2215,6 @@ class JourneyBuilderService:
                     tenant_config=tenant_config,
                     transaction_id=transaction_id,
                     product_caller=product_caller,
-                    activity_log=_activity_log,
                 )
 
                 # ✅ Create StreamResponseBuilder to handle metadata injection
@@ -2184,7 +2237,6 @@ class JourneyBuilderService:
                     raw_stream,
                     litellm_base_url=tenant_config.litellm_proxy_url,
                     litellm_api_key=tenant_config.litellm_api_key or "",
-                    activity_log=_activity_log,
                 ):
                     yield chunk
 
@@ -2473,10 +2525,10 @@ class JourneyBuilderService:
         return self._plan_parser.render_plan_markdown(wf)
 
     async def _run_agent_matching_for_workflow(
-        self, wf, tenant_id: str, activity_log=None
+        self, wf, tenant_id: str
     ) -> tuple[dict | None, int, int]:
         """Build step payload from workflow plan and run hybrid agent matching."""
-        return await self._plan_parser.run_agent_matching_for_workflow(wf, tenant_id, activity_log=activity_log)
+        return await self._plan_parser.run_agent_matching_for_workflow(wf, tenant_id)
 
     def _build_workflow_state_transition_event(
         self,
@@ -2722,11 +2774,10 @@ class JourneyBuilderService:
         content: str,
         tenant_id: str,
         on_parsing_event: Callable[[str, dict], Awaitable[None]] | None = None,
-        activity_log=None,
     ) -> dict | None:
         """Parse LLM text to detect a workflow plan and assign agents."""
         return await self._plan_parser.parse_workflow_plan_from_content(
-            content, tenant_id, on_parsing_event, activity_log=activity_log
+            content, tenant_id, on_parsing_event
         )
 
     def _construct_narrative_with_real_agents(
@@ -2745,11 +2796,10 @@ class JourneyBuilderService:
         tenant_id: str,
         model: str,
         accumulated_matches: list,
-        activity_log=None,
     ) -> dict:
         """Run agent matching for the step described in a context event."""
         return await self._plan_parser.match_agent_for_context_event(
-            context_event, tenant_id, model, accumulated_matches, activity_log=activity_log
+            context_event, tenant_id, model, accumulated_matches
         )
 
     async def _convert_response_to_stream(
@@ -2761,7 +2811,6 @@ class JourneyBuilderService:
         model: str,
         chat_id: str | None = None,
         conversation_messages: list | None = None,
-        activity_log=None,
     ) -> AsyncIterator[str]:
         """
         Convert a ChatCompletionResponse to SSE stream chunks
@@ -3103,7 +3152,6 @@ class JourneyBuilderService:
                 tenant_id=tenant_id,
                 model=model,
                 accumulated_matches=accumulated_matches,
-                activity_log=activity_log,
             )
 
         # ── Step 3: Emit the final context event (once at end) ──

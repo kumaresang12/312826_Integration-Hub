@@ -22,6 +22,7 @@ from enum import Enum
 
 
 class ActivityCategory(str, Enum):
+    REQUEST_INTENT  = "REQUEST_INTENT"
     EM_RETRIEVAL    = "EM_RETRIEVAL"
     CONTEXT         = "CONTEXT"
     MODEL_ROUTING   = "MODEL_ROUTING"
@@ -66,6 +67,22 @@ class RequestActivityLog:
 
     def __len__(self) -> int:
         return len(self._entries)
+
+    # ------------------------------------------------------------------
+    # Subscriber interface — implements the EventBus subscriber contract.
+    # Allows RequestActivityLog to be passed to EventBus.subscribe() in
+    # future when a list-of-subscribers model is needed.
+    # ------------------------------------------------------------------
+
+    def on_event(
+        self,
+        category: ActivityCategory,
+        message: str,
+        outcome: str | None = None,
+        metadata: dict | None = None,
+    ) -> None:
+        """EventBus subscriber entry point — delegates to add()."""
+        self.add(category, message, outcome=outcome, metadata=metadata)
 
     @staticmethod
     def format_for_prompt(entries: list[ActivityEntry]) -> str:

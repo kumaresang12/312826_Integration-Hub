@@ -20,6 +20,26 @@ from helpers.metadata_builder import MetadataBuilder
 
 logger = logging.getLogger(__name__)
 
+# Categories whose entries are forwarded to the thinking summarizer.
+# MODEL_ROUTING, MCP_DISCOVERY, and AGENT_MATCHING are intentionally excluded:
+# routing/tool-discovery details are noise for the narrative, and agent
+# matching data arrives too late to reach the summarizer anyway.
+_SUMMARIZER_CATEGORIES: frozenset | None = None
+
+
+def _get_summarizer_categories():
+    """Lazy-load to avoid circular import at module level."""
+    global _SUMMARIZER_CATEGORIES
+    if _SUMMARIZER_CATEGORIES is None:
+        from helpers.request_activity_log import ActivityCategory
+        _SUMMARIZER_CATEGORIES = frozenset({
+            ActivityCategory.REQUEST_INTENT,
+            ActivityCategory.EM_RETRIEVAL,
+            ActivityCategory.CONTEXT,
+        })
+    return _SUMMARIZER_CATEGORIES
+
+
 _THINKING_SUMMARY_SYSTEM_PROMPT = (
     "You are a UX writing assistant. The user is watching a real-time 'Thinking...' panel "
     "while an AI assistant reasons through their request. Your job is to write 3–5 short, "
@@ -31,8 +51,13 @@ _THINKING_SUMMARY_SYSTEM_PROMPT = (
     "Treat these as ground truth; numbers, names, and counts are exact.\n"
     "2. RAW REASONING — the AI's chain of thought about the user's actual problem.\n\n"
     "How to write each line:\n"
-    "- Use a fact (in seq order) as the anchor (the 'what') and extend it with reasoning "
-    "context (the 'why' — what that means for the user's specific problem).\n"
+    "- If a REQUEST_INTENT entry (seq=1) is present, open the first line by grounding the "
+    "narrative in what the user actually asked — use their words or a close paraphrase. "
+    "Example: if the intent is 'build an AI governance framework for financial services', "
+    "open with 'Unpacking the AI governance brief for financial services to understand "
+    "which maturity dimensions matter most here...'\n"
+    "- Use each subsequent fact (in seq order) as the anchor (the 'what') and extend it "
+    "with reasoning context (the 'why' — what that means for the user's specific problem).\n"
     "- Follow seq order so the lines flow causally: earlier facts set up the scene, "
     "later facts resolve it.\n"
     "- Example: instead of 'Pulling 3 chunks from Enterprise Memory.' then separately "
@@ -918,7 +943,6 @@ class StreamResponseBuilder:
         raw_stream: AsyncIterator[str],
         litellm_base_url: str = "",
         litellm_api_key: str = "",
-        activity_log=None,  # RequestActivityLog | None
     ) -> AsyncIterator[str]:
         """
         Wrap a raw SSE stream and inject journey building context events
@@ -934,8 +958,6 @@ class StreamResponseBuilder:
             raw_stream: Raw SSE stream from LLM
             litellm_base_url: LiteLLM proxy URL for thinking summarization
             litellm_api_key: API key for the proxy
-            activity_log: Optional RequestActivityLog — drained once at summarization
-                time to enrich the thinking summary with concrete system facts.
 
         Yields:
             Formatted SSE events including journey context events
@@ -983,7 +1005,13 @@ class StreamResponseBuilder:
                         # None, e.g. partial tool-call buffering).
                         _pending = self.get_pending_thinking_summary()
                         if _pending and litellm_base_url:
-                            _activity_entries = activity_log.drain() if activity_log else []
+                            from helpers.event_bus import EventBus
+                            _log = EventBus.get_activity_log()
+                            _summarizer_cats = _get_summarizer_categories()
+                            _activity_entries = [
+                                e for e in (_log.drain() if _log else [])
+                                if e.category in _summarizer_cats
+                            ]
                             async for _summary_chunk in stream_summarize_thinking(
                                 _pending,
                                 litellm_base_url=litellm_base_url,
@@ -1026,7 +1054,13 @@ class StreamResponseBuilder:
 
             _pending_final = self.get_pending_thinking_summary()
             if _pending_final and litellm_base_url:
-                _activity_entries_final = activity_log.drain() if activity_log else []
+                from helpers.event_bus import EventBus
+                _log = EventBus.get_activity_log()
+                _summarizer_cats = _get_summarizer_categories()
+                _activity_entries_final = [
+                    e for e in (_log.drain() if _log else [])
+                    if e.category in _summarizer_cats
+                ]
                 async for _summary_chunk in stream_summarize_thinking(
                     _pending_final,
                     litellm_base_url=litellm_base_url,

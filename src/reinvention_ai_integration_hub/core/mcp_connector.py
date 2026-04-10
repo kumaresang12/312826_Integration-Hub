@@ -207,7 +207,6 @@ class MCPConnector:
         transaction_id: str | None = None,
         product_caller: str | None = None,
         include_mcp_tools: bool = True,
-        activity_log=None,  # RequestActivityLog | None
     ):
         """
         Initialize MCP Connector
@@ -219,7 +218,6 @@ class MCPConnector:
             include_mcp_tools: Whether to inject MCP tools into the payload.
                 Set to False for pure text-in/JSON-out calls (e.g. agent matching)
                 to avoid unnecessary token overhead and latency.
-            activity_log: Optional RequestActivityLog for enriching the thinking summary.
         """
         self.tenant_config = tenant_config
         self.proxy_url = tenant_config.litellm_proxy_url.rstrip("/")
@@ -228,7 +226,6 @@ class MCPConnector:
         self.transaction_id = transaction_id
         self.product_caller = product_caller
         self.include_mcp_tools = include_mcp_tools
-        self.activity_log = activity_log
         self.timeout = 120  # Default timeout in seconds for HTTP requests
 
         logger.info(
@@ -360,9 +357,10 @@ class MCPConnector:
                 f"MCP tool registry refreshed: {len(openai_tools)} tool(s) "
                 f"from {len(servers)} server(s) — {tool_names}"
             )
-            if self.activity_log is not None and openai_tools:
+            if openai_tools:
+                from helpers.event_bus import EventBus
                 from helpers.request_activity_log import ActivityCategory
-                self.activity_log.add(
+                EventBus.publish(
                     ActivityCategory.MCP_DISCOVERY,
                     f"Discovered {len(openai_tools)} MCP tool(s) across {len(servers)} server(s)",
                 )
@@ -533,14 +531,15 @@ class MCPConnector:
         else:
             logger.debug("MCP tool injection skipped (include_mcp_tools=False)")
 
-        # Log model routing to activity log (only for streaming calls to avoid noise
+        # Log model routing via EventBus (only for streaming calls to avoid noise
         # from internal non-streaming calls like agent matching)
-        if stream and self.activity_log is not None:
+        if stream:
+            from helpers.event_bus import EventBus
             from helpers.request_activity_log import ActivityCategory
             _routed_model = payload.get("model", model_name)
             _thinking_active = "thinking" in payload
             _outcome = "extended thinking active" if _thinking_active else "standard completion"
-            self.activity_log.add(
+            EventBus.publish(
                 ActivityCategory.MODEL_ROUTING,
                 f"Routing to {_routed_model}",
                 outcome=_outcome,

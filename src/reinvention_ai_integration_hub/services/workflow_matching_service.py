@@ -123,7 +123,6 @@ class WorkflowMatchingService:
         *,
         tenant_id: str,
         model_name: Optional[str] = None,
-        activity_log=None,  # RequestActivityLog | None
     ) -> Dict[str, Any]:
         """
         Return serialisable matches using single-shot LLM agent matching.
@@ -167,7 +166,6 @@ class WorkflowMatchingService:
                 tenant_id=tenant_id,
                 steps=steps,
                 model_override=model_name,
-                activity_log=activity_log,
             )
         except HybridAgentMatcherError:
             raise
