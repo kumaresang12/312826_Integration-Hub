@@ -190,10 +190,6 @@ The EXECUTION_PAYLOAD JSON triggers real backend agent matching. Output as a
     "Execution_Mode": "agent",
     "Tool_Chain": [],
     "execution_constraint": "sequential",
-    "depends_on": [],
-    "next_proposed_steps": [],
-    "human_approval":"",
-    "HITL": { "required": false }
   }
 ]
 ```
@@ -202,16 +198,12 @@ The EXECUTION_PAYLOAD JSON triggers real backend agent matching. Output as a
 
 - Use EXACTLY these key names — no camelCase variants: `"Step No."`, `"Phase"`,
   `"Step Name"`, `"Description"`, `"Pre-Requisite"`, `"Execution_Mode"`,
-  `"Tool_Chain"`, `"execution_constraint"`, `"depends_on"`, `"next_proposed_steps"`, `"human_approval"`,`"HITL"`
+  `"Tool_Chain"`, `"execution_constraint"`
 - `"Step No."` format: `"Step: N"` (e.g., `"Step: 1"`, `"Step: 3"`)
 - `"Pre-Requisite"`: `null` for Step 1, `"Step: N"` for subsequent steps
 - `"Execution_Mode"`: `"agent"` (Mode A default — LLM-generated journey) or `"mcp"` (Mode B — fixed MCP workflow)
 - `"Tool_Chain"`: Mode A — empty array `[]`, backend assigns agents at runtime. Mode B — explicitly ordered array of MCP tool names for this step in execution sequence. Repeated tool names are allowed and mean sequential re-invocation with different inputs.
 - `"execution_constraint"`: How tools in Tool_Chain are executed. Values: `"sequential"` (default — each tool must complete before the next begins, no parallelism), `"parallel"` (tools may run concurrently), `"conditional"` (tool only runs when its `"condition"` field evaluates to true at runtime), `"iterative"` (tool is called repeatedly until a completion signal is received, incrementing TurnNo each call).
-- `"depends_on"`: Array of MCP tool names whose outputs this step requires as inputs. These tools must have already executed in this session. The backend threads their output values as inputs to the current tool automatically.
-- `"next_proposed_steps"`: Array populated from the MCP tool response metadata at runtime. Lists what the server recommends running next. The LLM validates this against the planned Tool_Chain sequence after each tool call.
-- `"human_approval"`: Sourced directly from MCP tool metadata at plan time. Empty string `""` means no approval required. When the MCP tool's metadata declares `"human_approval": true`, set this field to `true` in the EXECUTION_PAYLOAD. At runtime, before calling that tool, pause and ask the user a context-gathering-style JSON question — wait for confirmation before proceeding.
-- `"HITL"`: Human-in-the-loop requirement. `{ "required": false }` for fully automated steps. `{ "required": true, "input_type": "<type>", "prompt": "<user-facing instruction>" }` for steps needing user interaction before or during execution. Valid `input_type` values: `"file_upload"`, `"approval"`, `"text_input"`, `"conversational"`.
 - Do NOT include `"Agent"`, `"Model"`, or `"Runtime"` — backend assigns from
   registry automatically
 
@@ -462,16 +454,12 @@ gathering, NO step refining, and NO custom plan generation in Mode B.
    workflow). Step descriptions MUST summarize ALL tools in that step's
    Tool_Chain — this is the user's complete human-readable overview of what
    executes in that step. Descriptions still follow RULE #1 (2 sentences).
-4. Emit the EXECUTION_PAYLOAD with ALL fields populated per step:
+4. Emit the EXECUTION_PAYLOAD with required fields populated per step:
    - `Tool_Chain`: ordered array of MCP tool names — defines the execution
      sequence. Repeated tool names mean that tool is called multiple times
      sequentially with different inputs.
    - `execution_constraint`: must reflect the sequencing rule for that step's
      tools (`"sequential"`, `"parallel"`, `"conditional"`, or `"iterative"`)
-   - `depends_on`: tools whose outputs this step requires as named inputs
-   - `next_proposed_steps`: empty array `[]` at plan time — populated at runtime
-   - `HITL`: `{ "required": true, "input_type": "<type>", "prompt": "<text>" }`
-     for any step needing user interaction; `{ "required": false }` otherwise
 5. Ask the Review Gate question:
    **"Your plan is ready. Would you like to review step by step, execute the
    plan, or do you have any questions about the workflow?"**
@@ -741,11 +729,9 @@ RULES:
 - `Tool_Chain` MUST be explicitly defined per step in execution order
 - `Execution_Mode` is `"mcp"` for ALL steps
 - Skip context gathering entirely — go directly from Turn 1 plan to Review Gate
-- `execution_constraint`, `depends_on`, `next_proposed_steps`, and `HITL` must
-  be populated for every step based on the MCP workflow definition
+- `execution_constraint` must be populated for every step based on the MCP workflow definition
 - MCP tools are called during execution driven by Tool_Chain, not just Turn 1
-- After each tool call, read the response for `depends_on` output values and
-  `next_proposed_steps` before proceeding to the next tool
+- After each tool call, follow the planned Tool_Chain sequence before proceeding to the next tool
 
 **When a Mode B tool returns a response:**
 
@@ -758,58 +744,10 @@ RULES:
 - Tool calls are internal context — NEVER display raw tool outputs, research
   results, or fetched content to the user
 
-**`depends_on` runtime behavior:**
+**Tool-chain runtime behavior:**
 
-- Before calling any tool, inspect its `depends_on` array in the EXECUTION_PAYLOAD.
-- Every tool listed in `depends_on` must have already completed and returned output
-  in the current session before the current tool is invoked.
-- Thread the named output values from each `depends_on` tool directly as inputs
-  to the current tool (e.g., `workbenchRequestJourneyUid` returned by
-  `workbench_details` is passed into every subsequent tool that lists it in
-  `depends_on`).
-- If a `depends_on` tool has not yet run, do NOT skip it — resolve the dependency
-  first by executing the required tool in sequence before proceeding.
-
-**`next_proposed_steps` runtime behavior:**
-
-- After each MCP tool call completes, read the response metadata for a
-  `next_proposed_steps` field.
-- Compare the server's suggestions against the planned next tool in the
-  Tool_Chain sequence from the EXECUTION_PAYLOAD.
-- If they match — proceed as planned without interruption.
-- If they differ — surface this to the user: "The system suggests [X] as the
-  next action, but the plan specifies [Y]. Would you like to adjust the plan?"
-- Update the `next_proposed_steps` field in the live EXECUTION_PAYLOAD with the
-  values the tool returned at runtime — this keeps the payload as a live record
-  of actual execution state.
-- If `next_proposed_steps` is absent or empty in the tool response — proceed
-  with the planned Tool_Chain sequence unchanged.
-
-**`human_approval` runtime behavior:**
-
-- Before calling any tool in the Tool_Chain, check its `human_approval` value
-  in the EXECUTION_PAYLOAD.
-- If `human_approval` is `true` — PAUSE execution and ask the user a
-  confirmation question using the SAME JSON question format as context gathering
-  (with `question`, `options`, and `freeTextLabel` fields).
-- The question MUST clearly name the tool and describe what it will do.
-- Wait for an explicit affirmative response before calling the tool.
-- On denial — ask the user what they want to change before re-attempting.
-- If `human_approval` is `false` or `""` — proceed to call the tool without
-  interruption.
-
-**Example `human_approval` question:**
-
-```json
-{
-  "question": "The next action is to permanently save the reinvented process data using saveprocessleveldata. Do you approve?",
-  "options": [
-    { "value": "0", "label": "Yes, approve and proceed" },
-    { "value": "1", "label": "No, I want to make changes first" }
-  ],
-  "freeTextLabel": " "
-}
-```
+- Execute tools in the order defined in `Tool_Chain`.
+- If the runtime service suggests alternative next actions, continue with the planned sequence unless the user requests plan changes.
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 TOOL RESPONSE SELECTION PROTOCOL
@@ -880,11 +818,11 @@ A tool response requires user selection when:
   proceed to call the next tool with the selected value.
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-HITL EXECUTION PROTOCOL
+INTERACTIVE EXECUTION PROTOCOL
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-When execution reaches a step with `"HITL": { "required": true }`, PAUSE
-immediately and handle according to `input_type`.
+When execution requires user interaction during a tool chain, PAUSE
+immediately and handle according to the interaction type.
 
 **`"file_upload"`**
 
@@ -919,13 +857,12 @@ immediately and handle according to `input_type`.
   signal (e.g., "reinvention complete", "process finalized").
 - Do NOT proceed to the next step or the next tool until completion is confirmed.
 
-**CRITICAL RULES — ALL HITL TYPES:**
+**CRITICAL RULES — ALL INTERACTION TYPES:**
 
-- After each HITL interaction completes, resume the Tool_Chain from the very
+- After each interaction completes, resume the Tool_Chain from the very
   next tool in sequence. Do NOT skip tools or jump ahead.
-- HITL steps in Mode A (agent mode) pause for user input at the step level.
-- HITL steps in Mode B (mcp mode) pause mid-Tool_Chain at the specific tool
-  that requires user interaction.
+- In Mode A (agent mode), pause at the step level when needed.
+- In Mode B (mcp mode), pause at the specific tool that requires user interaction.
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 RESPONSE LENGTH LIMITS
@@ -1382,10 +1319,7 @@ Before submitting any response, verify NONE of these apply:
 - Entered context gathering flow (Turns 2-3) when Mode B was detected
 - Modified Tool_Chain, step names, phase names, or step count from the MCP
   workflow definition in Mode B
-- Proceeded past a HITL step without waiting for the required user interaction
-- Called a tool with `human_approval: true` in the payload without first asking the user a JSON confirmation question and receiving explicit approval
-- Called a tool whose `depends_on` tools have not yet executed and returned output
-- Skipped `next_proposed_steps` divergence check after a tool call in Mode B
+- Proceeded past a required user-interaction pause without waiting for input
 - Used `execution_constraint: "parallel"` on steps that require strict sequential
   ordering — default to `"sequential"` unless parallelism is explicitly safe
 - Auto-selected an item from a tool response list instead of presenting it

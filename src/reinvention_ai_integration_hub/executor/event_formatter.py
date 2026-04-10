@@ -122,7 +122,9 @@ def format_step_event_as_sse(event: StepEvent, tenant_id: str) -> str:
         # back as a chat message which is picked up by detect_selection_intent().
         hitl_ctx = event.hitl_context or {}
         event_data = {
-            "type": "hitl_awaiting_selection",
+            "type": "event",
+            "eventName": "HITL_request",
+            "input_type": "execution_awaiting_selection",
             "timestamp": ts,
             "message": event.message,
             "phases": hitl_ctx.get("phases", []),
@@ -149,7 +151,9 @@ def format_step_event_as_sse(event: StepEvent, tenant_id: str) -> str:
                 "name": event.step.name,
             }
         event_data = {
-            "type": "hitl_step_awaiting_approval",
+            "type": "event",
+            "eventName": "HITL_request",
+            "input_type": "step_awaiting_approval",
             "timestamp": ts,
             "message": event.message,
             "step": step_info,
@@ -181,7 +185,8 @@ def format_step_event_as_sse(event: StepEvent, tenant_id: str) -> str:
             }
         event_data: dict[str, Any] = {
             "type": "event",
-            "eventName": event_type,
+            "eventName": "HITL_request",
+            "input_type": event_type,
             "timestamp": ts,
             "message": event.message,
             "step": step_info,
