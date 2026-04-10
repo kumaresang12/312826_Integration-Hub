@@ -37,7 +37,7 @@ _HTTP_RETRY_BACKOFF_FACTOR = float(os.getenv("IH_HTTP_RETRY_BACKOFF", "0.5"))
 _http_session = requests.Session()
 retry_strategy = Retry(
     total=_HTTP_RETRY_TOTAL,
-    status_forcelist=(429, 500, 502, 503, 504),
+    status_forcelist=(429, 502, 503, 504),  # 500 excluded: let _retry_with_backoff handle it
     allowed_methods=("HEAD", "GET", "OPTIONS", "POST"),
     backoff_factor=_HTTP_RETRY_BACKOFF_FACTOR,
 )
@@ -394,6 +394,11 @@ class MCPConnector:
         supported_patterns = os.getenv("IH_EXTENDED_THINKING_MODELS", default_models)
 
         model = model_name.lower()
+
+        # "auto" routes to Claude models via complexity_router — all tiers support thinking
+        if model == "auto":
+            return True
+
         patterns = [
             p.strip().lower() for p in supported_patterns.split(",") if p.strip()
         ]
