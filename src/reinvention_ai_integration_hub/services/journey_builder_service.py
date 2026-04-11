@@ -34,6 +34,7 @@ from helpers.claude_skill_loader import load_journey_builder_skill
 from helpers.event_builder import EventBuilder, TaskResponse, TaskType
 from helpers.metadata_builder import MetadataBuilder
 from helpers.stream_response_builder import StreamResponseBuilder, stream_summarize_thinking
+from helpers.request_activity_log import RequestActivityLog, ActivityCategory
 from models.chat_completion import (
     AgenticState,
     ChatCompletionRequest,
@@ -80,6 +81,39 @@ logger = logging.getLogger(__name__)
 MCP_PASSTHROUGH_PROMPT = load_journey_builder_skill(mode="conversational")
 logger.info("Journey Builder skill loaded from skills/journey_builder.md")
 logger.info(f"Skill size: {len(MCP_PASSTHROUGH_PROMPT)} characters")
+
+
+def _build_agent_assignment_hint(payload: dict) -> str:
+    """Build a human-readable agent-assignment line for the thinking panel.
+
+    Groups matches by primary agent name and lists the step names each agent
+    is handling.  Returns an empty string when there are no matches.
+
+    Example output::
+
+        Assigning specialist agents — Journey Architect handling Assess Current
+        State, Define Target Architecture; Change Expert handling Stakeholder
+        Alignment...
+    """
+    matches = payload.get("matches", [])
+    if not matches:
+        return ""
+
+    agent_steps: dict[str, list[str]] = {}
+    for m in matches:
+        agent_name = (m.get("primaryAgent") or {}).get("agentName") or "Assigned Agent"
+        step_name = m.get("stepName") or m.get("step_name") or ""
+        agent_steps.setdefault(agent_name, []).append(step_name)
+
+    parts = []
+    for agent_name, steps in list(agent_steps.items())[:5]:
+        step_list = ", ".join(s for s in steps[:3] if s)
+        suffix = "..." if len(steps) > 3 else ""
+        parts.append(f"{agent_name} handling {step_list}{suffix}")
+
+    if not parts:
+        return ""
+    return "Assigning specialist agents — " + "; ".join(parts) + "..."
 
 
 class JourneyBuilderService:
@@ -410,6 +444,20 @@ class JourneyBuilderService:
                 import time as _plan_time
 
                 _plan_start = _plan_time.time()
+                # Per-request activity log — collects facts from services for
+                # the thinking summarizer (EM retrieval, model routing, etc.)
+                _activity_log = RequestActivityLog()
+                from helpers.event_bus import EventBus
+                EventBus.setup_request(_activity_log)
+                # Capture the user's intent as the first log entry so the
+                # summarizer can anchor the narrative on the actual request.
+                _last_user_msg = next(
+                    (m.content for m in reversed(request.messages) if m.role == "user"), ""
+                ) or ""
+                EventBus.publish(
+                    ActivityCategory.REQUEST_INTENT,
+                    _last_user_msg[:80].strip(),
+                )
                 # Lazy init: PlanningService needs tenant_config, only available per-request
                 _planning_svc = PlanningService(
                     tenant_config=tenant_config, repository=self.workflow_repo
@@ -1409,6 +1457,7 @@ class JourneyBuilderService:
                                         _pending_thinking,
                                         litellm_base_url=tenant_config.litellm_proxy_url,
                                         api_key=tenant_config.litellm_api_key or "",
+                                        activity_entries=_activity_log.drain(),
                                     ):
                                         yield _response_builder.format_sse_event(
                                             {
@@ -1451,6 +1500,7 @@ class JourneyBuilderService:
                         _pending_thinking_final,
                         litellm_base_url=tenant_config.litellm_proxy_url,
                         api_key=tenant_config.litellm_api_key or "",
+                        activity_entries=_activity_log.drain(),
                     ):
                         yield _response_builder.format_sse_event(
                             {
@@ -1624,6 +1674,15 @@ class JourneyBuilderService:
                                 wf.id,
                                 len(_draft_payload.get("matches", [])),
                             )
+                            # Emit a direct agent-assignment hint into the thinking panel.
+                            # This fires after matching completes (too late for the summarizer)
+                            # so we hand-format it as a reasoning_content SSE event here.
+                            _agent_hint = _build_agent_assignment_hint(_draft_payload)
+                            if _agent_hint:
+                                yield _response_builder.format_sse_event({
+                                    "type": "reasoning_content",
+                                    "content": _agent_hint + "\n",
+                                })
                         yield _emitter.thinking_in_progress()
 
                     elif _plan_steps_current:
@@ -1680,6 +1739,13 @@ class JourneyBuilderService:
                         if _final_payload:
                             yield _emitter.thinking_completed()
                             _total_steps = len(_final_payload.get("matches", []))
+                            # Emit a direct agent-assignment hint into the thinking panel.
+                            _agent_hint = _build_agent_assignment_hint(_final_payload)
+                            if _agent_hint:
+                                yield _response_builder.format_sse_event({
+                                    "type": "reasoning_content",
+                                    "content": _agent_hint + "\n",
+                                })
                             _planning_svc.store_execution_payload(wf.id, _final_payload)
                             
                             # Always stay in THINKING state and skip Planning/Plan Ready SSE.
