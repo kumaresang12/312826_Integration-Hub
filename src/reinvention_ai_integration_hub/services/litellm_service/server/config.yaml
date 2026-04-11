@@ -276,22 +276,22 @@ model_list:
   # and routes to the cheapest model that can handle the complexity tier.
   #
   # Tier boundaries (composite score 0–1):
-  #   SIMPLE    < 0.25    → bedrock-claude-3-7-sonnet (Claude 3.7 Sonnet, thinking capable)
-  #   MEDIUM    0.25–0.50 → bedrock-sonnet-4          (Claude Sonnet 4, capable + thinking)
-  #   COMPLEX   0.50–0.75 → sonnet-4-5               (Claude Sonnet 4.5, most capable)
-  #   REASONING ≥ 0.75    → sonnet-4-5               (Claude Sonnet 4.5, most capable)
+  #   SIMPLE    < 0.25    → google.gemma-3-27b-it   (Bedrock, fast & cheap)
+  #   MEDIUM    0.25–0.50 → sonnet-4-5              (Anthropic, capable)
+  #   COMPLEX   0.50–0.75 → qwen.qwen3-next-80b-a3b  (Bedrock, advanced)
+  #   REASONING ≥ 0.75    → qwen.qwen3-next-80b-a3b  (Bedrock, most capable available)
   #
-  # All 3 verified-working Bedrock Anthropic models (haiku variants excluded — no prompt caching support):
-  #   bedrock-claude-3-7-sonnet, bedrock-sonnet-4, sonnet-4-5
+  # NOTE: For local dev, Bedrock models require valid AWS credentials in
+  # services/litellm_service/.env. Without them, fallback to sonnet-4-5 (Anthropic).
   - model_name: auto
     litellm_params:
       model: auto_router/complexity_router
       complexity_router_config:
         tiers:
-          SIMPLE:    bedrock-claude-3-7-sonnet
-          MEDIUM:    bedrock-sonnet-4
-          COMPLEX:   sonnet-4-5
-          REASONING: sonnet-4-5
+          SIMPLE:    google.gemma-3-27b-it
+          MEDIUM:    sonnet-4-5
+          COMPLEX:   qwen.qwen3-next-80b-a3b
+          REASONING: qwen.qwen3-next-80b-a3b
         tier_boundaries:
           simple_medium:     0.25
           medium_complex:    0.50

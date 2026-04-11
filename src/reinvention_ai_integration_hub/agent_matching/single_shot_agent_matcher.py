@@ -726,15 +726,6 @@ class SingleShotAgentMatcher:
 
             matches.append(match)
 
-        from helpers.event_bus import EventBus
-        from helpers.request_activity_log import ActivityCategory
-        _distinct_agents = len({m.agent.agent_id for m in matches if m.agent})
-        EventBus.publish(
-            ActivityCategory.AGENT_MATCHING,
-            f"Matched {len(matches)} step(s) to {_distinct_agents} distinct agent(s) "
-            f"using {self.model_name}",
-        )
-
         return HybridAgentMatcherResult(
             matches=matches,
             raw_llm_response=raw_content,

@@ -13,7 +13,6 @@ workflow state before calling here.
 import contextlib
 import json
 import logging
-import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -271,46 +270,7 @@ def format_step_event_as_sse(event: StepEvent, tenant_id: str) -> str:
                 step.matched_agent_name,
                 event.result.duration_ms if event.result else None,
             )
-
-            # ── Execution-phase reasoning_content hints ────────────────────
-            # When the thinking panel is active, emit a brief human-readable
-            # line immediately before the step event so the panel stays live
-            # during execution without any extra LLM calls.
-            _thinking_sse = ""
-            if os.getenv("IH_EXTENDED_THINKING_DISPLAY", "") == "summarized":
-                # step_num is already the parsed integer (e.g. 1, 2, 3)
-                _step_label = f"Step {step_num}" if step_num else str(step.step_number or "Step")
-                _agent_label = step.matched_agent_name or step.matched_agent_id or "assigned agent"
-                if event_type == "step_started":
-                    _hint = f"Executing {_step_label} — {step.name} with {_agent_label}..."
-                elif event_type == "step_completed" and event.result:
-                    _dur = event.result.duration_ms
-                    _dur_str = f" in {_dur / 1000:.1f}s" if _dur else ""
-                    _output_preview = ""
-                    if event.result.output:
-                        # Strip markdown headers and collapse whitespace so the
-                        # preview reads as a plain prose fragment in the UI
-                        _lines = [
-                            l for l in event.result.output.splitlines()
-                            if l.strip() and not l.strip().startswith("#")
-                        ]
-                        _clean = " ".join(" ".join(_lines).split())
-                        _raw = _clean[:120]
-                        if len(_clean) > 120:
-                            _raw = _raw.rsplit(" ", 1)[0]
-                        if _raw:
-                            _output_preview = f" — {_raw}..."
-                    _hint = f"{_step_label} complete{_dur_str}{_output_preview}"
-                elif event_type == "step_failed":
-                    _err = (event.result.error or "unknown error") if event.result else "unknown error"
-                    _hint = f"{_step_label} — {step.name} encountered an issue: {_err[:80]}"
-                else:
-                    _hint = ""
-                if _hint:
-                    _thinking_event = json.dumps({"type": "reasoning_content", "content": _hint + "\n"})
-                    _thinking_sse = f"data: {_thinking_event}\n\n"
-
-            return _thinking_sse + EventBuilder.format_as_sse(lifecycle_event)
+            return EventBuilder.format_as_sse(lifecycle_event)
 
     # ── Fallback for unrecognized / journal events ─────────────────────────
 

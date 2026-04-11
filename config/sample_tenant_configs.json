@@ -12,10 +12,9 @@
     "enable_secondary_agents": true,
     "max_secondary_agents": 3,
     "allowed_models": [
-      "bedrock-claude-3-7-sonnet",
-      "bedrock-sonnet-4",
+      "gpt-4o",
       "sonnet-4-5",
-      "auto"
+      "qwen.qwen3-next-80b-a3b"
     ]
   }
 ]
