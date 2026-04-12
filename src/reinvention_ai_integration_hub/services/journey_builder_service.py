@@ -1547,9 +1547,9 @@ class JourneyBuilderService:
                 if wf.state == WorkflowState.THINKING:
                     if _is_first_turn:
                         yield _emitter.thinking_started()
-                    else:
-                        # Subsequent context-gathering turn
-                        yield _emitter.thinking_in_progress()
+                    # Subsequent turns: post-stream state detection emits
+                    # thinking_in_progress after analysing the LLM output,
+                    # so we skip emitting here to avoid duplicate badges.
 
                 # Set model and inject journey_builder.md prompt.
                 # Validate against tenant allowlist if one is configured.
@@ -1976,7 +1976,7 @@ class JourneyBuilderService:
                             if _is_review_gate:
                                 # Review gate — advance straight to APPROVED
                                 try:
-                                    _planning_svc.approve(wf.id)
+                                    await _planning_svc.approve(wf.id)
                                 except Exception:
                                     pass
                                 yield _emitter.plan_approved()
