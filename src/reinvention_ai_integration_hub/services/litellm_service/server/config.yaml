@@ -270,28 +270,42 @@ model_list:
       aws_secret_access_key: os.environ/AWS_SECRET_ACCESS_KEY
       aws_region_name: os.environ/AWS_REGION_NAME     
 
+  - model_name: bedrock-claude-haiku-4-5
+    litellm_params:
+      model: bedrock/us.anthropic.claude-haiku-4-5-20251001
+      aws_access_key_id: os.environ/AWS_ACCESS_KEY_ID
+      aws_secret_access_key: os.environ/AWS_SECRET_ACCESS_KEY
+      aws_region_name: os.environ/AWS_REGION_NAME
+
+  - model_name: bedrock-claude-sonnet-3-7
+    litellm_params:
+      model: bedrock/us.anthropic.claude-3-7-sonnet-20250219-v1:0
+      aws_access_key_id: os.environ/AWS_ACCESS_KEY_ID
+      aws_secret_access_key: os.environ/AWS_SECRET_ACCESS_KEY
+      aws_region_name: os.environ/AWS_REGION_NAME
+
   # ==================== Auto Routing ====================
   # Sending model="auto" activates LiteLLM's native complexity_router.
   # The router scores each prompt in-process across 7 dimensions (no extra network call)
   # and routes to the cheapest model that can handle the complexity tier.
   #
   # Tier boundaries (composite score 0–1):
-  #   SIMPLE    < 0.25    → bedrock-claude-3-7-sonnet (Claude 3.7 Sonnet, thinking capable)
-  #   MEDIUM    0.25–0.50 → bedrock-sonnet-4          (Claude Sonnet 4, capable + thinking)
+  #   SIMPLE    < 0.25    → haiku-4-5                 (Claude Haiku 4.5, fast + cheap)
+  #   MEDIUM    0.25–0.50 → bedrock-claude-sonnet-3-7 (Claude Sonnet 3.7, thinking capable)
   #   COMPLEX   0.50–0.75 → sonnet-4-5               (Claude Sonnet 4.5, most capable)
   #   REASONING ≥ 0.75    → sonnet-4-5               (Claude Sonnet 4.5, most capable)
   #
-  # All 3 verified-working Bedrock Anthropic models (haiku variants excluded — no prompt caching support):
-  #   bedrock-claude-3-7-sonnet, bedrock-sonnet-4, sonnet-4-5
+  # All 3 Anthropic models verified on dev LiteLLM (dev01.riai-le.accenture.com):
+  #   haiku-4-5, bedrock-claude-sonnet-3-7, sonnet-4-5
   - model_name: auto
     litellm_params:
       model: auto_router/complexity_router
       complexity_router_config:
         tiers:
-          SIMPLE:    bedrock-claude-3-7-sonnet
-          MEDIUM:    bedrock-sonnet-4
-          COMPLEX:   sonnet-4-5
-          REASONING: sonnet-4-5
+          SIMPLE:    bedrock-claude-sonnet-3-7
+          MEDIUM:    bedrock-claude-haiku-4-5
+          COMPLEX:   bedrock-claude-sonnet-4-5
+          REASONING: bedrock-claude-sonnet-4-5
         tier_boundaries:
           simple_medium:     0.25
           medium_complex:    0.50
@@ -304,7 +318,7 @@ model_list:
           simpleIndicators:   0.05
           multiStepPatterns:  0.02
           questionComplexity: 0.01
-      complexity_router_default_model: sonnet-4-5
+      complexity_router_default_model: bedrock-claude-sonnet-4-5
 
 # ==================== MCP Servers ====================
 # MCP servers defined here are synced to the database via sync_config_to_db.py
