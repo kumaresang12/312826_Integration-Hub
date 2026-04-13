@@ -37,7 +37,7 @@ _HTTP_RETRY_BACKOFF_FACTOR = float(os.getenv("IH_HTTP_RETRY_BACKOFF", "0.5"))
 _http_session = requests.Session()
 retry_strategy = Retry(
     total=_HTTP_RETRY_TOTAL,
-    status_forcelist=(429, 500, 502, 503, 504),
+    status_forcelist=(429, 502, 503, 504),  # 500 excluded: let _retry_with_backoff handle it
     allowed_methods=("HEAD", "GET", "OPTIONS", "POST"),
     backoff_factor=_HTTP_RETRY_BACKOFF_FACTOR,
 )
@@ -357,6 +357,13 @@ class MCPConnector:
                 f"MCP tool registry refreshed: {len(openai_tools)} tool(s) "
                 f"from {len(servers)} server(s) — {tool_names}"
             )
+            if openai_tools:
+                from helpers.event_bus import EventBus
+                from helpers.request_activity_log import ActivityCategory
+                EventBus.publish(
+                    ActivityCategory.MCP_DISCOVERY,
+                    f"Discovered {len(openai_tools)} MCP tool(s) across {len(servers)} server(s)",
+                )
 
         except Exception as exc:
             logger.error(f"Failed to fetch MCP servers from LiteLLM: {exc}")
@@ -394,6 +401,11 @@ class MCPConnector:
         supported_patterns = os.getenv("IH_EXTENDED_THINKING_MODELS", default_models)
 
         model = model_name.lower()
+
+        # "auto" routes to Claude models via complexity_router — all tiers support thinking
+        if model == "auto":
+            return True
+
         patterns = [
             p.strip().lower() for p in supported_patterns.split(",") if p.strip()
         ]
@@ -518,6 +530,20 @@ class MCPConnector:
             logger.debug("MCP tool server map refreshed (tools injected by LiteLLM gateway)")
         else:
             logger.debug("MCP tool injection skipped (include_mcp_tools=False)")
+
+        # Log model routing via EventBus (only for streaming calls to avoid noise
+        # from internal non-streaming calls like agent matching)
+        if stream:
+            from helpers.event_bus import EventBus
+            from helpers.request_activity_log import ActivityCategory
+            _routed_model = payload.get("model", model_name)
+            _thinking_active = "thinking" in payload
+            _outcome = "extended thinking active" if _thinking_active else "standard completion"
+            EventBus.publish(
+                ActivityCategory.MODEL_ROUTING,
+                f"Routing to {_routed_model}",
+                outcome=_outcome,
+            )
 
         return payload
 
