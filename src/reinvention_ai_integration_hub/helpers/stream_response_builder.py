@@ -746,6 +746,12 @@ class StreamResponseBuilder:
                     and not self.context.thinking_complete
                 ):
                     self.context.thinking_complete = True
+                
+                # Log content chunks for debugging plan/payload mismatches
+                if len(content_text) > 0:
+                    logger.debug(
+                        f"[SSE_CONTENT] Streaming content chunk ({len(content_text)} chars): {content_text[:150]}..."
+                    )
 
             formatted = {
                 "type": content_type,
@@ -775,6 +781,10 @@ class StreamResponseBuilder:
         # Accumulate content for summary
         if content:
             self.context.total_content += content
+            # Log content chunks for debugging plan/payload mismatches
+            logger.debug(
+                f"[SSE_CONTENT] OpenAI-compat content chunk ({len(content)} chars): {content[:150]}..."
+            )
 
         if self.response_format == ResponseFormat.FULL:
             # Return full response with metadata added

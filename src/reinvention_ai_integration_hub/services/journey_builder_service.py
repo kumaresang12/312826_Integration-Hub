@@ -1512,6 +1512,14 @@ class JourneyBuilderService:
                 #  2. Context-gathering form metadata (journey still asking questions)
                 #  3. Workflow step generation markers
                 _full_content = _response_builder.get_full_content()
+                
+                # Log full content for debugging plan/payload mismatches
+                logger.info(
+                    f"[PLANNING] Workflow {wf.id} — full LLM response content ({len(_full_content)} chars)"
+                )
+                logger.debug(
+                    f"[PLANNING_CONTENT] Full response preview (first 500 chars):\n{_full_content[:500]}..."
+                )
 
                 # Inject workflow_id into the streamed content so future
                 # requests can recover it via _extract_workflow_id_from_context.
@@ -1561,6 +1569,24 @@ class JourneyBuilderService:
                 )
                 # Check if workflow already has a plan attached
                 _has_existing_plan = wf.plan is not None
+                
+                # Log extracted plan steps for debugging
+                if _plan_steps_current:
+                    logger.info(
+                        f"[PLANNING] Workflow {wf.id} — extracted {len(_plan_steps_current)} steps from LLM response"
+                    )
+                    # Log phase distribution
+                    phase_counts = {}
+                    for step in _plan_steps_current:
+                        phase = step.get("Phase", "Unknown")
+                        phase_counts[phase] = phase_counts.get(phase, 0) + 1
+                    logger.info(
+                        f"[PLANNING] Phase distribution: {dict(sorted(phase_counts.items()))}"
+                    )
+                else:
+                    logger.info(
+                        f"[PLANNING] Workflow {wf.id} — no plan steps extracted from LLM response"
+                    )
 
                 # When Method1 returned a pre-synthesised plan, the condensed_steps
                 # are already available in code — no need to rely on the LLM to
