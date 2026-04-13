@@ -747,6 +747,13 @@ class WorkflowPlanParser:
                 )
             )
             
+            # CRITICAL: Add workflow_id to payload root for frontend consumption
+            # This ensures workflow_id is ALWAYS present in every execution payload
+            _exec_payload["workflow_id"] = workflow_id
+            logger.info(
+                f"[AGENT_MATCHING] Added workflow_id to execution_payload: {workflow_id}"
+            )
+            
             # ========== Enrich matches with toolMetadata from Phase 2a ==========
             # TODO - Market Research UMP - Demo (Not product due to scripted flow)
             tool_enriched_count = 0
