@@ -552,36 +552,29 @@ class FormMetadataExtractor:
         Find the active workflow_id for this request.
 
         Checks (in order):
-        1. In-memory tenant→workflow mapping (fastest, most reliable)
-        2. Conversation history scan for `wf-<hex>` in backticks or HTML comments
-           (only if tenant has an active workflow in memory)
+        1. In-memory tenant→workflow mapping (PRIMARY - most reliable)
+           Returns immediately if tenant has an active workflow registered.
+        2. Conversation history scan for `wf-<hex>` pattern (FALLBACK)
+           Only used if no active workflow found in memory.
 
         tenant_id is used to restrict both checks to the current tenant only,
         preventing cross-tenant workflow ID matches in a shared service instance.
         """
-        from services.planning_service import PlanningService
+        # Strategy 1: Check in-memory active_planning_workflows mapping.
+        # This is the MOST RELIABLE source during active planning sessions.
+        # If tenant has an active workflow, return it immediately without checking messages.
+        if tenant_id and tenant_id in active_planning_workflows:
+            workflow_id = active_planning_workflows[tenant_id]
+            logger.info(
+                f"[WF_EXTRACTION] Found active workflow for tenant {tenant_id}: {workflow_id}"
+            )
+            return workflow_id
 
-        # Strategy 1: Check in-memory mapping — scope to current tenant only.
-        # If tenant_id is provided, look up only that tenant's workflow so we
-        # never accidentally return another tenant's workflow ID.
-        candidates = (
-            [(tenant_id, active_planning_workflows[tenant_id])]
-            if tenant_id and tenant_id in active_planning_workflows
-            else list(active_planning_workflows.items())
-        )
-        for tid, wid in candidates:
-            if wid in PlanningService._WORKFLOW_STORE:
-                for msg in reversed(request.messages):
-                    _txt = msg.text_content if hasattr(msg, "text_content") else (msg.content or "")
-                    if msg.role == "assistant" and _txt and wid in _txt:
-                        return wid
-                if any(m.role == "assistant" for m in request.messages):
-                    return wid
-
-        # Strategy 2: Scan conversation for workflow_id patterns.
-        # Restrict match to the current tenant's active workflow only —
-        # checking all values() would allow a different tenant's wf-id
-        # found in conversation history to be returned here.
+        # Strategy 2: Scan conversation history for workflow_id patterns (FALLBACK).
+        # This handles edge cases where active_planning_workflows might not be populated
+        # (e.g., server restart mid-conversation, cross-request scenarios).
+        # Restrict match to the current tenant's active workflow only to prevent
+        # cross-tenant workflow ID matches in a shared service instance.
         tenant_wf_id = (
             active_planning_workflows.get(tenant_id) if tenant_id else None
         )
@@ -592,7 +585,14 @@ class FormMetadataExtractor:
                 if msg.role == "assistant" and _txt:
                     m = pattern.search(_txt)
                     if m and m.group(1) == tenant_wf_id:
+                        logger.info(
+                            f"[WF_EXTRACTION] Found workflow {m.group(1)} in conversation history"
+                        )
                         return m.group(1)
+        
+        logger.warning(
+            f"[WF_EXTRACTION] No workflow found for tenant {tenant_id} in memory or conversation history"
+        )
         return None
 
     @staticmethod

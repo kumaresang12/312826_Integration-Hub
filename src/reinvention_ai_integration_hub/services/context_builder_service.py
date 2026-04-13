@@ -987,27 +987,35 @@ INSTRUCTIONS FOR REFINEMENT:
 **Reference Plan (preserve structure, enrich descriptions only):**
 
 """
+                    # Build markdown representation for refinement reference
+                    current_phase = ""
+                    for step in condensed_steps:
+                        if step["Phase"] != current_phase:
+                            current_phase = step["Phase"]
+                            pre_made_plan += f"\n**{current_phase}**\n\n"
+                        step_no = step["Step No."].replace("Step: ", "")
+                        pre_made_plan += f"- Step {step_no}: {step['Step Name']} — {step['Description']}\n"
                 else:
                     pre_made_plan = f"""
-[PRE-SYNTHESIZED PLAN]
+[PRE-SYNTHESIZED PLAN - USE THIS EXACTLY]
 
 Standard Approach: {sa_name}
 
 INSTRUCTIONS: Present this plan to the user.
-- Output the markdown plan below exactly as shown
+- Copy the JSON plan below exactly as shown
 - Then ask the APPROVAL QUESTION
 
-**Markdown Plan:**
-
 """
-                # Build markdown representation
-                current_phase = ""
-                for step in condensed_steps:
-                    if step["Phase"] != current_phase:
-                        current_phase = step["Phase"]
-                        pre_made_plan += f"\n**{current_phase}**\n\n"
-                    step_no = step["Step No."].replace("Step: ", "")
-                    pre_made_plan += f"- Step {step_no}: {step['Step Name']} — {step['Description']}\n"
+                # COMMENTED OUT: Markdown representation (can be re-enabled later)
+                # # Build markdown representation
+                # **Markdown Plan:**
+                # current_phase = ""
+                # for step in condensed_steps:
+                #     if step["Phase"] != current_phase:
+                #         current_phase = step["Phase"]
+                #         pre_made_plan += f"\n**{current_phase}**\n\n"
+                #     step_no = step["Step No."].replace("Step: ", "")
+                #     pre_made_plan += f"- Step {step_no}: {step['Step Name']} — {step['Description']}\n"
 
                 # Build JSON representation
                 if _is_refinement:
@@ -1022,7 +1030,14 @@ INSTRUCTIONS: Present this plan to the user.
 [END METHOD ONE REFERENCE PLAN]
 """
                 else:
-                    pre_made_plan += "\n[END PRE-SYNTHESIZED PLAN]\n"
+                    # Include JSON for initial plan presentation too
+                    pre_made_plan += f"""
+
+```json
+{_json.dumps(condensed_steps, indent=2)}
+```
+
+[END PRE-SYNTHESIZED PLAN - USE THIS EXACTLY]\n"""
                 parts.append(pre_made_plan)
                 chars_used += len(pre_made_plan)
 

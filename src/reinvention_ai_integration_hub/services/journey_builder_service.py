@@ -606,10 +606,32 @@ class JourneyBuilderService:
                                 # Emit plan_approved agent_activity event
                                 yield _emitter.plan_approved()
 
-                                # Re-use execution payload from conversation context
+                                # Get execution payload from conversation or fallback to workflow storage.
+                                # Conversation extraction may fail if user approves before stream completes.
                                 execution_payload = self._extract_matching_payload(
                                     request.messages
                                 )
+                                
+                                if not execution_payload:
+                                    # Fallback: retrieve from workflow's stored execution_payload
+                                    execution_payload = getattr(wf, "execution_payload", None)
+                                    if execution_payload:
+                                        logger.info(
+                                            "[PLANNING] Using workflow-stored execution_payload for approval event (conversation extraction failed)"
+                                        )
+                                    else:
+                                        logger.warning(
+                                            "[PLANNING] No execution_payload found in conversation or workflow storage for %s",
+                                            workflow_id
+                                        )
+                                
+                                # Ensure workflow_id is present in execution_payload
+                                if execution_payload and "workflow_id" not in execution_payload:
+                                    execution_payload["workflow_id"] = workflow_id
+                                    logger.info(
+                                        "[PLANNING] Added workflow_id to execution_payload for %s",
+                                        workflow_id
+                                    )
 
                                 # Emit planning_approved event (standard envelope).
                                 _pa_data: dict = {
@@ -627,7 +649,8 @@ class JourneyBuilderService:
                                 }
                                 yield f"data: {json.dumps(_pa_event)}\n\n"
 
-                                # Emit execution_payload_ready event (standard envelope).
+                                # ALWAYS emit execution_payload_ready event if we have a payload.
+                                # This is critical for frontend to receive workflow_id and matches.
                                 if execution_payload:
                                     _ep_ready_event: dict = {
                                         "type": "event",
@@ -640,6 +663,16 @@ class JourneyBuilderService:
                                         },
                                     }
                                     yield f"data: {json.dumps(_ep_ready_event)}\n\n"
+                                    logger.info(
+                                        "[PLANNING] execution_payload_ready emitted for %s (%d matches)",
+                                        workflow_id,
+                                        len(execution_payload.get("matches", []))
+                                    )
+                                else:
+                                    logger.error(
+                                        "[PLANNING] Cannot emit execution_payload_ready for %s - no payload available",
+                                        workflow_id
+                                    )
 
                                 # Always proceed to execution immediately after approval.
                                 logger.info(
@@ -1214,9 +1247,18 @@ class JourneyBuilderService:
                 # Then stream the LLM response — journey_builder.md handles context
                 # gathering, plan generation, and everything conversationally.
                 goal = self._extract_goal_from_messages(request.messages)
+                
+                # DEBUG: Log all messages to inspect workflow_id presence
+                logger.info("[DEBUG_WF_EXTRACTION] Dumping conversation messages:")
+                for idx, msg in enumerate(request.messages):
+                    content = msg.text_content if hasattr(msg, "text_content") else (msg.content or "")
+                    logger.info(f"[DEBUG_WF_EXTRACTION] Message {idx} ({msg.role}): {content[:200]}...")
+                logger.info(f"[DEBUG_WF_EXTRACTION] Active planning workflows: {self._active_planning_workflows}")
+                
                 _existing_wf_id = self._extract_workflow_id_from_context(
                     request, tenant_id
                 )
+                logger.info(f"[DEBUG_WF_EXTRACTION] Extracted workflow_id: {_existing_wf_id}")
 
                 # Resolve or create the workflow for this request.
                 if _existing_wf_id:
@@ -1520,6 +1562,14 @@ class JourneyBuilderService:
                 #  2. Context-gathering form metadata (journey still asking questions)
                 #  3. Workflow step generation markers
                 _full_content = _response_builder.get_full_content()
+                
+                # Log full content for debugging plan/payload mismatches
+                logger.info(
+                    f"[PLANNING] Workflow {wf.id} — full LLM response content ({len(_full_content)} chars)"
+                )
+                logger.debug(
+                    f"[PLANNING_CONTENT] Full response preview (first 500 chars):\n{_full_content[:500]}..."
+                )
 
                 # Inject workflow_id into the streamed content so future
                 # requests can recover it via _extract_workflow_id_from_context.
@@ -1569,6 +1619,24 @@ class JourneyBuilderService:
                 )
                 # Check if workflow already has a plan attached
                 _has_existing_plan = wf.plan is not None
+                
+                # Log extracted plan steps for debugging
+                if _plan_steps_current:
+                    logger.info(
+                        f"[PLANNING] Workflow {wf.id} — extracted {len(_plan_steps_current)} steps from LLM response"
+                    )
+                    # Log phase distribution
+                    phase_counts = {}
+                    for step in _plan_steps_current:
+                        phase = step.get("Phase", "Unknown")
+                        phase_counts[phase] = phase_counts.get(phase, 0) + 1
+                    logger.info(
+                        f"[PLANNING] Phase distribution: {dict(sorted(phase_counts.items()))}"
+                    )
+                else:
+                    logger.info(
+                        f"[PLANNING] Workflow {wf.id} — no plan steps extracted from LLM response"
+                    )
 
                 # When Method1 returned a pre-synthesised plan, the condensed_steps
                 # are already available in code — no need to rely on the LLM to
