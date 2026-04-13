@@ -75,7 +75,7 @@ data:
   AGENTIC_MODE_ENABLED: "true"
 
   # LiteLLM Configuration
-  LITELLM_BASE: "https://reinventionai-sandbox-litellm-api.riai-le.accenture.com"
+  LITELLM_BASE: "https://dev01.riai-le.accenture.com/litellm"
   LITELLM_MASTER_KEY: "sk-12345"
 
   # Integration Hub Configuration
