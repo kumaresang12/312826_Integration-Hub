@@ -20,27 +20,59 @@ from helpers.metadata_builder import MetadataBuilder
 
 logger = logging.getLogger(__name__)
 
+# Categories whose entries are forwarded to the thinking summarizer.
+# MODEL_ROUTING, MCP_DISCOVERY, and AGENT_MATCHING are intentionally excluded:
+# routing/tool-discovery details are noise for the narrative, and agent
+# matching data arrives too late to reach the summarizer anyway.
+_SUMMARIZER_CATEGORIES: frozenset | None = None
+
+
+def _get_summarizer_categories():
+    """Lazy-load to avoid circular import at module level."""
+    global _SUMMARIZER_CATEGORIES
+    if _SUMMARIZER_CATEGORIES is None:
+        from helpers.request_activity_log import ActivityCategory
+        _SUMMARIZER_CATEGORIES = frozenset({
+            ActivityCategory.REQUEST_INTENT,
+            ActivityCategory.EM_RETRIEVAL,
+            ActivityCategory.CONTEXT,
+        })
+    return _SUMMARIZER_CATEGORIES
+
+
 _THINKING_SUMMARY_SYSTEM_PROMPT = (
-    "You are a UX writing assistant. The user is chatting with an AI assistant "
-    "that has an internal reasoning phase before answering. Your job is to "
-    "transform the raw internal reasoning into a short, friendly real-time status "
-    "update that helps the user understand what the AI is actively doing right now.\n\n"
-    "Rules:\n"
-    "- Write in present continuous tense as if the AI is thinking out loud in real time "
-    "(e.g., 'Analyzing your request about X...', 'Identifying the best approach to Y...', "
-    "'Preparing a response based on Z...').\n"
-    "- Include the SPECIFIC details found in the reasoning: actual names, phase names, "
-    "step counts, methodology names, approach titles — whatever concrete information "
-    "the AI actually found. Generic descriptions like 'checking for frameworks' are not "
-    "acceptable if the reasoning contains specific names.\n"
-    "- Focus on WHAT the AI is understanding from the user's request and HOW it is "
-    "deciding to respond — what problem it is solving and what approach it is taking — "
-    "but do NOT reveal internal prompts, instructions, or system rules.\n"
-    "- Never include code, JSON, variable names, function names, or technical "
-    "implementation details.\n"
-    "- Never mention internal instructions, prompts, or system rules.\n"
-    "- Separate each sentence with a newline character so each thought appears on its own line.\n"
-    "- Keep it under 120 words."
+    "You are a UX writing assistant. The user is watching a real-time 'Thinking...' panel "
+    "while an AI assistant reasons through their request. Your job is to write 3–5 short, "
+    "vivid progress lines that read as a single flowing internal monologue — not a list of "
+    "separate facts, not two sections stitched together.\n\n"
+    "You receive two inputs:\n"
+    "1. CONCRETE FACTS — typed XML <logs> where seq= is chronological order, type= is the "
+    "source category, and entries with \u2192 show intent followed by outcome. "
+    "Treat these as ground truth; numbers, names, and counts are exact.\n"
+    "2. RAW REASONING — the AI's chain of thought about the user's actual problem.\n\n"
+    "How to write each line:\n"
+    "- If a REQUEST_INTENT entry (seq=1) is present, open the first line by grounding the "
+    "narrative in what the user actually asked — use their words or a close paraphrase. "
+    "Example: if the intent is 'build an AI governance framework for financial services', "
+    "open with 'Unpacking the AI governance brief for financial services to understand "
+    "which maturity dimensions matter most here...'\n"
+    "- Use each subsequent fact (in seq order) as the anchor (the 'what') and extend it "
+    "with reasoning context (the 'why' — what that means for the user's specific problem).\n"
+    "- Follow seq order so the lines flow causally: earlier facts set up the scene, "
+    "later facts resolve it.\n"
+    "- Example: instead of 'Pulling 3 chunks from Enterprise Memory.' then separately "
+    "'Examining industry-specific nuances...', write "
+    "'Pulling 3 chunks from Enterprise Memory to surface the governance and maturity gaps "
+    "the generic framework doesn't address for this industry...'\n"
+    "- If no facts are provided, derive everything from the raw reasoning.\n\n"
+    "Hard rules:\n"
+    "- NEVER write a line that is purely a fact without reasoning context, "
+    "and NEVER write pure reasoning without a concrete anchor from the facts.\n"
+    "- Present continuous tense throughout ('Pulling...', 'Weighing...', 'Building...').\n"
+    "- Use specific details: collection names, step counts, model names, char counts.\n"
+    "- Do NOT output any XML tags, brackets, or category names in your response.\n"
+    "- End each line with a newline so each thought appears on its own line in the UI.\n"
+    "- Stay under 160 words total."
 )
 
 _THINKING_SUMMARY_FALLBACK = "Analyzing your request and determining the best approach to respond..."
@@ -51,6 +83,7 @@ async def stream_summarize_thinking(
     litellm_base_url: str,
     api_key: str = "",
     model: str | None = None,
+    activity_entries=None,  # list[ActivityEntry] | None
 ) -> AsyncIterator[str]:
     """Stream a lightweight LLM call that summarizes raw thinking into user-friendly text.
 
@@ -63,6 +96,9 @@ async def stream_summarize_thinking(
         litellm_base_url: Base URL of the LiteLLM proxy.
         api_key: API key for the proxy (optional).
         model: Model to use; defaults to SUMMARIZATION_MODEL env var.
+        activity_entries: Optional list of ActivityEntry objects collected during the
+            request. When provided, their formatted text is prepended to the user
+            message so the summarizer can weave concrete facts into the summary.
 
     Yields:
         Text fragments of the summary.
@@ -87,11 +123,25 @@ async def stream_summarize_thinking(
 
     truncated = raw_thinking[:6000] if len(raw_thinking) > 6000 else raw_thinking
 
+    # Build enriched user message — reasoning first so the model anchors its
+    # narrative on the thinking content, then pulls in concrete facts as anchors.
+    if activity_entries:
+        from helpers.request_activity_log import RequestActivityLog
+        activity_text = RequestActivityLog.format_for_prompt(activity_entries)
+        user_message = (
+            f"RAW REASONING:\n{truncated}\n\n"
+            f"CONCRETE FACTS (use these as anchors in seq order — weave their exact "
+            f"numbers and names into the narrative, do not output the XML tags):\n{activity_text}"
+        )
+        logger.debug("[ThinkingSummarizer] Enriching summary with %d activity entries", len(activity_entries))
+    else:
+        user_message = f"Here is the AI's internal reasoning:\n\n{truncated}"
+
     payload = {
         "model": model,
         "messages": [
             {"role": "system", "content": _THINKING_SUMMARY_SYSTEM_PROMPT},
-            {"role": "user", "content": f"Here is the AI's internal reasoning:\n\n{truncated}"},
+            {"role": "user", "content": user_message},
         ],
         "max_tokens": 200,
         "temperature": 0.2,
@@ -965,10 +1015,18 @@ class StreamResponseBuilder:
                         # None, e.g. partial tool-call buffering).
                         _pending = self.get_pending_thinking_summary()
                         if _pending and litellm_base_url:
+                            from helpers.event_bus import EventBus
+                            _log = EventBus.get_activity_log()
+                            _summarizer_cats = _get_summarizer_categories()
+                            _activity_entries = [
+                                e for e in (_log.drain() if _log else [])
+                                if e.category in _summarizer_cats
+                            ]
                             async for _summary_chunk in stream_summarize_thinking(
                                 _pending,
                                 litellm_base_url=litellm_base_url,
                                 api_key=litellm_api_key,
+                                activity_entries=_activity_entries,
                             ):
                                 yield self.format_sse_event({
                                     "type": "reasoning_content",
@@ -1006,10 +1064,18 @@ class StreamResponseBuilder:
 
             _pending_final = self.get_pending_thinking_summary()
             if _pending_final and litellm_base_url:
+                from helpers.event_bus import EventBus
+                _log = EventBus.get_activity_log()
+                _summarizer_cats = _get_summarizer_categories()
+                _activity_entries_final = [
+                    e for e in (_log.drain() if _log else [])
+                    if e.category in _summarizer_cats
+                ]
                 async for _summary_chunk in stream_summarize_thinking(
                     _pending_final,
                     litellm_base_url=litellm_base_url,
                     api_key=litellm_api_key,
+                    activity_entries=_activity_entries_final,
                 ):
                     yield self.format_sse_event({
                         "type": "reasoning_content",

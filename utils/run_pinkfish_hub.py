@@ -56,7 +56,7 @@ async def lifespan(app: FastAPI):
     _log.info("Pinkfish hub shutdown")
 
 
-app = FastAPI(title="Pinkfish MCP Hub", lifespan=lifespan, root_path="/riai/integration-hub-v3-pinkfish")
+app = FastAPI(title="Pinkfish MCP Hub", lifespan=lifespan)
 app.mount("/v2/_pinkfish_mcp", pinkfish_http_app)
 
 
