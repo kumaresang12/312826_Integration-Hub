@@ -1,0 +1,324 @@
+"""
+Journey Store Workflow — Temporal as Database
+=============================================
+
+A long-running Temporal workflow that holds the journey payload and state
+as durable workflow state. This replaces a traditional database for
+execution-related data.
+
+Planning state (managed by JB via HTTP signals):
+  THINKING   → initial state; LLM is building the plan
+  PLAN_READY → plan generated and attached; awaiting user review
+  APPROVED   → user approved the plan; ready for execution
+  COMPLETE   → all steps executed; journey closed
+
+Execution state (managed by execution workflow):
+  running / success / failed / cancelled
+
+Operations:
+- Signal ``attach_plan``            — attach plan + payload, status → PLAN_READY
+- Signal ``approve_plan``           — status PLAN_READY → APPROVED
+- Signal ``reject_plan``            — status PLAN_READY → THINKING (clear plan)
+- Signal ``reject_for_replan``      — status PLAN_READY → THINKING (with notes)
+- Signal ``update_thinking_state``  — update clarification metadata
+- Signal ``update_payload``         — updates payload (existing, for PATCH)
+- Signal ``cancel``                 — sets cancelled state and terminates
+- Signal ``set_execution_workflow_id`` — links the execution workflow
+- Query  ``get_payload``            — returns current payload
+- Query  ``get_state``              — returns journey status and step progress
+- Query  ``get_step_result``        — returns result for a specific step
+
+Workflow ID format: ``journey-{tenant_id}-{journey_id}``
+Namespace: ``execution``
+"""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Any
+
+from temporalio import workflow
+
+with workflow.unsafe.imports_passed_through():
+    import logging
+
+    logger = logging.getLogger(__name__)
+
+# Planning status constants — match JB's WorkflowState enum values (uppercase)
+_STATUS_THINKING = "THINKING"
+_STATUS_PLAN_READY = "PLAN_READY"
+_STATUS_APPROVED = "APPROVED"
+_STATUS_COMPLETE = "COMPLETE"
+
+
+def _external_journey_id() -> str:
+    """Return public journey id (j-...) from internal workflow id."""
+    wf_id = workflow.info().workflow_id
+    if wf_id.startswith("journey-"):
+        parts = wf_id.split("-", 2)
+        if len(parts) == 3:
+            return parts[2]
+    return wf_id
+
+
+@workflow.defn
+class JourneyStoreWorkflow:
+    """
+    Durable journey store backed by Temporal workflow state.
+
+    This workflow runs indefinitely until the journey is completed,
+    cancelled, or explicitly terminated. It holds the payload and
+    tracks both planning state and execution state via signals.
+    """
+
+    def __init__(self) -> None:
+        self._payload: dict[str, Any] = {}
+        self._status: str = _STATUS_THINKING
+        # Initialized in run() using workflow.now() for deterministic workflow time.
+        self._created_at: str = ""
+        self._updated_at: str = ""
+        self._execution_workflow_id: str | None = None
+        self._cancelled: bool = False
+
+        # Planning state fields (populated by JB via HTTP planning signals)
+        self._plan: dict[str, Any] | None = None
+        self._pending_questions_xml: str | None = None
+        self._clarification_answers: str | None = None
+        self._clarification_round: int = 0
+
+        # Step-level results reported by the execution workflow
+        self._step_results: dict[str, dict[str, Any]] = {}
+
+        # Execution summary (updated by execution workflow signals)
+        self._steps_completed: int = 0
+        self._steps_failed: int = 0
+        self._steps_skipped: int = 0
+        self._total_steps: int = 0
+        self._current_step: str | None = None
+
+        # HITL state
+        self._awaiting_selection: bool = False
+        self._awaiting_approval_for: str | None = None
+
+    @workflow.run
+    async def run(
+        self,
+        tenant_id: str,
+        journey_id: str,
+        initial_payload: dict[str, Any],
+    ) -> dict[str, Any]:
+        """
+        Run the journey store workflow.
+
+        Blocks until the journey reaches a terminal state (success, failed,
+        cancelled). Starts in THINKING state waiting for planning signals.
+        """
+        self._payload = initial_payload
+        self._status = _STATUS_THINKING
+        self._created_at = workflow.now().isoformat()
+        self._updated_at = self._created_at
+
+        workflow.logger.info(
+            f"Journey store started: journey={journey_id}, tenant={tenant_id}"
+        )
+
+        # Wait until terminal state (execution-phase terminal states)
+        await workflow.wait_condition(
+            lambda: self._status in ("success", "failed", "cancelled", _STATUS_COMPLETE)
+        )
+
+        workflow.logger.info(
+            f"Journey store completed: journey={journey_id}, status={self._status}"
+        )
+
+        return {
+            "journey_id": journey_id,
+            "status": self._status,
+            "steps_completed": self._steps_completed,
+            "steps_failed": self._steps_failed,
+            "steps_skipped": self._steps_skipped,
+            "total_steps": self._total_steps,
+        }
+
+    # ── Planning Signals (called by JB via HTTP planning routes) ─────
+
+    @workflow.signal
+    async def attach_plan(self, data: dict[str, Any]) -> None:
+        """Attach plan + execution payload and advance to PLAN_READY."""
+        if self._status != _STATUS_THINKING:
+            workflow.logger.warning(
+                f"attach_plan called in status={self._status}, expected THINKING — ignoring"
+            )
+            return
+        self._plan = data.get("plan")
+        if "execution_payload" in data:
+            self._payload = data["execution_payload"]
+        self._status = _STATUS_PLAN_READY
+        self._updated_at = workflow.now().isoformat()
+        workflow.logger.info("Plan attached — status: PLAN_READY")
+
+    @workflow.signal
+    async def approve_plan(self) -> None:
+        """Advance from PLAN_READY to APPROVED."""
+        if self._status != _STATUS_PLAN_READY:
+            workflow.logger.warning(
+                f"approve_plan called in status={self._status}, expected PLAN_READY — ignoring"
+            )
+            return
+        self._status = _STATUS_APPROVED
+        self._updated_at = workflow.now().isoformat()
+        workflow.logger.info("Plan approved — status: APPROVED")
+
+    @workflow.signal
+    async def reject_plan(self) -> None:
+        """Reject plan — revert from PLAN_READY to THINKING and clear plan."""
+        if self._status != _STATUS_PLAN_READY:
+            workflow.logger.warning(
+                f"reject_plan called in status={self._status}, expected PLAN_READY — ignoring"
+            )
+            return
+        self._plan = None
+        self._status = _STATUS_THINKING
+        self._updated_at = workflow.now().isoformat()
+        workflow.logger.info("Plan rejected — status: THINKING")
+
+    @workflow.signal
+    async def reject_for_replan(self, updates: dict[str, Any]) -> None:
+        """Reject plan with clarification notes — revert to THINKING."""
+        if self._status != _STATUS_PLAN_READY:
+            workflow.logger.warning(
+                f"reject_for_replan called in status={self._status}, expected PLAN_READY — ignoring"
+            )
+            return
+        self._plan = None
+        if "pending_questions_xml" in updates:
+            self._pending_questions_xml = updates["pending_questions_xml"]
+        if "clarification_answers" in updates:
+            self._clarification_answers = updates["clarification_answers"]
+        if "clarification_round" in updates:
+            self._clarification_round = updates["clarification_round"]
+        self._status = _STATUS_THINKING
+        self._updated_at = workflow.now().isoformat()
+        workflow.logger.info("Plan rejected for replan — status: THINKING")
+
+    @workflow.signal
+    async def update_thinking_state(self, updates: dict[str, Any]) -> None:
+        """Update clarification metadata without changing status."""
+        if "pending_questions_xml" in updates:
+            self._pending_questions_xml = updates["pending_questions_xml"]
+        if "clarification_answers" in updates:
+            self._clarification_answers = updates["clarification_answers"]
+        if "clarification_round" in updates:
+            self._clarification_round = updates["clarification_round"]
+        self._updated_at = workflow.now().isoformat()
+        workflow.logger.info("Thinking state updated")
+
+    @workflow.signal
+    async def complete_planning(self) -> None:
+        """Mark planning as COMPLETE after all execution steps finish."""
+        if self._status not in (_STATUS_APPROVED, "running", "success"):
+            workflow.logger.warning(
+                f"complete_planning called in status={self._status} — ignoring"
+            )
+            return
+        self._status = _STATUS_COMPLETE
+        self._updated_at = workflow.now().isoformat()
+        workflow.logger.info("Planning completed — status: COMPLETE")
+
+    # ── Execution Signals ──────────────────────────────────────────────
+
+    @workflow.signal
+    async def update_payload(self, payload: dict[str, Any]) -> None:
+        """Update the stored journey payload."""
+        self._payload = payload
+        self._updated_at = workflow.now().isoformat()
+        workflow.logger.info("Journey payload updated")
+
+    @workflow.signal
+    async def cancel(self) -> None:
+        """Cancel the journey."""
+        self._status = "cancelled"
+        self._cancelled = True
+        workflow.logger.info("Journey cancelled via signal")
+
+    @workflow.signal
+    async def set_execution_workflow_id(self, workflow_id: str) -> None:
+        """Link the execution workflow ID for cross-referencing."""
+        self._execution_workflow_id = workflow_id
+        self._status = "running"
+        workflow.logger.info(f"Linked execution workflow: {workflow_id}")
+
+    @workflow.signal
+    async def update_execution_state(self, state: dict[str, Any]) -> None:
+        """
+        Update execution progress from the execution workflow.
+
+        Expected keys: status, current_step, steps_completed, steps_failed,
+        steps_skipped, total_steps, awaiting_selection, awaiting_approval_for
+        """
+        if "status" in state:
+            self._status = state["status"]
+        if "current_step" in state:
+            self._current_step = state["current_step"]
+        if "steps_completed" in state:
+            self._steps_completed = state["steps_completed"]
+        if "steps_failed" in state:
+            self._steps_failed = state["steps_failed"]
+        if "steps_skipped" in state:
+            self._steps_skipped = state["steps_skipped"]
+        if "total_steps" in state:
+            self._total_steps = state["total_steps"]
+        if "awaiting_selection" in state:
+            self._awaiting_selection = state["awaiting_selection"]
+        if "awaiting_approval_for" in state:
+            self._awaiting_approval_for = state["awaiting_approval_for"]
+        self._updated_at = workflow.now().isoformat()
+
+    @workflow.signal
+    async def report_step_result(self, result: dict[str, Any]) -> None:
+        """Store a step result reported by the execution workflow."""
+        step_id = result.get("step_id")
+        if step_id:
+            self._step_results[step_id] = result
+            self._updated_at = workflow.now().isoformat()
+
+    # ── Queries ───────────────────────────────────────────────────────
+
+    @workflow.query
+    def get_payload(self) -> dict[str, Any]:
+        """Return the current journey payload."""
+        return {
+            "journey_id": _external_journey_id(),
+            "payload": self._payload,
+            "created_at": self._created_at,
+            "updated_at": self._updated_at,
+        }
+
+    @workflow.query
+    def get_state(self) -> dict[str, Any]:
+        """Return the current journey state (planning + execution)."""
+        return {
+            "journey_id": _external_journey_id(),
+            "status": self._status,
+            # Planning fields
+            "plan": self._plan,
+            "pending_questions_xml": self._pending_questions_xml,
+            "clarification_answers": self._clarification_answers,
+            "clarification_round": self._clarification_round,
+            # Execution fields
+            "current_step": self._current_step,
+            "steps_completed": self._steps_completed,
+            "steps_failed": self._steps_failed,
+            "steps_skipped": self._steps_skipped,
+            "total_steps": self._total_steps,
+            "awaiting_selection": self._awaiting_selection,
+            "awaiting_approval_for": self._awaiting_approval_for,
+            "execution_workflow_id": self._execution_workflow_id,
+            "created_at": self._created_at,
+            "updated_at": self._updated_at,
+        }
+
+    @workflow.query
+    def get_step_result(self) -> dict[str, dict[str, Any]]:
+        """Return all step results. Caller filters by step_id."""
+        return dict(self._step_results)

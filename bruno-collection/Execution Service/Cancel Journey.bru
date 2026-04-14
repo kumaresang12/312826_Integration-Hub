@@ -1,0 +1,56 @@
+meta {
+  name: Cancel Journey
+  type: http
+  seq: 15
+}
+
+delete {
+  url: {{BASE_URL}}/v1/journeys/{{journey_id}}
+  body: none
+  auth: bearer
+}
+
+headers {
+  authorization: Bearer {{token}}
+  tenant-id: {{tenant_id}}
+  content-type: application/json
+  accept: application/json
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+tests {
+  test("Status code is 200", function() {
+    expect(res.status).to.equal(200);
+  });
+
+  test("Cancellation acknowledged", function() {
+    expect(res.body.status).to.equal("ok");
+    expect(res.body.action).to.equal("cancelled");
+  });
+}
+
+docs {
+  ## Cancel Journey
+
+  Gracefully cancel a running journey execution. Running steps will
+  finish but no new steps will start.
+
+  ### Sample Response (200 OK)
+  ```json
+  {
+    "status": "ok",
+    "journey_id": "journey-ihtenant1-exec-abc123def456",
+    "action": "cancelled"
+  }
+  ```
+
+  ### Error — Temporal unavailable (503)
+  ```json
+  {
+    "error": {"message": "Temporal executor is not available.", "type": "http_error", "code": 503}
+  }
+  ```
+}

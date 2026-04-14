@@ -1,0 +1,74 @@
+meta {
+  name: Execute Single Phase (Stream)
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{BASE_URL}}/v1/journeys/{{journey_id}}/execute/stream
+  body: json
+  auth: bearer
+}
+
+headers {
+  authorization: Bearer {{token}}
+  tenant-id: {{tenant_id}}
+  content-type: application/json
+  accept: text/event-stream
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+body:json {
+  {
+    "phase_ids": ["Phase 1: Planning & Assessment"]
+  }
+}
+
+settings {
+  encodeUrl: true
+  timeout: 0
+}
+
+docs {
+  ## Execute Single Phase (Stream)
+  
+  Runs only the steps belonging to a specific phase.
+  
+  **{"phase_ids": ["phase_2"]}** → executes only phase 2.
+  
+  Change the phase ID to target a different phase:
+  - `{"phase_ids": ["phase_1"]}` → Diagnose
+  - `{"phase_ids": ["phase_2"]}` → Design
+  - `{"phase_ids": ["phase_3"]}` → Deliver
+  - `{"phase_ids": ["phase_4"]}` → Stabilise
+  
+  ### Sample Response (200 OK — SSE stream)
+  
+  **Event 1 — Execution metadata:**
+  ```
+  data: {"type": "execution_metadata", "temporal_workflow_id": null, "hitl_intercepted": false, "executor_backend": "local"}
+  ```
+  
+  **Event 2 — Journey started (scoped to phase 2 — 3 steps):**
+  ```
+  data: {"type": "event", "eventName": "journey_lifecycle", "eventStatus": "journey_run_started", "eventMessage": "Journey Run Started", "data": {"timestamp": "2026-04-07T10:00:00Z", "message": "Journey Run Started", "total_steps": 3, "journey_id": "journey-ihtenant1-exec-abc123def456"}}
+  ```
+  
+  **Event 3 — Step started (phase 2, step 4):**
+  ```
+  data: {"type": "event", "eventName": "step_lifecycle", "eventStatus": "step_started", "eventMessage": "Step started: Design future-state process architecture", "step": {"step_id": "step_4", "step_number": 4, "name": "Design future-state process architecture", "matched_agent_id": "architect-002", "matched_agent_name": "Blueprint Architect"}}
+  ```
+  
+  **Event 4 — Step completed:**
+  ```
+  data: {"type": "event", "eventName": "step_lifecycle", "eventStatus": "step_completed", "eventMessage": "Step completed: Design future-state process architecture", "step": {"step_id": "step_4", "step_number": 4, "name": "Design future-state process architecture", "matched_agent_id": "architect-002", "matched_agent_name": "Blueprint Architect"}, "result": {"step_id": "step_4", "status": "completed", "output": "Future-state architecture designed with automated matching...", "error": null, "duration_ms": 4100, "agent_used": "architect-002", "metadata": {}}, "step_output": "Future-state architecture designed with automated matching..."}
+  ```
+  
+  **Final Event — Journey completed (3 of 3 phase steps):**
+  ```
+  data: {"type": "event", "eventName": "journey_lifecycle", "eventStatus": "journey_run_completed", "eventMessage": "Journey Run Completed", "data": {"timestamp": "2026-04-07T10:02:30Z", "message": "Journey Run Completed", "status": "completed", "steps_completed": 3, "steps_failed": 0, "steps_skipped": 0, "total_steps": 3}}
+  ```
+}

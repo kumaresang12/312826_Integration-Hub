@@ -25,17 +25,24 @@ if str(parent_src_path) not in sys.path:
 import logging
 import os
 
-from core.temporal_bootstrapper import TemporalBootstrapper
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from routers.chat import router as chat_router
 from routers.evaluation import router as evaluation_router
-from routers.execute import router as execute_router
 from routers.health import router as health_router
 from routers.models import router as models_router
 from routers.agents import router as agents_router
+
+# Execution Service — co-located mode: mount all execution routes directly.
+# When moving to a separate container, remove these three lines and run
+# start_execution_service.py independently.
+from execution_service.app import (
+    bootstrap_execution_service,
+    get_all_routers as get_execution_routers,
+    shutdown_execution_service,
+)
 
 # Configure logging — read LOG_LEVEL from environment, default to INFO
 log_level_str = os.getenv("LOG_LEVEL", "INFO").upper()
@@ -62,19 +69,22 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Include routers
+# Include routers — Journey Builder
 app.include_router(health_router)
 app.include_router(chat_router)
 app.include_router(evaluation_router)
 app.include_router(models_router)
-app.include_router(execute_router)
 app.include_router(agents_router)
 
+# Include routers — Execution Service (co-located)
+for _exec_router in get_execution_routers():
+    app.include_router(_exec_router)
+
 
 # ---------------------------------------------------------------------------
-# Temporal executor (optional – controlled by EXECUTOR_BACKEND env var)
+# Temporal bootstrapper removed — JB no longer connects to Temporal directly.
+# All planning state is managed via Execution Service HTTP APIs.
 # ---------------------------------------------------------------------------
-_temporal_bootstrapper = TemporalBootstrapper()
 
 
 @app.on_event("startup")
@@ -83,10 +93,8 @@ async def startup_event():
     logger.info("Starting Journey Builder API...")
     logger.info("Connecting to PostgreSQL for tenant configuration...")
 
-    await _temporal_bootstrapper.bootstrap()
-
-    if _temporal_bootstrapper.client:
-        app.state.temporal_client = _temporal_bootstrapper.client
+    # Bootstrap Execution Service (Temporal connection on ``execution`` namespace)
+    await bootstrap_execution_service()
 
     logger.info("Journey Builder API ready")
 
@@ -94,7 +102,15 @@ async def startup_event():
 @app.on_event("shutdown")
 async def shutdown_event():
     """Clean up resources on shutdown"""
-    await _temporal_bootstrapper.shutdown()
+    await shutdown_execution_service()
+
+    # Close execution service HTTP client
+    from services.execution_service_client import close_execution_service_client
+
+    try:
+        await close_execution_service_client()
+    except Exception as e:
+        logger.warning(f"Error closing execution service client: {e}")
 
     # Close database connections
     from services.agent_registry_service import get_agent_registry_service

@@ -1,0 +1,126 @@
+meta {
+  name: Get Journey Payload
+  type: http
+  seq: 14
+}
+
+get {
+  url: {{BASE_URL}}/v1/journeys/{{journey_id}}/payload
+  body: none
+  auth: bearer
+}
+
+headers {
+  authorization: Bearer {{token}}
+  tenant-id: {{tenant_id}}
+  content-type: application/json
+  accept: application/json
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+tests {
+  test("Status code is 200", function() {
+    expect(res.status).to.equal(200);
+  });
+
+  test("Returns journey payload", function() {
+    expect(res.body.journey_id).to.be.a("string");
+    expect(res.body.payload).to.be.an("object");
+    expect(res.body.payload.phases).to.be.an("array");
+  });
+}
+
+docs {
+  ## Get Journey Payload
+
+  Retrieve the workflow payload persisted via Create Journey or Update Journey.
+
+  ### Sample Response (200 OK)
+  ```json
+  {
+    "journey_id": "journey-ihtenant1-exec-abc123def456",
+    "payload":{ [
+    {
+        "phase": "Phase 1: Planning & Assessment",
+        "stepNumber": "Step: 1",
+        "skills": [
+            "system-design",
+            "api-design",
+            "cloud-architecture",
+            "enterprise-integration",
+            "technology-strategy"
+        ],
+        "justification": "",
+        "dependsOn": [],
+        "isParallelizable": false,
+        "primaryAgent": {
+            "agentId": "architect-002"
+        },
+        "primaryScore": 0.95,
+        "secondaryAgents": [
+            {
+                "agentId": "analyst-003",
+                "score": 0.82
+            },
+            {
+                "agentId": "orchestrator-001",
+                "score": 0.75
+            },
+            {
+                "agentId": "engineer-004",
+                "score": 0.72
+            }
+        ],
+        "step_name": "Migration Strategy Planning",
+        "step_description": "Analyze the Angular application architecture and identify components for migration. Produce a migration roadmap with sequencing strategy and risk assessment."
+    },
+    {
+        "phase": "Phase 2: Execution & Delivery",
+        "stepNumber": "Step: 2",
+        "skills": [
+            "code-implementation",
+            "advanced-debugging",
+            "refactoring-optimization",
+            "design-patterns",
+            "code-review-leadership"
+        ],
+        "justification": "",
+        "dependsOn": [],
+        "isParallelizable": false,
+        "primaryAgent": {
+            "agentId": "engineer-004"
+        },
+        "primaryScore": 0.93,
+        "secondaryAgents": [
+            {
+                "agentId": "specialist-007",
+                "score": 0.88
+            },
+            {
+                "agentId": "engineer-006",
+                "score": 0.79
+            },
+            {
+                "agentId": "architect-002",
+                "score": 0.68
+            }
+        ],
+        "step_name": "React Migration Execution",
+        "step_description": "Migrate Angular components to React and validate functionality against requirements. Deliver a production-ready React application with test coverage."
+    }
+]},
+    "created_at": "2026-04-07T10:00:00.000Z",
+    "updated_at": "2026-04-07T10:05:00.000Z"
+  }
+  ```
+
+  ### Error — Journey not found (404)
+  ```json
+  {
+    "error": {"message": "Journey not found: unknown-id", "type": "http_error", "code": 404}
+  }
+  ```
+}

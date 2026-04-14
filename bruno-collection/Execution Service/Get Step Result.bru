@@ -1,0 +1,80 @@
+meta {
+  name: Get Step Result
+  type: http
+  seq: 12
+}
+
+get {
+  url: {{BASE_URL}}/v1/journeys/{{journey_id}}/steps/{{step_id}}
+  body: none
+  auth: bearer
+}
+
+headers {
+  authorization: Bearer {{token}}
+  tenant-id: {{tenant_id}}
+  content-type: application/json
+  accept: application/json
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+tests {
+  test("Status code is 200", function() {
+    expect(res.status).to.equal(200);
+  });
+
+  test("Returns step result", function() {
+    expect(res.body.step_id).to.be.a("string");
+    expect(res.body).to.have.property("status");
+    expect(res.body).to.have.property("events");
+  });
+}
+
+docs {
+  ## Get Step Result
+
+  Query the result of a specific step within a journey.
+
+  ### Sample Response — Completed step (200 OK)
+  ```json
+  {
+    "step_id": "step_1",
+    "status": "completed",
+    "output": "Legacy system analysis complete. Found 3 critical dependencies...",
+    "error": null,
+    "duration_ms": 4523.5,
+    "agent_used": "Legacy Assessment Agent",
+    "started_at": "2026-04-07T10:00:01Z",
+    "completed_at": "2026-04-07T10:00:05Z",
+    "events": [
+      {"type": "step_started", "step": {"step_id": "step_1", "name": "Legacy System Assessment"}, "timestamp": "2026-04-07T10:00:01Z"},
+      {"type": "step_completed", "step": {"step_id": "step_1", "name": "Legacy System Assessment"}, "result": {"status": "success", "duration_ms": 4523.5}, "timestamp": "2026-04-07T10:00:05Z"}
+    ]
+  }
+  ```
+
+  ### Sample Response — Failed step
+  ```json
+  {
+    "step_id": "step_3",
+    "status": "failed",
+    "output": null,
+    "error": "Agent timeout after 300s",
+    "duration_ms": 300012.0,
+    "agent_used": "Data Migration Agent",
+    "started_at": "2026-04-07T10:01:00Z",
+    "completed_at": "2026-04-07T10:06:00Z",
+    "events": []
+  }
+  ```
+
+  ### Error — Step not found (404)
+  ```json
+  {
+    "error": {"message": "No events found for step step_99", "type": "http_error", "code": 404}
+  }
+  ```
+}

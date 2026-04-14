@@ -1,0 +1,331 @@
+"""
+Temporal Activities for Journey Execution
+
+Each activity is a unit of work that runs on a Temporal worker.
+Activities can perform I/O (database lookups, HTTP calls, LLM invocations).
+
+These activities reuse the existing executor business logic:
+- ExecuteStepActivity for LLM/direct-API invocation
+- MCPConnector for LiteLLM proxy communication
+
+Agent metadata is now carried through the payload from the matching stage,
+eliminating the need for DB lookups during execution.
+"""
+
+import logging
+import os
+import time
+from datetime import datetime
+from typing import Any
+
+from temporalio import activity
+from temporalio.exceptions import ApplicationError
+
+logger = logging.getLogger(__name__)
+
+# ── Thread-safe module setup ────────────────────────────────────────────
+# Add reinvention_ai_integration_hub to sys.path for shared modules
+# (core, models, helpers, services, tenantconfig, repositories).
+import sys
+from pathlib import Path
+
+_ih_dir = str(
+    Path(__file__).resolve().parent.parent.parent.parent
+    / "reinvention_ai_integration_hub"
+)
+if _ih_dir not in sys.path:
+    sys.path.insert(0, _ih_dir)
+
+# Now we can import executor modules at the top level in a thread-safe manner.
+from execution_service.executor.activity import ExecuteStepActivity  # noqa: E402
+from execution_service.executor.models import (  # noqa: E402
+    ExecutionStatus,
+    NormalizedStep,
+    ResolvedAgent,
+    StepContext,
+    StepResult,
+)
+from execution_service.executor.temporal.errors import (
+    classify_step_failure,
+)  # noqa: E402
+from execution_service.repositories.agent_registry_repository import (
+    AgentRegistryRepository,
+)  # noqa: E402
+from execution_service.repositories.tenant_config_repository import (
+    TenantConfigRepository,
+)  # noqa: E402
+
+# ── Temporal client used exclusively for per-tool result signals ─────────
+# Created lazily (first use) and reused across calls on the same host.
+_signal_client_cache: dict[str, Any] = {}
+
+
+async def _get_or_create_signal_client():
+    """Return a cached Temporal SDK client for per-tool result signalling."""
+    from temporalio.client import (
+        Client as _TClient,
+    )  # local import to avoid sandbox issues
+
+    url = os.getenv("EXECUTOR_TEMPORAL_ADDRESS", "localhost:7233")
+    namespace = os.getenv(
+        "EXECUTION_TEMPORAL_NAMESPACE",
+        os.getenv("EXECUTOR_TEMPORAL_NAMESPACE", "default"),
+    )
+    cache_key = f"{url}:{namespace}"
+    if cache_key not in _signal_client_cache:
+        _signal_client_cache[cache_key] = await _TClient.connect(
+            url, namespace=namespace
+        )
+    return _signal_client_cache[cache_key]
+
+
+def _resolve_agent_from_metadata(step: NormalizedStep) -> ResolvedAgent:
+    """
+    Build a ResolvedAgent from the agent_metadata carried in the step payload.
+
+    Sparse metadata (only agentId) is carried by design; full agent details
+    (runtime, http_config, etc.) are hydrated from the registry if missing.
+
+    This ensures Tier-2 Agent API execution works by fetching runtime config
+    on demand instead of falling back to Tier-3 LLM.
+    """
+    meta = step.agent_metadata or {}
+    agent_id = meta.get("agentId") or step.matched_agent_id or step.step_id
+
+    # Start with metadata fields (sparse payload)
+    resolved = ResolvedAgent(
+        agent_id=agent_id,
+        agent_name=meta.get("agentName") or step.matched_agent_name or "Unknown Agent",
+        agent_type=meta.get("agentType", "hyperscalar"),
+        provider=meta.get("provider") or step.matched_agent_provider or "unknown",
+        runtime=meta.get("runtime"),
+        api_base=meta.get("apiBase"),
+        api_endpoint=meta.get("apiEndpoint"),
+        config=meta.get("configJson") or {},
+        skills=meta.get("skills") or [],
+        supported_input_modes=meta.get("supportedInputModes") or [],
+        supported_output_modes=meta.get("supportedOutputModes") or [],
+        description=meta.get("description"),
+        version=meta.get("version", "1.0.0"),
+        is_active=meta.get("isActive", True),
+    )
+
+    # Hydrate from registry if runtime is missing (sparse metadata case)
+    if agent_id and not resolved.runtime:
+        try:
+            repo = AgentRegistryRepository()
+            full_agent = repo.get_agent_by_id(agent_id)
+            if full_agent:
+                # Enrich with full agent details
+                resolved.runtime = full_agent.runtime
+                resolved.agent_name = resolved.agent_name or full_agent.agent_name
+                resolved.description = resolved.description or full_agent.description
+                resolved.skills = resolved.skills or (full_agent.skills or [])
+                logger.info(
+                    f"[AGENT_HYDRATION] Loaded full agent {agent_id} from registry: "
+                    f"runtime={'http_config' in str(resolved.runtime).lower()}"
+                )
+        except Exception as e:
+            logger.warning(
+                f"[AGENT_HYDRATION] Failed to hydrate agent {agent_id} from registry: {e}"
+            )
+            # Continue with sparse metadata; Executor will use Tier-3 fallback if needed
+
+    return resolved
+
+
+# ── Tenant config cache (same tenant for all steps in one journey) ──────
+_tenant_config_cache: dict[str, Any] = {}
+
+
+def _get_tenant_config(tenant_id: str):
+    """Return cached tenant config, fetching from DB only on first call per tenant."""
+    if tenant_id not in _tenant_config_cache:
+        repo = TenantConfigRepository()
+        config = repo.get_tenant_config(tenant_id)
+        if not config:
+            raise ValueError(f"Tenant config not found for tenant: {tenant_id}")
+        _tenant_config_cache[tenant_id] = config
+    return _tenant_config_cache[tenant_id]
+
+
+@activity.defn
+async def resolve_and_execute_step(
+    step_dict: dict[str, Any],
+    tenant_id: str,
+    execution_id: str,
+    previous_results: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """
+    Resolve an agent and execute a single step.
+
+    Agent resolution now uses the agent_metadata carried in the step payload
+    instead of querying the database on every invocation.
+
+    Tenant config is cached per tenant_id across steps (same tenant within a journey).
+
+    Args:
+        step_dict: Serialized NormalizedStep as dict
+        tenant_id: Tenant ID for config lookup
+        execution_id: Execution ID for tracking
+        previous_results: Serialized list of previous StepResult dicts
+
+    Returns:
+        Serialized StepResult as dict
+    """
+    step = NormalizedStep(**step_dict)
+    step_display_name = f"🔷 {step.name} (#{step.step_id})"
+
+    # Send heartbeat with step name for Temporal UI visibility
+    activity.heartbeat(step_display_name)
+
+    activity.logger.info(
+        f"[Temporal Activity] Executing step: {step.step_id} ({step.name}) "
+        f"for tenant: {tenant_id}, execution: {execution_id}"
+    )
+
+    start_time = time.time()
+
+    try:
+        # Heartbeat to signal we're alive (important for long-running LLM calls)
+        activity.heartbeat(f"⚙️ {step.name}: Resolving agent")
+
+        # 1. Resolve agent from payload metadata (no DB lookup)
+        agent = _resolve_agent_from_metadata(step)
+        activity.logger.info(
+            f"Resolved agent from payload metadata: {agent.agent_id} ({agent.agent_name}) "
+            f"for step {step.step_id}"
+        )
+
+        # Heartbeat before LLM call
+        activity.heartbeat(f"🚀 {step.name}: Calling agent API")
+
+        # 2. Deserialize previous results
+        deserialized_previous = []
+        for prev_dict in previous_results:
+            try:
+                deserialized_previous.append(StepResult(**prev_dict))
+            except Exception:
+                pass  # Skip malformed previous results
+
+        # 3. Build StepContext
+        # Inject injected HITL response (if the workflow is re-running this activity
+        # after receiving a hitl_tool_response_signal) into context metadata so that
+        # _execute_via_mcp can apply the human-provided values.
+        injected_hitl_response: dict | None = step_dict.get("_hitl_response")
+        completed_tool_results: list[dict[str, Any]] = (
+            step_dict.get("_completed_tool_results") or []
+        )
+        context = StepContext(
+            step=step,
+            agent=agent,
+            tenant_id=tenant_id,
+            execution_id=execution_id,
+            previous_results=deserialized_previous,
+            metadata={
+                "executor_backend": "temporal",
+                **(
+                    {"injected_hitl_response": injected_hitl_response}
+                    if injected_hitl_response
+                    else {}
+                ),
+                **(
+                    {"completed_tool_results": completed_tool_results}
+                    if completed_tool_results
+                    else {}
+                ),
+            },
+        )
+
+        # 4. Load tenant config (cached after first call for this tenant)
+        tenant_config = _get_tenant_config(tenant_id)
+
+        # 5. Execute via existing business logic
+        step_activity = ExecuteStepActivity(tenant_config)
+
+        # Wire a minimal "emit HITL event" callback so that when the activity
+        # detects a HITL scenario it raises HITLRequired instead of blocking.
+        # ExecuteStepActivity._hitl_pause() checks for hitl_queue first; when it
+        # is absent it returns None (no-op).  For the Temporal path we raise a
+        # special ApplicationError so the workflow can intercept it.
+        context.metadata["temporal_hitl_raise"] = True
+
+        # ── Per-tool real-time streaming via workflow signals ─────────────────
+        # When the MCP tool chain has multiple tools, signal the parent workflow
+        # after each tool completes so the workflow can emit a TOOL_RESULT SSE
+        # event immediately (rather than batching them all after the step ends).
+        _act_info = activity.info()
+        _wf_id = _act_info.workflow_id
+        _wf_run_id = _act_info.workflow_run_id
+
+        async def _signal_tool_result(tool_result: dict) -> None:
+            _client = await _get_or_create_signal_client()
+            handle = _client.get_workflow_handle(_wf_id, run_id=_wf_run_id)
+            await handle.signal("tool_result_signal", tool_result)
+
+        context.metadata["_signal_tool_result"] = _signal_tool_result
+
+        result = await step_activity.execute(context)
+
+        # ── Translate application-level failures into Temporal signals ────────
+        # ExecuteStepActivity.execute() never raises — it always returns a
+        # StepResult.  We inspect the returned status here and convert failures
+        # into ApplicationError so that Temporal's RetryPolicy is triggered
+        # for transient errors and the UI shows the correct ActivityTaskFailed
+        # event instead of a misleading green ActivityTaskCompleted.
+        if result.status == ExecutionStatus.FAILED:
+            # Check if this is a HITL Required signal raised by _hitl_pause
+            if result.error and result.error.startswith("HITL_REQUIRED:"):
+                # Re-raise as a non-retryable HITL signal for the workflow to intercept
+                raise ApplicationError(
+                    message=result.error,
+                    non_retryable=True,
+                    type="HITLRequired",
+                )
+            is_retryable, reason = classify_step_failure(
+                error=result.error,
+                error_type=(result.metadata or {}).get("error_type"),
+            )
+            activity.logger.warning(
+                f"Step {step.step_id} failed — "
+                f"{'retryable' if is_retryable else 'non-retryable'}: {reason}. "
+                f"Original error: {result.error}"
+            )
+            raise ApplicationError(
+                message=result.error or "Step execution failed",
+                non_retryable=not is_retryable,
+                type="RetryableStepError" if is_retryable else "NonRetryableStepError",
+            )
+        # ── End failure translation ────────────────────────────────────────────
+
+        # Final heartbeat on completion
+        activity.heartbeat(f"✅ {step.name}: Completed")
+
+        activity.logger.info(
+            f"Step {step.step_id} completed with status: {result.status}, "
+            f"duration: {result.duration_ms}ms"
+        )
+
+        # 6. Serialize result for Temporal
+        return result.model_dump(mode="json")
+
+    except Exception as e:
+        duration_ms = int((time.time() - start_time) * 1000)
+        activity.logger.error(
+            f"Step {step.step_id} failed after {duration_ms}ms: {e}",
+            exc_info=True,
+        )
+        # Return a failure result (don't swallow - let Temporal retry if configured)
+        error_result = StepResult(
+            step_id=step.step_id,
+            status=ExecutionStatus.FAILED,
+            output=None,
+            error=str(e),
+            duration_ms=duration_ms,
+            agent_used=step.matched_agent_id,
+            metadata={"error_type": type(e).__name__, "executor_backend": "temporal"},
+            started_at=datetime.utcnow(),
+            completed_at=datetime.utcnow(),
+        )
+        # Raise to trigger Temporal retry policy
+        raise

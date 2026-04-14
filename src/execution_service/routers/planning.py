@@ -1,0 +1,202 @@
+"""
+Planning router — /v1/journeys/{journey_id}/plan/*
+
+Manages planning state transitions for a journey.
+Called by JB service during the conversational planning flow.
+
+Routes:
+  POST /v1/journeys/{journey_id}/plan/attach          — attach plan + payload → PLAN_READY
+  POST /v1/journeys/{journey_id}/plan/approve         — PLAN_READY → APPROVED
+  POST /v1/journeys/{journey_id}/plan/reject          — PLAN_READY → THINKING
+  POST /v1/journeys/{journey_id}/plan/replan          — PLAN_READY → THINKING (with notes)
+  POST /v1/journeys/{journey_id}/plan/thinking-state  — update clarification metadata
+  POST /v1/journeys/{journey_id}/plan/complete        — mark planning COMPLETE post-execution
+"""
+
+import logging
+from typing import Any
+
+from auth import TokenClaims, get_token_claims
+from fastapi import APIRouter, Depends, Header, HTTPException
+
+from execution_service.routers.execute import _get_execution_client
+from execution_service.routers.journeys import _get_journey_store
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/v1/journeys", tags=["planning"])
+
+
+@router.post("/{journey_id}/plan/attach")
+async def attach_plan(
+    journey_id: str,
+    body: dict[str, Any],
+    token_claims: TokenClaims = Depends(get_token_claims),
+    tenant_id: str = Header(..., alias="tenant-id"),
+) -> dict[str, Any]:
+    """
+    Attach plan + execution payload to the journey and advance to PLAN_READY.
+
+    Body:
+      plan: dict          — validated plan object
+      execution_payload:  — agent-matching payload (matches list)
+    """
+    client = _get_execution_client()
+    store = _get_journey_store()
+
+    # Verify journey exists
+    try:
+        await store.get_journey_state(tenant_id=tenant_id, journey_id=journey_id)
+    except Exception:
+        raise HTTPException(status_code=404, detail=f"Journey not found: {journey_id}")
+
+    try:
+        await client.attach_plan(tenant_id=tenant_id, journey_id=journey_id, data=body)
+    except Exception as exc:
+        logger.error(f"attach_plan failed for {journey_id}: {exc}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(exc))
+
+    return {"journey_id": journey_id, "status": "PLAN_READY"}
+
+
+@router.post("/{journey_id}/plan/approve")
+async def approve_plan(
+    journey_id: str,
+    token_claims: TokenClaims = Depends(get_token_claims),
+    tenant_id: str = Header(..., alias="tenant-id"),
+) -> dict[str, Any]:
+    """Approve the plan — advance from PLAN_READY to APPROVED."""
+    client = _get_execution_client()
+    store = _get_journey_store()
+
+    try:
+        await store.get_journey_state(tenant_id=tenant_id, journey_id=journey_id)
+    except Exception:
+        raise HTTPException(status_code=404, detail=f"Journey not found: {journey_id}")
+
+    try:
+        await client.approve_plan(tenant_id=tenant_id, journey_id=journey_id)
+    except Exception as exc:
+        logger.error(f"approve_plan failed for {journey_id}: {exc}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(exc))
+
+    return {"journey_id": journey_id, "status": "APPROVED"}
+
+
+@router.post("/{journey_id}/plan/reject")
+async def reject_plan(
+    journey_id: str,
+    token_claims: TokenClaims = Depends(get_token_claims),
+    tenant_id: str = Header(..., alias="tenant-id"),
+) -> dict[str, Any]:
+    """Reject the plan — revert from PLAN_READY to THINKING."""
+    client = _get_execution_client()
+    store = _get_journey_store()
+
+    try:
+        await store.get_journey_state(tenant_id=tenant_id, journey_id=journey_id)
+    except Exception:
+        raise HTTPException(status_code=404, detail=f"Journey not found: {journey_id}")
+
+    try:
+        await client.reject_plan(tenant_id=tenant_id, journey_id=journey_id)
+    except Exception as exc:
+        logger.error(f"reject_plan failed for {journey_id}: {exc}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(exc))
+
+    return {"journey_id": journey_id, "status": "THINKING"}
+
+
+@router.post("/{journey_id}/plan/replan")
+async def reject_for_replan(
+    journey_id: str,
+    body: dict[str, Any],
+    token_claims: TokenClaims = Depends(get_token_claims),
+    tenant_id: str = Header(..., alias="tenant-id"),
+) -> dict[str, Any]:
+    """
+    Reject plan with clarification notes — revert to THINKING.
+
+    Body (all optional):
+      pending_questions_xml: str
+      clarification_answers: str
+      clarification_round: int
+      notes: str
+    """
+    client = _get_execution_client()
+    store = _get_journey_store()
+
+    try:
+        await store.get_journey_state(tenant_id=tenant_id, journey_id=journey_id)
+    except Exception:
+        raise HTTPException(status_code=404, detail=f"Journey not found: {journey_id}")
+
+    try:
+        await client.reject_for_replan(
+            tenant_id=tenant_id, journey_id=journey_id, updates=body
+        )
+    except Exception as exc:
+        logger.error(f"reject_for_replan failed for {journey_id}: {exc}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(exc))
+
+    return {"journey_id": journey_id, "status": "THINKING"}
+
+
+@router.post("/{journey_id}/plan/thinking-state")
+async def update_thinking_state(
+    journey_id: str,
+    body: dict[str, Any],
+    token_claims: TokenClaims = Depends(get_token_claims),
+    tenant_id: str = Header(..., alias="tenant-id"),
+) -> dict[str, Any]:
+    """
+    Update clarification metadata without changing status.
+
+    Body (all optional):
+      pending_questions_xml: str
+      clarification_answers: str
+      clarification_round: int
+    """
+    client = _get_execution_client()
+    store = _get_journey_store()
+
+    try:
+        await store.get_journey_state(tenant_id=tenant_id, journey_id=journey_id)
+    except Exception:
+        raise HTTPException(status_code=404, detail=f"Journey not found: {journey_id}")
+
+    try:
+        await client.update_thinking_state(
+            tenant_id=tenant_id, journey_id=journey_id, updates=body
+        )
+    except Exception as exc:
+        logger.error(
+            f"update_thinking_state failed for {journey_id}: {exc}", exc_info=True
+        )
+        raise HTTPException(status_code=500, detail=str(exc))
+
+    return {"journey_id": journey_id, "status": "ok"}
+
+
+@router.post("/{journey_id}/plan/complete")
+async def complete_planning(
+    journey_id: str,
+    token_claims: TokenClaims = Depends(get_token_claims),
+    tenant_id: str = Header(..., alias="tenant-id"),
+) -> dict[str, Any]:
+    """Mark planning as COMPLETE after all execution steps finish."""
+    client = _get_execution_client()
+    store = _get_journey_store()
+
+    try:
+        await store.get_journey_state(tenant_id=tenant_id, journey_id=journey_id)
+    except Exception:
+        raise HTTPException(status_code=404, detail=f"Journey not found: {journey_id}")
+
+    try:
+        await client.complete_planning(tenant_id=tenant_id, journey_id=journey_id)
+    except Exception as exc:
+        logger.error(f"complete_planning failed for {journey_id}: {exc}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(exc))
+
+    return {"journey_id": journey_id, "status": "COMPLETE"}

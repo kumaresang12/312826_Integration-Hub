@@ -31,7 +31,7 @@ from typing import TYPE_CHECKING
 from .client import TemporalClientWrapper
 
 if TYPE_CHECKING:
-    from executor.temporal.worker import EmbeddedTemporalWorker
+    from services.temporal_planning.worker import PlanningTemporalWorker
 
 __all__ = [
     "TemporalClientWrapper",
@@ -47,7 +47,7 @@ __all__ = [
 # singleton regardless of which service set them.
 # ---------------------------------------------------------------------------
 _temporal_client: "TemporalClientWrapper | None" = None
-_temporal_worker: "EmbeddedTemporalWorker | None" = None
+_temporal_worker: "PlanningTemporalWorker | None" = None
 
 
 def get_temporal_client() -> "TemporalClientWrapper | None":
@@ -61,12 +61,12 @@ def set_temporal_client(client: "TemporalClientWrapper") -> None:
     _temporal_client = client
 
 
-def get_temporal_worker() -> "EmbeddedTemporalWorker | None":
+def get_temporal_worker() -> "PlanningTemporalWorker | None":
     """Return the embedded worker singleton, or None if not initialised."""
     return _temporal_worker
 
 
-def set_temporal_worker(worker: "EmbeddedTemporalWorker") -> None:
+def set_temporal_worker(worker: "PlanningTemporalWorker") -> None:
     """Store the embedded worker singleton (called by app.py on startup)."""
     global _temporal_worker
     _temporal_worker = worker

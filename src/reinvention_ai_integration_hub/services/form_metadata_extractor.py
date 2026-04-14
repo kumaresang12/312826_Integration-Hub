@@ -242,7 +242,9 @@ class FormMetadataExtractor:
 
         return None
 
-    def _extract_hidden_field_from_json(self, content: str, field_name: str) -> str | None:
+    def _extract_hidden_field_from_json(
+        self, content: str, field_name: str
+    ) -> str | None:
         """
         Extract a HIDDEN field value from JSON metadata blocks.
 
@@ -450,7 +452,11 @@ class FormMetadataExtractor:
         """
         # Search newest→oldest so we always pick up the most recent payload
         for msg in reversed(messages):
-            content = msg.text_content if hasattr(msg, "text_content") else (msg.content or "")
+            content = (
+                msg.text_content
+                if hasattr(msg, "text_content")
+                else (msg.content or "")
+            )
 
             # Strategy 0: Extract from <!-- EXECUTION_PAYLOAD --> HTML comment
             exec_match = re.search(
@@ -572,23 +578,68 @@ class FormMetadataExtractor:
         for tid, wid in candidates:
             if wid in PlanningService._WORKFLOW_STORE:
                 for msg in reversed(request.messages):
-                    _txt = msg.text_content if hasattr(msg, "text_content") else (msg.content or "")
+                    _txt = (
+                        msg.text_content
+                        if hasattr(msg, "text_content")
+                        else (msg.content or "")
+                    )
                     if msg.role == "assistant" and _txt and wid in _txt:
                         return wid
                 if any(m.role == "assistant" for m in request.messages):
                     return wid
 
-        # Strategy 2: Scan conversation for workflow_id patterns.
-        # Restrict match to the current tenant's active workflow only —
-        # checking all values() would allow a different tenant's wf-id
-        # found in conversation history to be returned here.
-        tenant_wf_id = (
-            active_planning_workflows.get(tenant_id) if tenant_id else None
-        )
+        # Strategy 2: Scan conversation for explicit workflow_id markers.
+        # Supports the current comment tag format:
+        # <!-- workflow_id: `j-8646a107225d` -->
+        # and JSON/event payload patterns containing "workflow_id".
+        tenant_wf_id = active_planning_workflows.get(tenant_id) if tenant_id else None
+        explicit_patterns = [
+            re.compile(
+                r"<!--\s*workflow_id\s*:\s*`?([A-Za-z0-9][A-Za-z0-9_-]*)`?\s*-->",
+                re.IGNORECASE,
+            ),
+            re.compile(
+                r"[\"']workflow_id[\"']\s*:\s*[\"']([A-Za-z0-9][A-Za-z0-9_-]*)[\"']",
+                re.IGNORECASE,
+            ),
+            re.compile(
+                r"workflow_id\s*:\s*`?([A-Za-z0-9][A-Za-z0-9_-]*)`?",
+                re.IGNORECASE,
+            ),
+        ]
+        for msg in reversed(request.messages):
+            _txt = (
+                msg.text_content
+                if hasattr(msg, "text_content")
+                else (msg.content or "")
+            )
+            if msg.role != "assistant" or not _txt:
+                continue
+
+            for pattern in explicit_patterns:
+                m = pattern.search(_txt)
+                if not m:
+                    continue
+                candidate = m.group(1)
+                # Prefer tenant-scoped in-memory workflow when available.
+                if tenant_wf_id:
+                    if candidate == tenant_wf_id:
+                        return candidate
+                    continue
+                # If no tenant workflow is currently tracked in memory, accept
+                # explicit tags from conversation history.
+                if candidate.startswith(("j-", "wf-")):
+                    return candidate
+
+        # Strategy 3: Legacy pattern scan for wf- IDs in assistant text.
         if tenant_wf_id:
             pattern = re.compile(r"`?(wf-[0-9a-f]{12})`?", re.IGNORECASE)
             for msg in reversed(request.messages):
-                _txt = msg.text_content if hasattr(msg, "text_content") else (msg.content or "")
+                _txt = (
+                    msg.text_content
+                    if hasattr(msg, "text_content")
+                    else (msg.content or "")
+                )
                 if msg.role == "assistant" and _txt:
                     m = pattern.search(_txt)
                     if m and m.group(1) == tenant_wf_id:
@@ -599,7 +650,11 @@ class FormMetadataExtractor:
     def extract_goal_from_messages(messages: list) -> str:
         """Return the content of the last user message as the planning goal."""
         for msg in reversed(messages):
-            _txt = msg.text_content if hasattr(msg, "text_content") else (msg.content or "")
+            _txt = (
+                msg.text_content
+                if hasattr(msg, "text_content")
+                else (msg.content or "")
+            )
             if msg.role == "user" and _txt:
                 return _txt.strip()
         return "Unnamed goal"
@@ -612,7 +667,11 @@ class FormMetadataExtractor:
             return "Transformation journey — context to be gathered"
 
         user_turns = [
-            (msg.text_content if hasattr(msg, "text_content") else (msg.content or "")).strip()
+            (
+                msg.text_content
+                if hasattr(msg, "text_content")
+                else (msg.content or "")
+            ).strip()
             for msg in messages
             if hasattr(msg, "role") and msg.role == "user" and msg.content
         ]

@@ -1,0 +1,46 @@
+meta {
+  name: Health Check
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{BASE_URL}}/execution/health
+  body: none
+  auth: bearer
+}
+
+headers {
+  authorization: Bearer {{token}}
+  tenant-id: {{tenant_id}}
+  content-type: application/json
+  accept: application/json
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+tests {
+  test("Status code is 200", function() {
+    expect(res.status).to.equal(200);
+  });
+
+  test("Service name is execution-service", function() {
+    expect(res.body.service).to.equal("execution-service");
+  });
+}
+
+docs {
+  ## Health Check
+
+  Returns the service health status.
+
+  ### Sample Response (200 OK)
+  ```json
+  {
+    "status": "ok",
+    "service": "execution-service"
+  }
+  ```
+}
