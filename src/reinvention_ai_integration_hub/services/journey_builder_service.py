@@ -508,8 +508,8 @@ class JourneyBuilderService:
                     if explore_resp == "yes":
                         # Clear all state for the previous journey to ensure clean slate for new journey
                         self._active_planning_workflows.pop(tenant_id, None)
-                        self._steps_completed_per_tenant.pop(tenant_id, None)
-                        self._total_payload_steps_per_tenant.pop(tenant_id, None)
+                        self._steps_completed_per_workflow.pop(tenant_id, None)
+                        self._total_payload_steps_per_workflow.pop(tenant_id, None)
                         self._active_temporal_workflows.pop(tenant_id, None)
                         logger.info(
                             f"State cleared for tenant {tenant_id} - starting fresh journey"
