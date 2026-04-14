@@ -65,20 +65,45 @@ async def approve_plan(
     token_claims: TokenClaims = Depends(get_token_claims),
     tenant_id: str = Header(..., alias="tenant-id"),
 ) -> dict[str, Any]:
-    """Approve the plan — advance from PLAN_READY to APPROVED."""
+    """Approve the plan — advance from THINKING/PLAN_READY to APPROVED."""
     client = _get_execution_client()
     store = _get_journey_store()
 
     try:
-        await store.get_journey_state(tenant_id=tenant_id, journey_id=journey_id)
+        state = await store.get_journey_state(
+            tenant_id=tenant_id, journey_id=journey_id
+        )
     except Exception:
         raise HTTPException(status_code=404, detail=f"Journey not found: {journey_id}")
+
+    current_status = state.get("status")
+    if current_status not in ("THINKING", "PLAN_READY"):
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"Cannot approve journey {journey_id} in status '{current_status}'. "
+                "Expected THINKING or PLAN_READY."
+            ),
+        )
 
     try:
         await client.approve_plan(tenant_id=tenant_id, journey_id=journey_id)
     except Exception as exc:
         logger.error(f"approve_plan failed for {journey_id}: {exc}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(exc))
+
+    # Verify transition actually happened; signal may be ignored by workflow guards.
+    new_state = await store.get_journey_state(
+        tenant_id=tenant_id, journey_id=journey_id
+    )
+    if new_state.get("status") != "APPROVED":
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"Approve was ignored. Journey {journey_id} is still in "
+                f"status '{new_state.get('status')}'."
+            ),
+        )
 
     return {"journey_id": journey_id, "status": "APPROVED"}
 

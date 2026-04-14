@@ -131,6 +131,26 @@ async def update_journey(
 ):
     """Update an existing journey workflow with a new payload."""
     store = _get_journey_store()
+
+    # Check journey state — block updates on COMPLETE or running journeys
+    try:
+        state = await store.get_journey_state(tenant_id, journey_id)
+        current_status = state.get("status", "")
+        if current_status == "COMPLETE":
+            raise HTTPException(
+                status_code=409,
+                detail=f"Journey {journey_id} is fully completed. No updates allowed.",
+            )
+        if current_status == "running":
+            raise HTTPException(
+                status_code=409,
+                detail=f"Journey {journey_id} is currently running. Cannot update.",
+            )
+    except HTTPException:
+        raise
+    except Exception:
+        pass  # If state query fails, let update proceed
+
     try:
         await store.update_journey(
             tenant_id=tenant_id,

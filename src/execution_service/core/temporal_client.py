@@ -482,3 +482,15 @@ class ExecutionServiceTemporalClient(TemporalClientWrapper):
         handle = client.get_workflow_handle(workflow_id)
         await handle.signal(JourneyStoreWorkflow.complete_planning)
         logger.info(f"Planning completed for journey: {workflow_id}")
+
+    async def revert_to_approved(
+        self,
+        tenant_id: str,
+        journey_id: str,
+    ) -> None:
+        """Signal JourneyStoreWorkflow to revert to APPROVED after partial/failed execution."""
+        client = self._get_client()
+        workflow_id = self._journey_workflow_id(tenant_id, journey_id)
+        handle = client.get_workflow_handle(workflow_id)
+        await handle.signal(JourneyStoreWorkflow.revert_to_approved)
+        logger.info(f"Reverted to APPROVED for journey: {workflow_id}")

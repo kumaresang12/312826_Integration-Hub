@@ -60,6 +60,32 @@ async def execute_journey_stream(
     store = _get_journey_store()
     client = _get_execution_client()
 
+    # Verify journey state allows execution
+    try:
+        state = await store.get_journey_state(tenant_id, journey_id)
+        current_status = state.get("status", "")
+        if current_status == "COMPLETE":
+            raise HTTPException(
+                status_code=409,
+                detail=f"Journey {journey_id} is fully completed. "
+                "No further execution allowed.",
+            )
+        if current_status == "running":
+            raise HTTPException(
+                status_code=409,
+                detail=f"Journey {journey_id} is already running.",
+            )
+        if current_status not in ("APPROVED",):
+            raise HTTPException(
+                status_code=409,
+                detail=f"Journey {journey_id} is in '{current_status}' state. "
+                "Plan must be approved before execution.",
+            )
+    except HTTPException:
+        raise
+    except Exception:
+        pass  # If state query fails, let it proceed and fail naturally
+
     # Fetch stored payload
     try:
         payload_data = await store.get_journey_payload(
@@ -126,22 +152,44 @@ async def execute_journey_stream(
                     sse_str = _format_event(event, tenant_id)
                     yield sse_str
 
-                # Sync final execution counters to store workflow
-                # NOTE: Do not sync terminal status here — let complete_planning
-                # handle the terminal transition to avoid premature workflow exit.
+                # Sync final execution counters to store workflow cumulatively.
+                # Read existing store counts first so partial executions accumulate
+                # rather than overwrite (e.g. two 1-step runs → total 2 completed).
+                try:
+                    existing_state = await store.get_journey_state(
+                        tenant_id=tenant_id, journey_id=journey_id
+                    )
+                except Exception:
+                    existing_state = {}
+
+                exec_completed = status.get("steps_completed", 0)
+                exec_failed = status.get("steps_failed", 0)
+                exec_skipped = status.get("steps_skipped", 0)
+                cumulative_completed = (
+                    existing_state.get("steps_completed", 0) + exec_completed
+                )
+                cumulative_failed = existing_state.get("steps_failed", 0) + exec_failed
+                cumulative_skipped = (
+                    existing_state.get("steps_skipped", 0) + exec_skipped
+                )
+                plan_total_steps = len(plan_dict.get("steps", []))
+
                 try:
                     await client.sync_execution_state(
                         tenant_id=tenant_id,
                         journey_id=journey_id,
                         state={
                             "current_step": status.get("current_step"),
-                            "steps_completed": status.get("steps_completed", 0),
-                            "steps_failed": status.get("steps_failed", 0),
-                            "steps_skipped": status.get("steps_skipped", 0),
-                            "total_steps": status.get("total_steps", 0),
+                            "steps_completed": cumulative_completed,
+                            "steps_failed": cumulative_failed,
+                            "steps_skipped": cumulative_skipped,
+                            "total_steps": plan_total_steps,
                         },
                     )
-                    logger.info(f"Synced execution state to store for {journey_id}")
+                    logger.info(
+                        f"Synced execution state to store for {journey_id}: "
+                        f"cumulative completed={cumulative_completed}/{plan_total_steps}"
+                    )
                 except Exception as e:
                     logger.warning(
                         f"Failed to sync execution state for {journey_id}: {e}"
@@ -164,25 +212,40 @@ async def execute_journey_stream(
                 except Exception as e:
                     logger.warning(f"Failed to sync step results for {journey_id}: {e}")
 
-                # Transition store workflow to terminal state
+                # Determine if ALL plan steps are now complete across all runs.
+                # Use cumulative count — works for both single full runs and
+                # multiple partial runs that together cover all steps.
+                all_steps_succeeded = (
+                    current_status == "success"
+                    and cumulative_completed == plan_total_steps
+                    and plan_total_steps > 0
+                    and cumulative_failed == 0
+                )
+
+                # Transition store workflow based on outcome
                 try:
-                    if current_status == "success":
+                    if all_steps_succeeded:
+                        # Full journey executed successfully — mark as COMPLETE (terminal)
                         await client.complete_planning(
                             tenant_id=tenant_id,
                             journey_id=journey_id,
                         )
                         logger.info(
-                            f"Journey {journey_id} auto-transitioned to COMPLETE"
+                            f"Journey {journey_id} fully completed "
+                            f"({cumulative_completed}/{plan_total_steps} steps)"
                         )
                     else:
-                        # For failed/cancelled, sync terminal status so store
-                        # workflow's wait_condition is satisfied and it exits.
-                        await client.sync_execution_state(
+                        # Partial execution, failed, or cancelled — revert to APPROVED
+                        # so the journey can be re-executed or updated.
+                        await client.revert_to_approved(
                             tenant_id=tenant_id,
                             journey_id=journey_id,
-                            state={"status": current_status},
                         )
-                        logger.info(f"Journey {journey_id} marked as {current_status}")
+                        logger.info(
+                            f"Journey {journey_id} reverted to APPROVED "
+                            f"(status={current_status}, "
+                            f"cumulative_completed={cumulative_completed}/{plan_total_steps})"
+                        )
                 except Exception as e:
                     logger.warning(f"Failed to finalize journey {journey_id}: {e}")
                 break

@@ -122,9 +122,10 @@ class JourneyStoreWorkflow:
             f"Journey store started: journey={journey_id}, tenant={tenant_id}"
         )
 
-        # Wait until terminal state (execution-phase terminal states)
+        # Wait until terminal state — only COMPLETE and cancelled are truly terminal.
+        # Partial / failed executions revert to APPROVED for re-execution.
         await workflow.wait_condition(
-            lambda: self._status in ("success", "failed", "cancelled", _STATUS_COMPLETE)
+            lambda: self._status in ("cancelled", _STATUS_COMPLETE)
         )
 
         workflow.logger.info(
@@ -159,10 +160,10 @@ class JourneyStoreWorkflow:
 
     @workflow.signal
     async def approve_plan(self) -> None:
-        """Advance from PLAN_READY to APPROVED."""
-        if self._status != _STATUS_PLAN_READY:
+        """Advance from THINKING/PLAN_READY to APPROVED."""
+        if self._status not in (_STATUS_THINKING, _STATUS_PLAN_READY):
             workflow.logger.warning(
-                f"approve_plan called in status={self._status}, expected PLAN_READY — ignoring"
+                f"approve_plan called in status={self._status}, expected THINKING/PLAN_READY — ignoring"
             )
             return
         self._status = _STATUS_APPROVED
@@ -230,6 +231,11 @@ class JourneyStoreWorkflow:
     @workflow.signal
     async def update_payload(self, payload: dict[str, Any]) -> None:
         """Update the stored journey payload."""
+        if self._status == _STATUS_COMPLETE:
+            workflow.logger.warning(
+                "update_payload called on COMPLETE journey — ignoring"
+            )
+            return
         self._payload = payload
         self._updated_at = workflow.now().isoformat()
         workflow.logger.info("Journey payload updated")
@@ -247,6 +253,28 @@ class JourneyStoreWorkflow:
         self._execution_workflow_id = workflow_id
         self._status = "running"
         workflow.logger.info(f"Linked execution workflow: {workflow_id}")
+
+    @workflow.signal
+    async def revert_to_approved(self) -> None:
+        """Revert to APPROVED after partial or failed execution.
+
+        Allows the journey to be re-executed or updated without re-creating it.
+        Only valid from execution states (running, success, failed).
+        """
+        if self._status in ("running", "success", "failed"):
+            self._status = _STATUS_APPROVED
+            self._execution_workflow_id = None
+            self._current_step = None
+            self._updated_at = workflow.now().isoformat()
+            workflow.logger.info(
+                f"Reverted to APPROVED (was {self._status}) — "
+                f"steps_completed={self._steps_completed}, "
+                f"steps_failed={self._steps_failed}"
+            )
+        else:
+            workflow.logger.warning(
+                f"revert_to_approved called in status={self._status} — ignoring"
+            )
 
     @workflow.signal
     async def update_execution_state(self, state: dict[str, Any]) -> None:
