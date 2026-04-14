@@ -76,7 +76,7 @@ data:
 
   # LiteLLM Configuration
   LITELLM_BASE: "https://dev01.riai-le.accenture.com/litellm"
-  LITELLM_MASTER_KEY: "sk-12345"
+  LITELLM_MASTER_KEY: "sk-$lQNxQ2Mnf(s*{]kW5kAX2s0+{uZXd&>"
 
   # Integration Hub Configuration
   INTEGRATION_HUB_ROUTING_MODEL: "fast"
