@@ -420,9 +420,10 @@ def _build_resume_checkpoint(
         }, None, None
 
     class _ResumePrev:
-        def __init__(self, output: str, raw_result: dict | None = None):
+        def __init__(self, output: str, raw_result: dict | None = None, tool_name: str | None = None):
             self.output = output
             self.raw_result = raw_result
+            self.tool_name = tool_name
 
     md_sections: list[str] = []
     chain_context: list[Any] = []
@@ -456,7 +457,7 @@ def _build_resume_checkpoint(
             section_md = f"## Tool: {tool_name}\n\n{tool_output}"
         if section_md:
             md_sections.append(section_md)
-        chain_context.append(_ResumePrev(tool_output, raw_result=raw_result))
+        chain_context.append(_ResumePrev(tool_output, raw_result=raw_result, tool_name=tool_name))
         tools_executed.append(tool_name)
         prev_raw_result = raw_result
 
@@ -489,6 +490,61 @@ def _build_resume_checkpoint(
         prev_raw_result,
         final_image_url,
     )
+
+
+def _extract_list_items_from_raw(raw_result: Any) -> list[Any]:
+    """Return list items from a raw MCP result when it clearly contains a list."""
+    if isinstance(raw_result, list) and len(raw_result) > 1:
+        return raw_result
+
+    if isinstance(raw_result, dict):
+        for key in ("results", "items", "data", "list", "records", "entries"):
+            value = raw_result.get(key)
+            if isinstance(value, list) and len(value) > 1:
+                return value
+
+    return []
+
+
+def _find_repeated_tool_selected_value(
+    tool_chain: list[str],
+    tool_index: int,
+    previous_results: list[Any],
+) -> Any | None:
+    """Auto-pick distinct items for explicit repeated tool entries in the chain."""
+    if tool_index < 0 or tool_index >= len(tool_chain):
+        return None
+
+    current_tool = tool_chain[tool_index]
+    block_start = tool_index
+    while block_start > 0 and tool_chain[block_start - 1] == current_tool:
+        block_start -= 1
+
+    block_end = tool_index
+    while block_end + 1 < len(tool_chain) and tool_chain[block_end + 1] == current_tool:
+        block_end += 1
+
+    block_len = block_end - block_start + 1
+    if block_len <= 1:
+        return None
+
+    occurrence_index = tool_index - block_start
+    for prev in reversed(previous_results):
+        raw_result = getattr(prev, "raw_result", None)
+        items = _extract_list_items_from_raw(raw_result)
+        if len(items) >= block_len:
+            return items[occurrence_index]
+
+        metadata = getattr(prev, "metadata", None) or {}
+        tool_raw_results = metadata.get("tool_raw_results") if isinstance(metadata, dict) else None
+        if isinstance(tool_raw_results, list):
+            for entry in reversed(tool_raw_results):
+                raw = entry.get("raw") if isinstance(entry, dict) else None
+                items = _extract_list_items_from_raw(raw)
+                if len(items) >= block_len:
+                    return items[occurrence_index]
+
+    return None
 
 
 def _hitl_response_decision(response: Any) -> str | None:
@@ -1178,11 +1234,12 @@ class ExecuteStepActivity(Activity):
             Holds both the markdown-rendered output (for human-readable context)
             and the raw result dict from the tool (for structured ID/value extraction).
             """
-            def __init__(self, output: str, raw_result: dict | None = None):
+            def __init__(self, output: str, raw_result: dict | None = None, tool_name: str | None = None):
                 self.output = output
                 # raw_result is the unmodified dict returned by executor.call()
                 # Used by _llm_build_tool_arguments to extract exact IDs/values.
                 self.raw_result: dict | None = raw_result
+                self.tool_name = tool_name
 
         chain_context = list(context.previous_results)
         md_sections: list[str] = []
@@ -1230,25 +1287,37 @@ class ExecuteStepActivity(Activity):
             # If the previous tool returned a list, the user must pick an item
             # BEFORE the LLM can generate the payload (the selection is context).
             selected_value = None
-            if _prev_raw_result is not None:
-                list_hitl_ctx = HITLDetector.check_list_selection(
-                    _prev_raw_result, next_tool_schema
+            repeated_selected_value = _find_repeated_tool_selected_value(
+                tool_chain,
+                idx,
+                chain_context,
+            )
+            if repeated_selected_value is not None:
+                selected_value = repeated_selected_value
+                logger.info(
+                    f"[MCP-EXEC] Auto-selected repeated invocation item "
+                    f"{idx + 1}/{len(tool_chain)} for tool '{current_tool}'"
                 )
-                if list_hitl_ctx:
-                    list_hitl_ctx["tool_index"] = idx
-                    response = await self._hitl_pause(context, list_hitl_ctx)
-                    if _hitl_response_decision(response) == "skip":
-                        logger.info(
-                            f"[HITL] LIST_SELECTION skipped for tool '{current_tool}' — advancing"
-                        )
-                        _prev_raw_result = None
-                        continue
-                    if response and response.selected_value is not None:
-                        selected_value = response.selected_value
-                        logger.info(
-                            f"[HITL] LIST_SELECTION: user selected value "
-                            f"for tool '{current_tool}'"
-                        )
+            if _prev_raw_result is not None:
+                if selected_value is None:
+                    list_hitl_ctx = HITLDetector.check_list_selection(
+                        _prev_raw_result, next_tool_schema
+                    )
+                    if list_hitl_ctx:
+                        list_hitl_ctx["tool_index"] = idx
+                        response = await self._hitl_pause(context, list_hitl_ctx)
+                        if _hitl_response_decision(response) == "skip":
+                            logger.info(
+                                f"[HITL] LIST_SELECTION skipped for tool '{current_tool}' — advancing"
+                            )
+                            _prev_raw_result = None
+                            continue
+                        if response and response.selected_value is not None:
+                            selected_value = response.selected_value
+                            logger.info(
+                                f"[HITL] LIST_SELECTION: user selected value "
+                                f"for tool '{current_tool}'"
+                            )
 
             # ── HITL Step 1 & 2: LLM checks tool schema/description, then ──
             # ──   generates payload from previous tool responses + context  ──
@@ -1281,7 +1350,7 @@ class ExecuteStepActivity(Activity):
                 )
 
             # Inject list-selection value into args if applicable
-            if selected_value is not None:
+            if selected_value is not None and not isinstance(selected_value, (dict, list)):
                 required_params = tool_schema.get("required", []) if tool_schema else []
                 for rp in required_params:
                     if rp not in preliminary_args:
@@ -1476,7 +1545,9 @@ class ExecuteStepActivity(Activity):
 
             if current_md.strip():
                 md_sections.append(current_md)
-                chain_context.append(_SyntheticPrev(current_md, raw_result=result))
+                chain_context.append(
+                    _SyntheticPrev(current_md, raw_result=result, tool_name=current_tool)
+                )
 
                 extra_metadata["tools_executed"].append(current_tool)
 
@@ -1856,7 +1927,12 @@ class ExecuteStepActivity(Activity):
             if raw_result is not None:
                 # In-chain _SyntheticPrev — has the raw dict directly
                 try:
-                    parts.append(json.dumps(raw_result, default=str, ensure_ascii=False))
+                    tool_name = getattr(pr, "tool_name", None)
+                    rendered = json.dumps(raw_result, default=str, ensure_ascii=False)
+                    if tool_name:
+                        parts.append(f"## Tool: {tool_name}\n\n{rendered}")
+                    else:
+                        parts.append(rendered)
                 except Exception:
                     pass
             else:
@@ -1876,21 +1952,30 @@ class ExecuteStepActivity(Activity):
                 )
                 if tool_chain_results and isinstance(tool_chain_results, list):
                     for tr in tool_chain_results:
+                        tool_name = tr.get("tool_name") if isinstance(tr, dict) else None
                         tool_output = tr.get("tool_output") if isinstance(tr, dict) else None
                         if tool_output:
-                            parts.append(tool_output)
+                            if tool_name:
+                                parts.append(f"## Tool: {tool_name}\n\n{tool_output}")
+                            else:
+                                parts.append(tool_output)
 
                 # Then append structured raw tool response dicts when available.
                 tool_raw_results = metadata.get("tool_raw_results") if isinstance(metadata, dict) else None
                 if tool_raw_results and isinstance(tool_raw_results, list):
                     for tr in tool_raw_results:
+                        tool_name = tr.get("tool_name") if isinstance(tr, dict) else None
                         raw = tr.get("raw") if isinstance(tr, dict) else None
                         if raw is not None:
                             try:
                                 if isinstance(raw, str):
-                                    parts.append(raw)
+                                    rendered = raw
                                 else:
-                                    parts.append(json.dumps(raw, default=str, ensure_ascii=False))
+                                    rendered = json.dumps(raw, default=str, ensure_ascii=False)
+                                if tool_name:
+                                    parts.append(f"## Tool: {tool_name}\n\n{rendered}")
+                                else:
+                                    parts.append(rendered)
                             except Exception:
                                 pass
         # Join all parts; cap total size at 100K to prevent LLM context overflow
@@ -1941,6 +2026,7 @@ class ExecuteStepActivity(Activity):
                 "",
                 "## Raw output from previous tool(s) in this chain",
                 "IMPORTANT: The raw JSON below CONTAINS the values you need.",
+                "Each section is prefixed with the tool name that produced it.",
                 "Scan EVERY level of nesting — objects, nested objects, arrays, and",
                 "items inside arrays — to locate the values required by the schema.",
                 raw_outputs,
@@ -1958,6 +2044,9 @@ class ExecuteStepActivity(Activity):
                 "- Consider naming-convention matches: camelCase, snake_case, and partial",
                 "  name matches all apply (hierarchyId ↔ hierarchy.id,",
                 "  variantId ↔ variants[0].id, workbenchId ↔ workbench.id).",
+                "- Use the tool description to infer dependencies on previous tool outputs.",
+                "  If the description references fields produced by another tool, search",
+                "  the raw output section for that tool first.",
                 "- If the raw output contains a list/array, use the first or most",
                 "  relevant item's value.",
                 "- A value is 'available' if it appears ANYWHERE in the raw JSON, even",
@@ -1975,6 +2064,8 @@ class ExecuteStepActivity(Activity):
                 "Use each schema field's name and description as semantic hints: "
                 "e.g. a field 'hierarchyId' maps to the 'id' key inside a 'hierarchy' "
                 "object or array item; 'variantId' maps to 'id' inside a variants array. "
+                "Use the tool description to infer producer/consumer dependencies between "
+                "tools, and prefer the raw output section whose tool heading matches that dependency. "
                 "Consider camelCase, snake_case, and partial key matches. "
                 "NEVER claim a value is missing if it appears anywhere in the JSON. "
                 "NEVER invent values. "
@@ -2127,6 +2218,7 @@ class ExecuteStepActivity(Activity):
                 "## Raw output from previous tool(s) in this chain",
                 "IMPORTANT: Extract exact parameter values (IDs, names, etc.) "
                 "directly from this data. Do NOT invent values.",
+                "Each section is prefixed with the tool name that produced it.",
                 raw_outputs,
             ])
         if prev_md:
@@ -2179,6 +2271,8 @@ class ExecuteStepActivity(Activity):
             "1) Fill argument fields with values extracted from the provided "
             "context, and 2) Identify REQUIRED arguments that need human input "
             "because the values are not available in the context. "
+            "Use the tool description to infer dependencies on specific previous tool outputs, "
+            "and prefer the matching tool sections in the provided context. "
             "Respond with a JSON object containing 'arguments' and "
             "'missing_fields' keys. NEVER invent values — accuracy is "
             "critical. Output only raw JSON."

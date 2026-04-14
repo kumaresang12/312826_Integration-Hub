@@ -264,7 +264,11 @@ _DYNAMIC_MATCHING_PROMPT = (
     "Rules:\n"
     "- Only assign tools when their purpose closely matches what the step needs to DO.\n"
     "- Include dependent/supporting tools if they are needed to complete the full step flow.\n"
+    "- Use tool descriptions to infer producer/consumer dependencies: if one tool's description "
+    "implies it needs IDs, names, or fields produced by another tool, place the producer first.\n"
     "- You may assign multiple tools in a meaningful execution order (tool chain).\n"
+    "- You MAY repeat the same tool multiple times in tool_chain when the step implies repeated "
+    "invocation with different values or items.\n"
     "- If no tools are suitable for a step, assign null.\n"
     "- Do not force a match — it is acceptable for most or all steps to have null.\n"
     "- A tool may be assigned to multiple steps if appropriate.\n"
@@ -291,7 +295,11 @@ _DYNAMIC_SINGLE_STEP_PROMPT = (
     "Rules:\n"
     "- Only assign tools when their purpose closely matches what the step needs to DO.\n"
     "- Include dependent/supporting tools if they are needed to complete the full step flow.\n"
+    "- Use tool descriptions to infer producer/consumer dependencies: if one tool's description "
+    "implies it needs IDs, names, or fields produced by another tool, place the producer first.\n"
     "- You may assign multiple tools in a meaningful execution order (tool chain).\n"
+    "- You MAY repeat the same tool multiple times in tool_chain when the step implies repeated "
+    "invocation with different values or items.\n"
     "- If no tools are suitable for a step, assign null.\n"
     "- Do not force a match — it is acceptable for most or all steps to have null.\n"
     "- A tool may be assigned to multiple steps if appropriate.\n"
@@ -504,7 +512,7 @@ class DynamicMCPToolMatcher:
             f'- "{t["function"]["name"]}": {t["function"].get("description", "No description")}'
             for t in tools
         )
-        prompt = _DYNAMIC_MATCHING_PROMPT.format(
+        prompt = _DYNAMIC_SINGLE_STEP_PROMPT.format(
             tools_section=tools_section,
             step_no=step_no,
             step_name=step_name,
