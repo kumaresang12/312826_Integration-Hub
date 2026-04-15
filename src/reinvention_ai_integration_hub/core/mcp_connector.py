@@ -59,11 +59,14 @@ RETRY_DELAY_SECONDS = 2  # Initial delay, increases exponentially
 # refreshed after TTL expires. MCPExecutor reads tool_server_map via
 # get_tool_server_map() to route execution to the correct MCP server.
 # ---------------------------------------------------------------------------
+_MCP_CACHE_TTL_SECONDS = int(os.getenv("MCP_TOOL_CACHE_TTL_SECONDS", "300"))
+
 _mcp_tool_registry: dict = {
     "tools": [],  # OpenAI-format tool definitions
     "tool_server_map": {},  # tool_name → server_id
+    "server_info": {},  # server_id → {server_name, ...} for debug/filtering
     "last_fetched": 0.0,
-    "ttl_seconds": 300,  # refresh every 5 minutes
+    "ttl_seconds": _MCP_CACHE_TTL_SECONDS,
 }
 
 # ---------------------------------------------------------------------------
@@ -274,6 +277,7 @@ class MCPConnector:
         headers = self._get_headers()
         openai_tools: list[dict] = []
         server_map: dict[str, str] = {}
+        server_info: dict[str, dict] = {}
 
         try:
             # Step 1 — discover all registered MCP servers
@@ -300,6 +304,8 @@ class MCPConnector:
                 if not server_id:
                     logger.warning(f"Skipping server with no id: {server}")
                     continue
+
+                server_info[server_id] = {"server_name": server_name}
 
                 try:
                     tools_url = f"{self.proxy_url}/mcp-rest/tools/list"
@@ -350,6 +356,7 @@ class MCPConnector:
             # Update cache
             _mcp_tool_registry["tools"] = openai_tools
             _mcp_tool_registry["tool_server_map"] = server_map
+            _mcp_tool_registry["server_info"] = server_info
             _mcp_tool_registry["last_fetched"] = now
 
             tool_names = list(server_map.keys())
@@ -365,6 +372,46 @@ class MCPConnector:
                 return _mcp_tool_registry["tools"]
 
         return openai_tools
+
+    def _get_tenant_tools(self) -> list[dict]:
+        """Return MCP tools filtered to this tenant's allowed server IDs.
+
+        Ensures the global cache is warm (calls ``_fetch_mcp_tools``), then
+        filters the tool list using ``self.mcp_server_urls`` (which holds
+        server IDs despite its legacy field name).
+
+        If the tenant has no server IDs configured (empty list), all
+        discovered tools are returned for backward compatibility.
+        """
+        all_tools = self._fetch_mcp_tools()
+
+        allowed_ids = set(self.mcp_server_urls) if self.mcp_server_urls else set()
+        if not allowed_ids:
+            # No restriction configured — return everything
+            return all_tools
+
+        server_map = _mcp_tool_registry["tool_server_map"]
+        filtered: list[dict] = []
+        for tool in all_tools:
+            tool_name = tool.get("function", {}).get("name", "")
+            sid = server_map.get(tool_name)
+            if sid and sid in allowed_ids:
+                filtered.append(tool)
+
+        server_info = _mcp_tool_registry.get("server_info", {})
+        allowed_names = [
+            server_info.get(sid, {}).get("server_name", sid) for sid in allowed_ids
+        ]
+        logger.info(
+            "[MCP_FILTER] tenant=%s — %d/%d tools after filtering "
+            "(allowed_servers=%s)",
+            self.tenant_config.tenant_id,
+            len(filtered),
+            len(all_tools),
+            allowed_names,
+        )
+
+        return filtered
 
     # ------------------------------------------------------------------
     # Payload construction
@@ -449,6 +496,7 @@ class MCPConnector:
         payload.pop("journey_builder_mode", None)
         payload.pop("planning_mode", None)
         payload.pop("chat_id", None)
+        payload.pop("ask_mode", None)
 
         # Model-specific parameter filtering
         # Claude/Anthropic models don't support several OpenAI-specific parameters.
@@ -510,7 +558,7 @@ class MCPConnector:
 
         # Inject dynamically discovered MCP tools (skipped for tool-free callers)
         if self.include_mcp_tools:
-            mcp_tools = self._fetch_mcp_tools()
+            mcp_tools = self._get_tenant_tools()
             if mcp_tools:
                 payload["tools"] = mcp_tools
                 logger.info(

@@ -75,7 +75,7 @@ class PlanningService:
     # Create workflow (no LLM call — conversation drives plan creation)
     # ------------------------------------------------------------------
 
-    def create_workflow(self, goal: str, tenant_id: str) -> Workflow:
+    async def create_workflow(self, goal: str, tenant_id: str) -> Workflow:
         """Create a new Workflow in THINKING state. No LLM call."""
         workflow = Workflow(tenant_id=tenant_id, goal=goal)
         self._save(workflow)
@@ -90,14 +90,14 @@ class PlanningService:
     # Plan attachment (called when EXECUTION_PAYLOAD is detected in stream)
     # ------------------------------------------------------------------
 
-    def attach_plan_and_ready(
+    async def attach_plan_and_ready(
         self, workflow_id: str, plan: Plan | None = None
     ) -> Workflow:
         """
         Transition THINKING → PLAN_READY, optionally attaching a formal Plan.
         Called when journey_builder.md produces an EXECUTION_PAYLOAD.
         """
-        workflow = self.get_workflow(workflow_id)
+        workflow = await self.get_workflow(workflow_id)
         updates: dict = {"updated_at": datetime.utcnow()}
         if plan is not None:
             updates["plan"] = plan
@@ -111,14 +111,14 @@ class PlanningService:
     # Replan (user modification request)
     # ------------------------------------------------------------------
 
-    def reject_for_replan(
+    async def reject_for_replan(
         self, workflow_id: str, modification_notes: str = ""
     ) -> Workflow:
         """
         Transition PLAN_READY → THINKING so the conversation can regenerate
         the plan with the user's modification context.
         """
-        workflow = self.get_workflow(workflow_id)
+        workflow = await self.get_workflow(workflow_id)
         if modification_notes:
             existing = workflow.clarification_answers or ""
             separator = "\n\n" if existing else ""
@@ -144,7 +144,7 @@ class PlanningService:
     # Read
     # ------------------------------------------------------------------
 
-    def get_workflow(self, workflow_id: str) -> Workflow:
+    async def get_workflow(self, workflow_id: str) -> Workflow:
         """Return current workflow state. Raises WorkflowNotFoundError if missing."""
         if self.repository is not None:
             logger.info(
@@ -167,30 +167,30 @@ class PlanningService:
     # State transitions (triggered by API endpoints)
     # ------------------------------------------------------------------
 
-    def approve(self, workflow_id: str) -> Workflow:
+    async def approve(self, workflow_id: str) -> Workflow:
         """
         Transition PLAN_READY → APPROVED.
         Raises InvalidTransitionError if the workflow is not in PLAN_READY.
         """
-        return self._apply_event(workflow_id, "user_approves")
+        return await self._apply_event(workflow_id, "user_approves")
 
-    def reject(self, workflow_id: str) -> Workflow:
+    async def reject(self, workflow_id: str) -> Workflow:
         """
         Transition PLAN_READY → THINKING (triggers re-planning on next call).
         Raises InvalidTransitionError if the workflow is not in PLAN_READY.
         """
-        return self._apply_event(workflow_id, "user_rejects")
+        return await self._apply_event(workflow_id, "user_rejects")
 
-    def replan(self, workflow_id: str) -> Workflow:
+    async def replan(self, workflow_id: str) -> Workflow:
         """
         Transition back to THINKING so the conversation can regenerate the plan.
         Valid from PLAN_READY (via user_rejects) or APPROVED (via replan event).
         """
-        workflow = self.get_workflow(workflow_id)
+        workflow = await self.get_workflow(workflow_id)
         if workflow.state == WorkflowState.PLAN_READY:
-            return self._apply_event(workflow_id, "user_rejects")
+            return await self._apply_event(workflow_id, "user_rejects")
         elif workflow.state == WorkflowState.APPROVED:
-            return self._apply_event(workflow_id, "replan")
+            return await self._apply_event(workflow_id, "replan")
         else:
             raise InvalidTransitionError(
                 from_state=workflow.state,
@@ -198,21 +198,23 @@ class PlanningService:
                 allowed=self.state_machine.allowed_events(workflow),
             )
 
-    def pause(self, workflow_id: str) -> Workflow:
+    async def pause(self, workflow_id: str) -> Workflow:
         """Transition LIVE → PAUSED."""
-        return self._apply_event(workflow_id, "manual_pause")
+        return await self._apply_event(workflow_id, "manual_pause")
 
-    def resume(self, workflow_id: str) -> Workflow:
+    async def resume(self, workflow_id: str) -> Workflow:
         """Transition PAUSED → LIVE."""
-        return self._apply_event(workflow_id, "resume")
+        return await self._apply_event(workflow_id, "resume")
 
-    def complete(self, workflow_id: str) -> Workflow:
+    async def complete(self, workflow_id: str) -> Workflow:
         """Transition APPROVED → COMPLETE after successful execution/testing."""
-        return self._apply_event(workflow_id, "testing_passes")
+        return await self._apply_event(workflow_id, "testing_passes")
 
-    def store_execution_payload(self, workflow_id: str, payload: dict) -> Workflow:
+    async def store_execution_payload(
+        self, workflow_id: str, payload: dict
+    ) -> Workflow:
         """Attach the agent-matching execution_payload to the workflow for later retrieval."""
-        workflow = self.get_workflow(workflow_id)
+        workflow = await self.get_workflow(workflow_id)
         updated = workflow.model_copy(update={"execution_payload": payload})
         self._save(updated)
         logger.info(
@@ -226,8 +228,8 @@ class PlanningService:
     # Internal helpers
     # ------------------------------------------------------------------
 
-    def _apply_event(self, workflow_id: str, event: str) -> Workflow:
-        workflow = self.get_workflow(workflow_id)
+    async def _apply_event(self, workflow_id: str, event: str) -> Workflow:
+        workflow = await self.get_workflow(workflow_id)
         updated = self.state_machine.transition(workflow, event)
         self._save(updated)
         return updated

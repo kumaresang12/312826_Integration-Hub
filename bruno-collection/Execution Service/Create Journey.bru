@@ -1,0 +1,143 @@
+meta {
+  name: Create Journey
+  type: http
+  seq: 10
+}
+
+post {
+  url: {{BASE_URL}}/v1/journeys
+  body: json
+  auth: bearer
+}
+
+headers {
+  authorization: Bearer {{token}}
+  tenant-id: {{tenant_id}}
+  content-type: application/json
+  accept: application/json
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+body:json {
+  {
+    "phases": [
+      {
+        "phase": "Phase 1: Planning & Assessment",
+        "stepNumber": "Step: 1",
+        "skills": [
+          "system-design",
+          "api-design",
+          "cloud-architecture",
+          "enterprise-integration",
+          "technology-strategy"
+        ],
+        "justification": "",
+        "dependsOn": [],
+        "isParallelizable": false,
+        "primaryAgent": {
+          "agentId": "architect-002"
+        },
+        "primaryScore": 0.95,
+        "secondaryAgents": [
+          {
+            "agentId": "analyst-003",
+            "score": 0.82
+          },
+          {
+            "agentId": "orchestrator-001",
+            "score": 0.75
+          },
+          {
+            "agentId": "engineer-004",
+            "score": 0.72
+          }
+        ],
+        "step_name": "Migration Strategy Planning",
+        "step_description": "Analyze the Angular application architecture and identify components for migration. Produce a migration roadmap with sequencing strategy and risk assessment."
+      },
+      {
+        "phase": "Phase 2: Execution & Delivery",
+        "stepNumber": "Step: 2",
+        "skills": [
+          "code-implementation",
+          "advanced-debugging",
+          "refactoring-optimization",
+          "design-patterns",
+          "code-review-leadership"
+        ],
+        "justification": "",
+        "dependsOn": [],
+        "isParallelizable": false,
+        "primaryAgent": {
+          "agentId": "engineer-004"
+        },
+        "primaryScore": 0.93,
+        "secondaryAgents": [
+          {
+            "agentId": "specialist-007",
+            "score": 0.88
+          },
+          {
+            "agentId": "engineer-006",
+            "score": 0.79
+          },
+          {
+            "agentId": "architect-002",
+            "score": 0.68
+          }
+        ],
+        "step_name": "React Migration Execution",
+        "step_description": "Migrate Angular components to React and validate functionality against requirements. Deliver a production-ready React application with test coverage."
+      }
+    ]
+  }
+}
+
+tests {
+  test("Status code is 201", function() {
+    expect(res.status).to.equal(201);
+  });
+
+  test("Returns journey_id", function() {
+    expect(res.body.journey_id).to.be.a("string");
+    expect(res.body.status).to.equal("created");
+  });
+
+  test("Save journey_id", function() {
+    bru.setEnvVar("journey_id", res.body.journey_id);
+  });
+}
+
+docs {
+  ## Create Journey
+
+  Starts a new journey execution and returns immediately with a `journey_id`.
+  The workflow runs asynchronously — use `GET /v1/journeys/{id}/stream`
+  to follow progress in real-time.
+
+  ### Sample Response (201 Created)
+  ```json
+  {
+    "journey_id": "journey-ihtenant1-exec-abc123def456",
+    "status": "created",
+    "created_at": "2026-04-07T10:00:00.000Z"
+  }
+  ```
+
+  ### Error — Tenant not found (404)
+  ```json
+  {
+    "error": {"message": "Tenant not found: unknown", "type": "http_error", "code": 404}
+  }
+  ```
+
+  ### Error — Temporal unavailable (503)
+  ```json
+  {
+    "error": {"message": "Temporal executor is not available.", "type": "http_error", "code": 503}
+  }
+  ```
+}

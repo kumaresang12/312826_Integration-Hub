@@ -107,6 +107,8 @@ class MCPProviderFields(BaseModel):
 class ChatMessage(BaseModel):
     """Chat message"""
 
+    model_config = {"extra": "ignore"}
+
     role: str = Field(..., description="Role (system, user, assistant, tool)")
     content: str | list[dict[str, Any]] | None = Field(
         None,
@@ -196,6 +198,15 @@ class ChatCompletionRequest(BaseModel):
     journey_builder_mode: str | None = Field(
         default="conversational",
         description="Journey Builder interaction mode: 'conversational' (default, uses journey_builder.md) or 'form' (uses journey_builder_form.md)",
+    )
+
+    # Ask Mode — simple Q&A from enterprise memory (no journey planning)
+    ask_mode: bool = Field(
+        default=False,
+        description=(
+            "When True, bypasses journey planning entirely and uses ask-mode "
+            "context sources to answer the user's question directly."
+        ),
     )
 
 

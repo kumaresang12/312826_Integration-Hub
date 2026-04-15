@@ -1,0 +1,26 @@
+meta {
+  name: Get Agent
+  type: http
+  seq: 6
+}
+
+get {
+  url: http://localhost:8001/v1/agents/{{agent_id}}
+  body: none
+  auth: none
+}
+
+headers {
+  tenant-id: ihtenant1
+  accept: application/json
+  Authorization: Bearer {{token}}
+}
+
+vars:pre-request {
+  agent_id: architect-002
+}
+
+settings {
+  encodeUrl: true
+  timeout: 0
+}

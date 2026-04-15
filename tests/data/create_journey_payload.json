@@ -1,0 +1,70 @@
+[
+    {
+        "phase": "Phase 1: Planning & Assessment",
+        "stepNumber": "Step: 1",
+        "skills": [
+            "system-design",
+            "api-design",
+            "cloud-architecture",
+            "enterprise-integration",
+            "technology-strategy"
+        ],
+        "justification": "",
+        "dependsOn": [],
+        "isParallelizable": false,
+        "primaryAgent": {
+            "agentId": "architect-002"
+        },
+        "primaryScore": 0.95,
+        "secondaryAgents": [
+            {
+                "agentId": "analyst-003",
+                "score": 0.82
+            },
+            {
+                "agentId": "orchestrator-001",
+                "score": 0.75
+            },
+            {
+                "agentId": "engineer-004",
+                "score": 0.72
+            }
+        ],
+        "step_name": "Migration Strategy Planning",
+        "step_description": "Analyze the Angular application architecture and identify components for migration. Produce a migration roadmap with sequencing strategy and risk assessment."
+    },
+    {
+        "phase": "Phase 2: Execution & Delivery",
+        "stepNumber": "Step: 2",
+        "skills": [
+            "code-implementation",
+            "advanced-debugging",
+            "refactoring-optimization",
+            "design-patterns",
+            "code-review-leadership"
+        ],
+        "justification": "",
+        "dependsOn": [],
+        "isParallelizable": false,
+        "primaryAgent": {
+            "agentId": "engineer-004"
+        },
+        "primaryScore": 0.93,
+        "secondaryAgents": [
+            {
+                "agentId": "specialist-007",
+                "score": 0.88
+            },
+            {
+                "agentId": "engineer-006",
+                "score": 0.79
+            },
+            {
+                "agentId": "architect-002",
+                "score": 0.68
+            }
+        ],
+        "step_name": "React Migration Execution",
+        "step_description": "Migrate Angular components to React and validate functionality against requirements. Deliver a production-ready React application with test coverage."
+    }
+]

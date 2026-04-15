@@ -23,16 +23,19 @@ import logging
 import os
 import re
 import uuid
+from collections import OrderedDict
 from pathlib import Path
 from typing import TYPE_CHECKING, Optional
 
 import aiohttp
 
 from models.context_builder import (
+    AskModeResult,
     ContextBuilderConfig,
     ContextBuildResult,
     ContextSourceConfig,
     JourneyPhase,
+    ProjectContext,
     RetrievalStrategy,
     RetrievedContext,
 )
@@ -123,16 +126,19 @@ def detect_journey_phase(
 
     Decision tree (evaluated top-to-bottom, first match wins):
       1. ``replan_mode`` is True → REPLAN
-      2. ``is_first_turn`` (and no workflow yet) → INDICATIVE_JOURNEY
+      2. No plan exists yet (workflow is None or has no plan) → INDICATIVE_JOURNEY
+         (covers both the first turn and a follow-up after a greeting-only turn)
       3. Last assistant message contains a context-gathering form → CONTEXT_GATHERING
       4. Workflow has a plan → REFINED_JOURNEY
-      5. Otherwise (no plan yet, but context gathering in progress) → CONTEXT_GATHERING
+      5. Otherwise → CONTEXT_GATHERING
     """
     if replan_mode:
         return JourneyPhase.REPLAN
 
-    # Only treat as INDICATIVE_JOURNEY on the actual first turn
-    if is_first_turn and (workflow is None or workflow.plan is None):
+    # No plan produced yet → still in the indicative-journey phase.
+    # This covers: (a) actual first turn, (b) follow-up after a greeting-only
+    # turn where no plan was generated.
+    if workflow is None or workflow.plan is None:
         return JourneyPhase.INDICATIVE_JOURNEY
 
     # Check if assistant is asking context-gathering questions
@@ -204,6 +210,12 @@ class ContextBuilderService:
 
     def __init__(self, config: ContextBuilderConfig | None = None):
         self._config = config or load_context_builder_config()
+        # Cache for project document context keyed by frozenset of ingestion IDs.
+        # Once retrieved, project documents don't change mid-conversation, so we
+        # avoid redundant EM API calls on subsequent turns.
+        # Bounded to 128 entries — oldest evicted on overflow.
+        self._project_doc_cache: OrderedDict[frozenset[str], str] = OrderedDict()
+        self._project_doc_cache_max = 128
 
     @property
     def config(self) -> ContextBuilderConfig:
@@ -338,6 +350,263 @@ class ContextBuilderService:
             source_name=source_name,
         )
 
+    # -- ask mode entry ------------------------------------------------------
+
+    async def build_ask_mode_context(
+        self,
+        *,
+        messages: list[ChatMessage],
+        subject_token: str | None = None,
+        transaction_id: str | None = None,
+        product_caller: str | None = None,
+    ) -> AskModeResult:
+        """Retrieve context from ask-mode sources for simple Q&A.
+
+        Uses the same retrieval strategy as journey context but queries only
+        sources flagged with ``askMode: true`` in the config.  Multiple
+        sources are supported and resolved by priority, just like journey
+        planning sources.
+
+        Returns an ``AskModeResult`` containing the formatted context string,
+        confidence scores (avg/max similarity), and chunk counts so the
+        caller can decide whether the retrieved context is trustworthy.
+        """
+        if not self._config.enabled:
+            return AskModeResult()
+
+        sources = self._config.ask_mode_sources()
+        if not sources:
+            logger.info("[ASK_MODE] No ask-mode sources configured")
+            return AskModeResult()
+
+        # Check if the latest user message is conversational (greeting,
+        # confirmation, etc.) — skip EM retrieval entirely for these.
+        _last_user = ""
+        for msg in reversed(messages):
+            if msg.role == "user" and msg.content:
+                _last_user = (
+                    msg.content
+                    if isinstance(msg.content, str)
+                    else " ".join(
+                        b.get("text", "")
+                        for b in msg.content
+                        if isinstance(b, dict)
+                    )
+                ).strip()
+                break
+
+        if _last_user and self.is_conversational_message(_last_user):
+            logger.info(
+                "[ASK_MODE] Conversational message detected ('%s') — skipping retrieval",
+                _last_user[:60],
+            )
+            return AskModeResult()
+
+        # For ask mode, use ONLY the last user message as the search query.
+        # Unlike journey planning (which benefits from accumulated context),
+        # ask mode handles independent questions — mixing previous messages
+        # dilutes the vector search and returns irrelevant chunks.
+        search_query = _last_user[:1000] if _last_user else ""
+        if not search_query:
+            logger.warning("[ASK_MODE] Empty search query — skipping retrieval")
+            return AskModeResult()
+
+        logger.info(
+            "[ASK_MODE] strategy=%s, sources=%s, query=%s",
+            self._config.retrieval_strategy.value,
+            [s.name for s in sources],
+            search_query[:120],
+        )
+
+        em_token = self._exchange_token(subject_token, sources)
+
+        strategy = self._config.retrieval_strategy
+        if strategy == RetrievalStrategy.UNION:
+            results = await self._retrieve_union(
+                sources, search_query, em_token, transaction_id, product_caller
+            )
+        elif strategy == RetrievalStrategy.SEQUENTIAL_FALLBACK:
+            results = await self._retrieve_sequential(
+                sources, search_query, em_token, transaction_id, product_caller
+            )
+        else:
+            results = await self._retrieve_priority(
+                sources, search_query, em_token, transaction_id, product_caller
+            )
+
+        if not results:
+            logger.info("[ASK_MODE] No context retrieved from any source")
+            return AskModeResult(search_attempted=True)
+
+        # Collect similarity scores across all chunks for confidence assessment
+        all_similarities: list[float] = []
+        total_chunks = 0
+        source_names: list[str] = []
+
+        # Format ask-mode results into a simple context block
+        parts: list[str] = ["[ASK MODE CONTEXT START]"]
+        char_budget = self._config.max_context_chars
+        chars_used = 0
+
+        for result in results:
+            if chars_used >= char_budget:
+                break
+
+            source_names.append(result.source_name)
+            source_header = (
+                f"\n--- Source: {result.source_name} "
+                f"(collection: {result.classification_context}) ---"
+            )
+            parts.append(source_header)
+            chars_used += len(source_header)
+
+            for chunk in result.chunks:
+                if chars_used >= char_budget:
+                    break
+                total_chunks += 1
+
+                # Extract similarity score from chunk metadata
+                sim = chunk.get("similarity_percentage") or chunk.get(
+                    "cosine_similarity"
+                )
+                if sim is not None:
+                    try:
+                        sim_val = float(sim)
+                        # cosine_similarity is 0-1; similarity_percentage is 0-100
+                        if sim_val <= 1.0:
+                            sim_val *= 100
+                        all_similarities.append(sim_val)
+                    except (ValueError, TypeError):
+                        pass
+
+                text = (
+                    chunk.get("chunk_text")
+                    or chunk.get("text")
+                    or chunk.get("content")
+                    or ""
+                )
+                if text:
+                    trimmed = text.strip()[: char_budget - chars_used]
+                    parts.append(trimmed)
+                    chars_used += len(trimmed)
+
+            parts.append(f"--- End Source: {result.source_name} ---")
+
+        parts.append("[ASK MODE CONTEXT END]")
+        formatted = "\n\n".join(parts)
+
+        avg_sim = (
+            sum(all_similarities) / len(all_similarities)
+            if all_similarities
+            else 0.0
+        )
+        max_sim = max(all_similarities) if all_similarities else 0.0
+
+        logger.info(
+            "[ASK_MODE] Context ready — %d source(s), %d chunks, %d chars, "
+            "avg_similarity=%.1f%%, max_similarity=%.1f%%",
+            len(results),
+            total_chunks,
+            len(formatted),
+            avg_sim,
+            max_sim,
+        )
+        return AskModeResult(
+            formatted_context=formatted,
+            has_context=True,
+            search_attempted=True,
+            avg_similarity=avg_sim,
+            max_similarity=max_sim,
+            total_chunks=total_chunks,
+            source_names=source_names,
+        )
+
+    # -- conversational message detection ------------------------------------
+
+    # Regex patterns for messages that should NOT trigger EM retrieval.
+    # Covers greetings, confirmations, rejections, thanks, and short
+    # conversational filler.  Anchored to full message (^...$) so partial
+    # matches inside real questions don't fire.
+    # Compiled once — matches greetings, confirmations, rejections, and filler
+    # phrases that should never trigger an Enterprise Memory search.
+    # Longer alternatives are listed BEFORE shorter ones to avoid the regex
+    # engine stopping at a partial match (e.g. "thank" in "thank you").
+    _CONVERSATIONAL_RE = re.compile(
+        r"^("
+        # Greetings
+        r"h(i|ey|ello|owdy|iya)(\s+there)?[!.\s]*"
+        r"|good\s*(morning|afternoon|evening|day)[!.\s]*"
+        r"|what'?s\s+up[!?\s]*"
+        r"|yo[!.\s]*"
+        # Confirmations
+        r"|y(es|ep|eah|up|a)[!.\s]*"
+        r"|sure[!.\s]*"
+        r"|ok(ay)?[!.\s]*"
+        r"|go\s+ahead[!.\s]*"
+        r"|proceed[!.\s]*"
+        r"|let'?s\s+(do\s+it|go|proceed)[!.\s]*"
+        r"|sounds?\s+good[!.\s]*"
+        r"|(that\s+)?sounds?\s+(good|great|fine)[!.\s]*"
+        r"|that'?s?\s+(fine|great|good|correct|right)[!.\s]*"
+        r"|please\s+proceed[!.\s]*"
+        r"|yes[,\s]*(please|proceed|go\s+ahead|do\s+it)[!.\s]*"
+        r"|yes[,\s]*proceed\s+with\s+.{0,60}[!.\s]*"
+        # Rejections — explicit "no, thank you" listed first (longer match wins)
+        r"|no[,.\s]+thank\s+you[!.\s]*"
+        r"|no[!.\s]*"
+        r"|nope[!.\s]*"
+        r"|not?\s+(now|yet|right\s+now|at\s+this\s+time)[!.\s]*"
+        r"|i'?m\s+(good|fine|ok(ay)?)[!.\s]*"
+        r"|never\s*mind[!.\s]*"
+        r"|cancel[!.\s]*"
+        # Thanks / closers — longer alternatives first
+        r"|thank\s+you(\s+so\s+much)?[!.\s]*"
+        r"|thanks?[!.\s]*"
+        r"|cheers[!.\s]*"
+        r"|bye[!.\s]*"
+        r"|goodbye[!.\s]*"
+        r"|see\s+you[!.\s]*"
+        r"|great[!.\s]*"
+        r"|awesome[!.\s]*"
+        r"|perfect[!.\s]*"
+        r"|cool[!.\s]*"
+        r"|got\s+it[!.\s]*"
+        r"|understood[!.\s]*"
+        r"|done[!.\s]*"
+        r"|noted[!.\s]*"
+        r"|alright[!.\s]*"
+        r")$",
+        re.IGNORECASE,
+    )
+
+    # Interrogative words that signal a real question even when the message is short.
+    _INTERROGATIVE_RE = re.compile(
+        r"\b(what|which|where|when|why|how|who|whose|whom)\b", re.IGNORECASE
+    )
+
+    @classmethod
+    def is_conversational_message(cls, text: str) -> bool:
+        """Return True if *text* is a greeting, confirmation, or short filler.
+
+        These messages should NOT be sent to Enterprise Memory for retrieval;
+        the LLM handles them with the skill instructions alone.
+
+        Two-tier check:
+        1. Word-count heuristic — very short messages (≤3 words) with no question
+           mark and no interrogative word are always treated as conversational.
+        2. Regex — exhaustive pattern list for longer filler phrases.
+        """
+        normalized = text.strip()
+        words = normalized.split()
+        # Short pillar-word / filler check (covers "No, thank you", "Ok", "Sure", …)
+        if (
+            len(words) <= 3
+            and "?" not in normalized
+            and not cls._INTERROGATIVE_RE.search(normalized)
+        ):
+            return True
+        return bool(cls._CONVERSATIONAL_RE.match(normalized))
+
     # -- search query --------------------------------------------------------
 
     @staticmethod
@@ -365,6 +634,182 @@ class ContextBuilderService:
             return ""
 
         return " ".join(user_texts[-3:])[:1000]
+
+    # -- project context parsing ---------------------------------------------
+
+    _PROJECT_CONTEXT_RE = re.compile(
+        r"<!--\s*PROJECT_CONTEXT\s*-->\s*(.*?)\s*<!--\s*PROJECT_CONTEXT_END\s*-->",
+        re.DOTALL,
+    )
+
+    @staticmethod
+    def parse_project_context(messages: list[ChatMessage]) -> ProjectContext | None:
+        """Extract ``<!-- PROJECT_CONTEXT -->`` JSON from user messages.
+
+        Scans all user messages (earliest first) for the HTML-comment-wrapped
+        JSON block sent by the UI.  Returns a ``ProjectContext`` on success,
+        or ``None`` if no block is found or parsing fails.
+        """
+        for msg in messages:
+            if msg.role != "user":
+                continue
+            content = msg.text_content
+            if not content:
+                continue
+            match = ContextBuilderService._PROJECT_CONTEXT_RE.search(content)
+            if match:
+                try:
+                    data = json.loads(match.group(1))
+                    ctx = ProjectContext(**data)
+                    logger.info(
+                        "[PROJECT_CONTEXT] Parsed — project=%s, client=%s, docs=%d",
+                        ctx.project_name,
+                        ctx.client,
+                        len(ctx.documents),
+                    )
+                    return ctx
+                except (json.JSONDecodeError, Exception) as exc:
+                    logger.warning(
+                        "[PROJECT_CONTEXT] Failed to parse PROJECT_CONTEXT block: %s",
+                        exc,
+                    )
+        return None
+
+    @staticmethod
+    def clean_project_context_from_content(content: str) -> str:
+        """Strip ``<!-- PROJECT_CONTEXT -->`` block and ``<!-- USER_PROMPT_START -->``
+        marker from a message's content, leaving only the user's actual prompt.
+        """
+        cleaned = ContextBuilderService._PROJECT_CONTEXT_RE.sub("", content)
+        cleaned = re.sub(r"<!--\s*USER_PROMPT_START\s*-->", "", cleaned)
+        return cleaned.strip()
+
+    # -- project document retrieval ------------------------------------------
+
+    async def retrieve_project_documents(
+        self,
+        project_context: ProjectContext,
+        messages: list[ChatMessage],
+        subject_token: str | None = None,
+        transaction_id: str | None = None,
+        product_caller: str | None = None,
+    ) -> str:
+        """Retrieve project document context from Enterprise Memory using ingestion IDs.
+
+        Uses the top-level ``project_context`` config (mandatory, not
+        subject to retrieval strategy or priority).  Calls the EM retrieval
+        API for each ingestion ID in the project context.  Returns a
+        formatted context block using ``llm_response`` from each retrieval
+        result, or an empty string if nothing was retrieved.
+
+        Results are cached by the set of ingestion IDs so that subsequent
+        turns within the same conversation reuse the cached context without
+        making redundant EM API calls.
+        """
+        if not project_context.documents:
+            return ""
+
+        # --- cache lookup (keyed by ingestion ID set) -----------------------
+        cache_key = frozenset(doc.ingestion_id for doc in project_context.documents)
+        cached = self._project_doc_cache.get(cache_key)
+        if cached is not None:
+            # Move to end so LRU eviction works correctly
+            self._project_doc_cache.move_to_end(cache_key)
+            logger.info(
+                "[PROJECT_CONTEXT] Cache hit — returning %d chars (key=%s)",
+                len(cached),
+                list(cache_key)[:3],
+            )
+            return cached
+
+        pc_cfg = self._config.project_context
+        if not pc_cfg.enabled or pc_cfg.enterprise_memory is None:
+            logger.warning(
+                "[PROJECT_CONTEXT] project_context is disabled or has no EM config — "
+                "skipping document retrieval"
+            )
+            return ""
+
+        # Build a synthetic ContextSourceConfig so we can reuse _retrieve_from_source
+        source = ContextSourceConfig(
+            name="project_documents",
+            enabled=True,
+            priority=1,
+            applicable_phases=list(JourneyPhase),
+            requires_synthesis=False,
+            enterprise_memory=pc_cfg.enterprise_memory,
+        )
+
+        # For project document retrieval, prefer the project description/name
+        # over the user's conversational message (which may be a generic greeting
+        # or save confirmation like "The project has been successfully saved.").
+        search_query = (
+            project_context.description
+            or project_context.project_name
+            or self._build_search_query(messages)
+        )
+
+        em_token = self._exchange_token(subject_token, [source])
+
+        results: list[RetrievedContext] = []
+        for doc in project_context.documents:
+            result = await self._retrieve_from_source(
+                source,
+                search_query,
+                em_token,
+                transaction_id,
+                product_caller,
+                ingestion_id=doc.ingestion_id,
+                source_id=project_context.project_id or None,
+            )
+            if result and (result.llm_response or result.chunks):
+                results.append(result)
+                logger.info(
+                    "[PROJECT_CONTEXT] Retrieved doc ingestion_id=%s — "
+                    "llm_response=%d chars, chunks=%d",
+                    doc.ingestion_id,
+                    len(result.llm_response) if result.llm_response else 0,
+                    len(result.chunks),
+                )
+
+        if not results:
+            logger.info("[PROJECT_CONTEXT] No document content retrieved from EM")
+            return ""
+
+        parts: list[str] = ["[PROJECT DOCUMENTS CONTEXT START]"]
+        for result in results:
+            if result.llm_response:
+                parts.append(result.llm_response)
+            elif result.chunks:
+                for chunk in result.chunks:
+                    text = (
+                        chunk.get("chunk_text")
+                        or chunk.get("text")
+                        or chunk.get("content")
+                        or ""
+                    )
+                    if text:
+                        parts.append(text.strip())
+        parts.append("[PROJECT DOCUMENTS CONTEXT END]")
+
+        formatted = "\n\n".join(parts)
+        logger.info(
+            "[PROJECT_CONTEXT] Document context ready — %d source(s), %d chars",
+            len(results),
+            len(formatted),
+        )
+
+        # --- cache write ----------------------------------------------------
+        self._project_doc_cache[cache_key] = formatted
+        if len(self._project_doc_cache) > self._project_doc_cache_max:
+            self._project_doc_cache.popitem(last=False)  # evict oldest
+        logger.info(
+            "[PROJECT_CONTEXT] Cached result (key=%s, cache_size=%d)",
+            list(cache_key)[:3],
+            len(self._project_doc_cache),
+        )
+
+        return formatted
 
     # -- token exchange ------------------------------------------------------
 
@@ -465,8 +910,15 @@ class ContextBuilderService:
         token: str | None,
         transaction_id: str | None,
         product_caller: str | None,
+        ingestion_id: str | None = None,
+        source_id: str | None = None,
     ) -> RetrievedContext | None:
-        """Call Enterprise Memory ``POST /v1/retrieval`` for a single source."""
+        """Call Enterprise Memory ``POST /v1/retrieval`` for a single source.
+
+        When *ingestion_id* is provided it is included in the payload so the
+        retrieval is scoped to a specific ingested document.  When *source_id*
+        is provided (mapped from project_id) it is also included.
+        """
         em = source.enterprise_memory
         url = f"{em.base_url.rstrip('/')}/v1/retrieval"
 
@@ -494,6 +946,14 @@ class ContextBuilderService:
         # Add method_one_retrieval flag if this is a Method One source
         if em.method_one_retrieval:
             payload["method_one_retrieval"] = True
+
+        # Add ingestion_id when retrieving a specific document (project docs)
+        if ingestion_id:
+            payload["ingestion_id"] = ingestion_id
+
+        # Add source_id (mapped from project_id) when available
+        if source_id:
+            payload["source_id"] = source_id
 
         # Log API request in debug mode for Method One calls
         if em.method_one_retrieval:

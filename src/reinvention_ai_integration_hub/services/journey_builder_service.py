@@ -26,11 +26,8 @@ from core.mcp_executor import MCPExecutor
 from core.planning_orchestrator import AgentActivityEmitter
 from core.workflow_state_machine import InvalidTransitionError
 
-# Import executor components
-from executor.execution_orchestrator import ExecutionOrchestrator
-from executor.temporal import TemporalExecutionStreamHelper
 from fastapi import HTTPException
-from helpers.claude_skill_loader import load_journey_builder_skill
+from helpers.claude_skill_loader import load_journey_builder_skill, load_ask_mode_skill
 from helpers.event_builder import EventBuilder, TaskResponse, TaskType
 from helpers.metadata_builder import MetadataBuilder
 from helpers.stream_response_builder import StreamResponseBuilder, summarize_thinking
@@ -42,7 +39,7 @@ from models.chat_completion import (
 )
 from models.context_builder import ContextBuildResult, JourneyPhase
 from models.evaluation import EvaluationPhase
-from models.planning import WorkflowState
+from models.planning import Workflow, WorkflowState
 from repositories.tenant_config_repository import TenantConfigRepository
 from services.conversation_intent_detector import (
     ConversationIntentDetector,
@@ -63,7 +60,10 @@ from services.planning_service import PlanningService, WorkflowNotFoundError
 from reinvention_ai_integration_hub.repositories.sqlalchemy_workflow_repository import (
     SQLAlchemyWorkflowRepository,
 )
-from services.temporal_service import get_temporal_client, get_temporal_worker
+from services.execution_service_client import (
+    ExecutionServiceClient,
+    get_execution_service_client,
+)
 from services.evaluation_service import get_evaluation_service
 from services.workflow_matching_service import WorkflowMatchingService
 from services.workflow_plan_parser import WorkflowPlanParser
@@ -71,6 +71,45 @@ from services.workflow_plan_parser import WorkflowPlanParser
 from reinvention_ai_integration_hub.core.workflow_state_machine import (
     InvalidTransitionError as HubInvalidTransitionError,
 )
+
+
+def _state_dict_to_workflow(d: dict, journey_id: str | None = None) -> "Workflow":
+    """
+    Convert an executor get_journey_state() dict into the JB Workflow Pydantic model.
+
+    This adapter means all 14+ ``wf.state == WorkflowState.X`` comparisons in
+    journey_builder_service.py continue to work without any changes — the executor
+    returns the same uppercase status strings (THINKING, PLAN_READY, APPROVED,
+    COMPLETE) that WorkflowState enum values hold.
+    """
+    from models.planning import Workflow, WorkflowState
+
+    raw_status = d.get("status", "THINKING")
+    try:
+        state = WorkflowState(raw_status)
+    except ValueError:
+        # Execution-phase statuses (running, success, failed) — treat as APPROVED
+        # so JB does not re-enter planning gates after execution starts.
+        state = WorkflowState.APPROVED
+
+    wf_id = journey_id or d.get("journey_id", "")
+    # Strip Temporal workflow-ID prefix if present (e.g. "journey-tenant-j-abc" → "j-abc")
+    if wf_id and wf_id.startswith("journey-"):
+        parts = wf_id.split("-", 2)
+        wf_id = parts[2] if len(parts) == 3 else wf_id
+
+    return Workflow(
+        id=wf_id,
+        tenant_id=d.get("tenant_id", ""),
+        goal="",
+        state=state,
+        plan=d.get("plan"),
+        execution_payload=d.get("payload") or d.get("execution_payload"),
+        pending_questions_xml=d.get("pending_questions_xml"),
+        clarification_answers=d.get("clarification_answers"),
+        clarification_round=d.get("clarification_round", 0),
+    )
+
 
 if TYPE_CHECKING:
     from models.tenant_config import TenantConfig
@@ -96,8 +135,6 @@ class JourneyBuilderService:
     def __init__(self):
         self.tenant_repo = TenantConfigRepository()
         self.document_service = get_document_retrieval_service()
-        # Initialize executor for streaming step events
-        self.execution_helper = None  # Will be initialized per tenant
         # Initialize workflow matching service for agent assignment
         self.workflow_matching_service = WorkflowMatchingService()
 
@@ -113,33 +150,56 @@ class JourneyBuilderService:
         # Bounded to 256 entries — oldest evicted on overflow.
         self._preview_cache: OrderedDict = OrderedDict()
         self._preview_cache_max = 256
-        # HITL: tracks the active Temporal workflow_id per tenant so that subsequent
-        # chat messages ("run only Phase 1", "approved") can be routed as signals.
-        # Format: { tenant_id: workflow_id }
+        # HITL: tracks the active Temporal workflow_id per conversation so that
+        # subsequent chat messages ("run only Phase 1", "approved") can be routed
+        # as signals.  Keyed by "{tenant_id}:{conversation_id}" to isolate
+        # independent chat sessions for the same tenant.
         self._active_temporal_workflows: dict[str, str] = {}
         # Journey completion tracking: cumulative step counts across partial runs,
         # keyed by workflow_id so each workflow has isolated counters.
         self._steps_completed_per_workflow: dict[str, int] = {}
         self._total_payload_steps_per_workflow: dict[str, int] = {}
-        # Active planning workflow per tenant — tracks the workflow_id across
-        # multi-turn conversations so subsequent requests can find, approve,
-        # execute the same workflow without needing it embedded in chat content.
+        # Active planning workflow per conversation — tracks the workflow_id across
+        # multi-turn messages so subsequent requests can find, approve, execute the
+        # same workflow without needing it embedded in chat content.
+        # Keyed by "{tenant_id}:{conversation_id}" to avoid cross-chat leakage.
         self._active_planning_workflows: dict[str, str] = {}
 
         # Initialize workflow repository (Postgres) once and reuse across requests.
-        try:
-            self.workflow_repo = SQLAlchemyWorkflowRepository()
-            logger.info("[JOURNEY_BUILDER] SQLAlchemyWorkflowRepository initialized")
-        except Exception as e:
-            logger.warning(
-                "[JOURNEY_BUILDER] Failed to initialize SQLAlchemyWorkflowRepository, falling back to in-memory: %s",
-                e,
+        # Skip DB connection entirely in mock/local mode to avoid timeouts.
+        mock_mode = os.getenv("MOCK_CONFIG", "false").lower().strip() == "true"
+        if mock_mode:
+            logger.info(
+                "[JOURNEY_BUILDER] MOCK_CONFIG=true — skipping SQLAlchemyWorkflowRepository"
             )
             self.workflow_repo = None
+        else:
+            try:
+                self.workflow_repo = SQLAlchemyWorkflowRepository()
+                logger.info(
+                    "[JOURNEY_BUILDER] SQLAlchemyWorkflowRepository initialized"
+                )
+            except Exception as e:
+                logger.warning(
+                    "[JOURNEY_BUILDER] Failed to initialize SQLAlchemyWorkflowRepository, falling back to in-memory: %s",
+                    e,
+                )
+                self.workflow_repo = None
 
     def _inject_passthrough_prompt(self, request: ChatCompletionRequest) -> None:
         """Inject MCP passthrough system prompt into the request messages"""
         self._doc_processor.inject_passthrough_prompt(request)
+
+    @staticmethod
+    def _session_key(tenant_id: str, conversation_id: str | None) -> str:
+        """Build a composite key that isolates per-conversation state.
+
+        Falls back to tenant_id alone when conversation_id is not provided,
+        preserving backward compatibility with older clients.
+        """
+        if conversation_id:
+            return f"{tenant_id}:{conversation_id}"
+        return tenant_id
 
     async def _process_documents(
         self,
@@ -269,6 +329,34 @@ class JourneyBuilderService:
                 )
             request.model = chosen_model
 
+            # ── Project Context: parse, clean, inject metadata & retrieve docs ──
+            _project_ctx = ContextBuilderService.parse_project_context(request.messages)
+            if _project_ctx:
+                for _msg in request.messages:
+                    if (
+                        _msg.role == "user"
+                        and isinstance(_msg.content, str)
+                        and "<!-- PROJECT_CONTEXT" in _msg.content
+                    ):
+                        _msg.content = (
+                            ContextBuilderService.clean_project_context_from_content(
+                                _msg.content
+                            )
+                        )
+                DocumentProcessor.inject_project_context(request, _project_ctx)
+                if _project_ctx.documents:
+                    _proj_doc_ctx = (
+                        await self._context_builder.retrieve_project_documents(
+                            _project_ctx,
+                            request.messages,
+                            subject_token=subject_token,
+                            transaction_id=transaction_id,
+                            product_caller=product_caller,
+                        )
+                    )
+                    if _proj_doc_ctx:
+                        DocumentProcessor.inject_journey_context(request, _proj_doc_ctx)
+
             # ✅ Process documents if provided - retrieve from third-party API and inject
             # Pass tenant_config so document service can use tenant's LiteLLM for summarization
             documents_processed = await self._process_documents(
@@ -355,15 +443,15 @@ class JourneyBuilderService:
                     status_code=404, detail=f"Tenant not found: {tenant_id}"
                 )
 
+            # Session key isolates in-memory state per (tenant, conversation).
+            _skey = self._session_key(tenant_id, request.conversation_id)
+
             # HITL: if there is an active Temporal workflow paused waiting for a step
             # approval signal, intercept this message and route it as a signal.
             # (Step selection is now handled inline at execution time via NLP, not via
             # a separate message — see _inline_selection detection further below.)
-            active_wf_id = self._active_temporal_workflows.get(tenant_id)
-            if (
-                active_wf_id
-                and os.getenv("EXECUTOR_BACKEND", "local").lower() == "temporal"
-            ):
+            active_wf_id = self._active_temporal_workflows.get(_skey)
+            if active_wf_id:
                 last_user_content = ""
                 for msg in reversed(request.messages):
                     if msg.role == "user":
@@ -377,14 +465,21 @@ class JourneyBuilderService:
                 )
                 if decision_intent:
                     try:
-                        _tc = get_temporal_client()
-                        status = await _tc.query_status(active_wf_id)
-                        step_id_awaiting = status.get("awaiting_approval_for")
+                        _exec_client = get_execution_service_client()
+                        state = await _exec_client.get_journey_state(
+                            tenant_id=tenant_id, journey_id=active_wf_id
+                        )
+                        step_id_awaiting = state.get("awaiting_approval_for")
                         if step_id_awaiting:
-                            await _tc.send_step_approval(
-                                active_wf_id,
+                            await _exec_client.send_journey_input(
+                                tenant_id=tenant_id,
+                                journey_id=active_wf_id,
+                                signal=(
+                                    "resume"
+                                    if decision_intent["decision"] == "approved"
+                                    else "pause"
+                                ),
                                 step_id=step_id_awaiting,
-                                decision=decision_intent["decision"],
                                 comment=decision_intent.get("comment"),
                             )
                             logger.info(
@@ -403,6 +498,237 @@ class JourneyBuilderService:
                     except Exception as _hitl_err:
                         logger.warning(f"HITL: approval signal failed: {_hitl_err}")
 
+            # ── Ask Mode: simple Q&A from enterprise memory ──────────────────
+            # When ask_mode=True the entire journey planning pipeline is bypassed.
+            # We retrieve context from ask-mode sources (sorted by priority),
+            # inject the ask_mode.md skill, and stream the LLM answer directly.
+            if getattr(request, "ask_mode", False):
+                import time as _ask_time
+
+                _ask_start = _ask_time.time()
+                logger.info("[ASK_MODE] Ask mode activated for tenant=%s", tenant_id)
+
+                # Resolve model
+                model_from_env = os.getenv("CHAT_MODEL", "auto")
+                chosen_model = request.model or model_from_env
+                if chosen_model.lower() != "auto" and (
+                    tenant_config.allowed_models
+                    and chosen_model not in tenant_config.allowed_models
+                ):
+                    raise HTTPException(
+                        status_code=400,
+                        detail=(
+                            f"Model '{chosen_model}' is not in the allowed model list for this tenant. "
+                            f"Available: {tenant_config.allowed_models}"
+                        ),
+                    )
+                request.model = chosen_model
+
+                # Inject ask_mode.md skill FIRST — REPLACE any existing system
+                # message entirely so the journey-builder instructions are not
+                # visible to the model in ask mode.
+                _ask_skill = load_ask_mode_skill()
+                # Remove any existing system messages
+                request.messages = [
+                    _msg for _msg in request.messages if _msg.role != "system"
+                ]
+                request.messages.insert(
+                    0, ChatMessage(role="system", content=_ask_skill)
+                )
+                logger.info(
+                    "[ASK_MODE] ask_mode.md skill injected — %d chars",
+                    len(_ask_skill),
+                )
+
+                # Retrieve ask-mode context from enterprise memory
+                _ask_result = await self._context_builder.build_ask_mode_context(
+                    messages=request.messages,
+                    subject_token=subject_token,
+                    transaction_id=transaction_id,
+                    product_caller=product_caller,
+                )
+
+                # ── Confidence gate: no context or low similarity ─────────
+                # Only applies when a real search was attempted (i.e. actual
+                # user question, not a greeting or confirmation like "hi"/"yes").
+                # When search was NOT attempted, fall through to the LLM with
+                # just the ask_mode.md skill — it handles greetings naturally.
+                # Threshold is configurable via ASK_MODE_MIN_SIMILARITY (default 50%).
+                _ask_min_similarity = float(os.getenv("ASK_MODE_MIN_SIMILARITY", "50"))
+                _search_tried = _ask_result.search_attempted
+                _no_context = _search_tried and not _ask_result.has_context
+                _low_confidence = (
+                    _search_tried
+                    and _ask_result.has_context
+                    and _ask_result.avg_similarity < _ask_min_similarity
+                )
+
+                if _no_context or _low_confidence:
+                    _reason = (
+                        "no matching context"
+                        if _no_context
+                        else f"low confidence (avg similarity {_ask_result.avg_similarity:.1f}%)"
+                    )
+                    logger.info("[ASK_MODE] Knowledge gap detected — %s", _reason)
+
+                    _gap_msg = (
+                        "Reinvention AI was not able to map your query to any existing knowledge base "
+                        "to give a very accurate, fine-tuned answer for your use case.\n\n"
+                        "We can still give you an answer that is AI-generated. "
+                        "Let us know if you would like to proceed.\n\n"
+                        "*We have logged the gap and our product engineers will be looking at "
+                        "fine-tuning as soon as possible.*\n\n"
+                        "```json\n"
+                        "{\n"
+                        '  "question": "Would you like to proceed with an AI-generated answer?",\n'
+                        '  "options": [\n'
+                        '    {"value": "0", "label": "Yes, proceed with AI-generated answer"},\n'
+                        '    {"value": "1", "label": "No, thank you"}\n'
+                        "  ]\n"
+                        "}\n"
+                        "```"
+                    )
+
+                    # Emit a knowledge_gap event for telemetry / UI tracking
+                    _gap_event = {
+                        "type": "event",
+                        "eventName": "ask_mode_knowledge_gap",
+                        "data": {
+                            "reason": _reason,
+                            "avg_similarity": _ask_result.avg_similarity,
+                            "max_similarity": _ask_result.max_similarity,
+                            "total_chunks": _ask_result.total_chunks,
+                            "sources": _ask_result.source_names,
+                        },
+                    }
+
+                    _elapsed = int((_ask_time.time() - _ask_start) * 1000)
+
+                    _response_builder = StreamResponseBuilder(
+                        tenant_id=tenant_id,
+                        transaction_id=transaction_id,
+                        product_caller=product_caller,
+                        model=request.model,
+                        chat_id=request.chat_id,
+                    )
+                    yield _response_builder.build_stream_start_event()
+                    yield f"data: {json.dumps(_gap_event)}\n\n"
+                    yield f"data: {json.dumps({'type': 'content', 'content': _gap_msg})}\n\n"
+                    yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='ask_mode', task_response='knowledge_gap', total_time_ms=_elapsed, total_chunks=0, total_characters=len(_gap_msg)))}\n\n"
+                    yield "data: [DONE]\n\n"
+                    return
+
+                # Inject EM context into system prompt (only when retrieval succeeded)
+                if _ask_result.has_context:
+                    DocumentProcessor.inject_journey_context(
+                        request, _ask_result.formatted_context
+                    )
+                    logger.info(
+                        "[ASK_MODE] Enterprise memory context injected — %d chars, "
+                        "avg_sim=%.1f%%, max_sim=%.1f%%",
+                        len(_ask_result.formatted_context),
+                        _ask_result.avg_similarity,
+                        _ask_result.max_similarity,
+                    )
+                elif not _search_tried:
+                    logger.info(
+                        "[ASK_MODE] No search attempted (greeting/short message) — "
+                        "proceeding with skill instructions only"
+                    )
+
+                # Stream LLM response (no MCP tools, no planning)
+                _connector = MCPConnector(
+                    tenant_config=tenant_config,
+                    transaction_id=transaction_id,
+                    product_caller=product_caller,
+                    include_mcp_tools=False,
+                )
+
+                _response_builder = StreamResponseBuilder(
+                    tenant_id=tenant_id,
+                    transaction_id=transaction_id,
+                    product_caller=product_caller,
+                    model=request.model,
+                    chat_id=request.chat_id,
+                )
+
+                yield _response_builder.build_stream_start_event()
+
+                # ── ask_mode_context event ────────────────────────────────
+                # Emitted once before content starts so Canvas knows:
+                #   answer_source == "enterprise_memory"  → render markdown
+                #                                           + show source badge
+                #   answer_source == "conversational"     → render markdown
+                #                                           (no badge — greeting/filler)
+                _ask_context_event = {
+                    "type": "event",
+                    "eventName": "ask_mode_context",
+                    "data": {
+                        "answer_source": (
+                            "enterprise_memory"
+                            if _ask_result.has_context
+                            else "conversational"
+                        ),
+                        "search_attempted": _search_tried,
+                        "sources": _ask_result.source_names,
+                        "avg_similarity": round(_ask_result.avg_similarity, 1),
+                        "max_similarity": round(_ask_result.max_similarity, 1),
+                        "total_chunks": _ask_result.total_chunks,
+                    },
+                }
+                yield f"data: {json.dumps(_ask_context_event)}\n\n"
+                logger.info(
+                    "[ASK_MODE] ask_mode_context event emitted — answer_source=%s, "
+                    "sources=%s, avg_sim=%.1f%%",
+                    _ask_context_event["data"]["answer_source"],
+                    _ask_result.source_names,
+                    _ask_result.avg_similarity,
+                )
+
+                _raw_stream = _connector.chat_completion_stream(request)
+                try:
+                    async for _chunk in _raw_stream:
+                        if not _chunk or _chunk.strip() == "":
+                            continue
+                        if _chunk.startswith("data: "):
+                            _data_str = _chunk[6:].strip()
+                            if _data_str == "[DONE]":
+                                continue
+                            try:
+                                _data = json.loads(_data_str)
+                                _formatted = _response_builder.format_for_client(_data)
+                                if _formatted:
+                                    for _sse in _response_builder.buffer_content_event(
+                                        _formatted
+                                    ):
+                                        yield _sse
+                            except json.JSONDecodeError:
+                                continue
+                except Exception as _ask_err:
+                    logger.error(
+                        "[ASK_MODE] LLM stream error for tenant %s: %s",
+                        tenant_id,
+                        _ask_err,
+                        exc_info=True,
+                    )
+
+                # Flush remaining buffer
+                for _flush in _response_builder.flush_content_buffer():
+                    yield _flush
+
+                _full = _response_builder.get_full_content()
+                _elapsed = int((_ask_time.time() - _ask_start) * 1000)
+                logger.info(
+                    "[ASK_MODE] Response complete — %d chars, %d ms",
+                    len(_full),
+                    _elapsed,
+                )
+
+                # Stream end event
+                yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='ask_mode', task_response='complete', total_time_ms=_elapsed, total_chunks=1, total_characters=len(_full)))}\n\n"
+                yield "data: [DONE]\n\n"
+                return
+
             # ── Cluster 4 Stage A: Governed Planning Shell ────────────────────────────
             # planning_mode is always True — every request goes through PlanningService.
             # No checkbox or explicit flag needed from the client.
@@ -410,10 +736,11 @@ class JourneyBuilderService:
                 import time as _plan_time
 
                 _plan_start = _plan_time.time()
-                # Lazy init: PlanningService needs tenant_config, only available per-request
-                _planning_svc = PlanningService(
-                    tenant_config=tenant_config, repository=self.workflow_repo
-                )
+                # Lazy init: planning now goes through the Execution Service HTTP API.
+                # The executor service owns EXECUTOR_BACKEND logic internally.
+                _planning_svc = get_execution_service_client()
+                _planning_tenant_id = tenant_id
+                _planning_token: str | None = getattr(request, "_auth_token", None)
 
                 # Clarification Q&A is now handled conversationally by journey_builder.md
                 # (no separate clarification handler needed — user answers flow through
@@ -459,12 +786,10 @@ class JourneyBuilderService:
                 if explore_resp is not None:
                     if explore_resp == "yes":
                         # Clear all state for the previous journey to ensure clean slate for new journey
-                        self._active_planning_workflows.pop(tenant_id, None)
-                        self._steps_completed_per_tenant.pop(tenant_id, None)
-                        self._total_payload_steps_per_tenant.pop(tenant_id, None)
-                        self._active_temporal_workflows.pop(tenant_id, None)
+                        self._active_planning_workflows.pop(_skey, None)
+                        self._active_temporal_workflows.pop(_skey, None)
                         logger.info(
-                            f"State cleared for tenant {tenant_id} - starting fresh journey"
+                            f"State cleared for session {_skey} - starting fresh journey"
                         )
 
                         reply = (
@@ -488,13 +813,18 @@ class JourneyBuilderService:
                 # During THINKING, any user message (including form responses) should
                 # flow through to context gathering — never fire approval logic.
                 _approval_wf_id = self._extract_workflow_id_from_context(
-                    request, tenant_id
-                ) or self._active_planning_workflows.get(tenant_id)
+                    request, tenant_id, request.conversation_id
+                ) or self._active_planning_workflows.get(_skey)
                 _approval_wf_state = None
                 if _approval_wf_id:
                     try:
-                        _approval_wf_state = _planning_svc.get_workflow(
-                            _approval_wf_id
+                        _appr_state_dict = await _planning_svc.get_journey_state(
+                            tenant_id=_planning_tenant_id,
+                            journey_id=_approval_wf_id,
+                            token=_planning_token,
+                        )
+                        _approval_wf_state = _state_dict_to_workflow(
+                            _appr_state_dict, journey_id=_approval_wf_id
                         ).state
                     except Exception:
                         pass
@@ -527,14 +857,14 @@ class JourneyBuilderService:
                 _replan_mode = False
                 if approval_intent in ("approve", "request_changes"):
                     workflow_id = self._extract_workflow_id_from_context(
-                        request, tenant_id
+                        request, tenant_id, request.conversation_id
                     )
                     if not workflow_id:
-                        workflow_id = self._active_planning_workflows.get(tenant_id)
+                        workflow_id = self._active_planning_workflows.get(_skey)
                         if workflow_id:
                             logger.info(
                                 "[PLANNING] Approval intent detected without workflow_id in "
-                                "conversation; using active tenant workflow %s",
+                                "conversation; using active session workflow %s",
                                 workflow_id,
                             )
                     if workflow_id:
@@ -542,7 +872,14 @@ class JourneyBuilderService:
                         continue_with_replan = False
                         try:
                             if approval_intent == "approve":
-                                current_wf = _planning_svc.get_workflow(workflow_id)
+                                current_wf = _state_dict_to_workflow(
+                                    await _planning_svc.get_journey_state(
+                                        tenant_id=_planning_tenant_id,
+                                        journey_id=workflow_id,
+                                        token=_planning_token,
+                                    ),
+                                    journey_id=workflow_id,
+                                )
                                 if current_wf.state != WorkflowState.PLAN_READY:
                                     err_text = (
                                         f"Cannot approve workflow `{workflow_id}` while in "
@@ -555,7 +892,23 @@ class JourneyBuilderService:
                                     yield "data: [DONE]\n\n"
                                     return
 
-                                wf = _planning_svc.approve(workflow_id)
+                                wf = _state_dict_to_workflow(
+                                    await _planning_svc.approve_plan(
+                                        tenant_id=_planning_tenant_id,
+                                        journey_id=workflow_id,
+                                        token=_planning_token,
+                                    ),
+                                    journey_id=workflow_id,
+                                )
+                                # approve_plan returns {journey_id, status} — re-fetch for full state
+                                wf = _state_dict_to_workflow(
+                                    await _planning_svc.get_journey_state(
+                                        tenant_id=_planning_tenant_id,
+                                        journey_id=workflow_id,
+                                        token=_planning_token,
+                                    ),
+                                    journey_id=workflow_id,
+                                )
 
                                 # Emit plan_approved agent_activity event
                                 yield _emitter.plan_approved()
@@ -609,9 +962,20 @@ class JourneyBuilderService:
                                     f"{payload_comment}"
                                 )
                             else:  # request_changes
-                                wf = _planning_svc.get_workflow(workflow_id)
+                                wf = _state_dict_to_workflow(
+                                    await _planning_svc.get_journey_state(
+                                        tenant_id=_planning_tenant_id,
+                                        journey_id=workflow_id,
+                                        token=_planning_token,
+                                    ),
+                                    journey_id=workflow_id,
+                                )
                                 if wf.state == WorkflowState.PLAN_READY:
-                                    wf = _planning_svc.reject(workflow_id)
+                                    await _planning_svc.reject_plan(
+                                        tenant_id=_planning_tenant_id,
+                                        journey_id=workflow_id,
+                                        token=_planning_token,
+                                    )
 
                                 last_user_msg = next(
                                     (
@@ -653,8 +1017,13 @@ class JourneyBuilderService:
                         except (InvalidTransitionError, HubInvalidTransitionError):
                             current_state = "unknown"
                             try:
-                                current_state = _planning_svc.get_workflow(
-                                    workflow_id
+                                current_state = _state_dict_to_workflow(
+                                    await _planning_svc.get_journey_state(
+                                        tenant_id=_planning_tenant_id,
+                                        journey_id=workflow_id,
+                                        token=_planning_token,
+                                    ),
+                                    journey_id=workflow_id,
                                 ).state.value
                             except Exception:
                                 pass
@@ -694,18 +1063,29 @@ class JourneyBuilderService:
                 # If we still reach here with PLAN_READY (edge case), safety-net
                 # approve so the user can proceed rather than silently losing state.
                 _guard_wf_id = self._extract_workflow_id_from_context(
-                    request, tenant_id
-                ) or self._active_planning_workflows.get(tenant_id)
+                    request, tenant_id, request.conversation_id
+                ) or self._active_planning_workflows.get(_skey)
                 if _guard_wf_id:
                     try:
-                        _guard_wf = _planning_svc.get_workflow(_guard_wf_id)
+                        _guard_wf = _state_dict_to_workflow(
+                            await _planning_svc.get_journey_state(
+                                tenant_id=_planning_tenant_id,
+                                journey_id=_guard_wf_id,
+                                token=_planning_token,
+                            ),
+                            journey_id=_guard_wf_id,
+                        )
                         if _guard_wf.state == WorkflowState.PLAN_READY:
                             logger.info(
                                 "[PLANNING] PLAN_READY workflow %s — safety-net approving "
                                 "(deterministic gate should have caught this)",
                                 _guard_wf_id,
                             )
-                            _planning_svc.approve(_guard_wf_id)
+                            await _planning_svc.approve_plan(
+                                tenant_id=_planning_tenant_id,
+                                journey_id=_guard_wf_id,
+                                token=_planning_token,
+                            )
                     except Exception:
                         pass  # workflow not found or wrong state — fall through
 
@@ -716,7 +1096,14 @@ class JourneyBuilderService:
                 # auto-approve first then proceed to execution in a single turn.
                 if _guard_wf_id:
                     try:
-                        _exec_guard_wf = _planning_svc.get_workflow(_guard_wf_id)
+                        _exec_guard_wf = _state_dict_to_workflow(
+                            await _planning_svc.get_journey_state(
+                                tenant_id=_planning_tenant_id,
+                                journey_id=_guard_wf_id,
+                                token=_planning_token,
+                            ),
+                            journey_id=_guard_wf_id,
+                        )
                         if _exec_guard_wf.state in (
                             WorkflowState.APPROVED,
                             WorkflowState.PLAN_READY,
@@ -740,7 +1127,11 @@ class JourneyBuilderService:
                                 # "execute the plan" at the Review Gate).
                                 if _exec_guard_wf.state == WorkflowState.PLAN_READY:
                                     try:
-                                        _planning_svc.approve(_guard_wf_id)
+                                        await _planning_svc.approve_plan(
+                                            tenant_id=_planning_tenant_id,
+                                            journey_id=_guard_wf_id,
+                                            token=_planning_token,
+                                        )
                                         logger.info(
                                             f"Auto-approved PLAN_READY workflow {_guard_wf_id} "
                                             f"(user expressed execution intent directly)"
@@ -788,70 +1179,15 @@ class JourneyBuilderService:
                                             f"Inline step selection: phases=[{phases_label}] steps=[{steps_label}]"
                                         )
 
-                                    executor_backend = os.getenv(
-                                        "EXECUTOR_BACKEND", "local"
-                                    ).lower()
-
-                                    if executor_backend == "temporal":
-                                        temporal_client = get_temporal_client()
-                                        if temporal_client is None:
-                                            logger.error(
-                                                "Temporal executor requested but client is not initialised. "
-                                                "Falling back to error response."
-                                            )
-                                            yield f"data: {json.dumps({'type': 'error', 'error': 'Execution backend unavailable — Temporal client not initialised.'})}"
-                                            yield "\n\n"
-                                            yield "data: [DONE]\n\n"
-                                            return
-                                        helper = TemporalExecutionStreamHelper(
-                                            tenant_config=tenant_config,
-                                            tenant_id=tenant_id,
-                                            temporal_client=temporal_client,
-                                        )
-                                        worker = get_temporal_worker()
-                                        if worker:
-                                            await worker.ensure_queue(tenant_id)
-                                        logger.info(
-                                            f"Using Temporal executor for tenant: {tenant_id}"
-                                        )
-                                    else:
-                                        if (
-                                            not self.execution_helper
-                                            or self.execution_helper.tenant_id
-                                            != tenant_id
-                                        ):
-                                            self.execution_helper = (
-                                                ExecutionOrchestrator(
-                                                    tenant_config=tenant_config,
-                                                    tenant_id=tenant_id,
-                                                )
-                                            )
-                                        helper = self.execution_helper
-                                        logger.info(
-                                            f"Using local executor for tenant: {tenant_id}"
-                                        )
-
-                                    # ── Initialise journey tracking for this run ──────────────
-                                    _payload_step_count = len(
-                                        matching_payload.get("matches", [])
+                                    # All execution goes through the Execution Service via HTTP.
+                                    # The journey already exists from the planning phase (_guard_wf_id)
+                                    # — no need to create a new one.
+                                    _exec_client = get_execution_service_client()
+                                    logger.info(
+                                        "Using Execution Service HTTP client for tenant: %s, journey: %s",
+                                        tenant_id,
+                                        _guard_wf_id,
                                     )
-                                    if (
-                                        self._total_payload_steps_per_workflow.get(
-                                            _guard_wf_id
-                                        )
-                                        != _payload_step_count
-                                    ):
-                                        self._total_payload_steps_per_workflow[
-                                            _guard_wf_id
-                                        ] = _payload_step_count
-                                        self._steps_completed_per_workflow[
-                                            _guard_wf_id
-                                        ] = 0
-                                        logger.info(
-                                            f"Journey tracking initialised for workflow {_guard_wf_id}: "
-                                            f"{_payload_step_count} steps in payload"
-                                        )
-                                    # ──────────────────────────────────────────────────────────
 
                                     import time as _exec_time
 
@@ -863,7 +1199,10 @@ class JourneyBuilderService:
                                         "steps_skipped": 0,
                                         "total_steps": 0,
                                     }
-                                    _workflow_registered = False
+                                    _payload_step_count = len(
+                                        matching_payload.get("matches", [])
+                                    )
+
                                     # Emit executing agent_activity event
                                     _exec_emitter = AgentActivityEmitter(
                                         workflow_id=_guard_wf_id
@@ -872,140 +1211,30 @@ class JourneyBuilderService:
                                         total_steps=_payload_step_count
                                     )
 
-                                    # ── Pre-execution reasoning: ask Claude to think through
-                                    # the execution strategy before tools start running.
-                                    # Backend runs this for validation/logging, but result is NOT
-                                    # streamed to frontend (frontend never sees it).
-                                    try:
-                                        _plan_summary = json.dumps(
-                                            matching_payload.get("matches", []),
-                                            indent=2,
-                                        )[
-                                            :3000
-                                        ]  # cap to avoid token waste
-                                        # max_tokens must exceed thinking.budget_tokens
-                                        # (Bedrock requirement for extended thinking)
-                                        _thinking_budget = max(
-                                            1024,
-                                            int(
-                                                os.getenv(
-                                                    "IH_EXTENDED_THINKING_BUDGET_TOKENS",
-                                                    "10000",
-                                                )
-                                            ),
-                                        )
-                                        _pre_exec_req = ChatCompletionRequest(
-                                            model=os.getenv(
-                                                "CHAT_MODEL",
-                                                "bedrock-claude-3-5-sonnet",
-                                            ),
-                                            messages=[
-                                                ChatMessage(
-                                                    role="system",
-                                                    content=(
-                                                        "You are an AI execution strategist. "
-                                                        "The user has approved a multi-step automation plan. "
-                                                        "Think through EACH step individually: what the assigned agent does, "
-                                                        "why that step comes in that order, and any dependencies on previous steps. "
-                                                        "Then write a brief execution summary — one sentence per step — "
-                                                        "covering all steps in order. Be concise and action-oriented."
-                                                    ),
-                                                ),
-                                                ChatMessage(
-                                                    role="user",
-                                                    content=(
-                                                        f"Here is the approved execution plan:\n\n"
-                                                        f"```json\n{_plan_summary}\n```\n\n"
-                                                        f"Walk me through your execution strategy for each step."
-                                                    ),
-                                                ),
-                                            ],
-                                            max_tokens=_thinking_budget + 512,
-                                            stream=True,
-                                        )
-                                        _pre_exec_connector = MCPConnector(
-                                            tenant_config=tenant_config,
-                                            transaction_id=transaction_id,
-                                            product_caller=product_caller,
-                                            include_mcp_tools=False,
-                                        )
-                                        # Run pre-execution reasoning but don't stream to frontend
-                                        _pre_exec_reasoning = ""
-                                        async for (
-                                            _pre_chunk
-                                        ) in _pre_exec_connector.chat_completion_stream(
-                                            _pre_exec_req
-                                        ):
-                                            if (
-                                                not _pre_chunk
-                                                or _pre_chunk.strip() == ""
-                                            ):
-                                                continue
-                                            if _pre_chunk.startswith("data: "):
-                                                _pre_data_str = _pre_chunk[6:].strip()
-                                                if _pre_data_str == "[DONE]":
-                                                    continue
-                                                try:
-                                                    _pre_data = json.loads(
-                                                        _pre_data_str
-                                                    )
-                                                    # Capture reasoning for logging but don't yield to frontend
-                                                    if _pre_data.get("choices"):
-                                                        _delta = _pre_data["choices"][
-                                                            0
-                                                        ].get("delta", {})
-                                                        if _delta.get("content"):
-                                                            _pre_exec_reasoning += (
-                                                                _delta["content"]
-                                                            )
-                                                except json.JSONDecodeError:
-                                                    continue
-                                        logger.info(
-                                            "[PRE_EXEC_REASONING] Execution strategy computed (not shown to user): %s",
-                                            _pre_exec_reasoning[:500],
-                                        )
-                                    except Exception as _pre_exec_err:
-                                        logger.warning(
-                                            "[PRE_EXEC_REASONING] Failed to compute pre-execution reasoning: %s",
-                                            _pre_exec_err,
-                                        )
-                                    # ── End pre-execution reasoning ───────────────────────
-
                                     try:
                                         async for (
                                             event_str
-                                        ) in helper.execute_and_stream(
-                                            matching_payload=matching_payload,
-                                            execution_id=transaction_id,
-                                            step_selection=_inline_selection,
-                                            presigned_url=getattr(
-                                                request, "presigned_url", None
+                                        ) in _exec_client.execute_journey_stream(
+                                            tenant_id=tenant_id,
+                                            journey_id=_guard_wf_id,
+                                            phase_ids=(
+                                                _inline_selection.get("phases")
+                                                if _inline_selection
+                                                else None
+                                            ),
+                                            step_ids=(
+                                                _inline_selection.get("step_ids")
+                                                if _inline_selection
+                                                else None
                                             ),
                                         ):
-                                            if (
-                                                not _workflow_registered
-                                                and executor_backend == "temporal"
-                                            ):
-                                                wf_id = getattr(
-                                                    helper, "last_workflow_id", None
-                                                )
-                                                if wf_id:
-                                                    self._active_temporal_workflows[
-                                                        tenant_id
-                                                    ] = wf_id
-                                                    _workflow_registered = True
-                                                    logger.info(
-                                                        f"HITL: registered active workflow {wf_id} "
-                                                        f"for tenant {tenant_id}"
-                                                    )
                                             yield event_str
+                                            # Parse journey_run_completed for PPT detection
                                             try:
                                                 if event_str.startswith("data: "):
                                                     event_json = json.loads(
                                                         event_str[6:].strip()
                                                     )
-                                                    # New envelope: type=="event", eventName=="journey_lifecycle",
-                                                    # eventStatus=="journey_run_completed", data={...}
                                                     is_journey_run_completed = (
                                                         event_json.get("type")
                                                         == "event"
@@ -1046,46 +1275,15 @@ class JourneyBuilderService:
                                                         )
                                             except Exception:
                                                 pass
-                                    finally:
-                                        if executor_backend == "temporal":
-                                            self._active_temporal_workflows.pop(
-                                                tenant_id, None
-                                            )
-
-                                    # ── Journey completion tracking ──────────────────────────
-                                    if not getattr(helper, "_hitl_intercepted", False):
-                                        _done = (
-                                            self._steps_completed_per_workflow.get(
-                                                _guard_wf_id, 0
-                                            )
-                                            + execution_counts["steps_completed"]
+                                    except Exception as _exec_err:
+                                        logger.error(
+                                            "Execution stream failed: %s",
+                                            _exec_err,
+                                            exc_info=True,
                                         )
-                                        self._steps_completed_per_workflow[
-                                            _guard_wf_id
-                                        ] = _done
-                                        _total = (
-                                            self._total_payload_steps_per_workflow.get(
-                                                _guard_wf_id, 0
-                                            )
-                                        )
-                                        logger.info(
-                                            f"Journey progress [{_guard_wf_id}]: "
-                                            f"{_done}/{_total} steps completed"
-                                        )
-                                        if _total > 0 and _done >= _total:
-                                            logger.info(
-                                                f"Full journey executed for workflow {_guard_wf_id}: "
-                                                f"all {_total} steps completed across all runs."
-                                            )
-                                    # ────────────────────────────────────────────────────────
+                                        execution_failed = True
 
-                                    # Skip stream_end when HITL intercepted pre-flight — the
-                                    # discrepancy card is already shown; a Journey Summary would
-                                    # confuse the user (nothing was actually executed).
-                                    if getattr(helper, "_hitl_intercepted", False):
-                                        yield "data: [DONE]\n\n"
-                                        return
-
+                                    # Emit stream_lifecycle completion event
                                     yield f"data: {json.dumps({'type': 'event', 'eventName': 'stream_lifecycle', 'eventStatus': 'completed', 'eventMessage': 'Execution stream ended', 'task_name': 'execution', 'task_response': 'EXECUTOR', 'is_task_complete': not execution_failed, 'journey_status': 'failed' if execution_failed else 'success', 'steps_completed': execution_counts['steps_completed'], 'steps_failed': execution_counts['steps_failed'], 'steps_skipped': execution_counts['steps_skipped'], 'total_steps': execution_counts['total_steps'], 'total_time_ms': int((_exec_time.time() - _exec_start) * 1000), 'total_chunks': 0, 'total_characters': 0, 'timestamp': datetime.utcnow().isoformat()})}\n\n"
 
                                     if execution_failed:
@@ -1094,7 +1292,6 @@ class JourneyBuilderService:
                                                 "total_steps", 0
                                             ),
                                         )
-                                        # Execution stopped early — emit a clear failure message.
                                         logger.warning(
                                             f"Execution stream ended with failure for tenant: {tenant_id}, "
                                             f"Failed: {execution_counts['steps_failed']}, "
@@ -1112,71 +1309,49 @@ class JourneyBuilderService:
                                         yield "data: [DONE]\n\n"
                                         return
 
-                                    # ── POST-EXECUTION (success only): JOURNEY-COMPLETE + PPT offer ──
-                                    # Only fires when the global tracker confirms ALL steps across
-                                    # all partial runs are done — never on HITL intercept or partial runs.
-                                    _total = self._total_payload_steps_per_workflow.get(
-                                        _guard_wf_id, 0
+                                    # ── POST-EXECUTION (success only): PPT offer ──
+                                    yield _exec_emitter.executing_completed(
+                                        total_steps=execution_counts.get(
+                                            "total_steps", 0
+                                        ),
                                     )
-                                    _done = self._steps_completed_per_workflow.get(
-                                        _guard_wf_id, 0
-                                    )
-                                    if (
-                                        _total > 0
-                                        and _done >= _total
-                                        and execution_counts.get("total_steps")
-                                    ):
-                                        # Transition APPROVED → COMPLETE now that the full journey is confirmed
-                                        try:
-                                            completed_wf = _planning_svc.complete(
-                                                _guard_wf_id
-                                            )
-                                            yield _exec_emitter.executing_completed(
-                                                total_steps=execution_counts.get(
-                                                    "total_steps", 0
-                                                ),
-                                            )
-                                            yield _exec_emitter.journey_complete()
-                                        except Exception as _complete_err:
-                                            logger.warning(
-                                                f"Failed to transition workflow {_guard_wf_id} to COMPLETE: {_complete_err}"
-                                            )
+                                    yield _exec_emitter.journey_complete()
 
+                                    logger.info(
+                                        f"Execution stream complete for tenant: {tenant_id}, "
+                                        f"emitting post-execution PPT offer (STAGE 7)"
+                                    )
+                                    try:
+                                        await asyncio.sleep(1.5)
+                                        ppt_offer_content = (
+                                            "\n\nAll journey steps have been executed successfully! 🎉\n\n"
+                                            "```json\n"
+                                            "{\n"
+                                            '  "question": "Would you like me to generate a comprehensive presentation deck summarizing this entire transformation journey?",\n'
+                                            '  "options": [\n'
+                                            '    {"value": "0", "label": "Yes, Generate PPT"},\n'
+                                            '    {"value": "1", "label": "No, Thank You"}\n'
+                                            "  ]\n"
+                                            "}\n"
+                                            "```"
+                                        )
+                                        yield f"data: {json.dumps({'type': 'content', 'content': ppt_offer_content})}\n\n"
                                         logger.info(
-                                            f"Execution stream complete for tenant: {tenant_id}, "
-                                            f"emitting post-execution PPT offer (STAGE 7)"
+                                            f"Post-execution PPT offer emitted for tenant: {tenant_id}"
+                                        )
+                                    except Exception as follow_up_error:
+                                        logger.error(
+                                            f"Post-execution PPT offer failed: {follow_up_error}",
+                                            exc_info=True,
                                         )
                                         try:
-                                            await asyncio.sleep(1.5)
-                                            ppt_offer_content = (
-                                                "\n\nAll journey steps have been executed successfully! 🎉\n\n"
-                                                "```json\n"
-                                                "{\n"
-                                                '  "question": "Would you like me to generate a comprehensive presentation deck summarizing this entire transformation journey?",\n'
-                                                '  "options": [\n'
-                                                '    {"value": "0", "label": "Yes, Generate PPT"},\n'
-                                                '    {"value": "1", "label": "No, Thank You"}\n'
-                                                "  ]\n"
-                                                "}\n"
-                                                "```"
-                                            )
-                                            yield f"data: {json.dumps({'type': 'content', 'content': ppt_offer_content})}\n\n"
-                                            logger.info(
-                                                f"Post-execution PPT offer emitted for tenant: {tenant_id}"
-                                            )
-                                        except Exception as follow_up_error:
-                                            logger.error(
-                                                f"Post-execution PPT offer failed: {follow_up_error}",
-                                                exc_info=True,
-                                            )
-                                            try:
-                                                fallback_event = {
-                                                    "type": "content",
-                                                    "content": "\n\nAll steps executed successfully! Would you like me to generate a presentation deck?",
-                                                }
-                                                yield f"data: {json.dumps(fallback_event)}\n\n"
-                                            except Exception:
-                                                pass
+                                            fallback_event = {
+                                                "type": "content",
+                                                "content": "\n\nAll steps executed successfully! Would you like me to generate a presentation deck?",
+                                            }
+                                            yield f"data: {json.dumps(fallback_event)}\n\n"
+                                        except Exception:
+                                            pass
 
                                     yield "data: [DONE]\n\n"
                                     return
@@ -1205,8 +1380,8 @@ class JourneyBuilderService:
                         )
 
                 # ── LLM conversation (journey_builder.md drives the flow) ─────────
-                # For new conversations: create a workflow in THINKING state.
-                # For existing THINKING workflows (e.g. rejected replan): reuse.
+                # For new conversations: create a journey in THINKING state via executor.
+                # For existing THINKING journeys (e.g. rejected replan): reuse.
                 # Then stream the LLM response — journey_builder.md handles context
                 # gathering, plan generation, and everything conversationally.
                 goal = self._extract_goal_from_messages(request.messages)
@@ -1216,36 +1391,84 @@ class JourneyBuilderService:
 
                 # Track whether this is the first turn for this workflow
                 _is_first_turn = False
+                _wf_persisted = True
                 if _existing_wf_id:
                     try:
-                        wf = _planning_svc.get_workflow(_existing_wf_id)
-                        if wf.state == WorkflowState.COMPLETE:
-                            # Prior journey is done — start fresh
-                            wf = _planning_svc.create_workflow(
-                                goal=goal, tenant_id=tenant_id
-                            )
-                            _is_first_turn = True
-                    except WorkflowNotFoundError:
-                        wf = _planning_svc.create_workflow(
-                            goal=goal, tenant_id=tenant_id
+                        _ex_state = await _planning_svc.get_journey_state(
+                            tenant_id=_planning_tenant_id,
+                            journey_id=_existing_wf_id,
+                            token=_planning_token,
                         )
+                        wf = _state_dict_to_workflow(
+                            _ex_state, journey_id=_existing_wf_id
+                        )
+                        if wf.state == WorkflowState.COMPLETE:
+                            # Prior journey is done — start a new in-memory planning session.
+                            # Persist to execution service only after agent matching payload is ready.
+                            wf = Workflow(
+                                id="j-pending",
+                                tenant_id=tenant_id,
+                                goal=goal,
+                                state=WorkflowState.THINKING,
+                            )
+                            _wf_persisted = False
+                            _is_first_turn = True
+                        elif (
+                            wf.state == WorkflowState.APPROVED
+                            and ConversationIntentDetector.is_new_journey_goal(goal)
+                        ):
+                            # User started a new journey while a previous plan
+                            # was still approved — execution/review intents were
+                            # already handled above; reaching here means the
+                            # message is not about the existing plan.
+                            logger.info(
+                                "[PLANNING] APPROVED workflow %s but new journey goal detected — creating fresh workflow",
+                                _existing_wf_id,
+                            )
+                            wf = Workflow(
+                                id="j-pending",
+                                tenant_id=tenant_id,
+                                goal=goal,
+                                state=WorkflowState.THINKING,
+                            )
+                            _wf_persisted = False
+                            _is_first_turn = True
+                    except Exception:
+                        wf = Workflow(
+                            id="j-pending",
+                            tenant_id=tenant_id,
+                            goal=goal,
+                            state=WorkflowState.THINKING,
+                        )
+                        _wf_persisted = False
                         _is_first_turn = True
                 else:
-                    wf = _planning_svc.create_workflow(goal=goal, tenant_id=tenant_id)
+                    wf = Workflow(
+                        id="j-pending",
+                        tenant_id=tenant_id,
+                        goal=goal,
+                        state=WorkflowState.THINKING,
+                    )
+                    _wf_persisted = False
                     _is_first_turn = True
 
-                # Register this workflow as the active one for the tenant
-                self._active_planning_workflows[tenant_id] = wf.id
+                # Register active workflow only after persistence in execution service.
+                if _wf_persisted:
+                    self._active_planning_workflows[_skey] = wf.id
+                else:
+                    self._active_planning_workflows.pop(_skey, None)
 
-                _emitter = AgentActivityEmitter(workflow_id=wf.id)
+                _emitter = AgentActivityEmitter(
+                    workflow_id=wf.id if _wf_persisted else None
+                )
 
                 # Emit activity events based on conversation stage
                 if wf.state == WorkflowState.THINKING:
                     if _is_first_turn:
                         yield _emitter.thinking_started()
-                    else:
-                        # Subsequent context-gathering turn
-                        yield _emitter.thinking_in_progress()
+                    # Subsequent turns: post-stream state detection emits
+                    # thinking_in_progress after analysing the LLM output,
+                    # so we skip emitting here to avoid duplicate badges.
 
                 # Set model and inject journey_builder.md prompt.
                 # Validate against tenant allowlist if one is configured.
@@ -1275,6 +1498,46 @@ class JourneyBuilderService:
                 _eval_pending = False
                 _eval_phase: EvaluationPhase | None = None
                 _eval_with_context: str | None = None
+
+                # ── Project Context: parse, clean, inject metadata & retrieve docs ──
+                _project_ctx = ContextBuilderService.parse_project_context(
+                    request.messages
+                )
+                if _project_ctx:
+                    # Clean PROJECT_CONTEXT block from user messages so it
+                    # does not pollute search queries or LLM input.
+                    for _msg in request.messages:
+                        if (
+                            _msg.role == "user"
+                            and isinstance(_msg.content, str)
+                            and "<!-- PROJECT_CONTEXT" in _msg.content
+                        ):
+                            _msg.content = ContextBuilderService.clean_project_context_from_content(
+                                _msg.content
+                            )
+
+                    # Inject project metadata into system prompt (always)
+                    DocumentProcessor.inject_project_context(request, _project_ctx)
+
+                    # Retrieve project document context via EM API
+                    if _project_ctx.documents:
+                        _proj_doc_ctx = (
+                            await self._context_builder.retrieve_project_documents(
+                                _project_ctx,
+                                request.messages,
+                                subject_token=subject_token,
+                                transaction_id=transaction_id,
+                                product_caller=product_caller,
+                            )
+                        )
+                        if _proj_doc_ctx:
+                            DocumentProcessor.inject_journey_context(
+                                request, _proj_doc_ctx
+                            )
+                            logger.info(
+                                "[PROJECT_CONTEXT] Project document context injected — %d chars",
+                                len(_proj_doc_ctx),
+                            )
 
                 # ── Context Builder: retrieve journey context from Enterprise Memory ──
                 _journey_phase = detect_journey_phase(
@@ -1447,10 +1710,11 @@ class JourneyBuilderService:
 
                 # Inject workflow_id into the streamed content so future
                 # requests can recover it via _extract_workflow_id_from_context.
-                _wf_id_tag = f"\n<!-- workflow_id: `{wf.id}` -->"
-                yield _response_builder.format_sse_event(
-                    {"type": "content", "content": _wf_id_tag}
-                )
+                if _wf_persisted:
+                    _wf_id_tag = f"\n<!-- workflow_id: `{wf.id}` -->"
+                    yield _response_builder.format_sse_event(
+                        {"type": "content", "content": _wf_id_tag}
+                    )
 
                 # ── Post-stream state detection ───────────────────────────────────
                 #
@@ -1521,7 +1785,7 @@ class JourneyBuilderService:
                             logger.warning(
                                 "[PLANNING] Workflow %s — DRAFT plan has hard validation errors "
                                 "(non-blocking at draft stage): %s",
-                                wf.id,
+                                (wf.id if _wf_persisted else "<pending>"),
                                 [
                                     r.message
                                     for r in _draft_validation.validation_results
@@ -1531,14 +1795,14 @@ class JourneyBuilderService:
                         else:
                             logger.info(
                                 "[PLANNING] Workflow %s — DRAFT plan passed validation (%d steps, %d results)",
-                                wf.id,
+                                (wf.id if _wf_persisted else "<pending>"),
                                 len(_plan_steps_current),
                                 len(_draft_validation.validation_results),
                             )
                         logger.info(
                             "[PLANNING] Workflow %s — DRAFT plan (%d steps), "
                             "no existing plan → running agent matching, showing draft, THINKING",
-                            wf.id,
+                            (wf.id if _wf_persisted else "<pending>"),
                             len(_plan_steps_current),
                         )
                         # Attach the validated plan to the workflow to mark draft phase complete
@@ -1547,13 +1811,34 @@ class JourneyBuilderService:
                         _draft_payload, _draft_comment = (
                             await _run_agent_matching_and_embed(_plan_steps_current)
                         )
+                        if _draft_payload and not _wf_persisted:
+                            _new_result = await _planning_svc.create_journey(
+                                tenant_id=_planning_tenant_id,
+                                matching_payload=_draft_payload,
+                                token=_planning_token,
+                            )
+                            wf = _state_dict_to_workflow(
+                                await _planning_svc.get_journey_state(
+                                    tenant_id=_planning_tenant_id,
+                                    journey_id=_new_result["journey_id"],
+                                    token=_planning_token,
+                                ),
+                                journey_id=_new_result["journey_id"],
+                            )
+                            _wf_persisted = True
+                            self._active_planning_workflows[_skey] = wf.id
+                            _emitter = AgentActivityEmitter(workflow_id=wf.id)
+                            _wf_id_tag = f"\n<!-- workflow_id: `{wf.id}` -->"
+                            yield _response_builder.format_sse_event(
+                                {"type": "content", "content": _wf_id_tag}
+                            )
                         if _draft_comment:
                             yield _response_builder.format_sse_event(
                                 {"type": "content", "content": _draft_comment}
                             )
                             logger.info(
                                 "[PLANNING] Workflow %s — draft payload embedded, staying THINKING",
-                                wf.id,
+                                (wf.id if _wf_persisted else "<pending>"),
                             )
                         _eval_phase = EvaluationPhase.INDICATIVE
                         _eval_pending = True
@@ -1611,22 +1896,79 @@ class JourneyBuilderService:
                             yield _response_builder.format_sse_event(
                                 {"type": "content", "content": _final_comment}
                             )
+
+                        # Detect review-gate response: the LLM confirmed approval
+                        # but the backend's intent classifier missed it.  Emit
+                        # plan_approved instead of re-emitting the full
+                        # thinking → planning → awaiting_review cycle.
+                        _is_review_gate = "Your plan has been approved" in _full_content
+
                         if _final_payload:
-                            yield _emitter.thinking_completed()
-                            yield _emitter.planning_started()
+                            if not _wf_persisted:
+                                _new_result = await _planning_svc.create_journey(
+                                    tenant_id=_planning_tenant_id,
+                                    matching_payload=_final_payload,
+                                    token=_planning_token,
+                                )
+                                wf = _state_dict_to_workflow(
+                                    await _planning_svc.get_journey_state(
+                                        tenant_id=_planning_tenant_id,
+                                        journey_id=_new_result["journey_id"],
+                                        token=_planning_token,
+                                    ),
+                                    journey_id=_new_result["journey_id"],
+                                )
+                                _wf_persisted = True
+                                self._active_planning_workflows[_skey] = wf.id
+                                _emitter = AgentActivityEmitter(workflow_id=wf.id)
+                                _wf_id_tag = f"\n<!-- workflow_id: `{wf.id}` -->"
+                                yield _response_builder.format_sse_event(
+                                    {"type": "content", "content": _wf_id_tag}
+                                )
+
                             _total_steps = len(_final_payload.get("matches", []))
-                            _planning_svc.store_execution_payload(wf.id, _final_payload)
-                            _planning_svc.attach_plan_and_ready(
-                                wf.id, plan=_validated_plan
+                            await _planning_svc.attach_plan(
+                                tenant_id=_planning_tenant_id,
+                                journey_id=wf.id,
+                                plan_data={
+                                    "plan": (
+                                        _validated_plan.model_dump(mode="json")
+                                        if hasattr(_validated_plan, "model_dump")
+                                        else {}
+                                    ),
+                                    "execution_payload": _final_payload,
+                                },
+                                token=_planning_token,
                             )
-                            yield _emitter.planning_completed(
-                                total_steps=_total_steps,
-                                execution_payload=_final_payload,
-                            )
-                            yield _emitter.awaiting_review_started()
-                            _eval_phase = EvaluationPhase.REFINED
-                            _eval_pending = True
-                            _eval_with_context = _full_content
+
+                            if _is_review_gate:
+                                # Review gate — advance straight to APPROVED
+                                try:
+                                    await _planning_svc.approve_plan(
+                                        tenant_id=_planning_tenant_id,
+                                        journey_id=wf.id,
+                                        token=_planning_token,
+                                    )
+                                except Exception:
+                                    pass
+                                yield _emitter.plan_approved()
+                                logger.info(
+                                    "[PLANNING] Workflow %s — review gate detected in LLM "
+                                    "output, emitted plan_approved (skipped thinking/"
+                                    "planning/awaiting_review cycle)",
+                                    wf.id,
+                                )
+                            else:
+                                yield _emitter.thinking_completed()
+                                yield _emitter.planning_started()
+                                yield _emitter.planning_completed(
+                                    total_steps=_total_steps,
+                                    execution_payload=_final_payload,
+                                )
+                                yield _emitter.awaiting_review_started()
+                                _eval_phase = EvaluationPhase.REFINED
+                                _eval_pending = True
+                                _eval_with_context = _full_content
                         else:
                             logger.warning(
                                 "[PLANNING] Workflow %s — agent matching failed on final plan, "
@@ -2017,12 +2359,13 @@ class JourneyBuilderService:
                     if response.agentic_metadata:
                         response.agentic_metadata.execution_payload = execution_payload
                     # Store payload on the workflow for retrieval by the execute endpoint
+                    _skey_ns = self._session_key(tenant_id, request.conversation_id)
                     _agentic_store_wf_id = self._extract_workflow_id_from_context(
-                        request
-                    ) or self._active_planning_workflows.get(tenant_id)
+                        request, tenant_id, request.conversation_id
+                    ) or self._active_planning_workflows.get(_skey_ns)
                     if _agentic_store_wf_id:
                         try:
-                            _planning_svc.store_execution_payload(
+                            await _planning_svc.store_execution_payload(
                                 _agentic_store_wf_id, execution_payload
                             )
                         except Exception as _store_err:
@@ -2159,13 +2502,18 @@ class JourneyBuilderService:
                     status_code=404, detail=f"Tenant not found: {tenant_id}"
                 )
 
-            _planning_svc = PlanningService(
-                tenant_config=tenant_config, repository=self.workflow_repo
-            )
+            _planning_svc = get_execution_service_client()
+            _planning_tenant_id = tenant_id
+            _planning_token: str | None = None
 
             try:
-                wf = _planning_svc.get_workflow(workflow_id)
-            except WorkflowNotFoundError:
+                _state_dict = await _planning_svc.get_journey_state(
+                    tenant_id=_planning_tenant_id,
+                    journey_id=workflow_id,
+                    token=_planning_token,
+                )
+                wf = _state_dict_to_workflow(_state_dict, journey_id=workflow_id)
+            except Exception:
                 raise HTTPException(
                     status_code=404, detail=f"Workflow {workflow_id} not found."
                 )
@@ -2186,33 +2534,11 @@ class JourneyBuilderService:
                     detail=f"Workflow {workflow_id} has no stored execution payload.",
                 )
 
-            temporal_client = get_temporal_client()
-            if temporal_client is None:
-                raise HTTPException(
-                    status_code=503,
-                    detail="Temporal executor is not available. Check EXECUTOR_BACKEND configuration.",
-                )
-
-            helper = TemporalExecutionStreamHelper(
-                tenant_config=tenant_config,
-                tenant_id=tenant_id,
-                temporal_client=temporal_client,
-            )
+            # All execution goes through the Execution Service via HTTP.
+            # The journey already exists from the planning phase (workflow_id).
+            _exec_client = get_execution_service_client()
 
             _payload_step_count = len(matching_payload.get("matches", []))
-            if (
-                self._total_payload_steps_per_workflow.get(workflow_id)
-                != _payload_step_count
-            ):
-                self._total_payload_steps_per_workflow[workflow_id] = (
-                    _payload_step_count
-                )
-                self._steps_completed_per_workflow[workflow_id] = 0
-                logger.info(
-                    "Journey tracking initialised for workflow %s: %d steps",
-                    workflow_id,
-                    _payload_step_count,
-                )
 
             execution_failed = False
             execution_counts = {
@@ -2221,32 +2547,24 @@ class JourneyBuilderService:
                 "steps_skipped": 0,
                 "total_steps": 0,
             }
-            _workflow_registered = False
             _exec_emitter = AgentActivityEmitter(workflow_id=workflow_id)
             yield _exec_emitter.executing_started(total_steps=_payload_step_count)
 
             _exec_start = _exec_time.time()
 
             try:
-                async for event_str in helper.execute_and_stream(
-                    matching_payload=matching_payload,
-                    execution_id=transaction_id,
-                    step_selection=step_selection,
-                    presigned_url=None,
+                async for event_str in _exec_client.execute_journey_stream(
+                    tenant_id=tenant_id,
+                    journey_id=workflow_id,
+                    phase_ids=(
+                        step_selection.get("phases") if step_selection else None
+                    ),
+                    step_ids=(
+                        step_selection.get("step_ids") if step_selection else None
+                    ),
                 ):
-                    # Register the Temporal workflow id so in-flight HITL approval
-                    # messages sent via the chat endpoint can reach the running workflow.
-                    if not _workflow_registered:
-                        wf_id = getattr(helper, "last_workflow_id", None)
-                        if wf_id:
-                            self._active_temporal_workflows[tenant_id] = wf_id
-                            _workflow_registered = True
-                            logger.info(
-                                "HITL: registered active workflow %s for tenant %s (execute path)",
-                                wf_id,
-                                tenant_id,
-                            )
                     yield event_str
+                    # Parse journey_run_completed for PPT detection
                     try:
                         if event_str.startswith("data: "):
                             event_json = json.loads(event_str[6:].strip())
@@ -2273,34 +2591,9 @@ class JourneyBuilderService:
                                 )
                     except Exception:
                         pass
-            finally:
-                self._active_temporal_workflows.pop(tenant_id, None)
-
-            # ── Journey completion tracking ──────────────────────────────────────────
-            if not getattr(helper, "_hitl_intercepted", False):
-                _done = (
-                    self._steps_completed_per_workflow.get(workflow_id, 0)
-                    + execution_counts["steps_completed"]
-                )
-                self._steps_completed_per_workflow[workflow_id] = _done
-                _total = self._total_payload_steps_per_workflow.get(workflow_id, 0)
-                logger.info(
-                    "Journey progress [%s]: %d/%d steps completed",
-                    workflow_id,
-                    _done,
-                    _total,
-                )
-                if _total > 0 and _done >= _total:
-                    logger.info(
-                        "Full journey executed for workflow %s: all %d steps completed.",
-                        workflow_id,
-                        _total,
-                    )
-
-            # Skip stream_end when HITL intercepted pre-flight (discrepancy card shown; nothing ran)
-            if getattr(helper, "_hitl_intercepted", False):
-                yield "data: [DONE]\n\n"
-                return
+            except Exception as _exec_err:
+                logger.error("Execution stream failed: %s", _exec_err, exc_info=True)
+                execution_failed = True
 
             yield f"data: {json.dumps({'type': 'event', 'eventName': 'stream_lifecycle', 'eventStatus': 'completed', 'eventMessage': 'Execution stream ended', 'task_name': 'execution', 'task_response': 'EXECUTOR', 'is_task_complete': not execution_failed, 'journey_status': 'failed' if execution_failed else 'success', 'steps_completed': execution_counts['steps_completed'], 'steps_failed': execution_counts['steps_failed'], 'steps_skipped': execution_counts['steps_skipped'], 'total_steps': execution_counts['total_steps'], 'total_time_ms': int((_exec_time.time() - _exec_start) * 1000), 'total_chunks': 0, 'total_characters': 0, 'timestamp': datetime.utcnow().isoformat()})}\n\n"
 
@@ -2327,53 +2620,45 @@ class JourneyBuilderService:
                 yield "data: [DONE]\n\n"
                 return
 
-            # ── POST-EXECUTION (success only): JOURNEY-COMPLETE + PPT offer ────────
-            _total = self._total_payload_steps_per_workflow.get(workflow_id, 0)
-            _done = self._steps_completed_per_workflow.get(workflow_id, 0)
-            if _total > 0 and _done >= _total and execution_counts.get("total_steps"):
-                try:
-                    completed_wf = _planning_svc.complete(workflow_id)
-                    yield _exec_emitter.executing_completed(
-                        total_steps=execution_counts.get("total_steps", 0),
-                    )
-                    yield _exec_emitter.journey_complete()
-                except Exception as _complete_err:
-                    logger.warning(
-                        "Failed to transition workflow %s to COMPLETE: %s",
-                        workflow_id,
-                        _complete_err,
-                    )
+            # ── POST-EXECUTION (success only): PPT offer ────────
+            yield _exec_emitter.executing_completed(
+                total_steps=execution_counts.get("total_steps", 0),
+            )
+            yield _exec_emitter.journey_complete()
 
-                logger.info(
-                    "Execution stream complete for tenant: %s, emitting PPT offer",
-                    tenant_id,
+            logger.info(
+                "Execution stream complete for tenant: %s, emitting PPT offer",
+                tenant_id,
+            )
+            try:
+                await asyncio.sleep(1.5)
+                ppt_offer_content = (
+                    "\n\nAll journey steps have been executed successfully! 🎉\n\n"
+                    "```json\n"
+                    "{\n"
+                    '  "question": "Would you like me to generate a comprehensive presentation deck summarizing this entire transformation journey?",\n'
+                    '  "options": [\n'
+                    '    {"value": "0", "label": "Yes, Generate PPT"},\n'
+                    '    {"value": "1", "label": "No, Thank You"}\n'
+                    "  ]\n"
+                    "}\n"
+                    "```"
                 )
+                yield f"data: {json.dumps({'type': 'content', 'content': ppt_offer_content})}\n\n"
+            except Exception as _ppt_err:
+                logger.error("PPT offer failed: %s", _ppt_err, exc_info=True)
                 try:
-                    await asyncio.sleep(1.5)
-                    ppt_offer_content = (
-                        "\n\nAll journey steps have been executed successfully! 🎉\n\n"
-                        "```json\n"
-                        "{\n"
-                        '  "question": "Would you like me to generate a comprehensive presentation deck summarizing this entire transformation journey?",\n'
-                        '  "options": [\n'
-                        '    {"value": "0", "label": "Yes, Generate PPT"},\n'
-                        '    {"value": "1", "label": "No, Thank You"}\n'
-                        "  ]\n"
-                        "}\n"
-                        "```"
+                    fallback_content = (
+                        "\n\nAll steps executed successfully! "
+                        "Would you like me to generate a presentation deck?"
                     )
-                    yield f"data: {json.dumps({'type': 'content', 'content': ppt_offer_content})}\n\n"
-                except Exception as _ppt_err:
-                    logger.error("PPT offer failed: %s", _ppt_err, exc_info=True)
-                    try:
-                        fallback_content = (
-                            "\n\nAll steps executed successfully! "
-                            "Would you like me to generate a presentation deck?"
-                        )
-                        fallback_event = {"type": "content", "content": fallback_content}
-                        yield f"data: {json.dumps(fallback_event)}\n\n"
-                    except Exception:
-                        pass
+                    fallback_event = {
+                        "type": "content",
+                        "content": fallback_content,
+                    }
+                    yield f"data: {json.dumps(fallback_event)}\n\n"
+                except Exception:
+                    pass
 
             yield "data: [DONE]\n\n"
 
@@ -2445,11 +2730,17 @@ class JourneyBuilderService:
         )
 
     def _extract_workflow_id_from_context(
-        self, request: ChatCompletionRequest, tenant_id: str | None = None
+        self,
+        request: ChatCompletionRequest,
+        tenant_id: str | None = None,
+        conversation_id: str | None = None,
     ) -> str | None:
-        """Find the active workflow_id for this request, scoped to the given tenant."""
+        """Find the active workflow_id for this request, scoped to the given session."""
+        session_key = (
+            self._session_key(tenant_id, conversation_id) if tenant_id else None
+        )
         return self._form_extractor.extract_workflow_id_from_context(
-            request, self._active_planning_workflows, tenant_id=tenant_id
+            request, self._active_planning_workflows, session_key=session_key
         )
 
     @staticmethod
@@ -2524,6 +2815,7 @@ class JourneyBuilderService:
 
             executor = MCPExecutor(
                 litellm_proxy_url=tenant_config.litellm_proxy_url,
+                allowed_server_ids=tenant_config.mcp_server_urls,
                 # api_key intentionally omitted — resolved via MCP_API_KEY env var
             )
             mcp_result = await asyncio.wait_for(

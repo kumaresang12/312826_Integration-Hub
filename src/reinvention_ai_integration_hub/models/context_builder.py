@@ -127,6 +127,14 @@ class ContextSourceConfig(BaseModel):
         default=True,
         description="Toggle this source on/off without removing it from config.",
     )
+    ask_mode: bool = Field(
+        default=False,
+        alias="askMode",
+        description=(
+            "When True, this source is used exclusively for Ask Mode retrieval "
+            "(simple Q&A) and is NOT included in journey planning phases."
+        ),
+    )
     priority: int = Field(
         default=1,
         ge=1,
@@ -148,6 +156,8 @@ class ContextSourceConfig(BaseModel):
         ),
     )
     enterprise_memory: EnterpriseMemorySourceConfig
+
+    model_config = {"populate_by_name": True}
 
 
 # ---------------------------------------------------------------------------
@@ -192,6 +202,25 @@ class RetrievalTriggers(BaseModel):
 # ---------------------------------------------------------------------------
 
 
+class ProjectContextConfig(BaseModel):
+    """Configuration for project-level context — always mandatory across all phases.
+
+    Unlike strategy-based ``context_sources``, the project context is not
+    subject to the retrieval strategy or phase triggers.  When a project
+    context block is present in the user's message, this config governs
+    how the associated project documents are retrieved from Enterprise Memory.
+    """
+
+    enabled: bool = Field(
+        default=True,
+        description="Toggle project context handling on/off.",
+    )
+    enterprise_memory: EnterpriseMemorySourceConfig = Field(
+        default=None,
+        description="Enterprise Memory settings for retrieving project documents.",
+    )
+
+
 class ContextBuilderConfig(BaseModel):
     """Root configuration for the Context Builder.
 
@@ -222,17 +251,34 @@ class ContextBuilderConfig(BaseModel):
     )
     context_sources: list[ContextSourceConfig] = Field(
         default_factory=list,
-        description="Ordered list of Enterprise Memory sources.",
+        description="Ordered list of Enterprise Memory sources (strategy-based).",
+    )
+    project_context: ProjectContextConfig = Field(
+        default_factory=ProjectContextConfig,
+        description=(
+            "Project-level context config — always mandatory across all phases. "
+            "Not subject to retrieval strategy or priority ordering."
+        ),
     )
 
     def sources_for_phase(self, phase: JourneyPhase) -> list[ContextSourceConfig]:
-        """Return enabled sources applicable to *phase*, sorted by priority."""
+        """Return enabled sources applicable to *phase*, sorted by priority.
+
+        Excludes ask-mode-only sources — those are served via ``ask_mode_sources``.
+        """
         return sorted(
             [
                 s
                 for s in self.context_sources
-                if s.enabled and phase in s.applicable_phases
+                if s.enabled and not s.ask_mode and phase in s.applicable_phases
             ],
+            key=lambda s: s.priority,
+        )
+
+    def ask_mode_sources(self) -> list[ContextSourceConfig]:
+        """Return enabled sources flagged for Ask Mode, sorted by priority."""
+        return sorted(
+            [s for s in self.context_sources if s.enabled and s.ask_mode],
             key=lambda s: s.priority,
         )
 
@@ -240,6 +286,34 @@ class ContextBuilderConfig(BaseModel):
 # ---------------------------------------------------------------------------
 # Result container returned by the Context Builder
 # ---------------------------------------------------------------------------
+
+
+# ---------------------------------------------------------------------------
+# Project Context — parsed from <!-- PROJECT_CONTEXT --> blocks in user messages
+# ---------------------------------------------------------------------------
+
+
+class ProjectDocument(BaseModel):
+    """A document reference within project context."""
+
+    ingestion_id: str = Field(
+        ...,
+        description="Enterprise Memory ingestion ID for this document.",
+    )
+
+
+class ProjectContext(BaseModel):
+    """Parsed project context from the UI/client ``<!-- PROJECT_CONTEXT -->`` block."""
+
+    project_name: str = Field(default="", description="Name of the project.")
+    project_id: str = Field(default="", description="Unique project identifier (mapped to source_id in EM API).")
+    description: str = Field(default="", description="Project description.")
+    client: str = Field(default="", description="Client / account name.")
+    industry: list[str] = Field(default_factory=list, description="Industry tags.")
+    documents: list[ProjectDocument] = Field(
+        default_factory=list,
+        description="Documents attached to the project (with ingestion IDs).",
+    )
 
 
 class RetrievedContext(BaseModel):
@@ -268,3 +342,15 @@ class ContextBuildResult(BaseModel):
     sa_plan: list[dict[str, Any]] = Field(default_factory=list)
     method_one_retrieval: bool = False
     source_name: str | None = None
+
+
+class AskModeResult(BaseModel):
+    """Result of ask-mode Enterprise Memory retrieval with confidence metadata."""
+
+    formatted_context: str = ""
+    has_context: bool = False
+    search_attempted: bool = False
+    avg_similarity: float = 0.0
+    max_similarity: float = 0.0
+    total_chunks: int = 0
+    source_names: list[str] = Field(default_factory=list)

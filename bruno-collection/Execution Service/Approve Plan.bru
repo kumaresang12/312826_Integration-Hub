@@ -1,0 +1,31 @@
+meta {
+  name: Approve Plan
+  type: http
+  seq: 18
+}
+
+post {
+  url: {{BASE_URL}}/v1/journeys/{{journey_id}}/plan/approve
+  auth: bearer
+}
+
+headers {
+  authorization: Bearer {{token}}
+  tenant-id: {{tenant_id}}
+  accept: application/json
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+tests {
+  test("Status code is 200", function() {
+    expect(res.status).to.equal(200);
+  });
+
+  test("Returns APPROVED", function() {
+    expect(res.body.journey_id).to.equal(bru.getEnvVar("journey_id"));
+    expect(res.body.status).to.equal("APPROVED");
+  });
+}

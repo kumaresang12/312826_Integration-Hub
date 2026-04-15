@@ -1,0 +1,79 @@
+meta {
+  name: Stream Journey Events
+  type: http
+  seq: 16
+}
+
+get {
+  url: {{BASE_URL}}/v1/journeys/{{journey_id}}/stream
+  body: none
+  auth: bearer
+}
+
+headers {
+  authorization: Bearer {{token}}
+  tenant-id: {{tenant_id}}
+  content-type: application/json
+  accept: text/event-stream
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+settings {
+  encodeUrl: true
+  timeout: 0
+}
+
+docs {
+  ## Stream Journey Events
+
+  Connect via SSE (Server-Sent Events) to receive real-time execution
+  events for a running journey. The stream closes automatically when
+  the journey reaches a terminal state (success or failed).
+
+  ### Usage (EventSource)
+  ```javascript
+  const es = new EventSource('/v1/journeys/<journey_id>/stream');
+  es.onmessage = (e) => {
+    const event = JSON.parse(e.data);
+    console.log(event.type, event);
+  };
+  ```
+
+  ### Event 1 — Execution metadata
+  ```
+  data: {"type": "execution_metadata", "journey_id": "journey-ihtenant1-exec-abc123def456", "executor_backend": "temporal", "status": "running"}
+  ```
+
+  ### Event 2 — Step started
+  ```
+  data: {"type": "step_started", "step": {"step_id": "step_1", "step_number": 1, "name": "Legacy System Assessment", "phase": "phase_1"}, "timestamp": "2026-04-07T10:00:01Z", "event_index": 0}
+  ```
+
+  ### Event 3 — Step completed
+  ```
+  data: {"type": "step_completed", "step": {"step_id": "step_1", "name": "Legacy System Assessment"}, "result": {"status": "success", "output": "Analysis complete...", "duration_ms": 4523.5, "agent_used": "Legacy Assessment Agent"}, "timestamp": "2026-04-07T10:00:05Z", "event_index": 1}
+  ```
+
+  ### Event 4 — Step awaiting approval (HITL)
+  ```
+  data: {"type": "step_awaiting_approval", "step": {"step_id": "step_3", "name": "Deploy Matching Rules"}, "message": "Awaiting human pre-execution approval", "hitl_context": {"approval_mode": "pre", "prompt": "Review before deploying", "timeout_hours": 24}, "event_index": 4}
+  ```
+
+  ### Event 5 — Step failed
+  ```
+  data: {"type": "step_failed", "step": {"step_id": "step_5", "name": "Integration Testing"}, "result": {"status": "failed", "error": "Agent timeout after 300s"}, "timestamp": "2026-04-07T10:05:00Z", "event_index": 8}
+  ```
+
+  ### Event 6 — Execution complete
+  ```
+  data: {"type": "execution_complete", "execution_summary": {"steps_completed": 10, "steps_failed": 1, "steps_skipped": 1, "total_steps": 12}, "timestamp": "2026-04-07T10:10:00Z", "event_index": 23}
+  ```
+
+  ### Final event
+  ```
+  data: [DONE]
+  ```
+}

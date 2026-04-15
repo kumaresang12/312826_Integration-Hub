@@ -159,3 +159,17 @@ def load_journey_builder_skill(mode: str = "conversational") -> str:
     
     logger.info(f"Loading Journey Builder skill in '{mode}' mode: {skill_name}.md")
     return ClaudeSkillLoader.load_skill(skill_name)
+
+
+def load_ask_mode_skill() -> str:
+    """Load the Ask Mode skill (``ask_mode.md``).
+
+    Ask mode uses a single universal skill regardless of SKILL_SET.
+    Agent mode handles SKILL_SET-based routing; ask mode is always
+    ``ask_mode.md``.
+
+    Returns:
+        The skill content as a string.
+    """
+    logger.info("Loading Ask Mode skill: ask_mode.md")
+    return ClaudeSkillLoader.load_skill("ask_mode")

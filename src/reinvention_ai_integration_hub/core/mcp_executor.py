@@ -45,12 +45,23 @@ class MCPExecutor:
         self,
         litellm_proxy_url: str = LITELLM_BASE_URL,
         api_key: str | None = None,
+        allowed_server_ids: list[str] | None = None,
     ):
         self.mcp_server_url = litellm_proxy_url
         self.api_key = api_key or LITELLM_API_KEY
         self.mcp_rest_endpoint = f"{litellm_proxy_url}/mcp-rest/tools/call"
+        self._allowed_server_ids: set[str] = (
+            set(allowed_server_ids) if allowed_server_ids else set()
+        )
 
-        logger.info(f"MCPExecutor initialized — endpoint: {self.mcp_rest_endpoint}")
+        logger.info(
+            f"MCPExecutor initialized — endpoint: {self.mcp_rest_endpoint}"
+            + (
+                f", allowed_servers={list(self._allowed_server_ids)}"
+                if self._allowed_server_ids
+                else ""
+            )
+        )
 
     def _resolve_server_id(self, tool_name: str) -> str:
         """Resolve the MCP server_id for a given tool using the dynamic registry."""
@@ -61,6 +72,14 @@ class MCPExecutor:
 
         if server_id:
             logger.debug(f"Resolved server_id for '{tool_name}': {server_id}")
+            if self._allowed_server_ids and server_id not in self._allowed_server_ids:
+                logger.warning(
+                    "[MCP_FILTER] Tool '%s' routes to server '%s' which is NOT in "
+                    "tenant's allowed set %s — executing anyway (warn-only)",
+                    tool_name,
+                    server_id,
+                    list(self._allowed_server_ids),
+                )
         else:
             server_id = DEFAULT_MCP_SERVER_ID
             logger.warning(

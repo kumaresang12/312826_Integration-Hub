@@ -105,7 +105,7 @@ User Approves Journey
 │        "metadata": {                         ← StepResult metadata         │
 │          "agent_name": "Data Analysis Agent",                              │
 │          "agent_provider": "hyperscalar",                                  │
-│          "model": "gpt-4"                                                  │
+│          "model": "gpt-4o"                                                  │
 │        }                                                                   │
 │      },                                                                    │
 │      "metadata": {...}                                                     │

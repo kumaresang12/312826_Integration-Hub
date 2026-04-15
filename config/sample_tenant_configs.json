@@ -5,7 +5,7 @@
     "litellm_proxy_url": "https://reinventionai-sandbox-litellm-api.riai-le.accenture.com",
     "litellm_api_key": "sk-12345",
     "mcp_server_urls": [
-      "http://RENAI-mcp-load-balancer-1651377214.us-east-1.elb.amazonaws.com:2000/mcp"
+      "eca001de-66cc-428c-91e0-17742b49d50b"
     ],
     "enable_fallback_agent": true,
     "fallback_agent_id": "single-agent-001",
