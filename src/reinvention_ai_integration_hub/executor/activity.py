@@ -41,6 +41,11 @@ from models.tenant_config import TenantConfig
 
 logger = logging.getLogger(__name__)
 
+_RAW_TOOL_CONTEXT_BUDGET_CHARS = 24000
+_RAW_TOOL_SECTION_BUDGET_CHARS = 6000
+_RAW_TOOL_MIN_SECTION_CHARS = 800
+_PAYLOAD_GENERATION_MAX_TOKENS = 1024
+
 
 def _serialize_mcp_raw_output(result: Any) -> str:
     """Return MCP tool output as raw JSON/text without markdown formatting."""
@@ -441,6 +446,7 @@ def _build_resume_checkpoint(
         tool_name = entry.get("tool_name")
         tool_index = entry.get("tool_index")
         tool_output = entry.get("tool_output") or ""
+        tool_status = entry.get("tool_status", "success")
         raw_result = entry.get("raw_result") if isinstance(entry.get("raw_result"), dict) else None
 
         if not isinstance(tool_index, int) or tool_index < 0:
@@ -457,17 +463,23 @@ def _build_resume_checkpoint(
             section_md = f"## Tool: {tool_name}\n\n{tool_output}"
         if section_md:
             md_sections.append(section_md)
-        chain_context.append(_ResumePrev(tool_output, raw_result=raw_result, tool_name=tool_name))
-        tools_executed.append(tool_name)
-        prev_raw_result = raw_result
+        if tool_output or raw_result is not None:
+            chain_context.append(_ResumePrev(tool_output, raw_result=raw_result, tool_name=tool_name))
+        if tool_status == "success":
+            tools_executed.append(tool_name)
+            prev_raw_result = raw_result
+        else:
+            prev_raw_result = None
 
         checkpoint_entry = {
             "tool_name": tool_name,
             "tool_index": tool_index,
             "total_tools": entry.get("total_tools", len(tool_chain)),
             "tool_output": tool_output,
-            "tool_status": entry.get("tool_status", "success"),
+            "tool_status": tool_status,
         }
+        if entry.get("skip_reason"):
+            checkpoint_entry["skip_reason"] = entry.get("skip_reason")
         if entry.get("image_url"):
             checkpoint_entry["image_url"] = entry.get("image_url")
             final_image_url = entry.get("image_url")
@@ -1191,6 +1203,42 @@ class ExecuteStepActivity(Activity):
     # MCP Tool Execution Methods
     # ------------------------------------------------------------------
 
+    async def _emit_tool_chain_result(
+        self,
+        context: StepContext,
+        tool_result_entry: dict[str, Any],
+        extra_metadata: dict[str, Any],
+    ) -> None:
+        """Persist and emit a per-tool result entry for streaming and Temporal resume."""
+        extra_metadata["tool_chain_results"].append(tool_result_entry)
+
+        total_tools = int(tool_result_entry.get("total_tools", 1) or 1)
+        tool_name = tool_result_entry.get("tool_name", "tool")
+        tool_index = int(tool_result_entry.get("tool_index", 0) or 0)
+        tool_status = tool_result_entry.get("tool_status", "success")
+        message = f"Tool {tool_index + 1}/{total_tools}: {tool_name}"
+        if tool_status == "skipped":
+            message = f"Tool {tool_index + 1}/{total_tools} skipped: {tool_name}"
+
+        _on_step_event = context.metadata.get("on_step_event")
+        if _on_step_event and total_tools > 1:
+            _tool_event = StepEvent(
+                type=StepEventType.TOOL_RESULT,
+                step=context.step,
+                message=message,
+                hitl_context=tool_result_entry,
+            )
+            await _on_step_event(_tool_event)
+
+        _signal_tool_result = context.metadata.get("_signal_tool_result")
+        if _signal_tool_result and total_tools > 1:
+            try:
+                await _signal_tool_result(tool_result_entry)
+            except Exception as _sig_err:
+                logger.warning(
+                    f"[MCP-EXEC] Tool result signal failed (non-fatal): {_sig_err}"
+                )
+
     async def _execute_via_mcp(self, context: StepContext) -> tuple[str, dict]:
         """
         Execute a step via MCP tool, format as markdown, and wrap in the
@@ -1585,30 +1633,7 @@ class ExecuteStepActivity(Activity):
                         pass
                 if current_image_url:
                     _tool_result_entry["image_url"] = current_image_url
-                extra_metadata["tool_chain_results"].append(_tool_result_entry)
-
-                # Local (non-Temporal) path: emit immediately for real-time streaming.
-                _on_step_event = context.metadata.get("on_step_event")
-                if _on_step_event and len(tool_chain) > 1:
-                    _tool_event = StepEvent(
-                        type=StepEventType.TOOL_RESULT,
-                        step=context.step,
-                        message=f"Tool {idx + 1}/{len(tool_chain)}: {current_tool}",
-                        hitl_context=_tool_result_entry,
-                    )
-                    await _on_step_event(_tool_event)
-
-                # Temporal path: signal the workflow so the event is emitted
-                # in real-time (before the activity returns).  The workflow's
-                # tool_result_signal handler calls _emit_event immediately.
-                _signal_tool_result = context.metadata.get("_signal_tool_result")
-                if _signal_tool_result and len(tool_chain) > 1:
-                    try:
-                        await _signal_tool_result(_tool_result_entry)
-                    except Exception as _sig_err:
-                        logger.warning(
-                            f"[MCP-EXEC] Tool result signal failed (non-fatal): {_sig_err}"
-                        )
+                await self._emit_tool_chain_result(context, _tool_result_entry, extra_metadata)
 
             if current_image_url:
                 final_image_url = current_image_url
@@ -1905,7 +1930,330 @@ class ExecuteStepActivity(Activity):
         return filtered
 
     @staticmethod
-    def _extract_raw_tool_outputs(previous_results: list) -> str:
+    def _split_relevance_terms(value: str | None) -> set[str]:
+        """Split names and descriptions into lower-case relevance terms."""
+        if not value:
+            return set()
+
+        expanded = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", value)
+        expanded = expanded.replace("_", " ").replace("-", " ")
+        stop_words = {
+            "a",
+            "an",
+            "and",
+            "any",
+            "are",
+            "array",
+            "as",
+            "be",
+            "by",
+            "field",
+            "for",
+            "from",
+            "in",
+            "into",
+            "is",
+            "it",
+            "json",
+            "of",
+            "on",
+            "or",
+            "required",
+            "schema",
+            "string",
+            "the",
+            "this",
+            "to",
+            "tool",
+            "type",
+            "use",
+            "value",
+            "with",
+        }
+
+        terms: set[str] = set()
+        for token in re.findall(r"[A-Za-z0-9]+", expanded.lower()):
+            if len(token) < 2 or token in stop_words:
+                continue
+            terms.add(token)
+        return terms
+
+    @classmethod
+    def _build_tool_relevance_terms(
+        cls,
+        tool_name: str | None,
+        tool_schema: dict | None,
+        tool_description: str | None,
+    ) -> set[str]:
+        """Collect keywords that identify useful fragments for the next tool."""
+        terms = {
+            "code",
+            "id",
+            "ids",
+            "key",
+            "keys",
+            "name",
+            "names",
+            "slug",
+            "status",
+            "title",
+            "type",
+            "url",
+            "value",
+        }
+        terms.update(cls._split_relevance_terms(tool_name))
+        terms.update(cls._split_relevance_terms(tool_description))
+
+        if isinstance(tool_schema, dict):
+            properties = tool_schema.get("properties", {}) or {}
+            for field_name, prop in properties.items():
+                terms.update(cls._split_relevance_terms(field_name))
+                if isinstance(prop, dict):
+                    terms.update(cls._split_relevance_terms(prop.get("description")))
+                    if prop.get("enum"):
+                        for option in prop["enum"]:
+                            if isinstance(option, str):
+                                terms.update(cls._split_relevance_terms(option))
+            for required_name in tool_schema.get("required", []) or []:
+                if isinstance(required_name, str):
+                    terms.update(cls._split_relevance_terms(required_name))
+
+        return terms
+
+    @classmethod
+    def _text_matches_relevance(cls, text: str, relevance_terms: set[str]) -> bool:
+        """Return whether text is likely relevant to the next tool payload."""
+        if not text:
+            return False
+        lowered = text.lower()
+        compact = re.sub(r"[^a-z0-9]", "", lowered)
+        for term in relevance_terms:
+            if term in lowered:
+                return True
+            compact_term = re.sub(r"[^a-z0-9]", "", term)
+            if compact_term and compact_term in compact:
+                return True
+        return False
+
+    @classmethod
+    def _path_matches_relevance(cls, path: str, key: str, relevance_terms: set[str]) -> bool:
+        """Return whether a JSON path or key is relevant to the next tool."""
+        return cls._text_matches_relevance(path, relevance_terms) or cls._text_matches_relevance(
+            key, relevance_terms
+        )
+
+    @staticmethod
+    def _clip_text(text: str, limit: int) -> str:
+        """Clip text to a fixed character budget while preserving head and tail."""
+        if limit <= 0:
+            return ""
+        if len(text) <= limit:
+            return text
+        if limit <= 40:
+            return text[:limit]
+        head = max(20, int(limit * 0.7))
+        tail = max(10, limit - head - 17)
+        return f"{text[:head]}\n... [truncated] ...\n{text[-tail:]}"
+
+    @classmethod
+    def _trim_text_to_relevant_excerpt(
+        cls,
+        text: str,
+        relevance_terms: set[str],
+        max_chars: int,
+    ) -> str:
+        """Reduce large plain-text outputs to the most relevant lines."""
+        if len(text) <= max_chars:
+            return text
+
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        if not lines:
+            return cls._clip_text(text, max_chars)
+
+        selected: list[str] = []
+        seen: set[str] = set()
+
+        def add_lines(candidates: list[str]) -> None:
+            for line in candidates:
+                if line in seen:
+                    continue
+                projected = "\n".join(selected + [line])
+                if len(projected) > max_chars:
+                    break
+                selected.append(line)
+                seen.add(line)
+
+        relevant_lines = [line for line in lines if cls._text_matches_relevance(line, relevance_terms)]
+        identifier_lines = [
+            line
+            for line in lines
+            if re.search(r"\b(id|name|code|slug|title|status|url|uri)\b", line, re.IGNORECASE)
+        ]
+
+        add_lines(relevant_lines)
+        add_lines(identifier_lines)
+        add_lines(lines[:5])
+        add_lines(lines[-5:])
+
+        excerpt = "\n".join(selected).strip()
+        if not excerpt:
+            excerpt = text
+        return cls._clip_text(excerpt, max_chars)
+
+    @classmethod
+    def _extract_relevant_json_fragment(
+        cls,
+        value: Any,
+        relevance_terms: set[str],
+        *,
+        path: str = "root",
+        depth: int = 0,
+    ) -> Any:
+        """Recursively keep only JSON fragments likely needed by the next tool."""
+        if depth > 6:
+            return None
+
+        if isinstance(value, dict):
+            selected: dict[str, Any] = {}
+            for key, child in value.items():
+                child_path = f"{path}.{key}"
+                child_fragment = cls._extract_relevant_json_fragment(
+                    child,
+                    relevance_terms,
+                    path=child_path,
+                    depth=depth + 1,
+                )
+                if cls._path_matches_relevance(child_path, key, relevance_terms):
+                    if child_fragment is None:
+                        if isinstance(child, (str, int, float, bool)) or child is None:
+                            selected[key] = child
+                        elif isinstance(child, list):
+                            selected[key] = child[:3]
+                        else:
+                            selected[key] = child
+                    else:
+                        selected[key] = child_fragment
+                elif child_fragment is not None:
+                    selected[key] = child_fragment
+
+            if selected:
+                for aux_key in ("id", "name", "code", "slug", "title", "type", "status", "url"):
+                    if aux_key in value and aux_key not in selected:
+                        selected[aux_key] = value[aux_key]
+                return selected
+
+            identifier_subset = {
+                key: item
+                for key, item in value.items()
+                if key in {"id", "name", "code", "slug", "title", "type", "status", "url"}
+            }
+            if identifier_subset and depth > 0:
+                return identifier_subset
+            return None
+
+        if isinstance(value, list):
+            selected_items: list[Any] = []
+            for index, item in enumerate(value):
+                item_path = f"{path}[{index}]"
+                item_fragment = cls._extract_relevant_json_fragment(
+                    item,
+                    relevance_terms,
+                    path=item_path,
+                    depth=depth + 1,
+                )
+                if item_fragment is not None:
+                    selected_items.append(item_fragment)
+                elif isinstance(item, (str, int, float, bool)) and cls._text_matches_relevance(
+                    str(item), relevance_terms
+                ):
+                    selected_items.append(item)
+                if len(selected_items) >= 8:
+                    break
+
+            if selected_items:
+                return selected_items
+
+            if cls._text_matches_relevance(path, relevance_terms):
+                preview: list[Any] = []
+                for item in value[:3]:
+                    if isinstance(item, dict):
+                        preview.append(
+                            {
+                                key: item[key]
+                                for key in ("id", "name", "code", "slug", "title", "type", "status")
+                                if key in item
+                            }
+                        )
+                    else:
+                        preview.append(item)
+                return preview or None
+            return None
+
+        if isinstance(value, (str, int, float, bool)) or value is None:
+            text = "" if value is None else str(value)
+            if cls._text_matches_relevance(path, relevance_terms) or cls._text_matches_relevance(
+                text, relevance_terms
+            ):
+                return value
+            return None
+
+        return None
+
+    @classmethod
+    def _render_tool_context_section(
+        cls,
+        tool_name: str | None,
+        payload: Any,
+        relevance_terms: set[str],
+        max_chars: int,
+    ) -> str:
+        """Render one previous tool/result section under a fixed character budget."""
+        heading = f"## Tool: {tool_name}\n\n" if tool_name else ""
+
+        candidate = payload
+        if isinstance(candidate, str):
+            stripped = candidate.strip()
+            if stripped.startswith(("{", "[")):
+                try:
+                    candidate = json.loads(stripped)
+                except Exception:
+                    candidate = payload
+
+        if isinstance(candidate, str):
+            body = cls._trim_text_to_relevant_excerpt(candidate, relevance_terms, max_chars)
+        else:
+            try:
+                full_text = json.dumps(candidate, ensure_ascii=False, default=str)
+            except Exception:
+                full_text = str(candidate)
+
+            if len(full_text) <= max_chars:
+                body = full_text
+            else:
+                reduced = cls._extract_relevant_json_fragment(candidate, relevance_terms)
+                if reduced is None:
+                    reduced = candidate
+                try:
+                    body = json.dumps(reduced, ensure_ascii=False, default=str)
+                except Exception:
+                    body = str(reduced)
+
+                if len(body) > max_chars:
+                    body = cls._clip_text(body, max_chars)
+
+        rendered = f"{heading}{body}".strip()
+        return cls._clip_text(rendered, max_chars + len(heading))
+
+    @classmethod
+    def _extract_raw_tool_outputs(
+        cls,
+        previous_results: list,
+        tool_schema: dict | None = None,
+        tool_description: str | None = None,
+        tool_name: str | None = None,
+        max_total_chars: int = _RAW_TOOL_CONTEXT_BUDGET_CHARS,
+        max_section_chars: int = _RAW_TOOL_SECTION_BUDGET_CHARS,
+    ) -> str:
         """
         Extract raw JSON outputs from previous in-chain tool results.
 
@@ -1921,27 +2269,19 @@ class ExecuteStepActivity(Activity):
         """
         if not previous_results:
             return ""
-        parts: list[str] = []
+        relevance_terms = cls._build_tool_relevance_terms(tool_name, tool_schema, tool_description)
+        sections: list[tuple[str | None, Any]] = []
         for pr in previous_results:
             raw_result = getattr(pr, "raw_result", None)
             if raw_result is not None:
-                # In-chain _SyntheticPrev — has the raw dict directly
-                try:
-                    tool_name = getattr(pr, "tool_name", None)
-                    rendered = json.dumps(raw_result, default=str, ensure_ascii=False)
-                    if tool_name:
-                        parts.append(f"## Tool: {tool_name}\n\n{rendered}")
-                    else:
-                        parts.append(rendered)
-                except Exception:
-                    pass
+                sections.append((getattr(pr, "tool_name", None), raw_result))
             else:
                 # Real StepResult from a previous step — preserve the original
                 # output-string context first (this was the previously working
                 # behaviour for payload generation).
                 output = getattr(pr, "output", None) or ""
                 if output:
-                    parts.append(output)
+                    sections.append((getattr(pr, "tool_name", None), output))
 
                 metadata = getattr(pr, "metadata", None) or {}
 
@@ -1952,35 +2292,48 @@ class ExecuteStepActivity(Activity):
                 )
                 if tool_chain_results and isinstance(tool_chain_results, list):
                     for tr in tool_chain_results:
-                        tool_name = tr.get("tool_name") if isinstance(tr, dict) else None
+                        section_tool_name = tr.get("tool_name") if isinstance(tr, dict) else None
                         tool_output = tr.get("tool_output") if isinstance(tr, dict) else None
                         if tool_output:
-                            if tool_name:
-                                parts.append(f"## Tool: {tool_name}\n\n{tool_output}")
-                            else:
-                                parts.append(tool_output)
+                            sections.append((section_tool_name, tool_output))
 
                 # Then append structured raw tool response dicts when available.
                 tool_raw_results = metadata.get("tool_raw_results") if isinstance(metadata, dict) else None
                 if tool_raw_results and isinstance(tool_raw_results, list):
                     for tr in tool_raw_results:
-                        tool_name = tr.get("tool_name") if isinstance(tr, dict) else None
+                        section_tool_name = tr.get("tool_name") if isinstance(tr, dict) else None
                         raw = tr.get("raw") if isinstance(tr, dict) else None
                         if raw is not None:
-                            try:
-                                if isinstance(raw, str):
-                                    rendered = raw
-                                else:
-                                    rendered = json.dumps(raw, default=str, ensure_ascii=False)
-                                if tool_name:
-                                    parts.append(f"## Tool: {tool_name}\n\n{rendered}")
-                                else:
-                                    parts.append(rendered)
-                            except Exception:
-                                pass
-        # Join all parts; cap total size at 100K to prevent LLM context overflow
-        # while keeping full individual tool responses intact.
-        combined = "\n\n---\n\n".join(parts) if parts else ""
+                            sections.append((section_tool_name, raw))
+
+        selected_parts: list[str] = []
+        seen_sections: set[str] = set()
+        used_chars = 0
+        separator_chars = len("\n\n---\n\n")
+
+        min_section_budget = min(_RAW_TOOL_MIN_SECTION_CHARS, max_total_chars)
+
+        for section_tool_name, payload in reversed(sections):
+            remaining = max_total_chars - used_chars
+            if remaining < min_section_budget:
+                break
+
+            section_limit = min(max_section_chars, remaining)
+            rendered = cls._render_tool_context_section(
+                section_tool_name,
+                payload,
+                relevance_terms,
+                section_limit,
+            )
+            if not rendered or rendered in seen_sections:
+                continue
+
+            selected_parts.append(rendered)
+            seen_sections.add(rendered)
+            used_chars += len(rendered) + (separator_chars if len(selected_parts) > 1 else 0)
+
+        selected_parts.reverse()
+        combined = "\n\n---\n\n".join(selected_parts) if selected_parts else ""
         return combined
 
     async def _llm_build_tool_arguments(
@@ -2000,7 +2353,12 @@ class ExecuteStepActivity(Activity):
 
         # Raw JSON outputs let the LLM extract exact IDs/values from previous
         # tool responses (e.g. variant_id from workbench_list response).
-        raw_outputs = self._extract_raw_tool_outputs(previous_results)
+        raw_outputs = self._extract_raw_tool_outputs(
+            previous_results,
+            tool_schema=tool_schema,
+            tool_description=tool_description,
+            tool_name=tool_name,
+        )
         # Markdown context for human-readable narrative.
         prev_md = _extract_md_context(previous_results)
 
@@ -2025,7 +2383,7 @@ class ExecuteStepActivity(Activity):
             user_parts.extend([
                 "",
                 "## Raw output from previous tool(s) in this chain",
-                "IMPORTANT: The raw JSON below CONTAINS the values you need.",
+                "IMPORTANT: The reduced excerpts below contain the most relevant values found in prior tool outputs.",
                 "Each section is prefixed with the tool name that produced it.",
                 "Scan EVERY level of nesting — objects, nested objects, arrays, and",
                 "items inside arrays — to locate the values required by the schema.",
@@ -2113,7 +2471,7 @@ class ExecuteStepActivity(Activity):
                 ChatMessage(role="system", content=system_content),
                 ChatMessage(role="user", content="\n".join(user_parts)),
             ],
-            max_tokens=512,
+            max_tokens=_PAYLOAD_GENERATION_MAX_TOKENS,
             temperature=0.0,
             stream=False,
         )
@@ -2188,7 +2546,12 @@ class ExecuteStepActivity(Activity):
             return {"arguments": {}, "missing_fields": []}
 
         schema_str = json.dumps(tool_schema, indent=2)
-        raw_outputs = self._extract_raw_tool_outputs(previous_results)
+        raw_outputs = self._extract_raw_tool_outputs(
+            previous_results,
+            tool_schema=tool_schema,
+            tool_description=tool_description,
+            tool_name=tool_name,
+        )
         prev_md = _extract_md_context(previous_results)
 
         user_parts = [

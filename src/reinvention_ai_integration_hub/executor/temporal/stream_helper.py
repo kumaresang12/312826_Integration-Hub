@@ -199,21 +199,23 @@ class TemporalExecutionStreamHelper:
             logger.info(f"Temporal workflow started: {workflow_id}, polling for events...")
 
             # 5. Poll for events and stream as SSE
-            last_event_index = 0
+            last_event_index = -1
             terminal_states = {"success", "failed"}
 
             while True:
                 await asyncio.sleep(self._poll_interval_s)
 
                 # Query for new events
-                events = await self.temporal_client.query_events(workflow_id)
+                events = await self.temporal_client.query_events(
+                    workflow_id,
+                    after_event_index=last_event_index,
+                )
 
-                # Yield only new events (events we haven't sent yet)
-                for event in events[last_event_index:]:
+                for event in events:
                     sse_str = self._format_event_as_sse(event)
                     if sse_str:
                         yield sse_str
-                    last_event_index = event.get("event_index", last_event_index) + 1
+                    last_event_index = max(last_event_index, event.get("event_index", last_event_index))
 
                 # Check if workflow has reached a terminal state
                 status = await self.temporal_client.query_status(workflow_id)
@@ -221,11 +223,18 @@ class TemporalExecutionStreamHelper:
 
                 if current_status in terminal_states:
                     # One final poll to catch any remaining events
-                    events = await self.temporal_client.query_events(workflow_id)
-                    for event in events[last_event_index:]:
+                    events = await self.temporal_client.query_events(
+                        workflow_id,
+                        after_event_index=last_event_index,
+                    )
+                    for event in events:
                         sse_str = self._format_event_as_sse(event)
                         if sse_str:
                             yield sse_str
+                        last_event_index = max(
+                            last_event_index,
+                            event.get("event_index", last_event_index),
+                        )
                     break
 
         except Exception as e:

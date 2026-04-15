@@ -7,6 +7,7 @@ queries) out of the shared services/temporal_service base class.
 """
 
 import logging
+import os
 import uuid
 from typing import Any
 
@@ -15,6 +16,7 @@ from services.temporal_service.client import TemporalClientWrapper
 from .workflow import JourneyExecutionWorkflow
 
 logger = logging.getLogger(__name__)
+DEFAULT_QUERY_EVENT_BATCH_SIZE = int(os.getenv("EXECUTOR_TEMPORAL_QUERY_EVENT_BATCH_SIZE", "50"))
 
 
 class ExecutorTemporalClient(TemporalClientWrapper):
@@ -103,14 +105,21 @@ class ExecutorTemporalClient(TemporalClientWrapper):
 
         return workflow_id
 
-    async def query_events(self, workflow_id: str) -> list[dict[str, Any]]:
+    async def query_events(
+        self,
+        workflow_id: str,
+        after_event_index: int = -1,
+        limit: int = DEFAULT_QUERY_EVENT_BATCH_SIZE,
+    ) -> list[dict[str, Any]]:
         """
-        Query workflow for accumulated step events.
+        Query workflow for step events after the given event index.
 
         Used by the SSE stream helper to poll for new events.
 
         Args:
             workflow_id: Temporal workflow ID
+            after_event_index: Last event index already delivered to the client
+            limit: Maximum number of events to return
 
         Returns:
             List of event dicts
@@ -119,7 +128,10 @@ class ExecutorTemporalClient(TemporalClientWrapper):
         handle = client.get_workflow_handle(workflow_id)
 
         try:
-            events = await handle.query(JourneyExecutionWorkflow.get_events)
+            events = await handle.query(
+                JourneyExecutionWorkflow.get_events,
+                args=[after_event_index, limit],
+            )
             return events
         except Exception as e:
             logger.warning(f"Failed to query events for {workflow_id}: {e}")

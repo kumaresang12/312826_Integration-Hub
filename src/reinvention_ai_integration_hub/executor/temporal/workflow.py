@@ -12,6 +12,7 @@ durable execution guarantees:
 """
 
 import asyncio
+import json
 import os
 from typing import Any
 
@@ -21,6 +22,11 @@ from temporalio.exceptions import ApplicationError
 # Maximum concurrent activities (configurable via env var)
 # Default to 1 (sequential) because agent backend cannot handle concurrency
 MAX_CONCURRENT_ACTIVITIES = int(os.getenv("EXECUTOR_MAX_CONCURRENT_ACTIVITIES", "1"))
+QUERY_EVENT_BATCH_SIZE = int(os.getenv("EXECUTOR_TEMPORAL_QUERY_EVENT_BATCH_SIZE", "50"))
+QUERY_EVENT_MAX_CHARS = int(os.getenv("EXECUTOR_TEMPORAL_QUERY_EVENT_MAX_CHARS", "24000"))
+QUERY_EVENT_STRING_MAX_CHARS = int(
+    os.getenv("EXECUTOR_TEMPORAL_QUERY_EVENT_STRING_MAX_CHARS", "4000")
+)
 
 # Activities are imported for type reference only in workflow code.
 # Temporal sandboxes workflows - all I/O must go through activities.
@@ -389,14 +395,21 @@ class JourneyExecutionWorkflow:
             self._step_tool_result_checkpoints[step_id] = checkpoints
 
     @workflow.query
-    def get_events(self) -> list[dict[str, Any]]:
+    def get_events(
+        self,
+        after_event_index: int = -1,
+        limit: int = QUERY_EVENT_BATCH_SIZE,
+    ) -> list[dict[str, Any]]:
         """
-        Query handler: return all accumulated step events.
+        Query handler: return accumulated step events after the given index.
 
         The SSE stream helper polls this query every 2s to get new events
         and convert them to Server-Sent Events for the client.
         """
-        return list(self._events)
+        start_index = max(after_event_index + 1, 0)
+        batch_size = max(limit, 1)
+        events = self._events[start_index:start_index + batch_size]
+        return [self._compact_event_for_query(event) for event in events]
 
     @workflow.query
     def get_status(self) -> dict[str, Any]:
@@ -437,7 +450,7 @@ class JourneyExecutionWorkflow:
             "steps_skipped": self._steps_skipped,
             "total_steps": self._total_steps,
             "abort_flag": self._abort_flag,
-            "events": list(self._events),
+            "events": [self._compact_event_for_query(event) for event in self._events],
             # HITL state
             "awaiting_selection": self._hitl.awaiting_selection,
             "awaiting_approval_for": self._hitl.awaiting_approval_for,
@@ -466,3 +479,76 @@ class JourneyExecutionWorkflow:
         serialized["timestamp"] = workflow.now().isoformat()
         serialized["event_index"] = len(self._events)
         self._events.append(serialized)
+
+    @staticmethod
+    def _truncate_text(value: str, max_chars: int) -> str:
+        if len(value) <= max_chars:
+            return value
+        truncated_chars = len(value) - max_chars
+        return f"{value[:max_chars]}\n...[truncated {truncated_chars} chars]"
+
+    @classmethod
+    def _compact_value_for_query(cls, value: Any, max_string_chars: int) -> Any:
+        if isinstance(value, str):
+            return cls._truncate_text(value, max_string_chars)
+        if isinstance(value, list):
+            return [cls._compact_value_for_query(item, max_string_chars) for item in value]
+        if isinstance(value, dict):
+            return {
+                key: cls._compact_value_for_query(item, max_string_chars)
+                for key, item in value.items()
+            }
+        return value
+
+    @classmethod
+    def _compact_event_for_query(cls, event: dict[str, Any]) -> dict[str, Any]:
+        compact_event = cls._compact_value_for_query(event, QUERY_EVENT_STRING_MAX_CHARS)
+        serialized = json.dumps(compact_event, default=str, sort_keys=True)
+        if len(serialized) <= QUERY_EVENT_MAX_CHARS:
+            return compact_event
+
+        compact_result = compact_event.get("result")
+        if isinstance(compact_result, dict):
+            output = compact_result.get("output")
+            if isinstance(output, str):
+                compact_result["output"] = cls._truncate_text(output, 1500)
+            metadata = compact_result.get("metadata")
+            if isinstance(metadata, dict):
+                compact_result["metadata"] = cls._compact_value_for_query(metadata, 1000)
+
+        hitl_context = compact_event.get("hitl_context")
+        if isinstance(hitl_context, dict):
+            tool_output = hitl_context.get("tool_output")
+            if isinstance(tool_output, str):
+                hitl_context["tool_output"] = cls._truncate_text(tool_output, 2000)
+            compact_event["hitl_context"] = cls._compact_value_for_query(hitl_context, 1000)
+
+        step = compact_event.get("step")
+        if isinstance(step, dict):
+            compact_event["step"] = {
+                "step_id": step.get("step_id"),
+                "step_number": step.get("step_number"),
+                "name": step.get("name"),
+                "matched_agent_id": step.get("matched_agent_id"),
+                "matched_agent_name": step.get("matched_agent_name"),
+                "mcp_tool_name": step.get("mcp_tool_name"),
+                "tool_chain": step.get("tool_chain"),
+            }
+
+        message = compact_event.get("message")
+        if isinstance(message, str):
+            compact_event["message"] = cls._truncate_text(message, 1000)
+
+        serialized = json.dumps(compact_event, default=str, sort_keys=True)
+        if len(serialized) <= QUERY_EVENT_MAX_CHARS:
+            return compact_event
+
+        return {
+            "type": compact_event.get("type"),
+            "timestamp": compact_event.get("timestamp"),
+            "message": cls._truncate_text(str(compact_event.get("message") or ""), 500),
+            "event_index": compact_event.get("event_index"),
+            "step": compact_event.get("step"),
+            "result": compact_event.get("result"),
+            "hitl_context": compact_event.get("hitl_context"),
+        }
