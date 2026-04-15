@@ -320,7 +320,6 @@
     .thinking-panel-content::-webkit-scrollbar {
       width: 6px;
     }
-
     .thinking-panel-content::-webkit-scrollbar-track {
       background: var(--bg-tertiary);
     }
@@ -357,9 +356,9 @@
       background-size: 400px 100%;
       animation: shimmer 1.4s ease-in-out infinite;
       border-radius: 8px;
-      height: 56px;
     }
 
+    /* ── End Reasoning Panel ─────────────────────────────────────────────────── */
     .skeleton-step.tall {
       height: 72px;
     }
@@ -378,7 +377,7 @@
       }
 
       50% {
-        opacity: 0.5;
+        opacity: 0.7;
       }
     }
 
@@ -5724,6 +5723,11 @@
         window.currentExecutionWorkflowId = _storedExecId;
         log(`⚡ Restored execution workflow ID from session: ${_storedExecId}`, 'event');
       }
+      const _storedJourneyId = sessionStorage.getItem('journeyId');
+      if (_storedJourneyId) {
+        window.currentJourneyId = _storedJourneyId;
+        log(`🗺️ Restored journey ID from session: ${_storedJourneyId}`, 'event');
+      }
     });
 
     // ✅ Clear conversation history and UI
@@ -5770,7 +5774,9 @@
       // Clear execution workflow ID so play buttons don't fire against a stale workflow
       window.currentExecutionWorkflowId = null;
       window.currentExecutionJobId = null;
+      window.currentJourneyId = null;
       sessionStorage.removeItem('executionWorkflowId');
+      sessionStorage.removeItem('journeyId');
       // Hide stream stats
       updateStreamStats(null);
       updatePendingDocsCount();
@@ -5908,6 +5914,16 @@
               const evData = json.data || {};
               const lifecycleStatus = json.eventStatus || '';
               if (lifecycleStatus === 'journey_run_started') {
+                const tenantId = document.getElementById('tenant-id').value;
+                const journeyId = resolveJourneyId(
+                  evData.journey_id || evData.workflow_id || evData.journey_name || null,
+                  tenantId,
+                );
+                if (journeyId) {
+                  window.currentJourneyId = journeyId;
+                  sessionStorage.setItem('journeyId', journeyId);
+                  log(`🗺️ Journey ID captured: ${journeyId}`, 'event');
+                }
                 // Capture the Temporal execution workflow ID so HITL signals
                 // can be routed to the correct running workflow.
                 if (evData.workflow_id) {
@@ -6090,35 +6106,52 @@
       }
     }
 
+    function resolveJourneyId(candidateId, tenantId) {
+      if (!candidateId) return window.currentJourneyId || null;
+      const execPrefix = tenantId ? `exec-${tenantId}-` : null;
+      if (execPrefix && candidateId.startsWith(execPrefix)) {
+        return candidateId.slice(execPrefix.length) || null;
+      }
+      return candidateId;
+    }
+
     /**
      * POST a tool-level HITL response to the backend, which forwards it as a
      * Temporal `hitl_tool_response_signal` to the running workflow.
      *
-     * @param {string} workflowId  - Temporal workflow ID (currentExecutionWorkflowId)
+     * @param {string} journeyIdOrWorkflowId - Journey ID or execution workflow ID
      * @param {object} payload     - Must include step_id, tool_name, scenario,
      *                               plus scenario-specific fields.
      */
-    async function sendHITLToolResponse(workflowId, payload) {
-      // Resolve the execution workflow ID.
-      // currentExecutionJobId  = Temporal execution workflow (journey-tenant-exec-xxx)
-      //                          captured from the journey_run_started SSE event.
-      // currentExecutionWorkflowId = planning/approval workflow ID (fallback).
-      const resolvedId = workflowId
-        || window.currentExecutionJobId
-        || window.currentExecutionWorkflowId;
-
-      if (!resolvedId) {
-        alert('No active execution workflow ID found. Cannot submit HITL response.\n\nMake sure the workflow is still running.');
-        log('❌ sendHITLToolResponse: no workflowId available (currentExecutionJobId and currentExecutionWorkflowId are both unset)', 'error');
-        return;
-      }
+    async function sendHITLToolResponse(journeyIdOrWorkflowId, payload) {
       const endpoint  = document.getElementById('endpoint').value;
       const tenantId  = document.getElementById('tenant-id').value;
       const token     = document.getElementById('keycloak-token').value;
       const baseUrl   = endpoint.replace(/\/v1\/.+$/, '');
-      const url       = `${baseUrl}/v1/execute/${encodeURIComponent(resolvedId)}/hitl-tool-response`;
+      const executionWorkflowId = window.currentExecutionJobId || window.currentExecutionWorkflowId || null;
+      const resolvedJourneyId = resolveJourneyId(
+        journeyIdOrWorkflowId || window.currentJourneyId || executionWorkflowId,
+        tenantId,
+      );
 
-      log(`🎯 HITL tool response → ${payload.scenario} for '${payload.tool_name}' (workflow: ${resolvedId})`, 'event');
+      if (!resolvedJourneyId) {
+        alert('No active journey ID found. Cannot submit HITL response.\n\nMake sure the workflow is still running.');
+        log('❌ sendHITLToolResponse: no journey ID available for HITL submission', 'error');
+        return;
+      }
+      window.currentJourneyId = resolvedJourneyId;
+      sessionStorage.setItem('journeyId', resolvedJourneyId);
+
+      const url = `${baseUrl}/v1/journeys/${encodeURIComponent(resolvedJourneyId)}/input`;
+      const { comment, ...toolPayload } = payload;
+      const requestBody = {
+        signal: 'resume',
+        step_id: payload.step_id,
+        payload: toolPayload,
+        ...(comment ? { comment } : {}),
+      };
+
+      log(`🎯 HITL tool response → ${payload.scenario} for '${payload.tool_name}' (journey: ${resolvedJourneyId})`, 'event');
 
       try {
         const resp = await fetch(url, {
@@ -6128,7 +6161,7 @@
             'tenant-id': tenantId,
             ...(token ? { Authorization: `Bearer ${token}` } : {}),
           },
-          body: JSON.stringify(payload),
+          body: JSON.stringify(requestBody),
         });
         if (!resp.ok) {
           const err = await resp.text();
@@ -7352,6 +7385,18 @@ ${toolOutput}
 
                   case 'journey_run_started':
                     // Journey execution started - initialize all steps to in-progress state
+                    {
+                      const tenantId = document.getElementById('tenant-id').value;
+                      const journeyId = resolveJourneyId(
+                        json.journey_id || json.workflow_id || json.journey_name || null,
+                        tenantId,
+                      );
+                      if (journeyId) {
+                        window.currentJourneyId = journeyId;
+                        sessionStorage.setItem('journeyId', journeyId);
+                        log(`🗺️ Journey ID captured: ${journeyId}`, 'event');
+                      }
+                    }
                     if (json.workflow_id) {
                       window.currentExecutionJobId = json.workflow_id;
                       log(`⚡ Execution job ID captured: ${json.workflow_id}`, 'event');
@@ -7468,7 +7513,16 @@ ${toolOutput}
                   case 'journey_run_started':
                     // ✅ Journey execution started
                     const totalSteps = json.total_steps || 0;
-                    const journeyId = json.journey_id || json.journey_name || json.workflow_id || 'Unknown';
+                    const tenantId = document.getElementById('tenant-id').value;
+                    const journeyId = resolveJourneyId(
+                      json.journey_id || json.journey_name || json.workflow_id || null,
+                      tenantId,
+                    ) || 'Unknown';
+                    if (journeyId !== 'Unknown') {
+                      window.currentJourneyId = journeyId;
+                      sessionStorage.setItem('journeyId', journeyId);
+                      log(`🗺️ Journey ID captured: ${journeyId}`, 'event');
+                    }
                     if (json.workflow_id) {
                       window.currentExecutionJobId = json.workflow_id;
                       log(`⚡ Execution job ID captured: ${json.workflow_id}`, 'event');
@@ -8343,7 +8397,16 @@ ${toolOutput}
 
                       if (lifecycleStatus === 'journey_run_started') {
                         const totalSteps = evData.total_steps || 0;
-                        const journeyId = evData.workflow_id || evData.journey_name || 'Unknown';
+                        const tenantId = document.getElementById('tenant-id').value;
+                        const journeyId = resolveJourneyId(
+                          evData.journey_id || evData.workflow_id || evData.journey_name || null,
+                          tenantId,
+                        ) || 'Unknown';
+                        if (journeyId !== 'Unknown') {
+                          window.currentJourneyId = journeyId;
+                          sessionStorage.setItem('journeyId', journeyId);
+                          log(`🗺️ Journey ID captured: ${journeyId}`, 'event');
+                        }
                         if (evData.workflow_id) {
                           window.currentExecutionJobId = evData.workflow_id;
                           log(`⚡ Execution job ID captured: ${evData.workflow_id}`, 'event');
