@@ -3,9 +3,9 @@ FROM python:3.11-slim
 WORKDIR /app
 
 # Install dependencies including curl for healthcheck
-RUN apt-get update && apt-get install -y --no-install-recommends curl && \
+RUN apt-get update && apt-get install -y --no-install-recommends curl libpq-dev gcc && \
     rm -rf /var/lib/apt/lists/* && \
-    pip install --no-cache-dir httpx pyyaml
+    pip install --no-cache-dir httpx pyyaml psycopg2-binary
 
 # Copy sync script and entrypoint
 COPY sync_config_to_db.py /app/
