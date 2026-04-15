@@ -311,11 +311,6 @@ class ConversationIntentDetector:
             "start",
             "launch",
             "proceed",
-            "go",
-            # All positive-agreement tokens → approve_and_execute (no separate approve bucket)
-            "yes", "ok", "okay", "approved", "confirm", "lgtm",
-            "good", "great", "looks", "sounds", "perfect", "fine",
-            "correct", "agree", "agreed", "accept", "accepted",
         }
         _APPROVE_WORDS: set = set()  # all positive signals now in _EXECUTE_WORDS
         _REJECT_WORDS = {"no", "reject", "stop", "deny"}

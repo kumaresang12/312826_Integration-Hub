@@ -155,10 +155,12 @@ class JourneyBuilderService:
         # keyed by workflow_id so each workflow has isolated counters.
         self._steps_completed_per_workflow: dict[str, int] = {}
         self._total_payload_steps_per_workflow: dict[str, int] = {}
-        # Active planning workflow per tenant — tracks the workflow_id across
+        # Active planning workflow per (tenant, conversation) — tracks the workflow_id across
         # multi-turn conversations so subsequent requests can find, approve,
         # execute the same workflow without needing it embedded in chat content.
-        self._active_planning_workflows: dict[str, str] = {}
+        # Keyed by (tenant_id, conversation_id) to isolate concurrent Canvas sessions
+        # on the same tenant from each other.
+        self._active_planning_workflows: dict[tuple[str, str | None], str] = {}
 
         # Initialize workflow repository (Postgres) once and reuse across requests.
         try:
@@ -507,9 +509,10 @@ class JourneyBuilderService:
                 if explore_resp is not None:
                     if explore_resp == "yes":
                         # Clear all state for the previous journey to ensure clean slate for new journey
-                        self._active_planning_workflows.pop(tenant_id, None)
-                        self._steps_completed_per_tenant.pop(tenant_id, None)
-                        self._total_payload_steps_per_tenant.pop(tenant_id, None)
+                        _old_wf_id = self._active_planning_workflows.pop(self._wf_key(tenant_id, request), None)
+                        if _old_wf_id:
+                            self._steps_completed_per_workflow.pop(_old_wf_id, None)
+                            self._total_payload_steps_per_workflow.pop(_old_wf_id, None)
                         self._active_temporal_workflows.pop(tenant_id, None)
                         logger.info(
                             f"State cleared for tenant {tenant_id} - starting fresh journey"
@@ -536,13 +539,14 @@ class JourneyBuilderService:
                 # (plan is attached, awaiting user approval or refinement).
                 _approval_wf_id = self._extract_workflow_id_from_context(
                     request, tenant_id
-                ) or self._active_planning_workflows.get(tenant_id)
+                ) or self._active_planning_workflows.get(self._wf_key(tenant_id, request))
                 _approval_wf_state = None
+                _approval_wf_has_plan = False
                 if _approval_wf_id:
                     try:
-                        _approval_wf_state = _planning_svc.get_workflow(
-                            _approval_wf_id
-                        ).state
+                        _approval_wf_obj = _planning_svc.get_workflow(_approval_wf_id)
+                        _approval_wf_state = _approval_wf_obj.state
+                        _approval_wf_has_plan = _approval_wf_obj.plan is not None
                     except Exception:
                         pass
 
@@ -560,7 +564,14 @@ class JourneyBuilderService:
                 approval_intent: str | None = None
                 if _unified is not None:
                     if _unified.is_approve:
-                        approval_intent = "approve"
+                        if not _approval_wf_has_plan:
+                            logger.warning(
+                                "[PLANNING] Approval intent detected for planless workflow %s "
+                                "\u2014 ignoring, falling through to LLM conversation",
+                                _approval_wf_id,
+                            )
+                        else:
+                            approval_intent = "approve"
                     elif _unified.is_modify:
                         approval_intent = "request_changes"
 
@@ -576,7 +587,7 @@ class JourneyBuilderService:
                         request, tenant_id
                     )
                     if not workflow_id:
-                        workflow_id = self._active_planning_workflows.get(tenant_id)
+                        workflow_id = self._active_planning_workflows.get(self._wf_key(tenant_id, request))
                         if workflow_id:
                             logger.info(
                                 "[PLANNING] Approval intent detected without workflow_id in "
@@ -1276,8 +1287,8 @@ class JourneyBuilderService:
                 else:
                     wf = _planning_svc.create_workflow(goal=goal, tenant_id=tenant_id)
 
-                # Register this workflow as the active one for the tenant
-                self._active_planning_workflows[tenant_id] = wf.id
+                # Register this workflow as the active one for this (tenant, conversation)
+                self._active_planning_workflows[self._wf_key(tenant_id, request)] = wf.id
 
                 _emitter = AgentActivityEmitter(workflow_id=wf.id)
 
@@ -2224,8 +2235,8 @@ class JourneyBuilderService:
                         response.agentic_metadata.execution_payload = execution_payload
                     # Store payload on the workflow for retrieval by the execute endpoint
                     _agentic_store_wf_id = self._extract_workflow_id_from_context(
-                        request
-                    ) or self._active_planning_workflows.get(tenant_id)
+                        request, tenant_id
+                    ) or self._active_planning_workflows.get(self._wf_key(tenant_id, request))
                     if _agentic_store_wf_id:
                         try:
                             _planning_svc.store_execution_payload(
@@ -2645,12 +2656,20 @@ class JourneyBuilderService:
             request, tenant_config
         )
 
+    def _wf_key(
+        self, tenant_id: str, request: ChatCompletionRequest
+    ) -> tuple[str, str | None]:
+        """Composite lookup key scoping an active workflow to (tenant, conversation)."""
+        conv_id = request.conversation_id or request.chat_id
+        return (tenant_id, conv_id)
+
     def _extract_workflow_id_from_context(
         self, request: ChatCompletionRequest, tenant_id: str | None = None
     ) -> str | None:
         """Find the active workflow_id for this request, scoped to the given tenant."""
+        conv_id = (request.conversation_id or request.chat_id) if request else None
         return self._form_extractor.extract_workflow_id_from_context(
-            request, self._active_planning_workflows, tenant_id=tenant_id
+            request, self._active_planning_workflows, tenant_id=tenant_id, conversation_id=conv_id
         )
 
     @staticmethod
