@@ -27,7 +27,7 @@ from core.planning_orchestrator import AgentActivityEmitter
 from core.workflow_state_machine import InvalidTransitionError
 
 from fastapi import HTTPException
-from helpers.claude_skill_loader import load_journey_builder_skill
+from helpers.claude_skill_loader import load_journey_builder_skill, load_ask_mode_skill
 from helpers.event_builder import EventBuilder, TaskResponse, TaskType
 from helpers.metadata_builder import MetadataBuilder
 from helpers.stream_response_builder import StreamResponseBuilder, summarize_thinking
@@ -150,17 +150,19 @@ class JourneyBuilderService:
         # Bounded to 256 entries — oldest evicted on overflow.
         self._preview_cache: OrderedDict = OrderedDict()
         self._preview_cache_max = 256
-        # HITL: tracks the active Temporal workflow_id per tenant so that subsequent
-        # chat messages ("run only Phase 1", "approved") can be routed as signals.
-        # Format: { tenant_id: workflow_id }
+        # HITL: tracks the active Temporal workflow_id per conversation so that
+        # subsequent chat messages ("run only Phase 1", "approved") can be routed
+        # as signals.  Keyed by "{tenant_id}:{conversation_id}" to isolate
+        # independent chat sessions for the same tenant.
         self._active_temporal_workflows: dict[str, str] = {}
         # Journey completion tracking: cumulative step counts across partial runs,
         # keyed by workflow_id so each workflow has isolated counters.
         self._steps_completed_per_workflow: dict[str, int] = {}
         self._total_payload_steps_per_workflow: dict[str, int] = {}
-        # Active planning workflow per tenant — tracks the workflow_id across
-        # multi-turn conversations so subsequent requests can find, approve,
-        # execute the same workflow without needing it embedded in chat content.
+        # Active planning workflow per conversation — tracks the workflow_id across
+        # multi-turn messages so subsequent requests can find, approve, execute the
+        # same workflow without needing it embedded in chat content.
+        # Keyed by "{tenant_id}:{conversation_id}" to avoid cross-chat leakage.
         self._active_planning_workflows: dict[str, str] = {}
 
         # Initialize workflow repository (Postgres) once and reuse across requests.
@@ -187,6 +189,17 @@ class JourneyBuilderService:
     def _inject_passthrough_prompt(self, request: ChatCompletionRequest) -> None:
         """Inject MCP passthrough system prompt into the request messages"""
         self._doc_processor.inject_passthrough_prompt(request)
+
+    @staticmethod
+    def _session_key(tenant_id: str, conversation_id: str | None) -> str:
+        """Build a composite key that isolates per-conversation state.
+
+        Falls back to tenant_id alone when conversation_id is not provided,
+        preserving backward compatibility with older clients.
+        """
+        if conversation_id:
+            return f"{tenant_id}:{conversation_id}"
+        return tenant_id
 
     async def _process_documents(
         self,
@@ -430,11 +443,14 @@ class JourneyBuilderService:
                     status_code=404, detail=f"Tenant not found: {tenant_id}"
                 )
 
+            # Session key isolates in-memory state per (tenant, conversation).
+            _skey = self._session_key(tenant_id, request.conversation_id)
+
             # HITL: if there is an active Temporal workflow paused waiting for a step
             # approval signal, intercept this message and route it as a signal.
             # (Step selection is now handled inline at execution time via NLP, not via
             # a separate message — see _inline_selection detection further below.)
-            active_wf_id = self._active_temporal_workflows.get(tenant_id)
+            active_wf_id = self._active_temporal_workflows.get(_skey)
             if active_wf_id:
                 last_user_content = ""
                 for msg in reversed(request.messages):
@@ -481,6 +497,237 @@ class JourneyBuilderService:
                             return
                     except Exception as _hitl_err:
                         logger.warning(f"HITL: approval signal failed: {_hitl_err}")
+
+            # ── Ask Mode: simple Q&A from enterprise memory ──────────────────
+            # When ask_mode=True the entire journey planning pipeline is bypassed.
+            # We retrieve context from ask-mode sources (sorted by priority),
+            # inject the ask_mode.md skill, and stream the LLM answer directly.
+            if getattr(request, "ask_mode", False):
+                import time as _ask_time
+
+                _ask_start = _ask_time.time()
+                logger.info("[ASK_MODE] Ask mode activated for tenant=%s", tenant_id)
+
+                # Resolve model
+                model_from_env = os.getenv("CHAT_MODEL", "auto")
+                chosen_model = request.model or model_from_env
+                if chosen_model.lower() != "auto" and (
+                    tenant_config.allowed_models
+                    and chosen_model not in tenant_config.allowed_models
+                ):
+                    raise HTTPException(
+                        status_code=400,
+                        detail=(
+                            f"Model '{chosen_model}' is not in the allowed model list for this tenant. "
+                            f"Available: {tenant_config.allowed_models}"
+                        ),
+                    )
+                request.model = chosen_model
+
+                # Inject ask_mode.md skill FIRST — REPLACE any existing system
+                # message entirely so the journey-builder instructions are not
+                # visible to the model in ask mode.
+                _ask_skill = load_ask_mode_skill()
+                # Remove any existing system messages
+                request.messages = [
+                    _msg for _msg in request.messages if _msg.role != "system"
+                ]
+                request.messages.insert(
+                    0, ChatMessage(role="system", content=_ask_skill)
+                )
+                logger.info(
+                    "[ASK_MODE] ask_mode.md skill injected — %d chars",
+                    len(_ask_skill),
+                )
+
+                # Retrieve ask-mode context from enterprise memory
+                _ask_result = await self._context_builder.build_ask_mode_context(
+                    messages=request.messages,
+                    subject_token=subject_token,
+                    transaction_id=transaction_id,
+                    product_caller=product_caller,
+                )
+
+                # ── Confidence gate: no context or low similarity ─────────
+                # Only applies when a real search was attempted (i.e. actual
+                # user question, not a greeting or confirmation like "hi"/"yes").
+                # When search was NOT attempted, fall through to the LLM with
+                # just the ask_mode.md skill — it handles greetings naturally.
+                # Threshold is configurable via ASK_MODE_MIN_SIMILARITY (default 50%).
+                _ask_min_similarity = float(os.getenv("ASK_MODE_MIN_SIMILARITY", "50"))
+                _search_tried = _ask_result.search_attempted
+                _no_context = _search_tried and not _ask_result.has_context
+                _low_confidence = (
+                    _search_tried
+                    and _ask_result.has_context
+                    and _ask_result.avg_similarity < _ask_min_similarity
+                )
+
+                if _no_context or _low_confidence:
+                    _reason = (
+                        "no matching context"
+                        if _no_context
+                        else f"low confidence (avg similarity {_ask_result.avg_similarity:.1f}%)"
+                    )
+                    logger.info("[ASK_MODE] Knowledge gap detected — %s", _reason)
+
+                    _gap_msg = (
+                        "Reinvention AI was not able to map your query to any existing knowledge base "
+                        "to give a very accurate, fine-tuned answer for your use case.\n\n"
+                        "We can still give you an answer that is AI-generated. "
+                        "Let us know if you would like to proceed.\n\n"
+                        "*We have logged the gap and our product engineers will be looking at "
+                        "fine-tuning as soon as possible.*\n\n"
+                        "```json\n"
+                        "{\n"
+                        '  "question": "Would you like to proceed with an AI-generated answer?",\n'
+                        '  "options": [\n'
+                        '    {"value": "0", "label": "Yes, proceed with AI-generated answer"},\n'
+                        '    {"value": "1", "label": "No, thank you"}\n'
+                        "  ]\n"
+                        "}\n"
+                        "```"
+                    )
+
+                    # Emit a knowledge_gap event for telemetry / UI tracking
+                    _gap_event = {
+                        "type": "event",
+                        "eventName": "ask_mode_knowledge_gap",
+                        "data": {
+                            "reason": _reason,
+                            "avg_similarity": _ask_result.avg_similarity,
+                            "max_similarity": _ask_result.max_similarity,
+                            "total_chunks": _ask_result.total_chunks,
+                            "sources": _ask_result.source_names,
+                        },
+                    }
+
+                    _elapsed = int((_ask_time.time() - _ask_start) * 1000)
+
+                    _response_builder = StreamResponseBuilder(
+                        tenant_id=tenant_id,
+                        transaction_id=transaction_id,
+                        product_caller=product_caller,
+                        model=request.model,
+                        chat_id=request.chat_id,
+                    )
+                    yield _response_builder.build_stream_start_event()
+                    yield f"data: {json.dumps(_gap_event)}\n\n"
+                    yield f"data: {json.dumps({'type': 'content', 'content': _gap_msg})}\n\n"
+                    yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='ask_mode', task_response='knowledge_gap', total_time_ms=_elapsed, total_chunks=0, total_characters=len(_gap_msg)))}\n\n"
+                    yield "data: [DONE]\n\n"
+                    return
+
+                # Inject EM context into system prompt (only when retrieval succeeded)
+                if _ask_result.has_context:
+                    DocumentProcessor.inject_journey_context(
+                        request, _ask_result.formatted_context
+                    )
+                    logger.info(
+                        "[ASK_MODE] Enterprise memory context injected — %d chars, "
+                        "avg_sim=%.1f%%, max_sim=%.1f%%",
+                        len(_ask_result.formatted_context),
+                        _ask_result.avg_similarity,
+                        _ask_result.max_similarity,
+                    )
+                elif not _search_tried:
+                    logger.info(
+                        "[ASK_MODE] No search attempted (greeting/short message) — "
+                        "proceeding with skill instructions only"
+                    )
+
+                # Stream LLM response (no MCP tools, no planning)
+                _connector = MCPConnector(
+                    tenant_config=tenant_config,
+                    transaction_id=transaction_id,
+                    product_caller=product_caller,
+                    include_mcp_tools=False,
+                )
+
+                _response_builder = StreamResponseBuilder(
+                    tenant_id=tenant_id,
+                    transaction_id=transaction_id,
+                    product_caller=product_caller,
+                    model=request.model,
+                    chat_id=request.chat_id,
+                )
+
+                yield _response_builder.build_stream_start_event()
+
+                # ── ask_mode_context event ────────────────────────────────
+                # Emitted once before content starts so Canvas knows:
+                #   answer_source == "enterprise_memory"  → render markdown
+                #                                           + show source badge
+                #   answer_source == "conversational"     → render markdown
+                #                                           (no badge — greeting/filler)
+                _ask_context_event = {
+                    "type": "event",
+                    "eventName": "ask_mode_context",
+                    "data": {
+                        "answer_source": (
+                            "enterprise_memory"
+                            if _ask_result.has_context
+                            else "conversational"
+                        ),
+                        "search_attempted": _search_tried,
+                        "sources": _ask_result.source_names,
+                        "avg_similarity": round(_ask_result.avg_similarity, 1),
+                        "max_similarity": round(_ask_result.max_similarity, 1),
+                        "total_chunks": _ask_result.total_chunks,
+                    },
+                }
+                yield f"data: {json.dumps(_ask_context_event)}\n\n"
+                logger.info(
+                    "[ASK_MODE] ask_mode_context event emitted — answer_source=%s, "
+                    "sources=%s, avg_sim=%.1f%%",
+                    _ask_context_event["data"]["answer_source"],
+                    _ask_result.source_names,
+                    _ask_result.avg_similarity,
+                )
+
+                _raw_stream = _connector.chat_completion_stream(request)
+                try:
+                    async for _chunk in _raw_stream:
+                        if not _chunk or _chunk.strip() == "":
+                            continue
+                        if _chunk.startswith("data: "):
+                            _data_str = _chunk[6:].strip()
+                            if _data_str == "[DONE]":
+                                continue
+                            try:
+                                _data = json.loads(_data_str)
+                                _formatted = _response_builder.format_for_client(_data)
+                                if _formatted:
+                                    for _sse in _response_builder.buffer_content_event(
+                                        _formatted
+                                    ):
+                                        yield _sse
+                            except json.JSONDecodeError:
+                                continue
+                except Exception as _ask_err:
+                    logger.error(
+                        "[ASK_MODE] LLM stream error for tenant %s: %s",
+                        tenant_id,
+                        _ask_err,
+                        exc_info=True,
+                    )
+
+                # Flush remaining buffer
+                for _flush in _response_builder.flush_content_buffer():
+                    yield _flush
+
+                _full = _response_builder.get_full_content()
+                _elapsed = int((_ask_time.time() - _ask_start) * 1000)
+                logger.info(
+                    "[ASK_MODE] Response complete — %d chars, %d ms",
+                    len(_full),
+                    _elapsed,
+                )
+
+                # Stream end event
+                yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='ask_mode', task_response='complete', total_time_ms=_elapsed, total_chunks=1, total_characters=len(_full)))}\n\n"
+                yield "data: [DONE]\n\n"
+                return
 
             # ── Cluster 4 Stage A: Governed Planning Shell ────────────────────────────
             # planning_mode is always True — every request goes through PlanningService.
@@ -539,12 +786,10 @@ class JourneyBuilderService:
                 if explore_resp is not None:
                     if explore_resp == "yes":
                         # Clear all state for the previous journey to ensure clean slate for new journey
-                        self._active_planning_workflows.pop(tenant_id, None)
-                        self._steps_completed_per_tenant.pop(tenant_id, None)
-                        self._total_payload_steps_per_tenant.pop(tenant_id, None)
-                        self._active_temporal_workflows.pop(tenant_id, None)
+                        self._active_planning_workflows.pop(_skey, None)
+                        self._active_temporal_workflows.pop(_skey, None)
                         logger.info(
-                            f"State cleared for tenant {tenant_id} - starting fresh journey"
+                            f"State cleared for session {_skey} - starting fresh journey"
                         )
 
                         reply = (
@@ -568,8 +813,8 @@ class JourneyBuilderService:
                 # During THINKING, any user message (including form responses) should
                 # flow through to context gathering — never fire approval logic.
                 _approval_wf_id = self._extract_workflow_id_from_context(
-                    request, tenant_id
-                ) or self._active_planning_workflows.get(tenant_id)
+                    request, tenant_id, request.conversation_id
+                ) or self._active_planning_workflows.get(_skey)
                 _approval_wf_state = None
                 if _approval_wf_id:
                     try:
@@ -612,14 +857,14 @@ class JourneyBuilderService:
                 _replan_mode = False
                 if approval_intent in ("approve", "request_changes"):
                     workflow_id = self._extract_workflow_id_from_context(
-                        request, tenant_id
+                        request, tenant_id, request.conversation_id
                     )
                     if not workflow_id:
-                        workflow_id = self._active_planning_workflows.get(tenant_id)
+                        workflow_id = self._active_planning_workflows.get(_skey)
                         if workflow_id:
                             logger.info(
                                 "[PLANNING] Approval intent detected without workflow_id in "
-                                "conversation; using active tenant workflow %s",
+                                "conversation; using active session workflow %s",
                                 workflow_id,
                             )
                     if workflow_id:
@@ -818,8 +1063,8 @@ class JourneyBuilderService:
                 # If we still reach here with PLAN_READY (edge case), safety-net
                 # approve so the user can proceed rather than silently losing state.
                 _guard_wf_id = self._extract_workflow_id_from_context(
-                    request, tenant_id
-                ) or self._active_planning_workflows.get(tenant_id)
+                    request, tenant_id, request.conversation_id
+                ) or self._active_planning_workflows.get(_skey)
                 if _guard_wf_id:
                     try:
                         _guard_wf = _state_dict_to_workflow(
@@ -1209,9 +1454,9 @@ class JourneyBuilderService:
 
                 # Register active workflow only after persistence in execution service.
                 if _wf_persisted:
-                    self._active_planning_workflows[tenant_id] = wf.id
+                    self._active_planning_workflows[_skey] = wf.id
                 else:
-                    self._active_planning_workflows.pop(tenant_id, None)
+                    self._active_planning_workflows.pop(_skey, None)
 
                 _emitter = AgentActivityEmitter(
                     workflow_id=wf.id if _wf_persisted else None
@@ -1221,9 +1466,9 @@ class JourneyBuilderService:
                 if wf.state == WorkflowState.THINKING:
                     if _is_first_turn:
                         yield _emitter.thinking_started()
-                    else:
-                        # Subsequent context-gathering turn
-                        yield _emitter.thinking_in_progress()
+                    # Subsequent turns: post-stream state detection emits
+                    # thinking_in_progress after analysing the LLM output,
+                    # so we skip emitting here to avoid duplicate badges.
 
                 # Set model and inject journey_builder.md prompt.
                 # Validate against tenant allowlist if one is configured.
@@ -1581,7 +1826,7 @@ class JourneyBuilderService:
                                 journey_id=_new_result["journey_id"],
                             )
                             _wf_persisted = True
-                            self._active_planning_workflows[tenant_id] = wf.id
+                            self._active_planning_workflows[_skey] = wf.id
                             _emitter = AgentActivityEmitter(workflow_id=wf.id)
                             _wf_id_tag = f"\n<!-- workflow_id: `{wf.id}` -->"
                             yield _response_builder.format_sse_event(
@@ -1674,7 +1919,7 @@ class JourneyBuilderService:
                                     journey_id=_new_result["journey_id"],
                                 )
                                 _wf_persisted = True
-                                self._active_planning_workflows[tenant_id] = wf.id
+                                self._active_planning_workflows[_skey] = wf.id
                                 _emitter = AgentActivityEmitter(workflow_id=wf.id)
                                 _wf_id_tag = f"\n<!-- workflow_id: `{wf.id}` -->"
                                 yield _response_builder.format_sse_event(
@@ -2114,9 +2359,10 @@ class JourneyBuilderService:
                     if response.agentic_metadata:
                         response.agentic_metadata.execution_payload = execution_payload
                     # Store payload on the workflow for retrieval by the execute endpoint
+                    _skey_ns = self._session_key(tenant_id, request.conversation_id)
                     _agentic_store_wf_id = self._extract_workflow_id_from_context(
-                        request
-                    ) or self._active_planning_workflows.get(tenant_id)
+                        request, tenant_id, request.conversation_id
+                    ) or self._active_planning_workflows.get(_skey_ns)
                     if _agentic_store_wf_id:
                         try:
                             await _planning_svc.store_execution_payload(
@@ -2484,11 +2730,17 @@ class JourneyBuilderService:
         )
 
     def _extract_workflow_id_from_context(
-        self, request: ChatCompletionRequest, tenant_id: str | None = None
+        self,
+        request: ChatCompletionRequest,
+        tenant_id: str | None = None,
+        conversation_id: str | None = None,
     ) -> str | None:
-        """Find the active workflow_id for this request, scoped to the given tenant."""
+        """Find the active workflow_id for this request, scoped to the given session."""
+        session_key = (
+            self._session_key(tenant_id, conversation_id) if tenant_id else None
+        )
         return self._form_extractor.extract_workflow_id_from_context(
-            request, self._active_planning_workflows, tenant_id=tenant_id
+            request, self._active_planning_workflows, session_key=session_key
         )
 
     @staticmethod

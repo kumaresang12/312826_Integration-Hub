@@ -552,27 +552,28 @@ class FormMetadataExtractor:
         self,
         request: ChatCompletionRequest,
         active_planning_workflows: dict[str, str],
-        tenant_id: str | None = None,
+        session_key: str | None = None,
     ) -> str | None:
         """
         Find the active workflow_id for this request.
 
         Checks (in order):
-        1. In-memory tenant→workflow mapping (fastest, most reliable)
+        1. In-memory session→workflow mapping (fastest, most reliable)
         2. Conversation history scan for `wf-<hex>` in backticks or HTML comments
-           (only if tenant has an active workflow in memory)
+           (only if session has an active workflow in memory)
 
-        tenant_id is used to restrict both checks to the current tenant only,
-        preventing cross-tenant workflow ID matches in a shared service instance.
+        session_key is the composite ``tenant_id:conversation_id`` key used to
+        restrict lookups to the current chat session, preventing cross-session
+        workflow ID matches in a shared service instance.
         """
         from services.planning_service import PlanningService
 
-        # Strategy 1: Check in-memory mapping — scope to current tenant only.
-        # If tenant_id is provided, look up only that tenant's workflow so we
-        # never accidentally return another tenant's workflow ID.
+        # Strategy 1: Check in-memory mapping — scope to current session only.
+        # If session_key is provided, look up only that session's workflow so we
+        # never accidentally return another session's workflow ID.
         candidates = (
-            [(tenant_id, active_planning_workflows[tenant_id])]
-            if tenant_id and tenant_id in active_planning_workflows
+            [(session_key, active_planning_workflows[session_key])]
+            if session_key and session_key in active_planning_workflows
             else list(active_planning_workflows.items())
         )
         for tid, wid in candidates:
@@ -592,7 +593,9 @@ class FormMetadataExtractor:
         # Supports the current comment tag format:
         # <!-- workflow_id: `j-8646a107225d` -->
         # and JSON/event payload patterns containing "workflow_id".
-        tenant_wf_id = active_planning_workflows.get(tenant_id) if tenant_id else None
+        session_wf_id = (
+            active_planning_workflows.get(session_key) if session_key else None
+        )
         explicit_patterns = [
             re.compile(
                 r"<!--\s*workflow_id\s*:\s*`?([A-Za-z0-9][A-Za-z0-9_-]*)`?\s*-->",
@@ -621,18 +624,18 @@ class FormMetadataExtractor:
                 if not m:
                     continue
                 candidate = m.group(1)
-                # Prefer tenant-scoped in-memory workflow when available.
-                if tenant_wf_id:
-                    if candidate == tenant_wf_id:
+                # Prefer session-scoped in-memory workflow when available.
+                if session_wf_id:
+                    if candidate == session_wf_id:
                         return candidate
                     continue
-                # If no tenant workflow is currently tracked in memory, accept
+                # If no session workflow is currently tracked in memory, accept
                 # explicit tags from conversation history.
                 if candidate.startswith(("j-", "wf-")):
                     return candidate
 
         # Strategy 3: Legacy pattern scan for wf- IDs in assistant text.
-        if tenant_wf_id:
+        if session_wf_id:
             pattern = re.compile(r"`?(wf-[0-9a-f]{12})`?", re.IGNORECASE)
             for msg in reversed(request.messages):
                 _txt = (
@@ -642,7 +645,7 @@ class FormMetadataExtractor:
                 )
                 if msg.role == "assistant" and _txt:
                     m = pattern.search(_txt)
-                    if m and m.group(1) == tenant_wf_id:
+                    if m and m.group(1) == session_wf_id:
                         return m.group(1)
         return None
 

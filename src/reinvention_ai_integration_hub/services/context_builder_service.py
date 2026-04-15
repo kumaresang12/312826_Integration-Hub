@@ -30,6 +30,7 @@ from typing import TYPE_CHECKING, Optional
 import aiohttp
 
 from models.context_builder import (
+    AskModeResult,
     ContextBuilderConfig,
     ContextBuildResult,
     ContextSourceConfig,
@@ -348,6 +349,263 @@ class ContextBuilderService:
             method_one_retrieval=method_one_retrieval,
             source_name=source_name,
         )
+
+    # -- ask mode entry ------------------------------------------------------
+
+    async def build_ask_mode_context(
+        self,
+        *,
+        messages: list[ChatMessage],
+        subject_token: str | None = None,
+        transaction_id: str | None = None,
+        product_caller: str | None = None,
+    ) -> AskModeResult:
+        """Retrieve context from ask-mode sources for simple Q&A.
+
+        Uses the same retrieval strategy as journey context but queries only
+        sources flagged with ``askMode: true`` in the config.  Multiple
+        sources are supported and resolved by priority, just like journey
+        planning sources.
+
+        Returns an ``AskModeResult`` containing the formatted context string,
+        confidence scores (avg/max similarity), and chunk counts so the
+        caller can decide whether the retrieved context is trustworthy.
+        """
+        if not self._config.enabled:
+            return AskModeResult()
+
+        sources = self._config.ask_mode_sources()
+        if not sources:
+            logger.info("[ASK_MODE] No ask-mode sources configured")
+            return AskModeResult()
+
+        # Check if the latest user message is conversational (greeting,
+        # confirmation, etc.) — skip EM retrieval entirely for these.
+        _last_user = ""
+        for msg in reversed(messages):
+            if msg.role == "user" and msg.content:
+                _last_user = (
+                    msg.content
+                    if isinstance(msg.content, str)
+                    else " ".join(
+                        b.get("text", "")
+                        for b in msg.content
+                        if isinstance(b, dict)
+                    )
+                ).strip()
+                break
+
+        if _last_user and self.is_conversational_message(_last_user):
+            logger.info(
+                "[ASK_MODE] Conversational message detected ('%s') — skipping retrieval",
+                _last_user[:60],
+            )
+            return AskModeResult()
+
+        # For ask mode, use ONLY the last user message as the search query.
+        # Unlike journey planning (which benefits from accumulated context),
+        # ask mode handles independent questions — mixing previous messages
+        # dilutes the vector search and returns irrelevant chunks.
+        search_query = _last_user[:1000] if _last_user else ""
+        if not search_query:
+            logger.warning("[ASK_MODE] Empty search query — skipping retrieval")
+            return AskModeResult()
+
+        logger.info(
+            "[ASK_MODE] strategy=%s, sources=%s, query=%s",
+            self._config.retrieval_strategy.value,
+            [s.name for s in sources],
+            search_query[:120],
+        )
+
+        em_token = self._exchange_token(subject_token, sources)
+
+        strategy = self._config.retrieval_strategy
+        if strategy == RetrievalStrategy.UNION:
+            results = await self._retrieve_union(
+                sources, search_query, em_token, transaction_id, product_caller
+            )
+        elif strategy == RetrievalStrategy.SEQUENTIAL_FALLBACK:
+            results = await self._retrieve_sequential(
+                sources, search_query, em_token, transaction_id, product_caller
+            )
+        else:
+            results = await self._retrieve_priority(
+                sources, search_query, em_token, transaction_id, product_caller
+            )
+
+        if not results:
+            logger.info("[ASK_MODE] No context retrieved from any source")
+            return AskModeResult(search_attempted=True)
+
+        # Collect similarity scores across all chunks for confidence assessment
+        all_similarities: list[float] = []
+        total_chunks = 0
+        source_names: list[str] = []
+
+        # Format ask-mode results into a simple context block
+        parts: list[str] = ["[ASK MODE CONTEXT START]"]
+        char_budget = self._config.max_context_chars
+        chars_used = 0
+
+        for result in results:
+            if chars_used >= char_budget:
+                break
+
+            source_names.append(result.source_name)
+            source_header = (
+                f"\n--- Source: {result.source_name} "
+                f"(collection: {result.classification_context}) ---"
+            )
+            parts.append(source_header)
+            chars_used += len(source_header)
+
+            for chunk in result.chunks:
+                if chars_used >= char_budget:
+                    break
+                total_chunks += 1
+
+                # Extract similarity score from chunk metadata
+                sim = chunk.get("similarity_percentage") or chunk.get(
+                    "cosine_similarity"
+                )
+                if sim is not None:
+                    try:
+                        sim_val = float(sim)
+                        # cosine_similarity is 0-1; similarity_percentage is 0-100
+                        if sim_val <= 1.0:
+                            sim_val *= 100
+                        all_similarities.append(sim_val)
+                    except (ValueError, TypeError):
+                        pass
+
+                text = (
+                    chunk.get("chunk_text")
+                    or chunk.get("text")
+                    or chunk.get("content")
+                    or ""
+                )
+                if text:
+                    trimmed = text.strip()[: char_budget - chars_used]
+                    parts.append(trimmed)
+                    chars_used += len(trimmed)
+
+            parts.append(f"--- End Source: {result.source_name} ---")
+
+        parts.append("[ASK MODE CONTEXT END]")
+        formatted = "\n\n".join(parts)
+
+        avg_sim = (
+            sum(all_similarities) / len(all_similarities)
+            if all_similarities
+            else 0.0
+        )
+        max_sim = max(all_similarities) if all_similarities else 0.0
+
+        logger.info(
+            "[ASK_MODE] Context ready — %d source(s), %d chunks, %d chars, "
+            "avg_similarity=%.1f%%, max_similarity=%.1f%%",
+            len(results),
+            total_chunks,
+            len(formatted),
+            avg_sim,
+            max_sim,
+        )
+        return AskModeResult(
+            formatted_context=formatted,
+            has_context=True,
+            search_attempted=True,
+            avg_similarity=avg_sim,
+            max_similarity=max_sim,
+            total_chunks=total_chunks,
+            source_names=source_names,
+        )
+
+    # -- conversational message detection ------------------------------------
+
+    # Regex patterns for messages that should NOT trigger EM retrieval.
+    # Covers greetings, confirmations, rejections, thanks, and short
+    # conversational filler.  Anchored to full message (^...$) so partial
+    # matches inside real questions don't fire.
+    # Compiled once — matches greetings, confirmations, rejections, and filler
+    # phrases that should never trigger an Enterprise Memory search.
+    # Longer alternatives are listed BEFORE shorter ones to avoid the regex
+    # engine stopping at a partial match (e.g. "thank" in "thank you").
+    _CONVERSATIONAL_RE = re.compile(
+        r"^("
+        # Greetings
+        r"h(i|ey|ello|owdy|iya)(\s+there)?[!.\s]*"
+        r"|good\s*(morning|afternoon|evening|day)[!.\s]*"
+        r"|what'?s\s+up[!?\s]*"
+        r"|yo[!.\s]*"
+        # Confirmations
+        r"|y(es|ep|eah|up|a)[!.\s]*"
+        r"|sure[!.\s]*"
+        r"|ok(ay)?[!.\s]*"
+        r"|go\s+ahead[!.\s]*"
+        r"|proceed[!.\s]*"
+        r"|let'?s\s+(do\s+it|go|proceed)[!.\s]*"
+        r"|sounds?\s+good[!.\s]*"
+        r"|(that\s+)?sounds?\s+(good|great|fine)[!.\s]*"
+        r"|that'?s?\s+(fine|great|good|correct|right)[!.\s]*"
+        r"|please\s+proceed[!.\s]*"
+        r"|yes[,\s]*(please|proceed|go\s+ahead|do\s+it)[!.\s]*"
+        r"|yes[,\s]*proceed\s+with\s+.{0,60}[!.\s]*"
+        # Rejections — explicit "no, thank you" listed first (longer match wins)
+        r"|no[,.\s]+thank\s+you[!.\s]*"
+        r"|no[!.\s]*"
+        r"|nope[!.\s]*"
+        r"|not?\s+(now|yet|right\s+now|at\s+this\s+time)[!.\s]*"
+        r"|i'?m\s+(good|fine|ok(ay)?)[!.\s]*"
+        r"|never\s*mind[!.\s]*"
+        r"|cancel[!.\s]*"
+        # Thanks / closers — longer alternatives first
+        r"|thank\s+you(\s+so\s+much)?[!.\s]*"
+        r"|thanks?[!.\s]*"
+        r"|cheers[!.\s]*"
+        r"|bye[!.\s]*"
+        r"|goodbye[!.\s]*"
+        r"|see\s+you[!.\s]*"
+        r"|great[!.\s]*"
+        r"|awesome[!.\s]*"
+        r"|perfect[!.\s]*"
+        r"|cool[!.\s]*"
+        r"|got\s+it[!.\s]*"
+        r"|understood[!.\s]*"
+        r"|done[!.\s]*"
+        r"|noted[!.\s]*"
+        r"|alright[!.\s]*"
+        r")$",
+        re.IGNORECASE,
+    )
+
+    # Interrogative words that signal a real question even when the message is short.
+    _INTERROGATIVE_RE = re.compile(
+        r"\b(what|which|where|when|why|how|who|whose|whom)\b", re.IGNORECASE
+    )
+
+    @classmethod
+    def is_conversational_message(cls, text: str) -> bool:
+        """Return True if *text* is a greeting, confirmation, or short filler.
+
+        These messages should NOT be sent to Enterprise Memory for retrieval;
+        the LLM handles them with the skill instructions alone.
+
+        Two-tier check:
+        1. Word-count heuristic — very short messages (≤3 words) with no question
+           mark and no interrogative word are always treated as conversational.
+        2. Regex — exhaustive pattern list for longer filler phrases.
+        """
+        normalized = text.strip()
+        words = normalized.split()
+        # Short pillar-word / filler check (covers "No, thank you", "Ok", "Sure", …)
+        if (
+            len(words) <= 3
+            and "?" not in normalized
+            and not cls._INTERROGATIVE_RE.search(normalized)
+        ):
+            return True
+        return bool(cls._CONVERSATIONAL_RE.match(normalized))
 
     # -- search query --------------------------------------------------------
 

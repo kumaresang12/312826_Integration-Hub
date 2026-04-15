@@ -496,6 +496,7 @@ class MCPConnector:
         payload.pop("journey_builder_mode", None)
         payload.pop("planning_mode", None)
         payload.pop("chat_id", None)
+        payload.pop("ask_mode", None)
 
         # Model-specific parameter filtering
         # Claude/Anthropic models don't support several OpenAI-specific parameters.
