@@ -182,7 +182,7 @@ class ExecutionServiceClient:
             f"/v1/journeys/{journey_id}/execute/stream",
             json=body or None,
             headers=self._headers(tenant_id, token),
-            timeout=httpx.Timeout(600.0, connect=10.0),
+            timeout=httpx.Timeout(connect=10.0, read=None, write=600.0, pool=600.0),
         ) as resp:
             resp.raise_for_status()
             async for line in resp.aiter_lines():
@@ -204,7 +204,7 @@ class ExecutionServiceClient:
             "GET",
             f"/v1/journeys/{journey_id}/stream",
             headers=self._headers(tenant_id, token),
-            timeout=httpx.Timeout(600.0, connect=10.0),
+            timeout=httpx.Timeout(connect=10.0, read=None, write=600.0, pool=600.0),
         ) as resp:
             resp.raise_for_status()
             async for line in resp.aiter_lines():

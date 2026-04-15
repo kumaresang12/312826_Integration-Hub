@@ -21,11 +21,35 @@ logger = logging.getLogger(__name__)
 
 LITELLM_BASE_URL = "http://litellm-alb-16342650.us-east-1.elb.amazonaws.com"
 LITELLM_API_KEY = os.getenv("MCP_API_KEY") or os.getenv("LITELLM_API_KEY", "sk-12345")
+_DEFAULT_MCP_CONNECT_TIMEOUT_SECONDS = 10.0
+_DEFAULT_MCP_READ_TIMEOUT_SECONDS = 180.0
+_DEFAULT_MCP_WRITE_TIMEOUT_SECONDS = 60.0
+_DEFAULT_MCP_POOL_TIMEOUT_SECONDS = 60.0
 # Kept as a last-resort fallback; normal routing uses the dynamic map.
 DEFAULT_MCP_SERVER_ID = os.getenv(
     "DEFAULT_MCP_SERVER_ID",
     os.getenv("METHOD1_MCP_SERVER_ID", "eca001de-66cc-428c-91e0-17742b49d50b"),
 )
+
+
+def _read_timeout_env(name: str, default: float | None) -> float | None:
+    raw_value = os.getenv(name)
+    if raw_value is None or not raw_value.strip():
+        return default
+
+    normalized = raw_value.strip().lower()
+    if normalized in {"none", "disabled", "disable", "infinite", "inf", "0"}:
+        return None
+
+    try:
+        value = float(normalized)
+    except ValueError:
+        logger.warning(
+            "Invalid %s=%r; using default %s", name, raw_value, default
+        )
+        return default
+
+    return None if value <= 0 else value
 
 
 class MCPExecutor:
@@ -53,6 +77,20 @@ class MCPExecutor:
         self._allowed_server_ids: set[str] = (
             set(allowed_server_ids) if allowed_server_ids else set()
         )
+        self._http_timeout = httpx.Timeout(
+            connect=_read_timeout_env(
+                "MCP_CONNECT_TIMEOUT_SECONDS", _DEFAULT_MCP_CONNECT_TIMEOUT_SECONDS
+            ),
+            read=_read_timeout_env(
+                "MCP_READ_TIMEOUT_SECONDS", _DEFAULT_MCP_READ_TIMEOUT_SECONDS
+            ),
+            write=_read_timeout_env(
+                "MCP_WRITE_TIMEOUT_SECONDS", _DEFAULT_MCP_WRITE_TIMEOUT_SECONDS
+            ),
+            pool=_read_timeout_env(
+                "MCP_POOL_TIMEOUT_SECONDS", _DEFAULT_MCP_POOL_TIMEOUT_SECONDS
+            ),
+        )
 
         logger.info(
             f"MCPExecutor initialized — endpoint: {self.mcp_rest_endpoint}"
@@ -60,6 +98,13 @@ class MCPExecutor:
                 f", allowed_servers={list(self._allowed_server_ids)}"
                 if self._allowed_server_ids
                 else ""
+            )
+            + (
+                ", timeout="
+                f"connect={self._http_timeout.connect}, "
+                f"read={self._http_timeout.read}, "
+                f"write={self._http_timeout.write}, "
+                f"pool={self._http_timeout.pool}"
             )
         )
 
@@ -153,7 +198,7 @@ class MCPExecutor:
         last_error: Exception | None = None
         for attempt in range(1, max_retries + 1):
             try:
-                async with httpx.AsyncClient(timeout=30.0) as client:
+                async with httpx.AsyncClient(timeout=self._http_timeout) as client:
                     response = await client.post(
                         self.mcp_rest_endpoint, json=payload, headers=headers
                     )
@@ -210,11 +255,27 @@ class MCPExecutor:
 
                     return result
 
+            except httpx.ReadTimeout as exc:
+                last_error = exc
+                logger.warning(
+                    "[Attempt %s/%s] MCP tool '%s' timed out waiting for a response "
+                    "after read_timeout=%s seconds: %s",
+                    attempt,
+                    max_retries,
+                    tool_name,
+                    self._http_timeout.read,
+                    exc,
+                )
+                if attempt < max_retries:
+                    import asyncio as _asyncio
+
+                    await _asyncio.sleep(1.0 * attempt)
+                continue
             except Exception as exc:
                 last_error = exc
                 logger.warning(
                     f"[Attempt {attempt}/{max_retries}] "
-                    f"MCP tool '{tool_name}' call failed: {exc}"
+                    f"MCP tool '{tool_name}' call failed: {type(exc).__name__}: {exc}"
                 )
                 if attempt < max_retries:
                     import asyncio as _asyncio

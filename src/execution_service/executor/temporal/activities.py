@@ -14,6 +14,7 @@ eliminating the need for DB lookups during execution.
 
 import logging
 import os
+import json
 import time
 from datetime import datetime
 from typing import Any
@@ -136,6 +137,182 @@ def _resolve_agent_from_metadata(step: NormalizedStep) -> ResolvedAgent:
 
 # ── Tenant config cache (same tenant for all steps in one journey) ──────
 _tenant_config_cache: dict[str, Any] = {}
+
+_TEMPORAL_RESULT_MAX_BYTES = int(
+    os.getenv("EXECUTOR_TEMPORAL_RESULT_MAX_BYTES", "131072")
+)
+_TEMPORAL_RESULT_OUTPUT_MAX_CHARS = int(
+    os.getenv("EXECUTOR_TEMPORAL_RESULT_OUTPUT_MAX_CHARS", "24000")
+)
+_TEMPORAL_RESULT_STRING_MAX_CHARS = int(
+    os.getenv("EXECUTOR_TEMPORAL_RESULT_STRING_MAX_CHARS", "4000")
+)
+_TEMPORAL_RESULT_TOOL_OUTPUT_MAX_CHARS = int(
+    os.getenv("EXECUTOR_TEMPORAL_RESULT_TOOL_OUTPUT_MAX_CHARS", "2000")
+)
+_TEMPORAL_RESULT_LIST_MAX_ITEMS = int(
+    os.getenv("EXECUTOR_TEMPORAL_RESULT_LIST_MAX_ITEMS", "25")
+)
+
+
+def _estimate_json_size_bytes(value: Any) -> int:
+    return len(json.dumps(value, default=str, ensure_ascii=False).encode("utf-8"))
+
+
+def _truncate_text(value: str, max_chars: int) -> str:
+    if len(value) <= max_chars:
+        return value
+    truncated_chars = len(value) - max_chars
+    return f"{value[:max_chars]}\n...[truncated {truncated_chars} chars]"
+
+
+def _compact_value_for_temporal(
+    value: Any,
+    *,
+    max_string_chars: int,
+    max_list_items: int,
+) -> Any:
+    if isinstance(value, str):
+        return _truncate_text(value, max_string_chars)
+    if isinstance(value, list):
+        compacted = [
+            _compact_value_for_temporal(
+                item,
+                max_string_chars=max_string_chars,
+                max_list_items=max_list_items,
+            )
+            for item in value[:max_list_items]
+        ]
+        if len(value) > max_list_items:
+            compacted.append(f"...[truncated {len(value) - max_list_items} items]")
+        return compacted
+    if isinstance(value, dict):
+        return {
+            key: _compact_value_for_temporal(
+                item,
+                max_string_chars=max_string_chars,
+                max_list_items=max_list_items,
+            )
+            for key, item in value.items()
+        }
+    return value
+
+
+def _compact_output_for_temporal(output: str | None, max_chars: int) -> str | None:
+    if not output:
+        return output
+    try:
+        parsed = json.loads(output)
+    except Exception:
+        return _truncate_text(output, max_chars)
+
+    if not isinstance(parsed, dict):
+        return _truncate_text(output, max_chars)
+
+    compacted = dict(parsed)
+    for key in ("html_content", "md_content", "content", "text"):
+        if isinstance(compacted.get(key), str):
+            compacted[key] = _truncate_text(compacted[key], max_chars)
+
+    try:
+        return json.dumps(compacted, ensure_ascii=False)
+    except Exception:
+        return _truncate_text(output, max_chars)
+
+
+def _compact_metadata_for_temporal(metadata: dict[str, Any]) -> dict[str, Any]:
+    compacted = dict(metadata)
+
+    tool_chain_results = compacted.get("tool_chain_results")
+    if isinstance(tool_chain_results, list):
+        reduced_results = []
+        for entry in tool_chain_results[:_TEMPORAL_RESULT_LIST_MAX_ITEMS]:
+            if not isinstance(entry, dict):
+                reduced_results.append(entry)
+                continue
+            reduced_entry = {
+                "step_id": entry.get("step_id"),
+                "tool_name": entry.get("tool_name"),
+                "tool_index": entry.get("tool_index"),
+                "total_tools": entry.get("total_tools"),
+                "tool_status": entry.get("tool_status"),
+                "image_url": entry.get("image_url"),
+            }
+            if isinstance(entry.get("tool_output"), str):
+                reduced_entry["tool_output"] = _truncate_text(
+                    entry["tool_output"], _TEMPORAL_RESULT_TOOL_OUTPUT_MAX_CHARS
+                )
+            reduced_results.append(reduced_entry)
+        if len(tool_chain_results) > _TEMPORAL_RESULT_LIST_MAX_ITEMS:
+            reduced_results.append(
+                f"...[truncated {len(tool_chain_results) - _TEMPORAL_RESULT_LIST_MAX_ITEMS} tool results]"
+            )
+        compacted["tool_chain_results"] = reduced_results
+
+    tool_raw_results = compacted.get("tool_raw_results")
+    if isinstance(tool_raw_results, list):
+        compacted["tool_raw_results"] = _compact_value_for_temporal(
+            tool_raw_results,
+            max_string_chars=_TEMPORAL_RESULT_STRING_MAX_CHARS,
+            max_list_items=min(_TEMPORAL_RESULT_LIST_MAX_ITEMS, 10),
+        )
+
+    return _compact_value_for_temporal(
+        compacted,
+        max_string_chars=_TEMPORAL_RESULT_STRING_MAX_CHARS,
+        max_list_items=_TEMPORAL_RESULT_LIST_MAX_ITEMS,
+    )
+
+
+def _serialize_step_result_for_temporal(result: StepResult) -> dict[str, Any]:
+    payload = result.model_dump(mode="json")
+    original_size = _estimate_json_size_bytes(payload)
+    if original_size <= _TEMPORAL_RESULT_MAX_BYTES:
+        return payload
+
+    compacted = dict(payload)
+    compacted["output"] = _compact_output_for_temporal(
+        compacted.get("output"), _TEMPORAL_RESULT_OUTPUT_MAX_CHARS
+    )
+
+    metadata = compacted.get("metadata")
+    if isinstance(metadata, dict):
+        compacted["metadata"] = _compact_metadata_for_temporal(metadata)
+    else:
+        compacted["metadata"] = {}
+
+    compacted_size = _estimate_json_size_bytes(compacted)
+    if compacted_size > _TEMPORAL_RESULT_MAX_BYTES:
+        compacted["output"] = _compact_output_for_temporal(compacted.get("output"), 8000)
+        compacted["metadata"] = {
+            "temporal_payload_compacted": True,
+            "temporal_original_size_bytes": original_size,
+            "agent_name": payload.get("metadata", {}).get("agent_name")
+            if isinstance(payload.get("metadata"), dict)
+            else None,
+            "agent_provider": payload.get("metadata", {}).get("agent_provider")
+            if isinstance(payload.get("metadata"), dict)
+            else None,
+            "model": payload.get("metadata", {}).get("model")
+            if isinstance(payload.get("metadata"), dict)
+            else None,
+            "image_url": payload.get("metadata", {}).get("image_url")
+            if isinstance(payload.get("metadata"), dict)
+            else None,
+        }
+
+    compacted.setdefault("metadata", {})
+    if isinstance(compacted["metadata"], dict):
+        compacted["metadata"]["temporal_payload_compacted"] = True
+        compacted["metadata"]["temporal_original_size_bytes"] = original_size
+
+    logger.warning(
+        "Compacted Temporal step result payload for step %s from %s bytes to %s bytes",
+        payload.get("step_id"),
+        original_size,
+        _estimate_json_size_bytes(compacted),
+    )
+    return compacted
 
 
 def _get_tenant_config(tenant_id: str):
@@ -307,7 +484,7 @@ async def resolve_and_execute_step(
         )
 
         # 6. Serialize result for Temporal
-        return result.model_dump(mode="json")
+        return _serialize_step_result_for_temporal(result)
 
     except Exception as e:
         duration_ms = int((time.time() - start_time) * 1000)
