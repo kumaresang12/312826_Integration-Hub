@@ -311,6 +311,31 @@ class JourneyBuilderService:
                     if _proj_doc_ctx:
                         DocumentProcessor.inject_journey_context(request, _proj_doc_ctx)
 
+            # ── Chat Context: parse, clean, retrieve & inject uploaded docs ──
+            _chat_ctx = ContextBuilderService.parse_chat_context(request.messages)
+            if _chat_ctx:
+                for _msg in request.messages:
+                    if (
+                        _msg.role == "user"
+                        and isinstance(_msg.content, str)
+                        and "<!-- CHAT_CONTEXT" in _msg.content
+                    ):
+                        _msg.content = ContextBuilderService.clean_chat_context_from_content(
+                            _msg.content
+                        )
+                if _chat_ctx.documents:
+                    _chat_doc_ctx = (
+                        await self._context_builder.retrieve_chat_documents(
+                            _chat_ctx,
+                            request.messages,
+                            subject_token=subject_token,
+                            transaction_id=transaction_id,
+                            product_caller=product_caller,
+                        )
+                    )
+                    if _chat_doc_ctx:
+                        DocumentProcessor.inject_journey_context(request, _chat_doc_ctx)
+
             # ✅ Process documents if provided - retrieve from third-party API and inject
             # Pass tenant_config so document service can use tenant's LiteLLM for summarization
             documents_processed = await self._process_documents(
@@ -471,6 +496,23 @@ class JourneyBuilderService:
                     )
                 request.model = chosen_model
 
+                # ── Chat Context: clean block from user messages (ask mode) ──
+                # The CHAT_CONTEXT block must be stripped before the skill is
+                # injected so it doesn't pollute the search query or LLM input.
+                # Document retrieval is skipped in ask mode — EM ARC sources
+                # serve as the knowledge base instead.
+                _chat_ctx_ask = ContextBuilderService.parse_chat_context(request.messages)
+                if _chat_ctx_ask:
+                    for _msg in request.messages:
+                        if (
+                            _msg.role == "user"
+                            and isinstance(_msg.content, str)
+                            and "<!-- CHAT_CONTEXT" in _msg.content
+                        ):
+                            _msg.content = ContextBuilderService.clean_chat_context_from_content(
+                                _msg.content
+                            )
+
                 # Inject ask_mode.md skill FIRST — REPLACE any existing system
                 # message entirely so the journey-builder instructions are not
                 # visible to the model in ask mode.
@@ -611,6 +653,9 @@ class JourneyBuilderService:
                 #                                           + show source badge
                 #   answer_source == "conversational"     → render markdown
                 #                                           (no badge — greeting/filler)
+                # ``entities`` carries typed components (link/video/contact/
+                # client_story/description) so Canvas can render structured UI
+                # cards without parsing the LLM text.
                 _ask_context_event = {
                     "type": "event",
                     "eventName": "ask_mode_context",
@@ -625,6 +670,7 @@ class JourneyBuilderService:
                         "avg_similarity": round(_ask_result.avg_similarity, 1),
                         "max_similarity": round(_ask_result.max_similarity, 1),
                         "total_chunks": _ask_result.total_chunks,
+                        "entities": _ask_result.entities,
                     },
                 }
                 yield f"data: {json.dumps(_ask_context_event)}\n\n"
@@ -1618,6 +1664,37 @@ class JourneyBuilderService:
                             logger.info(
                                 "[PROJECT_CONTEXT] Project document context injected — %d chars",
                                 len(_proj_doc_ctx),
+                            )
+
+                # ── Chat Context: parse, clean, retrieve & inject uploaded docs ──
+                _chat_ctx = ContextBuilderService.parse_chat_context(request.messages)
+                if _chat_ctx:
+                    for _msg in request.messages:
+                        if (
+                            _msg.role == "user"
+                            and isinstance(_msg.content, str)
+                            and "<!-- CHAT_CONTEXT" in _msg.content
+                        ):
+                            _msg.content = ContextBuilderService.clean_chat_context_from_content(
+                                _msg.content
+                            )
+                    if _chat_ctx.documents:
+                        _chat_doc_ctx = (
+                            await self._context_builder.retrieve_chat_documents(
+                                _chat_ctx,
+                                request.messages,
+                                subject_token=subject_token,
+                                transaction_id=transaction_id,
+                                product_caller=product_caller,
+                            )
+                        )
+                        if _chat_doc_ctx:
+                            DocumentProcessor.inject_journey_context(
+                                request, _chat_doc_ctx
+                            )
+                            logger.info(
+                                "[CHAT_CONTEXT] Chat document context injected — %d chars",
+                                len(_chat_doc_ctx),
                             )
 
                 # ── Context Builder: retrieve journey context from Enterprise Memory ──

@@ -109,6 +109,10 @@ class EnterpriseMemorySourceConfig(BaseModel):
         default=False,
         description="When True, indicates this is a Method One retrieval source.",
     )
+    arc_retrieval: bool = Field(
+        default=False,
+        description="When True, the EM API is called with arc_retrieval=true to enable ARC entity resolution (companion_summary + companion_data).",
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -260,6 +264,13 @@ class ContextBuilderConfig(BaseModel):
             "Not subject to retrieval strategy or priority ordering."
         ),
     )
+    chat_context: ProjectContextConfig = Field(
+        default_factory=ProjectContextConfig,
+        description=(
+            "Chat-level context config for user-uploaded documents from the chat panel. "
+            "Independent collection, chunk_limit, and similarity settings from project_context."
+        ),
+    )
 
     def sources_for_phase(self, phase: JourneyPhase) -> list[ContextSourceConfig]:
         """Return enabled sources applicable to *phase*, sorted by priority.
@@ -316,6 +327,19 @@ class ProjectContext(BaseModel):
     )
 
 
+class ChatContext(BaseModel):
+    """Parsed chat context from the UI/client ``<!-- CHAT_CONTEXT -->`` block.
+
+    Carries user-uploaded documents scoped to the current chat session.
+    Unlike ProjectContext, it has no project metadata — only document references.
+    """
+
+    documents: list[ProjectDocument] = Field(
+        default_factory=list,
+        description="Documents uploaded in the chat panel (with ingestion IDs).",
+    )
+
+
 class RetrievedContext(BaseModel):
     """Result of a single Enterprise Memory retrieval call."""
 
@@ -326,6 +350,8 @@ class RetrievedContext(BaseModel):
     search_query: str = ""
     requires_synthesis: bool = False
     error: str | None = None
+    # ARC entity results — each has companion_summary, companion_data, entity_type, etc.
+    entities: list[dict[str, Any]] = Field(default_factory=list)
     # Method One specific fields from Enterprise Memory response
     llm_response: str | None = None
     selected_sa: str | None = None
@@ -354,3 +380,7 @@ class AskModeResult(BaseModel):
     max_similarity: float = 0.0
     total_chunks: int = 0
     source_names: list[str] = Field(default_factory=list)
+    # Raw ARC entities forwarded as-is from EM response.
+    # Each entry is the full entity object including companion_data, companion_summary, etc.
+    # Canvas is responsible for rendering — no IH-side classification applied.
+    entities: list[dict[str, Any]] = Field(default_factory=list)
