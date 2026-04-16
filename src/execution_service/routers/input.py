@@ -10,6 +10,7 @@ from typing import Any
 from auth import TokenClaims, get_token_claims
 from fastapi import APIRouter, Depends, Header, HTTPException
 
+from execution_service.executor.hitl_detector import HITLScenario
 from execution_service.models.requests import SendJourneyInputRequest
 from execution_service.models.responses import SendInputResponse
 from execution_service.routers.journeys import _get_journey_store
@@ -18,6 +19,40 @@ from execution_service.routers.execute import _get_execution_client
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/v1/journeys", tags=["input"])
+
+
+def _extract_selected_value(selection: Any) -> Any:
+    if isinstance(selection, dict):
+        if "value" in selection:
+            return selection["value"]
+        if "selected_value" in selection:
+            return selection["selected_value"]
+    return selection
+
+
+def _normalize_hitl_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    normalized = dict(payload)
+    if normalized.get("scenario") != HITLScenario.MISSING_INPUT:
+        return normalized
+
+    provided_inputs = normalized.get("provided_inputs")
+    merged_inputs: dict[str, Any] = dict(provided_inputs) if isinstance(provided_inputs, dict) else {}
+
+    for key in ("selected_suggestions", "selected_values"):
+        selected = normalized.get(key)
+        if isinstance(selected, dict):
+            for field_name, selection in selected.items():
+                merged_inputs[field_name] = _extract_selected_value(selection)
+
+    for key in ("free_text_inputs", "user_inputs"):
+        free_text = normalized.get(key)
+        if isinstance(free_text, dict):
+            merged_inputs.update(free_text)
+
+    if merged_inputs:
+        normalized["provided_inputs"] = merged_inputs
+
+    return normalized
 
 
 @router.post("/{journey_id}/input", response_model=SendInputResponse)
@@ -62,6 +97,7 @@ async def send_journey_input(
                     "step_id": request.step_id,
                     **request.payload,
                 }
+                hitl_payload = _normalize_hitl_payload(hitl_payload)
                 if request.comment:
                     hitl_payload["comment"] = request.comment
                 await client.send_hitl_tool_response(

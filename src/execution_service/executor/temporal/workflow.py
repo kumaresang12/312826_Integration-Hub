@@ -23,9 +23,11 @@ from temporalio.exceptions import ApplicationError
 # Default to 1 (sequential) because agent backend cannot handle concurrency
 MAX_CONCURRENT_ACTIVITIES = int(os.getenv("EXECUTOR_MAX_CONCURRENT_ACTIVITIES", "1"))
 QUERY_EVENT_BATCH_SIZE = int(os.getenv("EXECUTOR_TEMPORAL_QUERY_EVENT_BATCH_SIZE", "50"))
-QUERY_EVENT_MAX_CHARS = int(os.getenv("EXECUTOR_TEMPORAL_QUERY_EVENT_MAX_CHARS", "24000"))
+QUERY_EVENT_MAX_CHARS = int(
+    os.getenv("EXECUTOR_TEMPORAL_QUERY_EVENT_MAX_CHARS", "1048576")
+)
 QUERY_EVENT_STRING_MAX_CHARS = int(
-    os.getenv("EXECUTOR_TEMPORAL_QUERY_EVENT_STRING_MAX_CHARS", "4000")
+    os.getenv("EXECUTOR_TEMPORAL_QUERY_EVENT_STRING_MAX_CHARS", "1048576")
 )
 
 # Activities are imported for type reference only in workflow code.
@@ -517,6 +519,10 @@ class JourneyExecutionWorkflow:
 
     @classmethod
     def _compact_event_for_query(cls, event: dict[str, Any]) -> dict[str, Any]:
+        serialized = json.dumps(event, default=str, sort_keys=True)
+        if len(serialized) <= QUERY_EVENT_MAX_CHARS:
+            return event
+
         compact_event = cls._compact_value_for_query(event, QUERY_EVENT_STRING_MAX_CHARS)
         serialized = json.dumps(compact_event, default=str, sort_keys=True)
         if len(serialized) <= QUERY_EVENT_MAX_CHARS:
@@ -526,17 +532,17 @@ class JourneyExecutionWorkflow:
         if isinstance(compact_result, dict):
             output = compact_result.get("output")
             if isinstance(output, str):
-                compact_result["output"] = cls._truncate_text(output, 1500)
+                compact_result["output"] = cls._truncate_text(output, 24000)
             metadata = compact_result.get("metadata")
             if isinstance(metadata, dict):
-                compact_result["metadata"] = cls._compact_value_for_query(metadata, 1000)
+                compact_result["metadata"] = cls._compact_value_for_query(metadata, 4000)
 
         hitl_context = compact_event.get("hitl_context")
         if isinstance(hitl_context, dict):
             tool_output = hitl_context.get("tool_output")
             if isinstance(tool_output, str):
-                hitl_context["tool_output"] = cls._truncate_text(tool_output, 2000)
-            compact_event["hitl_context"] = cls._compact_value_for_query(hitl_context, 1000)
+                hitl_context["tool_output"] = cls._truncate_text(tool_output, 24000)
+            compact_event["hitl_context"] = cls._compact_value_for_query(hitl_context, 4000)
 
         step = compact_event.get("step")
         if isinstance(step, dict):

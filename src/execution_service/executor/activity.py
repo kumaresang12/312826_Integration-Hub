@@ -48,6 +48,18 @@ _RAW_TOOL_CONTEXT_BUDGET_CHARS = 24000
 _RAW_TOOL_SECTION_BUDGET_CHARS = 6000
 _RAW_TOOL_MIN_SECTION_CHARS = 800
 _PAYLOAD_GENERATION_MAX_TOKENS = 1024
+_TOOL_RESULT_SIGNAL_MAX_BYTES = int(
+    os.getenv("EXECUTOR_TEMPORAL_TOOL_RESULT_SIGNAL_MAX_BYTES", "1048576")
+)
+_TOOL_RESULT_SIGNAL_STRING_MAX_CHARS = int(
+    os.getenv("EXECUTOR_TEMPORAL_TOOL_RESULT_SIGNAL_STRING_MAX_CHARS", "2400000")
+)
+_TOOL_RESULT_SIGNAL_OUTPUT_MAX_CHARS = int(
+    os.getenv("EXECUTOR_TEMPORAL_TOOL_RESULT_SIGNAL_OUTPUT_MAX_CHARS", "1048576")
+)
+_TOOL_RESULT_SIGNAL_LIST_MAX_ITEMS = int(
+    os.getenv("EXECUTOR_TEMPORAL_TOOL_RESULT_SIGNAL_LIST_MAX_ITEMS", "20")
+)
 
 
 def _serialize_mcp_raw_output(result: Any) -> str:
@@ -60,6 +72,124 @@ def _serialize_mcp_raw_output(result: Any) -> str:
         return json.dumps(result, ensure_ascii=False, default=str, indent=2)
     except Exception:
         return str(result)
+
+
+def _normalize_hitl_suggestions(raw_suggestions: Any) -> list[dict[str, Any]]:
+    """Normalize LLM suggestion output into a stable list of suggestion dicts."""
+    if not isinstance(raw_suggestions, list):
+        return []
+
+    normalized: list[dict[str, Any]] = []
+    for item in raw_suggestions:
+        if isinstance(item, dict):
+            value = item.get("value")
+            if value is None:
+                continue
+            normalized.append(
+                {
+                    "label": item.get("label") or str(value),
+                    "value": value,
+                    "reason": item.get("reason", ""),
+                }
+            )
+        elif item is not None:
+            normalized.append(
+                {
+                    "label": str(item),
+                    "value": item,
+                    "reason": "",
+                }
+            )
+
+    return normalized
+
+
+def _estimate_json_size_bytes(value: Any) -> int:
+    return len(json.dumps(value, default=str, ensure_ascii=False).encode("utf-8"))
+
+
+def _clip_signal_text(text: str, limit: int) -> str:
+    if limit <= 0:
+        return ""
+    if len(text) <= limit:
+        return text
+    if limit <= 40:
+        return text[:limit]
+    head = max(20, int(limit * 0.7))
+    tail = max(10, limit - head - 17)
+    return f"{text[:head]}\n... [truncated] ...\n{text[-tail:]}"
+
+
+def _compact_value_for_signal(
+    value: Any,
+    *,
+    max_string_chars: int,
+    max_list_items: int,
+) -> Any:
+    if isinstance(value, str):
+        return _clip_signal_text(value, max_string_chars)
+    if isinstance(value, list):
+        compacted = [
+            _compact_value_for_signal(
+                item,
+                max_string_chars=max_string_chars,
+                max_list_items=max_list_items,
+            )
+            for item in value[:max_list_items]
+        ]
+        if len(value) > max_list_items:
+            compacted.append(f"...[truncated {len(value) - max_list_items} items]")
+        return compacted
+    if isinstance(value, dict):
+        return {
+            key: _compact_value_for_signal(
+                item,
+                max_string_chars=max_string_chars,
+                max_list_items=max_list_items,
+            )
+            for key, item in value.items()
+        }
+    return value
+
+
+def _build_tool_result_signal_payload(tool_result_entry: dict[str, Any]) -> dict[str, Any]:
+    """Return a signal-safe checkpoint payload for real-time tool-result updates."""
+    signal_payload = dict(tool_result_entry)
+
+    raw_result = signal_payload.get("raw_result")
+    if raw_result is not None:
+        signal_payload["raw_result"] = _compact_value_for_signal(
+            raw_result,
+            max_string_chars=_TOOL_RESULT_SIGNAL_STRING_MAX_CHARS,
+            max_list_items=_TOOL_RESULT_SIGNAL_LIST_MAX_ITEMS,
+        )
+
+    if _estimate_json_size_bytes(signal_payload) <= _TOOL_RESULT_SIGNAL_MAX_BYTES:
+        return signal_payload
+
+    signal_payload["signal_payload_compacted"] = True
+    signal_payload.pop("raw_result", None)
+    if _estimate_json_size_bytes(signal_payload) <= _TOOL_RESULT_SIGNAL_MAX_BYTES:
+        return signal_payload
+
+    tool_output = signal_payload.get("tool_output")
+    if isinstance(tool_output, str):
+        signal_payload["tool_output"] = _clip_signal_text(
+            tool_output,
+            _TOOL_RESULT_SIGNAL_OUTPUT_MAX_CHARS,
+        )
+        if _estimate_json_size_bytes(signal_payload) <= _TOOL_RESULT_SIGNAL_MAX_BYTES:
+            return signal_payload
+
+    budget = max(1024, _TOOL_RESULT_SIGNAL_OUTPUT_MAX_CHARS // 2)
+    if isinstance(signal_payload.get("tool_output"), str):
+        while budget >= 1024:
+            signal_payload["tool_output"] = _clip_signal_text(tool_output, budget)
+            if _estimate_json_size_bytes(signal_payload) <= _TOOL_RESULT_SIGNAL_MAX_BYTES:
+                return signal_payload
+            budget //= 2
+
+    return signal_payload
 
 
 # ======================================================================
@@ -1284,7 +1414,14 @@ class ExecuteStepActivity(Activity):
         _signal_tool_result = context.metadata.get("_signal_tool_result")
         if _signal_tool_result and total_tools > 1:
             try:
-                await _signal_tool_result(tool_result_entry)
+                signal_payload = _build_tool_result_signal_payload(tool_result_entry)
+                if signal_payload.get("signal_payload_compacted"):
+                    logger.info(
+                        f"[MCP-EXEC] Compacted tool result signal payload for "
+                        f"'{tool_name}' step {context.step.step_id} "
+                        f"to {_estimate_json_size_bytes(signal_payload)} bytes"
+                    )
+                await _signal_tool_result(signal_payload)
             except Exception as _sig_err:
                 logger.warning(
                     f"[MCP-EXEC] Tool result signal failed (non-fatal): {_sig_err}"
@@ -1450,6 +1587,8 @@ class ExecuteStepActivity(Activity):
                 "generateImageUrl",
             }
             llm_missing_fields: list[dict] = []
+            llm_should_skip = False
+            llm_skip_reason: str | None = None
 
             if current_tool not in _HEURISTIC_ONLY_TOOLS and tool_schema is not None:
                 payload_result = await self._llm_analyze_tool_payload(
@@ -1462,6 +1601,8 @@ class ExecuteStepActivity(Activity):
                 )
                 preliminary_args = payload_result["arguments"]
                 llm_missing_fields = payload_result.get("missing_fields", [])
+                llm_should_skip = bool(payload_result.get("should_skip", False))
+                llm_skip_reason = payload_result.get("skip_reason")
             else:
                 # Heuristic-only tools or no schema — use existing builder
                 preliminary_args = await self._build_tool_arguments(
@@ -1471,6 +1612,27 @@ class ExecuteStepActivity(Activity):
                     step=step,
                     previous_results=chain_context,
                 )
+
+            if llm_should_skip:
+                logger.info(
+                    f"[MCP-EXEC] Auto-skipping tool '{current_tool}' based on LLM analysis: "
+                    f"{llm_skip_reason or 'tool not required'}"
+                )
+                await self._emit_tool_chain_result(
+                    context,
+                    {
+                        "step_id": context.step.step_id,
+                        "tool_name": current_tool,
+                        "tool_index": idx,
+                        "total_tools": len(tool_chain),
+                        "tool_output": "",
+                        "tool_status": "skipped",
+                        "skip_reason": llm_skip_reason
+                        or "Tool not required for current context.",
+                    },
+                    extra_metadata,
+                )
+                continue
 
             # Inject list-selection value into args if applicable
             if selected_value is not None and not isinstance(selected_value, (dict, list)):
@@ -2641,7 +2803,9 @@ class ExecuteStepActivity(Activity):
                 "missing_fields": [
                     {"name": "...", "type": "...", "description": "...", "reason": "..."},
                     ...
-                ]
+                ],
+                "should_skip": <bool>,
+                "skip_reason": <str | null>,
             }
 
         On any LLM failure, falls back to the heuristic _build_tool_arguments
@@ -2649,7 +2813,12 @@ class ExecuteStepActivity(Activity):
         check in HITLDetector.detect() still catches gaps).
         """
         if not tool_schema:
-            return {"arguments": {}, "missing_fields": []}
+            return {
+                "arguments": {},
+                "missing_fields": [],
+                "should_skip": False,
+                "skip_reason": None,
+            }
 
         schema_str = json.dumps(tool_schema, indent=2)
         raw_outputs = self._extract_raw_tool_outputs(
@@ -2707,7 +2876,7 @@ class ExecuteStepActivity(Activity):
             [
                 "",
                 "Analyze the tool schema and all available context above, then "
-                "respond with a JSON object containing exactly TWO keys:",
+                "respond with a JSON object containing exactly FOUR keys:",
                 "",
                 '1. "arguments": An object with all fields you CAN confidently fill '
                 "from the context provided above.",
@@ -2725,6 +2894,15 @@ class ExecuteStepActivity(Activity):
                 '   - "type": the field type from the schema',
                 '   - "description": the field description from the schema',
                 '   - "reason": a brief explanation of why you cannot fill this field',
+                '   - "suggestions": an optional array of 0-5 candidate values from the '
+                "available context only. Each suggestion should be an object with ",
+                '     "label", "value", and optional "reason".',
+                '   - "allow_free_text": optional boolean. Use true unless the field '
+                "must be chosen from a constrained set.",
+                "",
+                '3. "should_skip": true when the tool is NOT required based on the '
+                "available context and should be skipped instead of asking the user for input.",
+                '4. "skip_reason": a short explanation when should_skip=true, otherwise null.',
                 "",
                 "Rules:",
                 "- NEVER invent, guess, or hallucinate values for required fields.",
@@ -2732,8 +2910,12 @@ class ExecuteStepActivity(Activity):
                 "put it in arguments.",
                 "- If a required field's value is NOT available in the context, "
                 "put it in missing_fields.",
+                "- If the tool is not applicable or not required based on the current context, set should_skip=true, set skip_reason, and return empty arguments and empty missing_fields.",
+                "- Do NOT ask for human input when the correct action is to skip the tool.",
                 "- Optional fields you cannot fill should simply be omitted — "
                 "do NOT put them in missing_fields.",
+                "- Suggestions must come only from the provided context or from schema enum values.",
+                "- If no credible suggestions exist, return an empty suggestions array [].",
                 "- If the missing_fields array is empty (all required fields can be "
                 "filled), return an empty array [].",
                 "- Output raw JSON only — no markdown fences, no comments, no "
@@ -2746,12 +2928,13 @@ class ExecuteStepActivity(Activity):
             "Given a tool's JSON schema, its description, and all available "
             "context (previous tool outputs, step description), you must: "
             "1) Fill argument fields with values extracted from the provided "
-            "context, and 2) Identify REQUIRED arguments that need human input "
-            "because the values are not available in the context. "
+            "context, 2) Identify REQUIRED arguments that need human input "
+            "because the values are not available in the context, and 3) detect when "
+            "the tool should be skipped entirely because it is not applicable or not required. "
             "Use the tool description to infer dependencies on specific previous tool outputs, "
             "and prefer the matching tool sections in the provided context. "
-            "Respond with a JSON object containing 'arguments' and "
-            "'missing_fields' keys. NEVER invent values — accuracy is "
+            "Respond with a JSON object containing 'arguments', "
+            "'missing_fields', 'should_skip', and 'skip_reason' keys. NEVER invent values — accuracy is "
             "critical. Output only raw JSON."
         )
 
@@ -2800,11 +2983,27 @@ class ExecuteStepActivity(Activity):
 
             arguments = parsed.get("arguments", {})
             missing_fields = parsed.get("missing_fields", [])
+            should_skip = bool(parsed.get("should_skip", False))
+            skip_reason = parsed.get("skip_reason")
 
             if not isinstance(arguments, dict):
                 arguments = {}
             if not isinstance(missing_fields, list):
                 missing_fields = []
+            if skip_reason is not None and not isinstance(skip_reason, str):
+                skip_reason = str(skip_reason)
+
+            if should_skip:
+                logger.info(
+                    f"[MCP-EXEC] LLM marked '{tool_name}' as skippable: "
+                    f"{skip_reason or 'no reason provided'}"
+                )
+                return {
+                    "arguments": {},
+                    "missing_fields": [],
+                    "should_skip": True,
+                    "skip_reason": skip_reason or "Tool not required for current context.",
+                }
 
             # Filter arguments to match schema-allowed keys and types
             arguments = self._filter_args_to_schema(arguments, tool_schema, tool_name)
@@ -2822,8 +3021,23 @@ class ExecuteStepActivity(Activity):
                     prop = properties.get(mf["name"], {})
                     mf.setdefault("type", prop.get("type", "string"))
                     mf.setdefault("description", prop.get("description", ""))
+                    mf["suggestions"] = _normalize_hitl_suggestions(
+                        mf.get("suggestions", [])
+                    )
+                    mf["allow_free_text"] = bool(
+                        mf.get("allow_free_text", not bool(prop.get("enum")))
+                    )
                     if prop.get("enum"):
                         mf["enum"] = prop["enum"]
+                        if not mf["suggestions"]:
+                            mf["suggestions"] = [
+                                {
+                                    "label": str(option),
+                                    "value": option,
+                                    "reason": "Allowed enum value",
+                                }
+                                for option in prop["enum"]
+                            ]
                     valid_missing.append(mf)
 
             logger.info(
@@ -2832,7 +3046,12 @@ class ExecuteStepActivity(Activity):
                 f"missing={[m['name'] for m in valid_missing]}"
             )
 
-            return {"arguments": arguments, "missing_fields": valid_missing}
+            return {
+                "arguments": arguments,
+                "missing_fields": valid_missing,
+                "should_skip": False,
+                "skip_reason": None,
+            }
 
         except Exception as exc:
             logger.warning(
@@ -2847,7 +3066,12 @@ class ExecuteStepActivity(Activity):
                 step=step,
                 previous_results=previous_results,
             )
-            return {"arguments": fallback_args, "missing_fields": []}
+            return {
+                "arguments": fallback_args,
+                "missing_fields": [],
+                "should_skip": False,
+                "skip_reason": None,
+            }
 
     # ------------------------------------------------------------------
     # LLM-driven mapping of HITL-provided values to schema fields
