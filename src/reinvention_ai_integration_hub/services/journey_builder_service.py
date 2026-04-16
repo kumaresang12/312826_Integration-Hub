@@ -1838,8 +1838,45 @@ class JourneyBuilderService:
                                 wf.id,
                             )
                             # Go directly to Awaiting Review (no Planning/Plan Ready SSE)
+                            # Derive conversation_title: prefer LLM-emitted ConversationTitle,
+                            # fall back to SA slug (Method1) or skip (LLM-generated plans).
+                            _conv_title: str | None = None
+                            _llm_title_event = self._extract_conversation_title(_full_content)
+                            if _llm_title_event:
+                                _conv_title = _llm_title_event.get("title")
+                                logger.info(
+                                    "[CONV_TITLE] Workflow %s — title from LLM ConversationTitle: %r",
+                                    wf.id,
+                                    _conv_title,
+                                )
+                            elif (
+                                _context_result is not None
+                                and _context_result.selected_sa
+                            ):
+                                _conv_title = self._sa_slug_to_title(
+                                    _context_result.selected_sa
+                                )
+                                logger.info(
+                                    "[CONV_TITLE] Workflow %s — title from SA slug %r: %r",
+                                    wf.id,
+                                    _context_result.selected_sa,
+                                    _conv_title,
+                                )
+                            else:
+                                logger.info(
+                                    "[CONV_TITLE] Workflow %s — no title source available "
+                                    "(no LLM ConversationTitle, no SA slug); omitting from event",
+                                    wf.id,
+                                )
                             yield _emitter.awaiting_review_started(
-                                message="Your Proposed Journey Plan is ready for review"
+                                message="Your Proposed Journey Plan is ready for review",
+                                conversation_title=_conv_title,
+                            )
+                            logger.info(
+                                "[CONV_TITLE] Workflow %s — awaiting_review_started emitted "
+                                "with conversation_title=%r",
+                                wf.id,
+                                _conv_title,
                             )
                             _eval_phase = EvaluationPhase.REFINED
                             _eval_pending = True
@@ -2716,6 +2753,15 @@ class JourneyBuilderService:
     def _extract_conversation_title(self, content: str) -> dict | None:
         """Extract CONVERSATION_TITLE metadata from LLM response content."""
         return self._form_extractor.extract_conversation_title(content)
+
+    @staticmethod
+    def _sa_slug_to_title(slug: str) -> str:
+        """Convert a Standard Approach slug to a human-readable title.
+
+        E.g. 'product-lifecycle-management-transformation'
+             → 'Product Lifecycle Management Transformation'
+        """
+        return " ".join(word.capitalize() for word in slug.replace("-", " ").split())
 
     async def _emit_proven_journey_preview(
         self,
