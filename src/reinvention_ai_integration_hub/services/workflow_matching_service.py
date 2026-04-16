@@ -75,6 +75,8 @@ class WorkflowMatchingService:
         agent = match.agent
         return {
             "phase": match.step.phase,
+            "subphase": match.step.subphase,
+            "subphase_description": match.step.subphase_description,
             "stepNumber": match.step.step_number,
             "stepName": match.step.name,
             "matchedAgentId": agent.agent_id if agent else None,
@@ -212,6 +214,8 @@ class WorkflowMatchingService:
             "matches": [
                 {
                     "phase": match.step.phase,
+                    "subphase": match.step.subphase,
+                    "subphase_description": match.step.subphase_description,
                     "stepNumber": match.step.step_number,
                     "stepName": match.step.name,
                     "stepDescription": match.step.description,
@@ -264,6 +268,8 @@ class WorkflowMatchingService:
             "matches": [
                 {
                     "phase": match.step.phase,
+                    "subphase": match.step.subphase,
+                    "subphase_description": match.step.subphase_description,
                     "stepNumber": match.step.step_number,
                     "stepName": match.step.name,
                     "stepDescription": match.step.description,

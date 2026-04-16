@@ -124,6 +124,22 @@ class WorkflowPlanParser:
                     ).strip()
                     or None
                 ),
+                subphase=(
+                    str(
+                        item.get("Subphase")
+                        or item.get("subphase")
+                        or ""
+                    ).strip()
+                    or None
+                ),
+                subphase_description=(
+                    str(
+                        item.get("Subphase_Description")
+                        or item.get("subphase_description")
+                        or ""
+                    ).strip()
+                    or None
+                ),
             )
 
             raw_dependency_refs = self._split_dependency_references(
@@ -211,6 +227,8 @@ class WorkflowPlanParser:
                     steps_array.append(
                         {
                             "Phase": phase.phase_name,
+                            "Subphase": task.subphase,
+                            "Subphase_Description": task.subphase_description,
                             "Step No.": task.step_number or f"Step: {step_counter}",
                             "Step Name": task.step_name,
                             "Description": task.step_description or task.step_name,
@@ -274,6 +292,8 @@ class WorkflowPlanParser:
                             steps.append(
                                 {
                                     "Phase": item.get("Phase", "Planning Steps"),
+                                    "Subphase": item.get("Subphase", item.get("subphase")),
+                                    "Subphase_Description": item.get("Subphase_Description", item.get("subphase_description")),
                                     "Step No.": item.get(
                                         "Step No.",
                                         item.get("step_number", f"Step: {len(steps) + 1}"),

@@ -709,6 +709,334 @@
       gap: 0.75rem;
     }
 
+    /* Subphase Header Styles */
+    .subphase-header {
+      padding: 0.5rem 0.75rem;
+      background: linear-gradient(135deg, rgba(59, 130, 246, 0.15), rgba(99, 102, 241, 0.1));
+      border: 1px solid rgba(59, 130, 246, 0.25);
+      border-radius: 6px;
+      margin: 0.75rem 0 0.5rem 1.5rem;
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      font-size: 0.85rem;
+    }
+
+    .subphase-icon {
+      font-size: 0.9rem;
+    }
+
+    .subphase-title {
+      color: var(--text-primary);
+      font-weight: 500;
+    }
+
+    /* ====== JOURNEY CARDS LAYOUT (Phase → Subphase → Activities) ====== */
+    .journey-cards-container {
+      display: flex;
+      flex-direction: column;
+      gap: 1.5rem;
+      padding: 1rem;
+      overflow-y: auto;
+      max-height: calc(100vh - 200px);
+    }
+
+    /* Phase Card */
+    .phase-card {
+      background: var(--bg-secondary);
+      border: 1px solid rgba(124, 58, 237, 0.3);
+      border-radius: 12px;
+      overflow: hidden;
+    }
+
+    .phase-card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 1rem 1.25rem;
+      background: linear-gradient(135deg, rgba(124, 58, 237, 0.15), rgba(236, 72, 153, 0.1));
+      border-bottom: 1px solid rgba(124, 58, 237, 0.2);
+      cursor: pointer;
+    }
+
+    .phase-card-header:hover {
+      background: linear-gradient(135deg, rgba(124, 58, 237, 0.2), rgba(236, 72, 153, 0.15));
+    }
+
+    .phase-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5rem;
+      padding: 0.3rem 0.6rem;
+      background: rgba(124, 58, 237, 0.2);
+      border: 1px solid rgba(124, 58, 237, 0.4);
+      border-radius: 6px;
+      font-size: 0.75rem;
+      font-weight: 600;
+      color: var(--accent);
+    }
+
+    .phase-card-title {
+      flex: 1;
+      margin-left: 1rem;
+      font-size: 1rem;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .phase-card-stats {
+      display: flex;
+      gap: 1rem;
+      font-size: 0.75rem;
+      color: var(--text-secondary);
+    }
+
+    .phase-stat {
+      display: flex;
+      align-items: center;
+      gap: 0.3rem;
+    }
+
+    .phase-stat-icon {
+      font-size: 0.85rem;
+    }
+
+    .phase-card-toggle {
+      margin-left: 1rem;
+      font-size: 0.85rem;
+      color: var(--text-muted);
+      transition: transform 0.2s;
+    }
+
+    .phase-card.collapsed .phase-card-toggle {
+      transform: rotate(-90deg);
+    }
+
+    .phase-card.collapsed .phase-card-body {
+      display: none;
+    }
+
+    .phase-card-body {
+      padding: 1.25rem;
+    }
+
+    /* Subphases Container - Horizontal Scroll */
+    .subphases-container {
+      display: flex;
+      gap: 1rem;
+      overflow-x: auto;
+      padding: 0.5rem 0;
+      scroll-snap-type: x mandatory;
+    }
+
+    /* Subphase Card */
+    .subphase-card {
+      flex: 0 0 320px;
+      min-width: 320px;
+      max-width: 350px;
+      background: var(--bg-tertiary);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      scroll-snap-align: start;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .subphase-card-header {
+      padding: 0.75rem 1rem;
+      border-bottom: 1px solid var(--border);
+      cursor: pointer;
+      transition: background 0.15s;
+    }
+
+    .subphase-card-header:hover {
+      background: rgba(124, 58, 237, 0.05);
+    }
+
+    .subphase-header-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 0.5rem;
+    }
+
+    .subphase-badge {
+      display: inline-block;
+      padding: 0.2rem 0.5rem;
+      background: rgba(16, 185, 129, 0.15);
+      border: 1px solid rgba(16, 185, 129, 0.3);
+      border-radius: 4px;
+      font-size: 0.65rem;
+      font-weight: 600;
+      color: #10b981;
+    }
+
+    .subphase-toggle {
+      font-size: 0.75rem;
+      color: var(--text-muted);
+      transition: transform 0.2s;
+    }
+
+    .subphase-card.collapsed .subphase-toggle {
+      transform: rotate(-90deg);
+    }
+
+    .subphase-card-title {
+      font-size: 0.9rem;
+      font-weight: 600;
+      color: var(--text-primary);
+      margin-bottom: 0.4rem;
+      line-height: 1.3;
+    }
+
+    .subphase-card-desc {
+      font-size: 0.75rem;
+      color: var(--text-secondary);
+      line-height: 1.4;
+      margin-bottom: 0.5rem;
+    }
+
+    .subphase-card-meta {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      padding: 0.5rem 1rem;
+      border-bottom: 1px solid var(--border);
+      font-size: 0.7rem;
+      color: var(--text-muted);
+    }
+
+    .subphase-meta-item {
+      display: flex;
+      align-items: center;
+      gap: 0.25rem;
+    }
+
+    .subphase-status {
+      padding: 0.15rem 0.4rem;
+      background: rgba(148, 163, 184, 0.15);
+      border-radius: 3px;
+      font-size: 0.65rem;
+    }
+
+    .subphase-status.in-progress {
+      background: rgba(251, 191, 36, 0.15);
+      color: #fbbf24;
+    }
+
+    .subphase-status.completed {
+      background: rgba(16, 185, 129, 0.15);
+      color: #10b981;
+    }
+
+    /* Activities List */
+    .activities-list {
+      padding: 0.5rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.5rem;
+      max-height: 400px;
+      overflow-y: auto;
+    }
+
+    .subphase-card.collapsed .activities-list {
+      display: none;
+    }
+
+    .activity-item {
+      display: flex;
+      flex-direction: column;
+      gap: 0.4rem;
+      padding: 0.75rem;
+      background: var(--bg-secondary);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+
+    .activity-item:hover {
+      border-color: var(--accent);
+      background: rgba(124, 58, 237, 0.05);
+    }
+
+    .activity-header {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+    }
+
+    .activity-expand-icon {
+      font-size: 0.7rem;
+      color: var(--text-muted);
+      transition: transform 0.2s;
+    }
+
+    .activity-item.expanded .activity-expand-icon {
+      transform: rotate(90deg);
+    }
+
+    .activity-name {
+      flex: 1;
+      font-size: 0.8rem;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .activity-step-badge {
+      padding: 0.15rem 0.4rem;
+      background: rgba(124, 58, 237, 0.15);
+      border-radius: 4px;
+      font-size: 0.6rem;
+      font-weight: 600;
+      color: var(--accent);
+    }
+
+    .activity-description {
+      font-size: 0.75rem;
+      color: var(--text-secondary);
+      line-height: 1.4;
+      padding-left: 1.2rem;
+    }
+
+    .activity-meta {
+      display: flex;
+      flex-direction: column;
+      gap: 0.4rem;
+      padding-left: 1.2rem;
+      margin-top: 0.4rem;
+    }
+
+    .activity-agent {
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+      padding: 0.3rem 0.5rem;
+      background: rgba(124, 58, 237, 0.1);
+      border-radius: 4px;
+      font-size: 0.7rem;
+      color: var(--accent);
+    }
+
+    .activity-skills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.25rem;
+      margin-top: 0.4rem;
+    }
+
+    .activity-skill-tag {
+      padding: 0.1rem 0.35rem;
+      background: var(--bg-primary);
+      border: 1px solid var(--border);
+      border-radius: 3px;
+      font-size: 0.6rem;
+      color: var(--text-muted);
+    }
+
+    /* ====== END JOURNEY CARDS LAYOUT ====== */
+
     /* Play button rendered on phase headers and step rows */
     .play-btn {
       margin-left: auto;
@@ -2618,6 +2946,16 @@
       font-size: 0.8rem;
     }
 
+    .tree-tooltip-subphase {
+      font-size: 0.7rem;
+      color: rgba(59, 130, 246, 0.9);
+      margin-bottom: 0.4rem;
+      padding: 0.15rem 0.4rem;
+      background: rgba(59, 130, 246, 0.1);
+      border-radius: 4px;
+      display: inline-block;
+    }
+
     .tree-tooltip-agent {
       font-size: 0.7rem;
       color: var(--accent);
@@ -3498,8 +3836,23 @@
     }
     // ── End thinking state helpers ───────────────────────────────────────────
 
-    // Populate the Step Details panel from phaseData (used after planning_ready,
-    // before agent-matching data arrives).
+    // Toggle activity expansion in journey cards
+    function toggleActivity(activityEl) {
+      activityEl.classList.toggle('expanded');
+    }
+
+    // Toggle phase card expansion
+    function togglePhaseCard(phaseCardEl) {
+      phaseCardEl.classList.toggle('collapsed');
+    }
+
+    // Toggle subphase card expansion
+    function toggleSubphaseCard(subphaseCardEl) {
+      subphaseCardEl.classList.toggle('collapsed');
+    }
+
+    // Populate the Step Details panel from phaseData using new Journey Cards layout
+    // Groups steps by Phase → Subphase → Activities (max 3 per subphase)
     function renderPlanStepDetails() {
       const workflowContent = document.getElementById('workflow-content');
       if (!workflowContent) return;
@@ -3507,103 +3860,154 @@
       const sortedPhases = Object.keys(phaseData).sort((a, b) => parseInt(a) - parseInt(b));
       if (sortedPhases.length === 0) return;
 
+      // Clear and create journey cards container
       workflowContent.innerHTML = '';
+      const container = document.createElement('div');
+      container.className = 'journey-cards-container';
 
       let globalStepIdx = 0;
+
       sortedPhases.forEach((phaseKey) => {
         const phase = phaseData[phaseKey];
         const phaseNum = phaseKey;
         const phaseName = phase.phase_name || `Phase ${phaseNum}`;
 
-        // Phase header
-        const phaseHeaderDiv = document.createElement('div');
-        phaseHeaderDiv.className = 'phase-container';
-        // Play button is shown only after the plan has been approved (execution workflow ID set)
-        const _showPhaseBtn = !!window.currentExecutionWorkflowId;
-        phaseHeaderDiv.innerHTML = `
-            <div class="phase-header">
-              <div class="phase-icon phase-${phaseNum}">P${phaseNum}</div>
-              <div class="phase-info">
-                <div class="phase-title">Phase ${phaseNum}: ${phaseName}</div>
-                <div class="phase-subtitle">${phase.steps.length} step${phase.steps.length !== 1 ? 's' : ''}</div>
-              </div>
-              ${_showPhaseBtn ? `<button class="play-btn" title="Execute Phase ${phaseNum}" onclick="event.stopPropagation(); playPhase(${phaseNum})">▶ Run Phase</button>` : ''}
+        // Group steps by subphase
+        const subphaseGroups = {};
+        phase.steps.forEach((step) => {
+          const subphaseKey = step.subphase || step.agent_match?.subphase || 'General';
+          if (!subphaseGroups[subphaseKey]) {
+            subphaseGroups[subphaseKey] = [];
+          }
+          subphaseGroups[subphaseKey].push(step);
+        });
+
+        const subphaseKeys = Object.keys(subphaseGroups);
+        const totalActivities = phase.steps.length;
+        const agentCount = phase.steps.filter(s => s.agent_match?.primaryAgent?.agentId).length;
+
+        // Create phase card
+        const phaseCard = document.createElement('div');
+        phaseCard.className = 'phase-card';
+        phaseCard.innerHTML = `
+          <div class="phase-card-header" onclick="togglePhaseCard(this.parentElement)">
+            <span class="phase-badge">⊕ Phase ${phaseNum}</span>
+            <span class="phase-card-title">${phaseName}</span>
+            <div class="phase-card-stats">
+              <span class="phase-stat"><span class="phase-stat-icon">📋</span> ${String(subphaseKeys.length).padStart(2, '0')} Sub-Phases</span>
+              <span class="phase-stat"><span class="phase-stat-icon">📎</span> ${totalActivities} Activities</span>
+              <span class="phase-stat"><span class="phase-stat-icon">🤖</span> ${agentCount} Agents</span>
             </div>
+            <span class="phase-card-toggle">▼</span>
+          </div>
+          <div class="phase-card-body">
+            <div class="subphases-container" id="subphases-${phaseNum}"></div>
+          </div>
+        `;
+
+        const subphasesContainer = phaseCard.querySelector(`#subphases-${phaseNum}`);
+
+        // Create subphase cards
+        subphaseKeys.forEach((subphaseKey, subIdx) => {
+          const subphaseSteps = subphaseGroups[subphaseKey];
+          const subphaseNum = subIdx + 1;
+          
+          // Extract subphase name (remove "Subphase X.Y: " prefix if present)
+          let subphaseName = subphaseKey;
+          const subphaseMatch = subphaseKey.match(/Subphase\s*[\d.]+:\s*(.+)/i);
+          if (subphaseMatch) {
+            subphaseName = subphaseMatch[1];
+          }
+
+          // Get subphase description from the first step (all steps in same subphase should have same description)
+          const subphaseDescription = subphaseSteps[0]?.subphase_description || 
+                                      subphaseSteps[0]?.agent_match?.subphase_description || '';
+
+          // Count agents in this subphase
+          const subphaseAgentCount = subphaseSteps.filter(s => 
+            s.agent_match?.primaryAgent?.agentId || s.agent_match?.agentMetadata?.agentId
+          ).length;
+
+          const subphaseCard = document.createElement('div');
+          subphaseCard.className = 'subphase-card';
+          subphaseCard.innerHTML = `
+            <div class="subphase-card-header" onclick="toggleSubphaseCard(this.parentElement)">
+              <div class="subphase-header-row">
+                <span class="subphase-badge">Sub Phase ${subphaseNum}</span>
+                <span class="subphase-toggle">▼</span>
+              </div>
+              <div class="subphase-card-title">${subphaseName}</div>
+              <div class="subphase-card-desc">${subphaseDescription || 'No description available'}</div>
+            </div>
+            <div class="subphase-card-meta">
+              <span class="subphase-meta-item">📎 ${subphaseSteps.length} Activities</span>
+              <span class="subphase-meta-item">🤖 ${subphaseAgentCount} Agents</span>
+              <span class="subphase-status">○ Yet to start</span>
+            </div>
+            <div class="activities-list" id="activities-${phaseNum}-${subphaseNum}"></div>
           `;
-        workflowContent.appendChild(phaseHeaderDiv);
 
-        const sortedSteps = [...phase.steps].sort(
-          (a, b) => parseInt(a.step_num) - parseInt(b.step_num)
-        );
-        sortedSteps.forEach((step) => {
-          globalStepIdx++;
-          const stepId = step.step_full_name || `Step: ${step.step_num}`;
-          const escapedStepId = stepId.replace(/'/g, "\\'");
+          const activitiesList = subphaseCard.querySelector(`#activities-${phaseNum}-${subphaseNum}`);
 
-          // Preserve execution state from a prior run — don't reset to not-started
-          const existingState = workflowStepStates[stepId];
-          const stepState = existingState || 'not-started';
-          workflowStepStates[stepId] = stepState;
+          // Render activities (steps) for this subphase
+          subphaseSteps.forEach((step) => {
+            globalStepIdx++;
+            const stepId = step.step_full_name || `Step: ${step.step_num}`;
 
-          const stepDiv = document.createElement('div');
-          stepDiv.className = `workflow-step step-${stepState}`;
-          stepDiv.dataset.stepId = stepId;
+            // Track step state
+            const existingState = workflowStepStates[stepId];
+            const stepState = existingState || 'not-started';
+            workflowStepStates[stepId] = stepState;
 
-          const _am = step.agent_match || {};
-          
-          // TODO - Market Research UMP - Demo (Not product due to scripted flow)
-          // Check for MCP tool assignment first, then fall back to agent
-          const _hasTool = !!_am.toolMetadata?.tool_name;
-          const _toolName = _am.toolMetadata?.tool_name;
-          const _agentName = _am.primaryAgent?.agentName || _am.agentMetadata?.agentName;
-          
-          // Tool badge (green) vs Agent badge
-          const _executorBadge = _hasTool
-            ? `<div class="step-agent-badge" style="background: rgba(16,185,129,0.15); border-color: rgba(16,185,129,0.4); color: #34d399;">🔧 ${_toolName}</div>`
-            : _agentName
-              ? `<div class="step-agent-badge" style="color:var(--accent-green,#22c55e)">✅ ${_agentName}</div>`
-              : `<div class="step-agent-badge">🤖 Pending — approve plan to match agents</div>`;
-          
-          // Label: "Tool (MCP)" for tools, "Agent" for agents
-          const _executorLabel = _hasTool ? 'Tool (MCP)' : 'Agent';
-          
-          // Don't show skills for MCP tool steps
-          const _skillList = _am.skills;
-          const _skillTags =
-            !_hasTool && _skillList && _skillList.length > 0
-              ? `<div class="step-meta-item"><div class="step-meta-label">Skills</div><div class="step-meta-value">${_skillList
-                .slice(0, 4)
-                .map((s) => `<span class="skill-tag">${s}</span>`)
-                .join(' ')}</div></div>`
-              : '';
-          // Raw stepNumber from agent_match (e.g. "Step: 1") used for direct execution
-          const _rawStepNumber = _am.stepNumber || stepId;
-          const _escapedRawStep = _rawStepNumber.replace(/'/g, "\\'");
-          // Play button only visible after plan is approved
-          const _showStepBtn = !!window.currentExecutionWorkflowId;
-          stepDiv.innerHTML = `
-              <div class="step-marker">${globalStepIdx}</div>
-              <div class="step-content" onclick="event.stopPropagation(); viewStepOutput('${escapedStepId}');" style="cursor:pointer;">
-                <div class="step-header">
-                  <div class="step-title">${step.step_name || `Step ${globalStepIdx}`}</div>
-                  <div class="step-number-badge">${stepId}</div>
-                  ${_showStepBtn ? `<button class="play-btn play-btn-step" title="Execute ${_rawStepNumber}" onclick="event.stopPropagation(); playStep('${_escapedRawStep}')">▶</button>` : ''}
+            const _am = step.agent_match || {};
+            const _hasTool = !!_am.toolMetadata?.tool_name;
+            const _toolName = _am.toolMetadata?.tool_name;
+            const _agentName = _am.primaryAgent?.agentName || _am.agentMetadata?.agentName || 'Unknown Agent';
+            const _skillList = _am.skills || [];
+
+            const activityItem = document.createElement('div');
+            activityItem.className = 'activity-item';
+            activityItem.dataset.stepId = stepId;
+
+            activityItem.innerHTML = `
+              <div class="activity-header">
+                <span class="activity-expand-icon">▸</span>
+                <div class="activity-name">${step.step_name || `Activity ${globalStepIdx}`}</div>
+                <span class="activity-step-badge">Step ${step.step_num}</span>
+              </div>
+              <div class="activity-description">${step.step_description || 'No description available'}</div>
+              <div class="activity-meta">
+                <div class="activity-agent">
+                  ${_hasTool ? `🔧 Tool: ${_toolName}` : `🤖 Agent: ${_agentName}`}
                 </div>
-                <div class="step-description">${step.step_description || 'No description available'}</div>
-                <div class="step-meta">
-                  <div class="step-meta-item">
-                    <div class="step-meta-label">${_executorLabel}</div>
-                    ${_executorBadge}
+                ${!_hasTool && _skillList.length > 0 ? `
+                  <div class="activity-skills">
+                    ${_skillList.slice(0, 5).map(s => `<span class="activity-skill-tag">${s}</span>`).join('')}
                   </div>
-                  ${_skillTags}
-                  <div class="step-duration-container"></div>
-                </div>
-                <div class="step-duration-container"></div>
+                ` : ''}
               </div>
             `;
-          workflowContent.appendChild(stepDiv);
+
+            activitiesList.appendChild(activityItem);
+          });
+
+          subphasesContainer.appendChild(subphaseCard);
         });
+
+        container.appendChild(phaseCard);
       });
+
+      workflowContent.appendChild(container);
+
+      // Update step count badge with total activities
+      const totalSteps = Object.values(phaseData).reduce(
+        (sum, phase) => sum + phase.steps.length,
+        0
+      );
+      const badge = document.getElementById('step-count-badge');
+      if (badge) {
+        badge.textContent = `${totalSteps} step${totalSteps !== 1 ? 's' : ''}`;
+      }
 
       // Auto-expand the Step Details section
       const section = document.getElementById('step-details-section');
@@ -3706,6 +4110,12 @@
                 </div>`
               : '';
 
+          // Get subphase info for tooltip
+          const subphaseInfo = step.subphase || agentMatch.subphase || '';
+          const subphaseHtml = subphaseInfo
+            ? `<div class="tree-tooltip-subphase">📋 ${subphaseInfo}</div>`
+            : '';
+
           // Truncate step name for label
           const truncatedName =
             (step.step_name || 'Step').length > 30
@@ -3720,6 +4130,7 @@
                 </svg>
                 <div class="tree-step-tooltip">
                   <div class="tree-tooltip-title">${step.step_name || 'Unnamed Step'}</div>
+                  ${subphaseHtml}
                   <div>${step.step_description || 'No description available'}</div>
                   <div class="tree-tooltip-agent">
                     ${agentMatch.toolMetadata?.tool_name
@@ -3925,12 +4336,15 @@
         step_description: step['Description'] || step.stepDescription || step.step_description || '',
         phase: step['Phase'] || step.phase || step.Phase || '',
         Phase: step['Phase'] || step.phase || step.Phase || '',
+        subphase: step['Subphase'] || step.subphase || step.Subphase || '',
+        Subphase: step['Subphase'] || step.subphase || step.Subphase || '',
+        subphase_description: step['Subphase_Description'] || step.subphase_description || '',
         preRequisite: step['Pre-Requisite'] || step.preRequisite || null,
         executionMode: step['Execution_Mode'] || step.executionMode || 'agent',
         toolChain: step['Tool_Chain'] || step.toolChain || [],
         // Pass through any extra fields from MCP
         ...Object.fromEntries(
-          Object.entries(step).filter(([k]) => !['Step No.', 'Step Name', 'Description', 'Phase', 'Pre-Requisite', 'Execution_Mode', 'Tool_Chain'].includes(k))
+          Object.entries(step).filter(([k]) => !['Step No.', 'Step Name', 'Description', 'Phase', 'Subphase', 'Subphase_Description', 'Pre-Requisite', 'Execution_Mode', 'Tool_Chain'].includes(k))
         ),
       }));
     }
@@ -3964,145 +4378,21 @@
       workflowStepOutputs = {};
       workflowStepStates = {};
 
-
-
-      // Group steps by phase for Step Details view
-      const stepsByPhase = {};
+      // Initialize step states for all matches
       matches.forEach((match, index) => {
-        const phaseStr = match.phase || match.Phase || '';
-        let phaseKey = 'Unknown Phase';
-        if (phaseStr) {
-          const phaseMatch = phaseStr.match(/Phase\s*(\d+)/i);
-          if (phaseMatch) {
-            phaseKey = phaseStr;
-          }
-        }
-        if (!stepsByPhase[phaseKey]) {
-          stepsByPhase[phaseKey] = [];
-        }
-        stepsByPhase[phaseKey].push({ match, index });
-      });
-
-      // Render phases and steps
-      const phaseKeys = Object.keys(stepsByPhase).sort((a, b) => {
-        const numA = a.match(/Phase\s*(\d+)/i)?.[1] || '99';
-        const numB = b.match(/Phase\s*(\d+)/i)?.[1] || '99';
-        return parseInt(numA) - parseInt(numB);
-      });
-
-      phaseKeys.forEach((phaseKey, phaseIdx) => {
-        // Add phase header if we have phase info
-        if (phaseKey !== 'Unknown Phase' && phaseKeys.length > 1) {
-          const phaseHeaderDiv = document.createElement('div');
-          phaseHeaderDiv.className = 'phase-container';
-          const phaseNum = phaseKey.match(/Phase\s*(\d+)/i)?.[1] || phaseIdx + 1;
-          const phaseName = phaseKey.replace(/Phase\s*\d+:?\s*/i, '').trim() || '';
-          phaseHeaderDiv.innerHTML = `
-              <div class="phase-header">
-                <div class="phase-icon phase-${phaseNum}">P${phaseNum}</div>
-                <div class="phase-info">
-                  <div class="phase-title">Phase ${phaseNum}${phaseName ? ': ' + phaseName : ''}</div>
-                  <div class="phase-subtitle">${stepsByPhase[phaseKey].length} step${stepsByPhase[phaseKey].length !== 1 ? 's' : ''}</div>
-                </div>
-              </div>
-            `;
-          workflowContent.appendChild(phaseHeaderDiv);
-        }
-
-        // Render steps in this phase
-        stepsByPhase[phaseKey].forEach(({ match, index }) => {
-          const stepId = match.stepNumber || `Step: ${index + 1}`;
-
-          const stepDiv = document.createElement('div');
-          stepDiv.className = 'workflow-step step-not-started';
-          stepDiv.dataset.stepId = stepId;
-
-          // Initialize step state
-          workflowStepStates[stepId] = 'not-started';
-
-          // Escape single quotes in stepId for onclick attribute
-          const escapedStepId = stepId.replace(/'/g, "\\'");
-
-          stepDiv.innerHTML = `
-              <div class="step-marker">${index + 1}</div>
-              <div class="step-content" onclick="event.stopPropagation(); viewStepOutput('${escapedStepId}'); console.log('Clicked step: ${escapedStepId}');" style="cursor: pointer;">
-                <div class="step-header">
-                  <div class="step-title">${match.stepName || match.step_name || 'Unnamed Step'}</div>
-                  <div class="step-number-badge">${match.stepNumber || `Step ${index + 1}`}</div>
-                </div>
-                <div class="step-description">
-                  ${match.stepDescription || match.step_description || 'No description available'}
-                </div>
-                <div class="step-meta">
-                  ${match.toolMetadata?.tool_name
-              ? `
-                  <div class="step-meta-item">
-                    <div class="step-meta-label">Tool (MCP)</div>
-                    <div class="step-agent-badge" style="background: rgba(16,185,129,0.15); border-color: rgba(16,185,129,0.4); color: #34d399;">
-                      🔧 ${match.toolMetadata.tool_name}
-                    </div>
-                  </div>
-                  ${match.toolMetadata.score ? `
-                  <div class="step-meta-item">
-                    <div class="step-meta-label">Match Score</div>
-                    <div class="step-meta-value">${(match.toolMetadata.score * 100).toFixed(0)}%</div>
-                  </div>
-                  ` : ''}
-                  `
-              : `
-                  <div class="step-meta-item">
-                    <div class="step-meta-label">Agent</div>
-                    <div class="step-agent-badge">
-                      🤖 ${match.agentMetadata?.agentName || match.primaryAgent?.agentName || 'Unknown Agent'}
-                    </div>
-                  </div>
-                  ${match.agentMetadata?.litellmModelName || match.primaryAgent?.litellmModelName
-              ? `
-                  <div class="step-meta-item">
-                    <div class="step-meta-label">Model</div>
-                    <div class="step-meta-value">${match.agentMetadata?.litellmModelName || match.primaryAgent?.litellmModelName}</div>
-                  </div>
-                  `
-              : ''
-            }
-                  ${match.skills &&
-              match.skills.length > 0
-              ? `
-                  <div class="step-meta-item">
-                    <div class="step-meta-label">Skills</div>
-                    <div style="display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.25rem;">
-                      ${match.skills
-                .map(
-                  (skill) => `
-                        <span style="padding: 0.2rem 0.5rem; background: var(--bg-primary); border: 1px solid var(--border); border-radius: 4px; font-size: 0.75rem; color: var(--text-secondary);">
-                          ${skill}
-                        </span>
-                      `
-                )
-                .join('')}
-                    </div>
-                  </div>
-                  `
-              : ''
-            }
-                  `
-            }
-                  <div class="step-duration-container"></div>
-                </div>
-              </div>
-            `;
-          workflowContent.appendChild(stepDiv);
-        });
+        const stepId = match.stepNumber || `Step: ${index + 1}`;
+        workflowStepStates[stepId] = 'not-started';
       });
 
       // Populate phaseData from matches for tree view (if phase info exists)
       phaseData = {}; // Reset phase data
 
-      // First pass: try to extract phase info from each match
+      // First pass: try to extract phase and subphase info from each match
       const stepsWithPhase = matches.map((match, index) => {
         const stepNum = index + 1;
         let phaseNum = null;
         let phaseName = '';
+        let subphaseName = match.subphase || match.Subphase || '';
 
         // Check multiple possible phase field locations
         const phaseStr = match.phase || match.Phase || match.phaseNumber || match.phase_num || '';
@@ -4120,6 +4410,7 @@
           stepNum,
           phaseNum,
           phaseName,
+          subphaseName,
           match,
         };
       });
@@ -4164,6 +4455,7 @@
               step_name: stepMatch.stepName || stepMatch.step_name || `Step ${stepIndex + 1}`,
               step_full_name: stepMatch.stepNumber || `Step: ${stepIndex + 1}`,
               step_description: stepMatch.stepDescription || stepMatch.step_description || '',
+              subphase: stepMatch.subphase || stepMatch.Subphase || '',
               agent_match: stepMatch,
             });
             stepIndex++;
@@ -4171,7 +4463,7 @@
         }
       } else {
         // Use extracted phase info
-        stepsWithPhase.forEach(({ stepNum, phaseNum, phaseName, match }) => {
+        stepsWithPhase.forEach(({ stepNum, phaseNum, phaseName, subphaseName, match }) => {
           const pNum = phaseNum || '1';
           const pName = phaseName || 'Journey Steps';
 
@@ -4187,12 +4479,16 @@
             step_name: match.stepName || match.step_name || `Step ${stepNum}`,
             step_full_name: match.stepNumber || `Step: ${stepNum}`,
             step_description: match.stepDescription || match.step_description || '',
+            subphase: subphaseName,
             agent_match: match,
           });
         });
       }
 
-      // Render tree view
+      // Render Step Details with new card layout (Phases → Subphases → Activities)
+      renderPlanStepDetails();
+
+      // Render tree view (Horizontal Flow)
       renderTreeView();
 
       console.log('[WORKFLOW] Workflow step IDs registered:', Object.keys(workflowStepStates));

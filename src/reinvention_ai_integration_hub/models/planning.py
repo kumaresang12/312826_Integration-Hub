@@ -68,6 +68,8 @@ class PlanStep(BaseModel):
     step_number: str | None = None  # e.g. "Step: 1"
     step_name: str
     step_description: str | None = None
+    subphase: str | None = None  # e.g. "Subphase 1.1: Current State Assessment"
+    subphase_description: str | None = None  # e.g. "Establish baseline understanding..."
     tool_id: str | None = None  # toolId from registry  (Stage B validates existence)
     connector_id: str | None = None  # connectorId from registry
     depends_on: list[str] = Field(default_factory=list)  # List of PlanStep.id values
