@@ -93,6 +93,89 @@ class JourneyExecutionWorkflow:
         # as previous_results context for LLM payload generation.
         self._step_result_dicts: dict[str, dict[str, Any]] = {}
         self._step_tool_result_checkpoints: dict[str, list[dict[str, Any]]] = {}
+        self._pending_tool_result_chunks: dict[str, dict[str, Any]] = {}
+
+    @staticmethod
+    def _tool_result_chunk_key(tool_result: dict[str, Any]) -> str | None:
+        step_id = tool_result.get("step_id")
+        tool_index = tool_result.get("tool_index")
+        if not step_id or not isinstance(tool_index, int):
+            return None
+        return f"{step_id}:{tool_index}"
+
+    def _record_tool_result(self, tool_result: dict[str, Any]) -> None:
+        self._emit_event(
+            StepEvent(
+                type=StepEventType.TOOL_RESULT,
+                message=(
+                    f"Tool {tool_result.get('tool_index', 0) + 1}/"
+                    f"{tool_result.get('total_tools', 1)}: "
+                    f"{tool_result.get('tool_name', '')}"
+                ),
+                hitl_context=tool_result,
+            )
+        )
+        step_id = tool_result.get("step_id")
+        tool_index = tool_result.get("tool_index")
+        if step_id and isinstance(tool_index, int):
+            checkpoints = self._step_tool_result_checkpoints.setdefault(step_id, [])
+            checkpoints = [
+                entry for entry in checkpoints if entry.get("tool_index") != tool_index
+            ]
+            checkpoints.append(tool_result)
+            checkpoints.sort(key=lambda entry: entry.get("tool_index", -1))
+            self._step_tool_result_checkpoints[step_id] = checkpoints
+
+    def _handle_chunked_tool_result_signal(self, tool_result: dict[str, Any]) -> None:
+        chunk_key = self._tool_result_chunk_key(tool_result)
+        if chunk_key is None:
+            return
+
+        chunk_index = tool_result.get("chunk_index")
+        chunk_count = tool_result.get("chunk_count")
+        chunk_text = tool_result.get("tool_output_chunk", "")
+        if not isinstance(chunk_index, int) or not isinstance(chunk_count, int):
+            return
+        if chunk_count <= 0 or chunk_index < 0 or chunk_index >= chunk_count:
+            return
+
+        pending = self._pending_tool_result_chunks.get(chunk_key)
+        if pending is None or pending.get("chunk_count") != chunk_count:
+            base_payload = {
+                key: value
+                for key, value in tool_result.items()
+                if key
+                not in {
+                    "signal_type",
+                    "signal_payload_chunked",
+                    "chunk_index",
+                    "chunk_count",
+                    "tool_output_chunk",
+                }
+            }
+            pending = {
+                "chunk_count": chunk_count,
+                "chunks": [None] * chunk_count,
+                "payload": base_payload,
+            }
+            self._pending_tool_result_chunks[chunk_key] = pending
+
+        pending["chunks"][chunk_index] = chunk_text
+        payload = pending["payload"]
+        if "raw_result" not in payload and "raw_result" in tool_result:
+            payload["raw_result"] = tool_result["raw_result"]
+        if tool_result.get("image_url"):
+            payload["image_url"] = tool_result["image_url"]
+
+        if any(chunk is None for chunk in pending["chunks"]):
+            return
+
+        full_payload = dict(payload)
+        full_payload["tool_output"] = "".join(pending["chunks"])
+        full_payload.pop("signal_payload_chunked", None)
+        full_payload.pop("signal_type", None)
+        self._pending_tool_result_chunks.pop(chunk_key, None)
+        self._record_tool_result(full_payload)
 
     @workflow.run
     async def run(
@@ -384,27 +467,11 @@ class JourneyExecutionWorkflow:
         The activity captures its own workflow_id/run_id via activity.info()
         and signals back here for each tool in a multi-tool chain.
         """
-        self._emit_event(
-            StepEvent(
-                type=StepEventType.TOOL_RESULT,
-                message=(
-                    f"Tool {tool_result.get('tool_index', 0) + 1}/"
-                    f"{tool_result.get('total_tools', 1)}: "
-                    f"{tool_result.get('tool_name', '')}"
-                ),
-                hitl_context=tool_result,
-            )
-        )
-        step_id = tool_result.get("step_id")
-        tool_index = tool_result.get("tool_index")
-        if step_id and isinstance(tool_index, int):
-            checkpoints = self._step_tool_result_checkpoints.setdefault(step_id, [])
-            checkpoints = [
-                entry for entry in checkpoints if entry.get("tool_index") != tool_index
-            ]
-            checkpoints.append(tool_result)
-            checkpoints.sort(key=lambda entry: entry.get("tool_index", -1))
-            self._step_tool_result_checkpoints[step_id] = checkpoints
+        if tool_result.get("signal_type") == "tool_result_chunk":
+            self._handle_chunked_tool_result_signal(tool_result)
+            return
+
+        self._record_tool_result(tool_result)
 
     @workflow.query
     def get_events(

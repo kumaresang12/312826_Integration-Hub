@@ -60,6 +60,9 @@ _TOOL_RESULT_SIGNAL_OUTPUT_MAX_CHARS = int(
 _TOOL_RESULT_SIGNAL_LIST_MAX_ITEMS = int(
     os.getenv("EXECUTOR_TEMPORAL_TOOL_RESULT_SIGNAL_LIST_MAX_ITEMS", "20")
 )
+_TOOL_RESULT_SIGNAL_CHUNK_MAX_BYTES = int(
+    os.getenv("EXECUTOR_TEMPORAL_TOOL_RESULT_SIGNAL_CHUNK_MAX_BYTES", "65536")
+)
 
 
 def _serialize_mcp_raw_output(result: Any) -> str:
@@ -152,8 +155,28 @@ def _compact_value_for_signal(
     return value
 
 
-def _build_tool_result_signal_payload(tool_result_entry: dict[str, Any]) -> dict[str, Any]:
-    """Return a signal-safe checkpoint payload for real-time tool-result updates."""
+def _fit_text_chunk_by_bytes(text: str, start: int, max_bytes: int) -> int:
+    """Return the exclusive end index for the largest UTF-8 slice under max_bytes."""
+    remaining = text[start:]
+    if not remaining:
+        return start
+
+    low = start + 1
+    high = len(text)
+    best = low
+    while low <= high:
+        mid = (low + high) // 2
+        chunk = text[start:mid]
+        if len(chunk.encode("utf-8")) <= max_bytes:
+            best = mid
+            low = mid + 1
+        else:
+            high = mid - 1
+    return best
+
+
+def _build_tool_result_signal_payloads(tool_result_entry: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return one or more signal-safe payloads for real-time tool-result updates."""
     signal_payload = dict(tool_result_entry)
 
     raw_result = signal_payload.get("raw_result")
@@ -165,31 +188,68 @@ def _build_tool_result_signal_payload(tool_result_entry: dict[str, Any]) -> dict
         )
 
     if _estimate_json_size_bytes(signal_payload) <= _TOOL_RESULT_SIGNAL_MAX_BYTES:
-        return signal_payload
-
-    signal_payload["signal_payload_compacted"] = True
-    signal_payload.pop("raw_result", None)
-    if _estimate_json_size_bytes(signal_payload) <= _TOOL_RESULT_SIGNAL_MAX_BYTES:
-        return signal_payload
+        return [signal_payload]
 
     tool_output = signal_payload.get("tool_output")
-    if isinstance(tool_output, str):
-        signal_payload["tool_output"] = _clip_signal_text(
+    if not isinstance(tool_output, str) or not tool_output:
+        fallback_payload = dict(signal_payload)
+        fallback_payload.pop("raw_result", None)
+        fallback_payload["signal_payload_compacted"] = True
+        return [fallback_payload]
+
+    base_payload = {
+        key: value
+        for key, value in signal_payload.items()
+        if key not in {"tool_output", "raw_result"}
+    }
+    compact_raw_result = signal_payload.get("raw_result")
+
+    chunk_template = {
+        **base_payload,
+        "signal_type": "tool_result_chunk",
+        "signal_payload_chunked": True,
+    }
+
+    if compact_raw_result is not None:
+        chunk_template["raw_result"] = compact_raw_result
+        if _estimate_json_size_bytes({**chunk_template, "tool_output_chunk": "x"}) > _TOOL_RESULT_SIGNAL_CHUNK_MAX_BYTES:
+            chunk_template.pop("raw_result", None)
+
+    overhead = _estimate_json_size_bytes({**chunk_template, "tool_output_chunk": ""})
+    chunk_budget = min(
+        _TOOL_RESULT_SIGNAL_CHUNK_MAX_BYTES,
+        _TOOL_RESULT_SIGNAL_MAX_BYTES,
+    ) - overhead - 256
+    if chunk_budget <= 0:
+        fallback_payload = dict(base_payload)
+        fallback_payload["tool_output"] = _clip_signal_text(
             tool_output,
-            _TOOL_RESULT_SIGNAL_OUTPUT_MAX_CHARS,
+            max(1024, _TOOL_RESULT_SIGNAL_OUTPUT_MAX_CHARS // 4),
         )
-        if _estimate_json_size_bytes(signal_payload) <= _TOOL_RESULT_SIGNAL_MAX_BYTES:
-            return signal_payload
+        fallback_payload["signal_payload_compacted"] = True
+        return [fallback_payload]
 
-    budget = max(1024, _TOOL_RESULT_SIGNAL_OUTPUT_MAX_CHARS // 2)
-    if isinstance(signal_payload.get("tool_output"), str):
-        while budget >= 1024:
-            signal_payload["tool_output"] = _clip_signal_text(tool_output, budget)
-            if _estimate_json_size_bytes(signal_payload) <= _TOOL_RESULT_SIGNAL_MAX_BYTES:
-                return signal_payload
-            budget //= 2
+    chunks: list[str] = []
+    cursor = 0
+    while cursor < len(tool_output):
+        next_cursor = _fit_text_chunk_by_bytes(tool_output, cursor, chunk_budget)
+        if next_cursor <= cursor:
+            next_cursor = min(len(tool_output), cursor + max(1, chunk_budget // 4))
+        chunks.append(tool_output[cursor:next_cursor])
+        cursor = next_cursor
 
-    return signal_payload
+    chunk_count = len(chunks)
+    payloads: list[dict[str, Any]] = []
+    for chunk_index, chunk_text in enumerate(chunks):
+        payload = {
+            **chunk_template,
+            "chunk_index": chunk_index,
+            "chunk_count": chunk_count,
+            "tool_output_chunk": chunk_text,
+        }
+        payloads.append(payload)
+
+    return payloads
 
 
 # ======================================================================
@@ -1414,14 +1474,21 @@ class ExecuteStepActivity(Activity):
         _signal_tool_result = context.metadata.get("_signal_tool_result")
         if _signal_tool_result and total_tools > 1:
             try:
-                signal_payload = _build_tool_result_signal_payload(tool_result_entry)
-                if signal_payload.get("signal_payload_compacted"):
+                signal_payloads = _build_tool_result_signal_payloads(tool_result_entry)
+                if len(signal_payloads) > 1:
+                    logger.info(
+                        f"[MCP-EXEC] Chunking tool result signal payload for "
+                        f"'{tool_name}' step {context.step.step_id} "
+                        f"into {len(signal_payloads)} packets"
+                    )
+                elif signal_payloads[0].get("signal_payload_compacted"):
                     logger.info(
                         f"[MCP-EXEC] Compacted tool result signal payload for "
                         f"'{tool_name}' step {context.step.step_id} "
-                        f"to {_estimate_json_size_bytes(signal_payload)} bytes"
+                        f"to {_estimate_json_size_bytes(signal_payloads[0])} bytes"
                     )
-                await _signal_tool_result(signal_payload)
+                for signal_payload in signal_payloads:
+                    await _signal_tool_result(signal_payload)
             except Exception as _sig_err:
                 logger.warning(
                     f"[MCP-EXEC] Tool result signal failed (non-fatal): {_sig_err}"
