@@ -239,13 +239,21 @@ class AgentActivityEmitter:
 
     # -- Awaiting Review ---------------------------------------------------
 
-    def awaiting_review_started(self, message: str = "Review your plan") -> str:
+    def awaiting_review_started(
+        self,
+        message: str = "Review your plan",
+        conversation_title: str | None = None,
+    ) -> str:
+        extra: dict[str, Any] | None = None
+        if conversation_title:
+            extra = {"conversation_title": conversation_title}
         return format_sse(
             build_agent_activity_event(
                 event_status=EVENT_STATUS_AWAITING_REVIEW,
                 event_message=message,
                 status=STATUS_STARTED,
                 workflow_id=self.workflow_id,
+                extra_data=extra,
             )
         )
 
