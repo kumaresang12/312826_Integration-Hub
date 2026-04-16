@@ -1,35 +1,25 @@
 """
-Journey Executor Module
-Sequential execution engine for agent-matched plans
+Executor Module (JB-side stub)
+
+Retains only MCPToolMatcher / DynamicMCPToolMatcher for use during the
+planning phase (workflow_plan_parser.py).
+
+All execution logic has moved to execution_service.executor.
 """
 
-from .models import (
-    NormalizedStep,
-    NormalizedPlan,
-    ResolvedAgent,
-    StepResult,
-    StepEvent,
-    ExecutionResult,
-    ExecutionStatus,
-    StepEventType,
-)
-from .normalizer import PlanNormalizer
-from .activity import Activity, ExecuteStepActivity
-from .step_executor import StepExecutor
-from .execution_orchestrator import ExecutionOrchestrator
-
 __all__ = [
-    "NormalizedStep",
-    "NormalizedPlan",
-    "ResolvedAgent",
-    "StepResult",
-    "StepEvent",
-    "ExecutionResult",
-    "ExecutionStatus",
-    "StepEventType",
-    "PlanNormalizer",
-    "Activity",
-    "ExecuteStepActivity",
-    "StepExecutor",
-    "ExecutionOrchestrator",
+    "MCPToolMatcher",
+    "DynamicMCPToolMatcher",
 ]
+
+
+def __getattr__(name: str):
+    if name in ("MCPToolMatcher", "DynamicMCPToolMatcher"):
+        from .mcp_tool_matcher import MCPToolMatcher, DynamicMCPToolMatcher
+
+        return {
+            "MCPToolMatcher": MCPToolMatcher,
+            "DynamicMCPToolMatcher": DynamicMCPToolMatcher,
+        }[name]
+
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

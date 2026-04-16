@@ -1,0 +1,86 @@
+meta {
+  name: Get Journey State
+  type: http
+  seq: 11
+}
+
+get {
+  url: {{BASE_URL}}/v1/journeys/{{journey_id}}
+  body: none
+  auth: bearer
+}
+
+headers {
+  authorization: Bearer {{token}}
+  tenant-id: {{tenant_id}}
+  content-type: application/json
+  accept: application/json
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+tests {
+  test("Status code is 200", function() {
+    expect(res.status).to.equal(200);
+  });
+
+  test("Returns journey state", function() {
+    expect(res.body.journey_id).to.be.a("string");
+    expect(res.body.status).to.be.a("string");
+    expect(res.body).to.have.property("steps_completed");
+    expect(res.body).to.have.property("total_steps");
+  });
+}
+
+docs {
+  ## Get Journey State
+
+  Query the current state of a running or completed journey.
+
+  ### Sample Response — Running (200 OK)
+  ```json
+  {
+    "journey_id": "journey-ihtenant1-exec-abc123def456",
+    "status": "running",
+    "current_step": "step_2",
+    "steps_completed": 1,
+    "steps_failed": 0,
+    "steps_skipped": 0,
+    "total_steps": 12,
+    "awaiting_selection": false,
+    "awaiting_approval_for": null
+  }
+  ```
+
+  ### Sample Response — Awaiting HITL approval
+  ```json
+  {
+    "journey_id": "journey-ihtenant1-exec-abc123def456",
+    "status": "running",
+    "current_step": "step_3",
+    "steps_completed": 2,
+    "steps_failed": 0,
+    "steps_skipped": 0,
+    "total_steps": 12,
+    "awaiting_selection": false,
+    "awaiting_approval_for": "step_3"
+  }
+  ```
+
+  ### Sample Response — Completed
+  ```json
+  {
+    "journey_id": "journey-ihtenant1-exec-abc123def456",
+    "status": "success",
+    "current_step": null,
+    "steps_completed": 12,
+    "steps_failed": 0,
+    "steps_skipped": 0,
+    "total_steps": 12,
+    "awaiting_selection": false,
+    "awaiting_approval_for": null
+  }
+  ```
+}

@@ -1,0 +1,75 @@
+meta {
+  name: Execute Full Journey (Stream)
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{BASE_URL}}/v1/journeys/{{journey_id}}/execute/stream
+  body: none
+  auth: bearer
+}
+
+headers {
+  authorization: Bearer {{token}}
+  tenant-id: {{tenant_id}}
+  content-type: application/json
+  accept: text/event-stream
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+settings {
+  encodeUrl: true
+  timeout: 0
+}
+
+docs {
+  ## Execute Full Journey (Stream)
+
+  Runs all steps of the approved workflow plan.
+
+  Empty body — executes the entire plan end-to-end.
+
+  The `journey_id` is passed as a path parameter, matching the uniform
+  URL pattern used by other journey APIs.
+
+  ### Sample Response (200 OK — SSE stream)
+
+  **Event 1 — Execution metadata:**
+  ```
+  data: {"type": "execution_metadata", "temporal_workflow_id": "wf-ff200e67a891-run-1", "hitl_intercepted": false, "executor_backend": "local"}
+  ```
+
+  **Event 2 — Journey started:**
+  ```
+  data: {"type": "event", "eventName": "journey_lifecycle", "eventStatus": "journey_run_started", "eventMessage": "Journey Run Started", "data": {"timestamp": "2026-04-07T10:00:00Z", "message": "Journey Run Started", "total_steps": 12, "journey_id": "journey-ihtenant1-exec-abc123def456"}}
+  ```
+
+  **Event 3 — Step started:**
+  ```
+  data: {"type": "event", "eventName": "step_lifecycle", "eventStatus": "step_started", "eventMessage": "Step started: Assess current collect-to-cash workflow", "step": {"step_id": "step_1", "step_number": 1, "name": "Assess current collect-to-cash workflow", "matched_agent_id": "orchestrator-001", "matched_agent_name": "Central Intelligence"}}
+  ```
+
+  **Event 4 — Step completed (with output):**
+  ```
+  data: {"type": "event", "eventName": "step_lifecycle", "eventStatus": "step_completed", "eventMessage": "Step completed: Assess current collect-to-cash workflow", "step": {"step_id": "step_1", "step_number": 1, "name": "Assess current collect-to-cash workflow", "matched_agent_id": "orchestrator-001", "matched_agent_name": "Central Intelligence"}, "result": {"step_id": "step_1", "status": "completed", "output": "Assessment complete. Current DSO is 45 days...", "error": null, "duration_ms": 3200, "agent_used": "orchestrator-001", "metadata": {}}, "step_output": "Assessment complete. Current DSO is 45 days..."}
+  ```
+
+  **Final Event — Journey completed:**
+  ```
+  data: {"type": "event", "eventName": "journey_lifecycle", "eventStatus": "journey_run_completed", "eventMessage": "Journey Run Completed", "data": {"timestamp": "2026-04-07T10:05:00Z", "message": "Journey Run Completed", "status": "completed", "steps_completed": 12, "steps_failed": 0, "steps_skipped": 0, "total_steps": 12}}
+  ```
+
+  ### Error Response (404)
+  ```json
+  {"error": {"message": "Tenant not found: unknown_tenant", "type": "http_error", "code": 404}}
+  ```
+
+  ### Error Event (mid-stream)
+  ```
+  data: {"type": "execution_error", "error": "Agent orchestrator-001 returned HTTP 500"}
+  ```
+}

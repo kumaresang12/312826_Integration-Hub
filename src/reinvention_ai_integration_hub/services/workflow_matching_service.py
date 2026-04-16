@@ -182,11 +182,15 @@ class WorkflowMatchingService:
                     if len(secondary) >= tenant_config.max_secondary_agents:
                         break
 
+                    if not ranked.agent:
+                        continue
+
+                    # Slim payload: only carry agentId; full details hydrated from
+                    # registry at execution time or via GET /v1/agents/{agent_id}
                     secondary.append(
                         {
-                            "agent": self._serialise_agent_metadata(ranked.agent),
+                            "agentId": ranked.agent.agent_id,
                             "score": ranked.score,
-                            "justification": ranked.agent_match.justification,
                         }
                     )
 
@@ -197,7 +201,7 @@ class WorkflowMatchingService:
                 )
                 for idx, agent_info in enumerate(secondary, 1):
                     logger.info(
-                        f"[WorkflowMatcher]   SECONDARY-{idx}: {agent_info['agent']['agentId']} (score={agent_info['score']:.2f})"
+                        f"[WorkflowMatcher]   SECONDARY-{idx}: {agent_info['agentId']} (score={agent_info['score']:.2f})"
                     )
 
             return secondary
@@ -215,7 +219,11 @@ class WorkflowMatchingService:
                     "justification": match.justification,
                     "dependsOn": match.step.depends_on or [],
                     "isParallelizable": match.step.is_parallelizable,
-                    "primaryAgent": self._serialise_agent_metadata(match.agent),
+                    # Slim payload: only carry agentId; full details hydrated from
+                    # registry at execution time or via GET /v1/agents/{agent_id}
+                    "primaryAgent": {
+                        "agentId": match.agent.agent_id if match.agent else None
+                    },
                     "primaryScore": (
                         match.agent_match.match_score if match.agent_match else None
                     ),
@@ -261,7 +269,11 @@ class WorkflowMatchingService:
                     "stepDescription": match.step.description,
                     "inferredSkills": match.skills,
                     "justification": match.justification,
-                    "agentMetadata": self._serialise_agent_metadata(match.agent),
+                    # Slim payload: only carry agentId; full details hydrated from
+                    # registry at execution time or via GET /v1/agents/{agent_id}
+                    "agentMetadata": {
+                        "agentId": match.agent.agent_id if match.agent else None
+                    },
                 }
                 for match in result.matches
             ],

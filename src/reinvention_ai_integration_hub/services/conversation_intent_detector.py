@@ -66,6 +66,54 @@ class UnifiedIntentResult:
 class ConversationIntentDetector:
     """Detects user intents from conversation messages."""
 
+    @staticmethod
+    def _references_plan_artifacts(text_lower: str) -> bool:
+        """Return True if the message references plan artifacts (step, phase, the plan).
+
+        This is intentionally verb-agnostic: ANY action on a step/phase/plan
+        ("create a step", "generate a phase", "help me add a step", etc.)
+        will match, so we never need to enumerate every possible verb.
+        """
+        return bool(re.search(
+            r"\b(steps?|phases?)\b|\b(?:the|this|our|my)\s+plan\b",
+            text_lower,
+        ))
+
+    @staticmethod
+    def is_new_journey_goal(text: str) -> bool:
+        """Return True if the message describes a new journey/goal, not an action on an existing plan."""
+        text_lower = text.lower()
+        word_count = len(text_lower.split())
+
+        # ── Guard: plan-artifact references ────────────────────────────
+        # If the message mentions plan artifacts (step, phase, the plan)
+        # it's operating on the existing plan — regardless of verb used.
+        # Catches "create a step", "generate a phase", "help me add a
+        # step", etc. without needing to enumerate every possible verb.
+        if ConversationIntentDetector._references_plan_artifacts(text_lower):
+            return False
+
+        # ── Polite-prefix / "new thing" patterns ──────────────────────
+        _NEW_GOAL_PATTERN = (
+            r"(?:i\s+want\s+to|i\s+need\s+to|i(?:'d| would)\s+like\s+to"
+            r"|help\s+me|can\s+you|could\s+you"
+            r"|new\s+(?:product|project|service|app|application|platform"
+            r"|business|initiative|journey|idea|venture|startup|company))"
+        )
+        if re.search(_NEW_GOAL_PATTERN, text_lower) and word_count > 6:
+            return True
+
+        # ── Long descriptive message heuristic ────────────────────────
+        # A sufficiently long message (>15 words) that doesn't reference
+        # plan artifacts (already checked above) and doesn't contain
+        # workflow-action keywords is very likely a new goal description
+        # — regardless of how it starts (imperative verbs, etc.).
+        _WORKFLOW_ACTION = r"\b(execute|approve|reject|review|proceed|confirm)\b"
+        if word_count > 15 and not re.search(_WORKFLOW_ACTION, text_lower):
+            return True
+
+        return False
+
     def detect_ppt_response(self, request: ChatCompletionRequest) -> str | None:
         """Detect a GeneratePPT response. Returns 'yes', 'no', or None."""
         if not request.messages:
@@ -172,6 +220,18 @@ class ConversationIntentDetector:
             if any(lbl in _label for lbl in _FORM_FIELD_LABELS):
                 return UnifiedIntentResult(intent="neither")
 
+        # ── Detect new journey/goal requests ──────────────────────────────
+        # Long messages describing a new product/project/initiative should
+        # NOT be classified as execution/approval of an existing workflow —
+        # regardless of stray keywords like "launch" or "start".
+        if self.is_new_journey_goal(last_user_msg):
+            logger.info(
+                "[UNIFIED_INTENT] New journey goal detected, returning neither "
+                "(workflow_state=%s)",
+                workflow_state,
+            )
+            return UnifiedIntentResult(intent="neither")
+
         # ── Deterministic gate: PLAN_READY ────────────────────────────────
         # At PLAN_READY the user is answering "Would you like to add or
         # modify the steps?"  Only explicit modification keywords mean
@@ -180,7 +240,8 @@ class ConversationIntentDetector:
         if workflow_state == "PLAN_READY":
             _MODIFY_PATTERN = (
                 r"\b(add|remove|delete|modify|change|adjust|merge|split"
-                r"|reorder|replace|step\s+\d|phase\s+\d)\b"
+                r"|reorder|replace|edit|update|revise|tweak|rework|redo"
+                r"|step\s+\d|phase\s+\d)\b"
             )
             # Include common typos: exeute, excute, execcute, executee, execut, exicute, exucute
             _EXECUTE_PATTERN = (
@@ -189,6 +250,18 @@ class ConversationIntentDetector:
             )
             if re.search(_MODIFY_PATTERN, text_lower):
                 logger.info("[UNIFIED_INTENT] PLAN_READY deterministic: modify")
+                return UnifiedIntentResult(intent="modify")
+            # Artifact-aware: if the message references plan artifacts
+            # (step, phase, the plan) without execute keywords, treat as
+            # modify — catches ANY verb ("edit a step", "rephrase phase 2",
+            # "I want to update the plan", etc.) without hardcoding verbs.
+            if self._references_plan_artifacts(text_lower) and not re.search(
+                _EXECUTE_PATTERN, text_lower
+            ):
+                logger.info(
+                    "[UNIFIED_INTENT] PLAN_READY deterministic: modify "
+                    "(artifact reference without execute keywords)"
+                )
                 return UnifiedIntentResult(intent="modify")
             if re.search(_EXECUTE_PATTERN, text_lower):
                 logger.info(
@@ -207,15 +280,18 @@ class ConversationIntentDetector:
         # ambiguous messages fall through to the LLM.
         if workflow_state == "APPROVED":
             # Include common typos: exeute, excute, execcute, executee, execut, exicute, exucute
+            # NOTE: `go` uses a negative lookahead (?!-) to avoid matching
+            # hyphenated compounds like "go-to-market".
             _EXEC_PATTERN = (
                 r"\b(execute|exeute|excute|execcute|executee|execut|exicute|exucute"
-                r"|run|start|launch|proceed|go\s+ahead|go|yes|ship\s+it)\b"
+                r"|run|start|launch|proceed|go\s+ahead|go(?!-)|yes|ship\s+it)\b"
             )
             _REVIEW_PATTERN = (
                 r"\b(review|step\s+by\s+step|walk\s+me\s+through|walk\s+through)\b"
             )
             _AMEND_PATTERN = (
-                r"\b(add|remove|delete|modify|change|adjust|amend|amendment)\b"
+                r"\b(add|remove|delete|modify|change|adjust|amend|amendment"
+                r"|edit|update|revise|tweak|rework|redo)\b"
             )
             if re.search(_EXEC_PATTERN, text_lower) and not re.search(
                 _AMEND_PATTERN, text_lower
@@ -227,6 +303,14 @@ class ConversationIntentDetector:
                 return UnifiedIntentResult(intent="neither")
             if re.search(_AMEND_PATTERN, text_lower):
                 logger.info("[UNIFIED_INTENT] APPROVED deterministic: modify")
+                return UnifiedIntentResult(intent="modify")
+            # Artifact-aware: plan artifact reference without execute/review
+            # keywords → modification intent, regardless of verb used.
+            if self._references_plan_artifacts(text_lower):
+                logger.info(
+                    "[UNIFIED_INTENT] APPROVED deterministic: modify "
+                    "(artifact reference without execute/review keywords)"
+                )
                 return UnifiedIntentResult(intent="modify")
             # Truly ambiguous — fall through to LLM classification below
 

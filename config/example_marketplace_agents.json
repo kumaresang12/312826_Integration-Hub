@@ -2,7 +2,7 @@
   {
     "assetType": "Agent",
     "contributionType": "Deployed",
-    "stepName": "Central Intelligence",
+    "stepName": "Polymorphic Agent",
     "description": "Intelligent orchestration hub coordinating enterprise workflows, integrating specialized agents, and delivering unified AI-driven solutions across complex business processes",
     "version": "1.0.0",
     "publisher": "AWS Bedrock",
@@ -3249,6 +3249,966 @@
       "invocation_endpoint": {
         "type": "http",
         "route": "/api/query"
+      },
+      "rate_limit": {
+        "requests_per_minute": "60",
+        "requests_per_hour": "1000",
+        "requests_per_day": "10000",
+        "burst_limit": "5",
+        "throttle_on_exceed": "true"
+      },
+      "error_handling": {
+        "retryable_status_codes": [
+          429,
+          500,
+          503
+        ],
+        "non_retryable_status_codes": [
+          400,
+          401,
+          403,
+          404
+        ],
+        "error_mapping": {
+          "400": "Bad request handling.",
+          "401": "Unauthorized handling.",
+          "403": "Forbidden handling.",
+          "404": "Not found handling.",
+          "429": "Rate limit handling.",
+          "500": "Server error handling.",
+          "503": "Unavailable handling."
+        }
+      },
+      "health": {
+        "readiness": {
+          "path": "/health/ready",
+          "method": "GET",
+          "initial_delay_seconds": "10",
+          "timeout_seconds": "5",
+          "expected_status_code": "200"
+        },
+        "liveness": {
+          "path": "/health/live",
+          "method": "GET",
+          "period_seconds": "30",
+          "timeout_seconds": "5",
+          "failure_threshold": "3"
+        }
+      },
+      "hasUI": {
+        "enabled": "false",
+        "config": {
+          "authentication": {
+            "type": "jwt",
+            "required": "true",
+            "headerName": "Authorization",
+            "prefix": "Bearer",
+            "tokenEndpoint": "/api/v1/token",
+            "alternativeSchemes": [
+              {
+                "type": "api-key",
+                "location": "header",
+                "headerName": "X-API-Key"
+              },
+              {
+                "type": "oauth2",
+                "location": "header",
+                "headerName": "Authorization",
+                "tokenEndpoint": "",
+                "grantType": "client_credentials",
+                "scope": "agent:read agent:write"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "environment": {
+      "provider": "AWS Bedrock",
+      "endpoint": "https://bedrock-runtime.us-east-1.amazonaws.com",
+      "api_key": "ENV:AWS_API_KEY",
+      "model_deployment": "anthropic.claude-3-5-sonnet-20241022-v2:0",
+      "api_version": "2024-06-01",
+      "configuration": {
+        "temperature": "0.7",
+        "max_tokens": "8192"
+      }
+    },
+    "permissions": {
+      "network": {
+        "default_deny": true,
+        "allow": [
+          "https://bedrock-runtime.us-east-1.amazonaws.com"
+        ]
+      },
+      "data": {
+        "classification": [
+          "Internal",
+          "Confidential"
+        ],
+        "retention_days": "30",
+        "log_redaction": [
+          "api_key",
+          "user_id",
+          "email"
+        ],
+        "encryption": {
+          "in_transit": "true",
+          "at_rest": "true"
+        }
+      }
+    },
+    "observability": {
+      "logging": {
+        "level": "INFO",
+        "framework": "Python logging"
+      },
+      "metrics": {
+        "enabled": "true"
+      },
+      "tracing": {
+        "enabled": "true"
+      }
+    },
+    "monitoring": {
+      "metrics_endpoint": "",
+      "logs_endpoint": "",
+      "tracing_enabled": "true",
+      "alerting": {
+        "enabled": "true",
+        "thresholds": {
+          "error_rate": "5%",
+          "response_time": "5s",
+          "availability": "99%"
+        }
+      }
+    }
+  },
+  {
+    "assetType": "Agent",
+    "contributionType": "Deployed",
+    "stepName": "Code Builder",
+    "description": "Software implementation specialist that converts user requirements into implementation-ready code changes in the target repository, including API, backend, frontend, and refactoring work.",
+    "version": "1.0.0",
+    "publisher": "AWS Bedrock",
+    "license": "MIT",
+    "lastUpdated": "2026-03-23T10:00:00Z",
+    "domain": [
+      "Technology",
+      "Finance",
+      "Healthcare",
+      "Retail",
+      "Enterprise"
+    ],
+    "department": "Engineering",
+    "capabilities": [
+      "requirements-to-code",
+      "repo-aware-implementation",
+      "code-generation-refactor",
+      "unit-test-coverage",
+      "repo-writeback"
+    ],
+    "integration": [
+      "REST API",
+      "HTTP"
+    ],
+    "category": [
+      {
+        "name": "Industry",
+        "values": [
+          "Technology",
+          "Finance",
+          "Healthcare",
+          "Retail",
+          "Enterprise"
+        ]
+      }
+    ],
+    "usecases": [
+      {
+        "title": "Requirements to Code",
+        "description": "Translate user requirements into concrete implementation tasks and working code changes"
+      },
+      {
+        "title": "Repo-Aware Implementation",
+        "description": "Read existing project structure and conventions, then implement changes without breaking architecture"
+      }
+    ],
+    "roiAndValue": {
+      "businessOutcomes": {
+        "expectedBusinessOutcome": "Reduce time spent on Engineering tasks by 60%",
+        "problemBeingSolved": "Manual engineering processes are time-consuming. This agent automates the workflow."
+      },
+      "currentBaseline": {
+        "monthlyManualCost": "5000",
+        "monthlyManualHours": "100"
+      },
+      "pricing": {
+        "pricingModel": "pay-per-use",
+        "basePrice": "0",
+        "pricePerRun": "0.03",
+        "timeSavedPerRun": "300s",
+        "estimatedRunsPerMonth": "1000",
+        "estimatedMonthlyPrice": "30.0",
+        "benefits": {
+          "label": "enterprise tier",
+          "value": [
+            "24/7 availability",
+            "Domain-specific expertise",
+            "Priority support"
+          ]
+        },
+        "costBreakdown": {
+          "compute": "0.50",
+          "apiCalls": "0.30",
+          "storage": "0.10",
+          "support": "0.10"
+        }
+      },
+      "roi": {
+        "roiImpactSummary": "Significant cost reduction through design automation",
+        "monthlyCostSaved": "4970.0",
+        "hoursSavedPerMonth": "83",
+        "calculatedRoi": "16566%",
+        "errorReduction": "30%",
+        "paybackPeriod": "1 day",
+        "adoptionRate": "0",
+        "satisfaction": "0/5"
+      }
+    },
+    "validations": {
+      "audience": [
+        "Internal",
+        "Consumer facing"
+      ],
+      "complianceChecks": [
+        {
+          "name": "SecurityAudit",
+          "status": "",
+          "version": "1.0",
+          "last_audit": ""
+        }
+      ]
+    },
+    "catalogPolicies": {
+      "media": {
+        "coverImage": "",
+        "galleryImages": [],
+        "demoVideo": "",
+        "architecturalDiagram": ""
+      },
+      "documentation": {
+        "wiki": "",
+        "userGuide": "",
+        "apiDocumentation": ""
+      },
+      "metricsandAnalytics": {
+        "roiMetrics": "",
+        "usageMetrics": "",
+        "slaDefinitions": "",
+        "costModel": ""
+      },
+      "metaData": {
+        "tagsAndkeywords": "code-generation, repository-automation, requirements-to-code, refactoring, unit-test-authoring, developer-productivity",
+        "ownerContact": "",
+        "supportChannel": ""
+      }
+    },
+    "performance_stats": [
+      {
+        "label": "Average Response Time",
+        "value": "2s"
+      },
+      {
+        "label": "Success Rate",
+        "value": "99%"
+      }
+    ],
+    "usage": {
+      "rating": "0",
+      "total_runs": "0"
+    },
+    "source": {
+      "repoUrl": "",
+      "branch": "",
+      "commit": "",
+      "artifactPath": ""
+    },
+    "dependencies": {
+      "agents": [],
+      "tools": [],
+      "packages": {
+        "python": []
+      }
+    },
+    "runtime": {
+      "runtime_name": "Python 3.11",
+      "language": "Python",
+      "python_version": "3.11",
+      "main_module": "",
+      "port": 8080,
+      "image": {
+        "ref": "",
+        "resources": {
+          "cpu": "500m",
+          "memory": "512Mi"
+        },
+        "timeouts": {
+          "invoke_seconds": "300"
+        },
+        "concurrency": {
+          "max_in_flight": "10"
+        }
+      },
+      "runtime_platforms": {
+        "supported": [
+          "AWS Bedrock"
+        ],
+        "selected": "AWS Bedrock"
+      }
+    },
+    "input_output": {
+      "input": {
+        "methods": [
+          "POST"
+        ],
+        "content_type": "multipart/form-data",
+        "input_prompt": {
+          "chat_test": {
+            "endpoint": "/api/build",
+            "method": "POST",
+            "request_body": {
+              "product_requirements": "Build an inventory management app with REST API"
+            }
+          }
+        },
+        "input_parameters": {
+          "required": [
+            {
+              "name": "product_requirements",
+              "type": "String",
+              "description": "Mandatory requirement text describing the application or feature to build"
+            }
+          ],
+          "optional": [
+            {
+              "name": "project_name",
+              "type": "String",
+              "description": "Optional project/repository folder name",
+              "pattern": "",
+              "default": "",
+              "schema": "",
+              "min": "",
+              "max": ""
+            },
+            {
+              "name": "files",
+              "type": "Array",
+              "description": "Optional multipart file attachments such as architecture.pdf",
+              "pattern": "",
+              "default": "",
+              "schema": "",
+              "min": "",
+              "max": ""
+            }
+          ]
+        }
+      },
+      "output": {
+        "output_schema": {
+          "type": "object",
+          "properties": {
+            "build_number": {
+              "type": "string",
+              "description": "Unique build identifier"
+            },
+            "project_name": {
+              "type": "string",
+              "description": "Project folder name"
+            },
+            "s3_path": {
+              "type": "string",
+              "description": "Full S3 URI to the build artifact"
+            },
+            "presigned_url": {
+              "type": "string",
+              "description": "Pre-signed download URL"
+            },
+            "files_count": {
+              "type": "integer",
+              "description": "Number of files in the build output"
+            },
+            "timestamp": {
+              "type": "string",
+              "description": "ISO-8601 timestamp of build completion"
+            },
+            "error": {
+              "type": "string",
+              "description": "Error message if the build failed"
+            },
+            "gitlab_enabled": {
+              "type": "boolean",
+              "description": "Whether GitLab integration was used"
+            },
+            "gitlab_repo_url": {
+              "type": "string",
+              "description": "GitLab repository URL"
+            },
+            "gitlab_branch": {
+              "type": "string",
+              "description": "GitLab branch name"
+            },
+            "gitlab_namespace": {
+              "type": "string",
+              "description": "GitLab namespace or group"
+            },
+            "gitlab_project_url": {
+              "type": "string",
+              "description": "GitLab project tree URL"
+            }
+          },
+          "required": [
+            "build_number",
+            "s3_path"
+          ]
+        }
+      }
+    },
+    "packaging": {
+      "entrypoint": {
+        "type": "http",
+        "route": "/api/build",
+        "health_route": "/health"
+      },
+      "configuration": {
+        "parameters": [
+          {
+            "name": "max_tokens",
+            "type": "number",
+            "required": "false",
+            "default": "8192",
+            "description": "Maximum tokens for agent response"
+          },
+          {
+            "name": "temperature",
+            "type": "number",
+            "required": "false",
+            "default": "0.7",
+            "description": "Response creativity level"
+          }
+        ]
+      },
+      "secrets": {
+        "required": [
+          {
+            "name": "API_KEY",
+            "description": "API key for accessing the LLM provider",
+            "value": "Environment variable: AWS_API_KEY"
+          }
+        ]
+      }
+    },
+    "deployment": {
+      "service_endpoint": {
+        "base_url": "http://localhost:8002",
+        "protocol": "http",
+        "port": "8002",
+        "timeout": {
+          "connect_seconds": "5",
+          "read_seconds": "300"
+        },
+        "retry_policy": {
+          "max_attempts": "3",
+          "backoff_multiplier": "2",
+          "initial_delay_seconds": "1"
+        }
+      },
+      "invocation_endpoint": {
+        "type": "http",
+        "route": "/api/build"
+      },
+      "rate_limit": {
+        "requests_per_minute": "60",
+        "requests_per_hour": "1000",
+        "requests_per_day": "10000",
+        "burst_limit": "5",
+        "throttle_on_exceed": "true"
+      },
+      "error_handling": {
+        "retryable_status_codes": [
+          429,
+          500,
+          503
+        ],
+        "non_retryable_status_codes": [
+          400,
+          401,
+          403,
+          404
+        ],
+        "error_mapping": {
+          "400": "Bad request handling.",
+          "401": "Unauthorized handling.",
+          "403": "Forbidden handling.",
+          "404": "Not found handling.",
+          "429": "Rate limit handling.",
+          "500": "Server error handling.",
+          "503": "Unavailable handling."
+        }
+      },
+      "health": {
+        "readiness": {
+          "path": "/health/ready",
+          "method": "GET",
+          "initial_delay_seconds": "10",
+          "timeout_seconds": "5",
+          "expected_status_code": "200"
+        },
+        "liveness": {
+          "path": "/health/live",
+          "method": "GET",
+          "period_seconds": "30",
+          "timeout_seconds": "5",
+          "failure_threshold": "3"
+        }
+      },
+      "hasUI": {
+        "enabled": "false",
+        "config": {
+          "authentication": {
+            "type": "jwt",
+            "required": "true",
+            "headerName": "Authorization",
+            "prefix": "Bearer",
+            "tokenEndpoint": "/api/v1/token",
+            "alternativeSchemes": [
+              {
+                "type": "api-key",
+                "location": "header",
+                "headerName": "X-API-Key"
+              },
+              {
+                "type": "oauth2",
+                "location": "header",
+                "headerName": "Authorization",
+                "tokenEndpoint": "",
+                "grantType": "client_credentials",
+                "scope": "agent:read agent:write"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "environment": {
+      "provider": "AWS Bedrock",
+      "endpoint": "https://bedrock-runtime.us-east-1.amazonaws.com",
+      "api_key": "ENV:AWS_API_KEY",
+      "model_deployment": "anthropic.claude-3-5-sonnet-20241022-v2:0",
+      "api_version": "2024-06-01",
+      "configuration": {
+        "temperature": "0.7",
+        "max_tokens": "8192"
+      }
+    },
+    "permissions": {
+      "network": {
+        "default_deny": true,
+        "allow": [
+          "https://bedrock-runtime.us-east-1.amazonaws.com"
+        ]
+      },
+      "data": {
+        "classification": [
+          "Internal",
+          "Confidential"
+        ],
+        "retention_days": "30",
+        "log_redaction": [
+          "api_key",
+          "user_id",
+          "email"
+        ],
+        "encryption": {
+          "in_transit": "true",
+          "at_rest": "true"
+        }
+      }
+    },
+    "observability": {
+      "logging": {
+        "level": "INFO",
+        "framework": "Python logging"
+      },
+      "metrics": {
+        "enabled": "true"
+      },
+      "tracing": {
+        "enabled": "true"
+      }
+    },
+    "monitoring": {
+      "metrics_endpoint": "",
+      "logs_endpoint": "",
+      "tracing_enabled": "true",
+      "alerting": {
+        "enabled": "true",
+        "thresholds": {
+          "error_rate": "5%",
+          "response_time": "5s",
+          "availability": "99%"
+        }
+      }
+    }
+  },
+  {
+    "assetType": "Agent",
+    "contributionType": "Deployed",
+    "stepName": "Deployer",
+    "description": "Deployment and go-live specialist that takes build artifacts, validates release readiness, and deploys to target cloud environments with configurable service settings.",
+    "version": "1.0.0",
+    "publisher": "AWS Bedrock",
+    "license": "MIT",
+    "lastUpdated": "2026-03-23T10:00:00Z",
+    "domain": [
+      "Technology",
+      "Finance",
+      "Healthcare",
+      "Retail",
+      "Enterprise"
+    ],
+    "department": "DevOps",
+    "capabilities": [
+      "artifact-deployment",
+      "environment-release-management",
+      "cloud-rollout-control"
+    ],
+    "integration": [
+      "REST API",
+      "HTTP"
+    ],
+    "category": [
+      {
+        "name": "Industry",
+        "values": [
+          "Technology",
+          "Finance",
+          "Healthcare",
+          "Retail",
+          "Enterprise"
+        ]
+      }
+    ],
+    "usecases": [
+      {
+        "title": "Artifact Deployment",
+        "description": "Deploy build artifacts from object storage to target runtime environments"
+      },
+      {
+        "title": "Cloud Rollout Control",
+        "description": "Execute controlled rollout and scaling on cloud providers with post-deployment validation"
+      }
+    ],
+    "roiAndValue": {
+      "businessOutcomes": {
+        "expectedBusinessOutcome": "Reduce time spent on DevOps tasks by 60%",
+        "problemBeingSolved": "Manual devops processes are time-consuming. This agent automates the workflow."
+      },
+      "currentBaseline": {
+        "monthlyManualCost": "5000",
+        "monthlyManualHours": "100"
+      },
+      "pricing": {
+        "pricingModel": "pay-per-use",
+        "basePrice": "0",
+        "pricePerRun": "0.03",
+        "timeSavedPerRun": "300s",
+        "estimatedRunsPerMonth": "1000",
+        "estimatedMonthlyPrice": "30.0",
+        "benefits": {
+          "label": "enterprise tier",
+          "value": [
+            "24/7 availability",
+            "Domain-specific expertise",
+            "Priority support"
+          ]
+        },
+        "costBreakdown": {
+          "compute": "0.50",
+          "apiCalls": "0.30",
+          "storage": "0.10",
+          "support": "0.10"
+        }
+      },
+      "roi": {
+        "roiImpactSummary": "Significant cost reduction through design automation",
+        "monthlyCostSaved": "4970.0",
+        "hoursSavedPerMonth": "83",
+        "calculatedRoi": "16566%",
+        "errorReduction": "30%",
+        "paybackPeriod": "1 day",
+        "adoptionRate": "0",
+        "satisfaction": "0/5"
+      }
+    },
+    "validations": {
+      "audience": [
+        "Internal",
+        "Consumer facing"
+      ],
+      "complianceChecks": [
+        {
+          "name": "SecurityAudit",
+          "status": "",
+          "version": "1.0",
+          "last_audit": ""
+        }
+      ]
+    },
+    "catalogPolicies": {
+      "media": {
+        "coverImage": "",
+        "galleryImages": [],
+        "demoVideo": "",
+        "architecturalDiagram": ""
+      },
+      "documentation": {
+        "wiki": "",
+        "userGuide": "",
+        "apiDocumentation": ""
+      },
+      "metricsandAnalytics": {
+        "roiMetrics": "",
+        "usageMetrics": "",
+        "slaDefinitions": "",
+        "costModel": ""
+      },
+      "metaData": {
+        "tagsAndkeywords": "deployment, release-management, build-artifact, cloud-rollout, staging, production, go-live, uat, release-validation, monitoring",
+        "ownerContact": "",
+        "supportChannel": ""
+      }
+    },
+    "performance_stats": [
+      {
+        "label": "Average Response Time",
+        "value": "2s"
+      },
+      {
+        "label": "Success Rate",
+        "value": "99%"
+      }
+    ],
+    "usage": {
+      "rating": "0",
+      "total_runs": "0"
+    },
+    "source": {
+      "repoUrl": "",
+      "branch": "",
+      "commit": "",
+      "artifactPath": ""
+    },
+    "dependencies": {
+      "agents": [],
+      "tools": [],
+      "packages": {
+        "python": []
+      }
+    },
+    "runtime": {
+      "runtime_name": "Python 3.11",
+      "language": "Python",
+      "python_version": "3.11",
+      "main_module": "",
+      "port": 8080,
+      "image": {
+        "ref": "",
+        "resources": {
+          "cpu": "500m",
+          "memory": "512Mi"
+        },
+        "timeouts": {
+          "invoke_seconds": "300"
+        },
+        "concurrency": {
+          "max_in_flight": "10"
+        }
+      },
+      "runtime_platforms": {
+        "supported": [
+          "AWS Bedrock"
+        ],
+        "selected": "AWS Bedrock"
+      }
+    },
+    "input_output": {
+      "input": {
+        "methods": [
+          "POST"
+        ],
+        "content_type": "application/json",
+        "input_prompt": {
+          "chat_test": {
+            "endpoint": "/api/deploy",
+            "method": "POST",
+            "request_body": {
+              "build_s3_path": "s3://builder-agent-artefacts/builds/my-app/build-123",
+              "build_number": "build-123"
+            }
+          }
+        },
+        "input_parameters": {
+          "required": [
+            {
+              "name": "build_s3_path",
+              "type": "String",
+              "description": "S3 URI to the build artifact"
+            },
+            {
+              "name": "build_number",
+              "type": "String",
+              "description": "Unique build identifier"
+            }
+          ],
+          "optional": [
+            {
+              "name": "environment",
+              "type": "String",
+              "description": "Target environment such as dev, staging, or production",
+              "pattern": "",
+              "default": "",
+              "schema": "",
+              "min": "",
+              "max": ""
+            },
+            {
+              "name": "cloud_provider",
+              "type": "String",
+              "description": "Cloud provider such as aws, azure, or gcp",
+              "pattern": "",
+              "default": "",
+              "schema": "",
+              "min": "",
+              "max": ""
+            },
+            {
+              "name": "service_config",
+              "type": "Object",
+              "description": "Optional deployment service configuration",
+              "pattern": "",
+              "default": "",
+              "schema": "",
+              "min": "",
+              "max": ""
+            }
+          ]
+        }
+      },
+      "output": {
+        "output_schema": {
+          "type": "object",
+          "properties": {
+            "deployment_id": {
+              "type": "string",
+              "description": "Unique deployment identifier"
+            },
+            "build_number": {
+              "type": "string",
+              "description": "Build identifier that was deployed"
+            },
+            "cloud_provider": {
+              "type": "string",
+              "description": "Cloud provider used"
+            },
+            "service_name": {
+              "type": "string",
+              "description": "Deployed service name"
+            },
+            "app_url": {
+              "type": "string",
+              "description": "Live application URL"
+            },
+            "status": {
+              "type": "string",
+              "description": "Deployment status"
+            },
+            "health_check": {
+              "type": "string",
+              "description": "Post-deployment health check result"
+            },
+            "message": {
+              "type": "string",
+              "description": "Deployment summary"
+            },
+            "timestamp": {
+              "type": "string",
+              "description": "ISO-8601 timestamp"
+            },
+            "error": {
+              "type": "string",
+              "description": "Error message if deployment failed"
+            }
+          },
+          "required": [
+            "deployment_id",
+            "status"
+          ]
+        }
+      }
+    },
+    "packaging": {
+      "entrypoint": {
+        "type": "http",
+        "route": "/api/deploy",
+        "health_route": "/health"
+      },
+      "configuration": {
+        "parameters": [
+          {
+            "name": "max_tokens",
+            "type": "number",
+            "required": "false",
+            "default": "8192",
+            "description": "Maximum tokens for agent response"
+          },
+          {
+            "name": "temperature",
+            "type": "number",
+            "required": "false",
+            "default": "0.7",
+            "description": "Response creativity level"
+          }
+        ]
+      },
+      "secrets": {
+        "required": [
+          {
+            "name": "API_KEY",
+            "description": "API key for accessing the LLM provider",
+            "value": "Environment variable: AWS_API_KEY"
+          }
+        ]
+      }
+    },
+    "deployment": {
+      "service_endpoint": {
+        "base_url": "http://localhost:8002",
+        "protocol": "http",
+        "port": "8002",
+        "timeout": {
+          "connect_seconds": "5",
+          "read_seconds": "300"
+        },
+        "retry_policy": {
+          "max_attempts": "3",
+          "backoff_multiplier": "2",
+          "initial_delay_seconds": "1"
+        }
+      },
+      "invocation_endpoint": {
+        "type": "http",
+        "route": "/api/deploy"
       },
       "rate_limit": {
         "requests_per_minute": "60",

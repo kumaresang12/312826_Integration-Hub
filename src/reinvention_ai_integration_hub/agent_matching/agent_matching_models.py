@@ -31,6 +31,7 @@ def _normalise_text(text: str) -> str:
 @dataclass
 class WorkflowStep:
     """Single workflow step entry."""
+
     phase: str
     step_number: str
     name: str
@@ -47,13 +48,17 @@ class WorkflowStep:
         name = payload.get("Step Name") or payload.get("Step Name\n") or ""
         description = payload.get("Description") or ""
         prerequisites = payload.get("Pre-Requisite") or payload.get("Prerequisite")
-        depends_on = payload.get("depends_on") or payload.get("Depends On")
+        depends_on = (
+            payload.get("depends_on")
+            or payload.get("Depends On")
+            or payload.get("dependsOn")
+        )
         is_parallelizable = payload.get("is_parallelizable", False)
 
         clean_name = _normalise_text(name)
         clean_description = _normalise_text(description)
         clean_prereq = _normalise_text(prerequisites) if prerequisites else None
-        
+
         # Convert depends_on to list if it's a string or None
         depends_list = []
         if depends_on:
@@ -61,6 +66,12 @@ class WorkflowStep:
                 depends_list = [s.strip() for s in depends_on.split(",")]
             elif isinstance(depends_on, list):
                 depends_list = depends_on
+
+        # Fallback: if depends_on is empty but Pre-Requisite has a value,
+        # derive depends_on from it.  Pre-Requisite can be a step ref like
+        # "Step: 1" or a comma-separated list.
+        if not depends_list and clean_prereq:
+            depends_list = [s.strip() for s in clean_prereq.split(",") if s.strip()]
 
         return cls(
             phase=_normalise_text(phase),
@@ -76,6 +87,7 @@ class WorkflowStep:
 @dataclass
 class RankedAgent:
     """Agent with its match score for ranking."""
+
     agent: Any  # AgentRegistry type
     agent_match: Any  # AgentMatch type
     score: float
@@ -84,10 +96,13 @@ class RankedAgent:
 @dataclass
 class StepAgentMatch:
     """Result of matching a workflow step to an agent."""
+
     step: WorkflowStep
     agent: Optional[Any]  # Primary matched agent (highest score), AgentRegistry type
     agent_match: Optional[Any]  # Match details for primary agent, AgentMatch type
-    ranked_agents: List[RankedAgent] = None  # All agents ranked by score (highest first)
+    ranked_agents: List[RankedAgent] = (
+        None  # All agents ranked by score (highest first)
+    )
     skills: List[str] = None  # Skills matched/inferred for this step
     justification: str = ""
 
@@ -99,6 +114,7 @@ class HybridAgentMatcherError(Exception):
 @dataclass
 class HybridAgentMatcherResult:
     """Structured result from agent matching."""
+
     matches: List[StepAgentMatch]
     raw_llm_response: str
     inferred_skills_map: Dict[str, List[str]]  # step_number -> skills

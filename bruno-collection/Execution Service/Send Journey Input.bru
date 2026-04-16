@@ -1,0 +1,127 @@
+meta {
+  name: Send Journey Input
+  type: http
+  seq: 13
+}
+
+post {
+  url: {{BASE_URL}}/v1/journeys/{{journey_id}}/input
+  body: json
+  auth: bearer
+}
+
+headers {
+  authorization: Bearer {{token}}
+  tenant-id: {{tenant_id}}
+  content-type: application/json
+  accept: application/json
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+body:json {
+  {
+    "signal": "resume",
+    "step_id": "{{step_id}}",
+    "comment": "Looks good, proceed with execution",
+    "payload": {
+      "target_platform": "AWS",
+      "migration_strategy": "lift-and-shift"
+    }
+  }
+}
+
+body:multipart-form {
+  signal: resume
+  step_id: {{step_id}}
+  payload: {"target_platform":"AWS","migration_strategy":"lift-and-shift"}
+  files: @file(sample.pdf)
+}
+
+tests {
+  test("Status code is 200", function() {
+    expect(res.status).to.equal(200);
+  });
+
+  test("Signal acknowledged", function() {
+    expect(res.body.status).to.equal("ok");
+    expect(res.body.signal).to.be.oneOf(["resume", "pause"]);
+  });
+}
+
+docs {
+  ## Send Journey Input
+
+  Send input to a running journey step.
+
+  **Required fields:**
+  - `signal` — `"resume"` or `"pause"`
+  - `step_id` — the step to send input to
+
+  **Optional fields (backend handles based on what's present):**
+  - `comment` — free-text note from the reviewer
+  - `payload` — arbitrary JSON data for the step
+  - `files` — file attachments (use `multipart/form-data` body type)
+
+  **Body types:**
+  - `application/json` — for JSON-only input
+  - `multipart/form-data` — when files need to be uploaded alongside input
+
+  ### Sample Request — Resume
+  ```json
+  {
+    "signal": "resume",
+    "step_id": "step_3",
+    "comment": "Looks good, proceed"
+  }
+  ```
+
+  ### Sample Request — Pause
+  ```json
+  {
+    "signal": "pause",
+    "step_id": "step_3",
+    "comment": "Hold execution for review"
+  }
+  ```
+
+  ### Sample Request — Resume with payload
+  ```json
+  {
+    "signal": "resume",
+    "step_id": "step_5",
+    "payload": {
+      "confirmed": true,
+      "selected_option": "Option B"
+    }
+  }
+  ```
+
+  ### Sample Request — Step selection
+  ```json
+  {
+    "signal": "resume",
+    "step_id": "step_1",
+    "step_ids": ["step_3", "step_5"]
+  }
+  ```
+
+  ### Sample Response (200 OK)
+  ```json
+  {
+    "status": "ok",
+    "journey_id": "journey-ihtenant1-exec-abc123def456",
+    "signal": "resume",
+    "step_id": "step_3"
+  }
+  ```
+
+  ### Error — Missing step_id (400)
+  ```json
+  {
+    "error": {"message": "step_id is required", "type": "http_error", "code": 400}
+  }
+  ```
+}
