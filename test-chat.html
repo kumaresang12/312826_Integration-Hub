@@ -701,6 +701,61 @@
       margin-bottom: 2rem;
     }
 
+    /* SubPhase header row inside the Step Details panel */
+    .subphase-header {
+      padding: 0.4rem 1rem 0.4rem 1.5rem;
+      margin: 0.5rem 0 0.25rem 0;
+    }
+
+    .subphase-label {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+    }
+
+    .subphase-icon {
+      font-size: 0.65rem;
+      color: rgba(124, 58, 237, 0.7);
+    }
+
+    .subphase-title {
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: var(--text-secondary);
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+    }
+
+    .subphase-step-count {
+      font-size: 0.7rem;
+      color: var(--text-muted);
+      padding: 0.1rem 0.4rem;
+      background: rgba(124, 58, 237, 0.1);
+      border-radius: 10px;
+    }
+
+    /* SubPhase card inside the tree view */
+    .tree-subphase-card {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      border: 1px solid rgba(124, 58, 237, 0.25);
+      border-radius: 8px;
+      padding: 0.5rem 0.5rem;
+      background: rgba(124, 58, 237, 0.05);
+      min-width: 110px;
+    }
+
+    .tree-subphase-label {
+      font-size: 0.62rem;
+      font-weight: 600;
+      color: rgba(167, 139, 250, 0.9);
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+      margin-bottom: 0.5rem;
+      text-align: center;
+    }
+
     .phase-header {
       padding: 0.75rem 1rem;
       background: linear-gradient(135deg, rgba(124, 58, 237, 0.2), rgba(236, 72, 153, 0.15));
@@ -3106,7 +3161,9 @@
     let stepAgentMatches = {}; // Maps step_number to agent_matches data
 
     // ✅ PHASE TRACKING - Stores phase information and steps grouped by phase
-    let phaseData = {}; // Maps phase_num to {phase_name, steps: []}
+    // Shape: { phase_num: { phase_name, steps: [], sub_phases: [{sub_phase_name, steps:[]}] } }
+    // When sub_phases.length > 0 the flat `steps` array is unused for rendering.
+    let phaseData = {}; // Maps phase_num to {phase_name, steps: [], sub_phases: []}
     let provenJourneySteps = []; // Stores proven journey preview steps for modal
 
     // ✅ WORKFLOW GENERATION FLAG - Tracks if workflow generation is complete
@@ -3534,22 +3591,23 @@
         phaseHeaderDiv.className = 'phase-container';
         // Play button is shown only after the plan has been approved (execution workflow ID set)
         const _showPhaseBtn = !!window.currentExecutionWorkflowId;
+        const _phaseStepCount = phase.sub_phases && phase.sub_phases.length > 0
+          ? phase.sub_phases.reduce((s, sp) => s + sp.steps.length, 0)
+          : phase.steps.length;
         phaseHeaderDiv.innerHTML = `
             <div class="phase-header">
               <div class="phase-icon phase-${phaseNum}">P${phaseNum}</div>
               <div class="phase-info">
                 <div class="phase-title">Phase ${phaseNum}: ${phaseName}</div>
-                <div class="phase-subtitle">${phase.steps.length} step${phase.steps.length !== 1 ? 's' : ''}</div>
+                <div class="phase-subtitle">${_phaseStepCount} step${_phaseStepCount !== 1 ? 's' : ''}</div>
               </div>
               ${_showPhaseBtn ? `<button class="play-btn" title="Execute Phase ${phaseNum}" onclick="event.stopPropagation(); playPhase(${phaseNum})">▶ Run Phase</button>` : ''}
             </div>
           `;
         workflowContent.appendChild(phaseHeaderDiv);
 
-        const sortedSteps = [...phase.steps].sort(
-          (a, b) => parseInt(a.step_num) - parseInt(b.step_num)
-        );
-        sortedSteps.forEach((step) => {
+        // Helper to render a single step row
+        const _renderStepRow = (step) => {
           globalStepIdx++;
           const stepId = step.step_full_name || `Step: ${step.step_num}`;
           const escapedStepId = stepId.replace(/'/g, "\\'");
@@ -3585,7 +3643,7 @@
               : `<div class="step-agent-badge">🤖 Pending — approve plan to match agents</div>`;
           
           // Label: "Tool (MCP)" for tools, "Agent" for agents
-          const _executorLabel = _hasTool ? (_toolChain.length > 1 ? `Tools (MCP Ã—${_toolChain.length})` : 'Tool (MCP)') : 'Agent';
+          const _executorLabel = _hasTool ? (_toolChain.length > 1 ? `Tools (MCP ×${_toolChain.length})` : 'Tool (MCP)') : 'Agent';
           
           // Don't show skills for MCP tool steps
           const _skillList = _am.skills;
@@ -3622,7 +3680,33 @@
               </div>
             `;
           workflowContent.appendChild(stepDiv);
-        });
+        };
+
+        if (phase.sub_phases && phase.sub_phases.length > 0) {
+          // Phase → SubPhase → Steps
+          phase.sub_phases.forEach((subPhase) => {
+            // SubPhase header row
+            const subPhaseHeaderDiv = document.createElement('div');
+            subPhaseHeaderDiv.className = 'subphase-header';
+            subPhaseHeaderDiv.innerHTML = `
+              <div class="subphase-label">
+                <span class="subphase-icon">◆</span>
+                <span class="subphase-title">${subPhase.sub_phase_name}</span>
+                <span class="subphase-step-count">${subPhase.steps.length} step${subPhase.steps.length !== 1 ? 's' : ''}</span>
+              </div>`;
+            workflowContent.appendChild(subPhaseHeaderDiv);
+
+            const sortedSubSteps = [...subPhase.steps].sort(
+              (a, b) => parseInt(a.step_num) - parseInt(b.step_num)
+            );
+            sortedSubSteps.forEach(_renderStepRow);
+          });
+        } else {
+          const sortedSteps = [...phase.steps].sort(
+            (a, b) => parseInt(a.step_num) - parseInt(b.step_num)
+          );
+          sortedSteps.forEach(_renderStepRow);
+        }
       });
 
       // Auto-expand the Step Details section
@@ -3691,12 +3775,87 @@
         const stepsFlow = document.createElement('div');
         stepsFlow.className = 'tree-steps-flow';
 
-        // Sort and render steps
-        const sortedSteps = phase.steps.sort(
-          (a, b) => parseInt(a.step_num) - parseInt(b.step_num)
-        );
+        if (phase.sub_phases && phase.sub_phases.length > 0) {
+          // Phase → SubPhase → Steps: render sub-phase group cards
+          phase.sub_phases.forEach((subPhase, spIdx) => {
+            const spCard = document.createElement('div');
+            spCard.className = 'tree-subphase-card';
+            spCard.innerHTML = `<div class="tree-subphase-label">${subPhase.sub_phase_name}</div>`;
 
-        sortedSteps.forEach((step, stepIndex) => {
+            const sortedSpSteps = [...subPhase.steps].sort(
+              (a, b) => parseInt(a.step_num) - parseInt(b.step_num)
+            );
+            sortedSpSteps.forEach((step, stepIndex) => {
+              const agentMatch = step.agent_match || {};
+              const stepNode = document.createElement('div');
+              stepNode.className = 'tree-step-node';
+
+              const stepNum = step.step_num || stepIndex + 1;
+              const stepId = `Step: ${stepNum}`;
+              const stepState = workflowStepStates[stepId] || 'not-started';
+              const stepIconClass =
+                stepState === 'completed' ? 'completed'
+                  : stepState === 'in-progress' ? 'in-progress' : '';
+
+              const skillsHtml =
+                !agentMatch.toolMetadata?.tool_name && agentMatch.skills && agentMatch.skills.length > 0
+                  ? `<div class="tree-tooltip-skills">${agentMatch.skills.slice(0, 4).map(s => `<span class="tree-tooltip-skill">${s}</span>`).join('')}</div>`
+                  : '';
+
+              const truncatedName =
+                (step.step_name || 'Step').length > 30
+                  ? (step.step_name || 'Step').substring(0, 27) + '...'
+                  : step.step_name || 'Step';
+
+              stepNode.innerHTML = `
+                <div class="tree-step-icon ${stepIconClass}">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>
+                    <path d="M9 12l2 2 4-4"/>
+                  </svg>
+                  <div class="tree-step-tooltip">
+                    <div class="tree-tooltip-title">${step.step_name || 'Unnamed Step'}</div>
+                    <div>${step.step_description || 'No description available'}</div>
+                    <div class="tree-tooltip-agent">
+                      ${agentMatch.toolMetadata?.tool_name
+                        ? (() => {
+                            const _tc = agentMatch.toolMetadata.tool_chain || agentMatch.tool_chain || [];
+                            return _tc.length > 1
+                              ? `🔧 ${_tc.length} tools: ${_tc.join(' → ')}`
+                              : `🔧 ${agentMatch.toolMetadata.tool_name}`;
+                          })()
+                        : `🤖 ${agentMatch.agentMetadata?.agentName || agentMatch.primaryAgent?.agentName || 'Pending Agent'}`
+                      }
+                    </div>
+                    ${skillsHtml}
+                  </div>
+                </div>
+                <div class="tree-step-label">${truncatedName}</div>
+              `;
+              spCard.appendChild(stepNode);
+
+              if (stepIndex < sortedSpSteps.length - 1) {
+                const connector = document.createElement('div');
+                connector.className = 'tree-connector';
+                spCard.appendChild(connector);
+              }
+            });
+
+            stepsFlow.appendChild(spCard);
+
+            if (spIdx < phase.sub_phases.length - 1) {
+              const spConnector = document.createElement('div');
+              spConnector.className = 'tree-connector';
+              stepsFlow.appendChild(spConnector);
+            }
+          });
+        } else {
+          // Flat Phase → Steps
+          const sortedSteps = phase.steps.sort(
+            (a, b) => parseInt(a.step_num) - parseInt(b.step_num)
+          );
+
+          sortedSteps.forEach((step, stepIndex) => {
           const agentMatch = step.agent_match || {};
 
           // Create step node
@@ -3767,6 +3926,7 @@
             stepsFlow.appendChild(connector);
           }
         });
+        }
 
         phaseColumn.appendChild(stepsFlow);
         treeContainer.appendChild(phaseColumn);
@@ -3797,7 +3957,9 @@
 
       // Update step count badge
       const totalSteps = Object.values(phaseData).reduce(
-        (sum, phase) => sum + phase.steps.length,
+        (sum, phase) => phase.sub_phases && phase.sub_phases.length > 0
+          ? sum + phase.sub_phases.reduce((s, sp) => s + sp.steps.length, 0)
+          : sum + phase.steps.length,
         0
       );
       const badge = document.getElementById('step-count-badge');
@@ -3950,6 +4112,8 @@
         step_description: step['Description'] || step.stepDescription || step.step_description || '',
         phase: step['Phase'] || step.phase || step.Phase || '',
         Phase: step['Phase'] || step.phase || step.Phase || '',
+        sub_phase: step['SubPhase'] || step.sub_phase || step.SubPhase || '',
+        SubPhase: step['SubPhase'] || step.sub_phase || step.SubPhase || '',
         preRequisite: step['Pre-Requisite'] || step.preRequisite || null,
         executionMode: step['Execution_Mode'] || step.executionMode || 'agent',
         toolChain: step['Tool_Chain'] || step.toolChain || [],
@@ -4185,6 +4349,7 @@
           phaseData[phaseKey] = {
             phase_name: phaseNames[p],
             steps: [],
+            sub_phases: [],
           };
 
           for (let s = 0; s < distribution[p] && stepIndex < totalSteps; s++) {
@@ -4209,6 +4374,7 @@
             phaseData[pNum] = {
               phase_name: pName,
               steps: [],
+              sub_phases: [],
             };
           }
 
@@ -4339,6 +4505,7 @@
         phaseData[phaseNum] = {
           phase_name: phaseName,
           steps: [],
+          sub_phases: [],
         };
       }
 
@@ -4387,11 +4554,14 @@
         // Phase header
         const phaseHeader = document.createElement('div');
         phaseHeader.className = 'phase-header';
+        const _rapsStepCount = phase.sub_phases && phase.sub_phases.length > 0
+          ? phase.sub_phases.reduce((s, sp) => s + sp.steps.length, 0)
+          : phase.steps.length;
         phaseHeader.innerHTML = `
             <span class="phase-icon">📍</span>
             <div class="phase-info">
               <div class="phase-title">Phase ${phaseNum}: ${phase.phase_name}</div>
-              <div class="phase-subtitle">${phase.steps.length} step${phase.steps.length !== 1 ? 's' : ''}</div>
+              <div class="phase-subtitle">${_rapsStepCount} step${_rapsStepCount !== 1 ? 's' : ''}</div>
             </div>
           `;
 
@@ -8245,7 +8415,10 @@ ${toolOutput}
                       });
 
                       Object.values(phaseData).forEach((phase) => {
-                        phase.steps.forEach((step) => {
+                        const _allSteps = phase.sub_phases && phase.sub_phases.length > 0
+                          ? phase.sub_phases.flatMap(sp => sp.steps)
+                          : phase.steps;
+                        _allSteps.forEach((step) => {
                           const key = (step.step_name || '').toLowerCase();
                           const hit = matchByName[key] || matchByStep[step.step_num];
                           if (hit) {
@@ -8534,7 +8707,9 @@ ${toolOutput}
                         // before enriching so new steps appear in the sidebar.
                         const _epTotal = ep.matches.length;
                         const _pdTotal = Object.values(phaseData).reduce(
-                          (s, p) => s + p.steps.length, 0
+                          (s, p) => p.sub_phases && p.sub_phases.length > 0
+                            ? s + p.sub_phases.reduce((ss, sp) => ss + sp.steps.length, 0)
+                            : s + p.steps.length, 0
                         );
                         if (_epTotal !== _pdTotal) {
                           log(
@@ -8547,20 +8722,32 @@ ${toolOutput}
                             const _pm = _ps.match(/Phase\s+(\d+)(?:\s*:\s*(.+))?/i);
                             const _pk = _pm ? _pm[1] : '1';
                             const _pn = _pm?.[2]?.trim() || _ps || 'Phase 1';
-                            if (!phaseData[_pk]) phaseData[_pk] = { phase_name: _pn, steps: [] };
+                            if (!phaseData[_pk]) phaseData[_pk] = { phase_name: _pn, steps: [], sub_phases: [] };
                             const _snm = m.stepNumber ? String(m.stepNumber).match(/(\d+)/) : null;
                             const _sn = _snm ? parseInt(_snm[1]) : (idx + 1);
-                            phaseData[_pk].steps.push({
+                            const _spName = m.SubPhase || m.sub_phase || '';
+                            const _stepInfo = {
                               step_num: _sn,
                               step_name: m.step_name || m.stepName || `Step ${_sn}`,
                               step_full_name: m.stepNumber || `Step: ${_sn}`,
                               step_description: m.step_description || m.stepDescription || '',
                               agent_match: m,
-                            });
+                            };
+                            if (_spName) {
+                              let _sp = phaseData[_pk].sub_phases.find(sp => sp.sub_phase_name === _spName);
+                              if (!_sp) {
+                                _sp = { sub_phase_name: _spName, steps: [] };
+                                phaseData[_pk].sub_phases.push(_sp);
+                              }
+                              _sp.steps.push(_stepInfo);
+                            } else {
+                              phaseData[_pk].steps.push(_stepInfo);
+                            }
                           });
-                          Object.values(phaseData).forEach((p) =>
-                            p.steps.sort((a, b) => a.step_num - b.step_num)
-                          );
+                          Object.values(phaseData).forEach((p) => {
+                            p.steps.sort((a, b) => a.step_num - b.step_num);
+                            p.sub_phases.forEach(sp => sp.steps.sort((a, b) => a.step_num - b.step_num));
+                          });
                         }
                         // Hydrate phaseData from execution_payload matches
                         const mbName = {};
@@ -8580,7 +8767,10 @@ ${toolOutput}
                           }
                         });
                         Object.values(phaseData).forEach((phase) => {
-                          phase.steps.forEach((step) => {
+                          const _allSteps = phase.sub_phases && phase.sub_phases.length > 0
+                            ? phase.sub_phases.flatMap(sp => sp.steps)
+                            : phase.steps;
+                          _allSteps.forEach((step) => {
                             const key = (step.step_name || '').toLowerCase();
                             const hit = mbName[key] || mbStep[step.step_num];
                             if (hit) {
@@ -8651,7 +8841,9 @@ ${toolOutput}
                         });
                         const _totalPayload = _execPayload.matches.length;
                         const _totalInPhaseData = Object.values(phaseData).reduce(
-                          (s, p) => s + p.steps.length, 0
+                          (s, p) => p.sub_phases && p.sub_phases.length > 0
+                            ? s + p.sub_phases.reduce((ss, sp) => ss + sp.steps.length, 0)
+                            : s + p.steps.length, 0
                         );
                         if (_totalPayload !== _totalInPhaseData) {
                           log(
@@ -8665,25 +8857,40 @@ ${toolOutput}
                             const phaseKey = phaseMatch ? phaseMatch[1] : '1';
                             const phaseName = phaseMatch?.[2]?.trim() || phaseStr || 'Phase 1';
                             if (!phaseData[phaseKey]) {
-                              phaseData[phaseKey] = { phase_name: phaseName, steps: [] };
+                              phaseData[phaseKey] = { phase_name: phaseName, steps: [], sub_phases: [] };
                             }
                             const _snm = m.stepNumber ? String(m.stepNumber).match(/(\d+)/) : null;
                             const stepNum = _snm ? parseInt(_snm[1]) : (idx + 1);
-                            phaseData[phaseKey].steps.push({
+                            const _spName = m.SubPhase || m.sub_phase || '';
+                            const _stepInfo = {
                               step_num: stepNum,
                               step_name: m.step_name || m.stepName || `Step ${stepNum}`,
                               step_full_name: m.stepNumber || `Step: ${stepNum}`,
                               step_description: m.step_description || m.stepDescription || '',
                               agent_match: m,
-                            });
+                            };
+                            if (_spName) {
+                              let _sp = phaseData[phaseKey].sub_phases.find(sp => sp.sub_phase_name === _spName);
+                              if (!_sp) {
+                                _sp = { sub_phase_name: _spName, steps: [] };
+                                phaseData[phaseKey].sub_phases.push(_sp);
+                              }
+                              _sp.steps.push(_stepInfo);
+                            } else {
+                              phaseData[phaseKey].steps.push(_stepInfo);
+                            }
                           });
-                          Object.values(phaseData).forEach((p) =>
-                            p.steps.sort((a, b) => a.step_num - b.step_num)
-                          );
+                          Object.values(phaseData).forEach((p) => {
+                            p.steps.sort((a, b) => a.step_num - b.step_num);
+                            p.sub_phases.forEach(sp => sp.steps.sort((a, b) => a.step_num - b.step_num));
+                          });
                         }
 
                         Object.values(phaseData).forEach((phase) => {
-                          phase.steps.forEach((step) => {
+                          const _allSteps = phase.sub_phases && phase.sub_phases.length > 0
+                            ? phase.sub_phases.flatMap(sp => sp.steps)
+                            : phase.steps;
+                          _allSteps.forEach((step) => {
                             const key = (step.step_name || '').toLowerCase();
                             const hit = _matchByName[key] || _matchByStep[step.step_num];
                             if (hit) {
@@ -8797,8 +9004,12 @@ ${toolOutput}
                     if (json.plan) {
                       const taskCount = Array.isArray(json.plan.phases)
                         ? json.plan.phases.reduce(
-                          (sum, phase) => sum + ((phase.steps || []).length || 0),
-                          0
+                          (sum, phase) => {
+                            if (Array.isArray(phase.sub_phases) && phase.sub_phases.length > 0) {
+                              return sum + phase.sub_phases.reduce((s, sp) => s + (sp.steps || []).length, 0);
+                            }
+                            return sum + ((phase.steps || []).length || 0);
+                          }, 0
                         )
                         : json.plan.tasks
                           ? json.plan.tasks.length
@@ -8841,27 +9052,56 @@ ${toolOutput}
                             : phase.phase_name || 'Planning Steps';
 
                         if (!phaseData[phaseKey]) {
-                          phaseData[phaseKey] = { phase_name: phaseName, steps: [] };
+                          phaseData[phaseKey] = { phase_name: phaseName, steps: [], sub_phases: [] };
                         }
 
-                        (phase.steps || []).forEach((step) => {
-                          const stepMatch = step.step_number
-                            ? step.step_number.match(/Step\s*:\s*(\d+)/i)
-                            : null;
-                          globalStepNum++;
-                          const stepNum = stepMatch ? parseInt(stepMatch[1], 10) : globalStepNum;
-                          phaseData[phaseKey].steps.push({
-                            step_num: stepNum,
-                            step_name: step.step_name || `Step ${stepNum}`,
-                            step_full_name: step.step_number || `Step: ${stepNum}`,
-                            step_description: step.step_description || '',
-                            agent_match: {},
+                        const _backendSubPhases = Array.isArray(phase.sub_phases) ? phase.sub_phases : [];
+                        if (_backendSubPhases.length > 0) {
+                          // Phase→SubPhase→Steps structure (Method One)
+                          _backendSubPhases.forEach((sp) => {
+                            const spSteps = [];
+                            (sp.steps || []).forEach((step) => {
+                              const stepMatch = step.step_number
+                                ? step.step_number.match(/Step\s*:\s*(\d+)/i)
+                                : null;
+                              globalStepNum++;
+                              const stepNum = stepMatch ? parseInt(stepMatch[1], 10) : globalStepNum;
+                              spSteps.push({
+                                step_num: stepNum,
+                                step_name: step.step_name || `Step ${stepNum}`,
+                                step_full_name: step.step_number || `Step: ${stepNum}`,
+                                step_description: step.step_description || '',
+                                agent_match: {},
+                              });
+                            });
+                            phaseData[phaseKey].sub_phases.push({
+                              sub_phase_name: sp.sub_phase_name || 'General',
+                              steps: spSteps,
+                            });
                           });
-                        });
+                        } else {
+                          // Flat Phase→Steps fallback
+                          (phase.steps || []).forEach((step) => {
+                            const stepMatch = step.step_number
+                              ? step.step_number.match(/Step\s*:\s*(\d+)/i)
+                              : null;
+                            globalStepNum++;
+                            const stepNum = stepMatch ? parseInt(stepMatch[1], 10) : globalStepNum;
+                            phaseData[phaseKey].steps.push({
+                              step_num: stepNum,
+                              step_name: step.step_name || `Step ${stepNum}`,
+                              step_full_name: step.step_number || `Step: ${stepNum}`,
+                              step_description: step.step_description || '',
+                              agent_match: {},
+                            });
+                          });
+                        }
                       });
 
                       const totalSteps = Object.values(phaseData).reduce(
-                        (s, p) => s + p.steps.length,
+                        (s, p) => p.sub_phases.length > 0
+                          ? s + p.sub_phases.reduce((ss, sp) => ss + sp.steps.length, 0)
+                          : s + p.steps.length,
                         0
                       );
                       workflowGenerationComplete = true;

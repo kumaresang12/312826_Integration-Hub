@@ -26,10 +26,28 @@ from reinvention_ai_integration_hub.models.planning import (
     Plan,
     PlanPhase,
     PlanStep,
+    PlanSubPhase,
     ValidationSeverity,
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _derive_subphase_from_phase(phase_name: str) -> str:
+    """Derive a meaningful SubPhase name from a Phase name.
+
+    For example:
+      "Phase 1: Discovery & Assessment" → "Discovery & Assessment"
+      "Phase 2: Strategy & Design"      → "Strategy & Design"
+      "Discovery & Assessment"           → "Discovery & Assessment"
+      ""                                 → "General"
+    """
+    if not phase_name or not phase_name.strip():
+        return "General"
+    # Strip "Phase N:" prefix if present
+    m = re.match(r"^Phase\s+\d+\s*[:.]\s*(.+)$", phase_name.strip(), re.IGNORECASE)
+    name = m.group(1).strip() if m else phase_name.strip()
+    return name or "General"
 
 
 class WorkflowPlanParser:
@@ -132,15 +150,24 @@ class WorkflowPlanParser:
         content: str | None = None,
     ) -> Plan:
         """Convert a raw workflow payload into a Plan and run validation."""
-        phases: dict[str, list[tuple[PlanStep, list[str]]]] = {}
+        # phases[phase_name][sub_phase_name] = list of (PlanStep, raw_dep_refs)
+        phases: dict[str, dict[str, list[tuple[PlanStep, list[str]]]]] = {}
         step_id_by_ref: dict[str, str] = {}
         phase_order: list[str] = []
+        subphase_order: dict[str, list[str]] = {}  # phase_name -> ordered subphase names
 
         for index, item in enumerate(steps_array, start=1):
             phase_name = str(item.get("Phase") or "Planning Steps").strip()
+            sub_phase_name = str(item.get("SubPhase") or "").strip()
+
             if phase_name not in phases:
-                phases[phase_name] = []
+                phases[phase_name] = {}
                 phase_order.append(phase_name)
+                subphase_order[phase_name] = []
+
+            if sub_phase_name not in phases[phase_name]:
+                phases[phase_name][sub_phase_name] = []
+                subphase_order[phase_name].append(sub_phase_name)
 
             step_number = item.get("Step No.") or item.get("step_number")
             if step_number is not None:
@@ -181,7 +208,7 @@ class WorkflowPlanParser:
                 or self._split_dependency_references(item.get("pre_requisite"))
             )
 
-            phases[phase_name].append((step, raw_dependency_refs))
+            phases[phase_name][sub_phase_name].append((step, raw_dependency_refs))
             for alias in self._reference_aliases(step.id):
                 step_id_by_ref.setdefault(alias, step.id)
             if step_number:
@@ -192,8 +219,12 @@ class WorkflowPlanParser:
 
         plan_phases: list[PlanPhase] = []
         for phase_name in phase_order:
-            resolved_steps: list[PlanStep] = []
-            for step, raw_dependency_refs in phases[phase_name]:
+            sub_names = subphase_order[phase_name]
+            # Resolve dependencies for every step in this phase
+            all_tuples: list[tuple[PlanStep, list[str]]] = [
+                t for sn in sub_names for t in phases[phase_name][sn]
+            ]
+            for step, raw_dependency_refs in all_tuples:
                 resolved_dependencies: list[str] = []
                 for dependency in raw_dependency_refs:
                     resolved = dependency
@@ -203,8 +234,57 @@ class WorkflowPlanParser:
                             break
                     resolved_dependencies.append(resolved)
                 step.depends_on = resolved_dependencies
-                resolved_steps.append(step)
-            plan_phases.append(PlanPhase(phase_name=phase_name, steps=resolved_steps))
+
+            # Build sub-phases — always wrap in PlanSubPhase for uniformity
+            has_named_subphases = any(sn for sn in sub_names)
+            if has_named_subphases:
+                sub_phases: list[PlanSubPhase] = []
+                for sn in sub_names:
+                    sp_steps = [t[0] for t in phases[phase_name][sn]]
+                    if sn:
+                        sub_phases.append(PlanSubPhase(sub_phase_name=sn, steps=sp_steps))
+                    else:
+                        # Unnamed sub-group — derive sub-phase name from phase
+                        sub_phases.append(PlanSubPhase(
+                            sub_phase_name=_derive_subphase_from_phase(phase_name),
+                            steps=sp_steps,
+                        ))
+                plan_phases.append(PlanPhase(phase_name=phase_name, sub_phases=sub_phases))
+            else:
+                # No named sub-phases — derive sub-phase name from phase
+                flat_steps = [t[0] for t in phases[phase_name][""]]
+                plan_phases.append(PlanPhase(
+                    phase_name=phase_name,
+                    sub_phases=[PlanSubPhase(
+                        sub_phase_name=_derive_subphase_from_phase(phase_name),
+                        steps=flat_steps,
+                    )],
+                ))
+
+        # ── Plan size guardrail: clamp phases, sub-phases, and steps ──────
+        MAX_PHASES = 5
+        MAX_SUBPHASES = 5
+        MAX_STEPS_PER_SUBPHASE = 5
+        if len(plan_phases) > MAX_PHASES:
+            logger.warning(
+                "[PLAN_PARSER] Clamping %d phases to %d", len(plan_phases), MAX_PHASES,
+            )
+            plan_phases = plan_phases[:MAX_PHASES]
+        for pp in plan_phases:
+            if pp.sub_phases:
+                if len(pp.sub_phases) > MAX_SUBPHASES:
+                    logger.warning(
+                        "[PLAN_PARSER] Phase '%s': clamping %d sub-phases to %d",
+                        pp.phase_name, len(pp.sub_phases), MAX_SUBPHASES,
+                    )
+                    pp.sub_phases = pp.sub_phases[:MAX_SUBPHASES]
+                for sp in pp.sub_phases:
+                    if len(sp.steps) > MAX_STEPS_PER_SUBPHASE:
+                        logger.warning(
+                            "[PLAN_PARSER] SubPhase '%s': clamping %d steps to %d",
+                            sp.sub_phase_name, len(sp.steps), MAX_STEPS_PER_SUBPHASE,
+                        )
+                        sp.steps = sp.steps[:MAX_STEPS_PER_SUBPHASE]
 
         raw_plan = {
             "rationale": self._derive_rationale(content),
@@ -249,8 +329,14 @@ class WorkflowPlanParser:
 
         for phase in plan.phases:
             lines.append(f"\n### {phase.phase_name}\n")
-            for t in phase.steps:
-                lines.append(_rt(t))
+            if phase.sub_phases:
+                for sub_phase in phase.sub_phases:
+                    lines.append(f"\n#### {sub_phase.sub_phase_name}\n")
+                    for t in sub_phase.steps:
+                        lines.append(_rt(t))
+            else:
+                for t in phase.steps:
+                    lines.append(_rt(t))
 
         if plan.has_hard_errors:
             lines.append(
@@ -271,19 +357,37 @@ class WorkflowPlanParser:
         if wf.plan and wf.plan.phases:
             step_counter = 0
             for phase in wf.plan.phases:
-                for task in phase.steps:
-                    step_counter += 1
-                    prereq = ", ".join(task.depends_on) if task.depends_on else None
-                    steps_array.append(
-                        {
-                            "Phase": phase.phase_name,
-                            "Step No.": task.step_number or f"Step: {step_counter}",
-                            "Step Name": task.step_name,
-                            "Description": task.step_description or task.step_name,
-                            "Pre-Requisite": prereq,
-                            "is_parallelizable": task.is_parallelizable,
-                        }
-                    )
+                if phase.sub_phases:
+                    for sub_phase in phase.sub_phases:
+                        for task in sub_phase.steps:
+                            step_counter += 1
+                            prereq = ", ".join(task.depends_on) if task.depends_on else None
+                            steps_array.append(
+                                {
+                                    "Phase": phase.phase_name,
+                                    "SubPhase": sub_phase.sub_phase_name,
+                                    "Step No.": task.step_number or f"Step: {step_counter}",
+                                    "Step Name": task.step_name,
+                                    "Description": task.step_description or task.step_name,
+                                    "Pre-Requisite": prereq,
+                                    "is_parallelizable": task.is_parallelizable,
+                                }
+                            )
+                else:
+                    for task in phase.steps:
+                        step_counter += 1
+                        prereq = ", ".join(task.depends_on) if task.depends_on else None
+                        steps_array.append(
+                            {
+                                "Phase": phase.phase_name,
+                                "SubPhase": _derive_subphase_from_phase(phase.phase_name),
+                                "Step No.": task.step_number or f"Step: {step_counter}",
+                                "Step Name": task.step_name,
+                                "Description": task.step_description or task.step_name,
+                                "Pre-Requisite": prereq,
+                                "is_parallelizable": task.is_parallelizable,
+                            }
+                        )
 
         if not steps_array:
             return None, 0, 0
@@ -956,6 +1060,13 @@ class WorkflowPlanParser:
                     )
 
             # ========== PHASE 2b: Agent matching ==========
+            # Ensure every step has a SubPhase value before agent matching
+            for _step in plan_steps:
+                if not (_step.get("SubPhase") or "").strip():
+                    _step["SubPhase"] = _derive_subphase_from_phase(
+                        _step.get("Phase", "")
+                    )
+
             _exec_payload = await self.workflow_matching_service.get_serialised_matches_from_json_hybrid(
                 workflow_payload=plan_steps,
                 tenant_id=tenant_id,

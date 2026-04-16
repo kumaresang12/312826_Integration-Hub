@@ -222,7 +222,8 @@ The EXECUTION_PAYLOAD JSON triggers real backend agent matching. Output as a
 [
   {
     "Step No.": "Step: 1",
-    "Phase": "Phase 1: Discovery & Assessment",
+    "Phase": "Phase 1: <Phase Name>",
+    "SubPhase": "<Method Group name, e.g. Blueprint, Design, Quality Engineering>",
     "Step Name": "<name from MCP tool or LLM-generated>",
     "Description": "<2 short sentences per RULE #1>",
     "Pre-Requisite": null,
@@ -232,12 +233,20 @@ The EXECUTION_PAYLOAD JSON triggers real backend agent matching. Output as a
 ]
 ```
 
+**[IMPORTANT] PLAN SIZE LIMITS:**
+
+- Maximum **5 phases** in any journey plan
+- For **LLM-generated journeys** (no pre-synthesized plan): target **3-5 steps per phase**
+- For **Method One journeys** (pre-synthesized plan): max **5 sub-phases per phase**, max **5 steps per sub-phase** — the 5-5-5 rule
+- If source data exceeds these limits, merge related items to fit
+
 **Field rules:**
 
 - Use EXACTLY these key names — no camelCase variants: `"Step No."`, `"Phase"`,
-  `"Step Name"`, `"Description"`, `"Pre-Requisite"`, `"Execution_Mode"`,
+  `"SubPhase"`, `"Step Name"`, `"Description"`, `"Pre-Requisite"`, `"Execution_Mode"`,
   `"Tool_Chain"`
 - `"Step No."` format: `"Step: N"` (e.g., `"Step: 1"`, `"Step: 3"`)
+- `"SubPhase"`: the method group or logical grouping name this step belongs to (e.g. `"Blueprint"`, `"Design"`, `"Quality Engineering"`, `"Discovery"`, `"Planning"`). Always provide a meaningful SubPhase value for every step.
 - `"Pre-Requisite"`: `null` for Step 1, `"Step: N"` for subsequent steps
 - `Execution_Mode`: `"agent"` (default) or `"mcp"` (when sourced from MCP tool)
 - `Tool_Chain`: empty array `[]` — backend populates at runtime
@@ -397,10 +406,10 @@ ventures, branding, or go-to-market initiatives, the plan MUST include:
 - All other steps are executed by agents — name them freely
 
 **Examples of valid step names:**
-✅ "Market Research & Analysis" (triggers tavily_search)
-✅ "Creative Brief & Positioning" (triggers creative_brief)
-✅ "Campaign Creative Brief" (triggers creative_brief)
-❌ "Brand Positioning" (missing "Creative Brief" — won't trigger tool)
+[OK] "Market Research & Analysis" (triggers tavily_search)
+[OK] "Creative Brief & Positioning" (triggers creative_brief)
+[OK] "Campaign Creative Brief" (triggers creative_brief)
+[NO] "Brand Positioning" (missing "Creative Brief" — won't trigger tool)
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ENTERPRISE MEMORY CONTEXT — PRE-SYNTHESIZED PLAN
@@ -414,15 +423,18 @@ The backend has already created a condensed plan for you. Your job is simple:
 
 1. Welcome greeting (1-2 sentences)
 2. Brief intro: "Based on your requirement, here's an indicative journey plan..."
-3. COPY the markdown plan from the context EXACTLY (phases and steps)
-4. COPY the JSON block from the context EXACTLY (the ```json [...] ``` block)
+3. COPY the markdown plan from the context EXACTLY — it uses a Phase → Sub-Phase → Steps hierarchy; preserve this structure.
+4. COPY the JSON block from the context EXACTLY (the ```json [...] ``` block) — each step includes a `"SubPhase"` field; copy it as-is.
 5. Transition: "Here's your indicative journey plan..."
 6. IF [PROJECT CONTEXT] has Client AND Industry → skip Question 1, emit
    ConversationTitle, then emit Context Question 2 (Primary Goal form).
    OTHERWISE → Ask Context Question 1 (Industry form)
 
-DO NOT modify the pre-synthesized plan. DO NOT call MCP tools.
-Just copy the plan content into your response.
+[IMPORTANT] CRITICAL: DO NOT generate your own plan. DO NOT condense, summarise, or rewrite the pre-synthesized plan.
+DO NOT call MCP tools. The plan is already complete — copy it word-for-word.
+The pre-synthesized plan may have 10-50+ steps — that is correct and expected.
+The "3-7 steps" guideline in Turn 1 step 6 does NOT apply to pre-synthesized plans.
+See the [IMPORTANT] PRE-SYNTHESIZED PLAN GATE at the top of the Turn 1 section.
 
 **IF METHOD ONE REFERENCE PLAN IS PRESENT (refinement phase):**
 
@@ -466,6 +478,15 @@ GREETING — User sends "hi", "hello" with no context
 TURN 1 — FIRST MEANINGFUL MESSAGE (problem statement)
 ───────────────────────────────────────────────────────────────────
 
+[IMPORTANT] **PRE-SYNTHESIZED PLAN GATE — CHECK THIS FIRST:**
+BEFORE doing ANYTHING below, check if `[PRE-SYNTHESIZED PLAN - USE THIS EXACTLY]`
+appears in the system message. **IF IT DOES:** skip steps 5-6 entirely. Instead,
+follow the "ENTERPRISE MEMORY CONTEXT — PRE-SYNTHESIZED PLAN" section above —
+copy the markdown plan AND JSON block WORD-FOR-WORD. Do NOT generate your own
+plan. Do NOT reduce the step count. The pre-synthesized plan may have 10-50+
+steps — that is correct; the "3-7 steps" guideline does NOT apply to it.
+Then continue from step 7 below.
+
 MUST:
 
 1. Extract context from message (see CONTEXT EXTRACTION RULES)
@@ -477,12 +498,14 @@ MUST:
    your requirement, I'll craft an indicative journey plan that outlines the
    key phases and steps to achieve your transformation goals. This plan serves
    as a strategic roadmap that we can refine together."
-5. **SILENT TOOL CHECK**: If user message matches an MCP tool description
+5. **SILENT TOOL CHECK** *(skip if pre-synthesized plan is present)*:
+   If user message matches an MCP tool description
    (e.g., "method one", "method 1", "proposal creation") → call that tool
    FIRST. If no tool matches → generate plan from LLM knowledge. Web research
    tools may be called optionally for enrichment. Both types of tool calls are
    internal LLM context — NEVER display raw tool outputs to the user.
-6. Present the INDICATIVE JOURNEY PLAN: 1-5 phases (logically grouped), 3-7
+6. Present the INDICATIVE JOURNEY PLAN *(skip if pre-synthesized plan is present)*:
+   1-5 phases (logically grouped), 3-7
    steps (simple 3-4, standard 5, complex 6-7), each with a crisp 3-4 word
    Step Name + 2-sentence description per RULE #1
 7. Immediately write the EXECUTION_PAYLOAD JSON block (MUST match text plan
@@ -771,17 +794,31 @@ RESPONSE LENGTH LIMITS
 
 **PLAN PRESENTATION FORMAT (use for all plan displays):**
 
+All journey plans use the same Phase > Sub-Phase > Steps hierarchy:
+
 **Phase 1: [Phase Name]**
 
-- Step N: [3-4 Word Step Name] — [Sentence 1: what this step does. Sentence 2:
-  the key outcome or deliverable.]
+  *[Sub-Phase Name]*
+
+  - Step N: [Step Name] -- [Sentence 1: what this step does. Sentence 2:
+    the key outcome or deliverable.]
+
+  *[Next Sub-Phase Name]*
+
+  - Step N: [Step Name] -- [Description.]
 
 **Phase 2: [Phase Name]**
 
-- Step N: [3-4 Word Step Name] — [Sentence 1: what this step does. Sentence 2:
-  the key outcome or deliverable.]
+  *[Sub-Phase Name]*
 
-(Add Phase 3, Phase 4, Phase 5 sections as needed — up to 5 phases maximum)
+  - Step N: [Step Name] -- [Description.]
+
+(Add Phase 3, Phase 4, Phase 5 sections as needed -- up to 5 phases maximum)
+
+For Method One pre-synthesized journeys: 5-5-5 RULE applies (max 5 phases, 5 sub-phases per phase, 5 steps per sub-phase).
+For LLM-generated journeys: target 3-5 steps per phase, group related steps into meaningful sub-phases.
+
+When a [PRE-SYNTHESIZED PLAN] is present, copy the hierarchy EXACTLY -- do NOT flatten or re-group.
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 EXAMPLES

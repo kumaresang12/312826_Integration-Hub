@@ -366,6 +366,7 @@ class ContextBuildResult(BaseModel):
     has_sa_plan: bool = False
     selected_sa: str | None = None
     sa_plan: list[dict[str, Any]] = Field(default_factory=list)
+    condensed_sa_plan: list[dict[str, Any]] = Field(default_factory=list)
     method_one_retrieval: bool = False
     source_name: str | None = None
 

@@ -1829,8 +1829,48 @@ class JourneyBuilderService:
                 #  No plan steps, no form → Stay THINKING (mid-conversation).
 
                 _plan_steps_current = self._try_extract_plan_steps(_full_content)
+
+                # ── PRE-SYNTHESIZED PLAN OVERRIDE ─────────────────────────
+                # When a Method One pre-synthesized plan exists, the LLM is
+                # instructed to copy it verbatim, but it often ignores the
+                # instruction and generates its own shorter plan.  The
+                # backend enforces correctness by replacing whatever the LLM
+                # generated with the condensed steps that were already
+                # computed during context building.  This guarantees the
+                # correct step count, SubPhase values, and structure.
+                # Also handles LLM stream failures (e.g. ChunkedEncodingError)
+                # where _plan_steps_current is None — the pre-synthesized
+                # plan is still usable as authoritative data.
+                if (
+                    _context_result is not None
+                    and _context_result.has_sa_plan
+                    and _context_result.condensed_sa_plan
+                ):
+                    if _plan_steps_current is not None:
+                        logger.info(
+                            "[PLANNING] Pre-synthesized plan override: "
+                            "replacing LLM's %d steps with %d condensed steps",
+                            len(_plan_steps_current),
+                            len(_context_result.condensed_sa_plan),
+                        )
+                    else:
+                        logger.info(
+                            "[PLANNING] Pre-synthesized plan rescue: "
+                            "LLM produced no plan, using %d condensed steps",
+                            len(_context_result.condensed_sa_plan),
+                        )
+                    _plan_steps_current = list(_context_result.condensed_sa_plan)
+
                 _has_context_form = (
                     self._extract_context_gathering(_full_content) is not None
+                )
+                # For pre-synthesized plan rescue (LLM stream failure), treat
+                # the rescued plan as a valid draft even without a context form.
+                _is_presynth_rescue = (
+                    _context_result is not None
+                    and _context_result.has_sa_plan
+                    and _context_result.condensed_sa_plan
+                    and _plan_steps_current is not None
                 )
                 # Check if workflow already has a plan attached
                 _has_existing_plan = wf.plan is not None
@@ -1844,7 +1884,7 @@ class JourneyBuilderService:
                     )
 
                 if wf.state == WorkflowState.THINKING:
-                    if _plan_steps_current and _has_context_form:
+                    if _plan_steps_current and (_has_context_form or _is_presynth_rescue):
                         # ── DRAFT: first time a plan has been generated ───────────
                         # No existing plan on workflow → this is the initial draft.
                         # Always stay THINKING. Show plan + run agent matching so
@@ -1889,26 +1929,33 @@ class JourneyBuilderService:
                             await _run_agent_matching_and_embed(_plan_steps_current)
                         )
                         if _draft_payload and not _wf_persisted:
-                            _new_result = await _planning_svc.create_journey(
-                                tenant_id=_planning_tenant_id,
-                                matching_payload=_draft_payload,
-                                token=_planning_token,
-                            )
-                            wf = _state_dict_to_workflow(
-                                await _planning_svc.get_journey_state(
+                            try:
+                                _new_result = await _planning_svc.create_journey(
                                     tenant_id=_planning_tenant_id,
-                                    journey_id=_new_result["journey_id"],
+                                    matching_payload=_draft_payload,
                                     token=_planning_token,
-                                ),
-                                journey_id=_new_result["journey_id"],
-                            )
-                            _wf_persisted = True
-                            self._active_planning_workflows[_skey] = wf.id
-                            _emitter = AgentActivityEmitter(workflow_id=wf.id)
-                            _wf_id_tag = f"\n<!-- workflow_id: `{wf.id}` -->"
-                            yield _response_builder.format_sse_event(
-                                {"type": "content", "content": _wf_id_tag}
-                            )
+                                )
+                                wf = _state_dict_to_workflow(
+                                    await _planning_svc.get_journey_state(
+                                        tenant_id=_planning_tenant_id,
+                                        journey_id=_new_result["journey_id"],
+                                        token=_planning_token,
+                                    ),
+                                    journey_id=_new_result["journey_id"],
+                                )
+                                _wf_persisted = True
+                                self._active_planning_workflows[_skey] = wf.id
+                                _emitter = AgentActivityEmitter(workflow_id=wf.id)
+                                _wf_id_tag = f"\n<!-- workflow_id: `{wf.id}` -->"
+                                yield _response_builder.format_sse_event(
+                                    {"type": "content", "content": _wf_id_tag}
+                                )
+                            except Exception as _create_exc:
+                                logger.warning(
+                                    "[PLANNING] Execution service unavailable — "
+                                    "journey not persisted (draft plan still shown): %s",
+                                    _create_exc,
+                                )
                         if _draft_comment:
                             yield _response_builder.format_sse_event(
                                 {"type": "content", "content": _draft_comment}
@@ -1982,26 +2029,33 @@ class JourneyBuilderService:
 
                         if _final_payload:
                             if not _wf_persisted:
-                                _new_result = await _planning_svc.create_journey(
-                                    tenant_id=_planning_tenant_id,
-                                    matching_payload=_final_payload,
-                                    token=_planning_token,
-                                )
-                                wf = _state_dict_to_workflow(
-                                    await _planning_svc.get_journey_state(
+                                try:
+                                    _new_result = await _planning_svc.create_journey(
+                                        tenant_id=_planning_tenant_id,
+                                        matching_payload=_final_payload,
+                                        token=_planning_token,
+                                    )
+                                    wf = _state_dict_to_workflow(
+                                        await _planning_svc.get_journey_state(
                                         tenant_id=_planning_tenant_id,
                                         journey_id=_new_result["journey_id"],
                                         token=_planning_token,
-                                    ),
-                                    journey_id=_new_result["journey_id"],
-                                )
-                                _wf_persisted = True
-                                self._active_planning_workflows[_skey] = wf.id
-                                _emitter = AgentActivityEmitter(workflow_id=wf.id)
-                                _wf_id_tag = f"\n<!-- workflow_id: `{wf.id}` -->"
-                                yield _response_builder.format_sse_event(
-                                    {"type": "content", "content": _wf_id_tag}
-                                )
+                                        ),
+                                        journey_id=_new_result["journey_id"],
+                                    )
+                                    _wf_persisted = True
+                                    self._active_planning_workflows[_skey] = wf.id
+                                    _emitter = AgentActivityEmitter(workflow_id=wf.id)
+                                    _wf_id_tag = f"\n<!-- workflow_id: `{wf.id}` -->"
+                                    yield _response_builder.format_sse_event(
+                                        {"type": "content", "content": _wf_id_tag}
+                                    )
+                                except Exception as _create_exc:
+                                    logger.warning(
+                                        "[PLANNING] Execution service unavailable — "
+                                        "journey not persisted (final plan still shown): %s",
+                                        _create_exc,
+                                    )
 
                             _total_steps = len(_final_payload.get("matches", []))
                             await _planning_svc.attach_plan(

@@ -318,7 +318,7 @@ class ContextBuilderService:
             logger.info("[CONTEXT_BUILDER] No context retrieved from any source")
             return ContextBuildResult()
 
-        formatted = await self._format_context(results, tenant_config, phase=phase)
+        formatted, _condensed = await self._format_context(results, tenant_config, phase=phase)
         logger.info(
             "[CONTEXT_BUILDER] Context ready — %d source(s), %d chars",
             len(results),
@@ -347,6 +347,7 @@ class ContextBuilderService:
             has_sa_plan=has_sa_plan,
             selected_sa=selected_sa,
             sa_plan=sa_plan,
+            condensed_sa_plan=_condensed,
             method_one_retrieval=method_one_retrieval,
             source_name=source_name,
         )
@@ -1459,6 +1460,10 @@ class ContextBuilderService:
     ) -> list[dict]:
         """Use LLM to intelligently condense one phase's steps."""
 
+        # Hard cap: never exceed 5 steps per sub-phase (the 5-5-5 rule)
+        max_steps = min(max_steps, 5)
+        min_steps = min(min_steps, max_steps)
+
         # Build step list for this phase
         steps_text = "\n".join(
             [
@@ -1534,55 +1539,151 @@ Return ONLY a JSON array, no other text:
         selected_sa: str,
         tenant_config: "TenantConfig",
     ) -> list[dict]:
-        """Synthesize full journey by processing each phase with LLM."""
+        """Synthesize full journey by processing each phase → methodGroup (subphase) with LLM."""
 
-        # Group by phase
-        phase_groups: dict[str, list[dict]] = {}
+        # ── 5-5-5 constants ────────────────────────────────────────────────
+        MAX_PHASES = 5
+        MAX_SUBPHASES_PER_PHASE = 5
+        MAX_STEPS_PER_SUBPHASE = 5
+
+        # Group by phase, then by methodGroup within each phase
+        phase_groups: dict[str, dict[str, list[dict]]] = {}
+        phase_order: list[str] = []
         for step in sa_plan:
             phase = step.get("phase", "Unknown Phase")
+            method_group = step.get("methodGroup") or step.get("method_group") or "General"
             if phase not in phase_groups:
-                phase_groups[phase] = []
-            phase_groups[phase].append(step)
+                phase_groups[phase] = {}
+                phase_order.append(phase)
+            if method_group not in phase_groups[phase]:
+                phase_groups[phase][method_group] = []
+            phase_groups[phase][method_group].append(step)
 
+        # ── Enforce max 5 phases by merging the smallest tail phases ───────
+        if len(phase_order) > MAX_PHASES:
+            logger.info(
+                "[SYNTHESIS] %d phases exceed limit of %d — merging tail phases",
+                len(phase_order), MAX_PHASES,
+            )
+            kept = phase_order[: MAX_PHASES - 1]
+            merged_name = phase_order[MAX_PHASES - 1]  # merge INTO the last kept
+            for extra_phase in phase_order[MAX_PHASES - 1 :]:
+                if extra_phase == merged_name:
+                    continue
+                for mg, steps in phase_groups[extra_phase].items():
+                    phase_groups.setdefault(merged_name, {}).setdefault(mg, []).extend(steps)
+                del phase_groups[extra_phase]
+            phase_order = kept + [merged_name]
+
+        # ── Enforce max 5 subphases per phase by merging smallest groups ───
+        for phase_name in phase_order:
+            subphases = phase_groups[phase_name]
+            if len(subphases) <= MAX_SUBPHASES_PER_PHASE:
+                continue
+            # Sort sub-phases by step count ascending; merge the smallest into
+            # the nearest larger group until we are at the limit.
+            sorted_sps = sorted(subphases.keys(), key=lambda k: len(subphases[k]))
+            while len(subphases) > MAX_SUBPHASES_PER_PHASE:
+                smallest = sorted_sps.pop(0)
+                # Merge into the next-smallest remaining group
+                target = sorted_sps[0]
+                logger.info(
+                    "[SYNTHESIS] Phase '%s': merging SubPhase '%s' (%d steps) into '%s'",
+                    phase_name, smallest, len(subphases[smallest]), target,
+                )
+                subphases[target].extend(subphases.pop(smallest))
+
+        total_steps = sum(
+            len(steps)
+            for sub in phase_groups.values()
+            for steps in sub.values()
+        )
         logger.info(
             "[SYNTHESIS] Starting phase-wise synthesis: %d phases, %d total steps",
             len(phase_groups),
-            len(sa_plan),
+            total_steps,
         )
 
-        # Process each phase with appropriate min/max based on size
+        # Build a flat list of (phase_name, method_group, steps, min, max) work items
+        # preserving phase/subphase order so we can re-sequence step numbers afterwards.
+        WorkItem = tuple  # (phase_name, method_group, steps, min_steps, max_steps)
+        work_items: list[WorkItem] = []
+        for phase_name in phase_order:
+            for method_group, steps in phase_groups[phase_name].items():
+                if len(steps) >= 20:
+                    min_steps, max_steps = 4, 5
+                elif len(steps) >= 15:
+                    min_steps, max_steps = 3, 5
+                elif len(steps) >= 8:
+                    min_steps, max_steps = 2, 4
+                else:
+                    min_steps, max_steps = 2, 3
+                # Hard cap: never exceed MAX_STEPS_PER_SUBPHASE
+                max_steps = min(max_steps, MAX_STEPS_PER_SUBPHASE)
+                work_items.append((phase_name, method_group, steps, min_steps, max_steps))
+
+        # --- Decide which subphases need LLM and which can be passed through ---
+        # Skip LLM when the subphase already has ≤ min_steps (no condensation possible/needed).
+        llm_indices: list[int] = []
+        passthrough_results: dict[int, list[dict]] = {}
+
+        for idx, (phase_name, method_group, steps, min_steps, _max_steps) in enumerate(work_items):
+            if len(steps) <= min_steps:
+                # Already compact — map directly without an LLM call
+                passthrough_results[idx] = [
+                    {
+                        "stepName": s.get("stepName", f"Step {idx}"),
+                        "description": s.get("stepDescription", "")[:200],
+                    }
+                    for s in steps
+                ]
+                logger.info(
+                    "[SYNTHESIS] Phase '%s' / SubPhase '%s': %d step(s) — skipping LLM (already compact)",
+                    phase_name,
+                    method_group,
+                    len(steps),
+                )
+            else:
+                llm_indices.append(idx)
+                logger.info(
+                    "[SYNTHESIS] Phase '%s' / SubPhase '%s': %d steps → target %d-%d (LLM)",
+                    phase_name,
+                    method_group,
+                    len(steps),
+                    min_steps,
+                    _max_steps,
+                )
+
+        # --- Run all LLM-needed subphases IN PARALLEL ---
+        if llm_indices:
+            logger.info("[SYNTHESIS] Running %d LLM calls in parallel", len(llm_indices))
+            llm_tasks = [
+                self._synthesize_phase_with_llm(
+                    f"{work_items[i][0]} / {work_items[i][1]}",
+                    work_items[i][2],
+                    work_items[i][3],
+                    work_items[i][4],
+                    tenant_config,
+                )
+                for i in llm_indices
+            ]
+            llm_results = await asyncio.gather(*llm_tasks)
+            llm_result_map: dict[int, list[dict]] = dict(zip(llm_indices, llm_results))
+        else:
+            llm_result_map = {}
+
+        # --- Reassemble in original order, assign sequential step numbers ---
         condensed_journey: list[dict] = []
         step_num = 0
-
-        for phase_name, steps in phase_groups.items():
-            # Determine min/max based on phase size
-            if len(steps) >= 30:
-                min_steps, max_steps = 5, 8
-            elif len(steps) >= 15:
-                min_steps, max_steps = 3, 5
-            else:
-                min_steps, max_steps = 2, 3
-
-            logger.info(
-                "[SYNTHESIS] Phase '%s': %d steps → target %d-%d",
-                phase_name,
-                len(steps),
-                min_steps,
-                max_steps,
-            )
-
-            # Call LLM to condense this phase
-            phase_condensed = await self._synthesize_phase_with_llm(
-                phase_name, steps, min_steps, max_steps, tenant_config
-            )
-
-            # Add to final journey with step numbers
-            for step in phase_condensed:
+        for idx, (phase_name, method_group, _steps, _min, _max) in enumerate(work_items):
+            subphase_condensed = passthrough_results.get(idx) or llm_result_map.get(idx, [])
+            for step in subphase_condensed:
                 step_num += 1
                 condensed_journey.append(
                     {
                         "Step No.": f"Step: {step_num}",
                         "Phase": phase_name,
+                        "SubPhase": method_group,
                         "Step Name": step.get("stepName", f"Step {step_num}"),
                         "Description": step.get("description", ""),
                         "Pre-Requisite": (
@@ -1592,9 +1693,11 @@ Return ONLY a JSON array, no other text:
                 )
 
         logger.info(
-            "[SYNTHESIS] Completed: %d total condensed steps from %d phases",
+            "[SYNTHESIS] Completed: %d total condensed steps from %d phases (%d LLM calls, %d passthrough)",
             len(condensed_journey),
             len(phase_groups),
+            len(llm_indices),
+            len(passthrough_results),
         )
 
         return condensed_journey
@@ -1606,9 +1709,15 @@ Return ONLY a JSON array, no other text:
         results: list[RetrievedContext],
         tenant_config: "TenantConfig" = None,
         phase: JourneyPhase | None = None,
-    ) -> str:
-        """Format retrieved chunks into a context block for LLM injection."""
+    ) -> tuple[str, list[dict]]:
+        """Format retrieved chunks into a context block for LLM injection.
+
+        Returns:
+            Tuple of (formatted_context_string, condensed_sa_plan_steps).
+            condensed_sa_plan_steps is non-empty only for Method One plans.
+        """
         parts: list[str] = ["[ENTERPRISE MEMORY CONTEXT START]"]
+        _condensed_sa_plan: list[dict] = []
 
         char_budget = self._config.max_context_chars
         chars_used = 0
@@ -1649,31 +1758,42 @@ Return ONLY a JSON array, no other text:
                     )
                     condensed_steps = []
                     step_num = 0
-                    phase_groups: dict[str, list[dict]] = {}
-                    for step in result.sa_plan:
-                        phase = step.get("phase", "Unknown Phase")
-                        if phase not in phase_groups:
-                            phase_groups[phase] = []
-                        phase_groups[phase].append(step)
+                    _fb_phase_groups: dict[str, dict[str, list[dict]]] = {}
+                    _fb_phase_order: list[str] = []
+                    for _fb_step in result.sa_plan:
+                        _fb_phase = _fb_step.get("phase", "Unknown Phase")
+                        _fb_mg = _fb_step.get("methodGroup") or _fb_step.get("method_group") or "General"
+                        if _fb_phase not in _fb_phase_groups:
+                            _fb_phase_groups[_fb_phase] = {}
+                            _fb_phase_order.append(_fb_phase)
+                        if _fb_mg not in _fb_phase_groups[_fb_phase]:
+                            _fb_phase_groups[_fb_phase][_fb_mg] = []
+                        _fb_phase_groups[_fb_phase][_fb_mg].append(_fb_step)
 
-                    for phase_name, steps in phase_groups.items():
-                        for step in steps[:2]:  # Fallback: first 2 per phase
-                            step_num += 1
-                            condensed_steps.append(
-                                {
-                                    "Step No.": f"Step: {step_num}",
-                                    "Phase": phase_name,
-                                    "Step Name": step.get("stepName", ""),
-                                    "Description": step.get("stepDescription", "")[
-                                        :200
-                                    ],
-                                    "Pre-Requisite": (
-                                        f"Step: {step_num - 1}"
-                                        if step_num > 1
-                                        else None
-                                    ),
-                                }
-                            )
+                    # Enforce 5-5-5: cap phases, subphases, steps
+                    _fb_phase_order = _fb_phase_order[:5]
+                    for _fb_pname in _fb_phase_order:
+                        _fb_mg_keys = list(_fb_phase_groups[_fb_pname].keys())[:5]
+                        for _fb_mg_name in _fb_mg_keys:
+                            _fb_steps = _fb_phase_groups[_fb_pname][_fb_mg_name]
+                            for step in _fb_steps[:5]:  # Fallback: first 5 per subphase
+                                step_num += 1
+                                condensed_steps.append(
+                                    {
+                                        "Step No.": f"Step: {step_num}",
+                                        "Phase": _fb_pname,
+                                        "SubPhase": _fb_mg_name,
+                                        "Step Name": step.get("stepName", ""),
+                                        "Description": step.get("stepDescription", "")[
+                                            :200
+                                        ],
+                                        "Pre-Requisite": (
+                                            f"Step: {step_num - 1}"
+                                            if step_num > 1
+                                            else None
+                                        ),
+                                    }
+                                )
 
                 # Build the pre-made plan injection
                 import json as _json
@@ -1706,22 +1826,35 @@ INSTRUCTIONS FOR REFINEMENT:
 
 Standard Approach: {sa_name}
 
-INSTRUCTIONS: Copy this EXACT plan into your Turn 1 response.
-- Present the markdown plan below
-- Then output the JSON block exactly as shown
-- Then ask Context Question 1
+⛔ MANDATORY INSTRUCTION — DO NOT IGNORE:
+You MUST copy this plan exactly into your Turn 1 response.
+Do NOT generate your own plan. Do NOT summarise, condense, or rewrite it.
+Do NOT call any MCP tools. The plan is already complete.
 
-**Markdown Plan to Output:**
+Steps to follow:
+1. Write your welcome greeting (1-2 sentences)
+2. Copy the Markdown Plan below WORD-FOR-WORD (preserve Phase → Sub-Phase → Steps hierarchy)
+3. Copy the JSON Block below EXACTLY as shown
+4. Ask Context Question 1
+
+**Markdown Plan to Output (copy exactly — Phase → Sub-Phase → Steps):**
 
 """
                 # Build markdown representation
                 current_phase = ""
+                current_subphase = ""
                 for step in condensed_steps:
                     if step["Phase"] != current_phase:
                         current_phase = step["Phase"]
+                        current_subphase = ""
                         pre_made_plan += f"\n**{current_phase}**\n\n"
+                    sub_phase = step.get("SubPhase", "")
+                    if sub_phase and sub_phase != current_subphase:
+                        current_subphase = sub_phase
+                        pre_made_plan += f"  *{current_subphase}*\n\n"
                     step_no = step["Step No."].replace("Step: ", "")
-                    pre_made_plan += f"- Step {step_no}: {step['Step Name']} — {step['Description']}\n"
+                    indent = "  " if sub_phase else ""
+                    pre_made_plan += f"{indent}- Step {step_no}: {step['Step Name']} — {step['Description']}\n"
 
                 # Build JSON representation
                 if _is_refinement:
@@ -1749,6 +1882,7 @@ INSTRUCTIONS: Copy this EXACT plan into your Turn 1 response.
                 parts.append(pre_made_plan)
                 chars_used += len(pre_made_plan)
 
+                _condensed_sa_plan = condensed_steps
                 logger.info(
                     "[CONTEXT_BUILDER][METHOD1] Phase-wise synthesized %d condensed steps",
                     len(condensed_steps),
@@ -1825,7 +1959,7 @@ INSTRUCTIONS: Copy this EXACT plan into your Turn 1 response.
             len(formatted),
         )
 
-        return formatted
+        return formatted, _condensed_sa_plan
 
 
 # ---------------------------------------------------------------------------

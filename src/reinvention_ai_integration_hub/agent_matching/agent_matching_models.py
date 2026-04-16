@@ -33,6 +33,7 @@ class WorkflowStep:
     """Single workflow step entry."""
 
     phase: str
+    sub_phase: str
     step_number: str
     name: str
     description: str
@@ -44,6 +45,7 @@ class WorkflowStep:
     def from_dict(cls, payload: Dict[str, str]) -> "WorkflowStep":
         """Construct a workflow step from a raw dictionary."""
         phase = payload.get("Phase") or payload.get("Phase Name") or "Unspecified"
+        sub_phase = payload.get("SubPhase") or payload.get("sub_phase") or ""
         step_number = payload.get("Step No.") or payload.get("Step") or ""
         name = payload.get("Step Name") or payload.get("Step Name\n") or ""
         description = payload.get("Description") or ""
@@ -75,6 +77,7 @@ class WorkflowStep:
 
         return cls(
             phase=_normalise_text(phase),
+            sub_phase=_normalise_text(sub_phase) if sub_phase else "",
             step_number=_normalise_text(step_number),
             name=clean_name,
             description=clean_description,
