@@ -56,6 +56,8 @@ on:
           - devops15
           - dev01
           - demo01
+          - uat01
+          - perf01
         default: "devops11"
 
       deploy:
