@@ -1,8 +1,8 @@
 [
   {
     "agent_id": "orchestrator-001",
-    "agent_name": "Central Intelligence",
-    "display_name": "Central Intelligence",
+    "agent_name": "Polymorphic Agent",
+    "display_name": "Polymorphic Agent",
     "agent_type": "hyperscalar",
     "provider": "universal_provider",
     "url": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com",

@@ -2,19 +2,22 @@
   {
     "tenant_id": "ihtenant1",
     "tenant_name": "Integration Hub Tenant 1",
-    "litellm_proxy_url": "https://reinventionai-sandbox-litellm-api.riai-le.accenture.com",
-    "litellm_api_key": "sk-12345",
+    "litellm_proxy_url": "https://dev01.riai-le.accenture.com/litellm",
+    "litellm_api_key": "sk-$lQNxQ2Mnf(s*{]kW5kAX2s0+{uZXd&>",
     "mcp_server_urls": [
-      "eca001de-66cc-428c-91e0-17742b49d50b"
+      "http://RENAI-mcp-load-balancer-1651377214.us-east-1.elb.amazonaws.com:2000/mcp"
     ],
     "enable_fallback_agent": true,
-    "fallback_agent_id": "single-agent-001",
+    "fallback_agent_id": "orchestrator-001",
     "enable_secondary_agents": true,
     "max_secondary_agents": 3,
+    "agentic_mode_enabled": true,
+    "max_agentic_iterations": 5,
     "allowed_models": [
-      "gpt-4o",
-      "sonnet-4-5",
-      "qwen.qwen3-next-80b-a3b"
+      "bedrock-claude-haiku-4-5",
+      "bedrock-claude-sonnet-3-7",
+      "bedrock-claude-sonnet-4-5",
+      "sonnet-4-5"
     ]
   }
 ]
