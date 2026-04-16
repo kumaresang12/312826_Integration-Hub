@@ -321,17 +321,114 @@ model_list:
       complexity_router_default_model: bedrock-claude-sonnet-4-5
 
 # ==================== MCP Servers ====================
-# MCP servers defined here are synced to the database via sync_config_to_db.py
-# These are tagged with mcp_info.source = "config" for tracking
-# Users can also add servers via UI (no source field, preserved during sync)
+# Read by sync_config_to_db.py (sync container) which writes entries to the DB with
+# stable UUIDs. LiteLLM loads them via supported_db_objects: ['mcp'] in general_settings.
+# The dedup migration in sync_config_to_db.py cleans up any hex-ID auto-entries that
+# LiteLLM creates from this section on startup.
 
 mcp_servers:
-  pinkfish:
-    url: 'http://host.docker.internal:8787/v2/_pinkfish_mcp/mcp'
+  # Legacy pinkfish proxy entry — disabled now that LiteLLM connects directly to
+  # Pinkfish MCP servers via OAuth2 (see pinkfish_* entries below).
+  # Remove this block entirely once the direct-OAuth approach is validated in prod.
+  # pinkfish:
+  #   url: 'https://dev01.riai-le.accenture.com/riai/integration-hub-v3-pinkfish/v2/_pinkfish_mcp/mcp'
+  #   transport: 'http'
+  #   auth_type: 'none'
+  #   mcp_info:
+  #     allow_all_keys: true
+
+  # Pinkfish direct OAuth servers — LiteLLM handles OAuth2 token exchange natively.
+  # No sidecar / proxy pod needed.
+  pinkfish_web_search:
+    url: 'https://mcp.app.pinkfish.ai/web-search'
     transport: 'http'
-    auth_type: 'none'
+    auth_type: 'oauth2'
+    oauth2_flow: 'client_credentials'
+    token_url: 'https://app-api.app.pinkfish.ai/oauth/token'
+    client_id: os.environ/PINKFISH_CLIENT_ID
+    client_secret: os.environ/PINKFISH_CLIENT_SECRET
+    scopes:
+      - 'org:133738997602'
+    static_headers:
+      X-Selected-Org: '133738997602'
     mcp_info:
       allow_all_keys: true
+
+  pinkfish_web_scraping:
+    url: 'https://mcp.app.pinkfish.ai/web-scraping'
+    transport: 'http'
+    auth_type: 'oauth2'
+    oauth2_flow: 'client_credentials'
+    token_url: 'https://app-api.app.pinkfish.ai/oauth/token'
+    client_id: os.environ/PINKFISH_CLIENT_ID
+    client_secret: os.environ/PINKFISH_CLIENT_SECRET
+    scopes:
+      - 'org:133738997602'
+    static_headers:
+      X-Selected-Org: '133738997602'
+    mcp_info:
+      allow_all_keys: true
+
+  pinkfish_sidekick:
+    url: 'https://mcp.app.pinkfish.ai/pinkfish-sidekick'
+    transport: 'http'
+    auth_type: 'oauth2'
+    oauth2_flow: 'client_credentials'
+    token_url: 'https://app-api.app.pinkfish.ai/oauth/token'
+    client_id: os.environ/PINKFISH_CLIENT_ID
+    client_secret: os.environ/PINKFISH_CLIENT_SECRET
+    scopes:
+      - 'org:133738997602'
+    static_headers:
+      X-Selected-Org: '133738997602'
+    mcp_info:
+      allow_all_keys: true
+
+  pinkfish_salesforce:
+    url: 'https://mcp.app.pinkfish.ai/salesforce'
+    transport: 'http'
+    auth_type: 'oauth2'
+    oauth2_flow: 'client_credentials'
+    token_url: 'https://app-api.app.pinkfish.ai/oauth/token'
+    client_id: os.environ/PINKFISH_CLIENT_ID
+    client_secret: os.environ/PINKFISH_CLIENT_SECRET
+    scopes:
+      - 'org:133738997602'
+    static_headers:
+      X-Selected-Org: '133738997602'
+    mcp_info:
+      allow_all_keys: true
+
+  pinkfish_microsoft_excel:
+    url: 'https://mcp.app.pinkfish.ai/microsoft-excel'
+    transport: 'http'
+    auth_type: 'oauth2'
+    oauth2_flow: 'client_credentials'
+    token_url: 'https://app-api.app.pinkfish.ai/oauth/token'
+    client_id: os.environ/PINKFISH_CLIENT_ID
+    client_secret: os.environ/PINKFISH_CLIENT_SECRET
+    scopes:
+      - 'org:133738997602'
+    static_headers:
+      X-Selected-Org: '133738997602'
+    mcp_info:
+      allow_all_keys: true
+
+  # Direct Pinkfish OAuth example (no proxy). Keep disabled until validated in your LiteLLM version.
+  # pinkfish_direct_oauth:
+  #   url: 'https://mcp.app.pinkfish.ai/web-search'
+  #   transport: 'http'
+  #   auth_type: 'oauth'
+  #   token_url: 'https://app-api.app.pinkfish.ai/oauth/token'
+  #   client_id: os.environ/PINKFISH_CLIENT_ID
+  #   client_secret: os.environ/PINKFISH_CLIENT_SECRET
+  #   scopes:
+  #     - 'org:your_org_id'
+  #   # Pinkfish requires this header on MCP calls.
+  #   headers:
+  #     X-Selected-Org: 'your_org_id'
+  #   mcp_info:
+  #     allow_all_keys: true
 
 # mcp_servers (disabled examples):
 #   method1:
@@ -347,7 +444,7 @@ mcp_servers:
 
 # General Settings
 general_settings:
-  master_key: sk-1234 # Master key for authentication (API + Admin UI)
+  master_key: sk-12345 # Master key for authentication (API + Admin UI)
   database_url: os.environ/DATABASE_URL # Optional: for logging/analytics
   store_model_in_db: true # Enable database storage for models and MCP servers
   supported_db_objects: ['mcp'] # Auto-load MCP servers from config to database

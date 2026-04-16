@@ -545,39 +545,40 @@ class FormMetadataExtractor:
     def extract_workflow_id_from_context(
         self,
         request: ChatCompletionRequest,
-        active_planning_workflows: dict[str, str],
+        active_planning_workflows: dict[tuple[str, str | None], str],
         tenant_id: str | None = None,
+        conversation_id: str | None = None,
     ) -> str | None:
         """
         Find the active workflow_id for this request.
 
         Checks (in order):
-        1. In-memory tenant→workflow mapping (PRIMARY - most reliable)
-           Returns immediately if tenant has an active workflow registered.
+        1. In-memory (tenant, conversation)→workflow mapping (PRIMARY - most reliable)
+           Returns immediately if the exact (tenant, conversation) key is registered.
         2. Conversation history scan for `wf-<hex>` pattern (FALLBACK)
            Only used if no active workflow found in memory.
 
-        tenant_id is used to restrict both checks to the current tenant only,
-        preventing cross-tenant workflow ID matches in a shared service instance.
+        tenant_id and conversation_id together form a composite key scoping the
+        lookup to a specific conversation, preventing cross-session workflow bleed
+        within a shared service instance.
         """
         # Strategy 1: Check in-memory active_planning_workflows mapping.
         # This is the MOST RELIABLE source during active planning sessions.
-        # If tenant has an active workflow, return it immediately without checking messages.
-        if tenant_id and tenant_id in active_planning_workflows:
-            workflow_id = active_planning_workflows[tenant_id]
+        # If (tenant, conversation) has an active workflow, return it immediately.
+        key = (tenant_id, conversation_id)
+        if tenant_id and key in active_planning_workflows:
+            workflow_id = active_planning_workflows[key]
             logger.info(
-                f"[WF_EXTRACTION] Found active workflow for tenant {tenant_id}: {workflow_id}"
+                f"[WF_EXTRACTION] Found active workflow for tenant {tenant_id} "
+                f"/ conversation {conversation_id}: {workflow_id}"
             )
             return workflow_id
 
         # Strategy 2: Scan conversation history for workflow_id patterns (FALLBACK).
         # This handles edge cases where active_planning_workflows might not be populated
         # (e.g., server restart mid-conversation, cross-request scenarios).
-        # Restrict match to the current tenant's active workflow only to prevent
-        # cross-tenant workflow ID matches in a shared service instance.
-        tenant_wf_id = (
-            active_planning_workflows.get(tenant_id) if tenant_id else None
-        )
+        # Restrict match to the current (tenant, conversation) key only.
+        tenant_wf_id = active_planning_workflows.get(key) if tenant_id else None
         if tenant_wf_id:
             pattern = re.compile(r"`?(wf-[0-9a-f]{12})`?", re.IGNORECASE)
             for msg in reversed(request.messages):
@@ -591,7 +592,8 @@ class FormMetadataExtractor:
                         return m.group(1)
         
         logger.warning(
-            f"[WF_EXTRACTION] No workflow found for tenant {tenant_id} in memory or conversation history"
+            f"[WF_EXTRACTION] No workflow found for tenant {tenant_id} / conversation {conversation_id} "
+            "in memory or conversation history"
         )
         return None
 
