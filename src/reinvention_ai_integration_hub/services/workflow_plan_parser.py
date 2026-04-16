@@ -16,8 +16,12 @@ from typing import Any
 from services.workflow_matching_service import WorkflowMatchingService
 
 from reinvention_ai_integration_hub.core.plan_validator import PlanValidator
+
 # TODO - Market Research UMP - Demo (Not product due to scripted flow)
-from reinvention_ai_integration_hub.executor.mcp_tool_matcher import DynamicMCPToolMatcher, MCPToolMatcher
+from reinvention_ai_integration_hub.executor.mcp_tool_matcher import (
+    DynamicMCPToolMatcher,
+    MCPToolMatcher,
+)
 from reinvention_ai_integration_hub.models.planning import (
     Plan,
     PlanPhase,
@@ -170,14 +174,11 @@ class WorkflowPlanParser:
                 ),
             )
 
-            raw_dependency_refs = self._split_dependency_references(
-                item.get("depends_on")
-            ) or self._split_dependency_references(
-                item.get("dependsOn")
-            ) or self._split_dependency_references(
-                item.get("Pre-Requisite")
-            ) or self._split_dependency_references(
-                item.get("pre_requisite")
+            raw_dependency_refs = (
+                self._split_dependency_references(item.get("depends_on"))
+                or self._split_dependency_references(item.get("dependsOn"))
+                or self._split_dependency_references(item.get("Pre-Requisite"))
+                or self._split_dependency_references(item.get("pre_requisite"))
             )
 
             phases[phase_name].append((step, raw_dependency_refs))
@@ -239,7 +240,11 @@ class WorkflowPlanParser:
             sp = f"**{task.step_number}**  " if task.step_number else ""
             pt = " *(parallelizable)*" if task.is_parallelizable else ""
             desc = f"\n   {task.step_description}" if task.step_description else ""
-            deps = f"\n   *Pre-Requisite: {', '.join(task.depends_on)}*" if task.depends_on else ""
+            deps = (
+                f"\n   *Pre-Requisite: {', '.join(task.depends_on)}*"
+                if task.depends_on
+                else ""
+            )
             return f"- {sp}**{task.step_name}**{pt}{desc}{deps}\n"
 
         for phase in plan.phases:
@@ -248,7 +253,9 @@ class WorkflowPlanParser:
                 lines.append(_rt(t))
 
         if plan.has_hard_errors:
-            lines.append("\n> ⚠️ The plan has validation errors. Review and re-send to replan.\n")
+            lines.append(
+                "\n> ⚠️ The plan has validation errors. Review and re-send to replan.\n"
+            )
         else:
             lines.append(
                 f"\n**Workflow ID:** `{wf.id}`\n\n"
@@ -281,12 +288,10 @@ class WorkflowPlanParser:
         if not steps_array:
             return None, 0, 0
 
-        execution_payload = (
-            await self.workflow_matching_service.get_serialised_matches_from_json_hybrid(
-                workflow_payload=steps_array,
-                tenant_id=tenant_id,
-                model_name=os.getenv("CHAT_MODEL", "gpt-5-mini"),
-            )
+        execution_payload = await self.workflow_matching_service.get_serialised_matches_from_json_hybrid(
+            workflow_payload=steps_array,
+            tenant_id=tenant_id,
+            model_name=os.getenv("CHAT_MODEL", "gpt-5-mini"),
         )
 
         for match in execution_payload.get("matches", []):
@@ -326,7 +331,8 @@ class WorkflowPlanParser:
                 if isinstance(arr, list) and len(arr) > 0:
                     first = arr[0]
                     if isinstance(first, dict) and any(
-                        k in first for k in ("Step No.", "Step Name", "step_name", "stepName")
+                        k in first
+                        for k in ("Step No.", "Step Name", "step_name", "stepName")
                     ):
                         for item in arr:
                             steps.append(
@@ -334,7 +340,9 @@ class WorkflowPlanParser:
                                     "Phase": item.get("Phase", "Planning Steps"),
                                     "Step No.": item.get(
                                         "Step No.",
-                                        item.get("step_number", f"Step: {len(steps) + 1}"),
+                                        item.get(
+                                            "step_number", f"Step: {len(steps) + 1}"
+                                        ),
                                     ),
                                     "Step Name": item.get(
                                         "Step Name",
@@ -348,7 +356,9 @@ class WorkflowPlanParser:
                                         ),
                                     ),
                                     "Pre-Requisite": item.get("Pre-Requisite"),
-                                    "is_parallelizable": item.get("is_parallelizable", False),
+                                    "is_parallelizable": item.get(
+                                        "is_parallelizable", False
+                                    ),
                                 }
                             )
                         if steps:
@@ -360,14 +370,18 @@ class WorkflowPlanParser:
                 pass
 
         # Strategy 2: Markdown with Phase/Step patterns
-        phase_pattern = re.compile(r"#{1,3}\s*(?:Phase\s+\d+[:\s]*)?(.+)", re.IGNORECASE)
+        phase_pattern = re.compile(
+            r"#{1,3}\s*(?:Phase\s+\d+[:\s]*)?(.+)", re.IGNORECASE
+        )
         step_pattern = re.compile(
             r"[-*]\s*\*?\*?(?:Step\s*:?\s*\d+\s*:?\s*)?(.+?)(?:\*?\*?)(?:\n|$)",
             re.IGNORECASE,
         )
 
         # Only trigger if content has multiple step-like bullets
-        step_bullets = re.findall(r"[-*]\s+\*?\*?Step\s*:?\s*\d+", content, re.IGNORECASE)
+        step_bullets = re.findall(
+            r"[-*]\s+\*?\*?Step\s*:?\s*\d+", content, re.IGNORECASE
+        )
         if len(step_bullets) >= 3:
             current_phase = "Planning Steps"
             step_num = 0
@@ -418,9 +432,15 @@ class WorkflowPlanParser:
             return None
 
         # ========== PHASE 1: Extract workflow steps from content ==========
-        steps_array, extraction_strategy = self._extract_steps_array_with_strategy(content)
+        steps_array, extraction_strategy = self._extract_steps_array_with_strategy(
+            content
+        )
 
-        if not steps_array or not isinstance(steps_array, list) or len(steps_array) == 0:
+        if (
+            not steps_array
+            or not isinstance(steps_array, list)
+            or len(steps_array) == 0
+        ):
             return None
 
         # Validate it looks like a workflow plan
@@ -437,7 +457,9 @@ class WorkflowPlanParser:
                 )
                 return None
 
-        logger.info(f"Detected workflow plan with {len(steps_array)} steps in LLM content")
+        logger.info(
+            f"Detected workflow plan with {len(steps_array)} steps in LLM content"
+        )
 
         validated_plan = await self.build_validated_plan(steps_array, content)
         if validated_plan.has_hard_errors:
@@ -473,8 +495,12 @@ class WorkflowPlanParser:
         # ========== PHASE 2a: MCP Tool matching (market-research only) ==========
         # TODO: MCP Tool matching (market-research only) - pinned tools for demo
         tool_matches: dict[str, dict] = {}
-        logger.info(f"[TOOL-MATCH] Phase 2a: Checking if plan is market-research (steps={len(steps_array)})")
-        is_market_research = MCPToolMatcher.is_market_research_plan(content, steps_array)
+        logger.info(
+            f"[TOOL-MATCH] Phase 2a: Checking if plan is market-research (steps={len(steps_array)})"
+        )
+        is_market_research = MCPToolMatcher.is_market_research_plan(
+            content, steps_array
+        )
         logger.info(f"[TOOL-MATCH] is_market_research={is_market_research}")
         if is_market_research:
             try:
@@ -482,7 +508,13 @@ class WorkflowPlanParser:
                     # tenant_config not currently used by MCPToolMatcher
                     self._tool_matcher = MCPToolMatcher(tenant_config=None)
 
-                _RESEARCH_KW = ("research", "analysis", "landscape", "market study", "industry")
+                _RESEARCH_KW = (
+                    "research",
+                    "analysis",
+                    "landscape",
+                    "market study",
+                    "industry",
+                )
                 _CREATIVE_KW = ("creative", "brief", "brand strategy")
 
                 research_step = None
@@ -503,45 +535,71 @@ class WorkflowPlanParser:
                 # Creative brief: step with creative/brief keywords, fallback to last step
                 if research_step is None:
                     research_step = steps_array[0]
-                    logger.info("[TOOL-MATCH] No research step by name — falling back to first step")
-                
+                    logger.info(
+                        "[TOOL-MATCH] No research step by name — falling back to first step"
+                    )
+
                 # Use step with creative/brief keywords, fallback to last step
                 if brief_step is None:
                     brief_step = steps_array[-1]
-                    logger.info(f"[TOOL-MATCH] No creative brief step by name — falling back to last step: '{brief_step.get('Step Name', '')}'")
+                    logger.info(
+                        f"[TOOL-MATCH] No creative brief step by name — falling back to last step: '{brief_step.get('Step Name', '')}'"
+                    )
                 else:
-                    logger.info(f"[TOOL-MATCH] Found creative brief step by keywords: '{brief_step.get('Step Name', '')}'")
+                    logger.info(
+                        f"[TOOL-MATCH] Found creative brief step by keywords: '{brief_step.get('Step Name', '')}'"
+                    )
 
                 # Pin research step → tavily_search
                 r_name = research_step.get("Step Name", "")
                 r_no = research_step.get("Step No.", "Step: 1")
-                r_tool = self._tool_matcher.match_first_step(r_name, research_step.get("Description", ""))
+                r_tool = self._tool_matcher.match_first_step(
+                    r_name, research_step.get("Description", "")
+                )
                 if r_tool:
                     tool_matches[r_no] = {"tool_name": r_tool, "tool_chain": [r_tool]}
-                    logger.info(f"[TOOL-MATCH] Research step '{r_name}' ({r_no}) -> tool '{r_tool}'")
+                    logger.info(
+                        f"[TOOL-MATCH] Research step '{r_name}' ({r_no}) -> tool '{r_tool}'"
+                    )
 
                 # Pin creative brief step → creative-brief
                 b_name = brief_step.get("Step Name", "")
                 b_no = brief_step.get("Step No.", f"Step: {len(steps_array)}")
-                b_tool = self._tool_matcher.match_last_step(b_name, brief_step.get("Description", ""))
+                b_tool = self._tool_matcher.match_last_step(
+                    b_name, brief_step.get("Description", "")
+                )
                 if b_tool:
                     tool_matches[b_no] = {"tool_name": b_tool, "tool_chain": [b_tool]}
-                    logger.info(f"[TOOL-MATCH] Brief step '{b_name}' ({b_no}) -> tool '{b_tool}'")
+                    logger.info(
+                        f"[TOOL-MATCH] Brief step '{b_name}' ({b_no}) -> tool '{b_tool}'"
+                    )
 
             except Exception as e:
-                logger.warning(f"[TOOL-MATCH] Tool matching failed (non-fatal): {e}", exc_info=True)
+                logger.warning(
+                    f"[TOOL-MATCH] Tool matching failed (non-fatal): {e}", exc_info=True
+                )
         else:
             # ========== Generic dynamic tool matching (non-market-research plans) ==========
             try:
                 from repositories.tenant_config_repository import TenantConfigRepository
+
                 _tenant_config = TenantConfigRepository().get_tenant_config(tenant_id)
                 if _tenant_config:
-                    logger.info("[TOOL-MATCH] Running generic dynamic tool matching via DynamicMCPToolMatcher")
-                    tool_matches = await DynamicMCPToolMatcher().match_steps(steps_array, _tenant_config)
+                    logger.info(
+                        "[TOOL-MATCH] Running generic dynamic tool matching via DynamicMCPToolMatcher"
+                    )
+                    tool_matches = await DynamicMCPToolMatcher().match_steps(
+                        steps_array, _tenant_config
+                    )
                 else:
-                    logger.warning(f"[TOOL-MATCH] Tenant config not found for '{tenant_id}' — skipping dynamic matching")
+                    logger.warning(
+                        f"[TOOL-MATCH] Tenant config not found for '{tenant_id}' — skipping dynamic matching"
+                    )
             except Exception as e:
-                logger.warning(f"[TOOL-MATCH] Dynamic tool matching failed (non-fatal): {e}", exc_info=True)
+                logger.warning(
+                    f"[TOOL-MATCH] Dynamic tool matching failed (non-fatal): {e}",
+                    exc_info=True,
+                )
 
         if on_parsing_event:
             try:
@@ -551,7 +609,10 @@ class WorkflowPlanParser:
                         "total_tool_matched": len(tool_matches),
                         "total_steps": len(steps_array),
                         "tools": {k: v["tool_name"] for k, v in tool_matches.items()},
-                        "tool_chains": {k: v.get("tool_chain", [v["tool_name"]]) for k, v in tool_matches.items()},
+                        "tool_chains": {
+                            k: v.get("tool_chain", [v["tool_name"]])
+                            for k, v in tool_matches.items()
+                        },
                         "is_market_research": is_market_research,
                     },
                 )
@@ -559,7 +620,9 @@ class WorkflowPlanParser:
                 logger.error(f"Failed to emit tools_matched event: {e}", exc_info=True)
 
         # ========== PHASE 2b: Match steps with real agents ==========
-        step_wise_matching = os.getenv("STEP_WISE_AGENT_MATCHING", "false").lower() == "true"
+        step_wise_matching = (
+            os.getenv("STEP_WISE_AGENT_MATCHING", "false").lower() == "true"
+        )
         if step_wise_matching:
             logger.info(
                 "STEP_WISE_AGENT_MATCHING=true — skipping bulk agent matching in "
@@ -568,12 +631,10 @@ class WorkflowPlanParser:
             return None
 
         try:
-            execution_payload = (
-                await self.workflow_matching_service.get_serialised_matches_from_json_hybrid(
-                    workflow_payload=steps_array,
-                    tenant_id=tenant_id,
-                    model_name=os.getenv("CHAT_MODEL", "gpt-5-mini"),
-                )
+            execution_payload = await self.workflow_matching_service.get_serialised_matches_from_json_hybrid(
+                workflow_payload=steps_array,
+                tenant_id=tenant_id,
+                model_name=os.getenv("CHAT_MODEL", "gpt-5-mini"),
             )
 
             matches = execution_payload.get("matches", [])
@@ -587,11 +648,16 @@ class WorkflowPlanParser:
             # Build a canonical lookup to handle key format mismatches between
             # tool_matches (keyed by "Step No." e.g. "Step: 1") and stepNumber
             # from the agent-matching service (may be "1", "step-1", "Step 1", etc.)
-            from reinvention_ai_integration_hub.executor.mcp_tool_matcher import _canonical_step_key as _csk
+            from reinvention_ai_integration_hub.executor.mcp_tool_matcher import (
+                _canonical_step_key as _csk,
+            )
+
             canonical_tool_matches = {_csk(k): v for k, v in tool_matches.items()}
             for match in matches:
                 step_no = match.get("stepNumber", "")
-                tool_meta = tool_matches.get(step_no) or canonical_tool_matches.get(_csk(step_no))
+                tool_meta = tool_matches.get(step_no) or canonical_tool_matches.get(
+                    _csk(step_no)
+                )
                 if tool_meta:
                     match["toolMetadata"] = tool_meta
                     logger.info(
@@ -602,12 +668,16 @@ class WorkflowPlanParser:
             if matches:
                 sample_match = matches[0]
                 logger.info(f"Sample match keys: {sample_match.keys()}")
-                agent_meta = sample_match.get("agentMetadata") or sample_match.get("primaryAgent")
+                agent_meta = sample_match.get("agentMetadata") or sample_match.get(
+                    "primaryAgent"
+                )
                 if agent_meta:
                     logger.info(f"Sample agent metadata keys: {agent_meta.keys()}")
                     logger.info(f"Sample agent name: {agent_meta.get('agentName')}")
                 else:
-                    logger.warning("Agent metadata is None - database may not have agents loaded")
+                    logger.warning(
+                        "Agent metadata is None - database may not have agents loaded"
+                    )
             else:
                 logger.warning("No matches returned from WorkflowMatchingService")
 
@@ -618,19 +688,25 @@ class WorkflowPlanParser:
                         "agents_matched",
                         {
                             "total_matched": len(matches),
-                            "matching_strategy": execution_payload.get("strategy", "unknown"),
+                            "matching_strategy": execution_payload.get(
+                                "strategy", "unknown"
+                            ),
                         },
                     )
                     logger.info(
                         f"[PARSING] agents_matched: {len(matches)} steps matched via {execution_payload.get('strategy')}"
                     )
                 except Exception as e:
-                    logger.error(f"Failed to emit agents_matched event: {e}", exc_info=True)
+                    logger.error(
+                        f"Failed to emit agents_matched event: {e}", exc_info=True
+                    )
 
             return execution_payload
 
         except Exception as e:
-            logger.error(f"Failed to match workflow steps to agents: {e}", exc_info=True)
+            logger.error(
+                f"Failed to match workflow steps to agents: {e}", exc_info=True
+            )
             return None
 
     def construct_narrative_with_real_agents(
@@ -699,17 +775,22 @@ class WorkflowPlanParser:
             step_no = match.get("stepNumber", f"Step: {i + 1}")
             original_step = original_steps_by_number.get(step_no, {})
 
-            # Determine Pre-Requisite: use LLM original if available, else derive sequentially
-            if original_step:
-                pre_req = original_step.get("Pre-Requisite", None if i == 0 else f"Step: {i}")
+            # Determine Pre-Requisite: prefer LLM-assigned dependency (data-flow aware).
+            # Only fall back to sequential chaining when the LLM didn't provide one.
+            if original_step and "Pre-Requisite" in original_step:
+                pre_req = original_step["Pre-Requisite"]
+            elif i == 0:
+                pre_req = None
             else:
-                pre_req = None if i == 0 else f"Step: {i}"
+                pre_req = f"Step: {i}"
 
             step_data = {
                 "Step No.": step_no,
                 "Phase": original_step.get("Phase", match.get("phase", "")),
                 "Step Name": match.get("stepName", original_step.get("Step Name", "")),
-                "Description": match.get("stepDescription", original_step.get("Description", "")),
+                "Description": match.get(
+                    "stepDescription", original_step.get("Description", "")
+                ),
                 "Pre-Requisite": pre_req,
             }
             final_json.append(step_data)
@@ -742,25 +823,37 @@ class WorkflowPlanParser:
             # ========== PHASE 2a: MCP Tool matching (market-research only) ==========
             # TODO - Market Research UMP - Demo (Not product due to scripted flow)
             tool_matches: dict[str, dict] = {}
-            
+
             # TODO - Market Research UMP - Demo: Debug logging for refined journey issues
             logger.info(f"[TOOL-MATCH] Phase 2a: plan_steps count={len(plan_steps)}")
             if plan_steps:
                 sample_step = plan_steps[0]
-                logger.info(f"[TOOL-MATCH] Sample step keys: {list(sample_step.keys())}")
-                logger.info(f"[TOOL-MATCH] Sample step: Step Name='{sample_step.get('Step Name', 'N/A')}', "
-                           f"Description='{(sample_step.get('Description', '')[:50])}...'")
-            
+                logger.info(
+                    f"[TOOL-MATCH] Sample step keys: {list(sample_step.keys())}"
+                )
+                logger.info(
+                    f"[TOOL-MATCH] Sample step: Step Name='{sample_step.get('Step Name', 'N/A')}', "
+                    f"Description='{(sample_step.get('Description', '')[:50])}...'"
+                )
+
             is_market_research = MCPToolMatcher.is_market_research_plan("", plan_steps)
-            logger.info(f"[TOOL-MATCH] Phase 2a: is_market_research={is_market_research}")
-            
+            logger.info(
+                f"[TOOL-MATCH] Phase 2a: is_market_research={is_market_research}"
+            )
+
             if is_market_research:
                 try:
                     if self._tool_matcher is None:
                         # tenant_config not currently used by MCPToolMatcher
                         self._tool_matcher = MCPToolMatcher(tenant_config=None)
 
-                    _RESEARCH_KW = ("research", "analysis", "landscape", "market study", "industry")
+                    _RESEARCH_KW = (
+                        "research",
+                        "analysis",
+                        "landscape",
+                        "market study",
+                        "industry",
+                    )
                     _CREATIVE_KW = ("creative", "brief", "brand strategy")
 
                     research_step = None
@@ -771,9 +864,13 @@ class WorkflowPlanParser:
                         desc = step.get("Description", "")
                         text = f"{name} {desc}".lower()
 
-                        if research_step is None and any(kw in text for kw in _RESEARCH_KW):
+                        if research_step is None and any(
+                            kw in text for kw in _RESEARCH_KW
+                        ):
                             research_step = step
-                        if brief_step is None and any(kw in text for kw in _CREATIVE_KW):
+                        if brief_step is None and any(
+                            kw in text for kw in _CREATIVE_KW
+                        ):
                             brief_step = step
 
                     # TODO - Market Research UMP - Demo (Not product due to scripted flow)
@@ -781,64 +878,104 @@ class WorkflowPlanParser:
                     # Creative brief: step with creative/brief keywords, fallback to last step
                     if research_step is None:
                         research_step = plan_steps[0]
-                        logger.info("[TOOL-MATCH] No research step by name — falling back to first step")
-                    
+                        logger.info(
+                            "[TOOL-MATCH] No research step by name — falling back to first step"
+                        )
+
                     # Use step with creative/brief keywords, fallback to last step
                     if brief_step is None:
                         brief_step = plan_steps[-1]
-                        logger.info(f"[TOOL-MATCH] No creative brief step by name — falling back to last step: '{brief_step.get('Step Name', '')}'")
+                        logger.info(
+                            f"[TOOL-MATCH] No creative brief step by name — falling back to last step: '{brief_step.get('Step Name', '')}'"
+                        )
                     else:
-                        logger.info(f"[TOOL-MATCH] Found creative brief step by keywords: '{brief_step.get('Step Name', '')}'")
+                        logger.info(
+                            f"[TOOL-MATCH] Found creative brief step by keywords: '{brief_step.get('Step Name', '')}'"
+                        )
 
                     # Pin research step → tavily_search
                     r_name = research_step.get("Step Name", "")
                     r_no = research_step.get("Step No.", "Step: 1")
-                    r_tool = self._tool_matcher.match_first_step(r_name, research_step.get("Description", ""))
+                    r_tool = self._tool_matcher.match_first_step(
+                        r_name, research_step.get("Description", "")
+                    )
                     if r_tool:
-                        tool_matches[r_no] = {"tool_name": r_tool, "tool_chain": [r_tool]}
-                        logger.info(f"[TOOL-MATCH] Research step '{r_name}' ({r_no}) -> tool '{r_tool}'")
+                        tool_matches[r_no] = {
+                            "tool_name": r_tool,
+                            "tool_chain": [r_tool],
+                        }
+                        logger.info(
+                            f"[TOOL-MATCH] Research step '{r_name}' ({r_no}) -> tool '{r_tool}'"
+                        )
 
                     # Pin creative brief step → creative-brief
                     b_name = brief_step.get("Step Name", "")
                     b_no = brief_step.get("Step No.", f"Step: {len(plan_steps)}")
-                    b_tool = self._tool_matcher.match_last_step(b_name, brief_step.get("Description", ""))
+                    b_tool = self._tool_matcher.match_last_step(
+                        b_name, brief_step.get("Description", "")
+                    )
                     if b_tool:
-                        tool_matches[b_no] = {"tool_name": b_tool, "tool_chain": [b_tool]}
-                        logger.info(f"[TOOL-MATCH] Brief step '{b_name}' ({b_no}) -> tool '{b_tool}'")
+                        tool_matches[b_no] = {
+                            "tool_name": b_tool,
+                            "tool_chain": [b_tool],
+                        }
+                        logger.info(
+                            f"[TOOL-MATCH] Brief step '{b_name}' ({b_no}) -> tool '{b_tool}'"
+                        )
 
                 except Exception as e:
-                    logger.warning(f"[TOOL-MATCH] Tool matching failed (non-fatal): {e}", exc_info=True)
+                    logger.warning(
+                        f"[TOOL-MATCH] Tool matching failed (non-fatal): {e}",
+                        exc_info=True,
+                    )
             else:
                 # ========== Generic dynamic tool matching (non-market-research plans) ==========
                 try:
-                    from repositories.tenant_config_repository import TenantConfigRepository
-                    _tenant_config = TenantConfigRepository().get_tenant_config(tenant_id)
+                    from repositories.tenant_config_repository import (
+                        TenantConfigRepository,
+                    )
+
+                    _tenant_config = TenantConfigRepository().get_tenant_config(
+                        tenant_id
+                    )
                     if _tenant_config:
-                        logger.info("[TOOL-MATCH] Running generic dynamic tool matching via DynamicMCPToolMatcher")
-                        tool_matches = await DynamicMCPToolMatcher().match_steps(plan_steps, _tenant_config)
+                        logger.info(
+                            "[TOOL-MATCH] Running generic dynamic tool matching via DynamicMCPToolMatcher"
+                        )
+                        tool_matches = await DynamicMCPToolMatcher().match_steps(
+                            plan_steps, _tenant_config
+                        )
                     else:
-                        logger.warning(f"[TOOL-MATCH] Tenant config not found for '{tenant_id}' — skipping dynamic matching")
+                        logger.warning(
+                            f"[TOOL-MATCH] Tenant config not found for '{tenant_id}' — skipping dynamic matching"
+                        )
                 except Exception as e:
-                    logger.warning(f"[TOOL-MATCH] Dynamic tool matching failed (non-fatal): {e}", exc_info=True)
+                    logger.warning(
+                        f"[TOOL-MATCH] Dynamic tool matching failed (non-fatal): {e}",
+                        exc_info=True,
+                    )
 
             # ========== PHASE 2b: Agent matching ==========
-            _exec_payload = (
-                await self.workflow_matching_service.get_serialised_matches_from_json_hybrid(
-                    workflow_payload=plan_steps,
-                    tenant_id=tenant_id,
-                    model_name=os.getenv("CHAT_MODEL", "gpt-5-mini"),
-                )
+            _exec_payload = await self.workflow_matching_service.get_serialised_matches_from_json_hybrid(
+                workflow_payload=plan_steps,
+                tenant_id=tenant_id,
+                model_name=os.getenv("CHAT_MODEL", "gpt-5-mini"),
             )
-            
+
             # ========== Enrich matches with toolMetadata from Phase 2a ==========
             # TODO - Market Research UMP - Demo (Not product due to scripted flow)
             # Build canonical lookup to handle key format mismatches
-            from reinvention_ai_integration_hub.executor.mcp_tool_matcher import _canonical_step_key as _csk
+            from reinvention_ai_integration_hub.executor.mcp_tool_matcher import (
+                _canonical_step_key as _csk,
+            )
+
             canonical_tool_matches = {_csk(k): v for k, v in tool_matches.items()}
             tool_enriched_count = 0
             for _m in _exec_payload.get("matches", []):
                 step_no = _m.get("stepNumber", "")
-                tool_meta = tool_matches.get(step_no) or canonical_tool_matches.get(_csk(step_no))
+                tool_meta = tool_matches.get(step_no) or canonical_tool_matches.get(
+                    _csk(step_no)
+                )
                 if tool_meta:
                     _m["toolMetadata"] = tool_meta
                     tool_enriched_count += 1
@@ -850,16 +987,14 @@ class WorkflowPlanParser:
                     _m["step_name"] = _m.pop("stepName")
                 if "stepDescription" in _m:
                     _m["step_description"] = _m.pop("stepDescription")
-            
+
             # TODO - Market Research UMP - Demo: Debug logging for tool enrichment
             logger.info(
                 f"[TOOL-MATCH] Enrichment complete: {tool_enriched_count}/{len(_exec_payload.get('matches', []))} "
                 f"steps got toolMetadata, tool_matches keys={list(tool_matches.keys())}"
             )
-                    
-            _payload_comment = (
-                f"\n\n<!-- EXECUTION_PAYLOAD ```json\n{json.dumps(_exec_payload)}\n``` -->"
-            )
+
+            _payload_comment = f"\n\n<!-- EXECUTION_PAYLOAD ```json\n{json.dumps(_exec_payload)}\n``` -->"
             return _exec_payload, _payload_comment
         except Exception as _match_err:
             logger.warning(
@@ -899,16 +1034,20 @@ class WorkflowPlanParser:
 
         try:
             matching_service = WorkflowMatchingService()
-            step_matches = await matching_service.get_serialised_matches_from_json_hybrid(
-                workflow_payload=[workflow_step],
-                tenant_id=tenant_id,
-                model_name=model,
+            step_matches = (
+                await matching_service.get_serialised_matches_from_json_hybrid(
+                    workflow_payload=[workflow_step],
+                    tenant_id=tenant_id,
+                    model_name=model,
+                )
             )
             if step_matches.get("matches"):
                 accumulated_matches.extend(step_matches["matches"])
                 context_event["agent_matches"] = list(accumulated_matches)
                 matched_name = (
-                    step_matches["matches"][0].get("agentMetadata", {}).get("agentName", "Unknown")
+                    step_matches["matches"][0]
+                    .get("agentMetadata", {})
+                    .get("agentName", "Unknown")
                 )
                 logger.info(
                     f"Matched agent for Step {step_num}: {matched_name} "
@@ -917,6 +1056,8 @@ class WorkflowPlanParser:
             else:
                 logger.warning(f"No agent matches returned for Step {step_num}")
         except Exception as e:
-            logger.error(f"Failed to match agent for Step {step_num}: {e}", exc_info=True)
+            logger.error(
+                f"Failed to match agent for Step {step_num}: {e}", exc_info=True
+            )
 
         return context_event

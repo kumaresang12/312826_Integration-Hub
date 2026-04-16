@@ -128,6 +128,15 @@ class SingleShotAgentMatcher:
                         # Truncate to 60 chars — enough signal for matching, avoids input bloat
                         skill_line += ": " + skill_desc[:60]
                     lines.append(skill_line)
+            # Include input_schema so the LLM can reason about data dependencies
+            input_schema = agent.runtime.get("input_schema") if agent.runtime else None
+            if input_schema:
+                schema_fields = []
+                for field_name, field_def in input_schema.items():
+                    req = "required" if field_def.get("required") else "optional"
+                    schema_fields.append(f"{field_name} ({req})")
+                if schema_fields:
+                    lines.append(f"  Input Schema: {', '.join(schema_fields)}")
             lines.append("")
         return "\n".join(lines)
 
@@ -165,12 +174,14 @@ class SingleShotAgentMatcher:
             num_agents_to_rank=num_agents_to_rank,
         )
 
-        # Dynamic max_tokens: enough for all steps x agents (agent_id + score + skill ids) with 30% buffer.
+        # Dynamic max_tokens: enough for all steps x agents (agent_id + score + skill ids + depends_on) with 30% buffer.
         # Per-step and per-agent justifications are removed from the prompt schema, so output is leaner.
         # Avoids over-reserving the 4096 default which wastes LiteLLM generation budget.
-        # Formula: num_steps * num_agents_to_rank * ~28 tokens per entry * 1.3 buffer, rounded to 256
-        _raw = int(len(steps) * num_agents_to_rank * 28 * 1.3)
-        _max_tokens = max(512, ((_raw + 255) // 256) * 256)  # ceil to next 256, minimum 512
+        # Formula: num_steps * (num_agents_to_rank * ~28 tokens per agent entry + ~12 tokens for depends_on) * 1.3 buffer
+        _raw = int(len(steps) * (num_agents_to_rank * 28 + 12) * 1.3)
+        _max_tokens = max(
+            512, ((_raw + 255) // 256) * 256
+        )  # ceil to next 256, minimum 512
         logger.debug(
             f"[SingleShotMatcher] Dynamic max_tokens={_max_tokens} "
             f"({len(steps)} steps x {num_agents_to_rank} agents)"
@@ -180,7 +191,7 @@ class SingleShotAgentMatcher:
             model=self.model_name,
             messages=[ChatMessage(role="user", content=prompt)],
             temperature=0.2,
-            max_tokens=_max_tokens, #4096
+            max_tokens=_max_tokens,  # 4096
         )
 
         connector = MCPConnector(tenant_config=tenant_config, include_mcp_tools=False)
@@ -338,8 +349,13 @@ class SingleShotAgentMatcher:
         # Use fallback agent's configured skills
         fallback_skills = []
         if fallback_agent and fallback_agent.skills:
-            fallback_skills = [skill.get("id") or skill.get("name", "") for skill in fallback_agent.skills]
-            fallback_skills = [s for s in fallback_skills if s]  # Filter out empty strings
+            fallback_skills = [
+                skill.get("id") or skill.get("name", "")
+                for skill in fallback_agent.skills
+            ]
+            fallback_skills = [
+                s for s in fallback_skills if s
+            ]  # Filter out empty strings
 
         return StepAgentMatch(
             step=step,
@@ -373,6 +389,19 @@ class SingleShotAgentMatcher:
         skills = step_data.get("skills", [])
         step_justification = step_data.get("justification", "")
 
+        # Override step dependencies with LLM-inferred data-flow dependencies
+        llm_depends_on = step_data.get("depends_on")
+        if llm_depends_on is not None:
+            if isinstance(llm_depends_on, list):
+                step.depends_on = llm_depends_on if llm_depends_on else None
+            elif isinstance(llm_depends_on, str):
+                step.depends_on = [
+                    s.strip() for s in llm_depends_on.split(",") if s.strip()
+                ] or None
+            logger.info(
+                f"[SingleShotMatcher] Step {step.step_number}: LLM-inferred depends_on={step.depends_on}"
+            )
+
         ranked = self._validate_and_build_ranked_list(
             step.step_number, raw_ranked, agents_by_id
         )
@@ -400,7 +429,10 @@ class SingleShotAgentMatcher:
         # Use the primary agent's configured skills instead of inferred skills
         agent_skills = []
         if primary.agent and primary.agent.skills:
-            agent_skills = [skill.get("id") or skill.get("name", "") for skill in primary.agent.skills]
+            agent_skills = [
+                skill.get("id") or skill.get("name", "")
+                for skill in primary.agent.skills
+            ]
             agent_skills = [s for s in agent_skills if s]  # Filter out empty strings
 
         return StepAgentMatch(

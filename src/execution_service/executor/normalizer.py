@@ -12,6 +12,23 @@ from .models import NormalizedPlan, NormalizedStep
 logger = logging.getLogger(__name__)
 
 
+def _coerce_depends_on(value: Any) -> list[str]:
+    """Coerce a dependsOn / Pre-Requisite value into ``list[str]``.
+
+    Handles:
+    - ``None`` / empty          → ``[]``
+    - ``list``                  → pass-through
+    - ``str`` (comma-separated) → split into list
+    """
+    if not value:
+        return []
+    if isinstance(value, list):
+        return value
+    if isinstance(value, str):
+        return [s.strip() for s in value.split(",") if s.strip()]
+    return []
+
+
 class PlanNormalizer:
     """
     Normalizes agent-matching payload into executable plan.
@@ -209,7 +226,9 @@ class PlanNormalizer:
             matched_agent_provider=agent_meta.get("provider"),
             justification=match.get("justification"),
             phase=match.get("phase"),
-            depends_on=match.get("dependsOn") or [],
+            depends_on=_coerce_depends_on(
+                match.get("dependsOn") or match.get("Pre-Requisite")
+            ),
             is_parallelizable=match.get("isParallelizable", True),
             agent_metadata=agent_meta,  # Store full metadata for direct resolution
             # TODO - Market Research UMP - Demo (Not product due to scripted flow)
@@ -270,7 +289,9 @@ class PlanNormalizer:
                 "justification", "Agent assigned by matching service"
             ),
             phase=unassigned.get("phase"),
-            depends_on=unassigned.get("dependsOn") or [],
+            depends_on=_coerce_depends_on(
+                unassigned.get("dependsOn") or unassigned.get("Pre-Requisite")
+            ),
             is_parallelizable=unassigned.get("isParallelizable", True),
             agent_metadata=agent_meta,  # Extract agent metadata from matching payload
             # TODO - Market Research UMP - Demo (Not product due to scripted flow)
@@ -316,7 +337,9 @@ class PlanNormalizer:
                     "primaryAgent": primary_agent,
                     "justification": step.get("justification", ""),
                     "phase": step.get("phase", ""),
-                    "dependsOn": step.get("dependsOn", []),
+                    "dependsOn": _coerce_depends_on(
+                        step.get("dependsOn") or step.get("Pre-Requisite")
+                    ),
                     "isParallelizable": step.get("isParallelizable", False),
                     "primaryScore": step.get("primaryScore", 0),
                     "secondaryAgents": step.get("secondaryAgents", []),

@@ -31,6 +31,7 @@ import aiohttp
 
 from models.context_builder import (
     AskModeResult,
+    ChatContext,
     ContextBuilderConfig,
     ContextBuildResult,
     ContextSourceConfig,
@@ -402,14 +403,44 @@ class ContextBuilderService:
             )
             return AskModeResult()
 
-        # For ask mode, use ONLY the last user message as the search query.
-        # Unlike journey planning (which benefits from accumulated context),
-        # ask mode handles independent questions — mixing previous messages
-        # dilutes the vector search and returns irrelevant chunks.
-        search_query = _last_user[:1000] if _last_user else ""
+        # Build a contextualized search query from recent conversation turns.
+        # The last user message alone loses follow-up references like "this",
+        # "it", "that product" — EM is stateless and needs enough context to
+        # resolve pronouns and return relevant entities.
+        # Strategy: collect up to the last 3 user messages (excluding injected
+        # context blocks), join them so the current question is last (highest
+        # semantic weight), and cap at 1000 chars.
+        _user_turns: list[str] = []
+        for msg in messages:
+            if msg.role == "user" and msg.content:
+                _text = (
+                    msg.content
+                    if isinstance(msg.content, str)
+                    else " ".join(
+                        b.get("text", "")
+                        for b in msg.content
+                        if isinstance(b, dict)
+                    )
+                ).strip()
+                # Skip injected context blocks (contain the [ASK MODE CONTEXT] envelope)
+                if _text and "ASK MODE CONTEXT" not in _text and len(_text) < 2000:
+                    _user_turns.append(_text)
+
+        # Take up to the last 3 user turns; earlier turns give topic context,
+        # the last turn is the actual question.
+        _context_window = _user_turns[-3:] if _user_turns else []
+        search_query = " ".join(_context_window)[:1000] if _context_window else _last_user[:1000]
+
         if not search_query:
             logger.warning("[ASK_MODE] Empty search query — skipping retrieval")
             return AskModeResult()
+
+        if len(_context_window) > 1:
+            logger.info(
+                "[ASK_MODE] Contextualized query built from %d turn(s): %s",
+                len(_context_window),
+                search_query[:120],
+            )
 
         logger.info(
             "[ASK_MODE] strategy=%s, sources=%s, query=%s",
@@ -438,12 +469,12 @@ class ContextBuilderService:
             logger.info("[ASK_MODE] No context retrieved from any source")
             return AskModeResult(search_attempted=True)
 
-        # Collect similarity scores across all chunks for confidence assessment
+        # Collect similarity scores and build context
         all_similarities: list[float] = []
         total_chunks = 0
         source_names: list[str] = []
+        all_raw_entities: list[dict] = []
 
-        # Format ask-mode results into a simple context block
         parts: list[str] = ["[ASK MODE CONTEXT START]"]
         char_budget = self._config.max_context_chars
         chars_used = 0
@@ -460,35 +491,57 @@ class ContextBuilderService:
             parts.append(source_header)
             chars_used += len(source_header)
 
-            for chunk in result.chunks:
-                if chars_used >= char_budget:
-                    break
-                total_chunks += 1
+            # --- Primary: use companion_summary from ARC entities ---
+            if result.entities:
+                all_raw_entities.extend(result.entities)
+                for entity in result.entities:
+                    if chars_used >= char_budget:
+                        break
 
-                # Extract similarity score from chunk metadata
-                sim = chunk.get("similarity_percentage") or chunk.get(
-                    "cosine_similarity"
-                )
-                if sim is not None:
-                    try:
-                        sim_val = float(sim)
-                        # cosine_similarity is 0-1; similarity_percentage is 0-100
-                        if sim_val <= 1.0:
-                            sim_val *= 100
-                        all_similarities.append(sim_val)
-                    except (ValueError, TypeError):
-                        pass
+                    # Similarity from entity confidence (0-100 scale)
+                    confidence = entity.get("confidence")
+                    if confidence is not None:
+                        try:
+                            all_similarities.append(float(confidence))
+                        except (ValueError, TypeError):
+                            pass
 
-                text = (
-                    chunk.get("chunk_text")
-                    or chunk.get("text")
-                    or chunk.get("content")
-                    or ""
-                )
-                if text:
-                    trimmed = text.strip()[: char_budget - chars_used]
-                    parts.append(trimmed)
-                    chars_used += len(trimmed)
+                    summary = entity.get("companion_summary", "")
+                    if summary:
+                        trimmed = summary.strip()[: char_budget - chars_used]
+                        parts.append(trimmed)
+                        chars_used += len(trimmed)
+
+                # Chunk count still reflects underlying retrieval
+                total_chunks += len(result.chunks)
+
+            else:
+                # --- Fallback: raw chunks when no ARC entities present ---
+                for chunk in result.chunks:
+                    if chars_used >= char_budget:
+                        break
+                    total_chunks += 1
+
+                    sim = chunk.get("similarity_percentage") or chunk.get("cosine_similarity")
+                    if sim is not None:
+                        try:
+                            sim_val = float(sim)
+                            if sim_val <= 1.0:
+                                sim_val *= 100
+                            all_similarities.append(sim_val)
+                        except (ValueError, TypeError):
+                            pass
+
+                    text = (
+                        chunk.get("chunk_text")
+                        or chunk.get("text")
+                        or chunk.get("content")
+                        or ""
+                    )
+                    if text:
+                        trimmed = text.strip()[: char_budget - chars_used]
+                        parts.append(trimmed)
+                        chars_used += len(trimmed)
 
             parts.append(f"--- End Source: {result.source_name} ---")
 
@@ -502,11 +555,15 @@ class ContextBuilderService:
         )
         max_sim = max(all_similarities) if all_similarities else 0.0
 
+        # Normalize raw entities into typed components for Canvas
+        normalized_entities = self._normalize_entities(all_raw_entities)
+
         logger.info(
-            "[ASK_MODE] Context ready — %d source(s), %d chunks, %d chars, "
-            "avg_similarity=%.1f%%, max_similarity=%.1f%%",
+            "[ASK_MODE] Context ready — %d source(s), %d chunks, %d entities, "
+            "%d chars, avg_similarity=%.1f%%, max_similarity=%.1f%%",
             len(results),
             total_chunks,
+            len(all_raw_entities),
             len(formatted),
             avg_sim,
             max_sim,
@@ -519,6 +576,7 @@ class ContextBuilderService:
             max_similarity=max_sim,
             total_chunks=total_chunks,
             source_names=source_names,
+            entities=normalized_entities,
         )
 
     # -- conversational message detection ------------------------------------
@@ -607,6 +665,109 @@ class ContextBuilderService:
             return True
         return bool(cls._CONVERSATIONAL_RE.match(normalized))
 
+    # -- ARC entity normalisation --------------------------------------------
+
+    @classmethod
+    def _normalize_entity_components(cls, entity: dict) -> list[dict]:
+        """Flatten companion_data into a typed components list for Canvas.
+
+        Canvas switches on ``component["type"]`` to decide how to render:
+          - ``"link"``         → anchor / button  (sub-field: link_type)
+          - ``"contact"``      → contact tile     (sub-field: role)
+          - ``"client_story"`` → story card
+          - ``"description"``  → text block
+
+        Returns an empty list when companion_data is absent.
+        """
+        cd = entity.get("companion_data") or {}
+        components: list[dict] = []
+
+        # --- links from catalog_links ---
+        # Handles both list-of-objects keys (e.g. direct_links, demo_videos)
+        # and scalar string keys (e.g. microsite, product_roadmap, additional_docs).
+        # Any new link type added by ARC is picked up automatically.
+        def _append_catalog_links(catalog: dict, asset_name: str = "") -> None:
+            for link_type, value in catalog.items():
+                if isinstance(value, list):
+                    for item in value:
+                        if isinstance(item, dict):
+                            url = item.get("url", "")
+                            label = item.get("label") or link_type.replace("_", " ").title()
+                            if url:
+                                ltype = "direct" if link_type == "direct_links" else link_type
+                                comp: dict = {"type": "link", "label": label, "url": url, "link_type": ltype}
+                                if asset_name:
+                                    comp["asset"] = asset_name
+                                components.append(comp)
+                elif isinstance(value, str) and value:
+                    label = link_type.replace("_", " ").title()
+                    comp = {"type": "link", "label": label, "url": value, "link_type": link_type}
+                    if asset_name:
+                        comp["asset"] = asset_name
+                    components.append(comp)
+
+        _append_catalog_links(cd.get("catalog_links") or {})
+
+        # --- solution portal deep_link ---
+        deep_link = cd.get("deep_link") or ""
+        if deep_link:
+            components.append({"type": "link", "label": "View in Console", "url": deep_link, "link_type": "deep_link"})
+
+        # --- featured assets within solution entities ---
+        # Solution companion_data has no top-level catalog_links; links live
+        # inside assets[].  Only featured assets are expanded to keep the
+        # component list manageable.
+        for asset in cd.get("assets") or []:
+            if not asset.get("is_featured"):
+                continue
+            asset_name = asset.get("name", "")
+            _append_catalog_links(asset.get("catalog_links") or {}, asset_name=asset_name)
+
+        # --- contacts ---
+        contacts = cd.get("contacts") or {}
+        owner = contacts.get("owner", "")
+        if owner:
+            components.append({"type": "contact", "role": "owner", "email": owner})
+        for poc_email in filter(None, (contacts.get("poc") or "").split(";")):
+            poc_email = poc_email.strip()
+            if poc_email:
+                components.append({"type": "contact", "role": "poc", "email": poc_email})
+        sponsor = contacts.get("sponsor", "")
+        if sponsor:
+            components.append({"type": "contact", "role": "sponsor", "email": sponsor})
+
+        # --- client stories ---
+        for story in cd.get("client_stories") or []:
+            components.append({
+                "type": "client_story",
+                "title": story.get("title", ""),
+                "description": story.get("description", ""),
+                "url": story.get("url", ""),
+            })
+
+        # --- short description ---
+        desc = (cd.get("description") or {}).get("short_description", "")
+        if desc:
+            components.append({"type": "description", "text": desc})
+
+        return components
+
+    @classmethod
+    def _normalize_entities(cls, raw_entities: list[dict]) -> list[dict]:
+        """Return a normalized entity list suitable for the ask_mode_context SSE event."""
+        normalized: list[dict] = []
+        for entity in raw_entities:
+            cd = entity.get("companion_data") or {}
+            name = cd.get("name") or entity.get("slug", "")
+            normalized.append({
+                "entity_type": entity.get("entity_type", ""),
+                "slug": entity.get("slug", ""),
+                "name": name,
+                "confidence": round(float(entity.get("confidence", 0)), 2),
+                "components": cls._normalize_entity_components(entity),
+            })
+        return normalized
+
     # -- search query --------------------------------------------------------
 
     @staticmethod
@@ -683,6 +844,156 @@ class ContextBuilderService:
         cleaned = ContextBuilderService._PROJECT_CONTEXT_RE.sub("", content)
         cleaned = re.sub(r"<!--\s*USER_PROMPT_START\s*-->", "", cleaned)
         return cleaned.strip()
+
+    # -- chat context parsing ------------------------------------------------
+
+    _CHAT_CONTEXT_RE = re.compile(
+        r"<!--\s*CHAT_CONTEXT\s*-->\s*(.*?)\s*<!--\s*CHAT_CONTEXT_END\s*-->",
+        re.DOTALL,
+    )
+
+    @staticmethod
+    def parse_chat_context(messages: list[ChatMessage]) -> "ChatContext | None":
+        """Extract all ``<!-- CHAT_CONTEXT -->`` blocks from user messages and merge them.
+
+        Scans every user message so that files uploaded at any turn during the
+        conversation are captured.  Duplicate ingestion IDs are deduplicated.
+        Returns ``None`` only when no valid block exists anywhere in the history.
+        """
+        seen: dict[str, "ProjectDocument"] = {}
+        for msg in messages:
+            if msg.role != "user":
+                continue
+            content = msg.text_content
+            if not content:
+                continue
+            for match in ContextBuilderService._CHAT_CONTEXT_RE.finditer(content):
+                try:
+                    data = json.loads(match.group(1))
+                    ctx = ChatContext(**data)
+                    for doc in ctx.documents:
+                        seen[doc.ingestion_id] = doc
+                except (json.JSONDecodeError, Exception) as exc:
+                    logger.warning(
+                        "[CHAT_CONTEXT] Failed to parse CHAT_CONTEXT block: %s",
+                        exc,
+                    )
+
+        if not seen:
+            return None
+
+        merged = ChatContext(documents=list(seen.values()))
+        logger.info("[CHAT_CONTEXT] Parsed — %d unique doc(s) across conversation", len(merged.documents))
+        return merged
+
+    @staticmethod
+    def clean_chat_context_from_content(content: str) -> str:
+        """Strip ``<!-- CHAT_CONTEXT -->`` block from a message's content."""
+        cleaned = ContextBuilderService._CHAT_CONTEXT_RE.sub("", content)
+        return cleaned.strip()
+
+    # -- chat document retrieval ---------------------------------------------
+
+    async def retrieve_chat_documents(
+        self,
+        chat_context: "ChatContext",
+        messages: list[ChatMessage],
+        subject_token: str | None = None,
+        transaction_id: str | None = None,
+        product_caller: str | None = None,
+    ) -> str:
+        """Retrieve chat-uploaded document context from Enterprise Memory.
+
+        Mirrors ``retrieve_project_documents`` but uses the chat context's
+        document list with no project metadata.  Reuses the top-level
+        ``project_context`` EM config (same collection, same auth).
+        """
+        if not chat_context.documents:
+            return ""
+
+        cache_key = frozenset(doc.ingestion_id for doc in chat_context.documents)
+        cached = self._project_doc_cache.get(cache_key)
+        if cached is not None:
+            self._project_doc_cache.move_to_end(cache_key)
+            logger.info(
+                "[CHAT_CONTEXT] Cache hit — returning %d chars (key=%s)",
+                len(cached),
+                list(cache_key)[:3],
+            )
+            return cached
+
+        pc_cfg = self._config.chat_context
+        if not pc_cfg.enabled or pc_cfg.enterprise_memory is None:
+            logger.warning(
+                "[CHAT_CONTEXT] project_context EM config is disabled or missing — "
+                "skipping chat document retrieval"
+            )
+            return ""
+
+        source = ContextSourceConfig(
+            name="chat_documents",
+            enabled=True,
+            priority=1,
+            applicable_phases=list(JourneyPhase),
+            requires_synthesis=False,
+            enterprise_memory=pc_cfg.enterprise_memory,
+        )
+
+        search_query = self._build_search_query(messages)
+        em_token = self._exchange_token(subject_token, [source])
+
+        results: list[RetrievedContext] = []
+        for doc in chat_context.documents:
+            result = await self._retrieve_from_source(
+                source,
+                search_query,
+                em_token,
+                transaction_id,
+                product_caller,
+                ingestion_id=doc.ingestion_id,
+            )
+            if result and (result.llm_response or result.chunks):
+                results.append(result)
+                logger.info(
+                    "[CHAT_CONTEXT] Retrieved doc ingestion_id=%s — "
+                    "llm_response=%d chars, chunks=%d",
+                    doc.ingestion_id,
+                    len(result.llm_response) if result.llm_response else 0,
+                    len(result.chunks),
+                )
+
+        if not results:
+            logger.info("[CHAT_CONTEXT] No document content retrieved from EM")
+            return ""
+
+        parts: list[str] = ["[CHAT DOCUMENTS CONTEXT START]"]
+        for result in results:
+            if result.llm_response:
+                parts.append(result.llm_response)
+            elif result.chunks:
+                for chunk in result.chunks:
+                    text = (
+                        chunk.get("chunk_text")
+                        or chunk.get("text")
+                        or chunk.get("content")
+                        or ""
+                    )
+                    if text:
+                        parts.append(text.strip())
+        parts.append("[CHAT DOCUMENTS CONTEXT END]")
+
+        formatted = "\n\n".join(parts)
+        logger.info(
+            "[CHAT_CONTEXT] Document context ready — %d doc(s), %d chars",
+            len(results),
+            len(formatted),
+        )
+
+        self._project_doc_cache[cache_key] = formatted
+        if len(self._project_doc_cache) > self._project_doc_cache_max:
+            self._project_doc_cache.popitem(last=False)
+
+        return formatted
 
     # -- project document retrieval ------------------------------------------
 
@@ -947,6 +1258,10 @@ class ContextBuilderService:
         if em.method_one_retrieval:
             payload["method_one_retrieval"] = True
 
+        # Add arc_retrieval flag so EM resolves entities with companion_summary + companion_data
+        if em.arc_retrieval:
+            payload["arc_retrieval"] = True
+
         # Add ingestion_id when retrieving a specific document (project docs)
         if ingestion_id:
             payload["ingestion_id"] = ingestion_id
@@ -1019,6 +1334,9 @@ class ContextBuilderService:
                     chunks = data.get("chunks", [])
                     total = data.get("total_results", len(chunks))
 
+                    # Extract ARC entity results (companion_summary + companion_data)
+                    entities = data.get("entities", [])
+
                     # Extract Method One specific fields
                     llm_response = data.get("llm_response")
                     selected_sa = data.get("selected_sa")
@@ -1047,6 +1365,7 @@ class ContextBuilderService:
                         total_results=total,
                         search_query=search_query,
                         requires_synthesis=source.requires_synthesis,
+                        entities=entities if isinstance(entities, list) else [],
                         llm_response=llm_response,
                         selected_sa=selected_sa,
                         sa_plan=sa_plan if isinstance(sa_plan, list) else [],

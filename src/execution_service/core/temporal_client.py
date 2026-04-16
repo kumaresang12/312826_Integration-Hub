@@ -13,11 +13,12 @@ from typing import Any
 from services.temporal_service.client import TemporalClientWrapper
 
 from execution_service.core.journey_store_workflow import JourneyStoreWorkflow
+from execution_service.executor.normalizer import _coerce_depends_on
 
 logger = logging.getLogger(__name__)
 
 # Execution service uses a dedicated Temporal namespace
-EXECUTION_NAMESPACE = "execution"
+EXECUTION_NAMESPACE = "default"
 JOURNEY_STORE_TASK_QUEUE = "execution-journey-store"
 EXECUTION_TASK_QUEUE_PREFIX = "execution-tasks"
 
@@ -370,7 +371,9 @@ class ExecutionServiceTemporalClient(TemporalClientWrapper):
                     "secondaryAgents": m.get("secondaryAgents", []),
                     "skills": m.get("skills", []),
                     "justification": m.get("justification", ""),
-                    "dependsOn": m.get("dependsOn", []),
+                    "dependsOn": _coerce_depends_on(
+                        m.get("dependsOn") or m.get("Pre-Requisite")
+                    ),
                     "isParallelizable": m.get("isParallelizable", False),
                     "toolMetadata": m.get("toolMetadata") or {},
                 }

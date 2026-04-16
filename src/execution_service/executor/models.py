@@ -175,8 +175,11 @@ class StepResult(BaseModel):
     status: ExecutionStatus = Field(..., description="Execution status")
     output: str | None = Field(None, description="Agent output/response")
     error: str | None = Field(None, description="Error message if failed")
-    output: str | None = Field(None, description="Agent output/response")
-    error: str | None = Field(None, description="Error message if failed")
+    output_data: dict[str, Any] = Field(
+        default_factory=dict,
+        description="Structured key-value data parsed from agent output. "
+        "Used by downstream dependent steps to populate their input_schema fields.",
+    )
     duration_ms: int = Field(..., description="Execution duration in milliseconds")
     agent_used: str | None = Field(None, description="Agent ID that executed this step")
     metadata: dict[str, Any] = Field(

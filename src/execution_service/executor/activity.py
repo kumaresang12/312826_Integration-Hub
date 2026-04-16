@@ -706,6 +706,82 @@ class ExecuteStepActivity(Activity):
             )
             return None
 
+    @staticmethod
+    def _parse_output_data(output: str | None) -> dict[str, Any]:
+        """Try to extract structured key-value data from an agent output string.
+
+        Attempts, in order:
+        1. Direct JSON parse of the full output.
+        2. First ```json ... ``` fenced block.
+        3. First { ... } substring that is valid JSON.
+
+        Returns an empty dict when no structured data can be found.
+        """
+        if not output:
+            return {}
+        text = output.strip()
+
+        # 1. Direct parse
+        try:
+            parsed = json.loads(text)
+            if isinstance(parsed, dict):
+                return parsed
+        except (json.JSONDecodeError, ValueError):
+            pass
+
+        # 2. Fenced code block
+        fence_match = re.search(r"```(?:json)?\s*\n?(\{.*?\})\s*```", text, re.DOTALL)
+        if fence_match:
+            try:
+                parsed = json.loads(fence_match.group(1))
+                if isinstance(parsed, dict):
+                    return parsed
+            except (json.JSONDecodeError, ValueError):
+                pass
+
+        # 3. First { ... } substring
+        brace_match = re.search(r"(\{[^{}]*\})", text)
+        if brace_match:
+            try:
+                parsed = json.loads(brace_match.group(1))
+                if isinstance(parsed, dict):
+                    return parsed
+            except (json.JSONDecodeError, ValueError):
+                pass
+
+        return {}
+
+    @staticmethod
+    def _input_schema_to_json_schema(input_schema: dict[str, Any]) -> dict[str, Any]:
+        """Convert agent ``input_schema`` to standard JSON Schema.
+
+        Our format::
+
+            {"field": {"type": "string", "required": true, "description": "..."}}
+
+        JSON Schema format expected by ``_llm_analyze_tool_payload``::
+
+            {"properties": {"field": {"type": "string", "description": "..."}},
+             "required": ["field"]}
+        """
+        if not input_schema:
+            return {}
+        properties: dict[str, Any] = {}
+        required: list[str] = []
+        for field_name, field_spec in input_schema.items():
+            prop: dict[str, Any] = {"type": field_spec.get("type", "string")}
+            if field_spec.get("description"):
+                prop["description"] = field_spec["description"]
+            if field_spec.get("enum"):
+                prop["enum"] = field_spec["enum"]
+            properties[field_name] = prop
+            if field_spec.get("required"):
+                required.append(field_name)
+        schema: dict[str, Any] = {"properties": properties}
+        if required:
+            schema["required"] = required
+        return schema
+
     async def execute(self, context: StepContext) -> StepResult:
         """
         Execute a single step using three-tier execution model:
@@ -734,6 +810,9 @@ class ExecuteStepActivity(Activity):
 
         try:
             mcp_extra_metadata: dict = {}
+            tier2_output_data: dict[str, Any] = (
+                {}
+            )  # populated by Tier-2 schema extraction
 
             # TODO - Market Research UMP - Demo (Not product due to scripted flow)
             # ── Tier 1: MCP tool execution (tool_metadata populated) ──
@@ -760,7 +839,9 @@ class ExecuteStepActivity(Activity):
                         f"[Tier-2 AGENT] Executing step {step.step_id} via agent API: "
                         f"{agent.agent_id} -> {api_endpoint}"
                     )
-                    output = await self._call_agent_api_directly(context)
+                    output, tier2_output_data = await self._call_agent_api_directly(
+                        context
+                    )
                     model_used = f"direct-api:{api_endpoint}"
                 else:
                     # Fallback to Tier 3 if http_config is incomplete
@@ -819,10 +900,22 @@ class ExecuteStepActivity(Activity):
             }
             result_metadata.update(mcp_extra_metadata)
 
+            # Extract structured data for downstream dependency injection.
+            # Tier-2 (agent API) provides output_data directly from the JSON
+            # response via output_schema.  For Tier-1 (MCP) and Tier-3 (LLM),
+            # fall back to parsing the output string.
+            output_data = tier2_output_data or self._parse_output_data(output)
+            if output_data:
+                logger.info(
+                    f"Step {step.step_id} produced structured output_data keys: "
+                    f"{list(output_data.keys())}"
+                )
+
             return StepResult(
                 step_id=step.step_id,
                 status=ExecutionStatus.SUCCESS,
                 output=output,
+                output_data=output_data,
                 error=None,
                 duration_ms=duration_ms,
                 agent_used=agent.agent_id,
@@ -908,14 +1001,18 @@ class ExecuteStepActivity(Activity):
 
         # Add context from previous steps if available
         if context.previous_results:
-            prompt_parts.extend(
-                [
-                    "Previous Steps Completed:",
-                ]
-            )
+            prompt_parts.append("Previous Steps Completed:")
             for prev_result in context.previous_results[-3:]:  # Last 3 steps
                 if prev_result.status == ExecutionStatus.SUCCESS:
-                    prompt_parts.append(f"- {prev_result.step_id}: ✓ Completed")
+                    # Include a truncated preview of the actual output so the
+                    # LLM has concrete context from earlier steps.
+                    preview = ""
+                    if prev_result.output:
+                        preview = prev_result.output[:500].replace("\n", " ")
+                    prompt_parts.append(
+                        f"- {prev_result.step_id}: ✓ Completed"
+                        + (f"\n  Output summary: {preview}" if preview else "")
+                    )
             prompt_parts.append("")
 
         prompt_parts.extend(
@@ -990,14 +1087,31 @@ class ExecuteStepActivity(Activity):
             return int(match.group())
         return 1  # Default fallback
 
-    def _prepare_request_body(self, agent, step, content_type: str):
+    async def _prepare_request_body(
+        self,
+        agent,
+        step,
+        content_type: str,
+        context: StepContext | None = None,
+    ):
         """
         Prepare request body dynamically based on Content-Type header.
+
+        Uses an **LLM-driven** approach to construct the payload:
+
+        1. Convert agent ``input_schema`` → standard JSON Schema.
+        2. Call ``_llm_analyze_tool_payload`` with ``AGENT_MATCHING_MODEL``
+           so the LLM can semantically map dependency outputs to input fields
+           (e.g. codebuilder's ``s3_path`` → deployer's ``build_s3_path``).
+        3. If the LLM identifies required fields it could not fill, invoke
+           ``_hitl_pause`` to request those values from the user.
+        4. On any LLM failure, fall back to deterministic field injection.
 
         Args:
             agent: ResolvedAgent with configuration
             step: NormalizedStep with step details
             content_type: Content-Type header value from config
+            context: Optional StepContext carrying previous_results
 
         Returns:
             Tuple of (data, files) for requests library
@@ -1005,8 +1119,131 @@ class ExecuteStepActivity(Activity):
             - For multipart/form-data: returns (form_data_dict, files_dict)
             - For application/x-www-form-urlencoded: returns (form_data_dict, None)
         """
-        # Base payload data
-        base_data = {"query": step.description}
+        input_schema: dict[str, Any] = {}
+        if agent.runtime:
+            input_schema = agent.runtime.get("input_schema", {})
+
+        json_schema = self._input_schema_to_json_schema(input_schema)
+
+        base_data: dict[str, Any] = {}
+
+        # ── LLM-driven payload construction ──────────────────────────────
+        if json_schema.get("properties"):
+            # Build augmented previous_results so the LLM sees output_data
+            # from upstream dependency steps as structured raw results.
+            augmented_prev: list = []
+            if context and context.previous_results:
+                for pr in context.previous_results:
+                    if pr.status == ExecutionStatus.SUCCESS and pr.output_data:
+                        augmented_prev.append(
+                            type(
+                                "_Prev",
+                                (),
+                                {
+                                    "output": pr.output or "",
+                                    "raw_result": pr.output_data,
+                                    "metadata": pr.metadata,
+                                },
+                            )()
+                        )
+                    elif pr.output:
+                        augmented_prev.append(pr)
+
+            try:
+                agent_model = os.getenv("AGENT_MATCHING_MODEL", "sonnet-4-5")
+                analysis = await self._llm_analyze_tool_payload(
+                    tool_name=agent.agent_id,
+                    tool_description=agent.description or step.description,
+                    tool_schema=json_schema,
+                    step=step,
+                    previous_results=augmented_prev,
+                    model=agent_model,
+                )
+                base_data = analysis.get("arguments", {})
+                missing_fields = analysis.get("missing_fields", [])
+
+                # ── HITL: pause for fields the LLM could not fill ────────
+                if missing_fields and context:
+                    hitl_ctx = {
+                        "scenario": HITLScenario.MISSING_INPUT,
+                        "message": (
+                            f"Agent '{agent.agent_id}' requires input that "
+                            "could not be resolved from available context. "
+                            "Please provide the missing values."
+                        ),
+                        "tool_name": agent.agent_id,
+                        "tool_index": 0,
+                        "missing_params": missing_fields,
+                    }
+                    response = await self._hitl_pause(context, hitl_ctx)
+                    if response and _hitl_response_decision(response) != "skip":
+                        provided = getattr(response, "provided_inputs", None) or {}
+                        if isinstance(provided, dict):
+                            base_data.update(provided)
+                            logger.info(
+                                f"[HITL] MISSING_INPUT: user provided "
+                                f"{list(provided.keys())} for agent "
+                                f"'{agent.agent_id}'"
+                            )
+
+                if base_data:
+                    logger.info(
+                        f"[PAYLOAD] LLM-constructed payload for "
+                        f"{agent.agent_id}: {list(base_data.keys())}"
+                    )
+            except Exception as exc:
+                logger.warning(
+                    f"[PAYLOAD] LLM payload construction failed for "
+                    f"{agent.agent_id}: {exc}. Using deterministic fallback."
+                )
+
+        # ── Deterministic fallback ───────────────────────────────────────
+        # Fires when: (a) LLM returned empty arguments, (b) LLM call failed,
+        # or (c) agent has no input_schema (legacy).
+        if not base_data and input_schema:
+            dep_data: dict[str, Any] = {}
+            if context and context.previous_results:
+                for prev in context.previous_results:
+                    if prev.status == ExecutionStatus.SUCCESS and prev.output_data:
+                        dep_data.update(prev.output_data)
+
+            primary_field: str | None = None
+            for field_name, field_spec in input_schema.items():
+                field_type = field_spec.get("type", "string")
+                is_required = field_spec.get("required", False)
+
+                if field_name in dep_data:
+                    base_data[field_name] = dep_data[field_name]
+                    logger.info(
+                        f"[DEP-INJECT] '{field_name}' populated from dependency "
+                        f"output for {agent.agent_id}"
+                    )
+                    continue
+
+                if is_required and field_type == "string" and primary_field is None:
+                    primary_field = field_name
+
+            if primary_field and primary_field not in base_data:
+                base_data[primary_field] = step.description
+                logger.info(
+                    f"[PAYLOAD] Primary field '{primary_field}' set from step "
+                    f"description for {agent.agent_id}"
+                )
+
+            for field_name, field_spec in input_schema.items():
+                if field_name in base_data:
+                    continue
+                if field_spec.get("required") and field_spec.get("type") == "string":
+                    base_data[field_name] = step.description
+                    logger.warning(
+                        f"[PAYLOAD] Required field '{field_name}' for "
+                        f"{agent.agent_id} not in dependency data; "
+                        f"using step description as fallback"
+                    )
+
+        # No input_schema at all — legacy agents
+        if not base_data:
+            base_data = {"query": step.description}
 
         # Normalize content type (remove charset and other parameters)
         content_type_normalized = content_type.lower().split(";")[0].strip()
@@ -1016,23 +1253,15 @@ class ExecuteStepActivity(Activity):
         )
 
         if content_type_normalized == "application/json":
-            # JSON payload - return as dict for json parameter
             return base_data, None
 
         if content_type_normalized == "multipart/form-data":
-            # Multipart form data - prepare form fields and files
-            # For multipart, we send data as form fields
-            form_data = {"query": step.description}
-
-            # Files dict for multipart (empty for now, can be extended)
+            form_data = dict(base_data)
             files = {}
 
-            # Check if there are any file attachments in the config or step metadata
             if agent.config.get("file_fields"):
-                # If config specifies file fields, prepare them
                 file_fields = agent.config.get("file_fields", {})
                 for field_name, file_info in file_fields.items():
-                    # This can be extended to handle actual file uploads
                     files[field_name] = (
                         file_info.get("filename", "file.txt"),
                         file_info.get("content", ""),
@@ -1042,26 +1271,26 @@ class ExecuteStepActivity(Activity):
             return form_data, files
 
         if content_type_normalized == "application/x-www-form-urlencoded":
-            # URL-encoded form data
-            form_data = {"query": step.description}
-            return form_data, None
+            return dict(base_data), None
 
-        # Default to JSON for unknown content types
         logger.warning(
             f"Unknown Content-Type: {content_type_normalized}, defaulting to JSON"
         )
         return base_data, None
 
-    async def _call_agent_api_directly(self, context: StepContext) -> str:
+    async def _call_agent_api_directly(
+        self, context: StepContext
+    ) -> tuple[str, dict[str, Any]]:
         """
         Call agent via direct HTTP API instead of LiteLLM proxy.
         Uses runtime.http_config for endpoint and configuration.
 
-        Args:
-            context: Step execution context
-
         Returns:
-            HTML content output from agent
+            Tuple of (display_output, output_data).
+            display_output: string shown to the user (from the field marked
+                ``display: true`` in output_schema, or legacy html/md content).
+            output_data: structured dict extracted via output_schema for
+                downstream dependency injection.
 
         Raises:
             Exception: If API call fails or returns error
@@ -1089,14 +1318,16 @@ class ExecuteStepActivity(Activity):
         logger.info(f"Direct API call to {api_url}")
         logger.info(f"HTTP Method: {http_method}")
 
-        # Build request payload
-        payload = {"query": step.description}
-
         # Get Content-Type from headers (default to application/json)
         content_type = headers.get("Content-Type", "application/json")
 
-        # Prepare request body based on Content-Type
-        payload_data, files = self._prepare_request_body(agent, step, content_type)
+        # Prepare request body based on Content-Type, injecting dependency outputs
+        payload_data, files = await self._prepare_request_body(
+            agent,
+            step,
+            content_type,
+            context=context,
+        )
 
         logger.info(f"Payload: {payload_data}")
         if files:
@@ -1158,7 +1389,65 @@ class ExecuteStepActivity(Activity):
             logger.error(f"Agent API returned error: {error_msg}")
             raise Exception(f"Agent API error: {error_msg}")
 
-        # Extract both HTML and Markdown content
+        # ── Schema-driven response extraction ─────────────────────────────
+        # If the agent declares a rich output_schema (not the legacy
+        # single-field {response: string}), extract every declared field
+        # from the JSON response into output_data and use the field marked
+        # ``display: true`` as the display string for the user.
+        output_schema: dict[str, Any] = {}
+        if agent.runtime:
+            output_schema = agent.runtime.get("output_schema", {})
+
+        # Detect legacy schema: only one field named "response" with type string
+        is_legacy = (
+            len(output_schema) <= 1
+            and "response" in output_schema
+            and output_schema["response"].get("type") == "string"
+        )
+
+        if output_schema and not is_legacy:
+            # ── Rich output_schema path ──
+            output_data: dict[str, Any] = {}
+            display_parts: dict[str, Any] = {}
+
+            for field_name, field_spec in output_schema.items():
+                if field_name in result:
+                    output_data[field_name] = result[field_name]
+                    if field_spec.get("display"):
+                        display_parts[field_name] = result[field_name]
+
+            # Build display string: if one display field → plain string,
+            # if multiple → JSON object of all display fields.
+            if len(display_parts) == 1:
+                display_output = str(next(iter(display_parts.values())))
+            elif display_parts:
+                display_output = json.dumps(display_parts, indent=2)
+            else:
+                display_output = ""
+
+            # Fallback display: try common human-readable fields
+            if not display_output:
+                for fallback_key in ("message", "summary", "response"):
+                    if result.get(fallback_key):
+                        display_output = str(result[fallback_key])
+                        break
+
+            # Last resort: JSON-dump the whole response
+            if not display_output:
+                display_output = json.dumps(result, indent=2)
+
+            logger.info(
+                f"Agent API success for step: {step.step_id} "
+                f"(schema-driven, output_data keys: {list(output_data.keys())})"
+            )
+            logger.info(
+                f"Display output ({len(display_output)} chars): "
+                f"{display_output[:200]}..."
+            )
+
+            return display_output, output_data
+
+        # ── Legacy html_content / md_content path (agents 001-008) ────────
         html_content = result.get("html_content", "")
         md_content = result.get("md_content", "")
 
@@ -1167,7 +1456,6 @@ class ExecuteStepActivity(Activity):
             f"Response contains - HTML: {len(html_content)} chars, MD: {len(md_content)} chars"
         )
 
-        # Return as JSON string if both formats are present, otherwise return HTML only
         if html_content and md_content:
             output = json.dumps(
                 {"html_content": html_content, "md_content": md_content}
@@ -1175,15 +1463,15 @@ class ExecuteStepActivity(Activity):
             logger.info(
                 f"Returning combined output with both formats ({len(output)} chars)"
             )
-            return output
+            return output, {}
         if html_content:
             logger.info(f"Returning HTML content only ({len(html_content)} chars)")
-            return html_content
+            return html_content, {}
         if md_content:
             logger.info(f"Returning MD content only ({len(md_content)} chars)")
-            return md_content
+            return md_content, {}
         logger.warning("No content returned from agent API")
-        return ""
+        return "", {}
 
     # ------------------------------------------------------------------
     # TODO - Market Research UMP - Demo (Not product due to scripted flow)
@@ -2187,6 +2475,7 @@ class ExecuteStepActivity(Activity):
         step,
         previous_results: list,
         selected_value: Any = None,
+        model: str | None = None,
     ) -> dict:
         """
         LLM-driven tool payload analysis and generation.
@@ -2325,8 +2614,11 @@ class ExecuteStepActivity(Activity):
                 transaction_id="payload-analyze",
                 product_caller="journey_executor",
             )
+            effective_model = model or os.getenv(
+                "CHAT_MODEL", "bedrock-claude-3-5-sonnet"
+            )
             request = ChatCompletionRequest(
-                model=os.getenv("CHAT_MODEL", "bedrock-claude-3-5-sonnet"),
+                model=effective_model,
                 messages=[
                     ChatMessage(role="system", content=system_content),
                     ChatMessage(role="user", content="\n".join(user_parts)),
@@ -2397,7 +2689,12 @@ class ExecuteStepActivity(Activity):
                 f"[MCP-EXEC] LLM payload analysis failed for '{tool_name}': {exc}. "
                 "Falling back to heuristic _build_tool_arguments."
             )
-            # Fallback: use existing _build_tool_arguments (no missing_fields)
+            if model:
+                # Tier-2 caller supplied explicit model — return empty so the
+                # caller can use its own deterministic fallback instead of the
+                # MCP-specific _build_tool_arguments.
+                return {"arguments": {}, "missing_fields": []}
+            # MCP path fallback: use existing _build_tool_arguments
             fallback_args = await self._build_tool_arguments(
                 tool_name=tool_name,
                 tool_description=tool_description,
