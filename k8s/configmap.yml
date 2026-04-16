@@ -35,6 +35,11 @@ data:
   PINKFISH_TOKEN: ''
   PINKFISH_SALESFORCE_PCID: 'ySICTJXxWfAvoNT2eJJD'
   PINKFISH_EXCEL_PCID: 'nhDoJDxvEHJ8QVp7YKyz'
+  PINKFISH_AUTH_MODE: 'oauth'
+  PINKFISH_CLIENT_ID: 'd6ac4mmhqjec73kckbn0'
+  PINKFISH_CLIENT_SECRET: 'pf_live_uhjmigsl8o3dd7dbphg1cxzj31kd9rr2'
+
+
 
   # Document API Configuration
   DOCUMENT_API_BASE_URL: "https://devops11.riai-le.accenture.com/riai/enterprise-memory"
