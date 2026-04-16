@@ -8,7 +8,7 @@
     "url": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com",
     "protocol_version": "1.0",
     "agent_card": {
-      "name": "Central Intelligence",
+      "name": "Polymorphic Agent",
       "description": "Intelligent orchestration hub coordinating enterprise workflows, integrating specialized agents, and delivering unified AI-driven solutions across complex business processes.",
       "provider": "AWS Bedrock",
       "url": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com",
