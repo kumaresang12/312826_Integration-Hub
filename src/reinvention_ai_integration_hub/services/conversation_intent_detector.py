@@ -39,7 +39,7 @@ class UnifiedIntentResult:
     single LLM round-trip.
     """
 
-    intent: str  # "approve_and_execute" (preferred), "approve" (treated as approve_and_execute), "execute", "modify", "neither"
+    intent: str  # "approve_and_execute" (preferred), "approve" (treated as approve_and_execute), "modify", "neither"
     phases: list[str] = field(default_factory=list)
     step_ids: list[str] = field(default_factory=list)
 
@@ -50,7 +50,9 @@ class UnifiedIntentResult:
 
     @property
     def is_execute(self) -> bool:
-        return self.intent in ("execute", "approve_and_execute")
+        # Alias of is_approve — 'execute' is no longer a distinct LLM output; all
+        # execution signals are collapsed into 'approve_and_execute'.
+        return self.is_approve
 
     @property
     def is_modify(self) -> bool:
@@ -58,7 +60,7 @@ class UnifiedIntentResult:
 
     def to_execution_result(self) -> "ExecutionIntentResult":
         return ExecutionIntentResult(
-            should_execute=self.is_execute,
+            should_execute=self.is_approve,
             phases=self.phases,
             step_ids=self.step_ids,
         )
@@ -193,8 +195,8 @@ class ConversationIntentDetector:
             if re.search(_EXEC_PATTERN, text_lower) and not re.search(
                 _AMEND_PATTERN, text_lower
             ):
-                logger.info("[UNIFIED_INTENT] APPROVED deterministic: execute")
-                return UnifiedIntentResult(intent="execute")
+                logger.info("[UNIFIED_INTENT] APPROVED deterministic: approve_and_execute")
+                return UnifiedIntentResult(intent="approve_and_execute")
             if re.search(_REVIEW_PATTERN, text_lower):
                 logger.info("[UNIFIED_INTENT] APPROVED deterministic: neither (review)")
                 return UnifiedIntentResult(intent="neither")
@@ -220,20 +222,19 @@ class ConversationIntentDetector:
                                 "You classify a user's message about a journey/workflow plan.\n"
                                 "Reply with ONLY a compact JSON object — no extra text, no markdown fences.\n\n"
                                 "IMPORTANT: Focus on the USER'S INTENT, not exact spelling. Users often make typos.\n"
-                                "Interpret misspellings like 'exeute', 'excute', 'exicute', 'exucute', 'execut' as 'execute'.\n"
+                                "Interpret misspellings like 'exeute', 'excute', 'exicute', 'exucute', 'execut' as approve_and_execute.\n"
                                 "Understand the semantic meaning behind the message, not the literal words.\n\n"
                                 "JSON schema:\n"
                                 '{"intent": "<value>", "phases": [], "step_ids": []}\n\n'
                                 "Possible intent values:\n"
-                                '"approve_and_execute" — user positively agrees with the plan (with or without explicitly saying execute).\n'
+                                '"approve_and_execute" — user agrees with the plan OR signals execution (regardless of workflow state).\n'
                                 '    Treat ALL of these as approve_and_execute: "looks good", "approved", "lgtm",\n'
                                 '    "I agree", "that works", "sounds good", "great", "perfect", "yes", "ok",\n'
-                                '    "okay", "execute", "run it", "let\'s go", "ship it", "proceed", "go ahead".\n'
-                                '    When in doubt between approve and approve_and_execute, always choose approve_and_execute.\n'
+                                '    "okay", "execute", "run it", "let\'s go", "ship it", "proceed", "go ahead",\n'
+                                '    "go execute", "run", "go", "start", "launch".\n'
+                                '    When in doubt, always choose approve_and_execute.\n'
                                 '"approve" — ONLY use this if the user acknowledges without any positive agreement.\n'
                                 '    Examples: "noted", "I see", "understood" (extremely rare — default to approve_and_execute).\n'
-                                '"execute" — user wants to run an already-approved workflow.\n'
-                                '    Examples: "execute", "exeute", "run", "go", "start", "yes"\n'
                                 '"modify" — user wants to change the plan.\n'
                                 '    Examples: "add a step", "remove phase 3", "change the order"\n'
                                 '"neither" — question, greeting, or unclear intent.\n\n'
@@ -272,7 +273,6 @@ class ConversationIntentDetector:
                     _valid = {
                         "approve",
                         "approve_and_execute",
-                        "execute",
                         "modify",
                         "neither",
                     }
