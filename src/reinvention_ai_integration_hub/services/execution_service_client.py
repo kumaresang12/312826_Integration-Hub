@@ -30,7 +30,7 @@ class ExecutionServiceClient:
     or a remote service — controlled by ``EXECUTION_SERVICE_URL``.
     """
 
-    def __init__(self, base_url: str | None = None, timeout: float = 120.0) -> None:
+    def __init__(self, base_url: str | None = None, timeout: float = 1800.0) -> None:
         self._base_url = (
             base_url
             or os.getenv("EXECUTION_SERVICE_URL", _DEFAULT_EXECUTION_SERVICE_URL)
@@ -182,7 +182,7 @@ class ExecutionServiceClient:
             f"/v1/journeys/{journey_id}/execute/stream",
             json=body or None,
             headers=self._headers(tenant_id, token),
-            timeout=httpx.Timeout(600.0, connect=10.0),
+            timeout=httpx.Timeout(1800.0, connect=10.0),
         ) as resp:
             resp.raise_for_status()
             async for line in resp.aiter_lines():
@@ -204,7 +204,7 @@ class ExecutionServiceClient:
             "GET",
             f"/v1/journeys/{journey_id}/stream",
             headers=self._headers(tenant_id, token),
-            timeout=httpx.Timeout(600.0, connect=10.0),
+            timeout=httpx.Timeout(1800.0, connect=10.0),
         ) as resp:
             resp.raise_for_status()
             async for line in resp.aiter_lines():

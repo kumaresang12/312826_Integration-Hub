@@ -366,18 +366,18 @@ class JourneyBuilderService:
                         and isinstance(_msg.content, str)
                         and "<!-- CHAT_CONTEXT" in _msg.content
                     ):
-                        _msg.content = ContextBuilderService.clean_chat_context_from_content(
-                            _msg.content
+                        _msg.content = (
+                            ContextBuilderService.clean_chat_context_from_content(
+                                _msg.content
+                            )
                         )
                 if _chat_ctx.documents:
-                    _chat_doc_ctx = (
-                        await self._context_builder.retrieve_chat_documents(
-                            _chat_ctx,
-                            request.messages,
-                            subject_token=subject_token,
-                            transaction_id=transaction_id,
-                            product_caller=product_caller,
-                        )
+                    _chat_doc_ctx = await self._context_builder.retrieve_chat_documents(
+                        _chat_ctx,
+                        request.messages,
+                        subject_token=subject_token,
+                        transaction_id=transaction_id,
+                        product_caller=product_caller,
                     )
                     if _chat_doc_ctx:
                         DocumentProcessor.inject_journey_context(request, _chat_doc_ctx)
@@ -492,7 +492,9 @@ class JourneyBuilderService:
                     try:
                         _exec_client = get_execution_service_client()
                         state = await _exec_client.get_journey_state(
-                            tenant_id=tenant_id, journey_id=active_wf_id
+                            tenant_id=tenant_id,
+                            journey_id=active_wf_id,
+                            token=subject_token,
                         )
                         step_id_awaiting = state.get("awaiting_approval_for")
                         if step_id_awaiting:
@@ -506,6 +508,7 @@ class JourneyBuilderService:
                                 ),
                                 step_id=step_id_awaiting,
                                 comment=decision_intent.get("comment"),
+                                token=subject_token,
                             )
                             logger.info(
                                 f"HITL: approval '{decision_intent['decision']}' sent "
@@ -554,7 +557,9 @@ class JourneyBuilderService:
                 # injected so it doesn't pollute the search query or LLM input.
                 # Document retrieval is skipped in ask mode — EM ARC sources
                 # serve as the knowledge base instead.
-                _chat_ctx_ask = ContextBuilderService.parse_chat_context(request.messages)
+                _chat_ctx_ask = ContextBuilderService.parse_chat_context(
+                    request.messages
+                )
                 if _chat_ctx_ask:
                     for _msg in request.messages:
                         if (
@@ -562,8 +567,10 @@ class JourneyBuilderService:
                             and isinstance(_msg.content, str)
                             and "<!-- CHAT_CONTEXT" in _msg.content
                         ):
-                            _msg.content = ContextBuilderService.clean_chat_context_from_content(
-                                _msg.content
+                            _msg.content = (
+                                ContextBuilderService.clean_chat_context_from_content(
+                                    _msg.content
+                                )
                             )
 
                 # Inject ask_mode.md skill FIRST — REPLACE any existing system
@@ -786,7 +793,7 @@ class JourneyBuilderService:
                 # The executor service owns EXECUTOR_BACKEND logic internally.
                 _planning_svc = get_execution_service_client()
                 _planning_tenant_id = tenant_id
-                _planning_token: str | None = getattr(request, "_auth_token", None)
+                _planning_token: str | None = subject_token
 
                 # Clarification Q&A is now handled conversationally by journey_builder.md
                 # (no separate clarification handler needed — user answers flow through
@@ -1273,6 +1280,7 @@ class JourneyBuilderService:
                                                 if _inline_selection
                                                 else None
                                             ),
+                                            token=_planning_token,
                                         ):
                                             yield event_str
                                             # Parse journey_run_completed for PPT detection
@@ -1594,8 +1602,10 @@ class JourneyBuilderService:
                             and isinstance(_msg.content, str)
                             and "<!-- CHAT_CONTEXT" in _msg.content
                         ):
-                            _msg.content = ContextBuilderService.clean_chat_context_from_content(
-                                _msg.content
+                            _msg.content = (
+                                ContextBuilderService.clean_chat_context_from_content(
+                                    _msg.content
+                                )
                             )
                     if _chat_ctx.documents:
                         _chat_doc_ctx = (
@@ -2613,6 +2623,7 @@ class JourneyBuilderService:
         tenant_id: str,
         transaction_id: str | None = None,
         product_caller: str | None = None,
+        subject_token: str | None = None,
     ):
         """
         Stream execution of an already-approved workflow via the Temporal executor.
@@ -2635,7 +2646,7 @@ class JourneyBuilderService:
 
             _planning_svc = get_execution_service_client()
             _planning_tenant_id = tenant_id
-            _planning_token: str | None = None
+            _planning_token: str | None = subject_token
 
             try:
                 _state_dict = await _planning_svc.get_journey_state(
@@ -2693,6 +2704,7 @@ class JourneyBuilderService:
                     step_ids=(
                         step_selection.get("step_ids") if step_selection else None
                     ),
+                    token=_planning_token,
                 ):
                     yield event_str
                     # Parse journey_run_completed for PPT detection
