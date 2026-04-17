@@ -50,6 +50,22 @@ def _derive_subphase_from_phase(phase_name: str) -> str:
     return name or "General"
 
 
+_SUB_PHASE_NUMBER_PREFIX_RE = re.compile(
+    r"^Sub\s*Phase\s+\d+(?:\.\d+)?\s*:?\s*", re.IGNORECASE
+)
+
+
+def _strip_sub_phase_number_prefix(name: str) -> str:
+    """Strip any existing 'Sub Phase N ' prefix to prevent double-numbering on re-parse."""
+    return _SUB_PHASE_NUMBER_PREFIX_RE.sub("", name).strip()
+
+
+def _numbered_sub_phase_name(phase_index: int, sub_index: int, raw_name: str) -> str:
+    """Return 'Sub Phase {phase_index}.{sub_index}: {raw_name}', stripping any prior numbering first."""
+    clean = _strip_sub_phase_number_prefix(raw_name) or raw_name
+    return f"Sub Phase {phase_index}.{sub_index}: {clean}"
+
+
 class WorkflowPlanParser:
     """Parses workflow plans from LLM content and runs agent matching."""
 
@@ -218,7 +234,7 @@ class WorkflowPlanParser:
                 step_id_by_ref.setdefault(alias, step.id)
 
         plan_phases: list[PlanPhase] = []
-        for phase_name in phase_order:
+        for phase_idx, phase_name in enumerate(phase_order, start=1):
             sub_names = subphase_order[phase_name]
             # Resolve dependencies for every step in this phase
             all_tuples: list[tuple[PlanStep, list[str]]] = [
@@ -236,19 +252,18 @@ class WorkflowPlanParser:
                 step.depends_on = resolved_dependencies
 
             # Build sub-phases — always wrap in PlanSubPhase for uniformity
+            # Sub-phase names are prefixed with their ordinal ("Sub Phase N <name>")
+            # to mirror the "Phase N: <name>" convention used for phases.
             has_named_subphases = any(sn for sn in sub_names)
             if has_named_subphases:
                 sub_phases: list[PlanSubPhase] = []
-                for sn in sub_names:
+                for sp_idx, sn in enumerate(sub_names, start=1):
                     sp_steps = [t[0] for t in phases[phase_name][sn]]
-                    if sn:
-                        sub_phases.append(PlanSubPhase(sub_phase_name=sn, steps=sp_steps))
-                    else:
-                        # Unnamed sub-group — derive sub-phase name from phase
-                        sub_phases.append(PlanSubPhase(
-                            sub_phase_name=_derive_subphase_from_phase(phase_name),
-                            steps=sp_steps,
-                        ))
+                    base_name = sn if sn else _derive_subphase_from_phase(phase_name)
+                    sub_phases.append(PlanSubPhase(
+                        sub_phase_name=_numbered_sub_phase_name(phase_idx, sp_idx, base_name),
+                        steps=sp_steps,
+                    ))
                 plan_phases.append(PlanPhase(phase_name=phase_name, sub_phases=sub_phases))
             else:
                 # No named sub-phases — derive sub-phase name from phase
@@ -256,7 +271,9 @@ class WorkflowPlanParser:
                 plan_phases.append(PlanPhase(
                     phase_name=phase_name,
                     sub_phases=[PlanSubPhase(
-                        sub_phase_name=_derive_subphase_from_phase(phase_name),
+                        sub_phase_name=_numbered_sub_phase_name(
+                            phase_idx, 1, _derive_subphase_from_phase(phase_name)
+                        ),
                         steps=flat_steps,
                     )],
                 ))
@@ -356,7 +373,7 @@ class WorkflowPlanParser:
         steps_array: list[dict] = []
         if wf.plan and wf.plan.phases:
             step_counter = 0
-            for phase in wf.plan.phases:
+            for phase_idx, phase in enumerate(wf.plan.phases, start=1):
                 if phase.sub_phases:
                     for sub_phase in phase.sub_phases:
                         for task in sub_phase.steps:
@@ -380,7 +397,9 @@ class WorkflowPlanParser:
                         steps_array.append(
                             {
                                 "Phase": phase.phase_name,
-                                "SubPhase": _derive_subphase_from_phase(phase.phase_name),
+                                "SubPhase": _numbered_sub_phase_name(
+                                    phase_idx, 1, _derive_subphase_from_phase(phase.phase_name)
+                                ),
                                 "Step No.": task.step_number or f"Step: {step_counter}",
                                 "Step Name": task.step_name,
                                 "Description": task.step_description or task.step_name,
@@ -1061,10 +1080,17 @@ class WorkflowPlanParser:
 
             # ========== PHASE 2b: Agent matching ==========
             # Ensure every step has a SubPhase value before agent matching
+            # Build phase→index lookup for hierarchical numbering (X.Y)
+            _phase_idx_map: dict[str, int] = {}
+            for _step in plan_steps:
+                _pname = _step.get("Phase", "")
+                if _pname and _pname not in _phase_idx_map:
+                    _phase_idx_map[_pname] = len(_phase_idx_map) + 1
             for _step in plan_steps:
                 if not (_step.get("SubPhase") or "").strip():
-                    _step["SubPhase"] = _derive_subphase_from_phase(
-                        _step.get("Phase", "")
+                    _pidx = _phase_idx_map.get(_step.get("Phase", ""), 1)
+                    _step["SubPhase"] = _numbered_sub_phase_name(
+                        _pidx, 1, _derive_subphase_from_phase(_step.get("Phase", ""))
                     )
 
             _exec_payload = await self.workflow_matching_service.get_serialised_matches_from_json_hybrid(

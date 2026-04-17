@@ -47,7 +47,7 @@ def _is_temporal_reachable(host: str, port: int) -> bool:
 
 
 def check_temporal() -> None:
-    if os.getenv("EXECUTOR_BACKEND", "local").lower() != "temporal":
+    if os.getenv("EXECUTOR_BACKEND", "local").strip().lower() != "temporal":
         return
     host, port = _temporal_address()
     if _is_temporal_reachable(host, port):

@@ -5,7 +5,8 @@ Execution Service HTTP Client
 Async HTTP client for the Journey Builder to communicate with the
 Execution Service exclusively via REST API.
 
-Uses ``EXECUTION_SERVICE_URL`` env var (default: ``http://localhost:8001``).
+Uses ``EXECUTION_SERVICE_URL`` env var. If not set, defaults to the co-located
+Journey Builder app URL derived from ``APP_HOST``/``APP_PORT``.
 """
 
 import json
@@ -18,7 +19,20 @@ import httpx
 
 logger = logging.getLogger(__name__)
 
-_DEFAULT_EXECUTION_SERVICE_URL = "http://localhost:8001"
+_DEFAULT_EXECUTION_SERVICE_URL = "http://localhost:8002"
+
+
+def _resolve_default_execution_service_url() -> str:
+    """Resolve execution-service URL, preferring explicit env override."""
+    explicit_url = (os.getenv("EXECUTION_SERVICE_URL") or "").strip()
+    if explicit_url:
+        return explicit_url.rstrip("/")
+
+    host = (os.getenv("APP_HOST") or "localhost").strip() or "localhost"
+    if host in {"0.0.0.0", "::", "[::]"}:
+        host = "localhost"
+    port = (os.getenv("APP_PORT") or "8002").strip() or "8002"
+    return f"http://{host}:{port}"
 
 
 class ExecutionServiceClient:
@@ -31,10 +45,9 @@ class ExecutionServiceClient:
     """
 
     def __init__(self, base_url: str | None = None, timeout: float = 120.0) -> None:
-        self._base_url = (
-            base_url
-            or os.getenv("EXECUTION_SERVICE_URL", _DEFAULT_EXECUTION_SERVICE_URL)
-        ).rstrip("/")
+        self._base_url = (base_url or _resolve_default_execution_service_url()).rstrip(
+            "/"
+        ) or _DEFAULT_EXECUTION_SERVICE_URL
         self._timeout = timeout
         self._client: httpx.AsyncClient | None = None
         logger.info("ExecutionServiceClient configured: base_url=%s", self._base_url)

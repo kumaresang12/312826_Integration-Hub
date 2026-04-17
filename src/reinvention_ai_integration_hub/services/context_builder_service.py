@@ -1673,9 +1673,22 @@ Return ONLY a JSON array, no other text:
             llm_result_map = {}
 
         # --- Reassemble in original order, assign sequential step numbers ---
+        # Build a per-phase subphase index so we can prefix "Sub Phase X.Y:"
+        _phase_idx: dict[str, int] = {}     # phase_name -> phase ordinal
+        _sp_counter: dict[str, int] = {}    # phase_name -> next subphase ordinal
+        _sp_label: dict[str, str] = {}      # (phase_name, method_group) -> labelled name
+        for pn in phase_order:
+            _phase_idx[pn] = len(_phase_idx) + 1
         condensed_journey: list[dict] = []
         step_num = 0
         for idx, (phase_name, method_group, _steps, _min, _max) in enumerate(work_items):
+            _sp_key = f"{phase_name}||{method_group}"
+            if _sp_key not in _sp_label:
+                _sp_counter.setdefault(phase_name, 0)
+                _sp_counter[phase_name] += 1
+                _pi = _phase_idx.get(phase_name, 1)
+                _sp_label[_sp_key] = f"Sub Phase {_pi}.{_sp_counter[phase_name]}: {method_group}"
+            labelled_subphase = _sp_label[_sp_key]
             subphase_condensed = passthrough_results.get(idx) or llm_result_map.get(idx, [])
             for step in subphase_condensed:
                 step_num += 1
@@ -1683,7 +1696,7 @@ Return ONLY a JSON array, no other text:
                     {
                         "Step No.": f"Step: {step_num}",
                         "Phase": phase_name,
-                        "SubPhase": method_group,
+                        "SubPhase": labelled_subphase,
                         "Step Name": step.get("stepName", f"Step {step_num}"),
                         "Description": step.get("description", ""),
                         "Pre-Requisite": (
@@ -1772,9 +1785,13 @@ Return ONLY a JSON array, no other text:
 
                     # Enforce 5-5-5: cap phases, subphases, steps
                     _fb_phase_order = _fb_phase_order[:5]
-                    for _fb_pname in _fb_phase_order:
+                    _fb_sp_counter: dict[str, int] = {}
+                    for _fb_pi, _fb_pname in enumerate(_fb_phase_order, start=1):
                         _fb_mg_keys = list(_fb_phase_groups[_fb_pname].keys())[:5]
                         for _fb_mg_name in _fb_mg_keys:
+                            _fb_sp_counter.setdefault(_fb_pname, 0)
+                            _fb_sp_counter[_fb_pname] += 1
+                            _fb_sp_label = f"Sub Phase {_fb_pi}.{_fb_sp_counter[_fb_pname]}: {_fb_mg_name}"
                             _fb_steps = _fb_phase_groups[_fb_pname][_fb_mg_name]
                             for step in _fb_steps[:5]:  # Fallback: first 5 per subphase
                                 step_num += 1
@@ -1782,7 +1799,7 @@ Return ONLY a JSON array, no other text:
                                     {
                                         "Step No.": f"Step: {step_num}",
                                         "Phase": _fb_pname,
-                                        "SubPhase": _fb_mg_name,
+                                        "SubPhase": _fb_sp_label,
                                         "Step Name": step.get("stepName", ""),
                                         "Description": step.get("stepDescription", "")[
                                             :200

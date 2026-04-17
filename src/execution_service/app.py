@@ -52,7 +52,7 @@ async def bootstrap_execution_service() -> None:
 
     Called from the main app's on_event("startup") hook.
     """
-    backend = os.getenv("EXECUTOR_BACKEND", "local").lower()
+    backend = os.getenv("EXECUTOR_BACKEND", "local").strip().lower()
     if backend != "temporal":
         logger.info(
             f"Execution service: EXECUTOR_BACKEND={backend} — "

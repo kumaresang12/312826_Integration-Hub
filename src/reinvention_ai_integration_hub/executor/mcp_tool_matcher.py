@@ -504,7 +504,7 @@ class DynamicMCPToolMatcher:
             f'- "{t["function"]["name"]}": {t["function"].get("description", "No description")}'
             for t in tools
         )
-        prompt = _DYNAMIC_MATCHING_PROMPT.format(
+        prompt = _DYNAMIC_SINGLE_STEP_PROMPT.format(
             tools_section=tools_section,
             step_no=step_no,
             step_name=step_name,
