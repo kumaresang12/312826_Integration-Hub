@@ -2467,13 +2467,14 @@ class JourneyBuilderService:
                     f"time: {stats['elapsed_ms']}ms"
                 )
 
-        except HTTPException:
-            raise
         except Exception as e:
             logger.error(f"Error in streaming: {e!s}", exc_info=True)
-            raise HTTPException(
-                status_code=500, detail=f"Error processing stream: {e!s}"
-            )
+            status_code = e.status_code if isinstance(e, HTTPException) else 500
+            error_msg = e.detail if isinstance(e, HTTPException) else f"Error processing stream: {e!s}"
+            try:
+                yield f"data: {json.dumps({'type': 'error', 'error': error_msg, 'status_code': status_code})}\n\n"
+            except Exception:
+                pass
 
     async def execute_workflow_stream(
         self,
@@ -2662,13 +2663,14 @@ class JourneyBuilderService:
 
             yield "data: [DONE]\n\n"
 
-        except HTTPException:
-            raise
         except Exception as e:
             logger.error("Error in execute_workflow_stream: %s", e, exc_info=True)
-            raise HTTPException(
-                status_code=500, detail=f"Error processing execute stream: {e!s}"
-            )
+            status_code = e.status_code if isinstance(e, HTTPException) else 500
+            error_msg = e.detail if isinstance(e, HTTPException) else f"Error processing execute stream: {e!s}"
+            try:
+                yield f"data: {json.dumps({'type': 'error', 'error': error_msg, 'status_code': status_code})}\n\n"
+            except Exception:
+                pass
 
     # ── Cluster 4 Stage A/B helpers ──────────────────────────────────────────
 

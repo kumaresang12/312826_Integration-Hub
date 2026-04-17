@@ -4,6 +4,7 @@ Handles async HTTP requests with proper error handling and logging
 Supports both text and binary data (PDF, images, etc.)
 """
 
+import base64
 import logging
 from typing import Optional, Tuple
 from urllib.parse import urlparse, unquote
@@ -27,7 +28,7 @@ class PresignedURLFetcher:
     - Filename extraction
     """
     
-    def __init__(self, timeout: int = 30):
+    def __init__(self, timeout: int = 300):
         """
         Initialize the fetcher.
         
@@ -118,16 +119,21 @@ class PresignedURLFetcher:
             logger.error(f"Invalid presigned URL format: {url[:100]}")
             return None
         
-        logger.info(f"Fetching data from presigned URL: {url[:100]}...")
+        logger.info(f"Fetching data from presigned URL (FULL): {url}")
         
         try:
             async with httpx.AsyncClient(timeout=self.timeout) as client:
                 response = await client.get(url)
                 
+                logger.info(
+                    f"[PresignedURLFetcher] HTTP response: status={response.status_code}, "
+                    f"headers={dict(response.headers)}"
+                )
+                
                 # Check response status
                 if response.status_code != 200:
                     logger.error(
-                        f"Presigned URL fetch failed with status {response.status_code}: {url[:100]}"
+                        f"Presigned URL fetch failed with status {response.status_code}: {url}"
                     )
                     return None
                 
@@ -135,8 +141,21 @@ class PresignedURLFetcher:
                 content = response.content
                 
                 if not content:
-                    logger.warning(f"Presigned URL returned empty content: {url[:100]}")
+                    logger.warning(f"Presigned URL returned empty content: {url}")
                     return None
+                
+                # Log raw byte data preview
+                logger.info(
+                    f"[PresignedURLFetcher] Raw bytes received: {len(content)} bytes, "
+                    f"first 200 bytes (repr): {repr(content[:200])}"
+                )
+                
+                # Convert to base64 and log preview
+                b64_preview = base64.b64encode(content).decode("utf-8")
+                logger.info(
+                    f"[PresignedURLFetcher] Base64 encoded: {len(b64_preview)} chars, "
+                    f"preview (first 200 chars): {b64_preview[:200]}..."
+                )
                 
                 # Extract content type from response headers
                 content_type = response.headers.get('content-type', 'application/octet-stream')
@@ -147,21 +166,21 @@ class PresignedURLFetcher:
                     filename = self._extract_filename_from_url(url)
                 
                 logger.info(
-                    f"Successfully fetched {len(content)} bytes from presigned URL "
-                    f"(type: {content_type}, filename: {filename})"
+                    f"[PresignedURLFetcher] SUCCESS: {len(content)} bytes, "
+                    f"content_type={content_type}, filename={filename}"
                 )
                 
                 return (content, content_type, filename)
                 
         except httpx.TimeoutException:
             logger.error(
-                f"Presigned URL fetch timed out after {self.timeout}s: {url[:100]}"
+                f"Presigned URL fetch timed out after {self.timeout}s: {url}"
             )
             return None
             
         except httpx.HTTPError as e:
             logger.error(
-                f"HTTP error fetching presigned URL: {e.__class__.__name__}: {str(e)[:200]}"
+                f"HTTP error fetching presigned URL: {e.__class__.__name__}: {str(e)[:500]}, URL: {url}"
             )
             return None
             

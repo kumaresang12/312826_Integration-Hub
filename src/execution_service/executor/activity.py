@@ -10,6 +10,7 @@ Supports three execution tiers:
 """
 
 import asyncio
+import base64
 import json
 import logging
 import os
@@ -26,9 +27,10 @@ from typing import Any
 import requests
 
 # Import executor domain models
-from .hitl_detector import HITLDetector, HITLScenario
+from .hitl_detector import HITLDetector, HITLScenario, _schema_has_file_params
 from .models import ExecutionStatus, StepContext, StepEvent, StepEventType, StepResult
 from .mcp_tool_matcher import MCPToolMatcher, _extract_md_context
+from .presigned_url_fetcher import PresignedURLFetcher
 
 # Shared modules (core, models, helpers) live in reinvention_ai_integration_hub
 _ih_dir = str(
@@ -1753,6 +1755,51 @@ class ExecuteStepActivity(Activity):
                             f"{list(provided.keys())} for tool '{current_tool}'"
                         )
 
+            # ── Fetch presigned URLs found in file params and convert to base64 ──
+            if tool_schema:
+                for _fp in _schema_has_file_params(tool_schema):
+                    _url_val = preliminary_args.get(_fp, "")
+                    if isinstance(_url_val, str) and _url_val.startswith(("http://", "https://")):
+                        logger.info(
+                            f"[MCP-EXEC] File param '{_fp}' contains a presigned URL, "
+                            f"fetching FULL URL: {_url_val}"
+                        )
+                        _fetcher = PresignedURLFetcher(timeout=60)
+                        _fetch_result = await _fetcher.fetch(_url_val)
+                        if _fetch_result:
+                            _bytes, _ctype, _fname = _fetch_result
+                            logger.info(
+                                f"[MCP-EXEC] Presigned URL fetch SUCCESS for '{_fp}': "
+                                f"{len(_bytes)} bytes, content_type={_ctype}, filename={_fname}"
+                            )
+                            logger.info(
+                                f"[MCP-EXEC] Raw bytes preview (first 200): {repr(_bytes[:200])}"
+                            )
+                            b64_content = base64.b64encode(_bytes).decode("utf-8")
+                            logger.info(
+                                f"[MCP-EXEC] Base64 encoded: {len(b64_content)} chars, "
+                                f"preview (first 200): {b64_content[:200]}..."
+                            )
+                            preliminary_args[_fp] = b64_content
+                            presigned_data = {
+                                "content": _bytes,
+                                "content_type": _ctype,
+                                "filename": _fname,
+                            }
+                            context.metadata["presigned_data"] = presigned_data
+                            logger.info(
+                                f"[MCP-EXEC] INJECTED base64 into '{_fp}' for tool '{current_tool}' "
+                                f"({len(_bytes)} bytes -> {len(b64_content)} chars base64). "
+                                f"Tool will now execute with file data."
+                            )
+                        else:
+                            logger.error(
+                                f"[MCP-EXEC] FAILED to fetch presigned URL for '{_fp}'. "
+                                f"URL: {_url_val}. "
+                                f"The tool will NOT have file data and may fail."
+                            )
+                        break
+
             # ── Other HITL checks (approval, file_upload, conversational) ───
             # MISSING_INPUT is already handled above via LLM-driven analysis.
             hitl_ctx = HITLDetector.detect(
@@ -1811,6 +1858,21 @@ class ExecuteStepActivity(Activity):
                             f"[HITL] Timeout waiting for {scenario} on tool '{current_tool}' — skipping"
                         )
                         continue
+
+            # Inject Base64-encoded presigned file content into file parameters
+            if presigned_data and presigned_data.get("content") and tool_schema:
+                file_params = _schema_has_file_params(tool_schema)
+                if file_params:
+                    b64_content = base64.b64encode(presigned_data["content"]).decode("utf-8")
+                    for fp in file_params:
+                        if fp not in preliminary_args:
+                            preliminary_args[fp] = b64_content
+                            logger.info(
+                                f"[MCP-EXEC] Injected Base64 presigned file content into "
+                                f"param '{fp}' for tool '{current_tool}' "
+                                f"({len(presigned_data['content'])} bytes → base64)"
+                            )
+                            break
 
             # Use preliminary_args (possibly enriched by HITL) as final arguments
             arguments = preliminary_args

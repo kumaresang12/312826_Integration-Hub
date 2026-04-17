@@ -351,6 +351,10 @@ class HITLHandler:
         """
         Process an incoming hitl_tool_response_signal.
 
+        If the payload is a missing_input with a presigned URL value, the
+        URL fetch + base64 conversion is deferred to the activity execution
+        layer (cannot do async I/O inside a Temporal workflow handler).
+
         Expected payload keys:
             step_id   – step that is paused
             tool_name – tool that triggered the HITL

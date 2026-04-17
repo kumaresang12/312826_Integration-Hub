@@ -5,6 +5,7 @@ Bridges the normalized plan executor to SSE streaming.
 """
 
 import asyncio
+import base64
 import json
 import logging
 import re
@@ -69,7 +70,7 @@ class ExecutionOrchestrator:
         self.normalizer = PlanNormalizer()
         self.executor = StepExecutor(tenant_config)
 
-    def submit_hitl_response(
+    async def submit_hitl_response(
         self,
         execution_id: str,
         response: HITLToolResponse,
@@ -77,11 +78,39 @@ class ExecutionOrchestrator:
         """
         Submit a human response for an in-flight HITL pause.
 
+        If the response is a missing_input with a presigned URL value for a
+        file parameter, the URL is fetched, converted to base64, and the
+        value is replaced before queuing.
+
         The response is placed into the per-execution HITL queue consumed
         by the paused activity.  Returns True if a queue was found and the
         response placed, False when the execution_id is not (or no longer)
         active.
         """
+        # Fetch presigned URLs in provided_inputs and convert to base64
+        if response.scenario == "missing_input" and response.provided_inputs:
+            for key, value in response.provided_inputs.items():
+                if isinstance(value, str) and value.startswith(("http://", "https://")):
+                    logger.info(
+                        f"[HITL] Detected presigned URL in provided_inputs['{key}'], fetching..."
+                    )
+                    fetcher = PresignedURLFetcher(timeout=30)
+                    fetch_result = await fetcher.fetch(value)
+                    if fetch_result:
+                        content_bytes, content_type, filename = fetch_result
+                        b64_content = base64.b64encode(content_bytes).decode("utf-8")
+                        response.provided_inputs[key] = b64_content
+                        logger.info(
+                            f"[HITL] Fetched and base64-encoded presigned URL for '{key}': "
+                            f"{len(content_bytes)} bytes, type={content_type}, "
+                            f"filename={filename}"
+                        )
+                    else:
+                        logger.warning(
+                            f"[HITL] Failed to fetch presigned URL for '{key}', "
+                            "passing raw URL value to tool"
+                        )
+
         queue = self.executor.get_hitl_queue(execution_id)
         if queue is None:
             logger.warning(
@@ -140,7 +169,7 @@ class ExecutionOrchestrator:
                 logger.info(
                     f"Fetching presigned data from URL: {presigned_url[:100]}..."
                 )
-                fetcher = PresignedURLFetcher(timeout=30)
+                fetcher = PresignedURLFetcher(timeout=300)
                 fetch_result = await fetcher.fetch(presigned_url)
                 if fetch_result:
                     content_bytes, content_type, filename = fetch_result
