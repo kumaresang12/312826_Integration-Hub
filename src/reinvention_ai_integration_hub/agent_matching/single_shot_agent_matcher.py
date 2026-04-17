@@ -151,10 +151,18 @@ class SingleShotAgentMatcher:
 
     @staticmethod
     def _build_steps_text(steps: Sequence[WorkflowStep]) -> str:
-        """Render workflow steps as a structured text block for the prompt."""
+        """Render workflow steps as a structured text block for the prompt.
+
+        The step number (e.g. "Step: 1") and name are rendered on separate lines
+        so the LLM never conflates them into a single JSON key like
+        "Step: 1: Step Name Here".
+        """
         lines: list[str] = []
         for step in steps:
-            lines.append(f"### {step.step_number}: {step.name}")
+            # Step number on its own line — this is the EXACT key to use in the JSON output.
+            # The name is on the next line as a label, NOT part of the key.
+            lines.append(f"### JSON key: \"{step.step_number}\"")
+            lines.append(f"  Step Name    : {step.name}")
             if step.description:
                 lines.append(f"  Description  : {step.description}")
             if step.prerequisites:
@@ -277,16 +285,50 @@ class SingleShotAgentMatcher:
             return "\n".join(lines)
         return text
 
+    @staticmethod
+    def _sanitize_step_keys(raw: str) -> str:
+        """
+        Fix LLM-generated JSON keys where the step name was appended to the step number.
+
+        The LLM occasionally produces keys like ``"Step: 1: Assess & Define Requirements"``
+        instead of the required ``"Step: 1"``.  This happens because the step heading in
+        the prompt reads ``Step: 1: <name>`` and the model copies the full heading.
+
+        This method uses a regex to rewrite any key matching ``"Step: N: <anything>"``
+        to just ``"Step: N"``, preserving the colon-space separator that the rest of the
+        pipeline expects.
+        """
+        import re
+        # Match JSON string keys of the form "Step: <digits>: <anything>"
+        # and strip everything from the second colon onwards.
+        sanitized = re.sub(
+            r'"(Step:\s*\d+):[^"]+"\s*:',
+            lambda m: f'"{m.group(1)}":',
+            raw,
+        )
+        if sanitized != raw:
+            logger.warning(
+                "[SingleShotMatcher] Sanitized LLM JSON keys: step names were stripped "
+                "from step-number keys (e.g. 'Step: 1: Name' → 'Step: 1'). "
+                "Check the prompt if this recurs frequently."
+            )
+        return sanitized
+
     def _parse_llm_response(self, content: str) -> dict | None:
         """
         Parse the LLM JSON response.
+
+        Applies ``_sanitize_step_keys`` before parsing to auto-correct the common
+        failure mode where the LLM appends the step name to the step-number key
+        (e.g. ``"Step: 1: Assess & Define Requirements"`` → ``"Step: 1"``).
 
         Returns the parsed dict on success, or None on any parse failure
         (logs a WARNING with the first 500 chars of raw content).
         """
         try:
             cleaned = self._strip_markdown_fences(content)
-            return json.loads(cleaned.strip())
+            sanitized = self._sanitize_step_keys(cleaned.strip())
+            return json.loads(sanitized)
         except json.JSONDecodeError as exc:
             logger.warning(
                 f"[SingleShotMatcher] Failed to parse LLM response as JSON: {exc}. "
