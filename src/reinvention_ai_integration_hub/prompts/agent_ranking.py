@@ -45,7 +45,10 @@ name, description, and prerequisites using the following weighted priorities:
 - Assign scores between 0.00 and 1.00 (higher = better match).
 - List key skill identifiers relevant to the step in every case.
 - Use ONLY agent_id values from AVAILABLE AGENTS and tool names from AVAILABLE MCP TOOLS.
-- Use the EXACT step number strings as keys (e.g. "Step: 1", not "1").
+- Use the EXACT step number string shown after "JSON key:" as the JSON object key.
+  CORRECT  : "Step: 1"   (step number only)
+  INCORRECT: "Step: 1: Assess & Define Requirements"  (NEVER append the step name to the key)
+  INCORRECT: "1" or "Step 1"  (wrong format)
 
 Respond ONLY with a valid JSON object. Do NOT include markdown fences or any text \
 outside the JSON. The JSON must follow this exact structure:
