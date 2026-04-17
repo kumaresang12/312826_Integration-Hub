@@ -1816,15 +1816,15 @@
     "display_name": "Code Builder",
     "agent_type": "framework",
     "provider": "aws_bedrock",
-    "url": "http://localhost:8002",
+    "url": "https://devops11.riai-le.accenture.com/riai/agent/build-deploy",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "Code Builder",
       "description": "Software implementation specialist that converts user requirements into implementation-ready code changes in the target repository, including API, backend, frontend, and refactoring work.",
       "provider": "AWS Bedrock",
-      "url": "http://localhost:8002",
+      "url": "https://devops11.riai-le.accenture.com/riai/agent/build-deploy",
       "version": "1.0.0",
-      "documentationUrl": "http://localhost:8002/docs",
+      "documentationUrl": "https://devops11.riai-le.accenture.com/riai/agent/build-deploy/docs",
       "model": {
         "name": "Claude 3.5 Sonnet",
         "version": "20241022",
@@ -1964,7 +1964,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "http://localhost:8002",
+        "base_url": "https://devops11.riai-le.accenture.com/riai/agent/build-deploy",
         "endpoints": {
           "execute": {
             "path": "/api/build"
@@ -2124,15 +2124,15 @@
     "display_name": "Deployer",
     "agent_type": "framework",
     "provider": "aws_bedrock",
-    "url": "http://localhost:8002",
+    "url": "https://devops11.riai-le.accenture.com/riai/agent/build-deploy",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "Deployer",
       "description": "Deployment and go-live specialist that takes build artifacts, validates release readiness, and deploys to target cloud environments with configurable service settings.",
       "provider": "AWS Bedrock",
-      "url": "http://localhost:8002",
+      "url": "https://devops11.riai-le.accenture.com/riai/agent/build-deploy",
       "version": "1.0.0",
-      "documentationUrl": "http://localhost:8002/docs",
+      "documentationUrl": "https://devops11.riai-le.accenture.com/riai/agent/build-deploy/docs",
       "model": {
         "name": "Claude 3.5 Sonnet",
         "version": "20241022",
@@ -2238,7 +2238,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "http://localhost:8002",
+        "base_url": "https://devops11.riai-le.accenture.com/riai/agent/build-deploy",
         "endpoints": {
           "execute": {
             "path": "/api/deploy"

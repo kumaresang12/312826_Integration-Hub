@@ -229,7 +229,7 @@ class MCPConnector:
         self.transaction_id = transaction_id
         self.product_caller = product_caller
         self.include_mcp_tools = include_mcp_tools
-        self.timeout = 120  # Default timeout in seconds for HTTP requests
+        self.timeout = 1800  # Default timeout in seconds for HTTP requests
 
         logger.info(
             f"Initialized MCP Connector - proxy: {self.proxy_url}"
