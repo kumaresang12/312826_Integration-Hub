@@ -150,62 +150,23 @@ class ConversationIntentDetector:
                 break
 
         if not last_user_msg:
+            logger.info(
+                "[UNIFIED_INTENT] Empty user message — returning intent='neither'"
+            )
             return UnifiedIntentResult(intent="neither")
 
         text_lower = last_user_msg.lower()
-
-        # ── Deterministic early-exits (structured UI responses) ─────────────
-        if "chat session" in text_lower or "as a project" in text_lower:
-            return UnifiedIntentResult(intent="neither")
-
-        _FORM_FIELD_LABELS = (
-            "industry",
-            "client",
-            "organisation",
-            "organization",
-            "constraint",
-            "storage class",
-            "cloud provider",
-            "primary goal",
-            "question",
+        logger.info(
+            "[UNIFIED_INTENT] classify_intent called — workflow_state=%s, user_msg=%r (first 100 chars)",
+            workflow_state,
+            last_user_msg[:100],
         )
-        _colon_pos = text_lower.find(":")
-        if _colon_pos > 0:
-            _label = text_lower[:_colon_pos].strip()
-            if any(lbl in _label for lbl in _FORM_FIELD_LABELS):
-                return UnifiedIntentResult(intent="neither")
-
-        # ── Deterministic gate: APPROVED ──────────────────────────────────
-        # At APPROVED the user is answering the Review Gate ("… review step
-        # by step, execute the plan, or … final amendments?").  Execution
-        # and amendment keywords are handled deterministically; only truly
-        # ambiguous messages fall through to the LLM.
-        if workflow_state == "APPROVED":
-            # Include common typos: exeute, excute, execcute, executee, execut, exicute, exucute
-            _EXEC_PATTERN = (
-                r"\b(execute|exeute|excute|execcute|executee|execut|exicute|exucute"
-                r"|run|start|launch|proceed|go\s+ahead|go|yes|ship\s+it)\b"
-            )
-            _REVIEW_PATTERN = (
-                r"\b(review|step\s+by\s+step|walk\s+me\s+through|walk\s+through)\b"
-            )
-            _AMEND_PATTERN = (
-                r"\b(add|remove|delete|modify|change|adjust|amend|amendment)\b"
-            )
-            if re.search(_EXEC_PATTERN, text_lower) and not re.search(
-                _AMEND_PATTERN, text_lower
-            ):
-                logger.info("[UNIFIED_INTENT] APPROVED deterministic: approve_and_execute")
-                return UnifiedIntentResult(intent="approve_and_execute")
-            if re.search(_REVIEW_PATTERN, text_lower):
-                logger.info("[UNIFIED_INTENT] APPROVED deterministic: neither (review)")
-                return UnifiedIntentResult(intent="neither")
-            if re.search(_AMEND_PATTERN, text_lower):
-                logger.info("[UNIFIED_INTENT] APPROVED deterministic: modify")
-                return UnifiedIntentResult(intent="modify")
-            # Truly ambiguous — fall through to LLM classification below
 
         # ── LLM classification (single call) ────────────────────────────────
+        logger.info(
+            "[UNIFIED_INTENT] Attempting LLM classification (tenant_config=%s)",
+            "present" if tenant_config else "None",
+        )
         if tenant_config:
             try:
                 state_hint = (
@@ -262,12 +223,24 @@ class ConversationIntentDetector:
                     tenant_config=tenant_config,
                     include_mcp_tools=False,
                 )
+                logger.debug(
+                    "[UNIFIED_INTENT] LLM classification request sent to %s",
+                    os.getenv("CHAT_MODEL", "bedrock-claude-3-5-sonnet"),
+                )
                 _resp = await _connector.chat_completion(_classifier_req)
                 if _resp and _resp.choices:
                     raw = (_resp.choices[0].message.content or "").strip()
+                    logger.debug(
+                        "[UNIFIED_INTENT] LLM raw response (first 150 chars): %r",
+                        raw[:150],
+                    )
                     if raw.startswith("```"):
                         raw = re.sub(r"^```[a-z]*\n?", "", raw)
                         raw = raw.rstrip("`").strip()
+                        logger.debug(
+                            "[UNIFIED_INTENT] Stripped markdown fences, cleaned response: %r",
+                            raw[:150],
+                        )
                     parsed = json.loads(raw)
                     intent = parsed.get("intent", "neither")
                     _valid = {
@@ -277,11 +250,15 @@ class ConversationIntentDetector:
                         "neither",
                     }
                     if intent not in _valid:
+                        logger.warning(
+                            "[UNIFIED_INTENT] LLM returned invalid intent %r, normalizing to 'neither'",
+                            intent,
+                        )
                         intent = "neither"
                     phases = [str(p) for p in (parsed.get("phases") or [])]
                     step_ids = [str(s) for s in (parsed.get("step_ids") or [])]
                     logger.info(
-                        "[UNIFIED_INTENT] LLM classified: %s (phases=%r, step_ids=%r)",
+                        "[UNIFIED_INTENT] LLM classified: intent=%s phases=%r step_ids=%r",
                         intent,
                         phases,
                         step_ids,
@@ -291,46 +268,59 @@ class ConversationIntentDetector:
                     )
             except Exception as _e:
                 logger.warning(
-                    "[UNIFIED_INTENT] LLM classification failed — falling back to safety net: %s",
-                    _e,
+                    "[UNIFIED_INTENT] LLM classification failed: %s (%s) — falling back to safety net",
+                    type(_e).__name__,
+                    str(_e)[:100],
                 )
 
         # ── Slim safety-net fallback (LLM unavailable) ──────────────────────
+        # Use minimal token-based detection as fallback when LLM is unavailable.
+        # LLM handles semantic understanding; safety-net handles basic keywords only.
+        logger.info(
+            "[UNIFIED_INTENT] Falling back to safety-net token-based detection"
+        )
         _tokens = set(re.findall(r"[a-z0-9_']+", text_lower))
-        # Include common typos for execute
-        _EXECUTE_WORDS = {
-            "execute",
-            "exeute",
-            "excute",
-            "execcute",
-            "executee",
-            "execut",
-            "exicute",
-            "exucute",
-            "run",
-            "start",
-            "launch",
-            "proceed",
+        logger.debug(
+            "[UNIFIED_INTENT] Extracted tokens (first 20): %r",
+            list(_tokens)[:20],
+        )
+
+        # Minimal keyword sets for fallback only
+        _EXECUTE_TOKENS = {
+            "execute", "run", "start", "launch", "proceed", "go",
+            "yes", "okay", "ok", "approved", "approve",
         }
-        _APPROVE_WORDS: set = set()  # all positive signals now in _EXECUTE_WORDS
-        _REJECT_WORDS = {"no", "reject", "stop", "deny"}
-        _MODIFY_WORDS = {"add", "remove", "change", "modify", "replace", "delete"}
+        _MODIFY_TOKENS = {"add", "remove", "change", "modify", "delete", "update"}
+        _REJECT_TOKENS = {"no", "reject", "stop", "deny"}
 
-        has_execute = bool(_tokens & _EXECUTE_WORDS)
-        has_approve = bool(_tokens & _APPROVE_WORDS)
-        has_reject = bool(_tokens & _REJECT_WORDS)
-        has_modify = bool(_tokens & _MODIFY_WORDS)
+        has_execute = bool(_tokens & _EXECUTE_TOKENS)
+        has_reject = bool(_tokens & _REJECT_TOKENS)
+        has_modify = bool(_tokens & _MODIFY_TOKENS)
+        logger.debug(
+            "[UNIFIED_INTENT] Safety-net token matches: execute=%s modify=%s reject=%s",
+            has_execute,
+            has_modify,
+            has_reject,
+        )
 
+        # Decision logic: modify takes precedence if explicitly requested
         if has_modify and not has_execute:
-            logger.info("[UNIFIED_INTENT] Safety-net fallback: modify")
+            logger.info(
+                "[UNIFIED_INTENT] Safety-net fallback: modify (modify tokens found, no execute tokens)"
+            )
             return UnifiedIntentResult(intent="modify")
-        if has_execute or (has_approve and not has_reject):
-            logger.info("[UNIFIED_INTENT] Safety-net fallback: approve_and_execute")
+        if has_execute or has_reject:
+            # "yes" or "no" both default to execute (approval confirmed)
+            logger.info(
+                "[UNIFIED_INTENT] Safety-net fallback: approve_and_execute (execute=%s, reject=%s)",
+                has_execute,
+                has_reject,
+            )
             return UnifiedIntentResult(intent="approve_and_execute")
-        if has_reject:
-            logger.info("[UNIFIED_INTENT] Safety-net fallback: modify (rejection)")
-            return UnifiedIntentResult(intent="modify")
 
+        logger.info(
+            "[UNIFIED_INTENT] Safety-net fallback: neither (no matching tokens)"
+        )
         return UnifiedIntentResult(intent="neither")
 
     # ── Legacy wrappers (delegate to unified classifier) ────────────────────
