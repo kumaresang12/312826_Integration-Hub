@@ -26,6 +26,12 @@ class AgentProvider(str, Enum):
     UNIVERSAL_PROVIDER = "universal_provider"
 
 
+class AgentProtocol(str, Enum):
+    """Agent communication protocol"""
+    HTTP = "http"
+    A2A = "a2a"
+
+
 class AuthType(str, Enum):
     """Authentication type enumeration"""
     API_KEY = "api_key"
@@ -105,6 +111,20 @@ class AgentRegistry(BaseModel):
     last_executed_at: Optional[datetime] = Field(None, description="Last execution timestamp")
     created_at: Optional[datetime] = Field(None, description="Creation timestamp")
     updated_at: Optional[datetime] = Field(None, description="Last update timestamp")
+
+    def get_protocol(self) -> AgentProtocol:
+        """Resolve agent protocol from runtime config.
+
+        Reads ``runtime.protocol`` (case-insensitive).  Returns
+        ``AgentProtocol.HTTP`` when the value is blank, missing, or
+        not a recognised protocol.
+        """
+        raw = ""
+        if self.runtime and isinstance(self.runtime, dict):
+            raw = str(self.runtime.get("protocol", "")).strip()
+        if raw.upper() == AgentProtocol.A2A.value.upper():
+            return AgentProtocol.A2A
+        return AgentProtocol.HTTP
 
     class Config:
         from_attributes = True

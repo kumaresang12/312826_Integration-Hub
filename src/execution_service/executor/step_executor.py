@@ -432,6 +432,8 @@ class StepExecutor:
                     agent_name=registry_agent.agent_name,
                     agent_type=registry_agent.agent_type,
                     provider=registry_agent.provider,
+                    url=registry_agent.url,
+                    agent_card=registry_agent.agent_card,
                     runtime=registry_agent.runtime,
                     api_base=registry_agent.url,
                     api_endpoint=None,

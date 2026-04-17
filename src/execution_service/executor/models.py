@@ -9,6 +9,17 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+# AgentProtocol is defined in the shared models layer and re-exported here
+# so the execution service can resolve protocols without circular imports.
+try:
+    from models.agent_registry import AgentProtocol
+except ImportError:
+    from enum import Enum as _Enum
+
+    class AgentProtocol(str, _Enum):  # type: ignore[no-redef]
+        HTTP = "http"
+        A2A = "a2a"
+
 
 class ExecutionStatus(str, Enum):
     """Execution status values"""
@@ -139,6 +150,12 @@ class ResolvedAgent(BaseModel):
     agent_type: str = Field(..., description="Agent type (e.g., 'hyperscalar')")
     provider: str = Field(..., description="Provider identifier")
 
+    # Agent URL and A2A card
+    url: str | None = Field(None, description="Agent base URL")
+    agent_card: dict[str, Any] | None = Field(
+        None, description="A2A Agent Card with capabilities"
+    )
+
     # Runtime configuration (includes http_config, input_schema, output_schema)
     runtime: dict[str, Any] | None = Field(
         None, description="Complete runtime configuration"
@@ -163,6 +180,20 @@ class ResolvedAgent(BaseModel):
     description: str | None = Field(None, description="Agent description")
     version: str = Field(default="1.0.0", description="Agent version")
     is_active: bool = Field(default=True, description="Whether agent is active")
+
+    def get_protocol(self) -> AgentProtocol:
+        """Resolve agent communication protocol from runtime config.
+
+        Reads ``runtime.protocol`` (case-insensitive).  Returns
+        ``AgentProtocol.HTTP`` when the value is blank, missing, or
+        not a recognised protocol.
+        """
+        raw = ""
+        if self.runtime and isinstance(self.runtime, dict):
+            raw = str(self.runtime.get("protocol", "")).strip()
+        if raw.upper() == AgentProtocol.A2A.value.upper():
+            return AgentProtocol.A2A
+        return AgentProtocol.HTTP
 
 
 class StepResult(BaseModel):

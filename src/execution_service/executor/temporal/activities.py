@@ -118,6 +118,8 @@ def _resolve_agent_from_metadata(step: NormalizedStep) -> ResolvedAgent:
             if full_agent:
                 # Enrich with full agent details
                 resolved.runtime = full_agent.runtime
+                resolved.url = resolved.url or full_agent.url
+                resolved.agent_card = resolved.agent_card or full_agent.agent_card
                 resolved.agent_name = resolved.agent_name or full_agent.agent_name
                 resolved.description = resolved.description or full_agent.description
                 resolved.skills = resolved.skills or (full_agent.skills or [])

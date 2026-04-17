@@ -27,7 +27,7 @@ import requests
 
 # Import executor domain models
 from .hitl_detector import HITLDetector, HITLScenario
-from .models import ExecutionStatus, StepContext, StepEvent, StepEventType, StepResult
+from .models import ExecutionStatus, StepContext, StepEvent, StepEventType, StepResult, AgentProtocol
 from .mcp_tool_matcher import MCPToolMatcher, _extract_md_context
 
 # Shared modules (core, models, helpers) live in reinvention_ai_integration_hub
@@ -826,40 +826,62 @@ class ExecuteStepActivity(Activity):
                 output, mcp_extra_metadata = await self._execute_via_mcp(context)
                 model_used = f"mcp:{step.mcp_tool_name}"
 
-            # ── Tier 2: Agent execution via direct API ────
-            elif agent.runtime and agent.runtime.get("http_config"):
-                http_config = agent.runtime["http_config"]
-                api_endpoint = http_config.get("base_url")
-                http_method = http_config.get("http_method") or http_config.get(
-                    "method"
-                )
+            # ── Tier 2: Agent execution (HTTP or A2A protocol) ────
+            elif agent.runtime and (
+                agent.runtime.get("http_config")
+                or str(agent.runtime.get("protocol", "")).strip().upper() == "A2A"
+            ):
+                protocol = agent.get_protocol()
 
-                if api_endpoint and http_method:
-                    logger.info(
-                        f"[Tier-2 AGENT] Executing step {step.step_id} via agent API: "
-                        f"{agent.agent_id} -> {api_endpoint}"
+                if protocol == AgentProtocol.A2A:
+                    # ── A2A protocol execution ──
+                    agent_url = (
+                        agent.url
+                        or (agent.runtime.get("http_config") or {}).get("base_url")
                     )
-                    output, tier2_output_data = await self._call_agent_api_directly(
+                    logger.info(
+                        f"[Tier-2 A2A] Executing step {step.step_id} via A2A protocol: "
+                        f"{agent.agent_id} -> {agent_url}"
+                    )
+                    output, tier2_output_data = await self._call_agent_via_a2a(
                         context
                     )
-                    model_used = f"direct-api:{api_endpoint}"
+                    model_used = f"a2a:{agent_url}"
+
                 else:
-                    # Fallback to Tier 3 if http_config is incomplete
-                    logger.info(
-                        f"[Tier-3 LLM] Executing step {step.step_id} via LLM fallback "
-                        f"(incomplete http_config)"
+                    # ── HTTP protocol execution (default) ──
+                    http_config = agent.runtime["http_config"]
+                    api_endpoint = http_config.get("base_url")
+                    http_method = http_config.get("http_method") or http_config.get(
+                        "method"
                     )
-                    prompt = self._build_task_prompt(context)
-                    connector = MCPConnector(
-                        tenant_config=self.tenant_config,
-                        transaction_id=context.execution_id,
-                        product_caller="journey_executor",
-                    )
-                    request = self._build_chat_request(prompt, agent)
-                    logger.info(f"Calling LLM fallback with model: {request.model}")
-                    response = await connector.chat_completion(request)
-                    output = self._extract_output(response)
-                    model_used = request.model
+
+                    if api_endpoint and http_method:
+                        logger.info(
+                            f"[Tier-2 HTTP] Executing step {step.step_id} via agent API: "
+                            f"{agent.agent_id} -> {api_endpoint}"
+                        )
+                        output, tier2_output_data = await self._call_agent_api_directly(
+                            context
+                        )
+                        model_used = f"direct-api:{api_endpoint}"
+                    else:
+                        # Fallback to Tier 3 if http_config is incomplete
+                        logger.info(
+                            f"[Tier-3 LLM] Executing step {step.step_id} via LLM fallback "
+                            f"(incomplete http_config)"
+                        )
+                        prompt = self._build_task_prompt(context)
+                        connector = MCPConnector(
+                            tenant_config=self.tenant_config,
+                            transaction_id=context.execution_id,
+                            product_caller="journey_executor",
+                        )
+                        request = self._build_chat_request(prompt, agent)
+                        logger.info(f"Calling LLM fallback with model: {request.model}")
+                        response = await connector.chat_completion(request)
+                        output = self._extract_output(response)
+                        model_used = request.model
 
             # ── Tier 3: LLM fallback (no tool, no agent API) ─────────────
             else:
@@ -1472,6 +1494,248 @@ class ExecuteStepActivity(Activity):
             return md_content, {}
         logger.warning("No content returned from agent API")
         return "", {}
+
+    # ------------------------------------------------------------------
+    # A2A Protocol Execution
+    # ------------------------------------------------------------------
+
+    async def _call_agent_via_a2a(
+        self, context: StepContext
+    ) -> tuple[str, dict[str, Any]]:
+        """Execute a step via A2A protocol using Agent Card-Driven Dynamic Dispatch.
+
+        Three-layer approach:
+          Layer 1 — Discovery: fetch ``/.well-known/agent.json``
+          Layer 2 — JSON-RPC 2.0 envelope (``message/send``)
+          Layer 3 — Schema-aware message builder
+
+        Supports all A2A agent patterns:
+          - Text agents (plain prompt as ``kind: text`` part)
+          - Structured data agents (``kind: data`` with agent-specific fields)
+          - Mixed (text + data parts)
+
+        The ``input_schema`` from the agent's runtime config drives which
+        fields are placed in the data part.  When no input_schema exists,
+        the prompt is sent as a plain text part.
+
+        Returns:
+            Tuple of (display_output, output_data).
+        """
+        from core.a2a_caller import A2ACaller, A2ACallerError
+
+        agent = context.agent
+        step = context.step
+
+        # ── Resolve agent base URL ──
+        agent_url = agent.url or ""
+        if not agent_url and agent.runtime:
+            agent_url = (agent.runtime.get("http_config") or {}).get("base_url", "")
+        if not agent_url:
+            raise ValueError(
+                f"Agent {agent.agent_id} has no URL for A2A execution"
+            )
+
+        # ── Resolve timeout from runtime config ──
+        timeout = float(
+            (agent.runtime or {}).get("http_config", {}).get("timeout", 300)
+        )
+
+        # ── Resolve auth headers from runtime config ──
+        extra_headers: dict[str, str] = {}
+        if agent.runtime:
+            http_config = agent.runtime.get("http_config") or {}
+            cfg_headers = http_config.get("headers") or {}
+            for key, val in cfg_headers.items():
+                if key.lower() in (
+                    "authorization",
+                    "x-api-key",
+                    "x-api-token",
+                ):
+                    extra_headers[key] = val
+            auth_cfg = http_config.get("auth") or {}
+            if auth_cfg.get("type") == "api_key" and auth_cfg.get("api_key"):
+                extra_headers.setdefault("X-API-KEY", auth_cfg["api_key"])
+
+        # ── Resolve JSON-RPC method from runtime config ──
+        # Agents can override via runtime.a2a_method; default is message/send.
+        rpc_method = (agent.runtime or {}).get("a2a_method") or "message/send"
+
+        # ── Use pre-existing agent card from registry when available ──
+        registry_card: dict[str, Any] | None = None
+        if agent.agent_card and agent.agent_card.get("name"):
+            registry_card = agent.agent_card
+
+        # ── Build the user prompt ──
+        prompt = self._build_task_prompt(context)
+
+        # ── Build structured data from input_schema (if defined) ──
+        # The input_schema tells us what fields to put in the data part.
+        # E.g. {"input": {"type": "string"}, "session_id": {"type": "string"}}
+        # maps to {"input": "<prompt>", "session_id": "<execution_id>"}
+        data_part: dict[str, Any] | None = None
+        input_schema = (agent.runtime or {}).get("input_schema") or {}
+
+        if input_schema:
+            data_part = {}
+            for field_name, field_spec in input_schema.items():
+                spec = field_spec if isinstance(field_spec, dict) else {}
+                # Map well-known field names to context values
+                field_lower = field_name.lower()
+                if field_lower in ("input", "prompt", "query", "text", "message"):
+                    data_part[field_name] = prompt
+                elif field_lower in ("session_id", "sessionid"):
+                    data_part[field_name] = context.execution_id
+                elif field_lower in ("reset_session", "resetsession"):
+                    data_part[field_name] = False
+                elif "default" in spec:
+                    data_part[field_name] = spec["default"]
+                # Other fields are left to the caller or skipped
+
+            logger.info(
+                f"[A2A] Built data part from input_schema: "
+                f"{list(data_part.keys())}"
+            )
+
+        # ── Inject dependency outputs into data part ──
+        # If previous steps produced output_data, merge relevant fields
+        # into the data part for downstream dependency injection.
+        if data_part and context.previous_results:
+            for prev in context.previous_results:
+                if prev.output_data:
+                    for field_name in input_schema:
+                        if (
+                            field_name not in data_part
+                            and field_name in prev.output_data
+                        ):
+                            data_part[field_name] = prev.output_data[field_name]
+
+        # ── Dispatch via A2ACaller (3-layer pattern) ──
+        caller = A2ACaller(
+            timeout=timeout,
+            headers=extra_headers or None,
+            method=rpc_method,
+        )
+
+        try:
+            if data_part:
+                # Structured data agent (API Gen, BRD Analyzer, etc.)
+                result = await caller.send_message(
+                    agent_base_url=agent_url,
+                    data=data_part,
+                    agent_card=registry_card,
+                )
+            else:
+                # Plain text agent
+                result = await caller.send_message(
+                    agent_base_url=agent_url,
+                    user_input=prompt,
+                    agent_card=registry_card,
+                )
+        except A2ACallerError:
+            raise
+        except Exception as exc:
+            raise RuntimeError(
+                f"A2A call failed for agent {agent.agent_id} "
+                f"at {agent_url}: {exc}"
+            ) from exc
+
+        # ── Extract output from A2A result ──
+        output_data, display_output = self._extract_a2a_output(result, agent)
+
+        logger.info(
+            f"[A2A] Step {step.step_id} completed via agent {agent.agent_id} "
+            f"({len(display_output)} chars output, "
+            f"{len(output_data)} data keys)"
+        )
+
+        return display_output, output_data
+
+    @staticmethod
+    def _extract_a2a_output(
+        result: Any, agent: Any
+    ) -> tuple[dict[str, Any], str]:
+        """Parse an A2A JSON-RPC result into (output_data, display_output).
+
+        Handles all response shapes:
+        - Artifacts with ``kind: text`` / ``kind: data`` parts
+        - Message history with parts
+        - Legacy ``type: text`` / ``type: data`` parts
+        - Flat top-level fields
+        """
+        output_data: dict[str, Any] = {}
+        display_output = ""
+
+        if not isinstance(result, dict):
+            return output_data, str(result) if result else ""
+
+        # Check for error state
+        status = result.get("status", {})
+        state = status.get("state") if isinstance(status, dict) else None
+        if state == "failed":
+            error_msg = (
+                status.get("message")
+                or status.get("error")
+                or "A2A task failed"
+            )
+            raise RuntimeError(
+                f"A2A task failed for agent {agent.agent_id}: {error_msg}"
+            )
+
+        # Helper to extract text/data from parts (handles both kind and type)
+        def _extract_parts(parts: list) -> tuple[str, dict]:
+            text = ""
+            data: dict[str, Any] = {}
+            for part in parts:
+                # A2A spec uses "kind"; some agents use "type"
+                kind = part.get("kind") or part.get("type") or ""
+                if kind == "text":
+                    text += part.get("text", "")
+                elif kind == "data":
+                    part_data = part.get("data", {})
+                    if isinstance(part_data, dict):
+                        data.update(part_data)
+                    else:
+                        text += str(part_data)
+            return text, data
+
+        # Try artifacts first
+        for artifact in result.get("artifacts") or []:
+            parts = artifact.get("parts") or []
+            t, d = _extract_parts(parts)
+            display_output += t
+            output_data.update(d)
+
+        # Try messages if no artifact output
+        if not display_output and not output_data:
+            for msg in reversed(result.get("messages") or []):
+                if msg.get("role") == "agent":
+                    parts = msg.get("parts") or []
+                    t, d = _extract_parts(parts)
+                    display_output += t
+                    output_data.update(d)
+                    if display_output or output_data:
+                        break
+
+        # Fallback: look for common top-level fields
+        if not display_output:
+            for key in ("content", "response", "output", "text", "message"):
+                if result.get(key):
+                    display_output = str(result[key])
+                    break
+
+        # Last resort: dump the whole result
+        if not display_output and not output_data:
+            display_output = json.dumps(result, indent=2, default=str)
+
+        # Populate output_data from result if still empty
+        if not output_data:
+            output_data = {
+                k: v
+                for k, v in result.items()
+                if k not in ("jsonrpc", "id", "method", "status")
+            }
+
+        return output_data, display_output
 
     # ------------------------------------------------------------------
     # TODO - Market Research UMP - Demo (Not product due to scripted flow)
