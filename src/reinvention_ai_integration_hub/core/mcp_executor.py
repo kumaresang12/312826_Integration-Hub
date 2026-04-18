@@ -236,6 +236,35 @@ class MCPExecutor:
                             err_detail = " | ".join(err_texts) if err_texts else str(content_items)
                         else:
                             err_detail = str(content_items)
+
+                        # The MCP server may fail to wrap its response in a dict
+                        # (structured_content must be a dict or None. Got str: '<json>').
+                        # In that case the actual tool response is embedded in the
+                        # error message — extract and return it instead of retrying.
+                        _SC_MARKER = "structured_content must be a dict or None. Got str: '"
+                        _SC_END_MARKER = "'. Tools should wrap non-dict values based on their output_schema."
+                        if _SC_MARKER in err_detail:
+                            try:
+                                _start = err_detail.index(_SC_MARKER) + len(_SC_MARKER)
+                                _end = err_detail.find(_SC_END_MARKER, _start)
+                                if _end == -1:
+                                    # Fallback: the embedded string runs to the last `'`
+                                    _end = err_detail.rfind("'", _start)
+                                _embedded_str = err_detail[_start:_end] if _end > _start else ""
+                                _embedded_parsed = json.loads(_embedded_str)
+                                logger.warning(
+                                    f"MCP tool '{tool_name}' returned structured_content as a "
+                                    f"string; recovered embedded payload automatically."
+                                )
+                                return {
+                                    "workflow": _embedded_parsed,
+                                    "source": "mcp_tool",
+                                    "tool_name": tool_name,
+                                    "server_id": server_id,
+                                }
+                            except (ValueError, json.JSONDecodeError):
+                                pass  # Fall through to raise the original error
+
                         raise Exception(f"MCP returned error: {err_detail}")
 
                     content = result.get("content", [])
