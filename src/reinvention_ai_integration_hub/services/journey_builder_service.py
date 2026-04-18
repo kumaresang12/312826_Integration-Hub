@@ -37,7 +37,7 @@ from models.chat_completion import (
     ChatCompletionResponse,
     ChatMessage,
 )
-from models.context_builder import ContextBuildResult, JourneyPhase
+from models.context_builder import AskModeResult, ContextBuildResult, JourneyPhase
 from models.evaluation import EvaluationPhase
 from models.planning import Workflow, WorkflowState
 from repositories.tenant_config_repository import TenantConfigRepository
@@ -573,6 +573,26 @@ class JourneyBuilderService:
                                 )
                             )
 
+                # ── Detect if this is a "Yes, proceed with AI-generated answer"
+                # response to a prior knowledge-gap prompt.
+                # When the user explicitly consents to an AI answer we skip
+                # enterprise memory retrieval entirely and use a permissive
+                # prompt so the LLM can draw on its own knowledge.
+                _last_user_raw = ""
+                for _msg in reversed(request.messages):
+                    if _msg.role == "user" and _msg.content:
+                        _last_user_raw = (
+                            _msg.content
+                            if isinstance(_msg.content, str)
+                            else ""
+                        ).strip()
+                        break
+
+                _is_ai_gap_response = _last_user_raw.lower() in (
+                    "0",
+                    "yes, proceed with ai-generated answer",
+                )
+
                 # Inject ask_mode.md skill FIRST — REPLACE any existing system
                 # message entirely so the journey-builder instructions are not
                 # visible to the model in ask mode.
@@ -581,21 +601,49 @@ class JourneyBuilderService:
                 request.messages = [
                     _msg for _msg in request.messages if _msg.role != "system"
                 ]
-                request.messages.insert(
-                    0, ChatMessage(role="system", content=_ask_skill)
-                )
-                logger.info(
-                    "[ASK_MODE] ask_mode.md skill injected — %d chars",
-                    len(_ask_skill),
-                )
 
-                # Retrieve ask-mode context from enterprise memory
-                _ask_result = await self._context_builder.build_ask_mode_context(
-                    messages=request.messages,
-                    subject_token=subject_token,
-                    transaction_id=transaction_id,
-                    product_caller=product_caller,
-                )
+                if _is_ai_gap_response:
+                    # User consented to AI-generated answer: replace restrictive
+                    # enterprise-only skill with a permissive AI assistant prompt
+                    # so the LLM can answer from its general knowledge about
+                    # Accenture Reinvention Console and enterprise solutions.
+                    _ai_gap_prompt = (
+                        "You are an AI assistant for Accenture Reinvention Console. "
+                        "The user has explicitly requested an AI-generated answer "
+                        "because no specific enterprise knowledge base entry was found "
+                        "for their question. "
+                        "Using your knowledge of Accenture solutions, Reinvention Console "
+                        "capabilities, and enterprise technology, provide a helpful and "
+                        "accurate response to the user's most recent substantive question "
+                        "from the conversation history. "
+                        "Be clear, concise, and professionally toned. "
+                        "Do not use emojis or decorative characters."
+                    )
+                    request.messages.insert(
+                        0, ChatMessage(role="system", content=_ai_gap_prompt)
+                    )
+                    _ask_result = AskModeResult()
+                    logger.info(
+                        "[ASK_MODE] Knowledge-gap AI response detected — "
+                        "skipping EM retrieval, using AI assistant prompt"
+                    )
+                else:
+                    request.messages.insert(
+                        0, ChatMessage(role="system", content=_ask_skill)
+                    )
+                    logger.info(
+                        "[ASK_MODE] ask_mode.md skill injected — %d chars",
+                        len(_ask_skill),
+                    )
+
+                    # Retrieve ask-mode context from enterprise memory
+                    _ask_result = await self._context_builder.build_ask_mode_context(
+                        messages=request.messages,
+                        subject_token=subject_token,
+                        transaction_id=transaction_id,
+                        product_caller=product_caller,
+                        tenant_config=tenant_config,
+                    )
 
                 # ── Confidence gate: no context or low similarity ─────────
                 # Only applies when a real search was attempted (i.e. actual
@@ -717,9 +765,13 @@ class JourneyBuilderService:
                     "eventName": "ask_mode_context",
                     "data": {
                         "answer_source": (
-                            "enterprise_memory"
-                            if _ask_result.has_context
-                            else "conversational"
+                            "ai_generated"
+                            if _is_ai_gap_response
+                            else (
+                                "enterprise_memory"
+                                if _ask_result.has_context
+                                else "conversational"
+                            )
                         ),
                         "search_attempted": _search_tried,
                         "sources": _ask_result.source_names,

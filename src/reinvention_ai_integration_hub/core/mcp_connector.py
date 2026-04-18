@@ -382,13 +382,37 @@ class MCPConnector:
 
         If the tenant has no server IDs configured (empty list), all
         discovered tools are returned for backward compatibility.
+
+        If any allowed server ID is missing from the current cache (i.e. the
+        server was registered in LiteLLM after the last cache refresh), the
+        cache is invalidated and re-fetched immediately rather than waiting
+        for the TTL to expire.
         """
         all_tools = self._fetch_mcp_tools()
 
         allowed_ids = set(self.mcp_server_urls) if self.mcp_server_urls else set()
+
         if not allowed_ids:
             # No restriction configured — return everything
             return all_tools
+
+        # ── Stale-cache detection ─────────────────────────────────────────
+        # If any allowed server ID is absent from server_info the cache was
+        # populated BEFORE that server was registered in LiteLLM.  Force a
+        # refresh so the new server's tools become available immediately
+        # without waiting for the TTL to expire.
+        current_server_info = _mcp_tool_registry.get("server_info", {})
+        missing_ids = allowed_ids - set(current_server_info.keys())
+        if missing_ids:
+            logger.info(
+                "[MCP_FILTER] tenant=%s — %d allowed server(s) not in cache %s; "
+                "invalidating cache and re-fetching",
+                self.tenant_config.tenant_id,
+                len(missing_ids),
+                list(missing_ids),
+            )
+            _mcp_tool_registry["last_fetched"] = 0.0  # force TTL expiry
+            all_tools = self._fetch_mcp_tools()
 
         server_map = _mcp_tool_registry["tool_server_map"]
         filtered: list[dict] = []

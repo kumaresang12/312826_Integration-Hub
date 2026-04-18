@@ -361,6 +361,7 @@ class ContextBuilderService:
         subject_token: str | None = None,
         transaction_id: str | None = None,
         product_caller: str | None = None,
+        tenant_config: Optional["TenantConfig"] = None,
     ) -> AskModeResult:
         """Retrieve context from ask-mode sources for simple Q&A.
 
@@ -427,19 +428,38 @@ class ContextBuilderService:
                 if _text and "ASK MODE CONTEXT" not in _text and len(_text) < 2000:
                     _user_turns.append(_text)
 
-        # Take up to the last 3 user turns; earlier turns give topic context,
-        # the last turn is the actual question.
-        _context_window = _user_turns[-3:] if _user_turns else []
-        search_query = " ".join(_context_window)[:1000] if _context_window else _last_user[:1000]
+        # Take up to the last 5 user turns for context.
+        _context_window = _user_turns[-5:] if _user_turns else []
 
-        if not search_query:
+        if not _context_window:
             logger.warning("[ASK_MODE] Empty search query — skipping retrieval")
             return AskModeResult()
 
-        if len(_context_window) > 1:
+        # When there are multiple turns, use DocumentRetrievalService.summarize_conversation
+        # (which uses SUMMARIZATION_MODEL) to produce a single coherent query for ARC
+        # instead of blindly concatenating turns.
+        # This prevents ARC from receiving numbered question lists (1,2,3,6…)
+        # which cause it to return incorrect or unfocused results.
+        if len(_context_window) > 1 and tenant_config is not None:
+            from services.document_retrieval_service import DocumentRetrievalService
+            _doc_svc = DocumentRetrievalService(tenant_config=tenant_config)
+            # Build ChatMessage-like objects from plain strings for compatibility
+            from models.chat_completion import ChatMessage as _ChatMessage
+            _turn_msgs = [_ChatMessage(role="user", content=t) for t in _context_window]
+            search_query = await _doc_svc.summarize_conversation(_turn_msgs, tenant_config)
+            if not search_query:
+                search_query = " ".join(_context_window)[:1000]
+            search_query = search_query[:1000]
             logger.info(
-                "[ASK_MODE] Contextualized query built from %d turn(s): %s",
+                "[ASK_MODE] Summarized query from %d turn(s): %s",
                 len(_context_window),
+                search_query[:120],
+            )
+        else:
+            # Single turn or no tenant_config — use the turn directly
+            search_query = _context_window[-1][:1000] if _context_window else _last_user[:1000]
+            logger.info(
+                "[ASK_MODE] Single-turn query: %s",
                 search_query[:120],
             )
 
@@ -470,6 +490,29 @@ class ContextBuilderService:
             logger.info("[ASK_MODE] No context retrieved from any source")
             return AskModeResult(search_attempted=True)
 
+        # For Method1 sources: the synthesized llm_response IS the answer signal.
+        # A 200 response that returns chunks but no llm_response means Method1
+        # could not produce a useful answer — treat it as a knowledge gap so
+        # the caller can offer the AI-generated answer option.
+        _useful_results: list[RetrievedContext] = []
+        for _r in results:
+            if _r.method_one_retrieval and not _r.llm_response:
+                logger.info(
+                    "[ASK_MODE] Method1 source '%s' returned 200 but no llm_response "
+                    "— treating as no answer (knowledge gap)",
+                    _r.source_name,
+                )
+            else:
+                _useful_results.append(_r)
+
+        if not _useful_results:
+            logger.info(
+                "[ASK_MODE] All Method1 sources returned no synthesized answer — knowledge gap"
+            )
+            return AskModeResult(search_attempted=True)
+
+        results = _useful_results
+
         # Collect similarity scores and build context
         all_similarities: list[float] = []
         total_chunks = 0
@@ -492,8 +535,21 @@ class ContextBuilderService:
             parts.append(source_header)
             chars_used += len(source_header)
 
+            # --- Method1: use the synthesized LLM response as primary context ---
+            if result.method_one_retrieval and result.llm_response:
+                # Synthesized answer — treat as 100% confidence (method1 already
+                # scored and ranked the relevant content before synthesizing).
+                all_similarities.append(100.0)
+                trimmed = result.llm_response.strip()[: char_budget - chars_used]
+                if trimmed:
+                    parts.append(trimmed)
+                    chars_used += len(trimmed)
+                total_chunks += len(result.chunks)
+                if result.entities:
+                    all_raw_entities.extend(result.entities)
+
             # --- Primary: use companion_summary from ARC entities ---
-            if result.entities:
+            elif result.entities:
                 all_raw_entities.extend(result.entities)
                 for entity in result.entities:
                     if chars_used >= char_budget:
