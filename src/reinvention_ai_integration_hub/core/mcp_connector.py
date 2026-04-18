@@ -390,7 +390,15 @@ class MCPConnector:
         """
         all_tools = self._fetch_mcp_tools()
 
-        allowed_ids = set(self.mcp_server_urls) if self.mcp_server_urls else set()
+        # Build the set of allowed server IDs.  Defensively split any
+        # comma-separated values that were stored as a single string
+        # (e.g. "id1,id2,id3") into individual IDs.
+        allowed_ids: set[str] = set()
+        for raw_id in (self.mcp_server_urls or []):
+            for part in raw_id.split(","):
+                part = part.strip()
+                if part:
+                    allowed_ids.add(part)
 
         if not allowed_ids:
             # No restriction configured — return everything

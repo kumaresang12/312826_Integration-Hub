@@ -345,8 +345,8 @@ class DynamicMCPToolMatcher:
 
         connector = MCPConnector(tenant_config=tenant_config, include_mcp_tools=False)
 
-        # ── Step 1: fetch registered tools (uses module-level cache) ──
-        tools = connector._fetch_mcp_tools()
+        # ── Step 1: fetch tenant-filtered tools (uses module-level cache) ──
+        tools = connector._get_tenant_tools()
         if not tools:
             logger.info("[DynamicToolMatcher] No MCP tools registered — skipping dynamic matching")
             return {}
@@ -504,7 +504,7 @@ class DynamicMCPToolMatcher:
             f'- "{t["function"]["name"]}": {t["function"].get("description", "No description")}'
             for t in tools
         )
-        prompt = _DYNAMIC_MATCHING_PROMPT.format(
+        prompt = _DYNAMIC_SINGLE_STEP_PROMPT.format(
             tools_section=tools_section,
             step_no=step_no,
             step_name=step_name,

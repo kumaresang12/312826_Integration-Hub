@@ -127,14 +127,26 @@ def detect_journey_phase(
 
     Decision tree (evaluated top-to-bottom, first match wins):
       1. ``replan_mode`` is True → REPLAN
-      2. No plan exists yet (workflow is None or has no plan) → INDICATIVE_JOURNEY
+      2. Last assistant message contains a context-gathering form → CONTEXT_GATHERING
+      3. No plan exists yet (workflow is None or has no plan) → INDICATIVE_JOURNEY
          (covers both the first turn and a follow-up after a greeting-only turn)
-      3. Last assistant message contains a context-gathering form → CONTEXT_GATHERING
       4. Workflow has a plan → REFINED_JOURNEY
       5. Otherwise → CONTEXT_GATHERING
     """
     if replan_mode:
         return JourneyPhase.REPLAN
+
+    # Check if the assistant's last reply contains a context-gathering form.
+    # This MUST be evaluated BEFORE the plan-existence check because the
+    # persisted Workflow.plan remains None during context-gathering turns
+    # (the indicative EXECUTION_PAYLOAD is streamed to the frontend but
+    # never stored in Workflow.plan until refinement/approval).  Without
+    # this ordering, every context-gathering turn would be misclassified
+    # as INDICATIVE_JOURNEY, triggering redundant Method One retrieval.
+    if messages:
+        last_assistant = _get_last_assistant_content(messages)
+        if last_assistant and _has_context_gathering_form(last_assistant):
+            return JourneyPhase.CONTEXT_GATHERING
 
     # No plan produced yet → still in the indicative-journey phase.
     # This covers: (a) actual first turn, (b) follow-up after a greeting-only
@@ -142,17 +154,11 @@ def detect_journey_phase(
     if workflow is None or workflow.plan is None:
         return JourneyPhase.INDICATIVE_JOURNEY
 
-    # Check if assistant is asking context-gathering questions
-    if messages:
-        last_assistant = _get_last_assistant_content(messages)
-        if last_assistant and _has_context_gathering_form(last_assistant):
-            return JourneyPhase.CONTEXT_GATHERING
-
     # If workflow has a plan, we're refining it
     if workflow is not None and workflow.plan is not None:
         return JourneyPhase.REFINED_JOURNEY
 
-    # No plan yet but not first turn → must be mid-context-gathering
+    # Fallback
     return JourneyPhase.CONTEXT_GATHERING
 
 
