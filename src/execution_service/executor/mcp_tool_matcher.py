@@ -217,16 +217,55 @@ def _extract_md_from_output(raw: str) -> str:
     return raw
 
 
+# ── Markdown context budgets (mirrors activity.py constants) ─────────────
+_MD_CONTEXT_TOTAL_BUDGET_CHARS = int(
+    os.getenv("EXECUTOR_MD_CONTEXT_TOTAL_BUDGET_CHARS", "48000")
+)
+_MD_CONTEXT_PER_STEP_CHARS = int(
+    os.getenv("EXECUTOR_MD_CONTEXT_PER_STEP_CHARS", "4000")
+)
+
+
+def _smart_trim(text: str, max_chars: int) -> str:
+    """Trim text while preserving head and tail to minimise data loss.
+
+    Keeps the first 60 % and last 40 % of the budget so that identifiers /
+    keys at the beginning and summaries / conclusions at the end are both
+    retained.  A short marker is inserted in the middle.
+    """
+    if len(text) <= max_chars:
+        return text
+    marker = "\n...[trimmed %d chars]...\n" % (len(text) - max_chars)
+    usable = max_chars - len(marker)
+    if usable <= 0:
+        return text[:max_chars]
+    head = int(usable * 0.6)
+    tail = usable - head
+    return text[:head] + marker + text[-tail:]
+
+
 def _extract_md_context(previous_results: list | None) -> str:
-    """Build a clean markdown context string from the last few step outputs."""
+    """Build a clean markdown context string from all previous step outputs.
+
+    Uses smart trimming (head + tail) per step to preserve important data
+    such as IDs, keys, and conclusions.  Budgets are configurable via
+    EXECUTOR_MD_CONTEXT_TOTAL_BUDGET_CHARS and EXECUTOR_MD_CONTEXT_PER_STEP_CHARS.
+    """
     if not previous_results:
         return ""
-    snippets = []
-    for pr in previous_results[-3:]:
+    snippets: list[str] = []
+    total_chars = 0
+    for pr in previous_results:
+        if total_chars >= _MD_CONTEXT_TOTAL_BUDGET_CHARS:
+            break
         raw = getattr(pr, "output", None) or ""
         md = _extract_md_from_output(raw)
         if md:
-            snippets.append(md)
+            remaining = _MD_CONTEXT_TOTAL_BUDGET_CHARS - total_chars
+            per_step = min(_MD_CONTEXT_PER_STEP_CHARS, remaining)
+            trimmed = _smart_trim(md, per_step)
+            snippets.append(trimmed)
+            total_chars += len(trimmed)
     return "\n\n---\n\n".join(snippets) if snippets else ""
 
 

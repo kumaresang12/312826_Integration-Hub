@@ -50,6 +50,35 @@ _RAW_TOOL_CONTEXT_BUDGET_CHARS = 24000
 _RAW_TOOL_SECTION_BUDGET_CHARS = 6000
 _RAW_TOOL_MIN_SECTION_CHARS = 800
 _PAYLOAD_GENERATION_MAX_TOKENS = 1024
+
+# ── Markdown context budgets for previous-step summaries ─────────────────
+# Total character budget across all previous steps' markdown context.
+_MD_CONTEXT_TOTAL_BUDGET_CHARS = int(
+    os.getenv("EXECUTOR_MD_CONTEXT_TOTAL_BUDGET_CHARS", "48000")
+)
+# Maximum characters kept per individual step output.
+_MD_CONTEXT_PER_STEP_CHARS = int(
+    os.getenv("EXECUTOR_MD_CONTEXT_PER_STEP_CHARS", "4000")
+)
+
+
+def _smart_trim(text: str, max_chars: int) -> str:
+    """Trim text while preserving head and tail to minimise data loss.
+
+    When *text* exceeds *max_chars*, keep the first 60 % and last 40 %
+    of the budget so that identifiers / keys at the beginning and
+    summaries / conclusions at the end are both retained.  A short
+    marker is inserted in the middle to indicate trimmed content.
+    """
+    if len(text) <= max_chars:
+        return text
+    marker = "\n...[trimmed %d chars]...\n" % (len(text) - max_chars)
+    usable = max_chars - len(marker)
+    if usable <= 0:
+        return text[:max_chars]
+    head = int(usable * 0.6)
+    tail = usable - head
+    return text[:head] + marker + text[-tail:]
 _TOOL_RESULT_SIGNAL_MAX_BYTES = int(
     os.getenv("EXECUTOR_TEMPORAL_TOOL_RESULT_SIGNAL_MAX_BYTES", "1048576")
 )
@@ -1169,7 +1198,7 @@ class ExecuteStepActivity(Activity):
                     "Previous Steps Completed:",
                 ]
             )
-            for prev_result in context.previous_results[-3:]:  # Last 3 steps
+            for prev_result in context.previous_results:
                 if prev_result.status == ExecutionStatus.SUCCESS:
                     prompt_parts.append(f"- {prev_result.step_id}: ✓ Completed")
             prompt_parts.append("")
@@ -2083,14 +2112,23 @@ class ExecuteStepActivity(Activity):
         parts.append("")
 
         # Previous step outputs (extract md_content from JSON envelopes)
+        # Include all previous steps with smart trimming to preserve
+        # important data (IDs, keys, conclusions) while staying within budget.
         if context.previous_results:
             parts.append("## Context from earlier steps\n")
-            for prev in context.previous_results[-3:]:
+            _ctx_chars_used = 0
+            for prev in context.previous_results:
+                if _ctx_chars_used >= _MD_CONTEXT_TOTAL_BUDGET_CHARS:
+                    break
                 if prev.status != ExecutionStatus.SUCCESS or not prev.output:
                     continue
                 md = self._extract_md_from_output(prev.output)
                 if md:
-                    parts.append(f"### {prev.step_id}\n{md[:1200]}\n---\n")
+                    remaining = _MD_CONTEXT_TOTAL_BUDGET_CHARS - _ctx_chars_used
+                    per_step = min(_MD_CONTEXT_PER_STEP_CHARS, remaining)
+                    trimmed = _smart_trim(md, per_step)
+                    parts.append(f"### {prev.step_id}\n{trimmed}\n---\n")
+                    _ctx_chars_used += len(trimmed)
 
         parts.append(
             f"Produce the deliverable for **{step.name}**. "

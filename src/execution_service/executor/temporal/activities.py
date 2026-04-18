@@ -331,21 +331,25 @@ async def resolve_and_execute_step(
     step_dict: dict[str, Any],
     tenant_id: str,
     execution_id: str,
-    previous_results: list[dict[str, Any]],
+    dependency_step_ids: list[str],
+    workflow_id: str,
+    workflow_run_id: str,
 ) -> dict[str, Any]:
     """
     Resolve an agent and execute a single step.
 
-    Agent resolution now uses the agent_metadata carried in the step payload
-    instead of querying the database on every invocation.
-
-    Tenant config is cached per tenant_id across steps (same tenant within a journey).
+    Previous step results are fetched from Temporal workflow storage via
+    the get_step_results query handler instead of being passed as activity
+    input arguments.  This keeps activity payloads small and always provides
+    the latest results.
 
     Args:
         step_dict: Serialized NormalizedStep as dict
         tenant_id: Tenant ID for config lookup
         execution_id: Execution ID for tracking
-        previous_results: Serialized list of previous StepResult dicts
+        dependency_step_ids: Ordered list of completed step IDs to fetch results for
+        workflow_id: Parent workflow ID for querying step results
+        workflow_run_id: Parent workflow run ID
 
     Returns:
         Serialized StepResult as dict
@@ -377,13 +381,35 @@ async def resolve_and_execute_step(
         # Heartbeat before LLM call
         activity.heartbeat(f"🚀 {step.name}: Calling agent API")
 
-        # 2. Deserialize previous results
-        deserialized_previous = []
-        for prev_dict in previous_results:
+        # 2. Fetch previous results from Temporal workflow storage via query
+        activity.heartbeat(f"📥 {step.name}: Fetching previous step results")
+        deserialized_previous: list[StepResult] = []
+        if dependency_step_ids:
             try:
-                deserialized_previous.append(StepResult(**prev_dict))
-            except Exception:
-                pass  # Skip malformed previous results
+                client = await _get_or_create_signal_client()
+                handle = client.get_workflow_handle(
+                    workflow_id, run_id=workflow_run_id
+                )
+                all_step_results: dict[str, dict[str, Any]] = await handle.query(
+                    "get_step_results"
+                )
+                # Build ordered list: dependencies first, then remaining
+                for dep_id in dependency_step_ids:
+                    prev_dict = all_step_results.get(dep_id)
+                    if prev_dict:
+                        try:
+                            deserialized_previous.append(StepResult(**prev_dict))
+                        except Exception:
+                            pass  # Skip malformed previous results
+                activity.logger.info(
+                    f"Fetched {len(deserialized_previous)} previous step results "
+                    f"from Temporal storage for step {step.step_id}"
+                )
+            except Exception as e:
+                activity.logger.warning(
+                    f"Failed to fetch previous results from Temporal for step "
+                    f"{step.step_id}: {e}. Proceeding without previous context."
+                )
 
         # 3. Build StepContext
         # Inject injected HITL response (if the workflow is re-running this activity

@@ -85,20 +85,19 @@ class ToolExecutionHandler:
         step_name = step_dict.get("name", "Unnamed Step")
         wf._current_step = step_id
 
-        # Build previous_results from all completed steps so the
-        # LLM payload analyzer can extract values from earlier steps.
-        # Uses depends_on for ordering preference but includes ALL
-        # completed results so transitive context is available.
+        # Build ordered list of completed step IDs so the activity can
+        # query Temporal for full results on demand (instead of passing
+        # all previous result dicts in the activity input payload).
         depends_on: list[str] = step_dict.get("depends_on") or []
-        previous_results_for_step: list[dict[str, Any]] = []
+        dependency_step_ids: list[str] = []
         # First add direct dependencies (in declared order)
         for dep_id in depends_on:
             if dep_id in wf._step_result_dicts:
-                previous_results_for_step.append(wf._step_result_dicts[dep_id])
+                dependency_step_ids.append(dep_id)
         # Then add remaining completed steps (preserves broader context)
-        for sid, sdict in wf._step_result_dicts.items():
+        for sid in wf._step_result_dicts:
             if sid not in depends_on:
-                previous_results_for_step.append(sdict)
+                dependency_step_ids.append(sid)
 
         # Emit step started event
         wf._emit_event(
@@ -121,7 +120,9 @@ class ToolExecutionHandler:
                         _current_step_dict,
                         tenant_id,
                         execution_id,
-                        previous_results_for_step,
+                        dependency_step_ids,
+                        workflow.info().workflow_id,
+                        workflow.info().run_id,
                     ],
                     activity_id=_sanitize_activity_id(_current_step_dict),
                     # Covers 3 attempts × (agent call ≤ ~5 min) + backoff headroom.
