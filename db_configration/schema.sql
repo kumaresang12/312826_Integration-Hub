@@ -87,7 +87,8 @@ CREATE TABLE IF NOT EXISTS agent_registry (
     
     -- Status & Lifecycle
     status VARCHAR(50) DEFAULT 'active',          -- Agent status: 'active', 'inactive', 'maintenance'
-    is_active BOOLEAN DEFAULT true,               -- Whether the agent is currently active
+    is_active BOOLEAN DEFAULT true,
+    enabled BOOLEAN DEFAULT true,                 -- Whether the agent is currently active
     registered_at TIMESTAMP,                      -- Timestamp when agent was registered
     last_executed_at TIMESTAMP,                   -- Timestamp of last execution
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,

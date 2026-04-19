@@ -676,7 +676,7 @@
     "registered_at": "2026-03-23T10:00:00.000000+00:00",
     "last_executed_at": null,
     "is_active": true,
-    "enabled": true
+    "enabled": false
   },
   {
     "agent_id": "engineer-004",
@@ -916,7 +916,7 @@
     "protocol_version": "1.0",
     "agent_card": {
       "name": "Delivery Lead",
-      "description": "Strategic Delivery Lead / Agile Coach specializing in flow optimization, team enablement, delivery excellence, transformation facilitation, and organizational agility.",
+      "description": "Strategic Delivery Lead / Agile Coach specializing in flow optimization, team enablement, delivery excellence, transformation facilitation, and organizational agility. Converts analyzed requirements and BRD Analyzer outputs into actionable user stories, epics, and delivery roadmaps. For raw BRD or requirements document analysis, use the BRD Analyzer Agent instead.",
       "provider": "AWS Bedrock",
       "url": "https://devops11.riai-le.accenture.com/riai/agent/scrum-master",
       "version": "1.0.0",
@@ -979,7 +979,7 @@
         {
           "id": "story-epic-management",
           "name": "Story & Epic Management",
-          "description": "Create, refine, and manage user stories and epics with clear definition of done.",
+          "description": "Convert analyzed requirements and BRD Analyzer outputs into user stories and epics with clear acceptance criteria and definition of done. Not for raw BRD document analysis — use BRD Analyzer Agent for that.",
           "inputModes": [
             "text"
           ],
@@ -987,9 +987,10 @@
             "text"
           ],
           "examples": [
-            "Write epic narratives",
-            "Create detailed user stories",
-            "Define story requirements"
+            "Create user stories from BRD analysis output",
+            "Write epic narratives from analyzed requirements",
+            "Break down recommended APIs into implementation stories",
+            "Define acceptance criteria for feature stories"
           ]
         },
         {
@@ -1093,7 +1094,7 @@
       {
         "id": "story-epic-management",
         "name": "Story & Epic Management",
-        "description": "Create, refine, and manage user stories and epics with clear definition of done."
+        "description": "Convert analyzed requirements and BRD Analyzer outputs into user stories and epics. Not for raw BRD analysis."
       },
       {
         "id": "team-enablement",
@@ -1117,7 +1118,7 @@
     "supported_output_modes": [
       "text"
     ],
-    "description": "Strategic Delivery Lead specializing in delivery optimization, team enablement, continuous improvement, and organizational agile transformation.",
+    "description": "Strategic Delivery Lead specializing in delivery optimization, team enablement, continuous improvement, and organizational agile transformation. Converts BRD Analyzer outputs into stories, epics, and roadmaps. For raw requirements analysis, use BRD Analyzer Agent.",
     "version": "1.0.0",
     "tags": [
       "agile",
@@ -1125,7 +1126,8 @@
       "team-enablement",
       "continuous-improvement",
       "transformation",
-      "story-management"
+      "story-management",
+      "brd-consumer"
     ],
     "metadata": {},
     "status": "active",
