@@ -93,6 +93,7 @@ class JourneyExecutionWorkflow:
         tenant_id: str,
         execution_id: str,
         initial_step_selection: dict[str, Any] | None = None,
+        presigned_url: str | None = None,
     ) -> dict[str, Any]:
         """
         Execute a normalized plan with throttled parallel Temporal activities.
@@ -241,7 +242,11 @@ class JourneyExecutionWorkflow:
             tasks = []
             semaphore = asyncio.Semaphore(max_concurrent)
             tool_handler = ToolExecutionHandler(
-                self, tenant_id, execution_id, semaphore
+                self,
+                tenant_id,
+                execution_id,
+                semaphore,
+                presigned_url=presigned_url,
             )
 
             for step_dict in steps:

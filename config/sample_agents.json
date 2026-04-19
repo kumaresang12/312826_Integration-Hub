@@ -218,7 +218,8 @@
     "status": "active",
     "registered_at": "2026-03-23T10:00:00.000000+00:00",
     "last_executed_at": null,
-    "is_active": true
+    "is_active": true,
+    "enabled": true
   },
   {
     "agent_id": "architect-002",
@@ -445,7 +446,8 @@
     "status": "active",
     "registered_at": "2026-03-23T10:00:00.000000+00:00",
     "last_executed_at": null,
-    "is_active": true
+    "is_active": true,
+    "enabled": true
   },
   {
     "agent_id": "analyst-003",
@@ -673,7 +675,8 @@
     "status": "active",
     "registered_at": "2026-03-23T10:00:00.000000+00:00",
     "last_executed_at": null,
-    "is_active": true
+    "is_active": true,
+    "enabled": true
   },
   {
     "agent_id": "engineer-004",
@@ -900,7 +903,8 @@
     "status": "active",
     "registered_at": "2026-03-23T10:00:00.000000+00:00",
     "last_executed_at": null,
-    "is_active": true
+    "is_active": true,
+    "enabled": true
   },
   {
     "agent_id": "master-005",
@@ -1127,7 +1131,8 @@
     "status": "active",
     "registered_at": "2026-03-23T10:00:00.000000+00:00",
     "last_executed_at": null,
-    "is_active": true
+    "is_active": true,
+    "enabled": true
   },
   {
     "agent_id": "engineer-006",
@@ -1354,7 +1359,8 @@
     "status": "active",
     "registered_at": "2026-03-23T10:00:00.000000+00:00",
     "last_executed_at": null,
-    "is_active": true
+    "is_active": true,
+    "enabled": true
   },
   {
     "agent_id": "specialist-007",
@@ -1581,7 +1587,8 @@
     "status": "active",
     "registered_at": "2026-03-23T10:00:00.000000+00:00",
     "last_executed_at": null,
-    "is_active": true
+    "is_active": true,
+    "enabled": true
   },
   {
     "agent_id": "designer-008",
@@ -1808,7 +1815,8 @@
     "status": "active",
     "registered_at": "2026-03-23T10:00:00.000000+00:00",
     "last_executed_at": null,
-    "is_active": true
+    "is_active": true,
+    "enabled": true
   },
   {
     "agent_id": "codebuilder-009",
@@ -1820,7 +1828,7 @@
     "protocol_version": "1.0",
     "agent_card": {
       "name": "Code Builder",
-      "description": "Software implementation specialist that converts user requirements into implementation-ready code changes in the target repository, including API, backend, frontend, and refactoring work.",
+      "description": "Full-stack application scaffolding and repository-level code implementation specialist. Converts user requirements into complete project builds with backend, frontend, database, and infrastructure code. Use this agent when the task requires building or modifying an entire application or multiple interconnected modules — NOT for standalone API design, endpoint generation, or OpenAPI specification tasks (use API Generation Agent for those).",
       "provider": "AWS Bedrock",
       "url": "https://devops11.riai-le.accenture.com/riai/agent/build-deploy",
       "version": "1.0.0",
@@ -1866,9 +1874,9 @@
       ],
       "skills": [
         {
-          "id": "requirements-to-code",
-          "name": "Requirements to Code",
-          "description": "Translate user requirements into concrete implementation tasks and working code changes.",
+          "id": "full-app-scaffolding",
+          "name": "Full Application Scaffolding",
+          "description": "Scaffold complete application projects with backend, frontend, database, and infrastructure boilerplate from high-level requirements.",
           "inputModes": [
             "text"
           ],
@@ -1877,15 +1885,15 @@
             "file"
           ],
           "examples": [
-            "Implement requested user story",
-            "Create endpoint from requirements",
-            "Generate feature module in repo"
+            "Build a complete inventory management app",
+            "Scaffold a microservices project",
+            "Generate full-stack e-commerce application"
           ]
         },
         {
           "id": "repo-aware-implementation",
           "name": "Repo-Aware Implementation",
-          "description": "Read existing project structure and conventions, then implement changes without breaking architecture.",
+          "description": "Read existing project structure and conventions, then implement multi-module changes without breaking architecture.",
           "inputModes": [
             "text"
           ],
@@ -1902,7 +1910,7 @@
         {
           "id": "code-generation-refactor",
           "name": "Code Generation and Refactoring",
-          "description": "Generate new code and refactor existing code for maintainability, performance, and readability.",
+          "description": "Generate new application code and refactor existing modules for maintainability, performance, and readability. Not for standalone API contract design.",
           "inputModes": [
             "text"
           ],
@@ -2069,19 +2077,19 @@
     },
     "skills": [
       {
-        "id": "requirements-to-code",
-        "name": "Requirements to Code",
-        "description": "Translate user requirements into concrete implementation tasks and working code changes."
+        "id": "full-app-scaffolding",
+        "name": "Full Application Scaffolding",
+        "description": "Scaffold complete application projects with backend, frontend, database, and infrastructure from high-level requirements."
       },
       {
         "id": "repo-aware-implementation",
         "name": "Repo-Aware Implementation",
-        "description": "Read existing project structure and conventions, then implement changes without breaking architecture."
+        "description": "Read existing project structure and conventions, then implement multi-module changes without breaking architecture."
       },
       {
         "id": "code-generation-refactor",
         "name": "Code Generation and Refactoring",
-        "description": "Generate new code and refactor existing code for maintainability, performance, and readability."
+        "description": "Generate new application code and refactor existing modules. Not for standalone API contract design."
       },
       {
         "id": "unit-test-coverage",
@@ -2102,12 +2110,12 @@
       "text",
       "file"
     ],
-    "description": "Repository-focused code generation agent that takes user requirements, implements code changes, updates existing modules, and adds unit tests for safe delivery.",
+    "description": "Full-stack application scaffolding and repository-level code implementation agent. Builds complete projects with backend, frontend, database, and infrastructure. For standalone API design, endpoint generation, or OpenAPI specs, use the API Generation Agent instead.",
     "version": "1.0.0",
     "tags": [
-      "code-generation",
+      "full-app-scaffolding",
       "repository-automation",
-      "requirements-to-code",
+      "application-build",
       "refactoring",
       "unit-test-authoring",
       "developer-productivity"
@@ -2116,7 +2124,8 @@
     "status": "active",
     "registered_at": "2026-03-23T10:00:00.000000+00:00",
     "last_executed_at": null,
-    "is_active": true
+    "is_active": true,
+    "enabled": true
   },
   {
     "agent_id": "deployer-010",
@@ -2399,6 +2408,340 @@
     "status": "active",
     "registered_at": "2026-03-23T10:00:00.000000+00:00",
     "last_executed_at": null,
-    "is_active": true
+    "is_active": true,
+    "enabled": true
+  },
+  {
+    "agent_id": "apigen-011",
+    "agent_name": "API Generation Agent",
+    "display_name": "API Generation Agent",
+    "agent_type": "a2a",
+    "provider": "universal_provider",
+    "url": "https://dev01.riai-le.accenture.com/riai/agent/apigenagent/",
+    "protocol_version": "2.0",
+    "agent_card": {
+      "name": "API Generation Agent",
+      "description": "Dedicated API generation specialist — the primary agent for any task involving REST API design, endpoint generation, OpenAPI specifications, request/response contract definition, or API implementation guidance. Handles both direct user requirements and upstream BRD analysis outputs. Always prefer this agent over Code Builder when the task is focused on API creation or API contract design.",
+      "provider": "Reinvention AI",
+      "url": "https://dev01.riai-le.accenture.com/riai/agent/apigenagent/",
+      "version": "1.0.0",
+      "documentationUrl": "https://dev01.riai-le.accenture.com/riai/agent/apigenagent/",
+      "capabilities": {
+        "streaming": false,
+        "pushNotifications": false,
+        "stateTransitionHistory": false
+      },
+      "skills": [
+        {
+          "id": "api-generation",
+          "name": "API Generation",
+          "description": "Primary skill for generating REST API endpoints, CRUD operations, and implementation-ready API code from requirements or BRD outputs. Preferred over general code builders for any API-focused task.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text",
+            "file"
+          ],
+          "examples": [
+            "Create API for user registration",
+            "Generate APIs from BRD recommendations",
+            "Build REST endpoints for inventory management",
+            "Design microservice API layer"
+          ]
+        },
+        {
+          "id": "openapi-design",
+          "name": "OpenAPI Specification Design",
+          "description": "Design OpenAPI 3.x specifications, define request/response schemas, status codes, authentication schemes, and produce Swagger-ready API contracts.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text",
+            "file"
+          ],
+          "examples": [
+            "Produce OpenAPI spec for payment service",
+            "Define request and response contracts",
+            "Generate Swagger YAML for REST endpoints"
+          ]
+        },
+        {
+          "id": "api-contract-definition",
+          "name": "API Contract Definition",
+          "description": "Define API boundaries, versioning strategies, error handling patterns, and inter-service contracts for distributed systems.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text",
+            "file"
+          ],
+          "examples": [
+            "Define contracts between order and payment services",
+            "Create API versioning strategy",
+            "Design error response standards"
+          ]
+        }
+      ],
+      "defaultInputModes": [
+        "text"
+      ],
+      "defaultOutputModes": [
+        "text",
+        "file"
+      ]
+    },
+    "runtime": {
+      "type": "universal_provider",
+      "protocol": "a2a",
+      "a2a_method": "message/send",
+      "http_config": {
+        "base_url": "https://dev01.riai-le.accenture.com/riai/agent/apigenagent/",
+        "http_method": "POST",
+        "headers": {
+          "Content-Type": "application/json",
+          "Accept": "application/json"
+        },
+        "timeout": 300
+      },
+      "input_schema": {
+        "input": {
+          "type": "string",
+          "required": true,
+          "description": "The API generation request or synthesized prompt for the agent"
+        },
+        "session_id": {
+          "type": "string",
+          "required": false,
+          "description": "Conversation session identifier reused across related API generation calls"
+        },
+        "reset_session": {
+          "type": "boolean",
+          "required": false,
+          "default": false,
+          "description": "Whether to reset agent-side session state before processing the request"
+        }
+      },
+      "output_schema": {
+        "session_id": {
+          "type": "string",
+          "description": "Session identifier returned by the agent"
+        },
+        "output": {
+          "type": "string",
+          "description": "Generated API design, contract details, or implementation guidance"
+        },
+        "needs_user_input": {
+          "type": "boolean",
+          "description": "Whether the agent requires additional user input to continue"
+        },
+        "suggested_questions": {
+          "type": "array",
+          "description": "Follow-up questions suggested by the agent for further refinement"
+        }
+      }
+    },
+    "skills": [
+      {
+        "id": "api-generation",
+        "name": "API Generation",
+        "description": "Primary agent for generating REST API endpoints and implementation-ready API code. Preferred over Code Builder for any API-focused task."
+      },
+      {
+        "id": "openapi-design",
+        "name": "OpenAPI Specification Design",
+        "description": "Design OpenAPI 3.x specs, Swagger docs, request/response schemas, and API contract definitions."
+      },
+      {
+        "id": "api-contract-definition",
+        "name": "API Contract Definition",
+        "description": "Define API boundaries, versioning, error patterns, and inter-service contracts for distributed systems."
+      }
+    ],
+    "supported_input_modes": [
+      "text"
+    ],
+    "supported_output_modes": [
+      "text",
+      "file"
+    ],
+    "description": "Dedicated API generation specialist — the primary agent for REST API design, endpoint generation, OpenAPI specs, and API contract definition. Always prefer over Code Builder for API-only tasks.",
+    "version": "1.0.0",
+    "tags": [
+      "a2a",
+      "jsonrpc",
+      "api-generation",
+      "openapi",
+      "rest-api",
+      "api-design",
+      "api-contract",
+      "swagger",
+      "endpoint-generation"
+    ],
+    "metadata": {},
+    "status": "active",
+    "registered_at": "2026-04-18T00:00:00.000000+00:00",
+    "last_executed_at": null,
+    "is_active": true,
+    "enabled": false
+  },
+  {
+    "agent_id": "brdanalyzer-012",
+    "agent_name": "BRD Analyzer Agent",
+    "display_name": "BRD Analyzer Agent",
+    "agent_type": "a2a",
+    "provider": "universal_provider",
+    "url": "https://dev01.riai-le.accenture.com/riai/agent/brdanalyzer/",
+    "protocol_version": "2.0",
+    "agent_card": {
+      "name": "BRD Analyzer Agent",
+      "description": "A2A JSON-RPC agent that analyzes BRD documents and returns recommended technology stack and API recommendations for downstream generation.",
+      "provider": "Reinvention AI",
+      "url": "https://dev01.riai-le.accenture.com/riai/agent/brdanalyzer/",
+      "version": "1.0.0",
+      "documentationUrl": "https://dev01.riai-le.accenture.com/riai/agent/brdanalyzer/",
+      "capabilities": {
+        "streaming": false,
+        "pushNotifications": false,
+        "stateTransitionHistory": false
+      },
+      "skills": [
+        {
+          "id": "brd-analysis",
+          "name": "BRD Analysis",
+          "description": "Analyze BRD documents and extract product, domain, and functional requirements.",
+          "inputModes": [
+            "text",
+            "file"
+          ],
+          "outputModes": [
+            "text",
+            "file"
+          ],
+          "examples": [
+            "Analyze this BRD and return recommended stack and APIs",
+            "Summarize business requirements from BRD"
+          ]
+        },
+        {
+          "id": "api-recommendation",
+          "name": "API Recommendation",
+          "description": "Recommend API boundaries, contracts, and platform choices from BRD content.",
+          "inputModes": [
+            "text",
+            "file"
+          ],
+          "outputModes": [
+            "text",
+            "file"
+          ],
+          "examples": [
+            "Recommend APIs from uploaded BRD",
+            "Propose stack and service boundaries"
+          ]
+        }
+      ],
+      "defaultInputModes": [
+        "text",
+        "file"
+      ],
+      "defaultOutputModes": [
+        "text",
+        "file"
+      ]
+    },
+    "runtime": {
+      "type": "universal_provider",
+      "protocol": "a2a",
+      "a2a_method": "message/send",
+      "http_config": {
+        "base_url": "https://dev01.riai-le.accenture.com/riai/agent/brdanalyzer/",
+        "http_method": "POST",
+        "headers": {
+          "Content-Type": "application/json",
+          "Accept": "application/json"
+        },
+        "timeout": 300
+      },
+      "input_schema": {
+        "prompt": {
+          "type": "string",
+          "required": true,
+          "description": "Instruction describing how the BRD should be analyzed"
+        },
+        "file_base64": {
+          "type": "string",
+          "required": true,
+          "description": "Base64 encoded BRD document content"
+        },
+        "filename": {
+          "type": "string",
+          "required": false,
+          "description": "Original BRD filename"
+        },
+        "mime_type": {
+          "type": "string",
+          "required": false,
+          "description": "MIME type of the uploaded BRD document"
+        }
+      },
+      "output_schema": {
+        "status": {
+          "type": "string",
+          "description": "Result status (success or error)"
+        },
+        "output": {
+          "type": "object",
+          "description": "Structured BRD analysis containing recommended_stack and recommended_apis",
+          "properties": {
+            "recommended_stack": {
+              "type": "object",
+              "description": "Recommended technology stack (language, framework, api_type, architecture, database, auth, etc.)"
+            },
+            "recommended_apis": {
+              "type": "array",
+              "description": "List of recommended API endpoints with module, method, endpoint, description, input, output, and response fields"
+            }
+          }
+        }
+      }
+    },
+    "skills": [
+      {
+        "id": "brd-analysis",
+        "name": "BRD Analysis",
+        "description": "Read business requirement documents and extract implementation-ready requirements."
+      },
+      {
+        "id": "api-recommendation",
+        "name": "API Recommendation",
+        "description": "Recommend API details that can be passed downstream to the API Generation Agent."
+      }
+    ],
+    "supported_input_modes": [
+      "text",
+      "file"
+    ],
+    "supported_output_modes": [
+      "text",
+      "file"
+    ],
+    "description": "A2A JSON-RPC BRD analysis agent that reads uploaded BRD documents and returns recommended stack and API details for downstream API generation.",
+    "version": "1.0.0",
+    "tags": [
+      "a2a",
+      "jsonrpc",
+      "brd-analysis",
+      "requirements",
+      "api-recommendation"
+    ],
+    "metadata": {},
+    "status": "active",
+    "registered_at": "2026-04-18T00:00:00.000000+00:00",
+    "last_executed_at": null,
+    "is_active": true,
+    "enabled": true
   }
 ]

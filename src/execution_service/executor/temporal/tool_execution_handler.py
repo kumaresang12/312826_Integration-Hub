@@ -67,11 +67,13 @@ class ToolExecutionHandler:
         tenant_id: str,
         execution_id: str,
         semaphore: asyncio.Semaphore,
+        presigned_url: str | None = None,
     ) -> None:
         self._wf = wf
         self._tenant_id = tenant_id
         self._execution_id = execution_id
         self._semaphore = semaphore
+        self._presigned_url = presigned_url
 
     async def execute_step_with_tracking(
         self, step_dict: dict[str, Any]
@@ -122,6 +124,7 @@ class ToolExecutionHandler:
                         tenant_id,
                         execution_id,
                         previous_results_for_step,
+                        self._presigned_url,
                     ],
                     activity_id=_sanitize_activity_id(_current_step_dict),
                     # Covers 3 attempts × (agent call ≤ ~5 min) + backoff headroom.

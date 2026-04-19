@@ -39,6 +39,10 @@ class ExecuteJourneyRequest(BaseModel):
         None,
         description="Step IDs to execute (e.g. ['Step: 1', 'Step: 3'])",
     )
+    presigned_url: str | None = Field(
+        None,
+        description="Presigned URL to fetch file data from (e.g. BRD document for A2A agents)",
+    )
 
 
 class SendJourneyInputRequest(BaseModel):

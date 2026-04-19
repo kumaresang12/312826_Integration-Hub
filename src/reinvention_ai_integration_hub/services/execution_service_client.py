@@ -164,6 +164,7 @@ class ExecutionServiceClient:
         journey_id: str,
         phase_ids: list[str] | None = None,
         step_ids: list[str] | None = None,
+        presigned_url: str | None = None,
         token: str | None = None,
     ) -> AsyncIterator[str]:
         """
@@ -175,6 +176,8 @@ class ExecutionServiceClient:
             body["phase_ids"] = phase_ids
         if step_ids:
             body["step_ids"] = step_ids
+        if presigned_url:
+            body["presigned_url"] = presigned_url
 
         client = await self._get_client()
         async with client.stream(

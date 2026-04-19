@@ -11,6 +11,7 @@ from enum import Enum
 
 class AgentType(str, Enum):
     """Agent type enumeration"""
+
     HYPERSCALAR = "hyperscalar"
     FRAMEWORK = "framework"
     A2A = "a2a"  # Native A2A protocol agents
@@ -18,6 +19,7 @@ class AgentType(str, Enum):
 
 class AgentProvider(str, Enum):
     """Agent provider enumeration"""
+
     AWS_BEDROCK = "aws_bedrock"
     AZURE_AI_FOUNDRY = "azure_ai_foundry"
     VERTEX_AI = "vertex_ai"  # Renamed from GCP_AGENT for LiteLLM alignment
@@ -28,12 +30,14 @@ class AgentProvider(str, Enum):
 
 class AgentProtocol(str, Enum):
     """Agent communication protocol"""
+
     HTTP = "http"
     A2A = "a2a"
 
 
 class AuthType(str, Enum):
     """Authentication type enumeration"""
+
     API_KEY = "api_key"
     OAUTH = "oauth"
     IAM = "iam"
@@ -42,6 +46,7 @@ class AuthType(str, Enum):
 
 class AgentSkill(BaseModel):
     """Agent skill/capability for A2A discovery"""
+
     id: str = Field(..., description="Unique skill identifier")
     name: str = Field(..., description="Human-readable skill name")
     description: Optional[str] = Field(None, description="Skill description")
@@ -49,66 +54,107 @@ class AgentSkill(BaseModel):
 
 class AgentCapabilities(BaseModel):
     """A2A Agent capabilities"""
+
     streaming: bool = Field(default=True, description="Whether streaming is supported")
-    pushNotifications: bool = Field(default=False, description="Whether push notifications are supported")
-    stateTransitionHistory: bool = Field(default=False, description="Whether state history is maintained")
+    pushNotifications: bool = Field(
+        default=False, description="Whether push notifications are supported"
+    )
+    stateTransitionHistory: bool = Field(
+        default=False, description="Whether state history is maintained"
+    )
 
 
 class AgentCard(BaseModel):
     """A2A Protocol Agent Card - based on Google A2A specification"""
+
     name: str = Field(..., description="Agent name")
     description: Optional[str] = Field(None, description="Agent description")
     url: Optional[str] = Field(None, description="Agent URL")
     version: str = Field(default="1.0.0", description="Agent version")
     documentationUrl: Optional[str] = Field(None, description="Documentation URL")
     capabilities: Optional[AgentCapabilities] = Field(default_factory=AgentCapabilities)
-    defaultInputModes: List[str] = Field(default=["text"], description="Supported input modes")
-    defaultOutputModes: List[str] = Field(default=["text"], description="Supported output modes")
+    defaultInputModes: List[str] = Field(
+        default=["text"], description="Supported input modes"
+    )
+    defaultOutputModes: List[str] = Field(
+        default=["text"], description="Supported output modes"
+    )
 
 
 class RuntimeConfig(BaseModel):
     """Runtime configuration for agent execution"""
-    type: str = Field(..., description="Runtime type (e.g., aws_bedrock, universal_provider)")
+
+    type: str = Field(
+        ..., description="Runtime type (e.g., aws_bedrock, universal_provider)"
+    )
     protocol: str = Field(..., description="Protocol (e.g., http)")
-    http_config: Optional[Dict[str, Any]] = Field(None, description="HTTP configuration")
-    input_schema: Optional[Dict[str, Any]] = Field(None, description="Input schema definition")
-    output_schema: Optional[Dict[str, Any]] = Field(None, description="Output schema definition")
+    http_config: Optional[Dict[str, Any]] = Field(
+        None, description="HTTP configuration"
+    )
+    input_schema: Optional[Dict[str, Any]] = Field(
+        None, description="Input schema definition"
+    )
+    output_schema: Optional[Dict[str, Any]] = Field(
+        None, description="Output schema definition"
+    )
 
 
 class AgentRegistry(BaseModel):
     """Agent Registry model with configuration and metadata"""
+
     # Core Identity
     agent_id: str = Field(..., description="Unique agent identifier")
     agent_name: str = Field(..., description="Agent name")
     display_name: Optional[str] = Field(None, description="Display name for UI")
-    agent_type: AgentType = Field(..., description="Type of agent (hyperscalar, framework, or a2a)")
+    agent_type: AgentType = Field(
+        ..., description="Type of agent (hyperscalar, framework, or a2a)"
+    )
     provider: AgentProvider = Field(..., description="Provider name")
     url: Optional[str] = Field(None, description="Agent URL")
     protocol_version: Optional[str] = Field(None, description="Protocol version")
-    
+
     # Agent Card (A2A Protocol)
-    agent_card: Optional[Dict[str, Any]] = Field(None, description="A2A Agent Card with capabilities")
-    
+    agent_card: Optional[Dict[str, Any]] = Field(
+        None, description="A2A Agent Card with capabilities"
+    )
+
     # Runtime Configuration
     runtime: Optional[Dict[str, Any]] = Field(None, description="Runtime configuration")
-    
+
     # Capabilities & Skills
-    skills: Optional[List[Dict[str, Any]]] = Field(None, description="Agent skills for A2A discovery")
-    supported_input_modes: Optional[List[str]] = Field(None, description="Supported input modes")
-    supported_output_modes: Optional[List[str]] = Field(None, description="Supported output modes")
-    
+    skills: Optional[List[Dict[str, Any]]] = Field(
+        None, description="Agent skills for A2A discovery"
+    )
+    supported_input_modes: Optional[List[str]] = Field(
+        None, description="Supported input modes"
+    )
+    supported_output_modes: Optional[List[str]] = Field(
+        None, description="Supported output modes"
+    )
+
     # Metadata
     description: Optional[str] = Field(None, description="Description of the agent")
     version: str = Field(default="1.0.0", description="Agent version")
     tags: Optional[List[str]] = Field(None, description="Tags for categorization")
-    agent_metadata: Optional[Dict[str, Any]] = Field(default_factory=dict, description="Additional metadata")
-    marketplace_info: Optional[Dict[str, Any]] = Field(default_factory=dict, description="Marketplace metadata")
-    
+    agent_metadata: Optional[Dict[str, Any]] = Field(
+        default_factory=dict, description="Additional metadata"
+    )
+    marketplace_info: Optional[Dict[str, Any]] = Field(
+        default_factory=dict, description="Marketplace metadata"
+    )
+
     # Status & Lifecycle
     status: Optional[str] = Field(default="active", description="Agent status")
+    enabled: bool = Field(
+        default=True, description="Whether the agent is enabled for agent matching"
+    )
     is_active: bool = Field(default=True, description="Whether the agent is active")
-    registered_at: Optional[datetime] = Field(None, description="Registration timestamp")
-    last_executed_at: Optional[datetime] = Field(None, description="Last execution timestamp")
+    registered_at: Optional[datetime] = Field(
+        None, description="Registration timestamp"
+    )
+    last_executed_at: Optional[datetime] = Field(
+        None, description="Last execution timestamp"
+    )
     created_at: Optional[datetime] = Field(None, description="Creation timestamp")
     updated_at: Optional[datetime] = Field(None, description="Last update timestamp")
 
@@ -133,6 +179,7 @@ class AgentRegistry(BaseModel):
 
 class AgentRegistryCreate(BaseModel):
     """Model for creating a new agent in the registry"""
+
     # Core Identity
     agent_id: str = Field(..., description="Unique agent identifier")
     agent_name: str = Field(..., description="Agent name")
@@ -141,28 +188,39 @@ class AgentRegistryCreate(BaseModel):
     provider: AgentProvider = Field(..., description="Provider name")
     url: Optional[str] = Field(None, description="Agent URL")
     protocol_version: Optional[str] = Field(None, description="Protocol version")
-    
+
     # Agent Card (A2A Protocol)
     agent_card: Optional[Dict[str, Any]] = Field(None, description="A2A Agent Card")
-    
+
     # Runtime Configuration
     runtime: Optional[Dict[str, Any]] = Field(None, description="Runtime configuration")
-    
+
     # Capabilities & Skills
     skills: Optional[List[Dict[str, Any]]] = Field(None, description="Agent skills")
-    supported_input_modes: Optional[List[str]] = Field(default=["text"], description="Input modes")
-    supported_output_modes: Optional[List[str]] = Field(default=["text"], description="Output modes")
-    
+    supported_input_modes: Optional[List[str]] = Field(
+        default=["text"], description="Input modes"
+    )
+    supported_output_modes: Optional[List[str]] = Field(
+        default=["text"], description="Output modes"
+    )
+
     # Metadata
     description: Optional[str] = Field(None, description="Description of the agent")
     version: str = Field(default="1.0.0", description="Agent version")
     tags: Optional[List[str]] = Field(None, description="Tags for categorization")
-    metadata: Optional[Dict[str, Any]] = Field(default_factory=dict, description="Additional metadata")
-    
+    metadata: Optional[Dict[str, Any]] = Field(
+        default_factory=dict, description="Additional metadata"
+    )
+
     # Status
     status: Optional[str] = Field(default="active", description="Agent status")
+    enabled: bool = Field(
+        default=True, description="Whether the agent is enabled for agent matching"
+    )
     is_active: bool = Field(default=True, description="Whether the agent is active")
-    registered_at: Optional[datetime] = Field(None, description="Registration timestamp")
+    registered_at: Optional[datetime] = Field(
+        None, description="Registration timestamp"
+    )
 
     class Config:
         use_enum_values = True
@@ -170,6 +228,7 @@ class AgentRegistryCreate(BaseModel):
 
 class AgentRegistryUpdate(BaseModel):
     """Model for updating an existing agent in the registry"""
+
     # Core Identity (optional updates)
     agent_name: Optional[str] = Field(None, description="Agent name")
     display_name: Optional[str] = Field(None, description="Display name for UI")
@@ -177,26 +236,33 @@ class AgentRegistryUpdate(BaseModel):
     provider: Optional[AgentProvider] = Field(None, description="Provider name")
     url: Optional[str] = Field(None, description="Agent URL")
     protocol_version: Optional[str] = Field(None, description="Protocol version")
-    
+
     # Agent Card (A2A Protocol)
     agent_card: Optional[Dict[str, Any]] = Field(None, description="A2A Agent Card")
-    
+
     # Runtime Configuration
     runtime: Optional[Dict[str, Any]] = Field(None, description="Runtime configuration")
-    
+
     # Capabilities & Skills
     skills: Optional[List[Dict[str, Any]]] = Field(None, description="Agent skills")
     supported_input_modes: Optional[List[str]] = Field(None, description="Input modes")
-    supported_output_modes: Optional[List[str]] = Field(None, description="Output modes")
-    
+    supported_output_modes: Optional[List[str]] = Field(
+        None, description="Output modes"
+    )
+
     # Metadata
     description: Optional[str] = Field(None, description="Description of the agent")
     version: Optional[str] = Field(None, description="Agent version")
     tags: Optional[List[str]] = Field(None, description="Tags for categorization")
-    agent_metadata: Optional[Dict[str, Any]] = Field(None, description="Additional metadata")
-    
+    agent_metadata: Optional[Dict[str, Any]] = Field(
+        None, description="Additional metadata"
+    )
+
     # Status
     status: Optional[str] = Field(None, description="Agent status")
+    enabled: Optional[bool] = Field(
+        None, description="Whether the agent is enabled for agent matching"
+    )
     is_active: Optional[bool] = Field(None, description="Whether the agent is active")
 
     class Config:

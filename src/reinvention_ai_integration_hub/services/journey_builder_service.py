@@ -582,9 +582,7 @@ class JourneyBuilderService:
                 for _msg in reversed(request.messages):
                     if _msg.role == "user" and _msg.content:
                         _last_user_raw = (
-                            _msg.content
-                            if isinstance(_msg.content, str)
-                            else ""
+                            _msg.content if isinstance(_msg.content, str) else ""
                         ).strip()
                         break
 
@@ -1332,6 +1330,9 @@ class JourneyBuilderService:
                                                 if _inline_selection
                                                 else None
                                             ),
+                                            presigned_url=getattr(
+                                                request, "presigned_url", None
+                                            ),
                                             token=_planning_token,
                                         ):
                                             yield event_str
@@ -1946,7 +1947,9 @@ class JourneyBuilderService:
                     )
 
                 if wf.state == WorkflowState.THINKING:
-                    if _plan_steps_current and (_has_context_form or _is_presynth_rescue):
+                    if _plan_steps_current and (
+                        _has_context_form or _is_presynth_rescue
+                    ):
                         # ── DRAFT: first time a plan has been generated ───────────
                         # No existing plan on workflow → this is the initial draft.
                         # Always stay THINKING. Show plan + run agent matching so
@@ -2099,9 +2102,9 @@ class JourneyBuilderService:
                                     )
                                     wf = _state_dict_to_workflow(
                                         await _planning_svc.get_journey_state(
-                                        tenant_id=_planning_tenant_id,
-                                        journey_id=_new_result["journey_id"],
-                                        token=_planning_token,
+                                            tenant_id=_planning_tenant_id,
+                                            journey_id=_new_result["journey_id"],
+                                            token=_planning_token,
                                         ),
                                         journey_id=_new_result["journey_id"],
                                     )
@@ -2676,6 +2679,7 @@ class JourneyBuilderService:
         transaction_id: str | None = None,
         product_caller: str | None = None,
         subject_token: str | None = None,
+        presigned_url: str | None = None,
     ):
         """
         Stream execution of an already-approved workflow via the Temporal executor.
@@ -2756,6 +2760,7 @@ class JourneyBuilderService:
                     step_ids=(
                         step_selection.get("step_ids") if step_selection else None
                     ),
+                    presigned_url=presigned_url,
                     token=_planning_token,
                 ):
                     yield event_str

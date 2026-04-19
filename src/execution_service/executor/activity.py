@@ -10,10 +10,12 @@ Supports three execution tiers:
 """
 
 import asyncio
+import base64
 import json
 import logging
 import os
 import re
+import tempfile
 
 # Import top-level application models
 import sys
@@ -27,7 +29,14 @@ import requests
 
 # Import executor domain models
 from .hitl_detector import HITLDetector, HITLScenario
-from .models import ExecutionStatus, StepContext, StepEvent, StepEventType, StepResult, AgentProtocol
+from .models import (
+    ExecutionStatus,
+    StepContext,
+    StepEvent,
+    StepEventType,
+    StepResult,
+    AgentProtocol,
+)
 from .mcp_tool_matcher import MCPToolMatcher, _extract_md_context
 
 # Shared modules (core, models, helpers) live in reinvention_ai_integration_hub
@@ -835,17 +844,14 @@ class ExecuteStepActivity(Activity):
 
                 if protocol == AgentProtocol.A2A:
                     # ── A2A protocol execution ──
-                    agent_url = (
-                        agent.url
-                        or (agent.runtime.get("http_config") or {}).get("base_url")
-                    )
+                    agent_url = agent.url or (
+                        agent.runtime.get("http_config") or {}
+                    ).get("base_url")
                     logger.info(
                         f"[Tier-2 A2A] Executing step {step.step_id} via A2A protocol: "
                         f"{agent.agent_id} -> {agent_url}"
                     )
-                    output, tier2_output_data = await self._call_agent_via_a2a(
-                        context
-                    )
+                    output, tier2_output_data = await self._call_agent_via_a2a(context)
                     model_used = f"a2a:{agent_url}"
 
                 else:
@@ -919,6 +925,7 @@ class ExecuteStepActivity(Activity):
                 "agent_name": agent.agent_name,
                 "agent_provider": agent.provider,
                 "model": model_used,
+                "step_description": step.description or "",
             }
             result_metadata.update(mcp_extra_metadata)
 
@@ -969,6 +976,92 @@ class ExecuteStepActivity(Activity):
                 started_at=started_at,
                 completed_at=datetime.utcnow(),
             )
+
+    @staticmethod
+    def _generate_pdf_from_text(text: str) -> bytes:
+        """Generate a minimal valid PDF document from plain text.
+
+        Uses raw PDF 1.4 primitives (no third-party libraries) so
+        this works in any environment.  The text is embedded in a
+        single-page A4 document using the built-in Helvetica font.
+        """
+        # Escape special PDF characters in text content
+        safe = text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+        # Split into lines and wrap long lines at ~90 chars
+        raw_lines = safe.split("\n")
+        lines: list[str] = []
+        for raw_line in raw_lines:
+            while len(raw_line) > 90:
+                lines.append(raw_line[:90])
+                raw_line = raw_line[90:]
+            lines.append(raw_line)
+
+        # Build text operators (Td moves cursor, Tj draws text)
+        # Start near the top of an A4 page (595x842 pt)
+        text_ops = ["BT", "/F1 10 Tf", "50 790 Td"]
+        for line in lines:
+            text_ops.append(f"({line}) Tj")
+            text_ops.append("0 -14 Td")  # line height 14pt
+        text_ops.append("ET")
+        stream_body = "\n".join(text_ops)
+        stream_bytes = stream_body.encode("latin-1", errors="replace")
+
+        # PDF objects ---------------------------------------------------
+        obj1 = "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n"
+        obj2 = "2 0 obj\n" "<< /Type /Pages /Kids [3 0 R] /Count 1 >>\n" "endobj\n"
+        obj3 = (
+            "3 0 obj\n"
+            "<< /Type /Page /Parent 2 0 R "
+            "/MediaBox [0 0 595 842] "
+            "/Contents 4 0 R "
+            "/Resources << /Font << /F1 5 0 R >> >> >>\n"
+            "endobj\n"
+        )
+        obj4 = f"4 0 obj\n" f"<< /Length {len(stream_bytes)} >>\n" f"stream\n"
+        obj4_end = "\nendstream\nendobj\n"
+        obj5 = (
+            "5 0 obj\n"
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\n"
+            "endobj\n"
+        )
+
+        # Assemble
+        header = b"%PDF-1.4\n"
+        body_parts: list[bytes] = []
+        offsets: list[int] = []
+
+        def _add(obj_str: str, extra: bytes = b"") -> None:
+            offsets.append(len(header) + sum(len(p) for p in body_parts))
+            body_parts.append(obj_str.encode("latin-1") + extra)
+
+        _add(obj1)
+        _add(obj2)
+        _add(obj3)
+        _add(obj4, stream_bytes + obj4_end.encode("latin-1"))
+        _add(obj5)
+
+        body = b"".join(body_parts)
+        xref_offset = len(header) + len(body)
+        xref_lines = [
+            "xref",
+            f"0 {len(offsets) + 1}",
+            "0000000000 65535 f ",
+        ]
+        for off in offsets:
+            xref_lines.append(f"{off:010d} 00000 n ")
+        xref_lines.append("")
+        xref = "\n".join(xref_lines).encode("latin-1")
+
+        trailer = (
+            f"trailer\n"
+            f"<< /Size {len(offsets) + 1} /Root 1 0 R >>\n"
+            f"startxref\n"
+            f"{xref_offset}\n"
+            f"%%EOF\n"
+        ).encode("latin-1")
+
+        return header + body + xref + trailer
 
     def _build_task_prompt(self, context: StepContext) -> str:
         """
@@ -1148,6 +1241,38 @@ class ExecuteStepActivity(Activity):
         json_schema = self._input_schema_to_json_schema(input_schema)
 
         base_data: dict[str, Any] = {}
+
+        # ── Accumulate descriptions from previous same-agent steps ────────
+        # When the same agent (e.g. Code Builder) is used for consecutive
+        # steps, combine their descriptions so the agent receives the full
+        # accumulated context rather than only the current step's text.
+        accumulated_description = step.description or ""
+        if context and context.previous_results:
+            same_agent_descs: list[str] = []
+            for prev in context.previous_results:
+                if (
+                    prev.agent_used == agent.agent_id
+                    and prev.status == ExecutionStatus.SUCCESS
+                ):
+                    prev_desc = (prev.metadata or {}).get("step_description", "")
+                    if prev_desc:
+                        same_agent_descs.append(prev_desc)
+            if same_agent_descs:
+                combined_prev = "\n\n".join(same_agent_descs)
+                accumulated_description = f"{combined_prev}\n\n{step.description or ''}"
+                logger.info(
+                    "[CONTEXT-ACCUMULATION] Agent '%s' has %d previous "
+                    "step(s) — combined descriptions (%d chars) for "
+                    "step %s",
+                    agent.agent_id,
+                    len(same_agent_descs),
+                    len(accumulated_description),
+                    step.step_id,
+                )
+                # Temporarily override step.description so both the LLM
+                # analyzer and the deterministic fallback use the
+                # accumulated text.
+                step = step.model_copy(update={"description": accumulated_description})
 
         # ── LLM-driven payload construction ──────────────────────────────
         if json_schema.get("properties"):
@@ -1531,9 +1656,7 @@ class ExecuteStepActivity(Activity):
         if not agent_url and agent.runtime:
             agent_url = (agent.runtime.get("http_config") or {}).get("base_url", "")
         if not agent_url:
-            raise ValueError(
-                f"Agent {agent.agent_id} has no URL for A2A execution"
-            )
+            raise ValueError(f"Agent {agent.agent_id} has no URL for A2A execution")
 
         # ── Resolve timeout from runtime config ──
         timeout = float(
@@ -1592,13 +1715,88 @@ class ExecuteStepActivity(Activity):
                 # Other fields are left to the caller or skipped
 
             logger.info(
-                f"[A2A] Built data part from input_schema: "
-                f"{list(data_part.keys())}"
+                f"[A2A] Built data part from input_schema: " f"{list(data_part.keys())}"
             )
+
+        # ── Inject file data for structured A2A agents ──
+        # BRD-style agents expect base64 file content and metadata in the
+        # data part.  When the agent's input_schema includes file-related
+        # fields (file_base64, filename, mime_type, etc.), generate a
+        # minimal PDF from the step description and inject it.
+        file_schema_fields = {
+            "file_base64",
+            "content_base64",
+            "filename",
+            "file_name",
+            "mime_type",
+            "content_type",
+        }
+        needs_file = input_schema and bool(
+            file_schema_fields & set(input_schema.keys())
+        )
+        if needs_file:
+            desc_text = context.step.description or context.step.name or prompt
+            if desc_text:
+                synth_filename = f"step_{context.step.step_number}_requirements.pdf"
+                tmp_path = None
+                try:
+                    pdf_bytes = self._generate_pdf_from_text(desc_text)
+                    with tempfile.NamedTemporaryFile(
+                        suffix=".pdf",
+                        prefix="ih_step_",
+                        delete=False,
+                    ) as tmp:
+                        tmp.write(pdf_bytes)
+                        tmp_path = tmp.name
+
+                    encoded_file = base64.b64encode(pdf_bytes).decode("ascii")
+
+                    if data_part is None:
+                        data_part = {}
+
+                    synth_aliases = {
+                        "file_base64": encoded_file,
+                        "content_base64": encoded_file,
+                        "filename": synth_filename,
+                        "file_name": synth_filename,
+                        "mime_type": "application/pdf",
+                        "content_type": "application/pdf",
+                    }
+                    synth_injected: list[str] = []
+                    for field_name in input_schema:
+                        if field_name in data_part:
+                            continue
+                        if field_name in synth_aliases:
+                            data_part[field_name] = synth_aliases[field_name]
+                            synth_injected.append(field_name)
+
+                    if synth_injected:
+                        logger.info(
+                            "[A2A] Created temp PDF '%s' from step "
+                            "description (%d bytes) and injected fields: %s",
+                            synth_filename,
+                            len(pdf_bytes),
+                            synth_injected,
+                        )
+                finally:
+                    if tmp_path:
+                        try:
+                            os.unlink(tmp_path)
+                        except OSError:
+                            pass
 
         # ── Inject dependency outputs into data part ──
         # If previous steps produced output_data, merge relevant fields
         # into the data part for downstream dependency injection.
+        #
+        # Two strategies:
+        #   1. Direct field match — upstream output_data key matches a
+        #      downstream input_schema field name (e.g. both use "session_id").
+        #   2. Prompt enrichment — when no direct match exists, serialize the
+        #      upstream output_data and append it to the prompt/input field so
+        #      the downstream agent receives the full upstream context
+        #      (e.g. BRD recommended_stack → API Gen input).
+        _direct_injected = False
         if data_part and context.previous_results:
             for prev in context.previous_results:
                 if prev.output_data:
@@ -1608,6 +1806,43 @@ class ExecuteStepActivity(Activity):
                             and field_name in prev.output_data
                         ):
                             data_part[field_name] = prev.output_data[field_name]
+                            _direct_injected = True
+
+            # Strategy 2: enrich prompt/input field with upstream output when
+            # no direct field mapping occurred and upstream data exists.
+            if not _direct_injected:
+                _upstream_data: dict[str, Any] = {}
+                for prev in context.previous_results:
+                    if prev.output_data and prev.status == ExecutionStatus.SUCCESS:
+                        _upstream_data.update(prev.output_data)
+                if _upstream_data:
+                    # Find the prompt/input field in data_part and append
+                    _prompt_field = None
+                    for field_name in input_schema:
+                        if field_name.lower() in (
+                            "input",
+                            "prompt",
+                            "query",
+                            "text",
+                            "message",
+                        ):
+                            _prompt_field = field_name
+                            break
+                    if _prompt_field and _prompt_field in data_part:
+                        _upstream_json = json.dumps(
+                            _upstream_data, indent=2, default=str
+                        )
+                        data_part[_prompt_field] = (
+                            f"{data_part[_prompt_field]}\n\n"
+                            f"--- Upstream Step Output ---\n"
+                            f"{_upstream_json}"
+                        )
+                        logger.info(
+                            "[A2A] Enriched '%s' field with upstream output_data "
+                            "(%d chars)",
+                            _prompt_field,
+                            len(_upstream_json),
+                        )
 
         # ── Dispatch via A2ACaller (3-layer pattern) ──
         caller = A2ACaller(
@@ -1635,8 +1870,7 @@ class ExecuteStepActivity(Activity):
             raise
         except Exception as exc:
             raise RuntimeError(
-                f"A2A call failed for agent {agent.agent_id} "
-                f"at {agent_url}: {exc}"
+                f"A2A call failed for agent {agent.agent_id} " f"at {agent_url}: {exc}"
             ) from exc
 
         # ── Extract output from A2A result ──
@@ -1651,9 +1885,7 @@ class ExecuteStepActivity(Activity):
         return display_output, output_data
 
     @staticmethod
-    def _extract_a2a_output(
-        result: Any, agent: Any
-    ) -> tuple[dict[str, Any], str]:
+    def _extract_a2a_output(result: Any, agent: Any) -> tuple[dict[str, Any], str]:
         """Parse an A2A JSON-RPC result into (output_data, display_output).
 
         Handles all response shapes:
@@ -1673,9 +1905,7 @@ class ExecuteStepActivity(Activity):
         state = status.get("state") if isinstance(status, dict) else None
         if state == "failed":
             error_msg = (
-                status.get("message")
-                or status.get("error")
-                or "A2A task failed"
+                status.get("message") or status.get("error") or "A2A task failed"
             )
             raise RuntimeError(
                 f"A2A task failed for agent {agent.agent_id}: {error_msg}"
@@ -1705,7 +1935,7 @@ class ExecuteStepActivity(Activity):
             display_output += t
             output_data.update(d)
 
-        # Try messages if no artifact output
+        # Try messages array if no artifact output
         if not display_output and not output_data:
             for msg in reversed(result.get("messages") or []):
                 if msg.get("role") == "agent":
@@ -1715,6 +1945,15 @@ class ExecuteStepActivity(Activity):
                     output_data.update(d)
                     if display_output or output_data:
                         break
+
+        # Try flat message response (result IS the message with top-level parts)
+        # e.g. {"kind":"message","parts":[...],"role":"agent"}
+        if not display_output and not output_data:
+            top_parts = result.get("parts")
+            if isinstance(top_parts, list) and top_parts:
+                t, d = _extract_parts(top_parts)
+                display_output += t
+                output_data.update(d)
 
         # Fallback: look for common top-level fields
         if not display_output:
