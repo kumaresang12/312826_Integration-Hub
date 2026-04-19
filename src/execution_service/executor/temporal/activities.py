@@ -238,6 +238,12 @@ def _compact_metadata_for_temporal(metadata: dict[str, Any]) -> dict[str, Any]:
                 "tool_status": entry.get("tool_status"),
                 "image_url": entry.get("image_url"),
             }
+            if isinstance(entry.get("tool_payload"), dict):
+                reduced_entry["tool_payload"] = _compact_value_for_temporal(
+                    entry["tool_payload"],
+                    max_string_chars=_TEMPORAL_RESULT_STRING_MAX_CHARS,
+                    max_list_items=min(_TEMPORAL_RESULT_LIST_MAX_ITEMS, 10),
+                )
             if isinstance(entry.get("tool_output"), str):
                 reduced_entry["tool_output"] = _truncate_text(
                     entry["tool_output"], _TEMPORAL_RESULT_TOOL_OUTPUT_MAX_CHARS
@@ -248,6 +254,14 @@ def _compact_metadata_for_temporal(metadata: dict[str, Any]) -> dict[str, Any]:
                 f"...[truncated {len(tool_chain_results) - _TEMPORAL_RESULT_LIST_MAX_ITEMS} tool results]"
             )
         compacted["tool_chain_results"] = reduced_results
+
+    tool_payload_results = compacted.get("tool_payload_results")
+    if isinstance(tool_payload_results, list):
+        compacted["tool_payload_results"] = _compact_value_for_temporal(
+            tool_payload_results,
+            max_string_chars=_TEMPORAL_RESULT_STRING_MAX_CHARS,
+            max_list_items=min(_TEMPORAL_RESULT_LIST_MAX_ITEMS, 10),
+        )
 
     tool_raw_results = compacted.get("tool_raw_results")
     if isinstance(tool_raw_results, list):

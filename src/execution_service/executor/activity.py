@@ -671,6 +671,7 @@ def _build_resume_checkpoint(
             {
                 "tools_executed": [],
                 "tool_chain_results": [],
+                "tool_payload_results": [],
                 "tool_raw_results": [],
             },
             None,
@@ -678,15 +679,23 @@ def _build_resume_checkpoint(
         )
 
     class _ResumePrev:
-        def __init__(self, output: str, raw_result: dict | None = None, tool_name: str | None = None):
+        def __init__(
+            self,
+            output: str,
+            raw_result: dict | None = None,
+            tool_name: str | None = None,
+            tool_payload: dict | None = None,
+        ):
             self.output = output
             self.raw_result = raw_result
             self.tool_name = tool_name
+            self.tool_payload = tool_payload
 
     md_sections: list[str] = []
     chain_context: list[Any] = []
     tools_executed: list[str] = []
     tool_chain_results: list[dict[str, Any]] = []
+    tool_payload_results: list[dict[str, Any]] = []
     tool_raw_results: list[dict[str, Any]] = []
     prev_raw_result = None
     final_image_url = None
@@ -701,6 +710,7 @@ def _build_resume_checkpoint(
         tool_output = entry.get("tool_output") or ""
         tool_status = entry.get("tool_status", "success")
         raw_result = entry.get("raw_result") if isinstance(entry.get("raw_result"), dict) else None
+        tool_payload = entry.get("tool_payload") if isinstance(entry.get("tool_payload"), dict) else None
 
         if not isinstance(tool_index, int) or tool_index < 0:
             continue
@@ -716,8 +726,15 @@ def _build_resume_checkpoint(
             section_md = f"## Tool: {tool_name}\n\n{tool_output}"
         if section_md:
             md_sections.append(section_md)
-        if tool_output or raw_result is not None:
-            chain_context.append(_ResumePrev(tool_output, raw_result=raw_result, tool_name=tool_name))
+        if tool_output or raw_result is not None or tool_payload is not None:
+            chain_context.append(
+                _ResumePrev(
+                    tool_output,
+                    raw_result=raw_result,
+                    tool_name=tool_name,
+                    tool_payload=tool_payload,
+                )
+            )
         if tool_status == "success":
             tools_executed.append(tool_name)
             prev_raw_result = raw_result
@@ -731,6 +748,8 @@ def _build_resume_checkpoint(
             "tool_output": tool_output,
             "tool_status": tool_status,
         }
+        if tool_payload is not None:
+            checkpoint_entry["tool_payload"] = tool_payload
         if entry.get("skip_reason"):
             checkpoint_entry["skip_reason"] = entry.get("skip_reason")
         if entry.get("image_url"):
@@ -738,12 +757,15 @@ def _build_resume_checkpoint(
             final_image_url = entry.get("image_url")
 
         tool_chain_results.append(checkpoint_entry)
+        if tool_payload is not None:
+            tool_payload_results.append({"tool_name": tool_name, "payload": tool_payload})
         if raw_result is not None:
             tool_raw_results.append({"tool_name": tool_name, "raw": raw_result})
 
     checkpoint_metadata = {
         "tools_executed": tools_executed,
         "tool_chain_results": tool_chain_results,
+        "tool_payload_results": tool_payload_results,
         "tool_raw_results": tool_raw_results,
     }
     return (
@@ -1550,6 +1572,7 @@ class ExecuteStepActivity(Activity):
             "tool_chain": tool_chain,
             "tools_executed": [],
             "tool_chain_results": [],  # per-tool results for real-time streaming
+            "tool_payload_results": [],  # prior request payloads for next-tool generation
             "tool_raw_results": [],  # raw tool dicts for cross-step payload generation
         }
 
@@ -1575,12 +1598,19 @@ class ExecuteStepActivity(Activity):
             Holds both the markdown-rendered output (for human-readable context)
             and the raw result dict from the tool (for structured ID/value extraction).
             """
-            def __init__(self, output: str, raw_result: dict | None = None, tool_name: str | None = None):
+            def __init__(
+                self,
+                output: str,
+                raw_result: dict | None = None,
+                tool_name: str | None = None,
+                tool_payload: dict | None = None,
+            ):
                 self.output = output
                 # raw_result is the unmodified dict returned by executor.call()
                 # Used by _llm_build_tool_arguments to extract exact IDs/values.
                 self.raw_result: dict | None = raw_result
                 self.tool_name = tool_name
+                self.tool_payload: dict | None = tool_payload
 
         chain_context = list(context.previous_results)
         md_sections: list[str] = []
@@ -1905,6 +1935,13 @@ class ExecuteStepActivity(Activity):
 
             # Use preliminary_args (possibly enriched by HITL) as final arguments
             arguments = preliminary_args
+            serialized_tool_payload = None
+            try:
+                serialized_tool_payload = json.loads(
+                    json.dumps(arguments, default=str, ensure_ascii=False)
+                )
+            except Exception:
+                serialized_tool_payload = None
 
             logger.info(
                 f"[MCP-EXEC] Tool {idx + 1}/{len(tool_chain)} '{current_tool}' "
@@ -1997,13 +2034,26 @@ class ExecuteStepActivity(Activity):
                         f"[MCP-EXEC] Pollinations image gen failed (non-fatal): {img_exc}"
                     )
 
-            if current_md.strip():
-                md_sections.append(current_md)
+            if current_md.strip() or _prev_raw_result is not None or serialized_tool_payload is not None:
+                if current_md.strip():
+                    md_sections.append(current_md)
                 chain_context.append(
-                    _SyntheticPrev(current_md, raw_result=result, tool_name=current_tool)
+                    _SyntheticPrev(
+                        current_md,
+                        raw_result=result if _prev_raw_result is not None else None,
+                        tool_name=current_tool,
+                        tool_payload=serialized_tool_payload,
+                    )
                 )
 
                 extra_metadata["tools_executed"].append(current_tool)
+                if serialized_tool_payload is not None:
+                    extra_metadata["tool_payload_results"].append(
+                        {
+                            "tool_name": current_tool,
+                            "payload": serialized_tool_payload,
+                        }
+                    )
 
                 # Store raw tool result for cross-step payload generation.
                 # JSON round-trip ensures the dict is fully serializable
@@ -2034,6 +2084,8 @@ class ExecuteStepActivity(Activity):
                     "tool_output": current_md,
                     "tool_status": "success",
                 }
+                if serialized_tool_payload is not None:
+                    _tool_result_entry["tool_payload"] = serialized_tool_payload
                 if _prev_raw_result is not None:
                     try:
                         _tool_result_entry["raw_result"] = json.loads(
@@ -2668,6 +2720,88 @@ class ExecuteStepActivity(Activity):
         return cls._clip_text(rendered, max_chars + len(heading))
 
     @classmethod
+    def _extract_previous_tool_payloads(
+        cls,
+        previous_results: list,
+        tool_schema: dict | None = None,
+        tool_description: str | None = None,
+        tool_name: str | None = None,
+        max_total_chars: int = _RAW_TOOL_CONTEXT_BUDGET_CHARS,
+        max_section_chars: int = _RAW_TOOL_SECTION_BUDGET_CHARS,
+    ) -> str:
+        """Extract structured request payloads used by previous tools in the chain."""
+        if not previous_results:
+            return ""
+
+        relevance_terms = cls._build_tool_relevance_terms(
+            tool_name, tool_schema, tool_description
+        )
+        sections: list[tuple[str | None, Any]] = []
+        for pr in previous_results:
+            tool_payload = getattr(pr, "tool_payload", None)
+            if tool_payload is not None:
+                sections.append((getattr(pr, "tool_name", None), tool_payload))
+
+            metadata = getattr(pr, "metadata", None) or {}
+            tool_payload_results = (
+                metadata.get("tool_payload_results")
+                if isinstance(metadata, dict)
+                else None
+            )
+            if isinstance(tool_payload_results, list):
+                for entry in tool_payload_results:
+                    if not isinstance(entry, dict):
+                        continue
+                    payload = entry.get("payload")
+                    if payload is None:
+                        continue
+                    sections.append((entry.get("tool_name"), payload))
+
+            tool_chain_results = (
+                metadata.get("tool_chain_results")
+                if isinstance(metadata, dict)
+                else None
+            )
+            if isinstance(tool_chain_results, list):
+                for entry in tool_chain_results:
+                    if not isinstance(entry, dict):
+                        continue
+                    payload = entry.get("tool_payload")
+                    if payload is None:
+                        continue
+                    sections.append((entry.get("tool_name"), payload))
+
+        selected_parts: list[str] = []
+        seen_sections: set[str] = set()
+        used_chars = 0
+        separator_chars = len("\n\n---\n\n")
+        min_section_budget = min(_RAW_TOOL_MIN_SECTION_CHARS, max_total_chars)
+
+        for section_tool_name, payload in reversed(sections):
+            remaining = max_total_chars - used_chars
+            if remaining < min_section_budget:
+                break
+
+            section_limit = min(max_section_chars, remaining)
+            rendered = cls._render_tool_context_section(
+                section_tool_name,
+                payload,
+                relevance_terms,
+                section_limit,
+            )
+            if not rendered or rendered in seen_sections:
+                continue
+
+            selected_parts.append(rendered)
+            seen_sections.add(rendered)
+            used_chars += len(rendered) + (
+                separator_chars if len(selected_parts) > 1 else 0
+            )
+
+        selected_parts.reverse()
+        return "\n\n---\n\n".join(selected_parts) if selected_parts else ""
+
+    @classmethod
     def _extract_raw_tool_outputs(
         cls,
         previous_results: list,
@@ -2779,6 +2913,12 @@ class ExecuteStepActivity(Activity):
         so the caller can fall back to heuristic.
         """
         schema_str = json.dumps(tool_schema, indent=2)
+        previous_payloads = self._extract_previous_tool_payloads(
+            previous_results,
+            tool_schema=tool_schema,
+            tool_description=tool_description,
+            tool_name=tool_name,
+        )
 
         # Raw JSON outputs let the LLM extract exact IDs/values from previous
         # tool responses (e.g. variant_id from workbench_list response).
@@ -2809,6 +2949,15 @@ class ExecuteStepActivity(Activity):
         if getattr(step, "phase", None):
             user_parts.append(f"Journey phase: {step.phase}")
 
+        if previous_payloads:
+            user_parts.extend([
+                "",
+                "## Payloads used in previous tool call(s) in this chain",
+                "Use these payloads FIRST to reuse exact field values already selected or resolved earlier.",
+                "If a required field is not present in these payloads, then inspect previous tool outputs.",
+                previous_payloads,
+            ])
+
         if raw_outputs:
             # Chain context available — instruct LLM to extract exact values from it.
             user_parts.extend([
@@ -2830,6 +2979,7 @@ class ExecuteStepActivity(Activity):
                 "  the right key in the JSON (e.g. a field named 'hierarchyId' described",
                 "  as 'the hierarchy identifier' → look for an 'id' key inside any object",
                 "  or array item that represents a hierarchy).",
+                "- Reuse exact values from previous tool payloads before searching raw outputs.",
                 "- Consider naming-convention matches: camelCase, snake_case, and partial",
                 "  name matches all apply (hierarchyId ↔ hierarchy.id,",
                 "  variantId ↔ variants[0].id, workbenchId ↔ workbench.id).",
@@ -2850,6 +3000,8 @@ class ExecuteStepActivity(Activity):
                 "needed for the next tool call — your job is to locate them by "
                 "scanning every level of the nested structure (objects, nested objects, "
                 "arrays, array items). "
+                "Always inspect prior tool payloads first and reuse exact values from them "
+                "when possible; only if a field is missing there should you look into raw outputs. "
                 "Use each schema field's name and description as semantic hints: "
                 "e.g. a field 'hierarchyId' maps to the 'id' key inside a 'hierarchy' "
                 "object or array item; 'variantId' maps to 'id' inside a variants array. "
@@ -2889,7 +3041,7 @@ class ExecuteStepActivity(Activity):
 
         logger.info(
             f"[MCP-EXEC] LLM payload generation for '{tool_name}': "
-            f"context={'chain_raw' if raw_outputs else 'step_description'}, "
+            f"context={'chain_payloads_then_raw' if previous_payloads or raw_outputs else 'step_description'}, "
             f"prev_results={len(previous_results)}"
         )
 
@@ -2988,6 +3140,12 @@ class ExecuteStepActivity(Activity):
             }
 
         schema_str = json.dumps(tool_schema, indent=2)
+        previous_payloads = self._extract_previous_tool_payloads(
+            previous_results,
+            tool_schema=tool_schema,
+            tool_description=tool_description,
+            tool_name=tool_name,
+        )
         raw_outputs = self._extract_raw_tool_outputs(
             previous_results,
             tool_schema=tool_schema,
@@ -3021,6 +3179,17 @@ class ExecuteStepActivity(Activity):
                 ]
             )
 
+        if previous_payloads:
+            user_parts.extend(
+                [
+                    "",
+                    "## Payloads used in previous tool call(s) in this chain",
+                    "Check these payloads FIRST. Reuse exact field values from them whenever possible.",
+                    "Only if a required field is still missing should you inspect previous tool outputs.",
+                    previous_payloads,
+                ]
+            )
+
         if raw_outputs:
             user_parts.extend([
                 "",
@@ -3047,6 +3216,8 @@ class ExecuteStepActivity(Activity):
                 "",
                 '1. "arguments": An object with all fields you CAN confidently fill '
                 "from the context provided above.",
+                "   - First try to fill fields by reusing exact values from previous tool payloads.",
+                "   - If a field is not present in previous payloads, then inspect previous tool outputs.",
                 "   - Extract exact values (IDs, names, URLs, etc.) from the raw tool "
                 "outputs when available.",
                 "   - Use the step description and each field's schema description to "
@@ -3098,6 +3269,8 @@ class ExecuteStepActivity(Activity):
             "context, 2) Identify REQUIRED arguments that need human input "
             "because the values are not available in the context, and 3) detect when "
             "the tool should be skipped entirely because it is not applicable or not required. "
+            "Always check previous tool payloads first and reuse exact values from them. "
+            "Only when a field is not present in those payloads should you search previous tool outputs. "
             "Use the tool description to infer dependencies on specific previous tool outputs, "
             "and prefer the matching tool sections in the provided context. "
             "Respond with a JSON object containing 'arguments', "
@@ -3107,7 +3280,7 @@ class ExecuteStepActivity(Activity):
 
         logger.info(
             f"[MCP-EXEC] LLM payload analysis for '{tool_name}': "
-            f"context={'chain_raw' if raw_outputs else 'step_description'}, "
+            f"context={'chain_payloads_then_raw' if previous_payloads or raw_outputs else 'step_description'}, "
             f"prev_results={len(previous_results)}"
         )
 

@@ -219,10 +219,10 @@ def _extract_md_from_output(raw: str) -> str:
 
 # ── Markdown context budgets (mirrors activity.py constants) ─────────────
 _MD_CONTEXT_TOTAL_BUDGET_CHARS = int(
-    os.getenv("EXECUTOR_MD_CONTEXT_TOTAL_BUDGET_CHARS", "48000")
+    os.getenv("EXECUTOR_MD_CONTEXT_TOTAL_BUDGET_CHARS", "100000")
 )
 _MD_CONTEXT_PER_STEP_CHARS = int(
-    os.getenv("EXECUTOR_MD_CONTEXT_PER_STEP_CHARS", "4000")
+    os.getenv("EXECUTOR_MD_CONTEXT_PER_STEP_CHARS", "10000")
 )
 
 

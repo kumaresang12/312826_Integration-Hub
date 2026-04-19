@@ -14,12 +14,47 @@ import xml.etree.ElementTree as ET
 from datetime import datetime
 
 from models.chat_completion import ChatCompletionRequest
+from reinvention_ai_integration_hub.core.execution_payload_validator import (
+    ExecutionPayloadValidator,
+)
 
 logger = logging.getLogger(__name__)
 
 
 class FormMetadataExtractor:
     """Extracts structured metadata from LLM response content and conversation history."""
+
+    def __init__(self) -> None:
+        self._execution_payload_validator = ExecutionPayloadValidator()
+
+    def _validate_execution_payload(
+        self,
+        payload: dict,
+        *,
+        role: str,
+        source: str,
+    ) -> dict | None:
+        try:
+            validated_payload = self._execution_payload_validator.ensure_valid(payload)
+        except ValueError as exc:
+            logger.debug(
+                "Ignoring invalid execution payload from %s message (%s): %s",
+                role,
+                source,
+                exc,
+            )
+            return None
+
+        logger.info("Found execution payload in %s message (%s)", role, source)
+        for match in validated_payload.get("matches", []):
+            tool_meta = match.get("toolMetadata")
+            if tool_meta:
+                logger.info(
+                    "[PAYLOAD-EXTRACT] Step %s has toolMetadata: %s",
+                    match.get("stepNumber"),
+                    tool_meta.get("tool_name"),
+                )
+        return validated_payload
 
     def extract_context_gathering(self, content: str) -> dict | None:
         """
@@ -466,23 +501,13 @@ class FormMetadataExtractor:
             if exec_match:
                 try:
                     payload = json.loads(exec_match.group(1).strip())
-                    if (
-                        "matches" in payload
-                        and isinstance(payload.get("matches"), list)
-                        and len(payload["matches"]) > 0
-                    ):
-                        logger.info(
-                            f"Found execution payload in {msg.role} message (HTML comment)"
-                        )
-                        # TODO - Market Research UMP - Demo (Not product due to scripted flow)
-                        # Debug logging to trace toolMetadata extraction from EXECUTION_PAYLOAD
-                        for m in payload.get("matches", []):
-                            if m.get("toolMetadata"):
-                                logger.info(
-                                    f"[PAYLOAD-EXTRACT] Step {m.get('stepNumber')} has "
-                                    f"toolMetadata: {m['toolMetadata'].get('tool_name')}"
-                                )
-                        return payload
+                    validated = self._validate_execution_payload(
+                        payload,
+                        role=msg.role,
+                        source="HTML comment",
+                    )
+                    if validated:
+                        return validated
                 except json.JSONDecodeError:
                     pass
 
@@ -491,15 +516,13 @@ class FormMetadataExtractor:
                 content_stripped = content.strip()
                 if content_stripped.startswith("{"):
                     payload = json.loads(content_stripped)
-                    if (
-                        "matches" in payload
-                        and isinstance(payload.get("matches"), list)
-                        and len(payload["matches"]) > 0
-                    ):
-                        logger.info(
-                            f"Found execution payload in {msg.role} message (direct JSON)"
-                        )
-                        return payload
+                    validated = self._validate_execution_payload(
+                        payload,
+                        role=msg.role,
+                        source="direct JSON",
+                    )
+                    if validated:
+                        return validated
             except json.JSONDecodeError:
                 pass
 
@@ -511,15 +534,13 @@ class FormMetadataExtractor:
                     )
                     if json_match:
                         payload = json.loads(json_match.group(1))
-                        if (
-                            "matches" in payload
-                            and isinstance(payload.get("matches"), list)
-                            and len(payload["matches"]) > 0
-                        ):
-                            logger.info(
-                                f"Found execution payload in {msg.role} message (markdown block)"
-                            )
-                            return payload
+                        validated = self._validate_execution_payload(
+                            payload,
+                            role=msg.role,
+                            source="markdown block",
+                        )
+                        if validated:
+                            return validated
                 except (json.JSONDecodeError, AttributeError):
                     pass
 
@@ -532,15 +553,13 @@ class FormMetadataExtractor:
                             try:
                                 json_str = content[start_idx:end_idx]
                                 payload = json.loads(json_str)
-                                if (
-                                    "matches" in payload
-                                    and isinstance(payload.get("matches"), list)
-                                    and len(payload["matches"]) > 0
-                                ):
-                                    logger.info(
-                                        f"Found execution payload in {msg.role} message (inline JSON)"
-                                    )
-                                    return payload
+                                validated = self._validate_execution_payload(
+                                    payload,
+                                    role=msg.role,
+                                    source="inline JSON",
+                                )
+                                if validated:
+                                    return validated
                             except json.JSONDecodeError:
                                 continue
                 except Exception as e:
