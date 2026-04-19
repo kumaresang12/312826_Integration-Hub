@@ -15,6 +15,9 @@ from typing import Any
 
 from services.workflow_matching_service import WorkflowMatchingService
 
+from reinvention_ai_integration_hub.core.execution_payload_validator import (
+    ExecutionPayloadValidator,
+)
 from reinvention_ai_integration_hub.core.plan_validator import PlanValidator
 # TODO - Market Research UMP - Demo (Not product due to scripted flow)
 from reinvention_ai_integration_hub.executor.mcp_tool_matcher import DynamicMCPToolMatcher, MCPToolMatcher
@@ -34,8 +37,21 @@ class WorkflowPlanParser:
     def __init__(self, workflow_matching_service: WorkflowMatchingService):
         self.workflow_matching_service = workflow_matching_service
         self._plan_validator = PlanValidator()
+        self._execution_payload_validator = ExecutionPayloadValidator()
         # TODO - Market Research UMP - Demo (Not product due to scripted flow)
         self._tool_matcher: MCPToolMatcher | None = None
+
+    def _validate_execution_payload(
+        self,
+        payload: dict[str, Any],
+        *,
+        source: str,
+    ) -> dict[str, Any] | None:
+        try:
+            return self._execution_payload_validator.ensure_valid(payload)
+        except ValueError as exc:
+            logger.warning("Invalid generated execution payload from %s: %s", source, exc)
+            return None
 
     def _extract_steps_array_with_strategy(
         self, content: str
@@ -627,7 +643,10 @@ class WorkflowPlanParser:
                 except Exception as e:
                     logger.error(f"Failed to emit agents_matched event: {e}", exc_info=True)
 
-            return execution_payload
+            return self._validate_execution_payload(
+                execution_payload,
+                source="parse_workflow_plan_from_content",
+            )
 
         except Exception as e:
             logger.error(f"Failed to match workflow steps to agents: {e}", exc_info=True)
@@ -856,11 +875,18 @@ class WorkflowPlanParser:
                 f"[TOOL-MATCH] Enrichment complete: {tool_enriched_count}/{len(_exec_payload.get('matches', []))} "
                 f"steps got toolMetadata, tool_matches keys={list(tool_matches.keys())}"
             )
+
+            validated_payload = self._validate_execution_payload(
+                _exec_payload,
+                source="run_agent_matching_and_embed",
+            )
+            if not validated_payload:
+                return None, None
                     
             _payload_comment = (
-                f"\n\n<!-- EXECUTION_PAYLOAD ```json\n{json.dumps(_exec_payload)}\n``` -->"
+                f"\n\n<!-- EXECUTION_PAYLOAD ```json\n{json.dumps(validated_payload)}\n``` -->"
             )
-            return _exec_payload, _payload_comment
+            return validated_payload, _payload_comment
         except Exception as _match_err:
             logger.warning(
                 "[PLANNING] Workflow %s agent matching failed (non-fatal): %s",
@@ -868,6 +894,58 @@ class WorkflowPlanParser:
                 _match_err,
             )
             return None, None
+
+    async def build_execution_payload_from_workflow(
+        self, wf, tenant_id: str
+    ) -> tuple[dict | None, int, int]:
+        """Build step payload from workflow plan and run hybrid agent matching."""
+        steps_array: list[dict] = []
+        if wf.plan and wf.plan.phases:
+            step_counter = 0
+            for phase in wf.plan.phases:
+                for task in phase.steps:
+                    step_counter += 1
+                    prereq = ", ".join(task.depends_on) if task.depends_on else None
+                    steps_array.append(
+                        {
+                            "Phase": phase.phase_name,
+                            "Step No.": task.step_number or f"Step: {step_counter}",
+                            "Step Name": task.step_name,
+                            "Description": task.step_description or task.step_name,
+                            "Pre-Requisite": prereq,
+                            "is_parallelizable": task.is_parallelizable,
+                        }
+                    )
+
+        if not steps_array:
+            return None, 0, 0
+
+        execution_payload = (
+            await self.workflow_matching_service.get_serialised_matches_from_json_hybrid(
+                workflow_payload=steps_array,
+                tenant_id=tenant_id,
+                model_name=os.getenv("CHAT_MODEL", "gpt-5-mini"),
+            )
+        )
+
+        for match in execution_payload.get("matches", []):
+            if "stepName" in match:
+                match["step_name"] = match.pop("stepName")
+            if "stepDescription" in match:
+                match["step_description"] = match.pop("stepDescription")
+
+        validated_payload = self._validate_execution_payload(
+            execution_payload,
+            source="build_execution_payload_from_workflow",
+        )
+        if not validated_payload:
+            return None, len(steps_array), 0
+
+        return (
+            validated_payload,
+            len(steps_array),
+            len(validated_payload.get("matches", [])),
+        )
 
     async def match_agent_for_context_event(
         self,
