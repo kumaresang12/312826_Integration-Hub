@@ -74,10 +74,12 @@ class ConversationIntentDetector:
         ("create a step", "generate a phase", "help me add a step", etc.)
         will match, so we never need to enumerate every possible verb.
         """
-        return bool(re.search(
-            r"\b(steps?|phases?)\b|\b(?:the|this|our|my)\s+plan\b",
-            text_lower,
-        ))
+        return bool(
+            re.search(
+                r"\b(steps?|phases?)\b|\b(?:the|this|our|my)\s+plan\b",
+                text_lower,
+            )
+        )
 
     @staticmethod
     def is_new_journey_goal(text: str) -> bool:
@@ -232,87 +234,20 @@ class ConversationIntentDetector:
             )
             return UnifiedIntentResult(intent="neither")
 
-        # ── Deterministic gate: PLAN_READY ────────────────────────────────
-        # At PLAN_READY the user is answering "Would you like to add or
-        # modify the steps?"  Only explicit modification keywords mean
-        # "modify"; everything else ("no", "looks good", "proceed", …)
-        # is treated as plan approval — no LLM call needed.
-        if workflow_state == "PLAN_READY":
-            _MODIFY_PATTERN = (
-                r"\b(add|remove|delete|modify|change|adjust|merge|split"
-                r"|reorder|replace|edit|update|revise|tweak|rework|redo"
-                r"|step\s+\d|phase\s+\d)\b"
-            )
-            # Include common typos: exeute, excute, execcute, executee, execut, exicute, exucute
-            _EXECUTE_PATTERN = (
-                r"\b(execute|exeute|excute|execcute|executee|execut|exicute|exucute"
-                r"|run|start|launch|go\s+ahead|ship\s+it)\b"
-            )
-            if re.search(_MODIFY_PATTERN, text_lower):
-                logger.info("[UNIFIED_INTENT] PLAN_READY deterministic: modify")
-                return UnifiedIntentResult(intent="modify")
-            # Artifact-aware: if the message references plan artifacts
-            # (step, phase, the plan) without execute keywords, treat as
-            # modify — catches ANY verb ("edit a step", "rephrase phase 2",
-            # "I want to update the plan", etc.) without hardcoding verbs.
-            if self._references_plan_artifacts(text_lower) and not re.search(
-                _EXECUTE_PATTERN, text_lower
-            ):
-                logger.info(
-                    "[UNIFIED_INTENT] PLAN_READY deterministic: modify "
-                    "(artifact reference without execute keywords)"
-                )
-                return UnifiedIntentResult(intent="modify")
-            if re.search(_EXECUTE_PATTERN, text_lower):
-                logger.info(
-                    "[UNIFIED_INTENT] PLAN_READY deterministic: approve_and_execute"
-                )
-                return UnifiedIntentResult(intent="approve_and_execute")
-            logger.info(
-                "[UNIFIED_INTENT] PLAN_READY deterministic: approve (no modify words)"
-            )
-            return UnifiedIntentResult(intent="approve")
-
-        # ── Deterministic gate: APPROVED ──────────────────────────────────
-        # At APPROVED the user is answering the Review Gate ("… review step
-        # by step, execute the plan, or … final amendments?").  Execution
-        # and amendment keywords are handled deterministically; only truly
-        # ambiguous messages fall through to the LLM.
-        if workflow_state == "APPROVED":
-            # Include common typos: exeute, excute, execcute, executee, execut, exicute, exucute
-            # NOTE: `go` uses a negative lookahead (?!-) to avoid matching
-            # hyphenated compounds like "go-to-market".
-            _EXEC_PATTERN = (
-                r"\b(execute|exeute|excute|execcute|executee|execut|exicute|exucute"
-                r"|run|start|launch|proceed|go\s+ahead|go(?!-)|yes|ship\s+it)\b"
-            )
-            _REVIEW_PATTERN = (
-                r"\b(review|step\s+by\s+step|walk\s+me\s+through|walk\s+through)\b"
-            )
-            _AMEND_PATTERN = (
-                r"\b(add|remove|delete|modify|change|adjust|amend|amendment"
-                r"|edit|update|revise|tweak|rework|redo)\b"
-            )
-            if re.search(_EXEC_PATTERN, text_lower) and not re.search(
-                _AMEND_PATTERN, text_lower
-            ):
-                logger.info("[UNIFIED_INTENT] APPROVED deterministic: execute")
-                return UnifiedIntentResult(intent="execute")
-            if re.search(_REVIEW_PATTERN, text_lower):
-                logger.info("[UNIFIED_INTENT] APPROVED deterministic: neither (review)")
-                return UnifiedIntentResult(intent="neither")
-            if re.search(_AMEND_PATTERN, text_lower):
-                logger.info("[UNIFIED_INTENT] APPROVED deterministic: modify")
-                return UnifiedIntentResult(intent="modify")
-            # Artifact-aware: plan artifact reference without execute/review
-            # keywords → modification intent, regardless of verb used.
-            if self._references_plan_artifacts(text_lower):
-                logger.info(
-                    "[UNIFIED_INTENT] APPROVED deterministic: modify "
-                    "(artifact reference without execute/review keywords)"
-                )
-                return UnifiedIntentResult(intent="modify")
-            # Truly ambiguous — fall through to LLM classification below
+        # ── LLM classification for PLAN_READY / APPROVED / other ──────────
+        # All natural-language messages at PLAN_READY and APPROVED are
+        # classified by the LLM.  Regex-based deterministic gates were
+        # removed because they are negation-blind: "no change needed"
+        # matched the keyword "change" and was misclassified as "modify",
+        # causing the plan to be rolled back and regenerated.
+        # The LLM understands negation, sarcasm, and nuanced phrasing
+        # naturally (e.g. "no modification needed" → approve).
+        logger.info(
+            "[UNIFIED_INTENT] Delegating to LLM classifier — "
+            "workflow_state=%s, user_msg='%s'",
+            workflow_state,
+            text_lower[:100],
+        )
 
         # ── LLM classification (single call) ────────────────────────────────
         if tenant_config:
@@ -399,48 +334,13 @@ class ConversationIntentDetector:
                         intent=intent, phases=phases, step_ids=step_ids
                     )
             except Exception as _e:
-                logger.warning(
-                    "[UNIFIED_INTENT] LLM classification failed — falling back to safety net: %s",
-                    _e,
-                )
+                logger.error("[UNIFIED_INTENT] LLM classification failed: %s", _e)
 
-        # ── Slim safety-net fallback (LLM unavailable) ──────────────────────
-        _tokens = set(re.findall(r"[a-z0-9_']+", text_lower))
-        # Include common typos for execute
-        _EXECUTE_WORDS = {
-            "execute",
-            "exeute",
-            "excute",
-            "execcute",
-            "executee",
-            "execut",
-            "exicute",
-            "exucute",
-            "run",
-            "start",
-            "launch",
-            "proceed",
-            "go",
-        }
-        _APPROVE_WORDS = {"yes", "ok", "okay", "approved", "confirm", "lgtm"}
-        _REJECT_WORDS = {"no", "reject", "stop", "deny"}
-        _MODIFY_WORDS = {"add", "remove", "change", "modify", "replace", "delete"}
-
-        has_execute = bool(_tokens & _EXECUTE_WORDS)
-        has_approve = bool(_tokens & _APPROVE_WORDS)
-        has_reject = bool(_tokens & _REJECT_WORDS)
-        has_modify = bool(_tokens & _MODIFY_WORDS)
-
-        if has_modify and not has_execute:
-            logger.info("[UNIFIED_INTENT] Safety-net fallback: modify")
-            return UnifiedIntentResult(intent="modify")
-        if has_execute or (has_approve and not has_reject):
-            logger.info("[UNIFIED_INTENT] Safety-net fallback: approve_and_execute")
-            return UnifiedIntentResult(intent="approve_and_execute")
-        if has_reject:
-            logger.info("[UNIFIED_INTENT] Safety-net fallback: modify (rejection)")
-            return UnifiedIntentResult(intent="modify")
-
+        # No fallback — if LLM failed, default to 'neither' so the
+        # system does not accidentally alter or approve the plan.
+        logger.warning(
+            "[UNIFIED_INTENT] LLM unavailable — returning 'neither' as safe default"
+        )
         return UnifiedIntentResult(intent="neither")
 
     # ── Legacy wrappers (delegate to unified classifier) ────────────────────

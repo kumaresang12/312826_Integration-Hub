@@ -168,6 +168,7 @@ class AgentRegistryService:
                     agent
                     for agent in self._all_agents_cache
                     if agent.agent_type == agent_type
+                    and agent.enabled
                     and (not active_only or agent.is_active)
                 ]
                 return filtered
@@ -196,6 +197,7 @@ class AgentRegistryService:
                     agent
                     for agent in self._all_agents_cache
                     if agent.provider == provider
+                    and agent.enabled
                     and (not active_only or agent.is_active)
                 ]
                 return filtered
@@ -259,6 +261,7 @@ class AgentRegistryService:
                     for agent in self._all_agents_cache
                     if agent.tags
                     and any(tag in agent.tags for tag in tags)
+                    and agent.enabled
                     and (not active_only or agent.is_active)
                 ]
                 return filtered
@@ -288,6 +291,7 @@ class AgentRegistryService:
                     for agent in self._all_agents_cache
                     if agent.skills
                     and any(skill.get("name") == skill_name for skill in agent.skills)
+                    and agent.enabled
                     and (not active_only or agent.is_active)
                 ]
                 return filtered
@@ -298,6 +302,7 @@ class AgentRegistryService:
             for agent in self.repository.get_all_agents(active_only=active_only)
             if agent.skills
             and any(skill.get("name") == skill_name for skill in agent.skills)
+            and agent.enabled
         ]
 
     def get_framework_agents(

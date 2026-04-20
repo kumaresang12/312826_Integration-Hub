@@ -62,6 +62,7 @@ def _record_to_agent(record) -> AgentRegistry:
         # Status & Lifecycle
         status=record.status or "active",
         is_active=record.is_active,
+        enabled=getattr(record, "enabled", True),
         registered_at=record.registered_at,
         last_executed_at=record.last_executed_at,
         created_at=record.created_at,
@@ -183,6 +184,8 @@ class AgentRegistryRepository:
             if active_only:
                 query = query.filter(AgentRegistryTable.is_active == True)
 
+            query = query.filter(AgentRegistryTable.enabled == True)
+
             agent_records = query.all()
             agents = [_record_to_agent(record) for record in agent_records]
 
@@ -237,6 +240,8 @@ class AgentRegistryRepository:
             if active_only:
                 query = query.filter(AgentRegistryTable.is_active == True)
 
+            query = query.filter(AgentRegistryTable.enabled == True)
+
             agent_records = query.all()
             agents = [_record_to_agent(record) for record in agent_records]
 
@@ -275,6 +280,8 @@ class AgentRegistryRepository:
 
             if active_only:
                 query = query.filter(AgentRegistryTable.is_active == True)
+
+            query = query.filter(AgentRegistryTable.enabled == True)
 
             agent_records = query.all()
             agents = [_record_to_agent(record) for record in agent_records]
@@ -316,6 +323,8 @@ class AgentRegistryRepository:
 
             if active_only:
                 query = query.filter(AgentRegistryTable.is_active == True)
+
+            query = query.filter(AgentRegistryTable.enabled == True)
 
             agent_records = query.all()
             agents = [_record_to_agent(record) for record in agent_records]

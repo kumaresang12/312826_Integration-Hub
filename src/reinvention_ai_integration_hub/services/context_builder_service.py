@@ -133,7 +133,19 @@ def detect_journey_phase(
       4. Workflow has a plan → REFINED_JOURNEY
       5. Otherwise → CONTEXT_GATHERING
     """
+    logger.info(
+        "[PHASE_DETECT] Inputs — is_first_turn=%s, replan_mode=%s, "
+        "workflow_id=%s, workflow_state=%s, workflow_has_plan=%s, msg_count=%d",
+        is_first_turn,
+        replan_mode,
+        getattr(workflow, "id", None),
+        getattr(workflow, "state", None),
+        workflow.plan is not None if workflow else False,
+        len(messages) if messages else 0,
+    )
+
     if replan_mode:
+        logger.info("[PHASE_DETECT] → REPLAN (replan_mode=True)")
         return JourneyPhase.REPLAN
 
     # Check if the assistant's last reply contains a context-gathering form.
@@ -145,20 +157,39 @@ def detect_journey_phase(
     # as INDICATIVE_JOURNEY, triggering redundant Method One retrieval.
     if messages:
         last_assistant = _get_last_assistant_content(messages)
-        if last_assistant and _has_context_gathering_form(last_assistant):
+        _has_form = last_assistant and _has_context_gathering_form(last_assistant)
+        logger.debug(
+            "[PHASE_DETECT] last_assistant_len=%d, has_context_form=%s",
+            len(last_assistant) if last_assistant else 0,
+            _has_form,
+        )
+        if _has_form:
+            logger.info(
+                "[PHASE_DETECT] → CONTEXT_GATHERING (assistant has context form)"
+            )
             return JourneyPhase.CONTEXT_GATHERING
 
     # No plan produced yet → still in the indicative-journey phase.
     # This covers: (a) actual first turn, (b) follow-up after a greeting-only
     # turn where no plan was generated.
     if workflow is None or workflow.plan is None:
+        logger.info(
+            "[PHASE_DETECT] → INDICATIVE_JOURNEY (workflow=%s, plan=%s)",
+            "None" if workflow is None else workflow.id,
+            "None" if workflow is None else ("exists" if workflow.plan else "None"),
+        )
         return JourneyPhase.INDICATIVE_JOURNEY
 
     # If workflow has a plan, we're refining it
     if workflow is not None and workflow.plan is not None:
+        logger.info(
+            "[PHASE_DETECT] → REFINED_JOURNEY (workflow=%s has plan)",
+            workflow.id,
+        )
         return JourneyPhase.REFINED_JOURNEY
 
     # Fallback
+    logger.info("[PHASE_DETECT] → CONTEXT_GATHERING (fallback)")
     return JourneyPhase.CONTEXT_GATHERING
 
 
@@ -237,10 +268,28 @@ class ContextBuilderService:
     def should_retrieve(self, phase: JourneyPhase) -> bool:
         """Return True if retrieval is enabled globally AND for this phase."""
         if not self._config.enabled:
+            logger.info(
+                "[CONTEXT_BUILDER] should_retrieve=False — config.enabled=False"
+            )
             return False
-        if not os.getenv("CONTEXT_BUILDER_ENABLED", "true").lower() == "true":
+        _env_enabled = os.getenv("CONTEXT_BUILDER_ENABLED", "true").lower() == "true"
+        if not _env_enabled:
+            logger.info(
+                "[CONTEXT_BUILDER] should_retrieve=False — CONTEXT_BUILDER_ENABLED env=false"
+            )
             return False
-        return self._config.retrieval_triggers.is_active(phase)
+        _phase_active = self._config.retrieval_triggers.is_active(phase)
+        logger.info(
+            "[CONTEXT_BUILDER] should_retrieve=%s — phase=%s, "
+            "triggers={indicative=%s, context_gathering=%s, refined=%s, replan=%s}",
+            _phase_active,
+            phase.value,
+            self._config.retrieval_triggers.indicative_journey,
+            self._config.retrieval_triggers.context_gathering,
+            self._config.retrieval_triggers.refined_journey,
+            self._config.retrieval_triggers.replan,
+        )
+        return _phase_active
 
     # -- main entry ----------------------------------------------------------
 
@@ -324,7 +373,9 @@ class ContextBuilderService:
             logger.info("[CONTEXT_BUILDER] No context retrieved from any source")
             return ContextBuildResult()
 
-        formatted, _condensed = await self._format_context(results, tenant_config, phase=phase)
+        formatted, _condensed = await self._format_context(
+            results, tenant_config, phase=phase
+        )
         logger.info(
             "[CONTEXT_BUILDER] Context ready — %d source(s), %d chars",
             len(results),
@@ -397,9 +448,7 @@ class ContextBuilderService:
                     msg.content
                     if isinstance(msg.content, str)
                     else " ".join(
-                        b.get("text", "")
-                        for b in msg.content
-                        if isinstance(b, dict)
+                        b.get("text", "") for b in msg.content if isinstance(b, dict)
                     )
                 ).strip()
                 break
@@ -425,9 +474,7 @@ class ContextBuilderService:
                     msg.content
                     if isinstance(msg.content, str)
                     else " ".join(
-                        b.get("text", "")
-                        for b in msg.content
-                        if isinstance(b, dict)
+                        b.get("text", "") for b in msg.content if isinstance(b, dict)
                     )
                 ).strip()
                 # Skip injected context blocks (contain the [ASK MODE CONTEXT] envelope)
@@ -448,11 +495,15 @@ class ContextBuilderService:
         # which cause it to return incorrect or unfocused results.
         if len(_context_window) > 1 and tenant_config is not None:
             from services.document_retrieval_service import DocumentRetrievalService
+
             _doc_svc = DocumentRetrievalService(tenant_config=tenant_config)
             # Build ChatMessage-like objects from plain strings for compatibility
             from models.chat_completion import ChatMessage as _ChatMessage
+
             _turn_msgs = [_ChatMessage(role="user", content=t) for t in _context_window]
-            search_query = await _doc_svc.summarize_conversation(_turn_msgs, tenant_config)
+            search_query = await _doc_svc.summarize_conversation(
+                _turn_msgs, tenant_config
+            )
             if not search_query:
                 search_query = " ".join(_context_window)[:1000]
             search_query = search_query[:1000]
@@ -463,7 +514,9 @@ class ContextBuilderService:
             )
         else:
             # Single turn or no tenant_config — use the turn directly
-            search_query = _context_window[-1][:1000] if _context_window else _last_user[:1000]
+            search_query = (
+                _context_window[-1][:1000] if _context_window else _last_user[:1000]
+            )
             logger.info(
                 "[ASK_MODE] Single-turn query: %s",
                 search_query[:120],
@@ -585,7 +638,9 @@ class ContextBuilderService:
                         break
                     total_chunks += 1
 
-                    sim = chunk.get("similarity_percentage") or chunk.get("cosine_similarity")
+                    sim = chunk.get("similarity_percentage") or chunk.get(
+                        "cosine_similarity"
+                    )
                     if sim is not None:
                         try:
                             sim_val = float(sim)
@@ -612,9 +667,7 @@ class ContextBuilderService:
         formatted = "\n\n".join(parts)
 
         avg_sim = (
-            sum(all_similarities) / len(all_similarities)
-            if all_similarities
-            else 0.0
+            sum(all_similarities) / len(all_similarities) if all_similarities else 0.0
         )
         max_sim = max(all_similarities) if all_similarities else 0.0
 
@@ -755,16 +808,32 @@ class ContextBuilderService:
                     for item in value:
                         if isinstance(item, dict):
                             url = item.get("url", "")
-                            label = item.get("label") or link_type.replace("_", " ").title()
+                            label = (
+                                item.get("label") or link_type.replace("_", " ").title()
+                            )
                             if url:
-                                ltype = "direct" if link_type == "direct_links" else link_type
-                                comp: dict = {"type": "link", "label": label, "url": url, "link_type": ltype}
+                                ltype = (
+                                    "direct"
+                                    if link_type == "direct_links"
+                                    else link_type
+                                )
+                                comp: dict = {
+                                    "type": "link",
+                                    "label": label,
+                                    "url": url,
+                                    "link_type": ltype,
+                                }
                                 if asset_name:
                                     comp["asset"] = asset_name
                                 components.append(comp)
                 elif isinstance(value, str) and value:
                     label = link_type.replace("_", " ").title()
-                    comp = {"type": "link", "label": label, "url": value, "link_type": link_type}
+                    comp = {
+                        "type": "link",
+                        "label": label,
+                        "url": value,
+                        "link_type": link_type,
+                    }
                     if asset_name:
                         comp["asset"] = asset_name
                     components.append(comp)
@@ -774,7 +843,14 @@ class ContextBuilderService:
         # --- solution portal deep_link ---
         deep_link = cd.get("deep_link") or ""
         if deep_link:
-            components.append({"type": "link", "label": "View in Console", "url": deep_link, "link_type": "deep_link"})
+            components.append(
+                {
+                    "type": "link",
+                    "label": "View in Console",
+                    "url": deep_link,
+                    "link_type": "deep_link",
+                }
+            )
 
         # --- featured assets within solution entities ---
         # Solution companion_data has no top-level catalog_links; links live
@@ -784,7 +860,9 @@ class ContextBuilderService:
             if not asset.get("is_featured"):
                 continue
             asset_name = asset.get("name", "")
-            _append_catalog_links(asset.get("catalog_links") or {}, asset_name=asset_name)
+            _append_catalog_links(
+                asset.get("catalog_links") or {}, asset_name=asset_name
+            )
 
         # --- contacts ---
         contacts = cd.get("contacts") or {}
@@ -794,19 +872,23 @@ class ContextBuilderService:
         for poc_email in filter(None, (contacts.get("poc") or "").split(";")):
             poc_email = poc_email.strip()
             if poc_email:
-                components.append({"type": "contact", "role": "poc", "email": poc_email})
+                components.append(
+                    {"type": "contact", "role": "poc", "email": poc_email}
+                )
         sponsor = contacts.get("sponsor", "")
         if sponsor:
             components.append({"type": "contact", "role": "sponsor", "email": sponsor})
 
         # --- client stories ---
         for story in cd.get("client_stories") or []:
-            components.append({
-                "type": "client_story",
-                "title": story.get("title", ""),
-                "description": story.get("description", ""),
-                "url": story.get("url", ""),
-            })
+            components.append(
+                {
+                    "type": "client_story",
+                    "title": story.get("title", ""),
+                    "description": story.get("description", ""),
+                    "url": story.get("url", ""),
+                }
+            )
 
         # --- short description ---
         desc = (cd.get("description") or {}).get("short_description", "")
@@ -822,13 +904,15 @@ class ContextBuilderService:
         for entity in raw_entities:
             cd = entity.get("companion_data") or {}
             name = cd.get("name") or entity.get("slug", "")
-            normalized.append({
-                "entity_type": entity.get("entity_type", ""),
-                "slug": entity.get("slug", ""),
-                "name": name,
-                "confidence": round(float(entity.get("confidence", 0)), 2),
-                "components": cls._normalize_entity_components(entity),
-            })
+            normalized.append(
+                {
+                    "entity_type": entity.get("entity_type", ""),
+                    "slug": entity.get("slug", ""),
+                    "name": name,
+                    "confidence": round(float(entity.get("confidence", 0)), 2),
+                    "components": cls._normalize_entity_components(entity),
+                }
+            )
         return normalized
 
     # -- search query --------------------------------------------------------
@@ -946,7 +1030,10 @@ class ContextBuilderService:
             return None
 
         merged = ChatContext(documents=list(seen.values()))
-        logger.info("[CHAT_CONTEXT] Parsed — %d unique doc(s) across conversation", len(merged.documents))
+        logger.info(
+            "[CHAT_CONTEXT] Parsed — %d unique doc(s) across conversation",
+            len(merged.documents),
+        )
         return merged
 
     @staticmethod
@@ -1613,7 +1700,9 @@ Return ONLY a JSON array, no other text:
         phase_order: list[str] = []
         for step in sa_plan:
             phase = step.get("phase", "Unknown Phase")
-            method_group = step.get("methodGroup") or step.get("method_group") or "General"
+            method_group = (
+                step.get("methodGroup") or step.get("method_group") or "General"
+            )
             if phase not in phase_groups:
                 phase_groups[phase] = {}
                 phase_order.append(phase)
@@ -1625,7 +1714,8 @@ Return ONLY a JSON array, no other text:
         if len(phase_order) > MAX_PHASES:
             logger.info(
                 "[SYNTHESIS] %d phases exceed limit of %d — merging tail phases",
-                len(phase_order), MAX_PHASES,
+                len(phase_order),
+                MAX_PHASES,
             )
             kept = phase_order[: MAX_PHASES - 1]
             merged_name = phase_order[MAX_PHASES - 1]  # merge INTO the last kept
@@ -1633,7 +1723,9 @@ Return ONLY a JSON array, no other text:
                 if extra_phase == merged_name:
                     continue
                 for mg, steps in phase_groups[extra_phase].items():
-                    phase_groups.setdefault(merged_name, {}).setdefault(mg, []).extend(steps)
+                    phase_groups.setdefault(merged_name, {}).setdefault(mg, []).extend(
+                        steps
+                    )
                 del phase_groups[extra_phase]
             phase_order = kept + [merged_name]
 
@@ -1651,14 +1743,15 @@ Return ONLY a JSON array, no other text:
                 target = sorted_sps[0]
                 logger.info(
                     "[SYNTHESIS] Phase '%s': merging SubPhase '%s' (%d steps) into '%s'",
-                    phase_name, smallest, len(subphases[smallest]), target,
+                    phase_name,
+                    smallest,
+                    len(subphases[smallest]),
+                    target,
                 )
                 subphases[target].extend(subphases.pop(smallest))
 
         total_steps = sum(
-            len(steps)
-            for sub in phase_groups.values()
-            for steps in sub.values()
+            len(steps) for sub in phase_groups.values() for steps in sub.values()
         )
         logger.info(
             "[SYNTHESIS] Starting phase-wise synthesis: %d phases, %d total steps",
@@ -1682,14 +1775,18 @@ Return ONLY a JSON array, no other text:
                     min_steps, max_steps = 2, 3
                 # Hard cap: never exceed MAX_STEPS_PER_SUBPHASE
                 max_steps = min(max_steps, MAX_STEPS_PER_SUBPHASE)
-                work_items.append((phase_name, method_group, steps, min_steps, max_steps))
+                work_items.append(
+                    (phase_name, method_group, steps, min_steps, max_steps)
+                )
 
         # --- Decide which subphases need LLM and which can be passed through ---
         # Skip LLM when the subphase already has ≤ min_steps (no condensation possible/needed).
         llm_indices: list[int] = []
         passthrough_results: dict[int, list[dict]] = {}
 
-        for idx, (phase_name, method_group, steps, min_steps, _max_steps) in enumerate(work_items):
+        for idx, (phase_name, method_group, steps, min_steps, _max_steps) in enumerate(
+            work_items
+        ):
             if len(steps) <= min_steps:
                 # Already compact — map directly without an LLM call
                 passthrough_results[idx] = [
@@ -1718,7 +1815,9 @@ Return ONLY a JSON array, no other text:
 
         # --- Run all LLM-needed subphases IN PARALLEL ---
         if llm_indices:
-            logger.info("[SYNTHESIS] Running %d LLM calls in parallel", len(llm_indices))
+            logger.info(
+                "[SYNTHESIS] Running %d LLM calls in parallel", len(llm_indices)
+            )
             llm_tasks = [
                 self._synthesize_phase_with_llm(
                     f"{work_items[i][0]} / {work_items[i][1]}",
@@ -1737,8 +1836,12 @@ Return ONLY a JSON array, no other text:
         # --- Reassemble in original order, assign sequential step numbers ---
         condensed_journey: list[dict] = []
         step_num = 0
-        for idx, (phase_name, method_group, _steps, _min, _max) in enumerate(work_items):
-            subphase_condensed = passthrough_results.get(idx) or llm_result_map.get(idx, [])
+        for idx, (phase_name, method_group, _steps, _min, _max) in enumerate(
+            work_items
+        ):
+            subphase_condensed = passthrough_results.get(idx) or llm_result_map.get(
+                idx, []
+            )
             for step in subphase_condensed:
                 step_num += 1
                 condensed_journey.append(
@@ -1824,7 +1927,11 @@ Return ONLY a JSON array, no other text:
                     _fb_phase_order: list[str] = []
                     for _fb_step in result.sa_plan:
                         _fb_phase = _fb_step.get("phase", "Unknown Phase")
-                        _fb_mg = _fb_step.get("methodGroup") or _fb_step.get("method_group") or "General"
+                        _fb_mg = (
+                            _fb_step.get("methodGroup")
+                            or _fb_step.get("method_group")
+                            or "General"
+                        )
                         if _fb_phase not in _fb_phase_groups:
                             _fb_phase_groups[_fb_phase] = {}
                             _fb_phase_order.append(_fb_phase)

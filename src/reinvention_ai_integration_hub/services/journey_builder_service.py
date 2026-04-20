@@ -232,13 +232,26 @@ class JourneyBuilderService:
         Returns ContextBuildResult if context was successfully retrieved and injected,
         or None if retrieval was skipped or failed.
         """
+        logger.info(
+            "[CONTEXT_BUILDER] _retrieve_and_inject called — phase=%s, "
+            "has_subject_token=%s, has_tenant_config=%s",
+            phase.value,
+            subject_token is not None,
+            tenant_config is not None,
+        )
         if not self._context_builder.should_retrieve(phase):
-            logger.debug(
-                "[CONTEXT_BUILDER] Skipping — phase=%s not active", phase.value
+            logger.info(
+                "[CONTEXT_BUILDER] Skipping retrieval — phase=%s not active",
+                phase.value,
             )
             return None
 
         try:
+            logger.info(
+                "[CONTEXT_BUILDER] Calling build_context_with_metadata — phase=%s, msg_count=%d",
+                phase.value,
+                len(request.messages) if request.messages else 0,
+            )
             context_result = await self._context_builder.build_context_with_metadata(
                 messages=request.messages,
                 phase=phase,
@@ -252,15 +265,23 @@ class JourneyBuilderService:
                     request, context_result.formatted_context
                 )
                 logger.info(
-                    "[CONTEXT_BUILDER] Journey context injected — phase=%s, chars=%d, has_sa_plan=%s",
+                    "[CONTEXT_BUILDER] Journey context injected — phase=%s, chars=%d, "
+                    "has_sa_plan=%s, method_one=%s, selected_sa=%s, sa_plan_steps=%d",
                     phase.value,
                     len(context_result.formatted_context),
                     context_result.has_sa_plan,
+                    context_result.method_one_retrieval,
+                    context_result.selected_sa,
+                    len(context_result.sa_plan) if context_result.sa_plan else 0,
                 )
                 return context_result
 
             logger.info(
-                "[CONTEXT_BUILDER] No context returned for phase=%s", phase.value
+                "[CONTEXT_BUILDER] No context returned for phase=%s "
+                "(method_one=%s, has_sa_plan=%s)",
+                phase.value,
+                context_result.method_one_retrieval,
+                context_result.has_sa_plan,
             )
             return None
 
@@ -598,21 +619,35 @@ class JourneyBuilderService:
                 # when the immediately preceding assistant message was a
                 # knowledge-gap prompt (contains the sentinel phrase).
                 _SHORT_AFFIRMATIVES = {
-                    "yes", "yeah", "yep", "yup", "sure", "ok", "okay",
-                    "proceed", "go ahead", "go", "please", "yes please",
-                    "yes go ahead", "do it", "continue",
+                    "yes",
+                    "yeah",
+                    "yep",
+                    "yup",
+                    "sure",
+                    "ok",
+                    "okay",
+                    "proceed",
+                    "go ahead",
+                    "go",
+                    "please",
+                    "yes please",
+                    "yes go ahead",
+                    "do it",
+                    "continue",
                 }
                 _GAP_SENTINEL = "reinvention ai was not able to map your query"
                 _prev_assistant_is_gap = False
                 for _msg in reversed(request.messages):
                     if _msg.role == "assistant" and _msg.content:
-                        _prev_assistant_is_gap = _GAP_SENTINEL in (
-                            _msg.content if isinstance(_msg.content, str) else ""
-                        ).lower()
+                        _prev_assistant_is_gap = (
+                            _GAP_SENTINEL
+                            in (
+                                _msg.content if isinstance(_msg.content, str) else ""
+                            ).lower()
+                        )
                         break
                 _short_affirmative_consent = (
-                    _last_user_lower in _SHORT_AFFIRMATIVES
-                    and _prev_assistant_is_gap
+                    _last_user_lower in _SHORT_AFFIRMATIVES and _prev_assistant_is_gap
                 )
 
                 _is_ai_gap_response = _structured_consent or _short_affirmative_consent
@@ -1170,35 +1205,17 @@ class JourneyBuilderService:
                                         token=_planning_token,
                                     )
 
-                                last_user_msg = next(
-                                    (
-                                        m.content or ""
-                                        for m in reversed(request.messages)
-                                        if m.role == "user"
-                                    ),
-                                    "",
+                                # The LLM classifier already confirmed this is
+                                # a genuine modify intent — always proceed with
+                                # replan.  No regex needed; the user's message
+                                # is forwarded to the LLM which handles it
+                                # naturally (inline instructions or bare rejection).
+                                continue_with_replan = True
+                                _replan_mode = True  # suppress MCP tools in the streaming call below
+                                logger.info(
+                                    "[PLANNING] Workflow %s moved to THINKING for modifications (LLM-confirmed)",
+                                    workflow_id,
                                 )
-                                has_inline_modifications = bool(
-                                    re.search(
-                                        r"\b(add|remove|delete|modify|change|adjust|merge|split|reorder|replace|step|phase|focus)\b",
-                                        last_user_msg.lower(),
-                                    )
-                                )
-
-                                if has_inline_modifications:
-                                    continue_with_replan = True
-                                    _replan_mode = True  # suppress MCP tools in the streaming call below
-                                    logger.info(
-                                        "[PLANNING] Workflow %s moved to THINKING for inline modifications",
-                                        workflow_id,
-                                    )
-                                else:
-                                    reply_text = (
-                                        "Got it — I've moved the workflow back to `THINKING` for revisions.\n\n"
-                                        'Describe the adjustments (e.g. "add a compliance review step", '
-                                        '"merge phases 2 and 3", "focus on AWS Glue instead of DataSync") '
-                                        "and I'll revise the plan for you right away."
-                                    )
 
                             if not continue_with_replan:
                                 yield f"data: {json.dumps({'type': 'content', 'content': reply_text})}\n\n"
@@ -1590,6 +1607,10 @@ class JourneyBuilderService:
                 _is_first_turn = False
                 _wf_persisted = True
                 if _existing_wf_id:
+                    logger.info(
+                        "[LLM_SECTION] Existing workflow found: %s — fetching state",
+                        _existing_wf_id,
+                    )
                     try:
                         _ex_state = await _planning_svc.get_journey_state(
                             tenant_id=_planning_tenant_id,
@@ -1598,6 +1619,12 @@ class JourneyBuilderService:
                         )
                         wf = _state_dict_to_workflow(
                             _ex_state, journey_id=_existing_wf_id
+                        )
+                        logger.info(
+                            "[LLM_SECTION] Workflow %s state=%s, has_plan=%s",
+                            _existing_wf_id,
+                            wf.state.value if wf.state else None,
+                            wf.plan is not None,
                         )
                         if wf.state == WorkflowState.COMPLETE:
                             # Prior journey is done — start a new in-memory planning session.
@@ -1630,7 +1657,12 @@ class JourneyBuilderService:
                             )
                             _wf_persisted = False
                             _is_first_turn = True
-                    except Exception:
+                    except Exception as _wf_ex:
+                        logger.warning(
+                            "[LLM_SECTION] Failed to fetch workflow %s: %s — creating fresh",
+                            _existing_wf_id,
+                            _wf_ex,
+                        )
                         wf = Workflow(
                             id="j-pending",
                             tenant_id=tenant_id,
@@ -1640,6 +1672,10 @@ class JourneyBuilderService:
                         _wf_persisted = False
                         _is_first_turn = True
                 else:
+                    logger.info(
+                        "[LLM_SECTION] No existing workflow — creating fresh (goal='%s')",
+                        goal[:80] if goal else "",
+                    )
                     wf = Workflow(
                         id="j-pending",
                         tenant_id=tenant_id,
@@ -1770,11 +1806,28 @@ class JourneyBuilderService:
                             )
 
                 # ── Context Builder: retrieve journey context from Enterprise Memory ──
+                logger.info(
+                    "[CONTEXT_BUILDER_FLOW] Pre-phase-detect — workflow_id=%s, "
+                    "workflow_state=%s, is_first_turn=%s, replan_mode=%s, "
+                    "wf_has_plan=%s, wf_persisted=%s",
+                    wf.id if wf else None,
+                    wf.state.value if wf and wf.state else None,
+                    _is_first_turn,
+                    _replan_mode,
+                    wf.plan is not None if wf else False,
+                    _wf_persisted,
+                )
                 _journey_phase = detect_journey_phase(
                     is_first_turn=_is_first_turn,
                     replan_mode=_replan_mode,
                     workflow=wf,
                     messages=request.messages,
+                )
+                logger.info(
+                    "[CONTEXT_BUILDER_FLOW] Phase detected=%s — "
+                    "will retrieve context for workflow=%s",
+                    _journey_phase.value,
+                    wf.id if wf else None,
                 )
                 _context_result = None
                 _context_result = await self._retrieve_and_inject_journey_context(
@@ -1784,6 +1837,15 @@ class JourneyBuilderService:
                     tenant_config=tenant_config,
                     transaction_id=transaction_id,
                     product_caller=product_caller,
+                )
+                logger.info(
+                    "[CONTEXT_BUILDER_FLOW] Retrieval complete — phase=%s, "
+                    "has_result=%s, method_one=%s, has_sa_plan=%s, selected_sa=%s",
+                    _journey_phase.value,
+                    _context_result is not None,
+                    _context_result.method_one_retrieval if _context_result else False,
+                    _context_result.has_sa_plan if _context_result else False,
+                    _context_result.selected_sa if _context_result else None,
                 )
 
                 # Emit journey_source event based on whether sa_plan was found
