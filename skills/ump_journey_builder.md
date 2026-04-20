@@ -236,8 +236,8 @@ The EXECUTION_PAYLOAD JSON triggers real backend agent matching. Output as a
 **[IMPORTANT] PLAN SIZE LIMITS:**
 
 - Maximum **5 phases** in any journey plan
-- For **LLM-generated journeys** (no pre-synthesized plan): target **3-5 steps per phase**
-- For **Method One journeys** (pre-synthesized plan): max **5 sub-phases per phase**, max **5 steps per sub-phase** — the 5-5-5 rule
+- For **Method One journeys** (pre-synthesized plan): max **3 sub-phases per phase**, max **2 steps per sub-phase**
+- For **LLM-generated journeys** (no pre-synthesized plan): target **2–3 steps per phase**, max **3 sub-phases per phase**, max **2 steps per sub-phase**
 - If source data exceeds these limits, merge related items to fit
 
 **Field rules:**
@@ -246,7 +246,7 @@ The EXECUTION_PAYLOAD JSON triggers real backend agent matching. Output as a
   `"SubPhase"`, `"Step Name"`, `"Description"`, `"Pre-Requisite"`, `"Execution_Mode"`,
   `"Tool_Chain"`
 - `"Step No."` format: `"Step: N"` (e.g., `"Step: 1"`, `"Step: 3"`)
-- `"SubPhase"`: the method group or logical grouping name this step belongs to (e.g. `"Blueprint"`, `"Design"`, `"Quality Engineering"`, `"Discovery"`, `"Planning"`). Always provide a meaningful SubPhase value for every step.
+- `"SubPhase"`: the method group or logical grouping name this step belongs to (e.g. `"Blueprint"`, `"Design"`, `"Quality Engineering"`, `"Discovery"`, `"Planning"`). Always provide a meaningful SubPhase value for every step. **CRITICAL: the SubPhase name MUST NOT be the same as (or a subset of) the Phase name. For example, if the Phase is `"Phase 2: Architecture & Design"`, the SubPhase MUST NOT be `"Architecture & Design"`. Instead use a specific grouping like `"Technical Blueprint"` or `"Security & Compliance"`. If you cannot think of a distinct grouping, use the Step Name as the SubPhase value. Each step within the same phase SHOULD have a unique SubPhase.**
 - `"Pre-Requisite"`: `null` for Step 1, `"Step: N"` for subsequent steps
 - `Execution_Mode`: `"agent"` (default) or `"mcp"` (when sourced from MCP tool)
 - `Tool_Chain`: empty array `[]` — backend populates at runtime
@@ -815,8 +815,8 @@ All journey plans use the same Phase > Sub-Phase > Steps hierarchy:
 
 (Add Phase 3, Phase 4, Phase 5 sections as needed -- up to 5 phases maximum)
 
-For Method One pre-synthesized journeys: 5-5-5 RULE applies (max 5 phases, 5 sub-phases per phase, 5 steps per sub-phase).
-For LLM-generated journeys: target 3-5 steps per phase, group related steps into meaningful sub-phases.
+For Method One pre-synthesized journeys: max 3 sub-phases per phase, max 2 steps per sub-phase.
+For LLM-generated journeys: target 2–3 steps per phase, max 3 sub-phases per phase, max 2 steps per sub-phase.
 
 When a [PRE-SYNTHESIZED PLAN] is present, copy the hierarchy EXACTLY -- do NOT flatten or re-group.
 

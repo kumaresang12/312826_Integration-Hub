@@ -50,6 +50,35 @@ def _derive_subphase_from_phase(phase_name: str) -> str:
     return name or "General"
 
 
+def _resolve_subphase_name(
+    sub_phase_name: str,
+    phase_name: str,
+    step_name: str = "",
+) -> str:
+    """Return a sub-phase name that never duplicates its parent phase name.
+
+    Strips the common "Phase N:" prefix from both names before comparing so
+    that variants like "Phase 1: Build" vs "Build" are also caught.
+
+    When a duplicate is detected (or sub_phase_name is empty), falls back to
+    *step_name* so every step gets a meaningful, distinct SubPhase.  Only uses
+    the generic "General Activities" as a last resort when step_name is also
+    unavailable.
+    """
+    _strip = lambda s: re.sub(
+        r"^phase\s*\d+[:\-\u2013]?\s*", "", s.strip(), flags=re.IGNORECASE
+    ).strip().lower()
+
+    is_duplicate = (
+        not sub_phase_name.strip()
+        or _strip(sub_phase_name) == _strip(phase_name)
+        or sub_phase_name.strip().lower() == phase_name.strip().lower()
+    )
+    if is_duplicate:
+        return step_name.strip() if step_name and step_name.strip() else "General Activities"
+    return sub_phase_name
+
+
 class WorkflowPlanParser:
     """Parses workflow plans from LLM content and runs agent matching."""
 
@@ -241,30 +270,26 @@ class WorkflowPlanParser:
                 sub_phases: list[PlanSubPhase] = []
                 for sn in sub_names:
                     sp_steps = [t[0] for t in phases[phase_name][sn]]
-                    if sn:
-                        sub_phases.append(PlanSubPhase(sub_phase_name=sn, steps=sp_steps))
-                    else:
-                        # Unnamed sub-group — derive sub-phase name from phase
-                        sub_phases.append(PlanSubPhase(
-                            sub_phase_name=_derive_subphase_from_phase(phase_name),
-                            steps=sp_steps,
-                        ))
+                    first_step_name = sp_steps[0].step_name if sp_steps else ""
+                    resolved_sn = _resolve_subphase_name(sn, phase_name, first_step_name)
+                    sub_phases.append(PlanSubPhase(sub_phase_name=resolved_sn, steps=sp_steps))
                 plan_phases.append(PlanPhase(phase_name=phase_name, sub_phases=sub_phases))
             else:
-                # No named sub-phases — derive sub-phase name from phase
+                # No named sub-phases — use first step name as SubPhase
                 flat_steps = [t[0] for t in phases[phase_name][""]]
+                first_step_name = flat_steps[0].step_name if flat_steps else ""
                 plan_phases.append(PlanPhase(
                     phase_name=phase_name,
                     sub_phases=[PlanSubPhase(
-                        sub_phase_name=_derive_subphase_from_phase(phase_name),
+                        sub_phase_name=_resolve_subphase_name("", phase_name, first_step_name),
                         steps=flat_steps,
                     )],
                 ))
 
         # ── Plan size guardrail: clamp phases, sub-phases, and steps ──────
         MAX_PHASES = 5
-        MAX_SUBPHASES = 5
-        MAX_STEPS_PER_SUBPHASE = 5
+        MAX_SUBPHASES = 3  # max 3 sub-phases per phase (keep total ≤20)
+        MAX_STEPS_PER_SUBPHASE = 2  # max 2 steps per sub-phase
         if len(plan_phases) > MAX_PHASES:
             logger.warning(
                 "[PLAN_PARSER] Clamping %d phases to %d", len(plan_phases), MAX_PHASES,
@@ -365,7 +390,9 @@ class WorkflowPlanParser:
                             steps_array.append(
                                 {
                                     "Phase": phase.phase_name,
-                                    "SubPhase": sub_phase.sub_phase_name,
+                                    "SubPhase": _resolve_subphase_name(
+                                        sub_phase.sub_phase_name, phase.phase_name, task.step_name
+                                    ),
                                     "Step No.": task.step_number or f"Step: {step_counter}",
                                     "Step Name": task.step_name,
                                     "Description": task.step_description or task.step_name,
@@ -380,7 +407,9 @@ class WorkflowPlanParser:
                         steps_array.append(
                             {
                                 "Phase": phase.phase_name,
-                                "SubPhase": _derive_subphase_from_phase(phase.phase_name),
+                                "SubPhase": _resolve_subphase_name(
+                                    "", phase.phase_name, task.step_name
+                                ),
                                 "Step No.": task.step_number or f"Step: {step_counter}",
                                 "Step Name": task.step_name,
                                 "Description": task.step_description or task.step_name,
@@ -735,6 +764,17 @@ class WorkflowPlanParser:
             return None
 
         try:
+            # Resolve duplicate SubPhase names before agent matching.
+            # The LLM often emits the same name for Phase and SubPhase
+            # (e.g. Phase "Phase 2: Architecture & Design", SubPhase
+            # "Architecture & Design").  When a duplicate is detected,
+            # fall back to the Step Name for a meaningful SubPhase.
+            for _step in steps_array:
+                _sp = _step.get("SubPhase") or ""
+                _ph = _step.get("Phase") or ""
+                _sn = _step.get("Step Name") or _step.get("step_name") or ""
+                _step["SubPhase"] = _resolve_subphase_name(_sp, _ph, _sn)
+
             execution_payload = await self.workflow_matching_service.get_serialised_matches_from_json_hybrid(
                 workflow_payload=steps_array,
                 tenant_id=tenant_id,
@@ -1060,12 +1100,12 @@ class WorkflowPlanParser:
                     )
 
             # ========== PHASE 2b: Agent matching ==========
-            # Ensure every step has a SubPhase value before agent matching
+            # Ensure every step has a unique SubPhase value (never same as Phase)
             for _step in plan_steps:
-                if not (_step.get("SubPhase") or "").strip():
-                    _step["SubPhase"] = _derive_subphase_from_phase(
-                        _step.get("Phase", "")
-                    )
+                _sp = (_step.get("SubPhase") or "").strip()
+                _ph = _step.get("Phase", "")
+                _sn = _step.get("Step Name") or _step.get("step_name") or ""
+                _step["SubPhase"] = _resolve_subphase_name(_sp, _ph, _sn)
 
             _exec_payload = await self.workflow_matching_service.get_serialised_matches_from_json_hybrid(
                 workflow_payload=plan_steps,
