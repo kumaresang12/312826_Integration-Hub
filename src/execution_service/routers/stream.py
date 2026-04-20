@@ -13,7 +13,10 @@ from fastapi import APIRouter, Depends, Header, HTTPException
 from fastapi.responses import StreamingResponse
 
 from execution_service.routers.journeys import _get_journey_store
-from execution_service.routers.execute import _get_execution_client
+from execution_service.routers.execute import (
+    _drain_execution_events,
+    _get_execution_client,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -53,7 +56,7 @@ async def stream_journey_events(
 
     async def event_stream():
         """Poll execution workflow events and yield as SSE."""
-        seen_events = 0
+        last_event_index = -1
 
         # Emit initial execution metadata
         metadata = {
@@ -67,16 +70,22 @@ async def stream_journey_events(
         while True:
             await asyncio.sleep(2)
 
-            events = await client.query_execution_events(exec_workflow_id)
-            new_events = events[seen_events:]
-            for event in new_events:
+            events, last_event_index = await _drain_execution_events(
+                client,
+                exec_workflow_id,
+                last_event_index,
+            )
+            for event in events:
                 yield f"data: {json.dumps(event)}\n\n"
-            seen_events = len(events)
 
             status = await client.query_execution_status(exec_workflow_id)
             if status.get("status") in ("success", "failed"):
-                final_events = await client.query_execution_events(exec_workflow_id)
-                for event in final_events[seen_events:]:
+                final_events, last_event_index = await _drain_execution_events(
+                    client,
+                    exec_workflow_id,
+                    last_event_index,
+                )
+                for event in final_events:
                     yield f"data: {json.dumps(event)}\n\n"
                 break
 

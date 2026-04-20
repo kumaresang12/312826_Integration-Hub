@@ -7,6 +7,7 @@ Uses the ``execution`` namespace for clean isolation from JB planning workflows.
 """
 
 import logging
+import os
 import uuid
 from typing import Any
 
@@ -20,6 +21,9 @@ logger = logging.getLogger(__name__)
 EXECUTION_NAMESPACE = "execution"
 JOURNEY_STORE_TASK_QUEUE = "execution-journey-store"
 EXECUTION_TASK_QUEUE_PREFIX = "execution-tasks"
+DEFAULT_QUERY_EVENT_BATCH_SIZE = int(
+    os.getenv("EXECUTOR_TEMPORAL_QUERY_EVENT_BATCH_SIZE", "50")
+)
 
 
 class ExecutionServiceTemporalClient(TemporalClientWrapper):
@@ -259,7 +263,12 @@ class ExecutionServiceTemporalClient(TemporalClientWrapper):
         logger.info(f"Execution workflow started: {exec_workflow_id}")
         return exec_workflow_id
 
-    async def query_execution_events(self, workflow_id: str) -> list[dict[str, Any]]:
+    async def query_execution_events(
+        self,
+        workflow_id: str,
+        after_event_index: int = -1,
+        limit: int = DEFAULT_QUERY_EVENT_BATCH_SIZE,
+    ) -> list[dict[str, Any]]:
         """Query execution workflow for accumulated step events."""
         from execution_service.executor.temporal.workflow import (
             JourneyExecutionWorkflow,
@@ -268,7 +277,10 @@ class ExecutionServiceTemporalClient(TemporalClientWrapper):
         client = self._get_client()
         handle = client.get_workflow_handle(workflow_id)
         try:
-            return await handle.query(JourneyExecutionWorkflow.get_events)
+            return await handle.query(
+                JourneyExecutionWorkflow.get_events,
+                args=[after_event_index, limit],
+            )
         except Exception as e:
             logger.warning(f"Failed to query events for {workflow_id}: {e}")
             return []

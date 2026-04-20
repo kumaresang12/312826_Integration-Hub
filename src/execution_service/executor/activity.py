@@ -138,6 +138,45 @@ def _normalize_hitl_suggestions(raw_suggestions: Any) -> list[dict[str, Any]]:
     return normalized
 
 
+def _sanitize_tool_payload_for_history(
+    payload: Any,
+    tool_schema: dict | None,
+) -> Any:
+    """Remove file/blob content from stored payload history.
+
+    Tool execution should still use the original payload. This helper only
+    redacts the copy that is persisted into tool history for later payload
+    generation.
+    """
+    if payload is None:
+        return None
+
+    try:
+        sanitized = json.loads(json.dumps(payload, default=str, ensure_ascii=False))
+    except Exception:
+        return None
+
+    if not isinstance(sanitized, dict):
+        return sanitized
+
+    file_params = set(_schema_has_file_params(tool_schema or {}))
+    if not file_params:
+        return sanitized
+
+    for param_name in file_params:
+        if param_name in sanitized:
+            original_value = sanitized.get(param_name)
+            redacted: dict[str, Any] = {
+                "_omitted": "file content removed from payload history",
+                "parameter": param_name,
+            }
+            if isinstance(original_value, str):
+                redacted["original_length"] = len(original_value)
+            sanitized[param_name] = redacted
+
+    return sanitized
+
+
 def _estimate_json_size_bytes(value: Any) -> int:
     return len(json.dumps(value, default=str, ensure_ascii=False).encode("utf-8"))
 
@@ -1936,12 +1975,18 @@ class ExecuteStepActivity(Activity):
             # Use preliminary_args (possibly enriched by HITL) as final arguments
             arguments = preliminary_args
             serialized_tool_payload = None
+            history_tool_payload = None
             try:
                 serialized_tool_payload = json.loads(
                     json.dumps(arguments, default=str, ensure_ascii=False)
                 )
+                history_tool_payload = _sanitize_tool_payload_for_history(
+                    serialized_tool_payload,
+                    tool_schema,
+                )
             except Exception:
                 serialized_tool_payload = None
+                history_tool_payload = None
 
             logger.info(
                 f"[MCP-EXEC] Tool {idx + 1}/{len(tool_chain)} '{current_tool}' "
@@ -2034,7 +2079,7 @@ class ExecuteStepActivity(Activity):
                         f"[MCP-EXEC] Pollinations image gen failed (non-fatal): {img_exc}"
                     )
 
-            if current_md.strip() or _prev_raw_result is not None or serialized_tool_payload is not None:
+            if current_md.strip() or _prev_raw_result is not None or history_tool_payload is not None:
                 if current_md.strip():
                     md_sections.append(current_md)
                 chain_context.append(
@@ -2042,16 +2087,16 @@ class ExecuteStepActivity(Activity):
                         current_md,
                         raw_result=result if _prev_raw_result is not None else None,
                         tool_name=current_tool,
-                        tool_payload=serialized_tool_payload,
+                        tool_payload=history_tool_payload,
                     )
                 )
 
                 extra_metadata["tools_executed"].append(current_tool)
-                if serialized_tool_payload is not None:
+                if history_tool_payload is not None:
                     extra_metadata["tool_payload_results"].append(
                         {
                             "tool_name": current_tool,
-                            "payload": serialized_tool_payload,
+                            "payload": history_tool_payload,
                         }
                     )
 
@@ -2084,8 +2129,8 @@ class ExecuteStepActivity(Activity):
                     "tool_output": current_md,
                     "tool_status": "success",
                 }
-                if serialized_tool_payload is not None:
-                    _tool_result_entry["tool_payload"] = serialized_tool_payload
+                if history_tool_payload is not None:
+                    _tool_result_entry["tool_payload"] = history_tool_payload
                 if _prev_raw_result is not None:
                     try:
                         _tool_result_entry["raw_result"] = json.loads(

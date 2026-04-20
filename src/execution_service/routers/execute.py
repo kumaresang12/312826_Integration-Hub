@@ -16,7 +16,10 @@ from fastapi.responses import StreamingResponse
 
 from execution_service.models.requests import ExecuteJourneyRequest
 from execution_service.routers.journeys import _get_journey_store
-from execution_service.core.temporal_client import ExecutionServiceTemporalClient
+from execution_service.core.temporal_client import (
+    DEFAULT_QUERY_EVENT_BATCH_SIZE,
+    ExecutionServiceTemporalClient,
+)
 from execution_service.executor.models import StepEvent
 from execution_service.executor.event_formatter import format_step_event_as_sse
 
@@ -40,6 +43,42 @@ def _get_execution_client() -> ExecutionServiceTemporalClient:
             detail="Temporal executor is not available.",
         )
     return _execution_client
+
+
+def _get_last_event_index(events: list[dict[str, Any]], fallback_index: int) -> int:
+    if not events:
+        return fallback_index
+
+    last_event_index = events[-1].get("event_index")
+    if isinstance(last_event_index, int):
+        return last_event_index
+
+    return fallback_index + len(events)
+
+
+async def _drain_execution_events(
+    client: ExecutionServiceTemporalClient,
+    workflow_id: str,
+    after_event_index: int,
+    limit: int = DEFAULT_QUERY_EVENT_BATCH_SIZE,
+) -> tuple[list[dict[str, Any]], int]:
+    events: list[dict[str, Any]] = []
+    last_event_index = after_event_index
+
+    while True:
+        batch = await client.query_execution_events(
+            workflow_id,
+            after_event_index=last_event_index,
+            limit=limit,
+        )
+        if not batch:
+            return events, last_event_index
+
+        events.extend(batch)
+        last_event_index = _get_last_event_index(batch, last_event_index)
+
+        if len(batch) < limit:
+            return events, last_event_index
 
 
 @router.post("/{journey_id}/execute/stream")
@@ -129,26 +168,32 @@ async def execute_journey_stream(
     # Stream events via SSE polling with proper formatting
     async def event_stream():
         """Poll execution workflow for events, format as canonical SSE, and emit."""
-        seen_events = 0
+        last_event_index = -1
         terminal_states = {"success", "failed", "cancelled"}
 
         while True:
             await asyncio.sleep(2)
 
-            events = await client.query_execution_events(exec_workflow_id)
-            new_events = events[seen_events:]
-            for event in new_events:
+            events, last_event_index = await _drain_execution_events(
+                client,
+                exec_workflow_id,
+                last_event_index,
+            )
+            for event in events:
                 sse_str = _format_event(event, tenant_id)
                 yield sse_str
-            seen_events = len(events)
 
             status = await client.query_execution_status(exec_workflow_id)
             current_status = status.get("status", "running")
 
             if current_status in terminal_states:
                 # Final poll to catch any remaining events
-                final_events = await client.query_execution_events(exec_workflow_id)
-                for event in final_events[seen_events:]:
+                final_events, last_event_index = await _drain_execution_events(
+                    client,
+                    exec_workflow_id,
+                    last_event_index,
+                )
+                for event in final_events:
                     sse_str = _format_event(event, tenant_id)
                     yield sse_str
 
