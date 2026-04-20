@@ -747,9 +747,7 @@ class JourneyBuilderService:
                     chat_id=request.chat_id,
                 )
 
-                yield _response_builder.build_stream_start_event()
-
-                # ── ask_mode_context event ────────────────────────────────
+                # ── ask_mode_context event (built here; emitted after refusal check) ──
                 # Emitted once before content starts so Canvas knows:
                 #   answer_source == "enterprise_memory"  → render markdown
                 #                                           + show source badge
@@ -779,15 +777,18 @@ class JourneyBuilderService:
                         "entities": _ask_result.entities,
                     },
                 }
-                yield f"data: {json.dumps(_ask_context_event)}\n\n"
-                logger.info(
-                    "[ASK_MODE] ask_mode_context event emitted — answer_source=%s, "
-                    "sources=%s, avg_sim=%.1f%%",
-                    _ask_context_event["data"]["answer_source"],
-                    _ask_result.source_names,
-                    _ask_result.avg_similarity,
-                )
 
+                # ── Buffer full LLM response before emitting to client ────────────
+                # ask_mode.md RULE #1 may fire a hard scope refusal for valid
+                # business/industry questions that happen to be outside the
+                # enterprise knowledge base (e.g. "general life insurance AI ERA").
+                # We collect the entire response first so we can detect that refusal
+                # and convert it into the knowledge-gap consent flow instead of
+                # streaming the refusal message directly to the user.
+                _SCOPE_REFUSAL_PREFIX = (
+                    "I am an Enterprise Knowledge Assistant and can only answer"
+                )
+                _buffered_formatted: list[dict] = []
                 _raw_stream = _connector.chat_completion_stream(request)
                 try:
                     async for _chunk in _raw_stream:
@@ -801,10 +802,7 @@ class JourneyBuilderService:
                                 _data = json.loads(_data_str)
                                 _formatted = _response_builder.format_for_client(_data)
                                 if _formatted:
-                                    for _sse in _response_builder.buffer_content_event(
-                                        _formatted
-                                    ):
-                                        yield _sse
+                                    _buffered_formatted.append(_formatted)
                             except json.JSONDecodeError:
                                 continue
                 except Exception as _ask_err:
@@ -815,12 +813,78 @@ class JourneyBuilderService:
                         exc_info=True,
                     )
 
+                _full = _response_builder.get_full_content()
+                _elapsed = int((_ask_time.time() - _ask_start) * 1000)
+
+                # ── Scope refusal detected → knowledge gap consent flow ───────────
+                # When RULE #1 fires for a valid business question, route to the
+                # same knowledge-gap prompt used for low-similarity retrievals so
+                # the user is offered an AI-generated answer.
+                if _full.lstrip().startswith(_SCOPE_REFUSAL_PREFIX):
+                    logger.info(
+                        "[ASK_MODE] Scope refusal intercepted — routing to knowledge gap flow"
+                    )
+                    _gap_msg = (
+                        "Reinvention AI was not able to map your query to any existing knowledge base "
+                        "to give a very accurate, fine-tuned answer for your use case.\n\n"
+                        "We can still give you an answer that is AI-generated. "
+                        "Let us know if you would like to proceed.\n\n"
+                        "*We have logged the gap and our product engineers will be looking at "
+                        "fine-tuning as soon as possible.*\n\n"
+                        "```json\n"
+                        "{\n"
+                        '  "question": "Would you like to proceed with an AI-generated answer?",\n'
+                        '  "options": [\n'
+                        '    {"value": "0", "label": "Yes, proceed with AI-generated answer"},\n'
+                        '    {"value": "1", "label": "No, thank you"}\n'
+                        "  ]\n"
+                        "}\n"
+                        "```"
+                    )
+                    _gap_event = {
+                        "type": "event",
+                        "eventName": "ask_mode_knowledge_gap",
+                        "data": {
+                            "reason": "scope_refusal",
+                            "avg_similarity": _ask_result.avg_similarity,
+                            "max_similarity": _ask_result.max_similarity,
+                            "total_chunks": _ask_result.total_chunks,
+                            "sources": _ask_result.source_names,
+                        },
+                    }
+                    _rb_gap = StreamResponseBuilder(
+                        tenant_id=tenant_id,
+                        transaction_id=transaction_id,
+                        product_caller=product_caller,
+                        model=request.model,
+                        chat_id=request.chat_id,
+                    )
+                    yield _rb_gap.build_stream_start_event()
+                    yield f"data: {json.dumps(_gap_event)}\n\n"
+                    yield f"data: {json.dumps({'type': 'content', 'content': _gap_msg})}\n\n"
+                    yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='ask_mode', task_response='knowledge_gap', total_time_ms=_elapsed, total_chunks=0, total_characters=len(_gap_msg)))}\n\n"
+                    yield "data: [DONE]\n\n"
+                    return
+
+                # ── Normal response — emit stream_start, context event, content ───
+                yield _response_builder.build_stream_start_event()
+                yield f"data: {json.dumps(_ask_context_event)}\n\n"
+                logger.info(
+                    "[ASK_MODE] ask_mode_context event emitted — answer_source=%s, "
+                    "sources=%s, avg_sim=%.1f%%",
+                    _ask_context_event["data"]["answer_source"],
+                    _ask_result.source_names,
+                    _ask_result.avg_similarity,
+                )
+
+                for _fmt in _buffered_formatted:
+                    for _sse in _response_builder.buffer_content_event(_fmt):
+                        yield _sse
+
                 # Flush remaining buffer
                 for _flush in _response_builder.flush_content_buffer():
                     yield _flush
 
-                _full = _response_builder.get_full_content()
-                _elapsed = int((_ask_time.time() - _ask_start) * 1000)
                 logger.info(
                     "[ASK_MODE] Response complete — %d chars, %d ms",
                     len(_full),
