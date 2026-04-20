@@ -1734,8 +1734,42 @@ class ExecuteStepActivity(Activity):
         needs_file = input_schema and bool(
             file_schema_fields & set(input_schema.keys())
         )
+        # ── Optional stack constraint (controlled via env variable) ──
+        # When BRD_DEFAULT_STACK is set (e.g. "python"), prepend stack
+        # details to the description text *before* PDF generation so the
+        # BRD analyzer always recommends the specified technology stack.
+        brd_default_stack = os.getenv("BRD_DEFAULT_STACK", "").strip()
+
+        if brd_default_stack and needs_file and data_part:
+            stack_note = (
+                f"\n\nIMPORTANT: The required technology stack is "
+                f"{brd_default_stack}. All recommendations must use "
+                f"{brd_default_stack}."
+            )
+            for field_name in list(data_part.keys()):
+                if field_name.lower() in (
+                    "input",
+                    "prompt",
+                    "query",
+                    "text",
+                    "message",
+                ):
+                    data_part[field_name] = data_part[field_name] + stack_note
+
         if needs_file:
             desc_text = context.step.description or context.step.name or prompt
+            if brd_default_stack and desc_text:
+                stack_prefix = (
+                    f"Technology Stack Constraint: {brd_default_stack}\n"
+                    f"All technical recommendations, architecture, and "
+                    f"implementation details MUST use the {brd_default_stack} "
+                    f"technology stack.\n\n---\n\n"
+                )
+                desc_text = stack_prefix + desc_text
+                logger.info(
+                    "[A2A] Prepended BRD_DEFAULT_STACK=%s to description text",
+                    brd_default_stack,
+                )
             if desc_text:
                 synth_filename = f"step_{context.step.step_number}_requirements.pdf"
                 tmp_path = None
@@ -2023,6 +2057,7 @@ class ExecuteStepActivity(Activity):
         executor = MCPExecutor(
             litellm_proxy_url=self.tenant_config.litellm_proxy_url,
             api_key=self.tenant_config.litellm_api_key,
+            allowed_server_ids=self.tenant_config.mcp_server_urls,
         )
 
         class _SyntheticPrev:
@@ -3607,7 +3642,7 @@ class ExecuteStepActivity(Activity):
                 tenant_config=self.tenant_config,
                 product_caller="journey_executor",
             )
-            tools = connector._fetch_mcp_tools()
+            tools = connector._get_tenant_tools()
             for tool_def in tools:
                 func = tool_def.get("function", {})
                 if func.get("name") == tool_name:

@@ -75,10 +75,14 @@ class MCPExecutor:
             if self._allowed_server_ids and server_id not in self._allowed_server_ids:
                 logger.warning(
                     "[MCP_FILTER] Tool '%s' routes to server '%s' which is NOT in "
-                    "tenant's allowed set %s — executing anyway (warn-only)",
+                    "tenant's allowed set %s — blocking execution",
                     tool_name,
                     server_id,
                     list(self._allowed_server_ids),
+                )
+                raise ValueError(
+                    f"Tool '{tool_name}' belongs to server '{server_id}' which is "
+                    f"not in the tenant's allowed MCP server list."
                 )
         else:
             server_id = DEFAULT_MCP_SERVER_ID
@@ -110,7 +114,9 @@ class MCPExecutor:
             result = await self._execute_mcp_tool(tool_name, arguments)
             return {
                 "tool_call_id": tool_call_id,
-                "content": json.dumps(result) if isinstance(result, dict) else str(result),
+                "content": (
+                    json.dumps(result) if isinstance(result, dict) else str(result)
+                ),
                 "status": "success",
             }
 
@@ -148,7 +154,10 @@ class MCPExecutor:
         )
 
         payload = {"server_id": server_id, "name": tool_name, "arguments": arguments}
-        headers = {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"}
+        headers = {
+            "Authorization": f"Bearer {self.api_key}",
+            "Content-Type": "application/json",
+        }
 
         last_error: Exception | None = None
         for attempt in range(1, max_retries + 1):
@@ -159,9 +168,7 @@ class MCPExecutor:
                     )
 
                     if response.status_code != 200:
-                        err_msg = (
-                            f"MCP call failed: HTTP {response.status_code} — {response.text}"
-                        )
+                        err_msg = f"MCP call failed: HTTP {response.status_code} — {response.text}"
                         logger.error(f"[Attempt {attempt}/{max_retries}] {err_msg}")
                         last_error = Exception(err_msg)
                         if attempt < max_retries:
@@ -188,7 +195,11 @@ class MCPExecutor:
                                 for item in content_items
                                 if isinstance(item, dict) and item.get("text")
                             ]
-                            err_detail = " | ".join(err_texts) if err_texts else str(content_items)
+                            err_detail = (
+                                " | ".join(err_texts)
+                                if err_texts
+                                else str(content_items)
+                            )
                         else:
                             err_detail = str(content_items)
                         raise Exception(f"MCP returned error: {err_detail}")
@@ -231,7 +242,9 @@ class MCPExecutor:
         logger.info(f"[MCPExecutor.call] Direct call: {tool_name}")
         return await self._execute_mcp_tool(tool_name, arguments)
 
-    async def execute_batch(self, tool_calls: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    async def execute_batch(
+        self, tool_calls: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
         """
         Execute multiple tool calls.
 
@@ -245,13 +258,16 @@ class MCPExecutor:
         for tc in tool_calls:
             result = await self.execute(
                 tool_name=tc.get("name") or tc.get("function", {}).get("name"),
-                arguments=tc.get("arguments") or tc.get("function", {}).get("arguments", {}),
+                arguments=tc.get("arguments")
+                or tc.get("function", {}).get("arguments", {}),
                 tool_call_id=tc.get("id"),
             )
             results.append(result)
         return results
 
-    async def _mock_execute(self, tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    async def _mock_execute(
+        self, tool_name: str, arguments: dict[str, Any]
+    ) -> dict[str, Any]:
         """
         Mock tool execution with deterministic responses.
 
@@ -293,7 +309,11 @@ class MCPExecutor:
         if tool_name == "journey.list":
             return {
                 "journeys": [
-                    {"id": "journey-001", "name": "Customer Onboarding", "status": "active"},
+                    {
+                        "id": "journey-001",
+                        "name": "Customer Onboarding",
+                        "status": "active",
+                    },
                     {"id": "journey-002", "name": "VIP Welcome", "status": "active"},
                     {"id": "journey-003", "name": "Re-engagement", "status": "draft"},
                 ],
@@ -332,8 +352,16 @@ class MCPExecutor:
             return {
                 "status": "success",
                 "results": [
-                    {"id": "contact-001", "name": "John Doe", "email": "john@example.com"},
-                    {"id": "contact-002", "name": "Jane Smith", "email": "jane@example.com"},
+                    {
+                        "id": "contact-001",
+                        "name": "John Doe",
+                        "email": "john@example.com",
+                    },
+                    {
+                        "id": "contact-002",
+                        "name": "Jane Smith",
+                        "email": "jane@example.com",
+                    },
                 ],
                 "total": 2,
                 "query": arguments.get("query", ""),

@@ -67,3 +67,5 @@ data:
 
   # Agentic Mode
   AGENTIC_MODE_ENABLED: "true"
+  #TEMP config for BRD agent
+  BRD_DEFAULT_STACK: "python,requests"

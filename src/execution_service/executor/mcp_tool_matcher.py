@@ -28,28 +28,45 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 # Exact tool names as registered in the MCP servers
-_TAVILY_SEARCH_TOOL = "tavily_search"       # umaptavily
-_CREATIVE_BRIEF_TOOL = "creative-brief"     # umapskills (hyphen, not underscore)
+_TAVILY_SEARCH_TOOL = "tavily_search"  # umaptavily
+_CREATIVE_BRIEF_TOOL = "creative-brief"  # umapskills (hyphen, not underscore)
 
 # Keywords in LLM plan content / step names that indicate a market-research flow.
 _MARKET_RESEARCH_SIGNALS: set[str] = {
-    "market research", "market analysis", "industry analysis",
-    "industry landscape", "competitive analysis", "new venture",
-    "new launch", "product launch", "film production",
-    "market entry", "market opportunity", "sector analysis",
+    "market research",
+    "market analysis",
+    "industry analysis",
+    "industry landscape",
+    "competitive analysis",
+    "new venture",
+    "new launch",
+    "product launch",
+    "film production",
+    "market entry",
+    "market opportunity",
+    "sector analysis",
 }
 
 # First-step keywords that trigger the tavily_search pin.
 _FIRST_STEP_KEYWORDS: set[str] = {
-    "research", "analysis", "landscape", "market", "industry",
-    "competitive", "survey", "study", "trends", "opportunity",
+    "research",
+    "analysis",
+    "landscape",
+    "market",
+    "industry",
+    "competitive",
+    "survey",
+    "study",
+    "trends",
+    "opportunity",
 }
 
 # Last-step keywords that trigger the creative-brief pin.
 # The LLM is instructed to always name the last step "Creative Brief ..."
 # for market-research plans, so "creative" or "brief" is sufficient.
 _LAST_STEP_KEYWORDS: set[str] = {
-    "creative", "brief",
+    "creative",
+    "brief",
 }
 
 
@@ -75,7 +92,9 @@ class MCPToolMatcher:
         Returns ``False`` for Method 1 MCP and standard LLM journey flows.
         """
         text = content.lower()
-        logger.info(f"[MCPToolMatcher] Checking content (len={len(text)}) for market-research signals")
+        logger.info(
+            f"[MCPToolMatcher] Checking content (len={len(text)}) for market-research signals"
+        )
         if any(signal in text for signal in _MARKET_RESEARCH_SIGNALS):
             logger.info("[MCPToolMatcher] Detected market-research plan from content")
             return True
@@ -84,18 +103,25 @@ class MCPToolMatcher:
             # TODO - Market Research UMP - Demo: Enhanced logging for refined journey detection
             # Build combined text from step names and descriptions
             combined = " ".join(
-                f"{s.get('Step Name', '')} {s.get('Description', '')}"
-                for s in steps
+                f"{s.get('Step Name', '')} {s.get('Description', '')}" for s in steps
             ).lower()
-            logger.info(f"[MCPToolMatcher] Steps combined text (first 300 chars): {combined[:300]}...")
-            
+            logger.info(
+                f"[MCPToolMatcher] Steps combined text (first 300 chars): {combined[:300]}..."
+            )
+
             # Check for market-research signals
-            matched_signals = [sig for sig in _MARKET_RESEARCH_SIGNALS if sig in combined]
+            matched_signals = [
+                sig for sig in _MARKET_RESEARCH_SIGNALS if sig in combined
+            ]
             if matched_signals:
-                logger.info(f"[MCPToolMatcher] Detected market-research plan from step data, matched: {matched_signals}")
+                logger.info(
+                    f"[MCPToolMatcher] Detected market-research plan from step data, matched: {matched_signals}"
+                )
                 return True
             else:
-                logger.info(f"[MCPToolMatcher] No market-research signals found in steps")
+                logger.info(
+                    f"[MCPToolMatcher] No market-research signals found in steps"
+                )
 
         logger.info("[MCPToolMatcher] NOT a market-research plan - no signals matched")
         return False
@@ -183,19 +209,28 @@ class MCPToolMatcher:
         primary_param = _find_primary_param(tool_schema)
         if primary_param:
             value = step_description
-            if prev_context and primary_param in ("task", "prompt", "query", "input", "text"):
+            if prev_context and primary_param in (
+                "task",
+                "prompt",
+                "query",
+                "input",
+                "text",
+            ):
                 value = f"{step_description}\n\nContext from previous steps:\n{prev_context}"
             return {primary_param: value}
 
         enriched = step_description
         if prev_context:
-            enriched = f"{step_description}\n\nContext from previous steps:\n{prev_context}"
+            enriched = (
+                f"{step_description}\n\nContext from previous steps:\n{prev_context}"
+            )
         return {"query": enriched}
 
 
 # ======================================================================
 # Internal helpers
 # ======================================================================
+
 
 def _extract_md_from_output(raw: str) -> str:
     """
@@ -206,6 +241,7 @@ def _extract_md_from_output(raw: str) -> str:
     the raw string if it's not JSON.
     """
     import json as _json
+
     if not raw:
         return ""
     try:
@@ -273,19 +309,19 @@ _DYNAMIC_MATCHING_PROMPT = (
     "Workflow steps:\n{steps_section}\n\n"
     "Return ONLY a valid JSON object mapping each step number string to either:\n"
     "- null, or\n"
-    "- an object: {{\"tool_chain\": [\"toolA\", \"toolB\"], \"reason\": \"...\"}}\n"
+    '- an object: {{"tool_chain": ["toolA", "toolB"], "reason": "..."}}\n'
     "The first tool in tool_chain is the primary execution tool.\n"
     "Example:\n"
     "{{\n"
-    "  \"Step: 1\": {{\"tool_chain\": [\"tavily_search\", \"fetch\"], \"reason\": \"research then page retrieval\"}},\n"
-    "  \"Step: 2\": null,\n"
-    "  \"Step: 3\": {{\"tool_chain\": [\"creative-brief\"], \"reason\": \"final brief generation\"}}\n"
+    '  "Step: 1": {{"tool_chain": ["tavily_search", "fetch"], "reason": "research then page retrieval"}},\n'
+    '  "Step: 2": null,\n'
+    '  "Step: 3": {{"tool_chain": ["creative-brief"], "reason": "final brief generation"}}\n'
     "}}\n\n"
     "Respond with JSON only — no explanation, no markdown fences."
 )
 
 _DYNAMIC_SINGLE_STEP_PROMPT = (
-     "You are a tool-routing assistant. Given a list of available MCP tools and a list "
+    "You are a tool-routing assistant. Given a list of available MCP tools and a list "
     "of workflow steps, decide which tools (if any) best fit each step based on the "
     "step's name and description compared to the tool's description.\n\n"
     "Rules:\n"
@@ -302,8 +338,8 @@ _DYNAMIC_SINGLE_STEP_PROMPT = (
     "Step Description: {step_description}\n\n"
     "Return ONLY one valid JSON object in one of these shapes:\n"
     "- null\n"
-    "- {{\"tool_chain\": [\"toolA\", \"toolB\"], \"reason\": \"...\"}}\n"
-    "- {{\"tool_name\": \"toolA\", \"reason\": \"...\"}}\n"
+    '- {{"tool_chain": ["toolA", "toolB"], "reason": "..."}}\n'
+    '- {{"tool_name": "toolA", "reason": "..."}}\n'
     "Respond with JSON only — no explanation, no markdown fences."
 )
 
@@ -345,10 +381,12 @@ class DynamicMCPToolMatcher:
 
         connector = MCPConnector(tenant_config=tenant_config, include_mcp_tools=False)
 
-        # ── Step 1: fetch registered tools (uses module-level cache) ──
-        tools = connector._fetch_mcp_tools()
+        # ── Step 1: fetch tenant-filtered tools (uses module-level cache) ──
+        tools = connector._get_tenant_tools()
         if not tools:
-            logger.info("[DynamicToolMatcher] No MCP tools registered — skipping dynamic matching")
+            logger.info(
+                "[DynamicToolMatcher] No MCP tools registered — skipping dynamic matching"
+            )
             return {}
 
         tool_names = [t["function"]["name"] for t in tools]
@@ -419,7 +457,9 @@ class DynamicMCPToolMatcher:
                         parsed = _json.loads(arr_match.group(1))
                         mapping = _mapping_from_array(parsed)
         except Exception as parse_exc:
-            logger.warning(f"[DynamicToolMatcher] Failed to parse LLM response: {parse_exc}")
+            logger.warning(
+                f"[DynamicToolMatcher] Failed to parse LLM response: {parse_exc}"
+            )
             logger.debug(f"[DynamicToolMatcher] Raw LLM content: {content_text[:500]}")
             mapping = {}
 
@@ -429,10 +469,14 @@ class DynamicMCPToolMatcher:
         for step_no, entry in mapping.items():
             normalized_chain = _normalize_dynamic_chain(entry)
             if not normalized_chain:
-                logger.info(f"[DynamicToolMatcher] '{step_no}' -> no tool (agent/LLM execution)")
+                logger.info(
+                    f"[DynamicToolMatcher] '{step_no}' -> no tool (agent/LLM execution)"
+                )
                 continue
 
-            filtered_chain = [name for name in normalized_chain if name in valid_tool_names]
+            filtered_chain = [
+                name for name in normalized_chain if name in valid_tool_names
+            ]
             if not filtered_chain:
                 logger.info(
                     f"[DynamicToolMatcher] '{step_no}' -> ignored invalid tools {normalized_chain}"
@@ -441,7 +485,9 @@ class DynamicMCPToolMatcher:
 
             resolved_step_no = _resolve_step_no(step_no, step_lookup)
             if not resolved_step_no:
-                logger.info(f"[DynamicToolMatcher] Ignoring unknown step key '{step_no}' from LLM output")
+                logger.info(
+                    f"[DynamicToolMatcher] Ignoring unknown step key '{step_no}' from LLM output"
+                )
                 continue
 
             tool_matches[resolved_step_no] = {
@@ -477,7 +523,9 @@ class DynamicMCPToolMatcher:
 
         # Deterministic fallback when LLM output is empty, malformed, or still produced no usable matches.
         if not tool_matches:
-            logger.info("[DynamicToolMatcher] Semantic matching produced no usable mappings, applying lexical fallback")
+            logger.info(
+                "[DynamicToolMatcher] Semantic matching produced no usable mappings, applying lexical fallback"
+            )
             tool_matches = _fallback_lexical_tool_match(steps, tools)
 
         logger.info(
@@ -526,7 +574,9 @@ class DynamicMCPToolMatcher:
                 if hasattr(choice, "message") and choice.message:
                     content_text = choice.message.content or ""
         except Exception as exc:
-            logger.warning(f"[DynamicToolMatcher] Single-step LLM call failed for {step_no}: {exc}")
+            logger.warning(
+                f"[DynamicToolMatcher] Single-step LLM call failed for {step_no}: {exc}"
+            )
             return None
 
         entry = _parse_single_step_response(content_text)
@@ -647,14 +697,30 @@ def _resolve_step_no(step_key: Any, step_lookup: dict[str, str]) -> str | None:
 def _tokenize(text: str) -> set[str]:
     """Simple lexical tokenizer for fallback matching."""
     stop_words = {
-        "the", "and", "for", "with", "from", "into", "that", "this", "step",
-        "phase", "build", "create", "perform", "execute", "workflow", "journey",
+        "the",
+        "and",
+        "for",
+        "with",
+        "from",
+        "into",
+        "that",
+        "this",
+        "step",
+        "phase",
+        "build",
+        "create",
+        "perform",
+        "execute",
+        "workflow",
+        "journey",
     }
     tokens = set(_re.findall(r"[a-zA-Z][a-zA-Z0-9_-]{2,}", (text or "").lower()))
     return {t for t in tokens if t not in stop_words}
 
 
-def _fallback_lexical_tool_match(steps: list[dict], tools: list[dict]) -> dict[str, dict]:
+def _fallback_lexical_tool_match(
+    steps: list[dict], tools: list[dict]
+) -> dict[str, dict]:
     """
     Fallback matcher using token overlap between step text and tool name/description.
 
@@ -698,9 +764,19 @@ def _fallback_lexical_tool_match(steps: list[dict], tools: list[dict]) -> dict[s
                 chain = [top_tool]
 
         # Add explicit dependent partner tools for common flows when available.
-        if chain and chain[0] == "tavily_search" and "fetch" in tool_names and "fetch" not in chain:
+        if (
+            chain
+            and chain[0] == "tavily_search"
+            and "fetch" in tool_names
+            and "fetch" not in chain
+        ):
             chain.append("fetch")
-        if chain and chain[0] == "creative-brief" and "generateImageUrl" in tool_names and "generateImageUrl" not in chain:
+        if (
+            chain
+            and chain[0] == "creative-brief"
+            and "generateImageUrl" in tool_names
+            and "generateImageUrl" not in chain
+        ):
             chain.append("generateImageUrl")
 
         if chain:
