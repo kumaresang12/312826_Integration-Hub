@@ -586,10 +586,36 @@ class JourneyBuilderService:
                         ).strip()
                         break
 
-                _is_ai_gap_response = _last_user_raw.lower() in (
-                    "0",
-                    "yes, proceed with ai-generated answer",
+                _last_user_lower = _last_user_raw.lower()
+
+                # Structured option button match (exact value or UI-prefixed form)
+                _structured_consent = (
+                    _last_user_lower in ("0", "yes, proceed with ai-generated answer")
+                    or "yes, proceed with ai-generated answer" in _last_user_lower
                 )
+
+                # Short affirmative typed by the user — only treated as consent
+                # when the immediately preceding assistant message was a
+                # knowledge-gap prompt (contains the sentinel phrase).
+                _SHORT_AFFIRMATIVES = {
+                    "yes", "yeah", "yep", "yup", "sure", "ok", "okay",
+                    "proceed", "go ahead", "go", "please", "yes please",
+                    "yes go ahead", "do it", "continue",
+                }
+                _GAP_SENTINEL = "reinvention ai was not able to map your query"
+                _prev_assistant_is_gap = False
+                for _msg in reversed(request.messages):
+                    if _msg.role == "assistant" and _msg.content:
+                        _prev_assistant_is_gap = _GAP_SENTINEL in (
+                            _msg.content if isinstance(_msg.content, str) else ""
+                        ).lower()
+                        break
+                _short_affirmative_consent = (
+                    _last_user_lower in _SHORT_AFFIRMATIVES
+                    and _prev_assistant_is_gap
+                )
+
+                _is_ai_gap_response = _structured_consent or _short_affirmative_consent
 
                 # Inject ask_mode.md skill FIRST — REPLACE any existing system
                 # message entirely so the journey-builder instructions are not
