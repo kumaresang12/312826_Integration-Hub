@@ -2096,6 +2096,7 @@ class JourneyBuilderService:
                         plan_steps=plan_steps,
                         workflow_id=wf.id,
                         tenant_id=tenant_id,
+                        content=_full_content,
                     )
 
                 if wf.state == WorkflowState.THINKING:

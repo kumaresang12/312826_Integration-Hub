@@ -79,6 +79,89 @@ def _resolve_subphase_name(
     return sub_phase_name
 
 
+def _extract_subphases_from_narrative(content: str) -> dict[str, str]:
+    """Extract step-name → SubPhase mapping from the narrative markdown.
+
+    The LLM often writes correct SubPhase names in the narrative as italic
+    text (``*SubPhase Name*``) or as ``### SubPhase Name`` under each Phase
+    heading, but omits them from the JSON array.  This helper recovers the
+    mapping so the SubPhase field can be populated before agent matching.
+
+    Returns a dict:  { lower-cased step name → SubPhase name }
+    """
+    mapping: dict[str, str] = {}
+    current_subphase = ""
+
+    for line in content.split("\n"):
+        stripped = line.strip()
+
+        # Phase header resets the current SubPhase
+        if re.match(r"^(?:#{1,3}\s*)?Phase\s+\d+", stripped, re.IGNORECASE):
+            current_subphase = ""
+            continue
+
+        # SubPhase as italic: *Migration Planning*
+        m = re.match(r"^\*([^*]+)\*$", stripped)
+        if m:
+            current_subphase = m.group(1).strip()
+            continue
+
+        # SubPhase as H3/H4: ### Migration Planning  or  #### Migration Planning
+        m = re.match(r"^#{2,4}\s+(.+)$", stripped)
+        if m and not re.match(r"Phase\s+\d+", m.group(1), re.IGNORECASE):
+            current_subphase = m.group(1).strip()
+            continue
+
+        # Step line: "- Step N: Step Name — description" or "- Step N: Step Name"
+        m = re.match(
+            r"^[-*]\s*(?:\*\*)?Step\s+\d+\s*:\s*(.+?)(?:\s*[—–\-]\s+.*)?(?:\*\*)?$",
+            stripped,
+            re.IGNORECASE,
+        )
+        if m and current_subphase:
+            step_name = m.group(1).strip().rstrip("*").strip()
+            mapping[step_name.lower()] = current_subphase
+
+    return mapping
+
+
+def _populate_subphases_from_narrative(
+    steps_array: list[dict], content: str
+) -> None:
+    """Fill empty/missing SubPhase values in *steps_array* from the narrative.
+
+    Mutates the dicts in-place.  Only overwrites when the current SubPhase is
+    blank or duplicates the Phase name.
+    """
+    narrative_map = _extract_subphases_from_narrative(content)
+    if not narrative_map:
+        return
+
+    _strip_phase = lambda s: re.sub(
+        r"^phase\s*\d+[:\-\u2013]?\s*", "", s.strip(), flags=re.IGNORECASE
+    ).strip().lower()
+
+    for step in steps_array:
+        sp = (step.get("SubPhase") or "").strip()
+        ph = step.get("Phase") or ""
+        sn = step.get("Step Name") or step.get("step_name") or ""
+
+        # Check if SubPhase is empty or duplicates Phase
+        needs_fix = (
+            not sp
+            or _strip_phase(sp) == _strip_phase(ph)
+            or sp.lower() == ph.strip().lower()
+        )
+        if needs_fix and sn:
+            narrative_sp = narrative_map.get(sn.strip().lower())
+            if narrative_sp:
+                step["SubPhase"] = narrative_sp
+                logger.debug(
+                    "[SUBPHASE] Step '%s': SubPhase set from narrative → '%s'",
+                    sn, narrative_sp,
+                )
+
+
 class WorkflowPlanParser:
     """Parses workflow plans from LLM content and runs agent matching."""
 
@@ -179,6 +262,10 @@ class WorkflowPlanParser:
         content: str | None = None,
     ) -> Plan:
         """Convert a raw workflow payload into a Plan and run validation."""
+        # Populate SubPhase from narrative markdown when available
+        if content:
+            _populate_subphases_from_narrative(steps_array, content)
+
         # phases[phase_name][sub_phase_name] = list of (PlanStep, raw_dep_refs)
         phases: dict[str, dict[str, list[tuple[PlanStep, list[str]]]]] = {}
         step_id_by_ref: dict[str, str] = {}
@@ -764,11 +851,13 @@ class WorkflowPlanParser:
             return None
 
         try:
-            # Resolve duplicate SubPhase names before agent matching.
-            # The LLM often emits the same name for Phase and SubPhase
-            # (e.g. Phase "Phase 2: Architecture & Design", SubPhase
-            # "Architecture & Design").  When a duplicate is detected,
-            # fall back to the Step Name for a meaningful SubPhase.
+            # ── Step 1: Populate SubPhase from narrative markdown ──────────
+            # The LLM writes correct SubPhase names in the narrative (e.g.
+            # *Legacy Analysis*) but often omits them from the JSON array.
+            # Extract from narrative first, then fall back to _resolve.
+            _populate_subphases_from_narrative(steps_array, content)
+
+            # ── Step 2: Resolve any remaining duplicates / empties ─────────
             for _step in steps_array:
                 _sp = _step.get("SubPhase") or ""
                 _ph = _step.get("Phase") or ""
@@ -960,7 +1049,8 @@ class WorkflowPlanParser:
         return constructed_response
 
     async def run_agent_matching_and_embed(
-        self, plan_steps: list[dict], workflow_id: str, tenant_id: str
+        self, plan_steps: list[dict], workflow_id: str, tenant_id: str,
+        content: str = "",
     ) -> tuple[dict | None, str | None]:
         """Run agent matching and return (payload_dict, hidden_comment_str)."""
         try:
@@ -1100,7 +1190,9 @@ class WorkflowPlanParser:
                     )
 
             # ========== PHASE 2b: Agent matching ==========
-            # Ensure every step has a unique SubPhase value (never same as Phase)
+            # Populate SubPhase from narrative markdown first, then resolve remaining
+            if content:
+                _populate_subphases_from_narrative(plan_steps, content)
             for _step in plan_steps:
                 _sp = (_step.get("SubPhase") or "").strip()
                 _ph = _step.get("Phase", "")

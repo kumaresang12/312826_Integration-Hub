@@ -190,8 +190,16 @@ class DocumentRetrievalService:
         if not user_messages:
             return ""
 
-        # Use last 5 user messages
-        conversation_text = "\n".join(user_messages[-5:])
+        # Use last 5 user messages — label them so the prompt can distinguish
+        # the latest question from earlier context.
+        recent = user_messages[-5:]
+        labelled: list[str] = []
+        for i, text in enumerate(recent):
+            if i < len(recent) - 1:
+                labelled.append(f"[Earlier] {text}")
+            else:
+                labelled.append(f"[LATEST] {text}")
+        conversation_text = "\n".join(labelled)
 
         # Create the summarization prompt
         prompt = SUMMARIZATION_PROMPT.format(conversation=conversation_text)
