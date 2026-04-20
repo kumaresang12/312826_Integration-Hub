@@ -1522,8 +1522,8 @@ class ContextBuilderService:
     ) -> list[dict]:
         """Use LLM to intelligently condense one phase's steps."""
 
-        # Hard cap: never exceed 5 steps per sub-phase (the 5-5-5 rule)
-        max_steps = min(max_steps, 5)
+        # Hard cap: never exceed 2 steps per sub-phase (max 20 total steps target)
+        max_steps = min(max_steps, 2)
         min_steps = min(min_steps, max_steps)
 
         # Build step list for this phase
@@ -1534,14 +1534,14 @@ class ContextBuilderService:
             ]
         )
 
-        prompt = f"""You are condensing a project phase into {min_steps}-{max_steps} high-level steps.
+        prompt = f"""You are condensing a project phase into {min_steps}–{max_steps} high-level steps following the 5-5-5 rule.
 
 Phase: {phase_name}
 Original steps ({len(steps)} total):
 {steps_text}
 
 Instructions:
-1. Group related steps into {min_steps}-{max_steps} high-level steps
+1. Group related steps into {min_steps}–{max_steps} high-level steps (NEVER exceed {max_steps})
 2. Each condensed step should represent a logical grouping of activities
 3. Use clear, action-oriented step names (3-5 words)
 4. Keep descriptions to 2 sentences max
@@ -1603,10 +1603,12 @@ Return ONLY a JSON array, no other text:
     ) -> list[dict]:
         """Synthesize full journey by processing each phase → methodGroup (subphase) with LLM."""
 
-        # ── 5-5-5 constants ────────────────────────────────────────────────
+        # ── Journey size limits: max 20 total steps ───────────────────────────────
+        # 5 phases × 3 subphases × 2 steps = 30 theoretical max
+        # Typical 3-phase journey: 3 × 3 × 2 = 18 steps
         MAX_PHASES = 5
-        MAX_SUBPHASES_PER_PHASE = 5
-        MAX_STEPS_PER_SUBPHASE = 5
+        MAX_SUBPHASES_PER_PHASE = 3
+        MAX_STEPS_PER_SUBPHASE = 2  # hard cap per sub-phase
 
         # Group by phase, then by methodGroup within each phase
         phase_groups: dict[str, dict[str, list[dict]]] = {}
@@ -1672,16 +1674,8 @@ Return ONLY a JSON array, no other text:
         work_items: list[WorkItem] = []
         for phase_name in phase_order:
             for method_group, steps in phase_groups[phase_name].items():
-                if len(steps) >= 20:
-                    min_steps, max_steps = 4, 5
-                elif len(steps) >= 15:
-                    min_steps, max_steps = 3, 5
-                elif len(steps) >= 8:
-                    min_steps, max_steps = 2, 4
-                else:
-                    min_steps, max_steps = 2, 3
-                # Hard cap: never exceed MAX_STEPS_PER_SUBPHASE
-                max_steps = min(max_steps, MAX_STEPS_PER_SUBPHASE)
+                # Target 1–2 condensed steps per sub-phase to keep total ≤20
+                min_steps, max_steps = 1, MAX_STEPS_PER_SUBPHASE
                 work_items.append((phase_name, method_group, steps, min_steps, max_steps))
 
         # --- Decide which subphases need LLM and which can be passed through ---
@@ -1739,14 +1733,34 @@ Return ONLY a JSON array, no other text:
         step_num = 0
         for idx, (phase_name, method_group, _steps, _min, _max) in enumerate(work_items):
             subphase_condensed = passthrough_results.get(idx) or llm_result_map.get(idx, [])
+            # Sub-phase name must not duplicate the parent phase name.
+            # Strip common prefixes like "Phase N: " before comparing so that
+            # "Phase 1: Discover & Envision" vs "Discover & Envision" also match.
+            # When a duplicate is detected, use the step name instead of a
+            # blanket "General Activities" so every step gets a meaningful SubPhase.
+            _phase_bare = phase_name.strip()
+            _phase_core = re.sub(r"^phase\s*\d+[:\-–]?\s*", "", _phase_bare, flags=re.IGNORECASE).strip()
+            _mg_core = re.sub(r"^phase\s*\d+[:\-–]?\s*", "", method_group, flags=re.IGNORECASE).strip()
+            subphase_is_duplicate = (
+                _mg_core.lower() == _phase_core.lower()
+                or method_group.strip().lower() == _phase_bare.lower()
+            )
+            if subphase_is_duplicate:
+                logger.info(
+                    "[SYNTHESIS] SubPhase '%s' matches Phase '%s' — will use step names as SubPhase",
+                    method_group,
+                    phase_name,
+                )
             for step in subphase_condensed:
                 step_num += 1
+                step_name = step.get("stepName", f"Step {step_num}")
+                resolved_subphase = step_name if subphase_is_duplicate else method_group
                 condensed_journey.append(
                     {
                         "Step No.": f"Step: {step_num}",
                         "Phase": phase_name,
-                        "SubPhase": method_group,
-                        "Step Name": step.get("stepName", f"Step {step_num}"),
+                        "SubPhase": resolved_subphase,
+                        "Step Name": step_name,
                         "Description": step.get("description", ""),
                         "Pre-Requisite": (
                             f"Step: {step_num - 1}" if step_num > 1 else None
