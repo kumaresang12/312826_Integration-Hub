@@ -159,11 +159,9 @@ class JourneyBuilderService:
         # keyed by workflow_id so each workflow has isolated counters.
         self._steps_completed_per_workflow: dict[str, int] = {}
         self._total_payload_steps_per_workflow: dict[str, int] = {}
-        # Active planning workflow per conversation — tracks the workflow_id across
-        # multi-turn messages so subsequent requests can find, approve, execute the
-        # same workflow without needing it embedded in chat content.
-        # Keyed by "{tenant_id}:{conversation_id}" to avoid cross-chat leakage.
-        self._active_planning_workflows: dict[str, str] = {}
+        # NOTE: workflow_id resolution is now fully payload-driven — we scan
+        # the conversation for <!-- workflow_id: j-xxx --> markers.  No in-memory
+        # dict is needed; if no marker is found → new journey.
 
         # Track the journey source ("Method1" or "LLM") per workflow so that
         # the refinement phase can lock to the same source that produced the
@@ -850,7 +848,7 @@ class JourneyBuilderService:
                 # ── Pre-fetch workflow state for state-gated checks ───────────────
                 _prefetch_wf_id = self._extract_workflow_id_from_context(
                     request, tenant_id, request.conversation_id
-                ) or self._active_planning_workflows.get(_skey)
+                )
                 _prefetch_wf_state = None
                 if _prefetch_wf_id:
                     try:
@@ -890,8 +888,7 @@ class JourneyBuilderService:
                     )
                     if explore_resp is not None:
                         if explore_resp == "yes":
-                            # Clear all state for the previous journey to ensure clean slate for new journey
-                            self._active_planning_workflows.pop(_skey, None)
+                            # Clear temporal state for the previous journey to ensure clean slate
                             self._active_temporal_workflows.pop(_skey, None)
                             logger.info(
                                 f"State cleared for session {_skey} - starting fresh journey"
@@ -923,7 +920,7 @@ class JourneyBuilderService:
                 if not _approval_wf_id:
                     _approval_wf_id = self._extract_workflow_id_from_context(
                         request, tenant_id, request.conversation_id
-                    ) or self._active_planning_workflows.get(_skey)
+                    )
                 if _approval_wf_id and _approval_wf_state is None:
                     try:
                         _appr_state_dict = await _planning_svc.get_journey_state(
@@ -1024,14 +1021,6 @@ class JourneyBuilderService:
                     workflow_id = self._extract_workflow_id_from_context(
                         request, tenant_id, request.conversation_id
                     )
-                    if not workflow_id:
-                        workflow_id = self._active_planning_workflows.get(_skey)
-                        if workflow_id:
-                            logger.info(
-                                "[PLANNING] Approval intent detected without workflow_id in "
-                                "conversation; using active session workflow %s",
-                                workflow_id,
-                            )
                     if workflow_id:
                         _emitter = AgentActivityEmitter(workflow_id=workflow_id)
                         continue_with_replan = False
@@ -1318,10 +1307,30 @@ class JourneyBuilderService:
                             (
                                 "→ EXECUTOR (will execute)"
                                 if _exec_unified.is_execute
-                                else "→ SKIP (not execution intent)"
+                                else (
+                                    "→ NEW JOURNEY (clearing stale workflow, falling through to LLM)"
+                                    if _exec_unified.intent == "new_journey"
+                                    else "→ SKIP (not execution intent)"
+                                )
                             ),
                         )
-                        if _exec_unified.is_execute:
+                        # New journey intent — clear stale workflow so a fresh
+                        # one is created downstream.  Skip the execution guard
+                        # entirely and also skip the fallback guard by resetting
+                        # _guard_wf_id so the LLM can generate a new plan.
+                        if _exec_unified.intent == "new_journey":
+                            logger.info(
+                                "[PLANNING] New journey detected at EXEC_GUARD — "
+                                "clearing stale workflow %s from session %s",
+                                _guard_wf_id,
+                                _skey,
+                            )
+                            self._journey_source_map.pop(_guard_wf_id, None)
+                            _guard_wf_id = None
+                            _guard_wf_state = None
+                            _prefetch_wf_id = None
+                            _prefetch_wf_state = None
+                        elif _exec_unified.is_execute:
                             # Auto-approve PLAN_READY workflows when user
                             # expresses execution intent directly (e.g.
                             # "execute the plan" at the Review Gate).
@@ -1668,14 +1677,22 @@ class JourneyBuilderService:
                     messages=request.messages,
                 )
 
-                # Also check _active_planning_workflows in case _guard_wf_id
-                # was not resolved from context (e.g. missing HTML comment).
-                _fallback_wf_id = _guard_wf_id or self._active_planning_workflows.get(
-                    _skey
-                )
+                # When a new journey is detected, clear stale workflow
+                # references so the LLM creates a fresh workflow downstream.
+                if _is_new_goal:
+                    if _guard_wf_id:
+                        logger.info(
+                            "[PLANNING] New journey goal detected — clearing stale "
+                            "workflow %s from session %s",
+                            _guard_wf_id,
+                            _skey,
+                        )
+                        self._journey_source_map.pop(_guard_wf_id, None)
+                        _guard_wf_id = None
+                        _guard_wf_state = None
+
+                _fallback_wf_id = _guard_wf_id
                 if _fallback_wf_id and not _is_new_goal:
-                    # Use already-fetched state when available; only re-fetch
-                    # if we had to fall back to _active_planning_workflows.
                     _fallback_guard_state = _guard_wf_state
                     if _fallback_guard_state is None:
                         try:
@@ -1857,9 +1874,6 @@ class JourneyBuilderService:
                     )
                     _wf_persisted = True
                     _is_first_turn = True
-
-                # Register active workflow — always persisted now.
-                self._active_planning_workflows[_skey] = wf.id
 
                 _emitter = AgentActivityEmitter(workflow_id=wf.id)
 
@@ -2922,7 +2936,7 @@ class JourneyBuilderService:
                     _skey_ns = self._session_key(tenant_id, request.conversation_id)
                     _agentic_store_wf_id = self._extract_workflow_id_from_context(
                         request, tenant_id, request.conversation_id
-                    ) or self._active_planning_workflows.get(_skey_ns)
+                    )
                     if _agentic_store_wf_id:
                         try:
                             await _planning_svc.store_execution_payload(
@@ -3296,13 +3310,8 @@ class JourneyBuilderService:
         tenant_id: str | None = None,
         conversation_id: str | None = None,
     ) -> str | None:
-        """Find the active workflow_id for this request, scoped to the given session."""
-        session_key = (
-            self._session_key(tenant_id, conversation_id) if tenant_id else None
-        )
-        return self._form_extractor.extract_workflow_id_from_context(
-            request, self._active_planning_workflows, session_key=session_key
-        )
+        """Find the active workflow_id by scanning conversation for markers."""
+        return self._form_extractor.extract_workflow_id_from_context(request)
 
     @staticmethod
     def _extract_goal_from_messages(messages: list) -> str:

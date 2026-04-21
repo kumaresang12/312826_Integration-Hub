@@ -551,51 +551,20 @@ class FormMetadataExtractor:
     def extract_workflow_id_from_context(
         self,
         request: ChatCompletionRequest,
-        active_planning_workflows: dict[str, str],
-        session_key: str | None = None,
     ) -> str | None:
         """
-        Find the active workflow_id for this request.
+        Find the active workflow_id for this request by scanning the
+        conversation history for workflow_id markers embedded in assistant
+        messages (e.g. ``<!-- workflow_id: `j-xxx` -->``).
 
-        Checks (in order):
-        1. In-memory session→workflow mapping (fastest, most reliable)
-        2. Conversation history scan for `wf-<hex>` in backticks or HTML comments
-           (only if session has an active workflow in memory)
-
-        session_key is the composite ``tenant_id:conversation_id`` key used to
-        restrict lookups to the current chat session, preventing cross-session
-        workflow ID matches in a shared service instance.
+        Returns the most-recent workflow_id found, or ``None`` if no
+        workflow exists in the conversation (→ new journey).
         """
-        from services.planning_service import PlanningService
 
-        # Strategy 1: Check in-memory mapping — scope to current session only.
-        # If session_key is provided, look up only that session's workflow so we
-        # never accidentally return another session's workflow ID.
-        candidates = (
-            [(session_key, active_planning_workflows[session_key])]
-            if session_key and session_key in active_planning_workflows
-            else list(active_planning_workflows.items())
-        )
-        for tid, wid in candidates:
-            if wid in PlanningService._WORKFLOW_STORE:
-                for msg in reversed(request.messages):
-                    _txt = (
-                        msg.text_content
-                        if hasattr(msg, "text_content")
-                        else (msg.content or "")
-                    )
-                    if msg.role == "assistant" and _txt and wid in _txt:
-                        return wid
-                if any(m.role == "assistant" for m in request.messages):
-                    return wid
-
-        # Strategy 2: Scan conversation for explicit workflow_id markers.
+        # Strategy 1: Scan conversation for explicit workflow_id markers.
         # Supports the current comment tag format:
-        # <!-- workflow_id: `j-8646a107225d` -->
+        #   <!-- workflow_id: `j-8646a107225d` -->
         # and JSON/event payload patterns containing "workflow_id".
-        session_wf_id = (
-            active_planning_workflows.get(session_key) if session_key else None
-        )
         explicit_patterns = [
             re.compile(
                 r"<!--\s*workflow_id\s*:\s*`?([A-Za-z0-9][A-Za-z0-9_-]*)`?\s*-->",
@@ -624,29 +593,21 @@ class FormMetadataExtractor:
                 if not m:
                     continue
                 candidate = m.group(1)
-                # Prefer session-scoped in-memory workflow when available.
-                if session_wf_id:
-                    if candidate == session_wf_id:
-                        return candidate
-                    continue
-                # If no session workflow is currently tracked in memory, accept
-                # explicit tags from conversation history.
                 if candidate.startswith(("j-", "wf-")):
                     return candidate
 
-        # Strategy 3: Legacy pattern scan for wf- IDs in assistant text.
-        if session_wf_id:
-            pattern = re.compile(r"`?(wf-[0-9a-f]{12})`?", re.IGNORECASE)
-            for msg in reversed(request.messages):
-                _txt = (
-                    msg.text_content
-                    if hasattr(msg, "text_content")
-                    else (msg.content or "")
-                )
-                if msg.role == "assistant" and _txt:
-                    m = pattern.search(_txt)
-                    if m and m.group(1) == session_wf_id:
-                        return m.group(1)
+        # Strategy 2: Legacy pattern scan for wf- IDs in assistant text.
+        pattern = re.compile(r"`?(wf-[0-9a-f]{12})`?", re.IGNORECASE)
+        for msg in reversed(request.messages):
+            _txt = (
+                msg.text_content
+                if hasattr(msg, "text_content")
+                else (msg.content or "")
+            )
+            if msg.role == "assistant" and _txt:
+                m = pattern.search(_txt)
+                if m:
+                    return m.group(1)
         return None
 
     @staticmethod
