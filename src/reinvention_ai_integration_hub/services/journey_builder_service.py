@@ -594,122 +594,37 @@ class JourneyBuilderService:
                                 )
                             )
 
-                # ── Detect if this is a "Yes, proceed with AI-generated answer"
-                # response to a prior knowledge-gap prompt.
-                # When the user explicitly consents to an AI answer we skip
-                # enterprise memory retrieval entirely and use a permissive
-                # prompt so the LLM can draw on its own knowledge.
-                _last_user_raw = ""
-                for _msg in reversed(request.messages):
-                    if _msg.role == "user" and _msg.content:
-                        _last_user_raw = (
-                            _msg.content if isinstance(_msg.content, str) else ""
-                        ).strip()
-                        break
-
-                _last_user_lower = _last_user_raw.lower()
-
-                # Structured option button match (exact value or UI-prefixed form)
-                _structured_consent = (
-                    _last_user_lower in ("0", "yes, proceed with ai-generated answer")
-                    or "yes, proceed with ai-generated answer" in _last_user_lower
-                )
-
-                # Short affirmative typed by the user — only treated as consent
-                # when the immediately preceding assistant message was a
-                # knowledge-gap prompt (contains the sentinel phrase).
-                _SHORT_AFFIRMATIVES = {
-                    "yes",
-                    "yeah",
-                    "yep",
-                    "yup",
-                    "sure",
-                    "ok",
-                    "okay",
-                    "proceed",
-                    "go ahead",
-                    "go",
-                    "please",
-                    "yes please",
-                    "yes go ahead",
-                    "do it",
-                    "continue",
-                }
-                _GAP_SENTINEL = "reinvention ai was not able to map your query"
-                _prev_assistant_is_gap = False
-                for _msg in reversed(request.messages):
-                    if _msg.role == "assistant" and _msg.content:
-                        _prev_assistant_is_gap = (
-                            _GAP_SENTINEL
-                            in (
-                                _msg.content if isinstance(_msg.content, str) else ""
-                            ).lower()
-                        )
-                        break
-                _short_affirmative_consent = (
-                    _last_user_lower in _SHORT_AFFIRMATIVES and _prev_assistant_is_gap
-                )
-
-                _is_ai_gap_response = _structured_consent or _short_affirmative_consent
-
-                # Inject ask_mode.md skill FIRST — REPLACE any existing system
-                # message entirely so the journey-builder instructions are not
-                # visible to the model in ask mode.
+                # ── Inject ask_mode.md skill ──────────────────────────────
+                # REPLACE any existing system message entirely so the
+                # journey-builder instructions are not visible to the model
+                # in ask mode.
                 _ask_skill = load_ask_mode_skill()
-                # Remove any existing system messages
                 request.messages = [
                     _msg for _msg in request.messages if _msg.role != "system"
                 ]
+                request.messages.insert(
+                    0, ChatMessage(role="system", content=_ask_skill)
+                )
+                logger.info(
+                    "[ASK_MODE] ask_mode.md skill injected — %d chars",
+                    len(_ask_skill),
+                )
 
-                if _is_ai_gap_response:
-                    # User consented to AI-generated answer: replace restrictive
-                    # enterprise-only skill with a permissive AI assistant prompt
-                    # so the LLM can answer from its general knowledge about
-                    # Accenture Reinvention Console and enterprise solutions.
-                    _ai_gap_prompt = (
-                        "You are an AI assistant for Accenture Reinvention Console. "
-                        "The user has explicitly requested an AI-generated answer "
-                        "because no specific enterprise knowledge base entry was found "
-                        "for their question. "
-                        "Using your knowledge of Accenture solutions, Reinvention Console "
-                        "capabilities, and enterprise technology, provide a helpful and "
-                        "accurate response to the user's most recent substantive question "
-                        "from the conversation history. "
-                        "Be clear, concise, and professionally toned. "
-                        "Do not use emojis or decorative characters."
-                    )
-                    request.messages.insert(
-                        0, ChatMessage(role="system", content=_ai_gap_prompt)
-                    )
-                    _ask_result = AskModeResult()
-                    logger.info(
-                        "[ASK_MODE] Knowledge-gap AI response detected — "
-                        "skipping EM retrieval, using AI assistant prompt"
-                    )
-                else:
-                    request.messages.insert(
-                        0, ChatMessage(role="system", content=_ask_skill)
-                    )
-                    logger.info(
-                        "[ASK_MODE] ask_mode.md skill injected — %d chars",
-                        len(_ask_skill),
-                    )
-
-                    # Retrieve ask-mode context from enterprise memory
-                    _ask_result = await self._context_builder.build_ask_mode_context(
-                        messages=request.messages,
-                        subject_token=subject_token,
-                        transaction_id=transaction_id,
-                        product_caller=product_caller,
-                        tenant_config=tenant_config,
-                    )
+                # Retrieve ask-mode context from enterprise memory
+                _ask_result = await self._context_builder.build_ask_mode_context(
+                    messages=request.messages,
+                    subject_token=subject_token,
+                    transaction_id=transaction_id,
+                    product_caller=product_caller,
+                    tenant_config=tenant_config,
+                )
 
                 # ── Confidence gate: no context or low similarity ─────────
-                # Only applies when a real search was attempted (i.e. actual
-                # user question, not a greeting or confirmation like "hi"/"yes").
-                # When search was NOT attempted, fall through to the LLM with
-                # just the ask_mode.md skill — it handles greetings naturally.
-                # Threshold is configurable via ASK_MODE_MIN_SIMILARITY (default 50%).
+                # When enterprise memory has no matching context or low
+                # confidence, proceed directly to the LLM with just the
+                # ask_mode.md skill (no EM context injected).  The response
+                # will be emitted with journey_source "LLM" so the UI can
+                # badge it accordingly.
                 _ask_min_similarity = float(os.getenv("ASK_MODE_MIN_SIMILARITY", "50"))
                 _search_tried = _ask_result.search_attempted
                 _no_context = _search_tried and not _ask_result.has_context
@@ -725,61 +640,47 @@ class JourneyBuilderService:
                         if _no_context
                         else f"low confidence (avg similarity {_ask_result.avg_similarity:.1f}%)"
                     )
-                    logger.info("[ASK_MODE] Knowledge gap detected — %s", _reason)
-
-                    _gap_msg = (
-                        "Reinvention AI was not able to map your query to any existing knowledge base "
-                        "to give a very accurate, fine-tuned answer for your use case.\n\n"
-                        "We can still give you an answer that is AI-generated. "
-                        "Let us know if you would like to proceed.\n\n"
-                        "*We have logged the gap and our product engineers will be looking at "
-                        "fine-tuning as soon as possible.*\n\n"
-                        "```json\n"
-                        "{\n"
-                        '  "question": "Would you like to proceed with an AI-generated answer?",\n'
-                        '  "options": [\n'
-                        '    {"value": "0", "label": "Yes, proceed with AI-generated answer"},\n'
-                        '    {"value": "1", "label": "No, thank you"}\n'
-                        "  ]\n"
-                        "}\n"
-                        "```"
+                    logger.info(
+                        "[ASK_MODE] No enterprise memory match (%s) — "
+                        "proceeding with LLM-only answer",
+                        _reason,
                     )
-
-                    # Emit a knowledge_gap event for telemetry / UI tracking
-                    _gap_event = {
-                        "type": "event",
-                        "eventName": "ask_mode_knowledge_gap",
-                        "data": {
-                            "reason": _reason,
-                            "avg_similarity": _ask_result.avg_similarity,
-                            "max_similarity": _ask_result.max_similarity,
-                            "total_chunks": _ask_result.total_chunks,
-                            "sources": _ask_result.source_names,
-                        },
-                    }
-
-                    _elapsed = int((_ask_time.time() - _ask_start) * 1000)
-
-                    _response_builder = StreamResponseBuilder(
-                        tenant_id=tenant_id,
-                        transaction_id=transaction_id,
-                        product_caller=product_caller,
-                        model=request.model,
-                        chat_id=request.chat_id,
+                    # Replace the restrictive ask_mode.md skill with a
+                    # permissive prompt so the LLM can answer from its
+                    # general knowledge instead of refusing with RULE #1.
+                    _llm_fallback_prompt = (
+                        "You are an AI assistant for Accenture Reinvention Console. "
+                        "No specific enterprise knowledge base entry was found for "
+                        "the user's question, so answer using your general knowledge "
+                        "about Accenture solutions, Reinvention Console capabilities, "
+                        "enterprise technology, and business topics. "
+                        "You MUST only answer business-related questions — including "
+                        "enterprise products, solutions, assets, industry trends, "
+                        "technology strategies, and professional topics. "
+                        "If the user asks a personal, off-topic, or non-business question "
+                        "(e.g. cooking, weather, entertainment, personal advice), respond: "
+                        "\"I can only assist with business and enterprise-related questions. "
+                        "Please ask a question related to enterprise solutions, products, "
+                        "or services.\" "
+                        "Be clear, concise, and professionally toned. "
+                        "Do not mention that enterprise memory was unavailable. "
+                        "Do not use emojis or decorative characters."
                     )
-                    yield _response_builder.build_stream_start_event()
-                    # Emit journey_source event (uniform with agent mode)
-                    _gap_journey_source = {
-                        "type": "event",
-                        "eventName": "journey_source",
-                        "eventSource": "ARC" if _ask_result.has_context else "LLM",
-                    }
-                    yield f"data: {json.dumps(_gap_journey_source)}\n\n"
-                    yield f"data: {json.dumps(_gap_event)}\n\n"
-                    yield f"data: {json.dumps({'type': 'content', 'content': _gap_msg})}\n\n"
-                    yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='ask_mode', task_response='knowledge_gap', total_time_ms=_elapsed, total_chunks=0, total_characters=len(_gap_msg)))}\n\n"
-                    yield "data: [DONE]\n\n"
-                    return
+                    request.messages = [
+                        _msg for _msg in request.messages if _msg.role != "system"
+                    ]
+                    request.messages.insert(
+                        0, ChatMessage(role="system", content=_llm_fallback_prompt)
+                    )
+                    # Clear the AskModeResult so the downstream path treats
+                    # this as conversational / LLM-only (no EM context injected).
+                    _ask_result = AskModeResult(
+                        search_attempted=True,
+                        avg_similarity=_ask_result.avg_similarity,
+                        max_similarity=_ask_result.max_similarity,
+                        total_chunks=_ask_result.total_chunks,
+                        source_names=_ask_result.source_names,
+                    )
 
                 # Inject EM context into system prompt (only when retrieval succeeded)
                 if _ask_result.has_context:
@@ -829,13 +730,9 @@ class JourneyBuilderService:
                     "eventName": "ask_mode_context",
                     "data": {
                         "answer_source": (
-                            "ai_generated"
-                            if _is_ai_gap_response
-                            else (
-                                "enterprise_memory"
-                                if _ask_result.has_context
-                                else "conversational"
-                            )
+                            "enterprise_memory"
+                            if _ask_result.has_context
+                            else "conversational"
                         ),
                         "search_attempted": _search_tried,
                         "sources": _ask_result.source_names,
@@ -846,16 +743,7 @@ class JourneyBuilderService:
                     },
                 }
 
-                # ── Buffer full LLM response before emitting to client ────────────
-                # ask_mode.md RULE #1 may fire a hard scope refusal for valid
-                # business/industry questions that happen to be outside the
-                # enterprise knowledge base (e.g. "general life insurance AI ERA").
-                # We collect the entire response first so we can detect that refusal
-                # and convert it into the knowledge-gap consent flow instead of
-                # streaming the refusal message directly to the user.
-                _SCOPE_REFUSAL_PREFIX = (
-                    "I am an Enterprise Knowledge Assistant and can only answer"
-                )
+                # ── Stream LLM response ────────────────────────────────────
                 _buffered_formatted: list[dict] = []
                 _raw_stream = _connector.chat_completion_stream(request)
                 try:
@@ -884,66 +772,8 @@ class JourneyBuilderService:
                 _full = _response_builder.get_full_content()
                 _elapsed = int((_ask_time.time() - _ask_start) * 1000)
 
-                # ── Scope refusal detected → knowledge gap consent flow ───────────
-                # When RULE #1 fires for a valid business question, route to the
-                # same knowledge-gap prompt used for low-similarity retrievals so
-                # the user is offered an AI-generated answer.
-                if _full.lstrip().startswith(_SCOPE_REFUSAL_PREFIX):
-                    logger.info(
-                        "[ASK_MODE] Scope refusal intercepted — routing to knowledge gap flow"
-                    )
-                    _gap_msg = (
-                        "Reinvention AI was not able to map your query to any existing knowledge base "
-                        "to give a very accurate, fine-tuned answer for your use case.\n\n"
-                        "We can still give you an answer that is AI-generated. "
-                        "Let us know if you would like to proceed.\n\n"
-                        "*We have logged the gap and our product engineers will be looking at "
-                        "fine-tuning as soon as possible.*\n\n"
-                        "```json\n"
-                        "{\n"
-                        '  "question": "Would you like to proceed with an AI-generated answer?",\n'
-                        '  "options": [\n'
-                        '    {"value": "0", "label": "Yes, proceed with AI-generated answer"},\n'
-                        '    {"value": "1", "label": "No, thank you"}\n'
-                        "  ]\n"
-                        "}\n"
-                        "```"
-                    )
-                    _gap_event = {
-                        "type": "event",
-                        "eventName": "ask_mode_knowledge_gap",
-                        "data": {
-                            "reason": "scope_refusal",
-                            "avg_similarity": _ask_result.avg_similarity,
-                            "max_similarity": _ask_result.max_similarity,
-                            "total_chunks": _ask_result.total_chunks,
-                            "sources": _ask_result.source_names,
-                        },
-                    }
-                    _rb_gap = StreamResponseBuilder(
-                        tenant_id=tenant_id,
-                        transaction_id=transaction_id,
-                        product_caller=product_caller,
-                        model=request.model,
-                        chat_id=request.chat_id,
-                    )
-                    yield _rb_gap.build_stream_start_event()
-                    # Emit journey_source event (uniform with agent mode)
-                    _refusal_journey_source = {
-                        "type": "event",
-                        "eventName": "journey_source",
-                        "eventSource": "ARC" if _ask_result.has_context else "LLM",
-                    }
-                    yield f"data: {json.dumps(_refusal_journey_source)}\n\n"
-                    yield f"data: {json.dumps(_gap_event)}\n\n"
-                    yield f"data: {json.dumps({'type': 'content', 'content': _gap_msg})}\n\n"
-                    yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='ask_mode', task_response='knowledge_gap', total_time_ms=_elapsed, total_chunks=0, total_characters=len(_gap_msg)))}\n\n"
-                    yield "data: [DONE]\n\n"
-                    return
-
-                # ── Normal response — emit stream_start, context event, content ───
+                # ── Emit stream_start, journey_source, context event, content ───
                 yield _response_builder.build_stream_start_event()
-                # Emit journey_source event (uniform with agent mode)
                 _normal_journey_source = {
                     "type": "event",
                     "eventName": "journey_source",
