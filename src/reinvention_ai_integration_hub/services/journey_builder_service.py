@@ -862,45 +862,19 @@ class JourneyBuilderService:
                             _prefetch_wf_id,
                             _pf_err,
                         )
+                logger.info(
+                    "[PPT_GUARD] prefetch_wf_id=%s, prefetch_wf_state=%s",
+                    _prefetch_wf_id,
+                    _prefetch_wf_state.value if _prefetch_wf_state else None,
+                )
 
                 # ── PPT / Explore responses (only after COMPLETE) ─────────────────
                 # These must NOT run at PLAN_READY or APPROVED — otherwise
                 # the LLM misclassifies plan-review answers (e.g. "nope am good")
                 # as PPT/explore responses and hijacks the approval flow.
                 if _prefetch_wf_state == WorkflowState.COMPLETE:
-                    ppt_resp = await self._detect_ppt_response(request, tenant_config)
-                    if ppt_resp is not None:
-                        if ppt_resp == "yes":
-                            ppt_ack = (
-                                "Your presentation deck is being generated! 🎨\n\n"
-                                "It will be ready shortly — we'll compile all key findings, "
-                                "recommendations, and outcomes from each step into a polished deck.\n\n"
-                                "In the meantime, would you like to explore another journey?"
-                            )
-                            yield f"data: {json.dumps({'type': 'ppt_generated', 'workflow_id': self._extract_workflow_id_from_context(request, tenant_id), 'timestamp': datetime.utcnow().isoformat()})}\n\n"
-                        else:
-                            ppt_ack = (
-                                "No problem — skipping the presentation. 👍\n\n"
-                                "Would you like to explore another journey?"
-                            )
-                            yield f"data: {json.dumps({'type': 'ppt_skipped', 'workflow_id': self._extract_workflow_id_from_context(request, tenant_id), 'timestamp': datetime.utcnow().isoformat()})}\n\n"
-
-                        explore_prompt = (
-                            ppt_ack
-                            + "\n\n```json\n"
-                            + "{\n"
-                            + '  "question": "Would you like to explore another journey?",\n'
-                            + '  "options": [\n'
-                            + '    {"value": "0", "label": "Yes, Start New Journey"},\n'
-                            + '    {"value": "1", "label": "No, I\'m Done"}\n'
-                            + "  ]\n"
-                            + "}\n"
-                            + "```"
-                        )
-                        yield f"data: {json.dumps({'type': 'content', 'content': explore_prompt})}\n\n"
-                        yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='ppt_response', task_response=f'ppt_{ppt_resp}', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(explore_prompt)))}\n\n"
-                        yield "data: [DONE]\n\n"
-                        return
+                    # PPT is now auto-emitted at execution completion — no LLM
+                    # detection needed.  Only the explore-journey check remains.
 
                     # ── Explore-journey response (ExploreJourney: yes/no) ─────────
                     explore_resp = await self._detect_explore_journey_response(
@@ -1508,7 +1482,7 @@ class JourneyBuilderService:
                                     yield "data: [DONE]\n\n"
                                     return
 
-                                # ── POST-EXECUTION (success only): PPT offer ──
+                                # ── POST-EXECUTION (success): auto-emit ppt_generated ──
                                 yield _exec_emitter.executing_completed(
                                     total_steps=execution_counts.get("total_steps", 0),
                                 )
@@ -1516,10 +1490,15 @@ class JourneyBuilderService:
 
                                 logger.info(
                                     f"Execution stream complete for tenant: {tenant_id}, "
-                                    f"emitting post-execution PPT offer (STAGE 7)"
+                                    f"auto-emitting ppt_generated event"
                                 )
+                                yield f"data: {json.dumps({'type': 'ppt_generated', 'workflow_id': _guard_wf_id, 'timestamp': datetime.utcnow().isoformat()})}\n\n"
+                                logger.info(
+                                    f"ppt_generated event emitted for workflow: {_guard_wf_id}"
+                                )
+
                                 try:
-                                    await asyncio.sleep(1.5)
+                                    await asyncio.sleep(1.0)
                                     ppt_offer_content = (
                                         "\n\nAll journey steps have been executed successfully! 🎉\n\n"
                                         "```json\n"
@@ -1533,22 +1512,11 @@ class JourneyBuilderService:
                                         "```"
                                     )
                                     yield f"data: {json.dumps({'type': 'content', 'content': ppt_offer_content})}\n\n"
-                                    logger.info(
-                                        f"Post-execution PPT offer emitted for tenant: {tenant_id}"
-                                    )
-                                except Exception as follow_up_error:
+                                except Exception as _ppt_offer_err:
                                     logger.error(
-                                        f"Post-execution PPT offer failed: {follow_up_error}",
+                                        f"Post-execution PPT offer failed: {_ppt_offer_err}",
                                         exc_info=True,
                                     )
-                                    try:
-                                        fallback_event = {
-                                            "type": "content",
-                                            "content": "\n\nAll steps executed successfully! Would you like me to generate a presentation deck?",
-                                        }
-                                        yield f"data: {json.dumps(fallback_event)}\n\n"
-                                    except Exception:
-                                        pass
 
                                 yield "data: [DONE]\n\n"
                                 return
@@ -1709,15 +1677,26 @@ class JourneyBuilderService:
                             wf.plan is not None,
                         )
                         if wf.state == WorkflowState.COMPLETE:
-                            # Prior journey is done — start a new in-memory planning session.
-                            # Persist to execution service only after agent matching payload is ready.
+                            # Prior journey is done — create a new journey in
+                            # execution service immediately (empty payload).
+                            # The payload will be attached later via update.
+                            _new_j = await _planning_svc.create_journey(
+                                tenant_id=_planning_tenant_id,
+                                token=_planning_token,
+                            )
+                            _new_jid = _new_j["journey_id"]
+                            logger.info(
+                                "[PLANNING] Prior workflow %s COMPLETE — created fresh journey %s (empty payload)",
+                                _existing_wf_id,
+                                _new_jid,
+                            )
                             wf = Workflow(
-                                id="j-pending",
+                                id=_new_jid,
                                 tenant_id=tenant_id,
                                 goal=goal,
                                 state=WorkflowState.THINKING,
                             )
-                            _wf_persisted = False
+                            _wf_persisted = True
                             _is_first_turn = True
                         elif (
                             wf.state == WorkflowState.APPROVED
@@ -1731,55 +1710,80 @@ class JourneyBuilderService:
                             # was still approved — execution/review intents were
                             # already handled above; reaching here means the
                             # message is not about the existing plan.
+                            _new_j = await _planning_svc.create_journey(
+                                tenant_id=_planning_tenant_id,
+                                token=_planning_token,
+                            )
+                            _new_jid = _new_j["journey_id"]
                             logger.info(
-                                "[PLANNING] APPROVED workflow %s but new journey goal detected — creating fresh workflow",
+                                "[PLANNING] APPROVED workflow %s but new journey goal — created fresh journey %s",
                                 _existing_wf_id,
+                                _new_jid,
                             )
                             wf = Workflow(
-                                id="j-pending",
+                                id=_new_jid,
                                 tenant_id=tenant_id,
                                 goal=goal,
                                 state=WorkflowState.THINKING,
                             )
-                            _wf_persisted = False
+                            _wf_persisted = True
                             _is_first_turn = True
                     except Exception as _wf_ex:
                         logger.warning(
-                            "[LLM_SECTION] Failed to fetch workflow %s: %s — creating fresh",
+                            "[LLM_SECTION] Failed to fetch workflow %s: %s — creating fresh journey",
                             _existing_wf_id,
                             _wf_ex,
                         )
+                        try:
+                            _new_j = await _planning_svc.create_journey(
+                                tenant_id=_planning_tenant_id,
+                                token=_planning_token,
+                            )
+                            _new_jid = _new_j["journey_id"]
+                        except Exception as _create_ex:
+                            logger.error(
+                                "[LLM_SECTION] Failed to create fresh journey: %s",
+                                _create_ex,
+                            )
+                            raise
                         wf = Workflow(
-                            id="j-pending",
+                            id=_new_jid,
                             tenant_id=tenant_id,
                             goal=goal,
                             state=WorkflowState.THINKING,
                         )
-                        _wf_persisted = False
+                        _wf_persisted = True
                         _is_first_turn = True
                 else:
                     logger.info(
-                        "[LLM_SECTION] No existing workflow — creating fresh (goal='%s')",
+                        "[LLM_SECTION] No existing workflow — creating fresh journey (goal='%s')",
                         goal[:80] if goal else "",
                     )
+                    try:
+                        _new_j = await _planning_svc.create_journey(
+                            tenant_id=_planning_tenant_id,
+                            token=_planning_token,
+                        )
+                        _new_jid = _new_j["journey_id"]
+                    except Exception as _create_ex:
+                        logger.error(
+                            "[LLM_SECTION] Failed to create fresh journey: %s",
+                            _create_ex,
+                        )
+                        raise
                     wf = Workflow(
-                        id="j-pending",
+                        id=_new_jid,
                         tenant_id=tenant_id,
                         goal=goal,
                         state=WorkflowState.THINKING,
                     )
-                    _wf_persisted = False
+                    _wf_persisted = True
                     _is_first_turn = True
 
-                # Register active workflow only after persistence in execution service.
-                if _wf_persisted:
-                    self._active_planning_workflows[_skey] = wf.id
-                else:
-                    self._active_planning_workflows.pop(_skey, None)
+                # Register active workflow — always persisted now.
+                self._active_planning_workflows[_skey] = wf.id
 
-                _emitter = AgentActivityEmitter(
-                    workflow_id=wf.id if _wf_persisted else None
-                )
+                _emitter = AgentActivityEmitter(workflow_id=wf.id)
 
                 # Emit activity events based on conversation stage
                 if wf.state == WorkflowState.THINKING:
@@ -2088,11 +2092,10 @@ class JourneyBuilderService:
 
                 # Inject workflow_id into the streamed content so future
                 # requests can recover it via _extract_workflow_id_from_context.
-                if _wf_persisted:
-                    _wf_id_tag = f"\n<!-- workflow_id: `{wf.id}` -->"
-                    yield _response_builder.format_sse_event(
-                        {"type": "content", "content": _wf_id_tag}
-                    )
+                _wf_id_tag = f"\n<!-- workflow_id: `{wf.id}` -->"
+                yield _response_builder.format_sse_event(
+                    {"type": "content", "content": _wf_id_tag}
+                )
 
                 # ── Post-stream state detection ───────────────────────────────────
                 #
@@ -2206,7 +2209,7 @@ class JourneyBuilderService:
                             logger.warning(
                                 "[PLANNING] Workflow %s — DRAFT plan has hard validation errors "
                                 "(non-blocking at draft stage): %s",
-                                (wf.id if _wf_persisted else "<pending>"),
+                                wf.id,
                                 [
                                     r.message
                                     for r in _draft_validation.validation_results
@@ -2216,14 +2219,14 @@ class JourneyBuilderService:
                         else:
                             logger.info(
                                 "[PLANNING] Workflow %s — DRAFT plan passed validation (%d steps, %d results)",
-                                (wf.id if _wf_persisted else "<pending>"),
+                                wf.id,
                                 len(_plan_steps_current),
                                 len(_draft_validation.validation_results),
                             )
                         logger.info(
                             "[PLANNING] Workflow %s — DRAFT plan (%d steps), "
                             "no existing plan → running agent matching, showing draft, THINKING",
-                            (wf.id if _wf_persisted else "<pending>"),
+                            wf.id,
                             len(_plan_steps_current),
                         )
                         # Attach the validated plan to the workflow to mark draft phase complete
@@ -2232,33 +2235,26 @@ class JourneyBuilderService:
                         _draft_payload, _draft_comment = (
                             await _run_agent_matching_and_embed(_plan_steps_current)
                         )
-                        if _draft_payload and not _wf_persisted:
+                        if _draft_payload:
                             try:
-                                _new_result = await _planning_svc.create_journey(
-                                    tenant_id=_planning_tenant_id,
-                                    matching_payload=_draft_payload,
-                                    token=_planning_token,
-                                )
-                                wf = _state_dict_to_workflow(
-                                    await _planning_svc.get_journey_state(
+                                # Update the already-created journey with the draft payload
+                                _draft_matches = _draft_payload.get("matches", [])
+                                if _draft_matches:
+                                    await _planning_svc.update_journey(
                                         tenant_id=_planning_tenant_id,
-                                        journey_id=_new_result["journey_id"],
+                                        journey_id=wf.id,
+                                        phases=_draft_matches,
                                         token=_planning_token,
-                                    ),
-                                    journey_id=_new_result["journey_id"],
-                                )
-                                _wf_persisted = True
-                                self._active_planning_workflows[_skey] = wf.id
-                                _emitter = AgentActivityEmitter(workflow_id=wf.id)
-                                _wf_id_tag = f"\n<!-- workflow_id: `{wf.id}` -->"
-                                yield _response_builder.format_sse_event(
-                                    {"type": "content", "content": _wf_id_tag}
-                                )
-                            except Exception as _create_exc:
+                                    )
+                                    logger.info(
+                                        "[PLANNING] Workflow %s — draft payload updated via PATCH",
+                                        wf.id,
+                                    )
+                            except Exception as _update_exc:
                                 logger.warning(
-                                    "[PLANNING] Execution service unavailable — "
-                                    "journey not persisted (draft plan still shown): %s",
-                                    _create_exc,
+                                    "[PLANNING] Failed to update journey %s with draft payload: %s",
+                                    wf.id,
+                                    _update_exc,
                                 )
                         if _draft_comment:
                             yield _response_builder.format_sse_event(
@@ -2266,7 +2262,7 @@ class JourneyBuilderService:
                             )
                             logger.info(
                                 "[PLANNING] Workflow %s — draft payload embedded, staying THINKING",
-                                (wf.id if _wf_persisted else "<pending>"),
+                                wf.id,
                             )
                         _eval_phase = EvaluationPhase.INDICATIVE
                         _eval_pending = True
@@ -2332,34 +2328,26 @@ class JourneyBuilderService:
                         _is_review_gate = "Your plan has been approved" in _full_content
 
                         if _final_payload:
-                            if not _wf_persisted:
-                                try:
-                                    _new_result = await _planning_svc.create_journey(
+                            # Update the already-created journey with the final payload
+                            try:
+                                _final_matches = _final_payload.get("matches", [])
+                                if _final_matches:
+                                    await _planning_svc.update_journey(
                                         tenant_id=_planning_tenant_id,
-                                        matching_payload=_final_payload,
+                                        journey_id=wf.id,
+                                        phases=_final_matches,
                                         token=_planning_token,
                                     )
-                                    wf = _state_dict_to_workflow(
-                                        await _planning_svc.get_journey_state(
-                                            tenant_id=_planning_tenant_id,
-                                            journey_id=_new_result["journey_id"],
-                                            token=_planning_token,
-                                        ),
-                                        journey_id=_new_result["journey_id"],
+                                    logger.info(
+                                        "[PLANNING] Workflow %s — final payload updated via PATCH",
+                                        wf.id,
                                     )
-                                    _wf_persisted = True
-                                    self._active_planning_workflows[_skey] = wf.id
-                                    _emitter = AgentActivityEmitter(workflow_id=wf.id)
-                                    _wf_id_tag = f"\n<!-- workflow_id: `{wf.id}` -->"
-                                    yield _response_builder.format_sse_event(
-                                        {"type": "content", "content": _wf_id_tag}
-                                    )
-                                except Exception as _create_exc:
-                                    logger.warning(
-                                        "[PLANNING] Execution service unavailable — "
-                                        "journey not persisted (final plan still shown): %s",
-                                        _create_exc,
-                                    )
+                            except Exception as _update_exc:
+                                logger.warning(
+                                    "[PLANNING] Failed to update journey %s with final payload: %s",
+                                    wf.id,
+                                    _update_exc,
+                                )
 
                             _total_steps = len(_final_payload.get("matches", []))
                             await _planning_svc.attach_plan(
@@ -3084,18 +3072,21 @@ class JourneyBuilderService:
                 yield "data: [DONE]\n\n"
                 return
 
-            # ── POST-EXECUTION (success only): PPT offer ────────
+            # ── POST-EXECUTION (success): auto-emit ppt_generated ────────
             yield _exec_emitter.executing_completed(
                 total_steps=execution_counts.get("total_steps", 0),
             )
             yield _exec_emitter.journey_complete()
 
             logger.info(
-                "Execution stream complete for tenant: %s, emitting PPT offer",
+                "Execution stream complete for tenant: %s, auto-emitting ppt_generated event",
                 tenant_id,
             )
+            yield f"data: {json.dumps({'type': 'ppt_generated', 'workflow_id': journey_id, 'timestamp': datetime.utcnow().isoformat()})}\n\n"
+            logger.info("ppt_generated event emitted for workflow: %s", journey_id)
+
             try:
-                await asyncio.sleep(1.5)
+                await asyncio.sleep(1.0)
                 ppt_offer_content = (
                     "\n\nAll journey steps have been executed successfully! 🎉\n\n"
                     "```json\n"
@@ -3109,20 +3100,10 @@ class JourneyBuilderService:
                     "```"
                 )
                 yield f"data: {json.dumps({'type': 'content', 'content': ppt_offer_content})}\n\n"
-            except Exception as _ppt_err:
-                logger.error("PPT offer failed: %s", _ppt_err, exc_info=True)
-                try:
-                    fallback_content = (
-                        "\n\nAll steps executed successfully! "
-                        "Would you like me to generate a presentation deck?"
-                    )
-                    fallback_event = {
-                        "type": "content",
-                        "content": fallback_content,
-                    }
-                    yield f"data: {json.dumps(fallback_event)}\n\n"
-                except Exception:
-                    pass
+            except Exception as _ppt_offer_err:
+                logger.error(
+                    "Post-execution PPT offer failed: %s", _ppt_offer_err, exc_info=True
+                )
 
             yield "data: [DONE]\n\n"
 

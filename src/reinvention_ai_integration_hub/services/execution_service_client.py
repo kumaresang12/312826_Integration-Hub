@@ -67,7 +67,11 @@ class ExecutionServiceClient:
         matching_payload: dict[str, Any] | None = None,
         token: str | None = None,
     ) -> dict[str, Any]:
-        """POST /v1/journeys — create a new journey."""
+        """POST /v1/journeys — create a new journey.
+
+        Can be called with no phases/payload to reserve a journey ID upfront.
+        The payload can be attached later via ``update_journey()``.
+        """
         body: dict[str, Any] = {}
         if phases:
             body["phases"] = phases
@@ -84,6 +88,9 @@ class ExecutionServiceClient:
                 body["phases"] = matches
             else:
                 body["matching_payload"] = matching_payload
+        else:
+            # Empty payload — reserve journey ID only
+            body["phases"] = []
 
         client = await self._get_client()
         resp = await client.post(
@@ -180,17 +187,34 @@ class ExecutionServiceClient:
             body["presigned_url"] = presigned_url
 
         client = await self._get_client()
-        async with client.stream(
-            "POST",
-            f"/v1/journeys/{journey_id}/execute/stream",
-            json=body or None,
-            headers=self._headers(tenant_id, token),
-            timeout=httpx.Timeout(1800.0, connect=10.0),
-        ) as resp:
-            resp.raise_for_status()
-            async for line in resp.aiter_lines():
-                if line:
-                    yield line + "\n"
+        try:
+            async with client.stream(
+                "POST",
+                f"/v1/journeys/{journey_id}/execute/stream",
+                json=body or None,
+                headers=self._headers(tenant_id, token),
+                timeout=httpx.Timeout(1800.0, connect=10.0),
+            ) as resp:
+                resp.raise_for_status()
+                async for line in resp.aiter_lines():
+                    if line:
+                        yield line + "\n"
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 409:
+                # Journey already executing — attach to the running stream
+                logger.warning(
+                    "[EXEC_CLIENT] 409 Conflict for journey %s — "
+                    "attaching to running execution stream",
+                    journey_id,
+                )
+                async for line in self.stream_journey_events(
+                    tenant_id=tenant_id,
+                    journey_id=journey_id,
+                    token=token,
+                ):
+                    yield line
+            else:
+                raise
 
     async def stream_journey_events(
         self,

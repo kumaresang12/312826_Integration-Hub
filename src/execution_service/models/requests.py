@@ -8,11 +8,11 @@ from pydantic import BaseModel, Field
 
 
 class CreateJourneyRequest(BaseModel):
-    """POST /v1/journeys — Create a new journey with payload."""
+    """POST /v1/journeys — Create a new journey with optional payload."""
 
     phases: list[dict[str, Any]] = Field(
-        ...,
-        description="Journey phases with steps, agents, skills, and dependencies",
+        default_factory=list,
+        description="Journey phases with steps, agents, skills, and dependencies. Empty for initial creation.",
     )
 
 
