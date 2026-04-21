@@ -545,7 +545,23 @@ class JourneyBuilderService:
                             yield f"data: {json.dumps(ack)}\n\n"
                             return
                     except Exception as _hitl_err:
-                        logger.warning(f"HITL: approval signal failed: {_hitl_err}")
+                        logger.error(
+                            "HITL: approval signal failed: %s",
+                            _hitl_err,
+                            exc_info=True,
+                        )
+                        _hitl_detail = str(_hitl_err)
+                        try:
+                            import httpx as _httpx
+
+                            if isinstance(_hitl_err, _httpx.HTTPStatusError):
+                                _hitl_detail = _hitl_err.response.text or _hitl_detail
+                        except Exception:
+                            pass
+                        err_msg = f"Failed to record step decision: {_hitl_detail}. Please try again."
+                        yield f"data: {json.dumps({'type': 'content', 'content': err_msg})}\n\n"
+                        yield "data: [DONE]\n\n"
+                        return
 
             # ── Ask Mode: simple Q&A from enterprise memory ──────────────────
             # When ask_mode=True the entire journey planning pipeline is bypassed.
@@ -659,9 +675,9 @@ class JourneyBuilderService:
                         "technology strategies, and professional topics. "
                         "If the user asks a personal, off-topic, or non-business question "
                         "(e.g. cooking, weather, entertainment, personal advice), respond: "
-                        "\"I can only assist with business and enterprise-related questions. "
+                        '"I can only assist with business and enterprise-related questions. '
                         "Please ask a question related to enterprise solutions, products, "
-                        "or services.\" "
+                        'or services." '
                         "Be clear, concise, and professionally toned. "
                         "Do not mention that enterprise memory was unavailable. "
                         "Do not use emojis or decorative characters."
@@ -825,77 +841,108 @@ class JourneyBuilderService:
                 # (no separate clarification handler needed — user answers flow through
                 # the normal LLM streaming path at the end of this block)
 
-                # ── PPT generation response (GeneratePPT: yes/no after COMPLETE) ──
-                ppt_resp = self._detect_ppt_response(request)
-                if ppt_resp is not None:
-                    if ppt_resp == "yes":
-                        ppt_ack = (
-                            "Your presentation deck is being generated! 🎨\n\n"
-                            "It will be ready shortly — we'll compile all key findings, "
-                            "recommendations, and outcomes from each step into a polished deck.\n\n"
-                            "In the meantime, would you like to explore another journey?"
+                # ── Pre-fetch workflow state for state-gated checks ───────────────
+                _prefetch_wf_id = self._extract_workflow_id_from_context(
+                    request, tenant_id, request.conversation_id
+                ) or self._active_planning_workflows.get(_skey)
+                _prefetch_wf_state = None
+                if _prefetch_wf_id:
+                    try:
+                        _pf_state_dict = await _planning_svc.get_journey_state(
+                            tenant_id=_planning_tenant_id,
+                            journey_id=_prefetch_wf_id,
+                            token=_planning_token,
                         )
-                        yield f"data: {json.dumps({'type': 'ppt_generated', 'workflow_id': self._extract_workflow_id_from_context(request, tenant_id), 'timestamp': datetime.utcnow().isoformat()})}\n\n"
-                    else:
-                        ppt_ack = (
-                            "No problem — skipping the presentation. 👍\n\n"
-                            "Would you like to explore another journey?"
+                        _prefetch_wf_state = _state_dict_to_workflow(
+                            _pf_state_dict, journey_id=_prefetch_wf_id
+                        ).state
+                    except Exception as _pf_err:
+                        logger.debug(
+                            "[PLANNING] Pre-fetch state check failed for %s: %s",
+                            _prefetch_wf_id,
+                            _pf_err,
                         )
-                        yield f"data: {json.dumps({'type': 'ppt_skipped', 'workflow_id': self._extract_workflow_id_from_context(request, tenant_id), 'timestamp': datetime.utcnow().isoformat()})}\n\n"
 
-                    explore_prompt = (
-                        ppt_ack
-                        + "\n\n```json\n"
-                        + "{\n"
-                        + '  "question": "Would you like to explore another journey?",\n'
-                        + '  "options": [\n'
-                        + '    {"value": "0", "label": "Yes, Start New Journey"},\n'
-                        + '    {"value": "1", "label": "No, I\'m Done"}\n'
-                        + "  ]\n"
-                        + "}\n"
-                        + "```"
+                # ── PPT / Explore responses (only after COMPLETE) ─────────────────
+                # These must NOT run at PLAN_READY or APPROVED — otherwise
+                # the LLM misclassifies plan-review answers (e.g. "nope am good")
+                # as PPT/explore responses and hijacks the approval flow.
+                if _prefetch_wf_state == WorkflowState.COMPLETE:
+                    ppt_resp = await self._detect_ppt_response(request, tenant_config)
+                    if ppt_resp is not None:
+                        if ppt_resp == "yes":
+                            ppt_ack = (
+                                "Your presentation deck is being generated! 🎨\n\n"
+                                "It will be ready shortly — we'll compile all key findings, "
+                                "recommendations, and outcomes from each step into a polished deck.\n\n"
+                                "In the meantime, would you like to explore another journey?"
+                            )
+                            yield f"data: {json.dumps({'type': 'ppt_generated', 'workflow_id': self._extract_workflow_id_from_context(request, tenant_id), 'timestamp': datetime.utcnow().isoformat()})}\n\n"
+                        else:
+                            ppt_ack = (
+                                "No problem — skipping the presentation. 👍\n\n"
+                                "Would you like to explore another journey?"
+                            )
+                            yield f"data: {json.dumps({'type': 'ppt_skipped', 'workflow_id': self._extract_workflow_id_from_context(request, tenant_id), 'timestamp': datetime.utcnow().isoformat()})}\n\n"
+
+                        explore_prompt = (
+                            ppt_ack
+                            + "\n\n```json\n"
+                            + "{\n"
+                            + '  "question": "Would you like to explore another journey?",\n'
+                            + '  "options": [\n'
+                            + '    {"value": "0", "label": "Yes, Start New Journey"},\n'
+                            + '    {"value": "1", "label": "No, I\'m Done"}\n'
+                            + "  ]\n"
+                            + "}\n"
+                            + "```"
+                        )
+                        yield f"data: {json.dumps({'type': 'content', 'content': explore_prompt})}\n\n"
+                        yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='ppt_response', task_response=f'ppt_{ppt_resp}', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(explore_prompt)))}\n\n"
+                        yield "data: [DONE]\n\n"
+                        return
+
+                    # ── Explore-journey response (ExploreJourney: yes/no) ─────────
+                    explore_resp = await self._detect_explore_journey_response(
+                        request, tenant_config
                     )
-                    yield f"data: {json.dumps({'type': 'content', 'content': explore_prompt})}\n\n"
-                    yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='ppt_response', task_response=f'ppt_{ppt_resp}', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(explore_prompt)))}\n\n"
-                    yield "data: [DONE]\n\n"
-                    return
+                    if explore_resp is not None:
+                        if explore_resp == "yes":
+                            # Clear all state for the previous journey to ensure clean slate for new journey
+                            self._active_planning_workflows.pop(_skey, None)
+                            self._active_temporal_workflows.pop(_skey, None)
+                            logger.info(
+                                f"State cleared for session {_skey} - starting fresh journey"
+                            )
 
-                # ── Explore-journey response (ExploreJourney: yes/no) ─────────────
-                explore_resp = self._detect_explore_journey_response(request)
-                if explore_resp is not None:
-                    if explore_resp == "yes":
-                        # Clear all state for the previous journey to ensure clean slate for new journey
-                        self._active_planning_workflows.pop(_skey, None)
-                        self._active_temporal_workflows.pop(_skey, None)
-                        logger.info(
-                            f"State cleared for session {_skey} - starting fresh journey"
-                        )
-
-                        reply = (
-                            "Great! I'm ready for your next challenge. 🚀\n\n"
-                            "Tell me about the transformation or initiative you'd like to tackle "
-                            "and I'll build a new plan for you."
-                        )
-                    else:
-                        reply = (
-                            "Understood — wrapping up here. ✅\n\n"
-                            "It's been great working through this journey with you! "
-                            "Come back any time you're ready to tackle the next one."
-                        )
-                    yield f"data: {json.dumps({'type': 'content', 'content': reply})}\n\n"
-                    yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='explore_journey', task_response=f'explore_{explore_resp}', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(reply)))}\n\n"
-                    yield "data: [DONE]\n\n"
-                    return
+                            reply = (
+                                "Great! I'm ready for your next challenge. 🚀\n\n"
+                                "Tell me about the transformation or initiative you'd like to tackle "
+                                "and I'll build a new plan for you."
+                            )
+                        else:
+                            reply = (
+                                "Understood — wrapping up here. ✅\n\n"
+                                "It's been great working through this journey with you! "
+                                "Come back any time you're ready to tackle the next one."
+                            )
+                        yield f"data: {json.dumps({'type': 'content', 'content': reply})}\n\n"
+                        yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='explore_journey', task_response=f'explore_{explore_resp}', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(reply)))}\n\n"
+                        yield "data: [DONE]\n\n"
+                        return
 
                 # ── Approval / modification request for an existing workflow ───────
                 # Only attempt approval detection when the active workflow is PLAN_READY.
                 # During THINKING, any user message (including form responses) should
                 # flow through to context gathering — never fire approval logic.
-                _approval_wf_id = self._extract_workflow_id_from_context(
-                    request, tenant_id, request.conversation_id
-                ) or self._active_planning_workflows.get(_skey)
-                _approval_wf_state = None
-                if _approval_wf_id:
+                # Reuse the pre-fetched workflow state to avoid redundant HTTP calls.
+                _approval_wf_id = _prefetch_wf_id
+                _approval_wf_state = _prefetch_wf_state
+                if not _approval_wf_id:
+                    _approval_wf_id = self._extract_workflow_id_from_context(
+                        request, tenant_id, request.conversation_id
+                    ) or self._active_planning_workflows.get(_skey)
+                if _approval_wf_id and _approval_wf_state is None:
                     try:
                         _appr_state_dict = await _planning_svc.get_journey_state(
                             tenant_id=_planning_tenant_id,
@@ -905,8 +952,43 @@ class JourneyBuilderService:
                         _approval_wf_state = _state_dict_to_workflow(
                             _appr_state_dict, journey_id=_approval_wf_id
                         ).state
-                    except Exception:
-                        pass
+                    except Exception as _appr_lookup_err:
+                        # Surface HTTP errors so approval intent is not silently skipped.
+                        _appr_is_http = False
+                        try:
+                            import httpx as _httpx
+
+                            _appr_is_http = isinstance(
+                                _appr_lookup_err, _httpx.HTTPStatusError
+                            )
+                        except Exception:
+                            pass
+                        if _appr_is_http:
+                            logger.error(
+                                "[PLANNING] Workflow state lookup failed for %s: %s",
+                                _approval_wf_id,
+                                _appr_lookup_err,
+                                exc_info=True,
+                            )
+                            _appr_detail = getattr(
+                                getattr(_appr_lookup_err, "response", None),
+                                "text",
+                                str(_appr_lookup_err),
+                            )
+                            err_msg = (
+                                f"Unable to check workflow state: {_appr_detail}. "
+                                "Please try again."
+                            )
+                            yield f"data: {json.dumps({'type': 'content', 'content': err_msg})}\n\n"
+                            yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=False, task_name='planning', task_response='error', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(err_msg)))}\n\n"
+                            yield "data: [DONE]\n\n"
+                            return
+                        # Non-HTTP (WorkflowNotFoundError, etc.) — safe to skip
+                        logger.debug(
+                            "[PLANNING] Approval state lookup skipped for %s: %s",
+                            _approval_wf_id,
+                            _appr_lookup_err,
+                        )
 
                 # Single unified LLM call replaces the old separate
                 # detect_plan_approval_intent + detect_execution_intent sequence.
@@ -1123,325 +1205,474 @@ class JourneyBuilderService:
                 # PLAN_READY message is classified as approve / modify / execute.
                 # If we still reach here with PLAN_READY (edge case), safety-net
                 # approve so the user can proceed rather than silently losing state.
-                _guard_wf_id = self._extract_workflow_id_from_context(
-                    request, tenant_id, request.conversation_id
-                ) or self._active_planning_workflows.get(_skey)
-                if _guard_wf_id:
+                # Reuse pre-fetched workflow ID and state — always from execution service.
+                _guard_wf_id = _prefetch_wf_id
+                _guard_wf_state = _prefetch_wf_state
+                if _guard_wf_id and _guard_wf_state == WorkflowState.PLAN_READY:
                     try:
-                        _guard_wf = _state_dict_to_workflow(
+                        logger.info(
+                            "[PLANNING] PLAN_READY workflow %s — safety-net approving "
+                            "(deterministic gate should have caught this)",
+                            _guard_wf_id,
+                        )
+                        await _planning_svc.approve_plan(
+                            tenant_id=_planning_tenant_id,
+                            journey_id=_guard_wf_id,
+                            token=_planning_token,
+                        )
+                        # Re-fetch state after approve to keep _guard_wf_state current
+                        _guard_wf_state = _state_dict_to_workflow(
                             await _planning_svc.get_journey_state(
                                 tenant_id=_planning_tenant_id,
                                 journey_id=_guard_wf_id,
                                 token=_planning_token,
                             ),
                             journey_id=_guard_wf_id,
-                        )
-                        if _guard_wf.state == WorkflowState.PLAN_READY:
-                            logger.info(
-                                "[PLANNING] PLAN_READY workflow %s — safety-net approving "
-                                "(deterministic gate should have caught this)",
+                        ).state
+                    except Exception as _safety_net_err:
+                        # Surface HTTP errors so the user sees why approval failed
+                        # instead of silently falling through to LLM.
+                        _is_http = False
+                        try:
+                            import httpx as _httpx
+
+                            _is_http = isinstance(
+                                _safety_net_err, _httpx.HTTPStatusError
+                            )
+                        except Exception:
+                            pass
+                        if _is_http:
+                            logger.error(
+                                "[PLANNING] Safety-net approve HTTP error for %s: %s",
                                 _guard_wf_id,
+                                _safety_net_err,
+                                exc_info=True,
                             )
-                            await _planning_svc.approve_plan(
-                                tenant_id=_planning_tenant_id,
-                                journey_id=_guard_wf_id,
-                                token=_planning_token,
+                            _sn_detail = getattr(
+                                getattr(_safety_net_err, "response", None),
+                                "text",
+                                str(_safety_net_err),
                             )
-                    except Exception:
-                        pass  # workflow not found or wrong state — fall through
+                            err_msg = f"Failed to approve plan: {_sn_detail}. Please try again."
+                            yield f"data: {json.dumps({'type': 'content', 'content': err_msg})}\n\n"
+                            yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=False, task_name='planning', task_response='error', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(err_msg)))}\n\n"
+                            yield "data: [DONE]\n\n"
+                            return
+                        # Non-HTTP (workflow not found, wrong state) — safe to fall through
+                        logger.debug(
+                            "[PLANNING] Safety-net approve skipped for %s: %s",
+                            _guard_wf_id,
+                            _safety_net_err,
+                        )
 
                 # ── Guard: APPROVED (or PLAN_READY) + execution intent ──────────────
                 # If the workflow is already approved and the user expresses execution intent,
                 # route straight to the executor — never silently create a new plan.
                 # Also handles PLAN_READY: if the user says "execute" at the Review Gate,
                 # auto-approve first then proceed to execution in a single turn.
-                if _guard_wf_id:
+                # Reuse _guard_wf_state (from execution service) — no redundant fetch.
+                if _guard_wf_id and _guard_wf_state in (
+                    WorkflowState.APPROVED,
+                    WorkflowState.PLAN_READY,
+                ):
                     try:
-                        _exec_guard_wf = _state_dict_to_workflow(
-                            await _planning_svc.get_journey_state(
-                                tenant_id=_planning_tenant_id,
-                                journey_id=_guard_wf_id,
-                                token=_planning_token,
-                            ),
-                            journey_id=_guard_wf_id,
-                        )
-                        if _exec_guard_wf.state in (
-                            WorkflowState.APPROVED,
-                            WorkflowState.PLAN_READY,
-                        ):
-                            # Re-use unified result from the PLAN_READY block above if
-                            # available; otherwise make a single classify_intent call.
-                            _exec_unified = (
-                                _unified
-                                if _unified is not None
-                                else (
-                                    await self._classify_intent(
-                                        request,
-                                        tenant_config,
-                                        workflow_state=_exec_guard_wf.state.value,
-                                    )
+                        # Re-use unified result from the PLAN_READY block above if
+                        # available; otherwise make a single classify_intent call.
+                        _exec_unified = (
+                            _unified
+                            if _unified is not None
+                            else (
+                                await self._classify_intent(
+                                    request,
+                                    tenant_config,
+                                    workflow_state=_guard_wf_state.value,
                                 )
                             )
-                            if _exec_unified.is_execute:
-                                # Auto-approve PLAN_READY workflows when user
-                                # expresses execution intent directly (e.g.
-                                # "execute the plan" at the Review Gate).
-                                if _exec_guard_wf.state == WorkflowState.PLAN_READY:
+                        )
+                        if _exec_unified.is_execute:
+                            # Auto-approve PLAN_READY workflows when user
+                            # expresses execution intent directly (e.g.
+                            # "execute the plan" at the Review Gate).
+                            if _guard_wf_state == WorkflowState.PLAN_READY:
+                                try:
+                                    await _planning_svc.approve_plan(
+                                        tenant_id=_planning_tenant_id,
+                                        journey_id=_guard_wf_id,
+                                        token=_planning_token,
+                                    )
+                                    logger.info(
+                                        f"Auto-approved PLAN_READY workflow {_guard_wf_id} "
+                                        f"(user expressed execution intent directly)"
+                                    )
+                                except Exception as _auto_approve_err:
+                                    logger.error(
+                                        f"Auto-approve failed for {_guard_wf_id}: {_auto_approve_err}",
+                                        exc_info=True,
+                                    )
+                                    _approve_detail = str(_auto_approve_err)
                                     try:
-                                        await _planning_svc.approve_plan(
+                                        import httpx as _httpx
+
+                                        if isinstance(
+                                            _auto_approve_err,
+                                            _httpx.HTTPStatusError,
+                                        ):
+                                            _approve_detail = (
+                                                _auto_approve_err.response.text
+                                                or _approve_detail
+                                            )
+                                    except Exception:
+                                        pass
+                                    err_msg = (
+                                        f"Failed to approve plan before execution: {_approve_detail}. "
+                                        "Please try approving the plan again."
+                                    )
+                                    yield f"data: {json.dumps({'type': 'content', 'content': err_msg})}\n\n"
+                                    yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=False, task_name='planning', task_response='error', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(err_msg)))}\n\n"
+                                    yield "data: [DONE]\n\n"
+                                    return
+                            matching_payload = self._extract_matching_payload(
+                                request.messages
+                            )
+                            if not matching_payload:
+                                # Fallback: fetch full workflow from execution service for stored payload
+                                try:
+                                    _exec_wf_data = (
+                                        await _planning_svc.get_journey_state(
                                             tenant_id=_planning_tenant_id,
                                             journey_id=_guard_wf_id,
                                             token=_planning_token,
                                         )
-                                        logger.info(
-                                            f"Auto-approved PLAN_READY workflow {_guard_wf_id} "
-                                            f"(user expressed execution intent directly)"
-                                        )
-                                    except Exception as _auto_approve_err:
-                                        logger.warning(
-                                            f"Auto-approve failed for {_guard_wf_id}: {_auto_approve_err}"
-                                        )
-                                matching_payload = self._extract_matching_payload(
-                                    request.messages
-                                )
-                                if not matching_payload:
+                                    )
+                                    _exec_wf_obj = _state_dict_to_workflow(
+                                        _exec_wf_data, journey_id=_guard_wf_id
+                                    )
                                     matching_payload = getattr(
-                                        _exec_guard_wf, "execution_payload", None
+                                        _exec_wf_obj, "execution_payload", None
                                     )
                                     if matching_payload:
                                         logger.info(
                                             "Using workflow-stored execution_payload for %s",
                                             _guard_wf_id,
                                         )
-                                if matching_payload:
-                                    logger.info(
-                                        f"APPROVED workflow {_guard_wf_id} — routing to executor "
-                                        f"for tenant {tenant_id}"
-                                    )
-                                    _inline_selection = (
-                                        {
-                                            "phases": _exec_unified.phases,
-                                            "step_ids": _exec_unified.step_ids,
-                                        }
-                                        if (
-                                            _exec_unified.phases
-                                            or _exec_unified.step_ids
-                                        )
-                                        else None
-                                    )
-                                    if _inline_selection:
-                                        phases_label = ", ".join(
-                                            _inline_selection.get("phases") or []
-                                        )
-                                        steps_label = ", ".join(
-                                            _inline_selection.get("step_ids") or []
-                                        )
-                                        logger.info(
-                                            f"Inline step selection: phases=[{phases_label}] steps=[{steps_label}]"
-                                        )
-
-                                    # All execution goes through the Execution Service via HTTP.
-                                    # The journey already exists from the planning phase (_guard_wf_id)
-                                    # — no need to create a new one.
-                                    _exec_client = get_execution_service_client()
-                                    logger.info(
-                                        "Using Execution Service HTTP client for tenant: %s, journey: %s",
-                                        tenant_id,
+                                except Exception as _payload_err:
+                                    logger.debug(
+                                        "Failed to fetch execution_payload from service for %s: %s",
                                         _guard_wf_id,
+                                        _payload_err,
                                     )
-
-                                    import time as _exec_time
-
-                                    _exec_start = _exec_time.time()
-                                    execution_failed = False
-                                    execution_counts = {
-                                        "steps_completed": 0,
-                                        "steps_failed": 0,
-                                        "steps_skipped": 0,
-                                        "total_steps": 0,
+                            if matching_payload:
+                                logger.info(
+                                    f"APPROVED workflow {_guard_wf_id} — routing to executor "
+                                    f"for tenant {tenant_id}"
+                                )
+                                _inline_selection = (
+                                    {
+                                        "phases": _exec_unified.phases,
+                                        "step_ids": _exec_unified.step_ids,
                                     }
-                                    _payload_step_count = len(
-                                        matching_payload.get("matches", [])
+                                    if (_exec_unified.phases or _exec_unified.step_ids)
+                                    else None
+                                )
+                                if _inline_selection:
+                                    phases_label = ", ".join(
+                                        _inline_selection.get("phases") or []
+                                    )
+                                    steps_label = ", ".join(
+                                        _inline_selection.get("step_ids") or []
+                                    )
+                                    logger.info(
+                                        f"Inline step selection: phases=[{phases_label}] steps=[{steps_label}]"
                                     )
 
-                                    # Emit executing agent_activity event
-                                    _exec_emitter = AgentActivityEmitter(
-                                        workflow_id=_guard_wf_id
-                                    )
-                                    yield _exec_emitter.executing_started(
-                                        total_steps=_payload_step_count
-                                    )
+                                # All execution goes through the Execution Service via HTTP.
+                                # The journey already exists from the planning phase (_guard_wf_id)
+                                # — no need to create a new one.
+                                _exec_client = get_execution_service_client()
+                                logger.info(
+                                    "Using Execution Service HTTP client for tenant: %s, journey: %s",
+                                    tenant_id,
+                                    _guard_wf_id,
+                                )
 
-                                    try:
-                                        async for (
-                                            event_str
-                                        ) in _exec_client.execute_journey_stream(
-                                            tenant_id=tenant_id,
-                                            journey_id=_guard_wf_id,
-                                            phase_ids=(
-                                                _inline_selection.get("phases")
-                                                if _inline_selection
-                                                else None
-                                            ),
-                                            step_ids=(
-                                                _inline_selection.get("step_ids")
-                                                if _inline_selection
-                                                else None
-                                            ),
-                                            presigned_url=getattr(
-                                                request, "presigned_url", None
-                                            ),
-                                            token=_planning_token,
-                                        ):
-                                            yield event_str
-                                            # Parse journey_run_completed for PPT detection
-                                            try:
-                                                if event_str.startswith("data: "):
-                                                    event_json = json.loads(
-                                                        event_str[6:].strip()
-                                                    )
-                                                    is_journey_run_completed = (
-                                                        event_json.get("type")
-                                                        == "event"
-                                                        and event_json.get("eventName")
-                                                        == "journey_lifecycle"
-                                                        and event_json.get(
-                                                            "eventStatus"
-                                                        )
-                                                        == "journey_run_completed"
-                                                    )
-                                                    if is_journey_run_completed:
-                                                        ev_data = event_json.get(
-                                                            "data", {}
-                                                        )
-                                                        execution_failed = (
-                                                            ev_data.get("status")
-                                                            == "failed"
-                                                        )
-                                                        execution_counts[
-                                                            "steps_completed"
-                                                        ] = ev_data.get(
-                                                            "steps_completed", 0
-                                                        )
-                                                        execution_counts[
-                                                            "steps_failed"
-                                                        ] = ev_data.get(
-                                                            "steps_failed", 0
-                                                        )
-                                                        execution_counts[
-                                                            "steps_skipped"
-                                                        ] = ev_data.get(
-                                                            "steps_skipped", 0
-                                                        )
-                                                        execution_counts[
-                                                            "total_steps"
-                                                        ] = ev_data.get(
-                                                            "total_steps", 0
-                                                        )
-                                            except Exception:
-                                                pass
-                                    except Exception as _exec_err:
-                                        logger.error(
-                                            "Execution stream failed: %s",
-                                            _exec_err,
-                                            exc_info=True,
-                                        )
-                                        execution_failed = True
+                                import time as _exec_time
 
-                                    # Emit stream_lifecycle completion event
-                                    yield f"data: {json.dumps({'type': 'event', 'eventName': 'stream_lifecycle', 'eventStatus': 'completed', 'eventMessage': 'Execution stream ended', 'task_name': 'execution', 'task_response': 'EXECUTOR', 'is_task_complete': not execution_failed, 'journey_status': 'failed' if execution_failed else 'success', 'steps_completed': execution_counts['steps_completed'], 'steps_failed': execution_counts['steps_failed'], 'steps_skipped': execution_counts['steps_skipped'], 'total_steps': execution_counts['total_steps'], 'total_time_ms': int((_exec_time.time() - _exec_start) * 1000), 'total_chunks': 0, 'total_characters': 0, 'timestamp': datetime.utcnow().isoformat()})}\n\n"
+                                _exec_start = _exec_time.time()
+                                execution_failed = False
+                                execution_counts = {
+                                    "steps_completed": 0,
+                                    "steps_failed": 0,
+                                    "steps_skipped": 0,
+                                    "total_steps": 0,
+                                }
+                                _payload_step_count = len(
+                                    matching_payload.get("matches", [])
+                                )
 
-                                    if execution_failed:
-                                        yield _exec_emitter.executing_completed(
-                                            total_steps=execution_counts.get(
-                                                "total_steps", 0
-                                            ),
-                                        )
-                                        logger.warning(
-                                            f"Execution stream ended with failure for tenant: {tenant_id}, "
-                                            f"Failed: {execution_counts['steps_failed']}, "
-                                            f"Skipped: {execution_counts['steps_skipped']}"
-                                        )
+                                # Emit executing agent_activity event
+                                _exec_emitter = AgentActivityEmitter(
+                                    workflow_id=_guard_wf_id
+                                )
+                                yield _exec_emitter.executing_started(
+                                    total_steps=_payload_step_count
+                                )
+
+                                try:
+                                    async for (
+                                        event_str
+                                    ) in _exec_client.execute_journey_stream(
+                                        tenant_id=tenant_id,
+                                        journey_id=_guard_wf_id,
+                                        phase_ids=(
+                                            _inline_selection.get("phases")
+                                            if _inline_selection
+                                            else None
+                                        ),
+                                        step_ids=(
+                                            _inline_selection.get("step_ids")
+                                            if _inline_selection
+                                            else None
+                                        ),
+                                        presigned_url=getattr(
+                                            request, "presigned_url", None
+                                        ),
+                                        token=_planning_token,
+                                    ):
+                                        yield event_str
+                                        # Parse journey_run_completed for PPT detection
                                         try:
-                                            await asyncio.sleep(0.5)
-                                            failure_content = (
-                                                "\n\nExecution encountered a failure and was stopped. "
-                                                "Please review the error details above before retrying."
-                                            )
-                                            yield f"data: {json.dumps({'type': 'content', 'content': failure_content})}\n\n"
+                                            if event_str.startswith("data: "):
+                                                event_json = json.loads(
+                                                    event_str[6:].strip()
+                                                )
+                                                is_journey_run_completed = (
+                                                    event_json.get("type") == "event"
+                                                    and event_json.get("eventName")
+                                                    == "journey_lifecycle"
+                                                    and event_json.get("eventStatus")
+                                                    == "journey_run_completed"
+                                                )
+                                                if is_journey_run_completed:
+                                                    ev_data = event_json.get("data", {})
+                                                    execution_failed = (
+                                                        ev_data.get("status")
+                                                        == "failed"
+                                                    )
+                                                    execution_counts[
+                                                        "steps_completed"
+                                                    ] = ev_data.get(
+                                                        "steps_completed", 0
+                                                    )
+                                                    execution_counts["steps_failed"] = (
+                                                        ev_data.get("steps_failed", 0)
+                                                    )
+                                                    execution_counts[
+                                                        "steps_skipped"
+                                                    ] = ev_data.get("steps_skipped", 0)
+                                                    execution_counts["total_steps"] = (
+                                                        ev_data.get("total_steps", 0)
+                                                    )
                                         except Exception:
                                             pass
-                                        yield "data: [DONE]\n\n"
-                                        return
+                                except Exception as _exec_err:
+                                    logger.error(
+                                        "Execution stream failed: %s",
+                                        _exec_err,
+                                        exc_info=True,
+                                    )
+                                    execution_failed = True
 
-                                    # ── POST-EXECUTION (success only): PPT offer ──
+                                # Emit stream_lifecycle completion event
+                                yield f"data: {json.dumps({'type': 'event', 'eventName': 'stream_lifecycle', 'eventStatus': 'completed', 'eventMessage': 'Execution stream ended', 'task_name': 'execution', 'task_response': 'EXECUTOR', 'is_task_complete': not execution_failed, 'journey_status': 'failed' if execution_failed else 'success', 'steps_completed': execution_counts['steps_completed'], 'steps_failed': execution_counts['steps_failed'], 'steps_skipped': execution_counts['steps_skipped'], 'total_steps': execution_counts['total_steps'], 'total_time_ms': int((_exec_time.time() - _exec_start) * 1000), 'total_chunks': 0, 'total_characters': 0, 'timestamp': datetime.utcnow().isoformat()})}\n\n"
+
+                                if execution_failed:
                                     yield _exec_emitter.executing_completed(
                                         total_steps=execution_counts.get(
                                             "total_steps", 0
                                         ),
                                     )
-                                    yield _exec_emitter.journey_complete()
-
-                                    logger.info(
-                                        f"Execution stream complete for tenant: {tenant_id}, "
-                                        f"emitting post-execution PPT offer (STAGE 7)"
+                                    logger.warning(
+                                        f"Execution stream ended with failure for tenant: {tenant_id}, "
+                                        f"Failed: {execution_counts['steps_failed']}, "
+                                        f"Skipped: {execution_counts['steps_skipped']}"
                                     )
                                     try:
-                                        await asyncio.sleep(1.5)
-                                        ppt_offer_content = (
-                                            "\n\nAll journey steps have been executed successfully! 🎉\n\n"
-                                            "```json\n"
-                                            "{\n"
-                                            '  "question": "Would you like me to generate a comprehensive presentation deck summarizing this entire transformation journey?",\n'
-                                            '  "options": [\n'
-                                            '    {"value": "0", "label": "Yes, Generate PPT"},\n'
-                                            '    {"value": "1", "label": "No, Thank You"}\n'
-                                            "  ]\n"
-                                            "}\n"
-                                            "```"
+                                        await asyncio.sleep(0.5)
+                                        failure_content = (
+                                            "\n\nExecution encountered a failure and was stopped. "
+                                            "Please review the error details above before retrying."
                                         )
-                                        yield f"data: {json.dumps({'type': 'content', 'content': ppt_offer_content})}\n\n"
-                                        logger.info(
-                                            f"Post-execution PPT offer emitted for tenant: {tenant_id}"
-                                        )
-                                    except Exception as follow_up_error:
-                                        logger.error(
-                                            f"Post-execution PPT offer failed: {follow_up_error}",
-                                            exc_info=True,
-                                        )
-                                        try:
-                                            fallback_event = {
-                                                "type": "content",
-                                                "content": "\n\nAll steps executed successfully! Would you like me to generate a presentation deck?",
-                                            }
-                                            yield f"data: {json.dumps(fallback_event)}\n\n"
-                                        except Exception:
-                                            pass
+                                        yield f"data: {json.dumps({'type': 'content', 'content': failure_content})}\n\n"
+                                    except Exception:
+                                        pass
+                                    yield "data: [DONE]\n\n"
+                                    return
 
-                                    yield "data: [DONE]\n\n"
-                                    return
-                                else:
-                                    # Execution intent but payload missing — emit a clear error
-                                    # rather than silently creating a new plan with "execute" as goal.
-                                    logger.warning(
-                                        f"Execution intent detected for APPROVED workflow {_guard_wf_id} "
-                                        f"but no execution_payload found in conversation history."
+                                # ── POST-EXECUTION (success only): PPT offer ──
+                                yield _exec_emitter.executing_completed(
+                                    total_steps=execution_counts.get("total_steps", 0),
+                                )
+                                yield _exec_emitter.journey_complete()
+
+                                logger.info(
+                                    f"Execution stream complete for tenant: {tenant_id}, "
+                                    f"emitting post-execution PPT offer (STAGE 7)"
+                                )
+                                try:
+                                    await asyncio.sleep(1.5)
+                                    ppt_offer_content = (
+                                        "\n\nAll journey steps have been executed successfully! 🎉\n\n"
+                                        "```json\n"
+                                        "{\n"
+                                        '  "question": "Would you like me to generate a comprehensive presentation deck summarizing this entire transformation journey?",\n'
+                                        '  "options": [\n'
+                                        '    {"value": "0", "label": "Yes, Generate PPT"},\n'
+                                        '    {"value": "1", "label": "No, Thank You"}\n'
+                                        "  ]\n"
+                                        "}\n"
+                                        "```"
                                     )
-                                    err_msg = (
-                                        "I couldn't find the agent-matching payload in this conversation. "
-                                        "Please re-approve the plan so the payload can be re-embedded, "
-                                        "then ask me to execute again."
+                                    yield f"data: {json.dumps({'type': 'content', 'content': ppt_offer_content})}\n\n"
+                                    logger.info(
+                                        f"Post-execution PPT offer emitted for tenant: {tenant_id}"
                                     )
-                                    yield f"data: {json.dumps({'type': 'content', 'content': err_msg})}\n\n"
-                                    yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=False, task_name='planning', task_response='error', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(err_msg)))}\n\n"
-                                    yield "data: [DONE]\n\n"
-                                    return
+                                except Exception as follow_up_error:
+                                    logger.error(
+                                        f"Post-execution PPT offer failed: {follow_up_error}",
+                                        exc_info=True,
+                                    )
+                                    try:
+                                        fallback_event = {
+                                            "type": "content",
+                                            "content": "\n\nAll steps executed successfully! Would you like me to generate a presentation deck?",
+                                        }
+                                        yield f"data: {json.dumps(fallback_event)}\n\n"
+                                    except Exception:
+                                        pass
+
+                                yield "data: [DONE]\n\n"
+                                return
+                            else:
+                                # Execution intent but payload missing — emit a clear error
+                                # rather than silently creating a new plan with "execute" as goal.
+                                logger.warning(
+                                    f"Execution intent detected for APPROVED workflow {_guard_wf_id} "
+                                    f"but no execution_payload found in conversation history."
+                                )
+                                err_msg = (
+                                    "I couldn't find the agent-matching payload in this conversation. "
+                                    "Please re-approve the plan so the payload can be re-embedded, "
+                                    "then ask me to execute again."
+                                )
+                                yield f"data: {json.dumps({'type': 'content', 'content': err_msg})}\n\n"
+                                yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=False, task_name='planning', task_response='error', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(err_msg)))}\n\n"
+                                yield "data: [DONE]\n\n"
+                                return
                     except Exception as _exec_guard_err:
-                        logger.warning(
-                            "Execution guard failed for workflow %s — falling through: %s",
+                        # Surface HTTP errors (especially 409 state conflicts)
+                        # and transport errors to the user instead of silently
+                        # falling through to LLM.
+                        _error_detail = str(_exec_guard_err)
+
+                        # Check for both HTTP status errors and transport-level
+                        # errors (ConnectError, TimeoutError, etc.) — all indicate
+                        # execution service problems that should be surfaced.
+                        _is_httpx_error = False
+                        try:
+                            import httpx as _httpx
+
+                            _is_httpx_error = isinstance(
+                                _exec_guard_err,
+                                (_httpx.HTTPStatusError, _httpx.TransportError),
+                            )
+                            if isinstance(_exec_guard_err, _httpx.HTTPStatusError):
+                                _error_detail = (
+                                    _exec_guard_err.response.text or _error_detail
+                                )
+                        except Exception:
+                            pass
+
+                        if _is_httpx_error:
+                            logger.error(
+                                "Execution guard error for workflow %s: %s",
+                                _guard_wf_id,
+                                _exec_guard_err,
+                                exc_info=True,
+                            )
+                            err_msg = (
+                                f"Execution failed: {_error_detail}. "
+                                "Please check the journey state and try again."
+                            )
+                            yield f"data: {json.dumps({'type': 'content', 'content': err_msg})}\n\n"
+                            yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=False, task_name='execution', task_response='error', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(err_msg)))}\n\n"
+                            yield "data: [DONE]\n\n"
+                            return
+                        else:
+                            logger.warning(
+                                "Execution guard failed for workflow %s — falling through: %s",
+                                _guard_wf_id,
+                                _exec_guard_err,
+                                exc_info=True,
+                            )
+
+                # ── Guard: APPROVED/PLAN_READY must NEVER fall through to LLM ────
+                # When a workflow is already approved (or plan-ready) and none of
+                # the upstream gates (approval, execution, modify) handled the
+                # message, do NOT invoke the journey-builder LLM — it will
+                # hallucinate (e.g. claim all steps are executed).  Instead,
+                # prompt the user to pick an explicit action.
+                # Exception: if the user is describing a brand-new journey goal,
+                # allow fallthrough so a fresh workflow can be created.
+                _last_user_text = ""
+                for _m in reversed(request.messages):
+                    if _m.role == "user" and _m.content:
+                        _last_user_text = _m.content.strip()
+                        break
+                _is_new_goal = await ConversationIntentDetector.is_new_journey_goal(
+                    _last_user_text,
+                    tenant_config=tenant_config,
+                    messages=request.messages,
+                )
+
+                if _guard_wf_id and not _is_new_goal:
+                    # Re-fetch state from execution service to get the very latest
+                    # (state may have changed from safety-net approve above).
+                    try:
+                        _fallback_guard_state = _state_dict_to_workflow(
+                            await _planning_svc.get_journey_state(
+                                tenant_id=_planning_tenant_id,
+                                journey_id=_guard_wf_id,
+                                token=_planning_token,
+                            ),
+                            journey_id=_guard_wf_id,
+                        ).state
+                        if _fallback_guard_state in (
+                            WorkflowState.APPROVED,
+                            WorkflowState.PLAN_READY,
+                        ):
+                            logger.warning(
+                                "[PLANNING] Workflow %s is %s but reached LLM fallback "
+                                "— blocking with clarification prompt",
+                                _guard_wf_id,
+                                _fallback_guard_state.value,
+                            )
+                            clarify_msg = (
+                                "Your plan is approved and ready. "
+                                "Please let me know what you'd like to do:\n\n"
+                                "1. **Execute the plan** — start running all steps\n"
+                                "2. **Review step by step** — walk through each step before execution\n"
+                                "3. **Make amendments** — modify or adjust the plan\n\n"
+                                "Just say 'execute', 'review', or describe your changes."
+                            )
+                            yield f"data: {json.dumps({'type': 'content', 'content': clarify_msg})}\n\n"
+                            yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=False, task_name='planning', task_response='awaiting_clarification', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(clarify_msg)))}\n\n"
+                            yield "data: [DONE]\n\n"
+                            return
+                    except Exception as _fb_guard_err:
+                        logger.debug(
+                            "[PLANNING] Fallback guard check failed for %s: %s",
                             _guard_wf_id,
-                            _exec_guard_err,
-                            exc_info=True,
+                            _fb_guard_err,
                         )
 
                 # ── LLM conversation (journey_builder.md drives the flow) ─────────
@@ -1490,7 +1721,11 @@ class JourneyBuilderService:
                             _is_first_turn = True
                         elif (
                             wf.state == WorkflowState.APPROVED
-                            and ConversationIntentDetector.is_new_journey_goal(goal)
+                            and await ConversationIntentDetector.is_new_journey_goal(
+                                goal,
+                                tenant_config=tenant_config,
+                                messages=request.messages,
+                            )
                         ):
                             # User started a new journey while a previous plan
                             # was still approved — execution/review intents were
@@ -2143,15 +2378,40 @@ class JourneyBuilderService:
 
                             if _is_review_gate:
                                 # Review gate — advance straight to APPROVED
+                                _review_gate_approved = False
                                 try:
                                     await _planning_svc.approve_plan(
                                         tenant_id=_planning_tenant_id,
                                         journey_id=wf.id,
                                         token=_planning_token,
                                     )
-                                except Exception:
-                                    pass
-                                yield _emitter.plan_approved()
+                                    _review_gate_approved = True
+                                except Exception as _rg_err:
+                                    _rg_is_http = False
+                                    try:
+                                        import httpx as _httpx
+
+                                        _rg_is_http = isinstance(
+                                            _rg_err, _httpx.HTTPStatusError
+                                        )
+                                    except Exception:
+                                        pass
+                                    if _rg_is_http:
+                                        logger.error(
+                                            "[PLANNING] Review gate approve failed for %s: %s",
+                                            wf.id,
+                                            _rg_err,
+                                            exc_info=True,
+                                        )
+                                    else:
+                                        logger.warning(
+                                            "[PLANNING] Review gate approve skipped for %s: %s",
+                                            wf.id,
+                                            _rg_err,
+                                        )
+                                        _review_gate_approved = True  # non-HTTP error — proceed optimistically
+                                if _review_gate_approved:
+                                    yield _emitter.plan_approved()
                                 logger.info(
                                     "[PLANNING] Workflow %s — review gate detected in LLM "
                                     "output, emitted plan_approved (skipped thinking/"
@@ -2284,7 +2544,7 @@ class JourneyBuilderService:
                 )
 
                 # ✅ Emit event: Workflow step generation started (only for Journey Approach selections)
-                if self._is_journey_approach_selection(request):
+                if await self._is_journey_approach_selection(request, tenant_config):
                     generation_start_event = {
                         "type": "workflow_step_generation_started",
                         "timestamp": datetime.utcnow().isoformat(),
@@ -2904,15 +3164,19 @@ class JourneyBuilderService:
             event["from_state"] = from_state
         return event
 
-    def _detect_ppt_response(self, request: ChatCompletionRequest) -> str | None:
+    async def _detect_ppt_response(
+        self, request: ChatCompletionRequest, tenant_config=None
+    ) -> str | None:
         """Detect a GeneratePPT response. Returns 'yes', 'no', or None."""
-        return self._intent_detector.detect_ppt_response(request)
+        return await self._intent_detector.detect_ppt_response(request, tenant_config)
 
-    def _detect_explore_journey_response(
-        self, request: ChatCompletionRequest
+    async def _detect_explore_journey_response(
+        self, request: ChatCompletionRequest, tenant_config=None
     ) -> str | None:
         """Detect an ExploreJourney response. Returns 'yes', 'no', or None."""
-        return self._intent_detector.detect_explore_journey_response(request)
+        return await self._intent_detector.detect_explore_journey_response(
+            request, tenant_config
+        )
 
     async def _classify_intent(
         self,
@@ -3128,9 +3392,13 @@ class JourneyBuilderService:
         """Build a light context string from conversation history."""
         return self._form_extractor.build_basic_context_string(messages)
 
-    def _is_journey_approach_selection(self, request: ChatCompletionRequest) -> bool:
+    async def _is_journey_approach_selection(
+        self, request: ChatCompletionRequest, tenant_config=None
+    ) -> bool:
         """Detect if the latest message is a Journey Approach form submission."""
-        return self._intent_detector.is_journey_approach_selection(request)
+        return await self._intent_detector.is_journey_approach_selection(
+            request, tenant_config
+        )
 
     async def _parse_workflow_plan_from_content(
         self,

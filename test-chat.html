@@ -245,7 +245,9 @@
     }
 
     /* Tool result card collapse helper */
-    .hidden { display: none !important; }
+    .hidden {
+      display: none !important;
+    }
 
     /* ── Reasoning / Thinking Panel (Cursor-style) ─────────────────────────── */
     .thinking-panel {
@@ -2951,16 +2953,15 @@
           <label>
             LLM Model
             <div style="display: flex; gap: 0.5rem; align-items: center;">
-              <select id="model-select" style="
+              <input id="model-select" list="model-options" placeholder="- Default (env) -" style="
                     flex: 1;
                     padding: 0.5rem;
                     background: var(--bg-tertiary);
                     color: var(--text-primary);
                     border: 1px solid var(--border);
                     border-radius: 4px;
-                  ">
-                <option value="">- Default (env) -</option>
-              </select>
+                  " />
+              <datalist id="model-options"></datalist>
               <button onclick="loadAvailableModels()" title="Refresh model list" style="
                   padding: 0.4rem 0.6rem;
                   background: var(--bg-tertiary);
@@ -3200,7 +3201,8 @@
 
     async function loadAvailableModels() {
       const statusEl = document.getElementById('model-select-status');
-      const select = document.getElementById('model-select');
+      const input = document.getElementById('model-select');
+      const datalist = document.getElementById('model-options');
       const tenantId = document.getElementById('tenant-id').value.trim();
       const token = document.getElementById('keycloak-token').value.trim();
       const endpointVal = document.getElementById('endpoint').value.trim();
@@ -3214,7 +3216,7 @@
       }
 
       statusEl.textContent = 'Loading models...';
-      const currentValue = select.value;
+      const currentValue = input.value;
       const headers = { 'tenant-id': tenantId };
       if (token) headers['Authorization'] = `Bearer ${token}`;
 
@@ -3231,15 +3233,14 @@
           return;
         }
 
-        select.innerHTML = '<option value="">- Default (env) -</option>';
+        datalist.innerHTML = '';
         models.forEach((id) => {
           const opt = document.createElement('option');
           opt.value = id;
-          opt.textContent = id;
-          select.appendChild(opt);
+          datalist.appendChild(opt);
         });
         if (currentValue && models.includes(currentValue)) {
-          select.value = currentValue;
+          input.value = currentValue;
         }
         statusEl.textContent = `${models.length} model${models.length !== 1 ? 's' : ''} available.`;
         log(`Loaded ${models.length} model(s) from LiteLLM proxy`, 'event');
@@ -3622,14 +3623,14 @@
           stepDiv.dataset.stepId = stepId;
 
           const _am = step.agent_match || {};
-          
+
           // TODO - Market Research UMP - Demo (Not product due to scripted flow)
           // Check for MCP tool assignment first, then fall back to agent
           const _hasTool = !!_am.toolMetadata?.tool_name;
           const _toolName = _am.toolMetadata?.tool_name;
           const _toolChain = _am.toolMetadata?.tool_chain || _am.tool_chain || [];
           const _agentName = _am.primaryAgent?.agentName || _am.agentMetadata?.agentName;
-          
+
           // Build tool display: each tool gets its own chip
           const _toolChips = (_toolChain.length > 0 ? _toolChain : [_toolName])
             .map(t => `<div class="step-agent-badge" style="background: rgba(16,185,129,0.15); border-color: rgba(16,185,129,0.4); color: #34d399;">🔧 ${t}</div>`)
@@ -3641,10 +3642,10 @@
             : _agentName
               ? `<div class="step-agent-badge" style="color:var(--accent-green,#22c55e)">✅ ${_agentName}</div>`
               : `<div class="step-agent-badge">🤖 Pending — approve plan to match agents</div>`;
-          
+
           // Label: "Tool (MCP)" for tools, "Agent" for agents
           const _executorLabel = _hasTool ? (_toolChain.length > 1 ? `Tools (MCP ×${_toolChain.length})` : 'Tool (MCP)') : 'Agent';
-          
+
           // Don't show skills for MCP tool steps
           const _skillList = _am.skills;
           const _skillTags =
@@ -3818,14 +3819,14 @@
                     <div>${step.step_description || 'No description available'}</div>
                     <div class="tree-tooltip-agent">
                       ${agentMatch.toolMetadata?.tool_name
-                        ? (() => {
-                            const _tc = agentMatch.toolMetadata.tool_chain || agentMatch.tool_chain || [];
-                            return _tc.length > 1
-                              ? `🔧 ${_tc.length} tools: ${_tc.join(' → ')}`
-                              : `🔧 ${agentMatch.toolMetadata.tool_name}`;
-                          })()
-                        : `🤖 ${agentMatch.agentMetadata?.agentName || agentMatch.primaryAgent?.agentName || 'Pending Agent'}`
-                      }
+                  ? (() => {
+                    const _tc = agentMatch.toolMetadata.tool_chain || agentMatch.tool_chain || [];
+                    return _tc.length > 1
+                      ? `🔧 ${_tc.length} tools: ${_tc.join(' → ')}`
+                      : `🔧 ${agentMatch.toolMetadata.tool_name}`;
+                  })()
+                  : `🤖 ${agentMatch.agentMetadata?.agentName || agentMatch.primaryAgent?.agentName || 'Pending Agent'}`
+                }
                     </div>
                     ${skillsHtml}
                   </div>
@@ -3856,42 +3857,42 @@
           );
 
           sortedSteps.forEach((step, stepIndex) => {
-          const agentMatch = step.agent_match || {};
+            const agentMatch = step.agent_match || {};
 
-          // Create step node
-          const stepNode = document.createElement('div');
-          stepNode.className = 'tree-step-node';
+            // Create step node
+            const stepNode = document.createElement('div');
+            stepNode.className = 'tree-step-node';
 
-          // Check step state for styling - use "Step: X" format to match workflowStepStates keys
-          const stepNum = step.step_num || stepIndex + 1;
-          const stepId = `Step: ${stepNum}`;
-          const stepState = workflowStepStates[stepId] || 'not-started';
-          const stepIconClass =
-            stepState === 'completed'
-              ? 'completed'
-              : stepState === 'in-progress'
-                ? 'in-progress'
+            // Check step state for styling - use "Step: X" format to match workflowStepStates keys
+            const stepNum = step.step_num || stepIndex + 1;
+            const stepId = `Step: ${stepNum}`;
+            const stepState = workflowStepStates[stepId] || 'not-started';
+            const stepIconClass =
+              stepState === 'completed'
+                ? 'completed'
+                : stepState === 'in-progress'
+                  ? 'in-progress'
+                  : '';
+
+            // Build skills HTML for tooltip - use agent's configured skills
+            // TODO - Market Research UMP - Demo: Don't show skills for MCP tool steps
+            const skillsHtml =
+              !agentMatch.toolMetadata?.tool_name && agentMatch.skills && agentMatch.skills.length > 0
+                ? `<div class="tree-tooltip-skills">
+                  ${agentMatch.skills
+                  .slice(0, 4)
+                  .map((skill) => `<span class="tree-tooltip-skill">${skill}</span>`)
+                  .join('')}
+                </div>`
                 : '';
 
-          // Build skills HTML for tooltip - use agent's configured skills
-          // TODO - Market Research UMP - Demo: Don't show skills for MCP tool steps
-          const skillsHtml =
-            !agentMatch.toolMetadata?.tool_name && agentMatch.skills && agentMatch.skills.length > 0
-              ? `<div class="tree-tooltip-skills">
-                  ${agentMatch.skills
-                .slice(0, 4)
-                .map((skill) => `<span class="tree-tooltip-skill">${skill}</span>`)
-                .join('')}
-                </div>`
-              : '';
+            // Truncate step name for label
+            const truncatedName =
+              (step.step_name || 'Step').length > 30
+                ? (step.step_name || 'Step').substring(0, 27) + '...'
+                : step.step_name || 'Step';
 
-          // Truncate step name for label
-          const truncatedName =
-            (step.step_name || 'Step').length > 30
-              ? (step.step_name || 'Step').substring(0, 27) + '...'
-              : step.step_name || 'Step';
-
-          stepNode.innerHTML = `
+            stepNode.innerHTML = `
               <div class="tree-step-icon ${stepIconClass}">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                   <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>
@@ -3902,14 +3903,14 @@
                   <div>${step.step_description || 'No description available'}</div>
                   <div class="tree-tooltip-agent">
                     ${agentMatch.toolMetadata?.tool_name
-                      ? (() => {
-                          const _tc = agentMatch.toolMetadata.tool_chain || agentMatch.tool_chain || [];
-                          return _tc.length > 1
-                            ? `🔧 ${_tc.length} tools: ${_tc.join(' → ')}`
-                            : `🔧 ${agentMatch.toolMetadata.tool_name}`;
-                        })()
-                      : `🤖 ${agentMatch.agentMetadata?.agentName || agentMatch.primaryAgent?.agentName || 'Pending Agent'}`
-                    }
+                ? (() => {
+                  const _tc = agentMatch.toolMetadata.tool_chain || agentMatch.tool_chain || [];
+                  return _tc.length > 1
+                    ? `🔧 ${_tc.length} tools: ${_tc.join(' → ')}`
+                    : `🔧 ${agentMatch.toolMetadata.tool_name}`;
+                })()
+                : `🤖 ${agentMatch.agentMetadata?.agentName || agentMatch.primaryAgent?.agentName || 'Pending Agent'}`
+              }
                   </div>
                   ${skillsHtml}
                 </div>
@@ -3917,15 +3918,15 @@
               <div class="tree-step-label">${truncatedName}</div>
             `;
 
-          stepsFlow.appendChild(stepNode);
+            stepsFlow.appendChild(stepNode);
 
-          // Add connector between steps (except for last step)
-          if (stepIndex < sortedSteps.length - 1) {
-            const connector = document.createElement('div');
-            connector.className = 'tree-connector';
-            stepsFlow.appendChild(connector);
-          }
-        });
+            // Add connector between steps (except for last step)
+            if (stepIndex < sortedSteps.length - 1) {
+              const connector = document.createElement('div');
+              connector.className = 'tree-connector';
+              stepsFlow.appendChild(connector);
+            }
+          });
         }
 
         phaseColumn.appendChild(stepsFlow);
@@ -4198,21 +4199,58 @@
           workflowContent.appendChild(phaseHeaderDiv);
         }
 
-        // Render steps in this phase
-        stepsByPhase[phaseKey].forEach(({ match, index }) => {
-          const stepId = match.stepNumber || `Step: ${index + 1}`;
+        // Group steps within this phase by sub_phase (if present)
+        const _phaseItems = stepsByPhase[phaseKey];
+        const _subPhaseGroups = {};
+        let _hasSubPhase = false;
+        _phaseItems.forEach(({ match, index }) => {
+          const sp = match.SubPhase || match.sub_phase || '';
+          if (sp) _hasSubPhase = true;
+          const spKey = sp || '__none__';
+          if (!_subPhaseGroups[spKey]) _subPhaseGroups[spKey] = [];
+          _subPhaseGroups[spKey].push({ match, index });
+        });
 
-          const stepDiv = document.createElement('div');
-          stepDiv.className = 'workflow-step step-not-started';
-          stepDiv.dataset.stepId = stepId;
+        if (_hasSubPhase) {
+          // Render sub_phase headers then their steps
+          Object.entries(_subPhaseGroups).forEach(([spKey, items]) => {
+            if (spKey !== '__none__') {
+              const spHeaderDiv = document.createElement('div');
+              spHeaderDiv.className = 'subphase-header';
+              spHeaderDiv.innerHTML = `
+                <div class="subphase-label">
+                  <span class="subphase-icon">◆</span>
+                  <span class="subphase-title">${spKey}</span>
+                  <span class="subphase-step-count">${items.length} step${items.length !== 1 ? 's' : ''}</span>
+                </div>`;
+              workflowContent.appendChild(spHeaderDiv);
+            }
+            items.forEach(({ match, index }) => {
+              _renderMatchStep(match, index, workflowContent, workflowStepStates);
+            });
+          });
+        } else {
+          _phaseItems.forEach(({ match, index }) => {
+            _renderMatchStep(match, index, workflowContent, workflowStepStates);
+          });
+        }
+      });
 
-          // Initialize step state
-          workflowStepStates[stepId] = 'not-started';
+      // Helper to render a single match step into the workflow content
+      function _renderMatchStep(match, index, container, stepStates) {
+        const stepId = match.stepNumber || `Step: ${index + 1}`;
 
-          // Escape single quotes in stepId for onclick attribute
-          const escapedStepId = stepId.replace(/'/g, "\\'");
+        const stepDiv = document.createElement('div');
+        stepDiv.className = 'workflow-step step-not-started';
+        stepDiv.dataset.stepId = stepId;
 
-          stepDiv.innerHTML = `
+        // Initialize step state
+        workflowStepStates[stepId] = 'not-started';
+
+        // Escape single quotes in stepId for onclick attribute
+        const escapedStepId = stepId.replace(/'/g, "\\'");
+
+        stepDiv.innerHTML = `
               <div class="step-marker">${index + 1}</div>
               <div class="step-content" onclick="event.stopPropagation(); viewStepOutput('${escapedStepId}'); console.log('Clicked step: ${escapedStepId}');" style="cursor: pointer;">
                 <div class="step-header">
@@ -4224,13 +4262,13 @@
                 </div>
                 <div class="step-meta">
                   ${match.toolMetadata?.tool_name
-              ? (() => {
-                  const _tc = match.toolMetadata.tool_chain || match.tool_chain || [];
-                  const _label = _tc.length > 1 ? `Tools (MCP ×${_tc.length})` : 'Tool (MCP)';
-                  const _chips = (_tc.length > 0 ? _tc : [match.toolMetadata.tool_name])
-                    .map(t => `<div class="step-agent-badge" style="background: rgba(16,185,129,0.15); border-color: rgba(16,185,129,0.4); color: #34d399;">🔧 ${t}</div>`)
-                    .join('');
-                  return `
+            ? (() => {
+              const _tc = match.toolMetadata.tool_chain || match.tool_chain || [];
+              const _label = _tc.length > 1 ? `Tools (MCP ×${_tc.length})` : 'Tool (MCP)';
+              const _chips = (_tc.length > 0 ? _tc : [match.toolMetadata.tool_name])
+                .map(t => `<div class="step-agent-badge" style="background: rgba(16,185,129,0.15); border-color: rgba(16,185,129,0.4); color: #34d399;">🔧 ${t}</div>`)
+                .join('');
+              return `
                   <div class="step-meta-item">
                     <div class="step-meta-label">${_label}</div>
                     <div class="step-tool-chips">${_chips}</div>
@@ -4242,8 +4280,8 @@
                   </div>
                   ` : ''}
                   `;
-              })()
-              : `
+            })()
+            : `
                   <div class="step-meta-item">
                     <div class="step-meta-label">Agent</div>
                     <div class="step-agent-badge">
@@ -4280,14 +4318,13 @@
               : ''
             }
                   `
-            }
+          }
                   <div class="step-duration-container"></div>
                 </div>
               </div>
             `;
-          workflowContent.appendChild(stepDiv);
-        });
-      });
+        container.appendChild(stepDiv);
+      }
 
       // Populate phaseData from matches for tree view (if phase info exists)
       phaseData = {}; // Reset phase data
@@ -4365,7 +4402,7 @@
           }
         }
       } else {
-        // Use extracted phase info
+        // Use extracted phase info — group by sub_phase when present
         stepsWithPhase.forEach(({ stepNum, phaseNum, phaseName, match }) => {
           const pNum = phaseNum || '1';
           const pName = phaseName || 'Journey Steps';
@@ -4378,13 +4415,25 @@
             };
           }
 
-          phaseData[pNum].steps.push({
+          const _spName = match.SubPhase || match.sub_phase || '';
+          const _stepInfo = {
             step_num: stepNum,
             step_name: match.stepName || match.step_name || `Step ${stepNum}`,
             step_full_name: match.stepNumber || `Step: ${stepNum}`,
             step_description: match.stepDescription || match.step_description || '',
             agent_match: match,
-          });
+          };
+
+          if (_spName) {
+            let _sp = phaseData[pNum].sub_phases.find(sp => sp.sub_phase_name === _spName);
+            if (!_sp) {
+              _sp = { sub_phase_name: _spName, steps: [] };
+              phaseData[pNum].sub_phases.push(_sp);
+            }
+            _sp.steps.push(_stepInfo);
+          } else {
+            phaseData[pNum].steps.push(_stepInfo);
+          }
         });
       }
 
@@ -4606,12 +4655,12 @@
                 <div class="step-meta">
                   ${agentMatch.toolMetadata?.tool_name
               ? (() => {
-                  const _tc = agentMatch.toolMetadata.tool_chain || agentMatch.tool_chain || [];
-                  const _label = _tc.length > 1 ? `Tools (MCP ×${_tc.length})` : 'Tool (MCP)';
-                  const _chips2 = (_tc.length > 0 ? _tc : [agentMatch.toolMetadata.tool_name])
-                    .map(t => `<div class="step-agent-badge" style="background: rgba(16,185,129,0.15); border-color: rgba(16,185,129,0.4); color: #34d399;">🔧 ${t}</div>`)
-                    .join('');
-                  return `
+                const _tc = agentMatch.toolMetadata.tool_chain || agentMatch.tool_chain || [];
+                const _label = _tc.length > 1 ? `Tools (MCP ×${_tc.length})` : 'Tool (MCP)';
+                const _chips2 = (_tc.length > 0 ? _tc : [agentMatch.toolMetadata.tool_name])
+                  .map(t => `<div class="step-agent-badge" style="background: rgba(16,185,129,0.15); border-color: rgba(16,185,129,0.4); color: #34d399;">🔧 ${t}</div>`)
+                  .join('');
+                return `
                   <div class="step-meta-item">
                     <div class="step-meta-label">${_label}</div>
                     <div class="step-tool-chips">${_chips2}</div>
@@ -4632,36 +4681,36 @@
                     </div>
                   </div>
                   ${agentMatch.agentMetadata?.litellmModelName ||
-              agentMatch.primaryAgent?.litellmModelName
-              ? `
+                agentMatch.primaryAgent?.litellmModelName
+                ? `
                   <div class="step-meta-item">
                     <div class="step-meta-label">Model</div>
                     <div class="step-meta-value">${agentMatch.agentMetadata?.litellmModelName || agentMatch.primaryAgent?.litellmModelName}</div>
                   </div>
                   `
-              : ''
-            }
+                : ''
+              }
                   ${/* TODO - Market Research UMP - Demo: Don't show skills for MCP tool steps */
-                   !agentMatch.toolMetadata?.tool_name && agentMatch.skills &&
-              agentMatch.skills.length > 0
-              ? `
+              !agentMatch.toolMetadata?.tool_name && agentMatch.skills &&
+                agentMatch.skills.length > 0
+                ? `
                   <div class="step-meta-item">
                     <div class="step-meta-label">Skills</div>
                     <div style="display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.25rem;">
                       ${agentMatch.skills
-                .map(
-                  (skill) => `
+                  .map(
+                    (skill) => `
                         <span style="padding: 0.2rem 0.5rem; background: var(--bg-primary); border: 1px solid var(--border); border-radius: 4px; font-size: 0.75rem; color: var(--text-secondary);">
                           ${skill}
                         </span>
                       `
-                )
-                .join('')}
+                  )
+                  .join('')}
                     </div>
                   </div>
                   `
-              : ''
-            }
+                : ''
+              }
                   `
             }
                   <div class="step-duration-container"></div>
@@ -4878,7 +4927,7 @@
       let s = (typeof md === 'string' ? md : JSON.stringify(md, null, 2)).trim();
       const codeBlocks = [];
       s = s.replace(/```(\w*)\n([\s\S]*?)```/g, (_, lang, code) => {
-        codeBlocks.push(`<pre style="background:#1e1e2e;padding:0.8rem;border-radius:6px;overflow-x:auto;"><code>${code.replace(/</g,'&lt;')}</code></pre>`);
+        codeBlocks.push(`<pre style="background:#1e1e2e;padding:0.8rem;border-radius:6px;overflow-x:auto;"><code>${code.replace(/</g, '&lt;')}</code></pre>`);
         return `\x00CB${codeBlocks.length - 1}\x00`;
       });
       s = s.replace(/`([^`]+)`/g, '<code>$1</code>');
@@ -6049,7 +6098,7 @@
                   try {
                     const h = JSON.parse(trimmed);
                     if (h.eventName === 'HITL_request') { renderHITLToolCard(h); continue; }
-                  } catch (_) {}
+                  } catch (_) { }
                 }
               }
               fullContent += json.content;
@@ -6282,11 +6331,11 @@
         log('❌ sendHITLToolResponse: no workflowId available (currentExecutionJobId and currentExecutionWorkflowId are both unset)', 'error');
         return;
       }
-      const endpoint  = document.getElementById('endpoint').value;
-      const tenantId  = document.getElementById('tenant-id').value;
-      const token     = document.getElementById('keycloak-token').value;
-      const baseUrl   = endpoint.replace(/\/v1\/.+$/, '');
-      const url       = `${baseUrl}/v1/execute/${encodeURIComponent(resolvedId)}/hitl-tool-response`;
+      const endpoint = document.getElementById('endpoint').value;
+      const tenantId = document.getElementById('tenant-id').value;
+      const token = document.getElementById('keycloak-token').value;
+      const baseUrl = endpoint.replace(/\/v1\/.+$/, '');
+      const url = `${baseUrl}/v1/execute/${encodeURIComponent(resolvedId)}/hitl-tool-response`;
 
       log(`🎯 HITL tool response → ${payload.scenario} for '${payload.tool_name}' (workflow: ${resolvedId})`, 'event');
 
@@ -6476,9 +6525,9 @@
       // ── List Selection ────────────────────────────────────────────────────
       if (evType === 'tool_awaiting_list_selection') {
         const toolName = json.tool_name || json.step?.mcp_tool_name || 'Tool';
-        const stepId  = json.step?.step_id || 'unknown';
-        const uid     = `${stepId.replace(/[^a-zA-Z0-9]/g, '_')}-${toolName.replace(/[^a-zA-Z0-9]/g, '_')}`;
-        const items   = json.items || [];
+        const stepId = json.step?.step_id || 'unknown';
+        const uid = `${stepId.replace(/[^a-zA-Z0-9]/g, '_')}-${toolName.replace(/[^a-zA-Z0-9]/g, '_')}`;
+        const items = json.items || [];
         log(`📋 HITL list-selection: ${toolName} — ${items.length} item(s)`, 'event');
         const card = document.createElement('div');
         card.id = `hitl-list-${uid}`;
@@ -6488,12 +6537,12 @@
           <div style="font-size:0.9rem;color:#333;margin-bottom:1rem;">${json.message || 'Please select one item to continue.'}</div>
           <div id="hitl-list-items-${uid}" style="display:flex;flex-direction:column;gap:0.5rem;max-height:260px;overflow-y:auto;margin-bottom:1rem;">
             ${items.map((item, i) => {
-              const label = typeof item === 'object' ? (item.name || item.title || item.label || JSON.stringify(item)) : String(item);
-              const val   = typeof item === 'object' ? JSON.stringify(item) : String(item);
-              return `<label style="display:flex;align-items:center;gap:0.6rem;padding:0.5rem 0.75rem;background:#fff;border:1px solid #cce0ff;border-radius:6px;cursor:pointer;">
-                <input type="radio" name="hitl-list-${uid}" value="${val.replace(/"/g,'&quot;')}" data-idx="${i}">
+          const label = typeof item === 'object' ? (item.name || item.title || item.label || JSON.stringify(item)) : String(item);
+          const val = typeof item === 'object' ? JSON.stringify(item) : String(item);
+          return `<label style="display:flex;align-items:center;gap:0.6rem;padding:0.5rem 0.75rem;background:#fff;border:1px solid #cce0ff;border-radius:6px;cursor:pointer;">
+                <input type="radio" name="hitl-list-${uid}" value="${val.replace(/"/g, '&quot;')}" data-idx="${i}">
                 <span style="font-size:0.88rem;">${label}</span></label>`;
-            }).join('')}
+        }).join('')}
           </div>
           <div style="display:flex;gap:0.75rem;">
             <button id="hitl-list-submit-${uid}" style="background:#0066cc;color:#fff;border:none;border-radius:8px;padding:0.55rem 1.25rem;font-size:0.9rem;cursor:pointer;font-weight:600;">✔ Select</button>
@@ -6515,9 +6564,9 @@
 
       // ── Missing Input ─────────────────────────────────────────────────────
       if (evType === 'tool_awaiting_missing_input') {
-        const toolName    = json.tool_name || 'Tool';
-        const stepId      = json.step?.step_id || 'unknown';
-        const uid         = `${stepId.replace(/[^a-zA-Z0-9]/g, '_')}-${toolName.replace(/[^a-zA-Z0-9]/g, '_')}`;
+        const toolName = json.tool_name || 'Tool';
+        const stepId = json.step?.step_id || 'unknown';
+        const uid = `${stepId.replace(/[^a-zA-Z0-9]/g, '_')}-${toolName.replace(/[^a-zA-Z0-9]/g, '_')}`;
         const missingList = json.missing_params || [];
         log(`📋 HITL missing-input: ${toolName} — ${missingList.length} param(s) needed`, 'event');
         const inputsHtml = missingList.map((p, i) => {
@@ -6556,9 +6605,9 @@
 
       // ── File Upload ───────────────────────────────────────────────────────
       if (evType === 'tool_awaiting_file_upload') {
-        const toolName   = json.tool_name || 'Tool';
-        const stepId     = json.step?.step_id || 'unknown';
-        const uid        = `${stepId.replace(/[^a-zA-Z0-9]/g, '_')}-${toolName.replace(/[^a-zA-Z0-9]/g, '_')}`;
+        const toolName = json.tool_name || 'Tool';
+        const stepId = json.step?.step_id || 'unknown';
+        const uid = `${stepId.replace(/[^a-zA-Z0-9]/g, '_')}-${toolName.replace(/[^a-zA-Z0-9]/g, '_')}`;
         const fileParams = json.file_params || [];
         log(`📁 HITL file-upload: ${toolName}`, 'event');
         const card = document.createElement('div');
@@ -6595,9 +6644,9 @@
       // ── Conversational ────────────────────────────────────────────────────
       if (evType === 'tool_awaiting_conversational') {
         const toolName = json.tool_name || 'Tool';
-        const stepId   = json.step?.step_id || 'unknown';
-        const uid      = `${stepId.replace(/[^a-zA-Z0-9]/g, '_')}-${toolName.replace(/[^a-zA-Z0-9]/g, '_')}`;
-        const prompt   = json.prompt || json.message || `${toolName} needs your input.`;
+        const stepId = json.step?.step_id || 'unknown';
+        const uid = `${stepId.replace(/[^a-zA-Z0-9]/g, '_')}-${toolName.replace(/[^a-zA-Z0-9]/g, '_')}`;
+        const prompt = json.prompt || json.message || `${toolName} needs your input.`;
         log(`💬 HITL conversational: ${toolName}`, 'event');
         const card = document.createElement('div');
         card.id = `hitl-conv-${uid}`;
@@ -6627,8 +6676,8 @@
       // ── Approval ──────────────────────────────────────────────────────────
       if (evType === 'tool_awaiting_approval') {
         const toolName = json.tool_name || 'Tool';
-        const stepId   = json.step?.step_id || 'unknown';
-        const uid      = `${stepId.replace(/[^a-zA-Z0-9]/g, '_')}-${toolName.replace(/[^a-zA-Z0-9]/g, '_')}`;
+        const stepId = json.step?.step_id || 'unknown';
+        const uid = `${stepId.replace(/[^a-zA-Z0-9]/g, '_')}-${toolName.replace(/[^a-zA-Z0-9]/g, '_')}`;
         log(`✅ HITL approval: ${toolName}`, 'event');
         const card = document.createElement('div');
         card.id = `hitl-approval-tool-${uid}`;
@@ -6655,10 +6704,10 @@
       // ── Tool Failure ──────────────────────────────────────────────────────
       if (evType === 'tool_awaiting_failure_action') {
         const toolName = json.tool_name || 'Tool';
-        const stepId   = json.step?.step_id || 'unknown';
-        const uid      = `${stepId.replace(/[^a-zA-Z0-9]/g, '_')}-${toolName.replace(/[^a-zA-Z0-9]/g, '_')}`;
-        const errMsg   = json.error || 'Unknown error';
-        const options  = json.options || ['retry', 'skip', 'abort'];
+        const stepId = json.step?.step_id || 'unknown';
+        const uid = `${stepId.replace(/[^a-zA-Z0-9]/g, '_')}-${toolName.replace(/[^a-zA-Z0-9]/g, '_')}`;
+        const errMsg = json.error || 'Unknown error';
+        const options = json.options || ['retry', 'skip', 'abort'];
 
         // Deduplicate: if a card for this uid already exists and is still interactive, skip rendering a new one
         if (document.getElementById(`hitl-failure-${uid}`)) {
@@ -6705,23 +6754,23 @@
      * @param {object} json - Parsed SSE event with type="tool_result"
      */
     function renderToolResultCard(json) {
-      const toolName   = json.tool_name || 'Tool';
-      const toolIndex  = (json.tool_index ?? 0) + 1;        // 1-based for display
+      const toolName = json.tool_name || 'Tool';
+      const toolIndex = (json.tool_index ?? 0) + 1;        // 1-based for display
       const totalTools = json.total_tools || 1;
       const toolOutput = json.tool_output || '';
       const toolStatus = json.tool_status || 'success';
-      const stepName   = json.step?.name || '';
+      const stepName = json.step?.name || '';
 
       log(`🔧 Tool result [${toolIndex}/${totalTools}]: ${toolName}`, 'event');
 
       // Use a stable card id so duplicate events don't create duplicate cards
-      const uid  = `tr-${(json.step?.step_id || 'step').replace(/[^a-zA-Z0-9]/g, '_')}-${toolName.replace(/[^a-zA-Z0-9]/g, '_')}-${toolIndex}`;
+      const uid = `tr-${(json.step?.step_id || 'step').replace(/[^a-zA-Z0-9]/g, '_')}-${toolName.replace(/[^a-zA-Z0-9]/g, '_')}-${toolIndex}`;
       if (document.getElementById(uid)) return;   // already rendered
 
-      const statusColor  = toolStatus === 'success' ? '#16a34a' : '#dc2626';
-      const statusIcon   = toolStatus === 'success' ? '✅' : '❌';
-      const headerColor  = toolStatus === 'success' ? '#f0fdf4' : '#fff1f2';
-      const borderColor  = toolStatus === 'success' ? '#86efac' : '#fca5a5';
+      const statusColor = toolStatus === 'success' ? '#16a34a' : '#dc2626';
+      const statusIcon = toolStatus === 'success' ? '✅' : '❌';
+      const headerColor = toolStatus === 'success' ? '#f0fdf4' : '#fff1f2';
+      const borderColor = toolStatus === 'success' ? '#86efac' : '#fca5a5';
 
       const card = document.createElement('div');
       card.id = uid;
@@ -6730,7 +6779,7 @@
         'border-radius:10px;margin:0.5rem 0;font-family:inherit;overflow:hidden;',
       ].join('');
 
-      const hasOutput   = toolOutput.trim().length > 0;
+      const hasOutput = toolOutput.trim().length > 0;
 
       card.innerHTML = `
         <div id="${uid}-header"
@@ -6743,8 +6792,8 @@
             ${stepName ? `<span style="font-weight:400;color:#64748b;font-size:0.8rem;"> — ${stepName}</span>` : ''}
           </span>
           ${hasOutput
-            ? `<span style="color:#94a3b8;font-size:0.8rem;margin-left:0.25rem;">▼</span>`
-            : `<span style="font-size:0.75rem;color:${statusColor};">${toolStatus}</span>`}
+          ? `<span style="color:#94a3b8;font-size:0.8rem;margin-left:0.25rem;">▼</span>`
+          : `<span style="font-size:0.75rem;color:${statusColor};">${toolStatus}</span>`}
         </div>
         ${hasOutput ? `
         <div id="${uid}-body" class="hidden"
@@ -7187,7 +7236,7 @@ ${toolOutput}
                           try {
                             const _h = JSON.parse(_trimmed);
                             if (_h.eventName === 'HITL_request') { renderHITLToolCard(_h); break; }
-                          } catch (_) {}
+                          } catch (_) { }
                         }
                       }
                       fullContent += json.content;
@@ -7571,7 +7620,7 @@ ${toolOutput}
                       } catch (e) {
                         // Not JSON, use as-is
                       }
-                      
+
                       // Check if output is HTML (starts with < tag)
                       const isHTML = displayContent.trim().startsWith('<');
 
@@ -8018,7 +8067,7 @@ ${toolOutput}
                     inputFormHTML += `
                         <div style="font-size:0.78rem;color:#666;margin:0.75rem 0;">
                           ${allowMultipleRounds ? '✔ Supports multiple rounds of input' : '⚠ Single input only'}
-                          • Auto-fail in ${timeoutSeconds > 3600 ? Math.round(timeoutSeconds/3600) + 'h' : Math.round(timeoutSeconds/60) + 'm'}
+                          • Auto-fail in ${timeoutSeconds > 3600 ? Math.round(timeoutSeconds / 3600) + 'h' : Math.round(timeoutSeconds / 60) + 'm'}
                         </div>
                         <div style="display:flex;gap:0.75rem;margin-top:1rem;">
                           <button id="tool-input-submit-btn"
@@ -8122,15 +8171,15 @@ ${toolOutput}
                     const sourceTool = parametersRequest.source_tool || null;
                     const stepId = parametersRequest.step_id;
                     const promptText = parametersRequest.prompt || `${toolName} requires parameters`;
-                    
+
                     log(`📋 ${toolName} requires parameters (${missingParams.length} missing)`, 'event');
-                    
+
                     const paramsCard = document.createElement('div');
                     paramsCard.id = `params-card-${stepId}`;
                     paramsCard.style.cssText =
                       'background:#f0f7ff;border:2px solid #0066cc;border-radius:12px;' +
                       'padding:1.25rem 1.5rem;margin:1rem 0;font-family:inherit;';
-                    
+
                     const cardTitle = sourceTool
                       ? `📋 ${sourceTool} returned items — Select one to continue`
                       : `📋 ${toolName} - Provide Parameters`;
@@ -8140,7 +8189,7 @@ ${toolOutput}
                         ${cardTitle}
                       </div>
                       <div style="font-size:0.875rem;color:#444;margin-bottom:1rem;">${promptText}</div>`;
-                    
+
                     // Generate form for each missing parameter
                     missingParams.forEach((param, idx) => {
                       paramsHTML += `<div style="margin-bottom:1.25rem;">`;
@@ -8148,7 +8197,7 @@ ${toolOutput}
                         ${param.description || param.name}
                         ${param.required ? '<span style="color:red;">*</span>' : ''}
                       </label>`;
-                      
+
                       if (param.type === 'enum' && param.enum_values && param.enum_values.length > 0) {
                         // Dropdown select for enum types — show human-readable labels when available
                         const enumLabels = param.enum_labels || {};
@@ -8181,7 +8230,7 @@ ${toolOutput}
                       }
                       paramsHTML += `</div>`;
                     });
-                    
+
                     paramsHTML += `
                       <div style="display:flex;gap:0.75rem;margin-top:1.5rem;">
                         <button id="params-submit-btn" style="background:#0066cc;color:#fff;border:none;border-radius:8px;
@@ -8193,23 +8242,23 @@ ${toolOutput}
                           ⊗ Cancel
                         </button>
                       </div>`;
-                    
+
                     paramsCard.innerHTML = paramsHTML;
                     if (currentAssistantMessage) {
                       currentAssistantMessage.appendChild(paramsCard);
                       chatContainer.scrollTop = chatContainer.scrollHeight;
                     }
-                    
+
                     // Handle parameter submission
                     document.getElementById('params-submit-btn').addEventListener('click', async () => {
                       const parameters = {};
                       let allValid = true;
                       let errorMsg = '';
-                      
+
                       missingParams.forEach((param, idx) => {
                         const field = document.getElementById(`param-${idx}`);
                         let value = null;
-                        
+
                         if (param.type === 'file') {
                           value = field.files?.[0]?.name || '';
                         } else if (param.type === 'boolean') {
@@ -8219,29 +8268,29 @@ ${toolOutput}
                         } else {
                           value = field.value || null;
                         }
-                        
+
                         // Basic validation
                         if (param.required && !value) {
                           allValid = false;
                           errorMsg = `${param.name} is required`;
                         }
-                        
+
                         parameters[param.name] = value;
                       });
-                      
+
                       if (!allValid) {
                         alert(errorMsg);
                         return;
                       }
-                      
+
                       paramsCard.style.opacity = '0.5';
                       paramsCard.style.pointerEvents = 'none';
-                      
+
                       try {
                         const endpoint = document.getElementById('endpoint').value;
                         const tenantId = document.getElementById('tenant-id').value;
                         const executionId = document.getElementById('execution-id')?.value || 'current';
-                        
+
                         const resp = await fetch(
                           `${endpoint.replace('/v1/chat/completion', '')}/v1/execute/${executionId}/tool-parameters`,
                           {
@@ -8257,7 +8306,7 @@ ${toolOutput}
                             }),
                           }
                         );
-                        
+
                         if (!resp.ok) {
                           const error = await resp.json();
                           alert(`Error submitting parameters: ${error.detail || resp.statusText}`);
@@ -8265,7 +8314,7 @@ ${toolOutput}
                           paramsCard.style.pointerEvents = 'auto';
                           return;
                         }
-                        
+
                         const result = await resp.json();
                         log(`✅ Parameters submitted for ${toolName}`, 'event');
                         addMessage('user', `Provided parameters for ${toolName}`);
@@ -8275,7 +8324,7 @@ ${toolOutput}
                         paramsCard.style.pointerEvents = 'auto';
                       }
                     });
-                    
+
                     // Handle cancel
                     document.getElementById('params-cancel-btn').addEventListener('click', () => {
                       paramsCard.style.opacity = '0.5';
@@ -8624,7 +8673,7 @@ ${toolOutput}
                           } catch (e) {
                             // Not JSON, use as-is
                           }
-                          
+
                           const isHTML = displayContent.trim().startsWith('<');
                           if (isHTML) {
                             log(
