@@ -63,7 +63,7 @@ data:
   IH_EXTENDED_THINKING_DISPLAY: "summarized"
   IH_EXTENDED_THINKING_MODELS: "claude-3-7-sonnet,sonnet-4,opus-4,haiku-4,sonnat"
   # TODO : Need to update based on ENV
-  EXECUTION_SERVICE_URL: "https://dev01.riai-le.accenture.com/riai/integration-hub"
+  EXECUTION_SERVICE_URL: "${ENVIRONMENT_URL}/riai/integration-hub"
 
   # Agentic Mode
   AGENTIC_MODE_ENABLED: "true"
