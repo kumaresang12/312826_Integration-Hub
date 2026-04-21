@@ -146,7 +146,7 @@ def validate_token(access_token: str) -> dict:
     - Token format (three dot-separated Base64 segments)
     - Audience must contain ``canvas-web-core`` (KEYCLOAK_TOKEN_AUDIENCE)
     - RS256 signature against Keycloak JWKS public keys
-    - Expiry (``exp``) with a 10-minute clock-skew leeway
+    - Expiry (``exp``) with a 10-second clock-skew leeway
     - Issuer (``iss``) against the configured realm URL
 
     Args:
@@ -209,7 +209,7 @@ def validate_token(access_token: str) -> dict:
             signing_key,
             algorithms=ALGORITHMS,
             audience=TOKEN_AUDIENCE,
-            leeway=600,  # 10-minute clock-skew leeway
+            leeway=10,  # 10-second clock-skew leeway (standard)
             options={"verify_iss": False},
         )
     except jwt.ExpiredSignatureError:
