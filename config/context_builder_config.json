@@ -6,7 +6,7 @@
   "retrieval_triggers": {
     "indicative_journey": true,
     "context_gathering": false,
-    "refined_journey": true,
+    "refined_journey": false,
     "replan": false
   },
   "context_sources": [

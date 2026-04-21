@@ -256,6 +256,43 @@ class ContextBuilderService:
         )
         return result.formatted_context
 
+    async def _is_technical_query(self, query: str, tenant_config: Optional["TenantConfig"] = None) -> bool:
+        """Use an LLM call to determine if a query is a technical/transformation-focused
+        request that warrants Enterprise Memory retrieval, or a generic/meta question
+        (greeting, capability inquiry, small talk) that should skip Method1.
+
+        Falls back to True (allow retrieval) if no tenant_config is available.
+        """
+        if not tenant_config:
+            logger.debug(
+                "[CONTEXT_BUILDER] No tenant_config for query classification — defaulting to TECHNICAL"
+            )
+            return True
+
+        prompt = """You are a query classifier for an enterprise business transformation planning assistant.
+
+Classify the user query below as either TECHNICAL or GENERIC.
+
+TECHNICAL: The user is describing a real business transformation need — e.g. modernising a system, migrating a platform, adopting cloud, implementing SAP/ERP/PLM, digital reinvention, process improvement, AI adoption, etc.
+GENERIC: The user is asking a meta question or making small talk — e.g. greetings ("Hi", "Hello"), capability questions ("What can you do?", "How can you help me?"), identity questions ("Who are you?"), or any query with no transformation intent.
+
+User query: \"{query}\"
+
+Respond with ONLY one word — TECHNICAL or GENERIC. No explanation."""
+
+        response = await self._call_llm_for_synthesis(
+            prompt.format(query=query[:300]), tenant_config
+        )
+
+        classification = response.strip().upper()
+        is_technical = classification.startswith("TECHNICAL")
+        logger.info(
+            "[CONTEXT_BUILDER] Query classification → %s | query: %s",
+            classification,
+            query[:120],
+        )
+        return is_technical
+
     async def build_context_with_metadata(
         self,
         *,
@@ -282,6 +319,24 @@ class ContextBuilderService:
         if not search_query:
             logger.warning("[CONTEXT_BUILDER] Empty search query — skipping retrieval")
             return ContextBuildResult()
+
+        # For indicative_journey phase, classify only the latest user message.
+        # If it's technical, also use ONLY that message as the EM search query —
+        # earlier generic/greeting messages should not pollute the Method1 retrieval.
+        if phase == JourneyPhase.INDICATIVE_JOURNEY:
+            latest_message = self._get_latest_user_message(messages)
+            if latest_message and not await self._is_technical_query(latest_message, tenant_config):
+                logger.info(
+                    "[CONTEXT_BUILDER] Generic query detected — skipping Method1 for indicative_journey: %s",
+                    latest_message[:120],
+                )
+                return ContextBuildResult()
+            if latest_message:
+                logger.info(
+                    "[CONTEXT_BUILDER] Using latest user message as EM search query (dropping prior generic turns): %s",
+                    latest_message[:120],
+                )
+                search_query = latest_message
 
         logger.info(
             "[CONTEXT_BUILDER] phase=%s, strategy=%s, sources=%s, query=%s",
@@ -387,7 +442,7 @@ class ContextBuilderService:
     def _build_search_query(messages: list[ChatMessage]) -> str:
         """Extract a search query from the conversation messages.
 
-        Uses the user messages to construct a focused query string for
+        Uses the last 3 user messages to construct a focused query string for
         Enterprise Memory's vector similarity search.
         """
         user_texts: list[str] = []
@@ -408,6 +463,27 @@ class ContextBuilderService:
             return ""
 
         return " ".join(user_texts[-3:])[:1000]
+
+    @staticmethod
+    def _get_latest_user_message(messages: list[ChatMessage]) -> str:
+        """Return only the most recent user message for intent classification.
+
+        Used by the LLM classifier so it evaluates the user's current intent,
+        not a concatenation of all prior messages.
+        """
+        for msg in reversed(messages):
+            if msg.role == "user" and msg.content:
+                content = (
+                    msg.content
+                    if isinstance(msg.content, str)
+                    else " ".join(
+                        b.get("text", "") for b in msg.content if isinstance(b, dict)
+                    )
+                )
+                content = content.strip()
+                if content:
+                    return content[:500]
+        return ""
 
     # -- token exchange ------------------------------------------------------
 

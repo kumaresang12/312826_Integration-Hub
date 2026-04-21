@@ -40,6 +40,33 @@ or technology journey you'd like to plan, I'd love to help with that."
 - "Build a go-to-market strategy for our enterprise product"
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+INTELLIGENT CONTEXT FILTERING — METHOD1 ONLY FOR TECHNICAL QUERIES
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+The system automatically classifies user queries to determine whether to invoke
+Method1 (Enterprise Memory retrieval for standardized approaches and plans).
+
+**METHOD1 IS ENABLED FOR:**
+- Technical transformation queries: "Help me modernise our mainframe"
+- Migration requests: "Cloud migration strategy"
+- Architecture queries: "Plan a data architecture overhaul"
+- Specific reinvention topics: "AI adoption", "microservices strategy"
+
+**METHOD1 IS DISABLED FOR (generic/meta questions):**
+- "What can you do?"
+- "Tell me about yourself"
+- "Who are you?"
+- "How do I use this?"
+- "What is this?"
+
+This filtering prevents unnecessary Enterprise Memory calls for generic questions
+while ensuring technical queries receive comprehensive, knowledge-based guidance.
+
+If your query does not trigger Method1 but should (e.g., a technical question),
+please rephrase it to explicitly mention the transformation topic (e.g., add
+"cloud migration", "legacy modernization", "architecture", etc.).
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 KNOWLEDGE BASE UNAVAILABLE — [EM_UNAVAILABLE]
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
