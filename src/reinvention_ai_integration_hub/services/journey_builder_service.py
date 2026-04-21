@@ -663,6 +663,11 @@ class JourneyBuilderService:
                                 # ALWAYS emit execution_payload_ready event if we have a payload.
                                 # This is critical for frontend to receive workflow_id and matches.
                                 if execution_payload:
+                                    # Include version metadata so the frontend can save a
+                                    # labelled snapshot and later request a specific version.
+                                    _wf_for_version = _planning_svc.get_workflow(workflow_id)
+                                    _plan_version = len(_wf_for_version.plan_versions)
+                                    _plan_version_count = _plan_version
                                     _ep_ready_event: dict = {
                                         "type": "event",
                                         "eventName": "execution_payload_ready",
@@ -670,13 +675,16 @@ class JourneyBuilderService:
                                         "eventMessage": "Execution payload ready",
                                         "data": {
                                             "workflow_id": workflow_id,
+                                            "plan_version": _plan_version,
+                                            "plan_version_count": _plan_version_count,
                                             "execution_payload": execution_payload,
                                         },
                                     }
                                     yield f"data: {json.dumps(_ep_ready_event)}\n\n"
                                     logger.info(
-                                        "[PLANNING] execution_payload_ready emitted for %s (%d matches)",
+                                        "[PLANNING] execution_payload_ready emitted for %s v%d (%d matches)",
                                         workflow_id,
+                                        _plan_version,
                                         len(execution_payload.get("matches", []))
                                     )
                                 else:
@@ -797,9 +805,36 @@ class JourneyBuilderService:
                                 )
                             )
                             if _exec_unified.is_execute:
-                                matching_payload = self._extract_matching_payload(
-                                    request.messages
-                                )
+                                matching_payload = None
+
+                                # Priority 1: caller explicitly requested a specific version
+                                # (frontend sends target_plan_version when user picks a
+                                # historical plan from the version history panel).
+                                _target_version = getattr(request, "target_plan_version", None)
+                                if _target_version is not None:
+                                    matching_payload = _planning_svc.get_plan_version(
+                                        _approval_wf_id, _target_version
+                                    )
+                                    if matching_payload:
+                                        logger.info(
+                                            "[PLANNING] Using plan version v%d for workflow %s (user-selected)",
+                                            _target_version,
+                                            _approval_wf_id,
+                                        )
+                                    else:
+                                        logger.warning(
+                                            "[PLANNING] Requested plan version v%d not found for workflow %s — falling through",
+                                            _target_version,
+                                            _approval_wf_id,
+                                        )
+
+                                # Priority 2: extract from conversation history (default)
+                                if not matching_payload:
+                                    matching_payload = self._extract_matching_payload(
+                                        request.messages
+                                    )
+
+                                # Priority 3: workflow-stored latest payload
                                 if not matching_payload:
                                     matching_payload = getattr(
                                         _exec_guard_wf, "execution_payload", None

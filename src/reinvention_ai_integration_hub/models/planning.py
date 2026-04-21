@@ -100,6 +100,18 @@ class Plan(BaseModel):
         return [step for phase in self.phases for step in phase.steps]
 
 
+class PlanSnapshot(BaseModel):
+    """Immutable snapshot of a single plan version captured when its execution_payload is stored.
+
+    Snapshots are append-only — they are never mutated after creation.  The
+    version number is 1-based and monotonically increasing within a Workflow.
+    """
+
+    version: int                                     # 1, 2, 3 …
+    execution_payload: dict[str, Any]                # the full agent-matching payload
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+
+
 class Workflow(BaseModel):
     """
     Top-level workflow entity.  Holds state machine position + the current plan.
@@ -122,6 +134,9 @@ class Workflow(BaseModel):
     retry_count: int = 0
     clarification_round: int = 0  # Tracks how many Q&A rounds have completed (capped at 2)
     execution_payload: dict[str, Any] | None = None  # Agent-matching payload stored at PLAN_READY; used by execute endpoint
+    # Version history — every call to store_execution_payload appends a new PlanSnapshot.
+    # Version numbers are 1-based.  The latest version is plan_versions[-1] when non-empty.
+    plan_versions: list[PlanSnapshot] = Field(default_factory=list)
     created_at: datetime = Field(default_factory=datetime.utcnow)
     updated_at: datetime = Field(default_factory=datetime.utcnow)
 

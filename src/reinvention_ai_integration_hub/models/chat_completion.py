@@ -198,6 +198,15 @@ class ChatCompletionRequest(BaseModel):
         description="Journey Builder interaction mode: 'conversational' (default, uses journey_builder.md) or 'form' (uses journey_builder_form.md)",
     )
 
+    # Plan version selection — frontend sends this to execute a specific historical
+    # plan version (1-based) instead of the latest one.  When present the backend
+    # will look up that snapshot from Workflow.plan_versions and use it directly,
+    # bypassing the conversation-history extraction heuristic.
+    target_plan_version: int | None = Field(
+        None,
+        description="1-based plan version to execute.  If supplied the backend fetches that snapshot from the workflow's plan_versions list.",
+    )
+
 
 class ChatCompletionChoice(BaseModel):
     """Chat completion choice"""

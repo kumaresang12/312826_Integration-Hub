@@ -21,7 +21,12 @@ from reinvention_ai_integration_hub.core.workflow_state_machine import (
     InvalidTransitionError,
     WorkflowStateMachine,
 )
-from reinvention_ai_integration_hub.models.planning import Plan, Workflow, WorkflowState
+from reinvention_ai_integration_hub.models.planning import (
+    Plan,
+    PlanSnapshot,
+    Workflow,
+    WorkflowState,
+)
 from reinvention_ai_integration_hub.repositories.workflow_repository import (
     WorkflowRepository,
 )
@@ -188,16 +193,36 @@ class PlanningService:
         return self._apply_event(workflow_id, "testing_passes")
 
     def store_execution_payload(self, workflow_id: str, payload: dict) -> Workflow:
-        """Attach the agent-matching execution_payload to the workflow for later retrieval."""
+        """Attach the agent-matching execution_payload to the workflow for later retrieval.
+
+        Also appends an immutable PlanSnapshot to plan_versions so callers can
+        reference any historical version by its 1-based version number.
+        """
         workflow = self.get_workflow(workflow_id)
-        updated = workflow.model_copy(update={"execution_payload": payload})
+        next_version = len(workflow.plan_versions) + 1
+        snapshot = PlanSnapshot(version=next_version, execution_payload=payload)
+        updated = workflow.model_copy(
+            update={
+                "execution_payload": payload,
+                "plan_versions": workflow.plan_versions + [snapshot],
+            }
+        )
         self._save(updated)
         logger.info(
-            "[PLANNING_SERVICE] Stored execution_payload for workflow %s (%d matches)",
+            "[PLANNING_SERVICE] Stored execution_payload v%d for workflow %s (%d matches)",
+            next_version,
             workflow_id,
             len(payload.get("matches", [])),
         )
         return updated
+
+    def get_plan_version(self, workflow_id: str, version: int) -> dict | None:
+        """Return the execution_payload for a specific 1-based plan version, or None."""
+        workflow = self.get_workflow(workflow_id)
+        for snapshot in workflow.plan_versions:
+            if snapshot.version == version:
+                return snapshot.execution_payload
+        return None
 
     # ------------------------------------------------------------------
     # Internal helpers
