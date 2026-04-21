@@ -293,6 +293,59 @@ Respond with ONLY one word — TECHNICAL or GENERIC. No explanation."""
         )
         return is_technical
 
+    async def _matches_method1_capabilities(
+        self, query: str, tenant_config: Optional["TenantConfig"] = None
+    ) -> bool:
+        """Check if query matches Method1 capabilities before making the retrieval call.
+
+        This prevents unnecessary Method1 API calls for queries outside its scope.
+        Returns True if query aligns with Method1 capabilities, False otherwise.
+        """
+        if not tenant_config:
+            logger.debug(
+                "[CONTEXT_BUILDER] No tenant_config — skipping capability check, defaulting to True"
+            )
+            return True
+
+        # Get capabilities from config
+        capabilities = self._config.method1_capabilities
+        if not capabilities or not capabilities.get("enabled", False):
+            logger.debug("[CONTEXT_BUILDER] Method1 capability check disabled")
+            return True
+
+        capability_list = capabilities.get("capabilities", [])
+        if not capability_list:
+            logger.debug("[CONTEXT_BUILDER] No capabilities defined in config")
+            return True
+
+        capabilities_str = "\n".join([f"- {cap}" for cap in capability_list])
+
+        prompt = f"""You are a capability matcher for an enterprise transformation service.
+
+Below is a list of topics Method1 can handle:
+
+{capabilities_str}
+
+User query: "{query}"
+
+Determine if the user's query is related to ANY of the capabilities above.
+
+Respond with ONLY one word: MATCH or NO_MATCH
+- MATCH: Query is related to one or more listed capabilities
+- NO_MATCH: Query is outside the scope of listed capabilities"""
+
+        response = await self._call_llm_for_synthesis(prompt, tenant_config)
+
+        result = response.strip().upper()
+        is_match = result.startswith("MATCH")
+
+        logger.info(
+            "[CONTEXT_BUILDER] Method1 capability check → %s | query: %s",
+            result,
+            query[:120],
+        )
+        return is_match
+
     async def build_context_with_metadata(
         self,
         *,
@@ -313,11 +366,15 @@ Respond with ONLY one word — TECHNICAL or GENERIC. No explanation."""
             logger.info(
                 "[CONTEXT_BUILDER] No sources configured for phase=%s", phase.value
             )
+            if phase == JourneyPhase.INDICATIVE_JOURNEY:
+                return ContextBuildResult(retrieval_failed=True, retrieval_failure_reason="no_match")
             return ContextBuildResult()
 
         search_query = self._build_search_query(messages)
         if not search_query:
             logger.warning("[CONTEXT_BUILDER] Empty search query — skipping retrieval")
+            if phase == JourneyPhase.INDICATIVE_JOURNEY:
+                return ContextBuildResult(retrieval_failed=True, retrieval_failure_reason="no_match")
             return ContextBuildResult()
 
         # For indicative_journey phase, classify only the latest user message.
@@ -330,7 +387,16 @@ Respond with ONLY one word — TECHNICAL or GENERIC. No explanation."""
                     "[CONTEXT_BUILDER] Generic query detected — skipping Method1 for indicative_journey: %s",
                     latest_message[:120],
                 )
-                return ContextBuildResult()
+                return ContextBuildResult(retrieval_failed=True, retrieval_failure_reason="no_match")
+            
+            # Check if query matches Method1 capabilities before calling Method1
+            if latest_message and not await self._matches_method1_capabilities(latest_message, tenant_config):
+                logger.info(
+                    "[CONTEXT_BUILDER] Query outside Method1 capabilities — returning EM_NO_MATCH: %s",
+                    latest_message[:120],
+                )
+                return ContextBuildResult(retrieval_failed=True, retrieval_failure_reason="no_match")
+            
             if latest_message:
                 logger.info(
                     "[CONTEXT_BUILDER] Using latest user message as EM search query (dropping prior generic turns): %s",
