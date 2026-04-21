@@ -768,6 +768,13 @@ class JourneyBuilderService:
                         chat_id=request.chat_id,
                     )
                     yield _response_builder.build_stream_start_event()
+                    # Emit journey_source event (uniform with agent mode)
+                    _gap_journey_source = {
+                        "type": "event",
+                        "eventName": "journey_source",
+                        "eventSource": "ARC" if _ask_result.has_context else "LLM",
+                    }
+                    yield f"data: {json.dumps(_gap_journey_source)}\n\n"
                     yield f"data: {json.dumps(_gap_event)}\n\n"
                     yield f"data: {json.dumps({'type': 'content', 'content': _gap_msg})}\n\n"
                     yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='ask_mode', task_response='knowledge_gap', total_time_ms=_elapsed, total_chunks=0, total_characters=len(_gap_msg)))}\n\n"
@@ -921,6 +928,13 @@ class JourneyBuilderService:
                         chat_id=request.chat_id,
                     )
                     yield _rb_gap.build_stream_start_event()
+                    # Emit journey_source event (uniform with agent mode)
+                    _refusal_journey_source = {
+                        "type": "event",
+                        "eventName": "journey_source",
+                        "eventSource": "ARC" if _ask_result.has_context else "LLM",
+                    }
+                    yield f"data: {json.dumps(_refusal_journey_source)}\n\n"
                     yield f"data: {json.dumps(_gap_event)}\n\n"
                     yield f"data: {json.dumps({'type': 'content', 'content': _gap_msg})}\n\n"
                     yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='ask_mode', task_response='knowledge_gap', total_time_ms=_elapsed, total_chunks=0, total_characters=len(_gap_msg)))}\n\n"
@@ -929,6 +943,13 @@ class JourneyBuilderService:
 
                 # ── Normal response — emit stream_start, context event, content ───
                 yield _response_builder.build_stream_start_event()
+                # Emit journey_source event (uniform with agent mode)
+                _normal_journey_source = {
+                    "type": "event",
+                    "eventName": "journey_source",
+                    "eventSource": "ARC" if _ask_result.has_context else "LLM",
+                }
+                yield f"data: {json.dumps(_normal_journey_source)}\n\n"
                 yield f"data: {json.dumps(_ask_context_event)}\n\n"
                 logger.info(
                     "[ASK_MODE] ask_mode_context event emitted — answer_source=%s, "
