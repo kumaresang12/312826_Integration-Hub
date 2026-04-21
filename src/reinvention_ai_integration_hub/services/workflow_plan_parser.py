@@ -65,9 +65,13 @@ def _resolve_subphase_name(
     the generic "General Activities" as a last resort when step_name is also
     unavailable.
     """
-    _strip = lambda s: re.sub(
-        r"^phase\s*\d+[:\-\u2013]?\s*", "", s.strip(), flags=re.IGNORECASE
-    ).strip().lower()
+    _strip = (
+        lambda s: re.sub(
+            r"^phase\s*\d+[:\-\u2013]?\s*", "", s.strip(), flags=re.IGNORECASE
+        )
+        .strip()
+        .lower()
+    )
 
     is_duplicate = (
         not sub_phase_name.strip()
@@ -75,7 +79,11 @@ def _resolve_subphase_name(
         or sub_phase_name.strip().lower() == phase_name.strip().lower()
     )
     if is_duplicate:
-        return step_name.strip() if step_name and step_name.strip() else "General Activities"
+        return (
+            step_name.strip()
+            if step_name and step_name.strip()
+            else "General Activities"
+        )
     return sub_phase_name
 
 
@@ -125,9 +133,7 @@ def _extract_subphases_from_narrative(content: str) -> dict[str, str]:
     return mapping
 
 
-def _populate_subphases_from_narrative(
-    steps_array: list[dict], content: str
-) -> None:
+def _populate_subphases_from_narrative(steps_array: list[dict], content: str) -> None:
     """Fill empty/missing SubPhase values in *steps_array* from the narrative.
 
     Mutates the dicts in-place.  Only overwrites when the current SubPhase is
@@ -137,9 +143,13 @@ def _populate_subphases_from_narrative(
     if not narrative_map:
         return
 
-    _strip_phase = lambda s: re.sub(
-        r"^phase\s*\d+[:\-\u2013]?\s*", "", s.strip(), flags=re.IGNORECASE
-    ).strip().lower()
+    _strip_phase = (
+        lambda s: re.sub(
+            r"^phase\s*\d+[:\-\u2013]?\s*", "", s.strip(), flags=re.IGNORECASE
+        )
+        .strip()
+        .lower()
+    )
 
     for step in steps_array:
         sp = (step.get("SubPhase") or "").strip()
@@ -158,7 +168,8 @@ def _populate_subphases_from_narrative(
                 step["SubPhase"] = narrative_sp
                 logger.debug(
                     "[SUBPHASE] Step '%s': SubPhase set from narrative → '%s'",
-                    sn, narrative_sp,
+                    sn,
+                    narrative_sp,
                 )
 
 
@@ -270,7 +281,9 @@ class WorkflowPlanParser:
         phases: dict[str, dict[str, list[tuple[PlanStep, list[str]]]]] = {}
         step_id_by_ref: dict[str, str] = {}
         phase_order: list[str] = []
-        subphase_order: dict[str, list[str]] = {}  # phase_name -> ordered subphase names
+        subphase_order: dict[str, list[str]] = (
+            {}
+        )  # phase_name -> ordered subphase names
 
         for index, item in enumerate(steps_array, start=1):
             phase_name = str(item.get("Phase") or "Planning Steps").strip()
@@ -358,20 +371,32 @@ class WorkflowPlanParser:
                 for sn in sub_names:
                     sp_steps = [t[0] for t in phases[phase_name][sn]]
                     first_step_name = sp_steps[0].step_name if sp_steps else ""
-                    resolved_sn = _resolve_subphase_name(sn, phase_name, first_step_name)
-                    sub_phases.append(PlanSubPhase(sub_phase_name=resolved_sn, steps=sp_steps))
-                plan_phases.append(PlanPhase(phase_name=phase_name, sub_phases=sub_phases))
+                    resolved_sn = _resolve_subphase_name(
+                        sn, phase_name, first_step_name
+                    )
+                    sub_phases.append(
+                        PlanSubPhase(sub_phase_name=resolved_sn, steps=sp_steps)
+                    )
+                plan_phases.append(
+                    PlanPhase(phase_name=phase_name, sub_phases=sub_phases)
+                )
             else:
                 # No named sub-phases — use first step name as SubPhase
                 flat_steps = [t[0] for t in phases[phase_name][""]]
                 first_step_name = flat_steps[0].step_name if flat_steps else ""
-                plan_phases.append(PlanPhase(
-                    phase_name=phase_name,
-                    sub_phases=[PlanSubPhase(
-                        sub_phase_name=_resolve_subphase_name("", phase_name, first_step_name),
-                        steps=flat_steps,
-                    )],
-                ))
+                plan_phases.append(
+                    PlanPhase(
+                        phase_name=phase_name,
+                        sub_phases=[
+                            PlanSubPhase(
+                                sub_phase_name=_resolve_subphase_name(
+                                    "", phase_name, first_step_name
+                                ),
+                                steps=flat_steps,
+                            )
+                        ],
+                    )
+                )
 
         # ── Plan size guardrail: clamp phases, sub-phases, and steps ──────
         MAX_PHASES = 5
@@ -379,7 +404,9 @@ class WorkflowPlanParser:
         MAX_STEPS_PER_SUBPHASE = 2  # max 2 steps per sub-phase
         if len(plan_phases) > MAX_PHASES:
             logger.warning(
-                "[PLAN_PARSER] Clamping %d phases to %d", len(plan_phases), MAX_PHASES,
+                "[PLAN_PARSER] Clamping %d phases to %d",
+                len(plan_phases),
+                MAX_PHASES,
             )
             plan_phases = plan_phases[:MAX_PHASES]
         for pp in plan_phases:
@@ -387,14 +414,18 @@ class WorkflowPlanParser:
                 if len(pp.sub_phases) > MAX_SUBPHASES:
                     logger.warning(
                         "[PLAN_PARSER] Phase '%s': clamping %d sub-phases to %d",
-                        pp.phase_name, len(pp.sub_phases), MAX_SUBPHASES,
+                        pp.phase_name,
+                        len(pp.sub_phases),
+                        MAX_SUBPHASES,
                     )
                     pp.sub_phases = pp.sub_phases[:MAX_SUBPHASES]
                 for sp in pp.sub_phases:
                     if len(sp.steps) > MAX_STEPS_PER_SUBPHASE:
                         logger.warning(
                             "[PLAN_PARSER] SubPhase '%s': clamping %d steps to %d",
-                            sp.sub_phase_name, len(sp.steps), MAX_STEPS_PER_SUBPHASE,
+                            sp.sub_phase_name,
+                            len(sp.steps),
+                            MAX_STEPS_PER_SUBPHASE,
                         )
                         sp.steps = sp.steps[:MAX_STEPS_PER_SUBPHASE]
 
@@ -473,16 +504,22 @@ class WorkflowPlanParser:
                     for sub_phase in phase.sub_phases:
                         for task in sub_phase.steps:
                             step_counter += 1
-                            prereq = ", ".join(task.depends_on) if task.depends_on else None
+                            prereq = (
+                                ", ".join(task.depends_on) if task.depends_on else None
+                            )
                             steps_array.append(
                                 {
                                     "Phase": phase.phase_name,
                                     "SubPhase": _resolve_subphase_name(
-                                        sub_phase.sub_phase_name, phase.phase_name, task.step_name
+                                        sub_phase.sub_phase_name,
+                                        phase.phase_name,
+                                        task.step_name,
                                     ),
-                                    "Step No.": task.step_number or f"Step: {step_counter}",
+                                    "Step No.": task.step_number
+                                    or f"Step: {step_counter}",
                                     "Step Name": task.step_name,
-                                    "Description": task.step_description or task.step_name,
+                                    "Description": task.step_description
+                                    or task.step_name,
                                     "Pre-Requisite": prereq,
                                     "is_parallelizable": task.is_parallelizable,
                                 }
@@ -558,6 +595,10 @@ class WorkflowPlanParser:
                             steps.append(
                                 {
                                     "Phase": item.get("Phase", "Planning Steps"),
+                                    "SubPhase": item.get(
+                                        "SubPhase",
+                                        item.get("sub_phase", ""),
+                                    ),
                                     "Step No.": item.get(
                                         "Step No.",
                                         item.get(
@@ -1049,7 +1090,10 @@ class WorkflowPlanParser:
         return constructed_response
 
     async def run_agent_matching_and_embed(
-        self, plan_steps: list[dict], workflow_id: str, tenant_id: str,
+        self,
+        plan_steps: list[dict],
+        workflow_id: str,
+        tenant_id: str,
         content: str = "",
     ) -> tuple[dict | None, str | None]:
         """Run agent matching and return (payload_dict, hidden_comment_str)."""

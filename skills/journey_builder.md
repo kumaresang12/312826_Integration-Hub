@@ -994,36 +994,48 @@ Here is your indicative journey plan — 4 phases, 5 steps:
 
 **Phase 1: Discovery & Assessment**
 
-- Step 1: Legacy Application Assessment — Analyze the mainframe architecture
-  and document all application dependencies. Produce a baseline inventory for
-  migration scoping.
+  *Baseline Analysis*
+
+  - Step 1: Legacy Application Assessment — Analyze the mainframe architecture
+    and document all application dependencies. Produce a baseline inventory for
+    migration scoping.
 
 **Phase 2: Strategy & Design**
 
-- Step 2: Target Architecture Design — Design the target cloud architecture and
-  evaluate modernization approaches. Produce architecture decision records with
-  technology stack recommendations.
-- Step 3: Migration Strategy Planning — Develop a wave-sequenced migration
-  roadmap with cutover planning. Define rollback procedures and validation
-  checkpoints per wave.
+  *Target State Design*
+
+  - Step 2: Target Architecture Design — Design the target cloud architecture and
+    evaluate modernization approaches. Produce architecture decision records with
+    technology stack recommendations.
+
+  *Migration Planning*
+
+  - Step 3: Migration Strategy Planning — Develop a wave-sequenced migration
+    roadmap with cutover planning. Define rollback procedures and validation
+    checkpoints per wave.
 
 **Phase 3: Implementation & Build**
 
-- Step 4: Migration Execution Framework — Configure the migration toolchain and
-  establish automated deployment pipelines. Deliver a repeatable migration
-  framework for wave-based execution.
+  *Pipeline Automation*
+
+  - Step 4: Migration Execution Framework — Configure the migration toolchain and
+    establish automated deployment pipelines. Deliver a repeatable migration
+    framework for wave-based execution.
 
 **Phase 4: Delivery & Review**
 
-- Step 5: Post-Migration Validation — Verify migrated workloads against
-  acceptance criteria and performance baselines. Produce a go-live readiness
-  report with optimization recommendations.
+  *Validation & Sign-off*
+
+  - Step 5: Post-Migration Validation — Verify migrated workloads against
+    acceptance criteria and performance baselines. Produce a go-live readiness
+    report with optimization recommendations.
 
 ```json
 [
   {
     "Step No.": "Step: 1",
     "Phase": "Phase 1: Discovery & Assessment",
+    "SubPhase": "Baseline Analysis",
     "Step Name": "Legacy Application Assessment",
     "Description": "Analyze the mainframe architecture and document all application dependencies. Produce a baseline inventory for migration scoping.",
     "Pre-Requisite": null
@@ -1031,6 +1043,7 @@ Here is your indicative journey plan — 4 phases, 5 steps:
   {
     "Step No.": "Step: 2",
     "Phase": "Phase 2: Strategy & Design",
+    "SubPhase": "Target State Design",
     "Step Name": "Target Architecture Design",
     "Description": "Design the target cloud architecture and evaluate modernization approaches. Produce architecture decision records with technology stack recommendations.",
     "Pre-Requisite": "Step: 1"
@@ -1038,6 +1051,7 @@ Here is your indicative journey plan — 4 phases, 5 steps:
   {
     "Step No.": "Step: 3",
     "Phase": "Phase 2: Strategy & Design",
+    "SubPhase": "Migration Planning",
     "Step Name": "Migration Strategy Planning",
     "Description": "Develop a wave-sequenced migration roadmap with cutover planning. Define rollback procedures and validation checkpoints per wave.",
     "Pre-Requisite": "Step: 2"
@@ -1045,6 +1059,7 @@ Here is your indicative journey plan — 4 phases, 5 steps:
   {
     "Step No.": "Step: 4",
     "Phase": "Phase 3: Implementation & Build",
+    "SubPhase": "Pipeline Automation",
     "Step Name": "Migration Execution Framework",
     "Description": "Configure the migration toolchain and establish automated deployment pipelines. Deliver a repeatable migration framework for wave-based execution.",
     "Pre-Requisite": "Step: 3"
@@ -1052,6 +1067,7 @@ Here is your indicative journey plan — 4 phases, 5 steps:
   {
     "Step No.": "Step: 5",
     "Phase": "Phase 4: Delivery & Review",
+    "SubPhase": "Validation & Sign-off",
     "Step Name": "Post-Migration Validation",
     "Description": "Verify migrated workloads against acceptance criteria and performance baselines. Produce a go-live readiness report with optimization recommendations.",
     "Pre-Requisite": "Step: 4"
@@ -1092,42 +1108,56 @@ Here is your indicative journey plan — 5 phases, 6 steps:
 
 **Phase 1: Discovery & Analysis**
 
-- Step 1: Stakeholder Needs Assessment — Identify key stakeholders and document
-  their business objectives and pain points. Produce a requirements matrix for
-  proposal scoping.
+  *Stakeholder Research*
+
+  - Step 1: Stakeholder Needs Assessment — Identify key stakeholders and document
+    their business objectives and pain points. Produce a requirements matrix for
+    proposal scoping.
 
 **Phase 2: Strategy & Solutioning**
 
-- Step 2: Solution Architecture Design — Define the proposed cloud architecture
-  and map services to business requirements. Deliver an architecture blueprint
-  with component justifications.
-- Step 3: Technology Stack Evaluation — Evaluate cloud platforms and tooling
-  against defined selection criteria. Produce a scored comparison matrix with
-  recommendations.
+  *Technical Blueprint*
+
+  - Step 2: Solution Architecture Design — Define the proposed cloud architecture
+    and map services to business requirements. Deliver an architecture blueprint
+    with component justifications.
+
+  *Technology Evaluation*
+
+  - Step 3: Technology Stack Evaluation — Evaluate cloud platforms and tooling
+    against defined selection criteria. Produce a scored comparison matrix with
+    recommendations.
 
 **Phase 3: Competitive Positioning**
 
-- Step 4: Market Differentiator Analysis — Research competitor offerings and
-  identify unique value propositions. Deliver a competitive positioning
-  document highlighting key differentiators.
+  *Market Intelligence*
+
+  - Step 4: Market Differentiator Analysis — Research competitor offerings and
+    identify unique value propositions. Deliver a competitive positioning
+    document highlighting key differentiators.
 
 **Phase 4: Commercial Planning**
 
-- Step 5: Pricing Model Development — Build cost models and define pricing tiers
-  aligned with client budget expectations. Produce a commercial framework with
-  ROI projections.
+  *Financial Modelling*
+
+  - Step 5: Pricing Model Development — Build cost models and define pricing tiers
+    aligned with client budget expectations. Produce a commercial framework with
+    ROI projections.
 
 **Phase 5: Proposal Assembly & Review**
 
-- Step 6: Proposal Document Compilation — Assemble all deliverables into a
-  cohesive proposal with executive summary. Deliver a review-ready proposal
-  document for stakeholder sign-off.
+  *Document Compilation*
+
+  - Step 6: Proposal Document Compilation — Assemble all deliverables into a
+    cohesive proposal with executive summary. Deliver a review-ready proposal
+    document for stakeholder sign-off.
 
 ```json
 [
   {
     "Step No.": "Step: 1",
     "Phase": "Phase 1: Discovery & Analysis",
+    "SubPhase": "Stakeholder Research",
     "Step Name": "Stakeholder Needs Assessment",
     "Description": "Identify key stakeholders and document their business objectives and pain points. Produce a requirements matrix for proposal scoping.",
     "Pre-Requisite": null
@@ -1135,6 +1165,7 @@ Here is your indicative journey plan — 5 phases, 6 steps:
   {
     "Step No.": "Step: 2",
     "Phase": "Phase 2: Strategy & Solutioning",
+    "SubPhase": "Technical Blueprint",
     "Step Name": "Solution Architecture Design",
     "Description": "Define the proposed cloud architecture and map services to business requirements. Deliver an architecture blueprint with component justifications.",
     "Pre-Requisite": "Step: 1"
@@ -1142,6 +1173,7 @@ Here is your indicative journey plan — 5 phases, 6 steps:
   {
     "Step No.": "Step: 3",
     "Phase": "Phase 2: Strategy & Solutioning",
+    "SubPhase": "Technology Evaluation",
     "Step Name": "Technology Stack Evaluation",
     "Description": "Evaluate cloud platforms and tooling against defined selection criteria. Produce a scored comparison matrix with recommendations.",
     "Pre-Requisite": "Step: 2"
@@ -1149,6 +1181,7 @@ Here is your indicative journey plan — 5 phases, 6 steps:
   {
     "Step No.": "Step: 4",
     "Phase": "Phase 3: Competitive Positioning",
+    "SubPhase": "Market Intelligence",
     "Step Name": "Market Differentiator Analysis",
     "Description": "Research competitor offerings and identify unique value propositions. Deliver a competitive positioning document highlighting key differentiators.",
     "Pre-Requisite": "Step: 3"
@@ -1156,6 +1189,7 @@ Here is your indicative journey plan — 5 phases, 6 steps:
   {
     "Step No.": "Step: 5",
     "Phase": "Phase 4: Commercial Planning",
+    "SubPhase": "Financial Modelling",
     "Step Name": "Pricing Model Development",
     "Description": "Build cost models and define pricing tiers aligned with client budget expectations. Produce a commercial framework with ROI projections.",
     "Pre-Requisite": "Step: 4"
@@ -1163,6 +1197,7 @@ Here is your indicative journey plan — 5 phases, 6 steps:
   {
     "Step No.": "Step: 6",
     "Phase": "Phase 5: Proposal Assembly & Review",
+    "SubPhase": "Document Compilation",
     "Step Name": "Proposal Document Compilation",
     "Description": "Assemble all deliverables into a cohesive proposal with executive summary. Deliver a review-ready proposal document for stakeholder sign-off.",
     "Pre-Requisite": "Step: 5"
@@ -1202,24 +1237,32 @@ Here is your indicative journey plan — 2 phases, 3 steps:
 
 **Phase 1: Research & Discovery**
 
-- Step 1: Healthcare AI Landscape — Survey current AI applications across
-  clinical, operational, and administrative healthcare domains. Produce a
-  categorised landscape map of adoption maturity by use case.
-- Step 2: Adoption Barrier Analysis — Investigate regulatory, technical, and
-  organisational barriers slowing AI uptake. Deliver a barrier assessment with
-  severity rankings and mitigation paths.
+  *Landscape Mapping*
+
+  - Step 1: Healthcare AI Landscape — Survey current AI applications across
+    clinical, operational, and administrative healthcare domains. Produce a
+    categorised landscape map of adoption maturity by use case.
+
+  *Barrier Assessment*
+
+  - Step 2: Adoption Barrier Analysis — Investigate regulatory, technical, and
+    organisational barriers slowing AI uptake. Deliver a barrier assessment with
+    severity rankings and mitigation paths.
 
 **Phase 2: Synthesis & Recommendation**
 
-- Step 3: Strategic Opportunity Report — Synthesize findings into actionable
-  recommendations for AI investment priorities. Deliver an executive briefing
-  document with a prioritised opportunity roadmap.
+  *Strategic Advisory*
+
+  - Step 3: Strategic Opportunity Report — Synthesize findings into actionable
+    recommendations for AI investment priorities. Deliver an executive briefing
+    document with a prioritised opportunity roadmap.
 
 ```json
 [
   {
     "Step No.": "Step: 1",
     "Phase": "Phase 1: Research & Discovery",
+    "SubPhase": "Landscape Mapping",
     "Step Name": "Healthcare AI Landscape",
     "Description": "Survey current AI applications across clinical, operational, and administrative healthcare domains. Produce a categorised landscape map of adoption maturity by use case.",
     "Pre-Requisite": null
@@ -1227,6 +1270,7 @@ Here is your indicative journey plan — 2 phases, 3 steps:
   {
     "Step No.": "Step: 2",
     "Phase": "Phase 1: Research & Discovery",
+    "SubPhase": "Barrier Assessment",
     "Step Name": "Adoption Barrier Analysis",
     "Description": "Investigate regulatory, technical, and organisational barriers slowing AI uptake. Deliver a barrier assessment with severity rankings and mitigation paths.",
     "Pre-Requisite": "Step: 1"
@@ -1234,6 +1278,7 @@ Here is your indicative journey plan — 2 phases, 3 steps:
   {
     "Step No.": "Step: 3",
     "Phase": "Phase 2: Synthesis & Recommendation",
+    "SubPhase": "Strategic Advisory",
     "Step Name": "Strategic Opportunity Report",
     "Description": "Synthesize findings into actionable recommendations for AI investment priorities. Deliver an executive briefing document with a prioritised opportunity roadmap.",
     "Pre-Requisite": "Step: 2"
@@ -1336,12 +1381,12 @@ Assessment.
 
 ```json
 [
-  { "Step No.": "Step: 1", "Phase": "Phase 1: Discovery & Assessment", "Step Name": "Legacy Application Assessment", "Description": "Analyze the mainframe architecture and document all application dependencies. Produce a baseline inventory for migration scoping.", "Pre-Requisite": null },
-  { "Step No.": "Step: 2", "Phase": "Phase 2: Strategy & Design", "Step Name": "Target Architecture Design", "Description": "Design the target cloud architecture and evaluate modernization approaches. Produce architecture decision records with technology stack recommendations.", "Pre-Requisite": "Step: 1" },
-  { "Step No.": "Step: 3", "Phase": "Phase 2: Strategy & Design", "Step Name": "Migration Strategy Planning", "Description": "Develop a wave-sequenced migration roadmap with cutover planning. Define rollback procedures and validation checkpoints per wave.", "Pre-Requisite": "Step: 2" },
-  { "Step No.": "Step: 4", "Phase": "Phase 3: Implementation & Build", "Step Name": "Migration Execution Framework", "Description": "Configure the migration toolchain and establish automated deployment pipelines. Deliver a repeatable migration framework for wave-based execution.", "Pre-Requisite": "Step: 3" },
-  { "Step No.": "Step: 5", "Phase": "Phase 4: Delivery & Review", "Step Name": "Post-Migration Validation", "Description": "Verify migrated workloads against acceptance criteria and performance baselines. Produce a go-live readiness report with optimization recommendations.", "Pre-Requisite": "Step: 4" },
-  { "Step No.": "Step: 6", "Phase": "Phase 5: Vendor Assessment", "Step Name": "Vendor Technology Evaluation", "Description": "Assess modernization platform vendors and tooling against defined criteria. Produce a scored comparison matrix for stakeholder decision-making.", "Pre-Requisite": "Step: 5" }
+  { "Step No.": "Step: 1", "Phase": "Phase 1: Discovery & Assessment", "SubPhase": "Baseline Analysis", "Step Name": "Legacy Application Assessment", "Description": "Analyze the mainframe architecture and document all application dependencies. Produce a baseline inventory for migration scoping.", "Pre-Requisite": null },
+  { "Step No.": "Step: 2", "Phase": "Phase 2: Strategy & Design", "SubPhase": "Target State Design", "Step Name": "Target Architecture Design", "Description": "Design the target cloud architecture and evaluate modernization approaches. Produce architecture decision records with technology stack recommendations.", "Pre-Requisite": "Step: 1" },
+  { "Step No.": "Step: 3", "Phase": "Phase 2: Strategy & Design", "SubPhase": "Migration Planning", "Step Name": "Migration Strategy Planning", "Description": "Develop a wave-sequenced migration roadmap with cutover planning. Define rollback procedures and validation checkpoints per wave.", "Pre-Requisite": "Step: 2" },
+  { "Step No.": "Step: 4", "Phase": "Phase 3: Implementation & Build", "SubPhase": "Pipeline Automation", "Step Name": "Migration Execution Framework", "Description": "Configure the migration toolchain and establish automated deployment pipelines. Deliver a repeatable migration framework for wave-based execution.", "Pre-Requisite": "Step: 3" },
+  { "Step No.": "Step: 5", "Phase": "Phase 4: Delivery & Review", "SubPhase": "Validation & Sign-off", "Step Name": "Post-Migration Validation", "Description": "Verify migrated workloads against acceptance criteria and performance baselines. Produce a go-live readiness report with optimization recommendations.", "Pre-Requisite": "Step: 4" },
+  { "Step No.": "Step: 6", "Phase": "Phase 5: Vendor Assessment", "SubPhase": "Technology Assessment", "Step Name": "Vendor Technology Evaluation", "Description": "Assess modernization platform vendors and tooling against defined criteria. Produce a scored comparison matrix for stakeholder decision-making.", "Pre-Requisite": "Step: 5" }
 ]
 ```
 

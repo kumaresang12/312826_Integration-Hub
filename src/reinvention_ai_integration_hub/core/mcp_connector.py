@@ -67,6 +67,7 @@ _mcp_tool_registry: dict = {
     "server_info": {},  # server_id → {server_name, ...} for debug/filtering
     "last_fetched": 0.0,
     "ttl_seconds": _MCP_CACHE_TTL_SECONDS,
+    "last_stale_check": 0.0,  # cooldown for stale-cache re-fetch attempts
 }
 
 # ---------------------------------------------------------------------------
@@ -394,7 +395,7 @@ class MCPConnector:
         # comma-separated values that were stored as a single string
         # (e.g. "id1,id2,id3") into individual IDs.
         allowed_ids: set[str] = set()
-        for raw_id in (self.mcp_server_urls or []):
+        for raw_id in self.mcp_server_urls or []:
             for part in raw_id.split(","):
                 part = part.strip()
                 if part:
@@ -409,9 +410,14 @@ class MCPConnector:
         # populated BEFORE that server was registered in LiteLLM.  Force a
         # refresh so the new server's tools become available immediately
         # without waiting for the TTL to expire.
+        # A cooldown prevents repeated re-fetches when a server ID is
+        # permanently missing (misconfigured or deregistered).
         current_server_info = _mcp_tool_registry.get("server_info", {})
         missing_ids = allowed_ids - set(current_server_info.keys())
-        if missing_ids:
+        now = time.time()
+        stale_cooldown = _mcp_tool_registry["ttl_seconds"]
+        time_since_stale_check = now - _mcp_tool_registry.get("last_stale_check", 0.0)
+        if missing_ids and time_since_stale_check >= stale_cooldown:
             logger.info(
                 "[MCP_FILTER] tenant=%s — %d allowed server(s) not in cache %s; "
                 "invalidating cache and re-fetching",
@@ -419,8 +425,18 @@ class MCPConnector:
                 len(missing_ids),
                 list(missing_ids),
             )
+            _mcp_tool_registry["last_stale_check"] = now
             _mcp_tool_registry["last_fetched"] = 0.0  # force TTL expiry
             all_tools = self._fetch_mcp_tools()
+        elif missing_ids:
+            logger.debug(
+                "[MCP_FILTER] tenant=%s — %d missing server(s) %s; "
+                "skipping re-fetch (cooldown %.0fs remaining)",
+                self.tenant_config.tenant_id,
+                len(missing_ids),
+                list(missing_ids),
+                stale_cooldown - time_since_stale_check,
+            )
 
         server_map = _mcp_tool_registry["tool_server_map"]
         filtered: list[dict] = []

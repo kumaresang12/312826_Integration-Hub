@@ -365,6 +365,7 @@ class ExecutionServiceTemporalClient(TemporalClientWrapper):
                         "step_description", m.get("description", "")
                     ),
                     "phase": m.get("phase", ""),
+                    "sub_phase": m.get("SubPhase") or m.get("sub_phase", ""),
                     "primaryAgent": m.get("primaryAgent")
                     or m.get("agentMetadata")
                     or {},
