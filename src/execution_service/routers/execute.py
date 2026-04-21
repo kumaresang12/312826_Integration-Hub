@@ -135,20 +135,21 @@ async def execute_journey_stream(
         seen_events = 0
         terminal_states = {"success", "failed", "cancelled"}
 
-        while True:
-            await asyncio.sleep(2)
+        try:
+            while True:
+                await asyncio.sleep(2)
 
-            events = await client.query_execution_events(exec_workflow_id)
-            new_events = events[seen_events:]
-            for event in new_events:
-                sse_str = _format_event(event, tenant_id)
-                yield sse_str
-            seen_events = len(events)
+                events = await client.query_execution_events(exec_workflow_id)
+                new_events = events[seen_events:]
+                for event in new_events:
+                    sse_str = _format_event(event, tenant_id)
+                    yield sse_str
+                seen_events = len(events)
 
-            status = await client.query_execution_status(exec_workflow_id)
-            current_status = status.get("status", "running")
+                status = await client.query_execution_status(exec_workflow_id)
+                current_status = status.get("status", "running")
 
-            if current_status in terminal_states:
+                if current_status in terminal_states:
                 # Final poll to catch any remaining events
                 final_events = await client.query_execution_events(exec_workflow_id)
                 for event in final_events[seen_events:]:
@@ -252,9 +253,17 @@ async def execute_journey_stream(
                 except Exception as e:
                     logger.warning(f"Failed to finalize journey {journey_id}: {e}")
                 break
-
-        yield "data: [DONE]\n\n"
-
+        except Exception as poll_err:
+            logger.error(
+                "SSE event_stream error for journey %s (exec_wf=%s): %s",
+                journey_id, exec_workflow_id, poll_err, exc_info=True,
+            )
+            error_event = {
+                "type": "error",
+                "error": f"Execution stream error: {poll_err}",
+                "journey_id": journey_id,
+            }
+            yield f"data: {json.dumps(error_event)}\n\n"
     return StreamingResponse(event_stream(), media_type="text/event-stream")
 
 

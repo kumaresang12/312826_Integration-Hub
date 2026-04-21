@@ -459,6 +459,7 @@ class ContextBuilderService:
                 # Skip injected context blocks
                 if _text and "ASK MODE CONTEXT" not in _text and len(_text) < 2000:
                     from models.chat_completion import ChatMessage as _ChatMessage
+
                     _conv_turns.append(_ChatMessage(role=msg.role, content=_text))
 
         if not _conv_turns:
@@ -1814,8 +1815,12 @@ Return ONLY a JSON array, no other text:
             # When a duplicate is detected, use the step name instead of a
             # blanket "General Activities" so every step gets a meaningful SubPhase.
             _phase_bare = phase_name.strip()
-            _phase_core = re.sub(r"^phase\s*\d+[:\-–]?\s*", "", _phase_bare, flags=re.IGNORECASE).strip()
-            _mg_core = re.sub(r"^phase\s*\d+[:\-–]?\s*", "", method_group, flags=re.IGNORECASE).strip()
+            _phase_core = re.sub(
+                r"^phase\s*\d+[:\-–]?\s*", "", _phase_bare, flags=re.IGNORECASE
+            ).strip()
+            _mg_core = re.sub(
+                r"^phase\s*\d+[:\-–]?\s*", "", method_group, flags=re.IGNORECASE
+            ).strip()
             subphase_is_duplicate = (
                 _mg_core.lower() == _phase_core.lower()
                 or method_group.strip().lower() == _phase_bare.lower()
@@ -1964,15 +1969,18 @@ Return ONLY a JSON array, no other text:
 Standard Approach: {sa_name}
 
 INSTRUCTIONS FOR REFINEMENT:
-- You MUST keep the EXACT same phases, step names, and step order from this plan.
-- Do NOT add, remove, reorder, or rename any phases or steps.
-- ONLY enrich the step DESCRIPTIONS by incorporating the user's context-gathering
+- You MUST keep ALL existing phases, step names, and step order from this plan.
+- Do NOT remove, reorder, or rename any existing phases or steps.
+- ENRICH existing step DESCRIPTIONS by incorporating the user's context-gathering
   and step-refining answers (industry, constraints, objectives, etc.).
-- Output the refined plan with the same structure but updated descriptions.
-- Then emit the EXECUTION_PAYLOAD JSON with the same step names/phases but
-  enriched descriptions.
+- You MAY ADD new steps if the user's context-gathering answers reveal additional
+  needs not covered by the existing plan. Insert them in a logical position.
+- Output the refined plan with the preserved structure, enriched descriptions,
+  and any new steps added.
+- Then emit the EXECUTION_PAYLOAD JSON with the same structure but
+  enriched descriptions and any new steps.
 
-**Reference Plan (preserve structure, enrich descriptions only):**
+**Reference Plan (preserve existing structure, enrich descriptions, add steps if needed):**
 
 """
                 else:

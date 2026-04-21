@@ -134,12 +134,6 @@ class ConversationIntentDetector:
         """
         context_block = _build_context_block(messages)
 
-        last_user_msg = ""
-        for msg in reversed(messages):
-            if msg.role == "user" and msg.content:
-                last_user_msg = msg.content.strip()
-                break
-
         _classifier_req = ChatCompletionRequest(
             model=os.getenv("CHAT_MODEL", "bedrock-claude-3-5-sonnet"),
             messages=[
@@ -199,6 +193,14 @@ class ConversationIntentDetector:
         if not request.messages:
             return UnifiedIntentResult(intent="neither")
 
+        if not tenant_config:
+            logger.warning(
+                "[UNIFIED_INTENT] No tenant_config — returning 'neither' as safe default"
+            )
+            return UnifiedIntentResult(intent="neither")
+
+        # ── Deterministic fast-path for obvious keywords ───────────────────
+        # Prevents LLM misclassification of simple, unambiguous commands.
         last_user_msg = ""
         for msg in reversed(request.messages):
             if msg.role == "user" and msg.content:
@@ -207,11 +209,74 @@ class ConversationIntentDetector:
         if not last_user_msg:
             return UnifiedIntentResult(intent="neither")
 
-        if not tenant_config:
-            logger.warning(
-                "[UNIFIED_INTENT] No tenant_config — returning 'neither' as safe default"
+        logger.info(
+            "\n############################################# CLASSIFY_INTENT START #############################################\n"
+            "  user_message  = '%s'\n"
+            "  workflow_state = %s\n"
+            "#############################################################################################################",
+            last_user_msg,
+            workflow_state,
+        )
+
+        _normalised = last_user_msg.lower().strip().rstrip("!.?")
+        _EXECUTE_KEYWORDS = {
+            "execute",
+            "run",
+            "go",
+            "start",
+            "proceed",
+            "yes",
+            "do it",
+            "ship it",
+            "let's go",
+            "go ahead",
+            "run it",
+            "execute the plan",
+            "run the plan",
+            "execute it",
+            "yes execute",
+            "yes run",
+            "yes please",
+        }
+        _APPROVE_KEYWORDS = {
+            "approve",
+            "approved",
+            "lgtm",
+            "looks good",
+            "i agree",
+            "that works",
+            "looks great",
+        }
+        if workflow_state == "APPROVED" and _normalised in _EXECUTE_KEYWORDS:
+            logger.info(
+                "\n############################################# FAST-PATH HIT ##############################################\n"
+                "  DETERMINISTIC: '%s' → intent=execute  |  state=%s\n"
+                "  (skipping LLM call — keyword matched)\n"
+                "#############################################################################################################",
+                last_user_msg,
+                workflow_state,
             )
-            return UnifiedIntentResult(intent="neither")
+            return UnifiedIntentResult(intent="execute")
+        if workflow_state == "PLAN_READY" and _normalised in _EXECUTE_KEYWORDS:
+            logger.info(
+                "\n############################################# FAST-PATH HIT ##############################################\n"
+                "  DETERMINISTIC: '%s' → intent=approve_and_execute  |  state=%s\n"
+                "  (skipping LLM call — keyword matched)\n"
+                "#############################################################################################################",
+                last_user_msg,
+                workflow_state,
+            )
+            return UnifiedIntentResult(intent="approve_and_execute")
+        if workflow_state == "PLAN_READY" and _normalised in _APPROVE_KEYWORDS:
+            logger.info(
+                "\n############################################# FAST-PATH HIT ##############################################\n"
+                "  DETERMINISTIC: '%s' → intent=approve  |  state=%s\n"
+                "  (skipping LLM call — keyword matched)\n"
+                "#############################################################################################################",
+                last_user_msg,
+                workflow_state,
+            )
+            return UnifiedIntentResult(intent="approve")
 
         # ── Build state-specific prompt ────────────────────────────────────
         state_hint = (
@@ -286,11 +351,18 @@ class ConversationIntentDetector:
                 phases = [str(p) for p in (parsed.get("phases") or [])]
                 step_ids = [str(s) for s in (parsed.get("step_ids") or [])]
                 logger.info(
-                    "[UNIFIED_INTENT] LLM classified: %s (phases=%r, step_ids=%r, state=%s)",
+                    "\n############################################# LLM CLASSIFY RESULT ########################################\n"
+                    "  LLM returned: intent=%s  |  state=%s\n"
+                    "  phases=%r  |  step_ids=%r\n"
+                    "  is_execute=%s  |  is_approve=%s  |  is_modify=%s\n"
+                    "#############################################################################################################",
                     intent,
+                    workflow_state,
                     phases,
                     step_ids,
-                    workflow_state,
+                    intent in ("execute", "approve_and_execute"),
+                    intent in ("approve", "approve_and_execute"),
+                    intent == "modify",
                 )
                 return UnifiedIntentResult(
                     intent=intent, phases=phases, step_ids=step_ids
@@ -299,7 +371,10 @@ class ConversationIntentDetector:
             logger.error("[UNIFIED_INTENT] LLM classification failed: %s", e)
 
         logger.warning(
-            "[UNIFIED_INTENT] LLM unavailable — returning 'neither' as safe default"
+            "\n############################################# LLM FALLBACK ##############################################\n"
+            "  LLM unavailable — returning intent=neither (safe default)  |  state=%s\n"
+            "#############################################################################################################",
+            workflow_state,
         )
         return UnifiedIntentResult(intent="neither")
 

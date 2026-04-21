@@ -165,6 +165,12 @@ class JourneyBuilderService:
         # Keyed by "{tenant_id}:{conversation_id}" to avoid cross-chat leakage.
         self._active_planning_workflows: dict[str, str] = {}
 
+        # Track the journey source ("Method1" or "LLM") per workflow so that
+        # the refinement phase can lock to the same source that produced the
+        # indicative (draft) journey.
+        # Keyed by workflow_id → "Method1" | "LLM".
+        self._journey_source_map: dict[str, str] = {}
+
         # Initialize workflow repository (Postgres) once and reuse across requests.
         # Skip DB connection entirely in mock/local mode to avoid timeouts.
         mock_mode = os.getenv("MOCK_CONFIG", "false").lower().strip() == "true"
@@ -863,7 +869,9 @@ class JourneyBuilderService:
                             _pf_err,
                         )
                 logger.info(
-                    "[PPT_GUARD] prefetch_wf_id=%s, prefetch_wf_state=%s",
+                    "\n############################################# PREFETCH STATE ############################################\n"
+                    "  wf_id=%s  |  wf_state=%s\n"
+                    "#############################################################################################################",
                     _prefetch_wf_id,
                     _prefetch_wf_state.value if _prefetch_wf_state else None,
                 )
@@ -967,6 +975,15 @@ class JourneyBuilderService:
                 # Single unified LLM call replaces the old separate
                 # detect_plan_approval_intent + detect_execution_intent sequence.
                 _unified: UnifiedIntentResult | None = None
+                logger.info(
+                    "\n############################################# APPROVAL GATE #############################################\n"
+                    "  approval_wf_id=%s  |  approval_wf_state=%s\n"
+                    "  Will call classify_intent? %s\n"
+                    "#############################################################################################################",
+                    _approval_wf_id,
+                    _approval_wf_state.value if _approval_wf_state else None,
+                    _approval_wf_state == WorkflowState.PLAN_READY,
+                )
                 if _approval_wf_state == WorkflowState.PLAN_READY:
                     _unified = await self._classify_intent(
                         request,
@@ -977,11 +994,24 @@ class JourneyBuilderService:
                     )
 
                 approval_intent: str | None = None
+                _approve_and_execute = False
                 if _unified is not None:
-                    if _unified.is_approve:
+                    if _unified.intent == "approve_and_execute":
+                        # Approve now, then fall through to execution guard
+                        approval_intent = "approve"
+                        _approve_and_execute = True
+                    elif _unified.is_approve:
                         approval_intent = "approve"
                     elif _unified.is_modify:
                         approval_intent = "request_changes"
+                logger.info(
+                    "\n############################################# APPROVAL DECISION ##########################################\n"
+                    "  unified_intent=%s  |  approval_intent=%s  |  approve_and_execute=%s\n"
+                    "#############################################################################################################",
+                    _unified.intent if _unified else None,
+                    approval_intent,
+                    _approve_and_execute,
+                )
 
                 # When the user requests inline modifications to an existing plan the
                 # code falls through to the LLM streaming section below.  In that case
@@ -1083,19 +1113,31 @@ class JourneyBuilderService:
                                     }
                                     yield f"data: {json.dumps(_ep_ready_event)}\n\n"
 
-                                # Always stop after approval and wait for the
-                                # user to explicitly say "execute" in the next turn.
-                                payload_comment = ""
-                                if execution_payload:
-                                    payload_json = json.dumps(execution_payload)
-                                    payload_comment = f"\n\n<!-- EXECUTION_PAYLOAD ```json\n{payload_json}\n``` -->"
+                                # For approve_and_execute: skip the reply,
+                                # fall through to execution guard.
+                                if _approve_and_execute:
+                                    logger.info(
+                                        "[PLANNING] approve_and_execute — approved %s, "
+                                        "falling through to execution guard",
+                                        workflow_id,
+                                    )
+                                    # Update prefetch state so execution guard sees APPROVED
+                                    _prefetch_wf_state = wf.state
+                                    continue_with_replan = (
+                                        True  # prevents yield+return below
+                                    )
+                                else:
+                                    payload_comment = ""
+                                    if execution_payload:
+                                        payload_json = json.dumps(execution_payload)
+                                        payload_comment = f"\n\n<!-- EXECUTION_PAYLOAD ```json\n{payload_json}\n``` -->"
 
-                                reply_text = (
-                                    f"Your plan has been approved! "
-                                    f"Would you like to review step by step, execute the plan, "
-                                    f"or do you have any final amendments? "
-                                    f"{payload_comment}"
-                                )
+                                    reply_text = (
+                                        f"Your plan has been approved! "
+                                        f"Would you like to review step by step, execute the plan, "
+                                        f"or do you have any final amendments? "
+                                        f"{payload_comment}"
+                                    )
                             else:  # request_changes
                                 wf = _state_dict_to_workflow(
                                     await _planning_svc.get_journey_state(
@@ -1262,6 +1304,22 @@ class JourneyBuilderService:
                                     workflow_state=_guard_wf_state.value,
                                 )
                             )
+                        )
+                        logger.info(
+                            "\n############################################# EXEC GUARD RESULT ########################################\n"
+                            "  classify_intent → intent=%s  |  is_execute=%s\n"
+                            "  wf_state=%s  |  wf_id=%s\n"
+                            "  ROUTING: %s\n"
+                            "#############################################################################################################",
+                            _exec_unified.intent,
+                            _exec_unified.is_execute,
+                            _guard_wf_state.value if _guard_wf_state else None,
+                            _guard_wf_id,
+                            (
+                                "→ EXECUTOR (will execute)"
+                                if _exec_unified.is_execute
+                                else "→ SKIP (not execution intent)"
+                            ),
                         )
                         if _exec_unified.is_execute:
                             # Auto-approve PLAN_READY workflows when user
@@ -1576,12 +1634,20 @@ class JourneyBuilderService:
                             yield "data: [DONE]\n\n"
                             return
                         else:
-                            logger.warning(
-                                "Execution guard failed for workflow %s — falling through: %s",
+                            logger.error(
+                                "Execution guard non-httpx error for workflow %s: %s",
                                 _guard_wf_id,
                                 _exec_guard_err,
                                 exc_info=True,
                             )
+                            err_msg = (
+                                f"Execution error: {_exec_guard_err}. "
+                                "Please try again or contact support."
+                            )
+                            yield f"data: {json.dumps({'type': 'content', 'content': err_msg})}\n\n"
+                            yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=False, task_name='execution', task_response='error', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(err_msg)))}\n\n"
+                            yield "data: [DONE]\n\n"
+                            return
 
                 # ── Guard: APPROVED/PLAN_READY must NEVER fall through to LLM ────
                 # When a workflow is already approved (or plan-ready) and none of
@@ -1602,46 +1668,58 @@ class JourneyBuilderService:
                     messages=request.messages,
                 )
 
-                if _guard_wf_id and not _is_new_goal:
-                    # Re-fetch state from execution service to get the very latest
-                    # (state may have changed from safety-net approve above).
-                    try:
-                        _fallback_guard_state = _state_dict_to_workflow(
-                            await _planning_svc.get_journey_state(
-                                tenant_id=_planning_tenant_id,
-                                journey_id=_guard_wf_id,
-                                token=_planning_token,
-                            ),
-                            journey_id=_guard_wf_id,
-                        ).state
-                        if _fallback_guard_state in (
-                            WorkflowState.APPROVED,
-                            WorkflowState.PLAN_READY,
-                        ):
-                            logger.warning(
-                                "[PLANNING] Workflow %s is %s but reached LLM fallback "
-                                "— blocking with clarification prompt",
-                                _guard_wf_id,
-                                _fallback_guard_state.value,
+                # Also check _active_planning_workflows in case _guard_wf_id
+                # was not resolved from context (e.g. missing HTML comment).
+                _fallback_wf_id = _guard_wf_id or self._active_planning_workflows.get(
+                    _skey
+                )
+                if _fallback_wf_id and not _is_new_goal:
+                    # Use already-fetched state when available; only re-fetch
+                    # if we had to fall back to _active_planning_workflows.
+                    _fallback_guard_state = _guard_wf_state
+                    if _fallback_guard_state is None:
+                        try:
+                            _fallback_guard_state = _state_dict_to_workflow(
+                                await _planning_svc.get_journey_state(
+                                    tenant_id=_planning_tenant_id,
+                                    journey_id=_fallback_wf_id,
+                                    token=_planning_token,
+                                ),
+                                journey_id=_fallback_wf_id,
+                            ).state
+                        except Exception as _fb_fetch_err:
+                            logger.debug(
+                                "[PLANNING] Fallback guard state fetch failed for %s: %s",
+                                _fallback_wf_id,
+                                _fb_fetch_err,
                             )
-                            clarify_msg = (
-                                "Your plan is approved and ready. "
-                                "Please let me know what you'd like to do:\n\n"
-                                "1. **Execute the plan** — start running all steps\n"
-                                "2. **Review step by step** — walk through each step before execution\n"
-                                "3. **Make amendments** — modify or adjust the plan\n\n"
-                                "Just say 'execute', 'review', or describe your changes."
-                            )
-                            yield f"data: {json.dumps({'type': 'content', 'content': clarify_msg})}\n\n"
-                            yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=False, task_name='planning', task_response='awaiting_clarification', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(clarify_msg)))}\n\n"
-                            yield "data: [DONE]\n\n"
-                            return
-                    except Exception as _fb_guard_err:
-                        logger.debug(
-                            "[PLANNING] Fallback guard check failed for %s: %s",
-                            _guard_wf_id,
-                            _fb_guard_err,
+                    if _fallback_guard_state in (
+                        WorkflowState.APPROVED,
+                        WorkflowState.PLAN_READY,
+                    ):
+                        logger.warning(
+                            "\n############################################# FALLBACK GUARD BLOCKED ###################################\n"
+                            "  Workflow %s is %s but reached LLM fallback\n"
+                            "  ACTION: BLOCKING → showing clarification prompt (NOT sending to journey builder LLM)\n"
+                            "  is_new_goal=%s  |  fallback_wf_id=%s\n"
+                            "#############################################################################################################",
+                            _fallback_wf_id,
+                            _fallback_guard_state.value,
+                            _is_new_goal,
+                            _fallback_wf_id,
                         )
+                        clarify_msg = (
+                            "Your plan is approved and ready. "
+                            "Please let me know what you'd like to do:\n\n"
+                            "1. **Execute the plan** — start running all steps\n"
+                            "2. **Review step by step** — walk through each step before execution\n"
+                            "3. **Make amendments** — modify or adjust the plan\n\n"
+                            "Just say 'execute', 'review', or describe your changes."
+                        )
+                        yield f"data: {json.dumps({'type': 'content', 'content': clarify_msg})}\n\n"
+                        yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=False, task_name='planning', task_response='awaiting_clarification', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(clarify_msg)))}\n\n"
+                        yield "data: [DONE]\n\n"
+                        return
 
                 # ── LLM conversation (journey_builder.md drives the flow) ─────────
                 # For new conversations: create a journey in THINKING state via executor.
@@ -1920,14 +1998,34 @@ class JourneyBuilderService:
                     wf.id if wf else None,
                 )
                 _context_result = None
-                _context_result = await self._retrieve_and_inject_journey_context(
-                    request,
-                    phase=_journey_phase,
-                    subject_token=subject_token,
-                    tenant_config=tenant_config,
-                    transaction_id=transaction_id,
-                    product_caller=product_caller,
+                # ── Source-locked refinement ──────────────────────────────
+                # If the draft was originally created by the LLM (not Method1),
+                # skip Enterprise Memory retrieval entirely during refinement.
+                # The LLM refines its own draft using the user's context answers
+                # that are already in the conversation history.
+                _locked_source = (
+                    self._journey_source_map.get(wf.id) if wf and wf.id else None
                 )
+                _skip_retrieval_for_llm_source = (
+                    _journey_phase == JourneyPhase.REFINED_JOURNEY
+                    and _locked_source == "LLM"
+                )
+                if _skip_retrieval_for_llm_source:
+                    logger.info(
+                        "[CONTEXT_BUILDER_FLOW] SKIPPING retrieval — journey_source "
+                        "is LLM for wf_id=%s, phase=%s. LLM will refine its own draft.",
+                        wf.id,
+                        _journey_phase.value,
+                    )
+                else:
+                    _context_result = await self._retrieve_and_inject_journey_context(
+                        request,
+                        phase=_journey_phase,
+                        subject_token=subject_token,
+                        tenant_config=tenant_config,
+                        transaction_id=transaction_id,
+                        product_caller=product_caller,
+                    )
                 logger.info(
                     "[CONTEXT_BUILDER_FLOW] Retrieval complete — phase=%s, "
                     "has_result=%s, method_one=%s, has_sa_plan=%s, selected_sa=%s",
@@ -1957,10 +2055,24 @@ class JourneyBuilderService:
                         },
                     }
                     yield f"data: {json.dumps(_journey_source_event)}\n\n"
+                    # Persist journey source on the workflow so refinement can
+                    # lock to the same source that produced the draft.
+                    if wf and wf.id:
+                        self._journey_source_map[wf.id] = _event_source
                     logger.info(
-                        "[CONTEXT_BUILDER] journey_source event emitted — eventSource=%s, has_sa_plan=%s",
+                        "[CONTEXT_BUILDER] journey_source event emitted — eventSource=%s, "
+                        "has_sa_plan=%s, wf_id=%s (persisted to _journey_source_map)",
                         _event_source,
                         _context_result.has_sa_plan,
+                        wf.id if wf else None,
+                    )
+                elif wf and wf.id and wf.id not in self._journey_source_map:
+                    # No Method1 retrieval at all → source is LLM
+                    self._journey_source_map[wf.id] = "LLM"
+                    logger.info(
+                        "[CONTEXT_BUILDER] No method_one_retrieval — "
+                        "journey_source set to LLM for wf_id=%s",
+                        wf.id,
                     )
 
                 await self._process_documents(request, tenant_config, subject_token)
