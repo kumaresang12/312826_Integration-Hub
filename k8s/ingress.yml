@@ -30,6 +30,23 @@ spec:
                 name: integration-hub
                 port:
                   name: http
+          # Ingress for brdanalyzer
+          - path: /riai/agent/brdanalyzer(/|$)(.*)
+            pathType: ImplementationSpecific
+            backend:
+              service:
+                name: brdanalyzer
+                port:
+                  number: 8506
+
+          # Ingress for apigenagent
+          - path: /riai/agent/apigenagent(/|$)(.*)
+            pathType: ImplementationSpecific
+            backend:
+              service:
+                name: apigenagent
+                port:
+                  number: 8501
   # Uncomment to enable TLS
   # tls:
   #   - hosts:
