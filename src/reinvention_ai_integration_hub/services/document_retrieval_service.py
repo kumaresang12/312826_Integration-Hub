@@ -255,6 +255,100 @@ class DocumentRetrievalService:
             logger.error(f"Summarization error: {str(e)}")
             return self._fallback_search_query(messages)
 
+    async def resolve_ask_mode_query(
+        self,
+        messages: List[ChatMessage],
+        tenant_config: Optional["TenantConfig"] = None,
+    ) -> str:
+        """Determine whether EM retrieval is needed and generate a search query.
+
+        Uses a dedicated ask-mode intent prompt (separate from
+        ``SUMMARIZATION_PROMPT``) that receives the full conversation
+        (user + assistant turns) and returns either:
+
+        * ``"NO_SEARCH"`` — the message is a greeting / filler; skip retrieval.
+        * A concise search query string ready for the EM API.
+
+        This replaces all regex-based heuristics for intent detection in ask
+        mode with a single LLM call.
+        """
+        if not messages:
+            return ""
+
+        from prompts.ask_mode_intent import ASK_MODE_INTENT_PROMPT
+
+        # Build conversation text from all recent messages (user + assistant)
+        turns: list[str] = []
+        for msg in messages:
+            if msg.content:
+                content = (
+                    msg.content
+                    if isinstance(msg.content, str)
+                    else " ".join(
+                        b.get("text", "") for b in msg.content if isinstance(b, dict)
+                    )
+                ).strip()[:500]
+                if content:
+                    role_label = "User" if msg.role == "user" else "Assistant"
+                    turns.append(f"[{role_label}] {content}")
+
+        if not turns:
+            return ""
+
+        conversation_text = "\n".join(turns[-10:])
+        prompt = ASK_MODE_INTENT_PROMPT.format(conversation=conversation_text)
+
+        logger.info(
+            "[ASK_MODE_INTENT] Resolving intent for %d turn(s)", len(turns)
+        )
+
+        try:
+            litellm_url, litellm_api_key = self._get_litellm_config(tenant_config)
+            url = f"{litellm_url}/chat/completions"
+            headers = {"Content-Type": "application/json"}
+            if litellm_api_key:
+                headers["Authorization"] = f"Bearer {litellm_api_key}"
+
+            payload = {
+                "model": self.summarization_model,
+                "messages": [{"role": "user", "content": prompt}],
+                "max_tokens": 200,
+                "temperature": 0.1,
+            }
+
+            loop = asyncio.get_event_loop()
+            response = await loop.run_in_executor(
+                None,
+                lambda: requests.post(url, json=payload, headers=headers, timeout=30),
+            )
+
+            if response.status_code != 200:
+                logger.warning(
+                    "[ASK_MODE_INTENT] LLM call failed: %d — %s",
+                    response.status_code,
+                    response.text[:200],
+                )
+                return self._fallback_search_query(messages)
+
+            result = response.json()
+            output = (
+                result.get("choices", [{}])[0]
+                .get("message", {})
+                .get("content", "")
+                .strip()
+            )
+
+            if output:
+                logger.info("[ASK_MODE_INTENT] LLM output: %s", output[:120])
+                return output
+            else:
+                logger.warning("[ASK_MODE_INTENT] LLM returned empty output")
+                return self._fallback_search_query(messages)
+
+        except Exception as e:
+            logger.error("[ASK_MODE_INTENT] Error: %s", e, exc_info=True)
+            return self._fallback_search_query(messages)
+
     def _fallback_search_query(self, messages: List[ChatMessage]) -> str:
         """
         Fallback method to create search query from user messages

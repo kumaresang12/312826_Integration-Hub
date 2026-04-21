@@ -439,37 +439,16 @@ class ContextBuilderService:
             logger.info("[ASK_MODE] No ask-mode sources configured")
             return AskModeResult()
 
-        # Check if the latest user message is conversational (greeting,
-        # confirmation, etc.) — skip EM retrieval entirely for these.
-        _last_user = ""
-        for msg in reversed(messages):
-            if msg.role == "user" and msg.content:
-                _last_user = (
-                    msg.content
-                    if isinstance(msg.content, str)
-                    else " ".join(
-                        b.get("text", "") for b in msg.content if isinstance(b, dict)
-                    )
-                ).strip()
-                break
+        # ── LLM-based intent detection + query generation ─────────────────
+        # Instead of fragile regex heuristics, collect the recent conversation
+        # (user + assistant turns) and let the summarization LLM decide:
+        #   - Whether this message needs enterprise memory retrieval at all
+        #   - If yes, what the optimal search query should be
+        # The LLM returns "NO_SEARCH" for greetings/fillers, or a search query.
 
-        if _last_user and self.is_conversational_message(_last_user):
-            logger.info(
-                "[ASK_MODE] Conversational message detected ('%s') — skipping retrieval",
-                _last_user[:60],
-            )
-            return AskModeResult()
-
-        # Build a contextualized search query from recent conversation turns.
-        # The last user message alone loses follow-up references like "this",
-        # "it", "that product" — EM is stateless and needs enough context to
-        # resolve pronouns and return relevant entities.
-        # Strategy: collect up to the last 3 user messages (excluding injected
-        # context blocks), join them so the current question is last (highest
-        # semantic weight), and cap at 1000 chars.
-        _user_turns: list[str] = []
+        _conv_turns: list = []
         for msg in messages:
-            if msg.role == "user" and msg.content:
+            if msg.content:
                 _text = (
                     msg.content
                     if isinstance(msg.content, str)
@@ -477,50 +456,52 @@ class ContextBuilderService:
                         b.get("text", "") for b in msg.content if isinstance(b, dict)
                     )
                 ).strip()
-                # Skip injected context blocks (contain the [ASK MODE CONTEXT] envelope)
+                # Skip injected context blocks
                 if _text and "ASK MODE CONTEXT" not in _text and len(_text) < 2000:
-                    _user_turns.append(_text)
+                    from models.chat_completion import ChatMessage as _ChatMessage
+                    _conv_turns.append(_ChatMessage(role=msg.role, content=_text))
 
-        # Take up to the last 5 user turns for context.
-        _context_window = _user_turns[-5:] if _user_turns else []
-
-        if not _context_window:
-            logger.warning("[ASK_MODE] Empty search query — skipping retrieval")
+        if not _conv_turns:
+            logger.warning("[ASK_MODE] No conversation turns — skipping retrieval")
             return AskModeResult()
 
-        # When there are multiple turns, use DocumentRetrievalService.summarize_conversation
-        # (which uses SUMMARIZATION_MODEL) to produce a single coherent query for ARC
-        # instead of blindly concatenating turns.
-        # This prevents ARC from receiving numbered question lists (1,2,3,6…)
-        # which cause it to return incorrect or unfocused results.
-        if len(_context_window) > 1 and tenant_config is not None:
+        # Use LLM to generate search query (or NO_SEARCH for greetings/fillers)
+        search_query = ""
+        if tenant_config is not None:
             from services.document_retrieval_service import DocumentRetrievalService
 
             _doc_svc = DocumentRetrievalService(tenant_config=tenant_config)
-            # Build ChatMessage-like objects from plain strings for compatibility
-            from models.chat_completion import ChatMessage as _ChatMessage
+            search_query = await _doc_svc.resolve_ask_mode_query(
+                _conv_turns, tenant_config
+            )
+            search_query = (search_query or "").strip()
 
-            _turn_msgs = [_ChatMessage(role="user", content=t) for t in _context_window]
-            search_query = await _doc_svc.summarize_conversation(
-                _turn_msgs, tenant_config
-            )
-            if not search_query:
-                search_query = " ".join(_context_window)[:1000]
-            search_query = search_query[:1000]
-            logger.info(
-                "[ASK_MODE] Summarized query from %d turn(s): %s",
-                len(_context_window),
-                search_query[:120],
-            )
-        else:
-            # Single turn or no tenant_config — use the turn directly
-            search_query = (
-                _context_window[-1][:1000] if _context_window else _last_user[:1000]
-            )
-            logger.info(
-                "[ASK_MODE] Single-turn query: %s",
-                search_query[:120],
-            )
+        # If LLM says NO_SEARCH, this is a greeting/filler — skip retrieval
+        if search_query.upper() == "NO_SEARCH" or not search_query:
+            _last_user = ""
+            for msg in reversed(messages):
+                if msg.role == "user" and msg.content:
+                    _last_user = (
+                        msg.content if isinstance(msg.content, str) else ""
+                    ).strip()[:60]
+                    break
+            if search_query.upper() == "NO_SEARCH":
+                logger.info(
+                    "[ASK_MODE] LLM determined no retrieval needed for '%s'",
+                    _last_user,
+                )
+            else:
+                logger.warning(
+                    "[ASK_MODE] LLM returned empty query for '%s' — skipping retrieval",
+                    _last_user,
+                )
+            return AskModeResult()
+
+        search_query = search_query[:1000]
+        logger.info(
+            "[ASK_MODE] LLM-generated search query: %s",
+            search_query[:120],
+        )
 
         logger.info(
             "[ASK_MODE] strategy=%s, sources=%s, query=%s",
@@ -765,20 +746,11 @@ class ContextBuilderService:
         These messages should NOT be sent to Enterprise Memory for retrieval;
         the LLM handles them with the skill instructions alone.
 
-        Two-tier check:
-        1. Word-count heuristic — very short messages (≤3 words) with no question
-           mark and no interrogative word are always treated as conversational.
-        2. Regex — exhaustive pattern list for longer filler phrases.
+        Uses an exhaustive regex pattern list.  Short phrases like
+        "client success stories" are NOT treated as conversational even though
+        they are ≤3 words — only known filler patterns are matched.
         """
         normalized = text.strip()
-        words = normalized.split()
-        # Short pillar-word / filler check (covers "No, thank you", "Ok", "Sure", …)
-        if (
-            len(words) <= 3
-            and "?" not in normalized
-            and not cls._INTERROGATIVE_RE.search(normalized)
-        ):
-            return True
         return bool(cls._CONVERSATIONAL_RE.match(normalized))
 
     # -- ARC entity normalisation --------------------------------------------
