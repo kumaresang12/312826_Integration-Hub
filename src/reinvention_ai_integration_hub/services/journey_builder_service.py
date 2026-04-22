@@ -1773,6 +1773,7 @@ class JourneyBuilderService:
                         plan_steps=plan_steps,
                         workflow_id=wf.id,
                         tenant_id=tenant_id,
+                        previous_payload=wf.execution_payload,
                     )
 
                 if wf.state == WorkflowState.THINKING:
