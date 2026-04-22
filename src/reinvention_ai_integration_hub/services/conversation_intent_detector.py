@@ -39,9 +39,10 @@ class UnifiedIntentResult:
     single LLM round-trip.
     """
 
-    intent: str  # "approve_and_execute" (preferred), "approve" (treated as approve_and_execute), "modify", "neither"
+    intent: str  # "approve_and_execute", "approve", "modify", "use_version", "neither"
     phases: list[str] = field(default_factory=list)
     step_ids: list[str] = field(default_factory=list)
+    version_number: int | None = None  # populated when intent == "use_version"
 
     @property
     def is_approve(self) -> bool:
@@ -57,6 +58,10 @@ class UnifiedIntentResult:
     @property
     def is_modify(self) -> bool:
         return self.intent == "modify"
+
+    @property
+    def is_use_version(self) -> bool:
+        return self.intent == "use_version"
 
     def to_execution_result(self) -> "ExecutionIntentResult":
         return ExecutionIntentResult(
@@ -198,11 +203,20 @@ class ConversationIntentDetector:
                                 '    Examples: "noted", "I see", "understood" (extremely rare — default to approve_and_execute).\n'
                                 '"modify" — user wants to change the plan.\n'
                                 '    Examples: "add a step", "remove phase 3", "change the order"\n'
+                                '"use_version" — user wants to use / run / go back to a previous plan version.\n'
+                                '    Examples: "run the older one", "use v1", "go back to the previous plan",\n'
+                                '    "I prefer the first version", "can we use the one before", "revert to v1".\n'
+                                '    When this intent is detected also populate "version_number" with the\n'
+                                '    version integer the user mentioned (e.g. 1 for "v1", "version 1", "the first").\n'
+                                '    If no specific number is mentioned, set version_number to 1.\n'
                                 '"neither" — question, greeting, or unclear intent.\n\n'
                                 f"{state_hint}"
+                                'JSON schema (extended):\n'
+                                '{"intent": "<value>", "phases": [], "step_ids": [], "version_number": null}\n\n'
                                 'Populate "phases" and "step_ids" ONLY when intent involves execution '
                                 "and the user specified particular phases or steps. Otherwise leave "
-                                "both as empty arrays.\n\n"
+                                "both as empty arrays.\n"
+                                'Populate "version_number" (integer) ONLY when intent is "use_version".\n\n'
                                 "IMPORTANT: If the user expresses positive agreement or an instruction "
                                 "to proceed — even casually — choose approve_and_execute over approve."
                             ),
@@ -247,6 +261,7 @@ class ConversationIntentDetector:
                         "approve",
                         "approve_and_execute",
                         "modify",
+                        "use_version",
                         "neither",
                     }
                     if intent not in _valid:
@@ -257,14 +272,22 @@ class ConversationIntentDetector:
                         intent = "neither"
                     phases = [str(p) for p in (parsed.get("phases") or [])]
                     step_ids = [str(s) for s in (parsed.get("step_ids") or [])]
+                    raw_ver = parsed.get("version_number")
+                    version_number: int | None = None
+                    if raw_ver is not None:
+                        try:
+                            version_number = int(raw_ver)
+                        except (TypeError, ValueError):
+                            version_number = None
                     logger.info(
-                        "[UNIFIED_INTENT] LLM classified: intent=%s phases=%r step_ids=%r",
+                        "[UNIFIED_INTENT] LLM classified: intent=%s phases=%r step_ids=%r version_number=%r",
                         intent,
                         phases,
                         step_ids,
+                        version_number,
                     )
                     return UnifiedIntentResult(
-                        intent=intent, phases=phases, step_ids=step_ids
+                        intent=intent, phases=phases, step_ids=step_ids, version_number=version_number
                     )
             except Exception as _e:
                 logger.warning(

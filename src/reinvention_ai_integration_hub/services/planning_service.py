@@ -52,6 +52,12 @@ class PlanningService:
     # Module-level store — all PlanningService instances share this in Stage A.
     _WORKFLOW_STORE: dict[str, Workflow] = {}
 
+    # Module-level plan-version store — survives DB round-trips within a server session.
+    # Keyed by workflow_id; value is the ordered list of PlanSnapshots.
+    # When the repository is in use, get_workflow() rehydrates plan_versions from here
+    # so the DB not having a plan_versions column doesn't silently reset history.
+    _PLAN_VERSIONS_STORE: dict[str, list] = {}
+
     def __init__(
         self,
         tenant_config: TenantConfig,
@@ -136,6 +142,12 @@ class PlanningService:
             w = self.repository.get(workflow_id)
             if w is None:
                 raise WorkflowNotFoundError(workflow_id)
+            # Rehydrate plan_versions from the in-memory store — the DB schema does not
+            # have a plan_versions column, so DB round-trips would otherwise silently
+            # reset the version list to [] on every load.
+            cached_versions = self._PLAN_VERSIONS_STORE.get(workflow_id)
+            if cached_versions:
+                w = w.model_copy(update={"plan_versions": cached_versions})
             return w
         logger.info(
             "[PLANNING_SERVICE] Retrieving workflow %s from in-memory store",
@@ -207,6 +219,10 @@ class PlanningService:
                 "plan_versions": workflow.plan_versions + [snapshot],
             }
         )
+        # Mirror the updated plan_versions list into the module-level store so
+        # future get_workflow() calls (which re-load from DB and get plan_versions=[])
+        # are immediately rehydrated with the full history.
+        self._PLAN_VERSIONS_STORE[workflow_id] = updated.plan_versions
         self._save(updated)
         logger.info(
             "[PLANNING_SERVICE] Stored execution_payload v%d for workflow %s (%d matches)",
@@ -223,6 +239,23 @@ class PlanningService:
             if snapshot.version == version:
                 return snapshot.execution_payload
         return None
+
+    def restore_execution_payload(self, workflow_id: str, payload: dict) -> Workflow:
+        """Overwrite execution_payload with a restored historical snapshot.
+
+        Unlike store_execution_payload this does NOT create a new PlanSnapshot —
+        it simply overwrites execution_payload so a subsequent approve_and_execute
+        turn reads the correct payload from the DB record.
+        """
+        workflow = self.get_workflow(workflow_id)
+        updated = workflow.model_copy(update={"execution_payload": payload})
+        self._save(updated)
+        logger.info(
+            "[PLANNING_SERVICE] Restored execution_payload for workflow %s (%d matches)",
+            workflow_id,
+            len(payload.get("matches", [])),
+        )
+        return updated
 
     # ------------------------------------------------------------------
     # Internal helpers
