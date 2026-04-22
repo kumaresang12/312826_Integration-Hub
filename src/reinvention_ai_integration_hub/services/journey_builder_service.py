@@ -2132,6 +2132,18 @@ class JourneyBuilderService:
                 # Yield stream start
                 yield _response_builder.build_stream_start_event()
 
+                # ── Method One buffering flag ─────────────────────────────
+                # When a pre-synthesized condensed plan exists we MUST
+                # validate the ```json step count BEFORE sending content to
+                # the UI.  Buffer all SSE events during streaming, validate
+                # after the stream ends, correct if mismatched, then yield.
+                _m1_buffer_mode = (
+                    _context_result is not None
+                    and _context_result.has_sa_plan
+                    and _context_result.condensed_sa_plan
+                )
+                _m1_buffered_events: list[str] = []
+
                 # Stream LLM chunks, accumulate content for plan detection
                 _raw_stream = _connector.chat_completion_stream(request)
                 try:
@@ -2155,12 +2167,16 @@ class JourneyBuilderService:
                                         litellm_base_url=tenant_config.litellm_proxy_url,
                                         api_key=tenant_config.litellm_api_key or "",
                                     )
-                                    yield _response_builder.format_sse_event(
+                                    _thinking_evt = _response_builder.format_sse_event(
                                         {
                                             "type": "reasoning_content",
                                             "content": _summary,
                                         }
                                     )
+                                    if _m1_buffer_mode:
+                                        _m1_buffered_events.append(_thinking_evt)
+                                    else:
+                                        yield _thinking_evt
 
                                 if _formatted:
                                     for (
@@ -2168,7 +2184,10 @@ class JourneyBuilderService:
                                     ) in _response_builder.buffer_content_event(
                                         _formatted
                                     ):
-                                        yield _sse_event
+                                        if _m1_buffer_mode:
+                                            _m1_buffered_events.append(_sse_event)
+                                        else:
+                                            yield _sse_event
                             except json.JSONDecodeError:
                                 continue
                 except Exception as _stream_err:
@@ -2197,17 +2216,80 @@ class JourneyBuilderService:
                         litellm_base_url=tenant_config.litellm_proxy_url,
                         api_key=tenant_config.litellm_api_key or "",
                     )
-                    yield _response_builder.format_sse_event(
+                    _thinking_final_evt = _response_builder.format_sse_event(
                         {
                             "type": "reasoning_content",
                             "content": _summary_final,
                         }
                     )
+                    if _m1_buffer_mode:
+                        _m1_buffered_events.append(_thinking_final_evt)
+                    else:
+                        yield _thinking_final_evt
 
                 # Flush any remaining buffered content
                 _flush_events = _response_builder.flush_content_buffer()
                 for _flush_event in _flush_events:
-                    yield _flush_event
+                    if _m1_buffer_mode:
+                        _m1_buffered_events.append(_flush_event)
+                    else:
+                        yield _flush_event
+
+                # ── Method One: validate step count before sending to UI ──
+                # If the LLM's ```json block has a different step count than
+                # the authoritative condensed plan, replace it in the
+                # buffered content so the UI only ever sees the correct plan.
+                if _m1_buffer_mode:
+                    _full_content_pre = _response_builder.get_full_content()
+                    _llm_steps_pre = self._try_extract_plan_steps(_full_content_pre)
+                    _llm_count_pre = len(_llm_steps_pre) if _llm_steps_pre else 0
+                    _condensed_count = len(_context_result.condensed_sa_plan)
+
+                    if _llm_count_pre != _condensed_count:
+                        logger.info(
+                            "[PLANNING] Step count validation FAILED: LLM=%d, "
+                            "condensed=%d — replacing ```json block before UI send",
+                            _llm_count_pre,
+                            _condensed_count,
+                        )
+                        # Build corrected ```json block
+                        _corrected_json_str = json.dumps(
+                            list(_context_result.condensed_sa_plan), indent=2
+                        )
+                        # Replace the wrong ```json block in full content
+                        _corrected_content = re.sub(
+                            r"```(?:json)?\s*\[[\s\S]*?\]\s*```",
+                            f"```json\n{_corrected_json_str}\n```",
+                            _full_content_pre,
+                        )
+                        # Emit the corrected content as a single block
+                        # instead of the buffered (wrong) events.
+                        _m1_buffered_events.clear()
+                        _m1_buffered_events.append(
+                            _response_builder.format_sse_event(
+                                {"type": "content", "content": _corrected_content}
+                            )
+                        )
+                        # Update the response builder's accumulated content
+                        # so downstream code (_full_content) sees the fix.
+                        _response_builder.context.total_content = _corrected_content
+                        logger.info(
+                            "[PLANNING] Corrected ```json block: %d steps "
+                            "(was %d from LLM)",
+                            _condensed_count,
+                            _llm_count_pre,
+                        )
+                    else:
+                        logger.info(
+                            "[PLANNING] Step count validation OK: LLM=%d matches "
+                            "condensed=%d — sending as-is",
+                            _llm_count_pre,
+                            _condensed_count,
+                        )
+
+                    # Now yield all buffered events to the UI
+                    for _buffered_evt in _m1_buffered_events:
+                        yield _buffered_evt
 
                 # Post-stream: detect plan content in LLM output.
                 # We check for:
@@ -2271,6 +2353,11 @@ class JourneyBuilderService:
                 # Also handles LLM stream failures (e.g. ChunkedEncodingError)
                 # where _plan_steps_current is None — the pre-synthesized
                 # plan is still usable as authoritative data.
+                # NOTE: The ```json block in _full_content has already been
+                # validated and corrected (if needed) by the buffering step
+                # above, so _plan_steps_current should now match the
+                # condensed plan.  The override below is a safety net for
+                # edge cases (e.g. LLM produced no JSON at all).
                 if (
                     _context_result is not None
                     and _context_result.has_sa_plan

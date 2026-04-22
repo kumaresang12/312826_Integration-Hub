@@ -29,7 +29,7 @@ CREATE TABLE IF NOT EXISTS ih_tenant_configs (
     -- Model selection (RIAI-2581)
     -- Optional tenant-level model allowlist. When set, only these model IDs are
     -- served by GET /v1/models and accepted for generation. NULL = use LiteLLM proxy list.
-    allowed_models TEXT DEFAULT NULL              -- JSON array of model ID strings, e.g. '["sonnet-4-5"]'
+    allowed_models TEXT DEFAULT NULL              -- JSON array of model ID strings, e.g. '["bedrock-claude-sonnet-4-5"]'
 );
 
 -- Create index for fast tenant lookup (improves query performance)

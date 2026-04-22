@@ -1543,7 +1543,7 @@ class ContextBuilderService:
                 logger.warning("[SYNTHESIS] No litellm_api_key in tenant_config!")
 
             payload = {
-                "model": os.getenv("CHAT_MODEL", "sonnet-4-5"),
+                "model": os.getenv("CHAT_MODEL", "bedrock-claude-sonnet-4-5"),
                 "messages": [{"role": "user", "content": prompt}],
                 "temperature": 0.3,  # Lower temp for consistent output
                 "max_tokens": 2000,

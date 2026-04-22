@@ -1297,7 +1297,7 @@ class ExecuteStepActivity(Activity):
                         augmented_prev.append(pr)
 
             try:
-                agent_model = os.getenv("AGENT_MATCHING_MODEL", "sonnet-4-5")
+                agent_model = os.getenv("AGENT_MATCHING_MODEL", "bedrock-claude-sonnet-4-5")
                 analysis = await self._llm_analyze_tool_payload(
                     tool_name=agent.agent_id,
                     tool_description=agent.description or step.description,
