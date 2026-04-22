@@ -112,12 +112,61 @@ def _build_context_block(messages: list[ChatMessage]) -> str:
 
 
 class ConversationIntentDetector:
-    """Detects user intents from conversation messages.
 
-    All natural-language understanding is delegated to a single LLM call that
-    receives the last 5 messages as context. This avoids negation-blind regex
-    and fragile heuristic gates.
-    """
+    async def detect_ppt_word_response(
+        self, request: ChatCompletionRequest, tenant_config=None
+    ) -> str | None:
+        """Detect a GeneratePPT/Word response. Returns 'ppt', 'word', 'no', or None.
+
+        Feeds last 5 messages to the LLM so it can see the assistant asked
+        about PPT/Word generation and classify the user's reply.
+        """
+        if not request.messages:
+            return None
+        last_user = next(
+            (m for m in reversed(request.messages) if m.role == "user"), None
+        )
+        if not last_user or not last_user.content:
+            return None
+
+        if not tenant_config:
+            return None
+
+        system_prompt = (
+            "You are classifying whether the user wants to generate a PowerPoint presentation or a Word document.\n"
+            "You will receive the recent conversation as [User] and [Assistant] messages.\n"
+            "The assistant likely just offered to generate a PPT or Word doc — classify the user's reply.\n"
+            "Reply with ONLY a compact JSON object — no extra text.\n\n"
+            "JSON schema:\n"
+            '{"intent": "<value>"}\n\n'
+            "Possible intent values:\n"
+            '"ppt" — user wants to generate the PPT.\n'
+            '    Examples: "ppt", "generate ppt", "presentation", "0"\n'
+            '"word" — user wants to generate the Word document.\n'
+            '    Examples: "word", "generate word", "doc", "document", "1"\n'
+            '"no" — user does NOT want to generate either.\n'
+            '    Examples: "no", "no thank you", "skip", "not now", "2"\n'
+            '"neither" — message is unrelated to PPT/Word generation.\n'
+        )
+        valid = {"ppt", "word", "no", "neither"}
+
+        try:
+            parsed = await self._llm_classify(
+                request.messages, system_prompt, tenant_config, valid
+            )
+            if parsed:
+                intent = parsed["intent"]
+                logger.info("[PPT_WORD_INTENT] LLM classified: %s", intent)
+                if intent == "ppt":
+                    return "ppt"
+                if intent == "word":
+                    return "word"
+                if intent == "no":
+                    return "no"
+        except Exception as e:
+            logger.error("[PPT_WORD_INTENT] LLM classification failed: %s", e)
+
+        return None
 
     # ── Core LLM classifier ───────────────────────────────────────────────
 

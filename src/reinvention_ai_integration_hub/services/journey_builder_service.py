@@ -879,36 +879,45 @@ class JourneyBuilderService:
                 # the LLM misclassifies plan-review answers (e.g. "nope am good")
                 # as PPT/explore responses and hijacks the approval flow.
                 if _prefetch_wf_state == WorkflowState.COMPLETE:
-                    # PPT is now auto-emitted at execution completion — no LLM
-                    # detection needed.  Only the explore-journey check remains.
-
-                    # ── Explore-journey response (ExploreJourney: yes/no) ─────────
-                    explore_resp = await self._detect_explore_journey_response(
-                        request, tenant_config
-                    )
-                    if explore_resp is not None:
-                        if explore_resp == "yes":
-                            # Clear temporal state for the previous journey to ensure clean slate
-                            self._active_temporal_workflows.pop(_skey, None)
-                            logger.info(
-                                f"State cleared for session {_skey} - starting fresh journey"
-                            )
-
-                            reply = (
-                                "Great! I'm ready for your next challenge. 🚀\n\n"
-                                "Tell me about the transformation or initiative you'd like to tackle "
-                                "and I'll build a new plan for you."
-                            )
+                    # Detect PPT/Word/No response
+                    ppt_word_resp = await self._detect_ppt_word_response(request, tenant_config)
+                    # Also check if user typed 'ppt' or 'word' directly (case-insensitive)
+                    last_user_msg = ""
+                    for msg in reversed(request.messages):
+                        if msg.role == "user" and msg.content:
+                            last_user_msg = msg.content.strip().lower()
+                            break
+                    ppt_keywords = {
+                        "ppt", "generate ppt", "presentation", "powerpoint", "create ppt", "make ppt", "pptx", "slide", "slides", "presentation deck", "0", "generate presentation", "create presentation", "make presentation"
+                    }
+                    word_keywords = {
+                        "word", "generate word", "doc", "document", "word doc", "word document", "create word", "make word", "docx", "ms word", "microsoft word", "1", "generate document", "create document", "make document"
+                    }
+                    direct_ppt = last_user_msg in ppt_keywords
+                    direct_word = last_user_msg in word_keywords
+                    if ppt_word_resp is not None or direct_ppt or direct_word:
+                        resp = ppt_word_resp or ("ppt" if direct_ppt else ("word" if direct_word else None))
+                        if resp == "ppt":
+                            task_name = "generate_ppt"
+                            yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name=task_name, task_response='ppt', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=0))}\n\n"
+                            yield "data: [DONE]\n\n"
+                            return
+                        elif resp == "word":
+                            task_name = "generate_word"
+                            yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name=task_name, task_response='word', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=0))}\n\n"
+                            yield "data: [DONE]\n\n"
+                            return
                         else:
+                            # Restore earlier wrap-up content for 'no'/'thank you'
                             reply = (
                                 "Understood — wrapping up here. ✅\n\n"
                                 "It's been great working through this journey with you! "
                                 "Come back any time you're ready to tackle the next one."
                             )
-                        yield f"data: {json.dumps({'type': 'content', 'content': reply})}\n\n"
-                        yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='explore_journey', task_response=f'explore_{explore_resp}', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(reply)))}\n\n"
-                        yield "data: [DONE]\n\n"
-                        return
+                            yield f"data: {json.dumps({'type': 'content', 'content': reply})}\n\n"
+                            yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='wrap_up', task_response=resp or ppt_word_resp, total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(reply)))}\n\n"
+                            yield "data: [DONE]\n\n"
+                            return
 
                 # ── Approval / modification request for an existing workflow ───────
                 # Only attempt approval detection when the active workflow is PLAN_READY.
@@ -1570,10 +1579,11 @@ class JourneyBuilderService:
                                         "\n\nAll journey steps have been executed successfully! 🎉\n\n"
                                         "```json\n"
                                         "{\n"
-                                        '  "question": "Would you like me to generate a comprehensive presentation deck summarizing this entire transformation journey?",\n'
+                                        '  "question": "Would you like me to generate a presentation or document summarizing this entire transformation journey?",\n'
                                         '  "options": [\n'
-                                        '    {"value": "0", "label": "Yes, Generate PPT"},\n'
-                                        '    {"value": "1", "label": "No, Thank You"}\n'
+                                        '    {"value": "0", "label": "Generate PPT"},\n'
+                                        '    {"value": "1", "label": "Generate Word"},\n'
+                                        '    {"value": "2", "label": "No, Thank You"}\n'
                                         "  ]\n"
                                         "}\n"
                                         "```"
@@ -3363,6 +3373,12 @@ class JourneyBuilderService:
     ) -> str | None:
         """Detect a GeneratePPT response. Returns 'yes', 'no', or None."""
         return await self._intent_detector.detect_ppt_response(request, tenant_config)
+
+    async def _detect_ppt_word_response(
+        self, request: ChatCompletionRequest, tenant_config=None
+    ) -> str | None:
+        """Detect a GeneratePPT/Word response. Returns 'ppt', 'word', 'no', or None."""
+        return await self._intent_detector.detect_ppt_word_response(request, tenant_config)
 
     async def _detect_explore_journey_response(
         self, request: ChatCompletionRequest, tenant_config=None
