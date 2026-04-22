@@ -146,11 +146,24 @@ class DocumentProcessor:
         # Detect Turn 1 (first user message) to append a focused reminder.
         # The reminder is kept separate from the skill text so the skill's
         # cache key is identical on every turn.
+        # EXCEPTION: suppress the welcome reminder if [EM_NO_MATCH] is already
+        # present in the system context — the no-match response should not be
+        # preceded by a greeting that conflicts with the refusal message.
         user_msg_count = sum(1 for msg in request.messages if msg.role == "user")
         turn_1_reminder: str | None = None
         if user_msg_count <= 1:
-            turn_1_reminder = _TURN_1_REMINDER
-            logger.info("Turn 1 detected - will include welcome-message reminder")
+            system_context = " ".join(
+                (msg.content if isinstance(msg.content, str) else "")
+                for msg in request.messages
+                if msg.role == "system"
+            )
+            if "[EM_NO_MATCH]" in system_context:
+                logger.info(
+                    "Turn 1 detected but [EM_NO_MATCH] present — suppressing welcome-message reminder"
+                )
+            else:
+                turn_1_reminder = _TURN_1_REMINDER
+                logger.info("Turn 1 detected - will include welcome-message reminder")
 
         # Determine if we should use prompt caching
         model_name = request.model or os.getenv("CHAT_MODEL", "")
