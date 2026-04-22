@@ -1817,9 +1817,14 @@ class JourneyBuilderService:
                         # Attach the validated plan to the workflow to mark draft phase complete
                         # This allows subsequent plan generations to be treated as final/revised
                         wf.plan = _draft_validation
+                        yield _emitter.matching_started()
                         _draft_payload, _draft_comment = (
                             await _run_agent_matching_and_embed(_plan_steps_current)
                         )
+                        if _draft_payload:
+                            yield _emitter.matching_completed(
+                                step_count=len(_draft_payload.get("matches", []))
+                            )
                         if _draft_comment:
                             yield _response_builder.format_sse_event(
                                 {"type": "content", "content": _draft_comment}
@@ -1860,7 +1865,6 @@ class JourneyBuilderService:
                                     "type": "reasoning_content",
                                     "content": _agent_hint + "\n",
                                 })
-                        yield _emitter.thinking_in_progress()
 
                     elif _plan_steps_current:
 
@@ -1906,6 +1910,7 @@ class JourneyBuilderService:
                             yield "data: [DONE]\n\n"
                             return
 
+                        yield _emitter.matching_started()
                         _final_payload, _final_comment = (
                             await _run_agent_matching_and_embed(_plan_steps_current)
                         )
@@ -1914,7 +1919,9 @@ class JourneyBuilderService:
                                 {"type": "content", "content": _final_comment}
                             )
                         if _final_payload:
-                            yield _emitter.thinking_completed()
+                            yield _emitter.matching_completed(
+                                step_count=len(_final_payload.get("matches", []))
+                            )
                             _total_steps = len(_final_payload.get("matches", []))
                             # Emit a direct agent-assignment hint into the thinking panel.
                             _agent_hint = _build_agent_assignment_hint(_final_payload)

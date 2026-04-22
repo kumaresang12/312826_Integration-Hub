@@ -31,6 +31,7 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 EVENT_STATUS_THINKING = "Thinking"
+EVENT_STATUS_MATCHING = "Matching Agents"
 EVENT_STATUS_PLANNING = "Planning"
 EVENT_STATUS_AWAITING_REVIEW = "Awaiting Review"
 EVENT_STATUS_PLAN_APPROVED = "Plan Approved"
@@ -48,6 +49,8 @@ STATUS_COMPLETED = "completed"
 
 MSG_CONTEXT_GATHERING = "Context Gathering"
 MSG_CONTEXT_GATHERED = "Context Gathered"
+MSG_MATCHING_AGENTS = "Matching specialist agents..."
+MSG_AGENTS_MATCHED = "Agents Matched"
 MSG_REFINING = "Refining"
 MSG_PLAN_READY = "Plan Ready"
 MSG_REVIEWING = "Reviewing"
@@ -185,6 +188,29 @@ class AgentActivityEmitter:
                 event_message=message,
                 status=STATUS_COMPLETED,
                 workflow_id=self.workflow_id,
+            )
+        )
+
+    # -- Matching Agents ---------------------------------------------------
+
+    def matching_started(self, message: str = MSG_MATCHING_AGENTS) -> str:
+        return format_sse(
+            build_agent_activity_event(
+                event_status=EVENT_STATUS_MATCHING,
+                event_message=message,
+                status=STATUS_STARTED,
+                workflow_id=self.workflow_id,
+            )
+        )
+
+    def matching_completed(self, message: str = MSG_AGENTS_MATCHED, step_count: int = 0) -> str:
+        return format_sse(
+            build_agent_activity_event(
+                event_status=EVENT_STATUS_MATCHING,
+                event_message=message,
+                status=STATUS_COMPLETED,
+                workflow_id=self.workflow_id,
+                extra_data={"step_count": step_count},
             )
         )
 
