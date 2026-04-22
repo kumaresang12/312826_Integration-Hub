@@ -2450,6 +2450,173 @@ class ExecuteStepActivity(Activity):
         return filtered
 
     @staticmethod
+    def _find_json_string_field_issues(
+        tool_name: str,
+        arguments: dict,
+        tool_schema: dict,
+    ) -> list[dict]:
+        """Detect problems in string fields that contain JSON-encoded values.
+
+        A field is considered a JSON-string field when its schema type is
+        ``"string"`` and its description mentions ``"json"`` (case-insensitive),
+        OR when the generated value clearly begins with ``{`` or ``[``.
+
+        For each such field the following checks run:
+        1. Value is not parseable as JSON  → flag for HITL.
+        2. Value parses to an empty dict/list  → flag for HITL.
+        3. Inner keys referenced in the field description that are either absent
+           from the parsed object OR present with an empty-string / null value
+           → flag for HITL (covers mandatory fields like SelectedCapabilityId="").
+        4. Generic scan: any inner key whose value is an empty string ("")
+           → flag for HITL regardless of whether the key appears in the
+           description (catches fileData[0].fileName="" etc.).
+
+        Returns a list of missing-field dicts (same shape as valid_missing) for
+        every issue found.  Only fields actually present in *arguments* are
+        checked; top-level absent required fields are handled by the caller's
+        safety-net loop.
+        """
+        properties = tool_schema.get("properties", {})
+        issues: list[dict] = []
+        already_flagged: set[str] = set()
+
+        for field_name, value in arguments.items():
+            if not isinstance(value, str) or not value:
+                continue
+
+            prop = properties.get(field_name, {})
+            description = prop.get("description", "")
+            is_json_field = (
+                prop.get("type") == "string"
+                and "json" in description.lower()
+            ) or value.lstrip().startswith(("{", "["))
+
+            if not is_json_field:
+                continue
+
+            # ── Check 1: value must be valid JSON ────────────────────────────
+            try:
+                parsed = json.loads(value)
+            except (json.JSONDecodeError, ValueError):
+                if field_name not in already_flagged:
+                    issues.append({
+                        "name": field_name,
+                        "type": "string",
+                        "description": description,
+                        "reason": (
+                            f"Field '{field_name}' expects a valid JSON string "
+                            "but the generated value is not parseable JSON."
+                        ),
+                        "suggestions": [],
+                        "allow_free_text": True,
+                    })
+                    already_flagged.add(field_name)
+                    logger.warning(
+                        f"[MCP-EXEC] JSON string field '{field_name}' for "
+                        f"'{tool_name}' has unparseable value — flagging for HITL"
+                    )
+                continue
+
+            # ── Check 2: parsed value must not be empty ──────────────────────
+            if parsed == {} or parsed == []:
+                if field_name not in already_flagged:
+                    issues.append({
+                        "name": field_name,
+                        "type": "string",
+                        "description": description,
+                        "reason": (
+                            f"Field '{field_name}' expects a non-empty JSON string "
+                            "but the generated value is an empty object or array."
+                        ),
+                        "suggestions": [],
+                        "allow_free_text": True,
+                    })
+                    already_flagged.add(field_name)
+                    logger.warning(
+                        f"[MCP-EXEC] JSON string field '{field_name}' for "
+                        f"'{tool_name}' is empty — flagging for HITL"
+                    )
+                continue
+
+            if not isinstance(parsed, dict):
+                # Array with items or a scalar — no inner-key check possible.
+                continue
+
+            # ── Check 3: inner keys from description that are absent OR blank ─
+            # Extract quoted identifiers from the description (e.g. "variantId").
+            # Flag a key when it is either absent from the parsed dict entirely,
+            # or present but holding an empty string ("") or null value — both
+            # indicate the LLM could not resolve the real value.
+            expected_inner: list[str] = re.findall(
+                r'"([a-zA-Z_][a-zA-Z0-9_]*)"', description
+            )
+            seen_desc: set[str] = set()
+            unique_expected: list[str] = []
+            for k in expected_inner:
+                if k not in seen_desc:
+                    seen_desc.add(k)
+                    unique_expected.append(k)
+
+            problem_from_desc: list[str] = []
+            for k in unique_expected:
+                if k not in parsed:
+                    problem_from_desc.append(k)
+                elif parsed[k] == "" or parsed[k] is None:
+                    problem_from_desc.append(k)
+
+            if problem_from_desc and field_name not in already_flagged:
+                issues.append({
+                    "name": field_name,
+                    "type": "string",
+                    "description": description,
+                    "reason": (
+                        f"JSON string for '{field_name}' has missing or empty "
+                        f"inner field(s): {problem_from_desc}. "
+                        "Please provide a complete JSON string with all required values."
+                    ),
+                    "suggestions": [],
+                    "allow_free_text": True,
+                })
+                already_flagged.add(field_name)
+                logger.warning(
+                    f"[MCP-EXEC] JSON string field '{field_name}' for "
+                    f"'{tool_name}' has missing/empty inner keys {problem_from_desc} "
+                    "(from description) — flagging for HITL"
+                )
+
+            # ── Check 4: generic scan — any inner key with an empty string ───
+            # Catches fields not mentioned in the description (e.g.
+            # fileData[0].fileName="") that the LLM left blank because it had
+            # no value to put there.  Null values are excluded here because
+            # some fields are legitimately nullable (e.g. ToBeDigitalTwinUid).
+            if field_name not in already_flagged:
+                blank_inner: list[str] = [
+                    k for k, v in parsed.items()
+                    if isinstance(v, str) and v == ""
+                ]
+                if blank_inner:
+                    issues.append({
+                        "name": field_name,
+                        "type": "string",
+                        "description": description,
+                        "reason": (
+                            f"JSON string for '{field_name}' contains inner "
+                            f"field(s) with empty values: {blank_inner}. "
+                            "Please provide a complete JSON string with all required values."
+                        ),
+                        "suggestions": [],
+                        "allow_free_text": True,
+                    })
+                    already_flagged.add(field_name)
+                    logger.warning(
+                        f"[MCP-EXEC] JSON string field '{field_name}' for "
+                        f"'{tool_name}' has blank inner keys {blank_inner} — "
+                        "flagging for HITL"
+                    )
+
+        return issues
+
+    @staticmethod
     def _split_relevance_terms(value: str | None) -> set[str]:
         """Split names and descriptions into lower-case relevance terms."""
         if not value:
@@ -3289,10 +3456,14 @@ class ExecuteStepActivity(Activity):
                 "",
                 "Rules:",
                 "- NEVER invent, guess, or hallucinate values for required fields.",
+                "- A required field belongs in 'arguments' ONLY if you can point to the "
+                "exact source value in the provided context (previous payloads or tool outputs). "
+                "Empty strings, placeholders, and fabricated IDs are NOT valid values — "
+                "treat them as missing.",
                 "- If a required field's value is clearly available in the context, "
                 "put it in arguments.",
                 "- If a required field's value is NOT available in the context, "
-                "put it in missing_fields.",
+                "put it in missing_fields — EVEN IF you could guess a plausible value.",
                 "- If the tool is not applicable or not required based on the current context, set should_skip=true, set skip_reason, and return empty arguments and empty missing_fields.",
                 "- Do NOT ask for human input when the correct action is to skip the tool.",
                 "- Optional fields you cannot fill should simply be omitted — "
@@ -3424,6 +3595,52 @@ class ExecuteStepActivity(Activity):
                                 for option in prop["enum"]
                             ]
                     valid_missing.append(mf)
+
+            # Safety net: catch required fields that the LLM silently skipped
+            # (hallucinated a value that got dropped by type-coercion, or simply
+            # omitted without flagging as missing).
+            already_missing_names = {m["name"] for m in valid_missing}
+            for req_field in required_set:
+                if req_field not in arguments and req_field not in already_missing_names:
+                    prop = properties.get(req_field, {})
+                    new_mf: dict[str, Any] = {
+                        "name": req_field,
+                        "type": prop.get("type", "string"),
+                        "description": prop.get("description", ""),
+                        "reason": (
+                            "Required value was not found in the available context "
+                            "or was dropped during payload validation."
+                        ),
+                        "suggestions": [],
+                        "allow_free_text": not bool(prop.get("enum")),
+                    }
+                    if prop.get("enum"):
+                        new_mf["enum"] = prop["enum"]
+                        new_mf["suggestions"] = [
+                            {
+                                "label": str(option),
+                                "value": option,
+                                "reason": "Allowed enum value",
+                            }
+                            for option in prop["enum"]
+                        ]
+                    valid_missing.append(new_mf)
+                    logger.warning(
+                        f"[MCP-EXEC] Required field '{req_field}' for '{tool_name}' "
+                        "absent from filtered args — adding to missing_fields for HITL"
+                    )
+
+            # JSON-string field validation: for string fields that carry JSON
+            # content, check that the generated value is valid, non-empty, and
+            # contains all inner keys referenced in the field description.
+            json_str_issues = self._find_json_string_field_issues(
+                tool_name, arguments, tool_schema
+            )
+            already_flagged_names = {m["name"] for m in valid_missing}
+            for issue in json_str_issues:
+                if issue["name"] not in already_flagged_names:
+                    valid_missing.append(issue)
+                    already_flagged_names.add(issue["name"])
 
             logger.info(
                 f"[MCP-EXEC] LLM analysis for '{tool_name}': "
