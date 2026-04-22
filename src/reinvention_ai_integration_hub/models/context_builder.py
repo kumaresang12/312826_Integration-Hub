@@ -216,6 +216,14 @@ class ContextBuilderConfig(BaseModel):
         default=True,
         description="If all retrievals fail, proceed without context (True) or raise (False).",
     )
+    method1_capabilities: dict = Field(
+        default_factory=lambda: {
+            "enabled": False,
+            "require_capability_match": True,
+            "capabilities": []
+        },
+        description="Method1 capability matcher configuration for pre-filtering queries before EM retrieval.",
+    )
     retrieval_triggers: RetrievalTriggers = Field(
         default_factory=RetrievalTriggers,
         description="Per-phase on/off switches.",
