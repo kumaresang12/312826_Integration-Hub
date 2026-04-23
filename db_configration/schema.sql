@@ -138,6 +138,7 @@ CREATE TABLE IF NOT EXISTS workflows (
     tenant_id VARCHAR(100) NOT NULL,
     goal TEXT NOT NULL,
     state VARCHAR(50) NOT NULL,
+    workflow_type VARCHAR(50) NOT NULL DEFAULT 'STANDARD',
     plan JSONB,
     pending_questions_xml TEXT,
     clarification_answers TEXT,

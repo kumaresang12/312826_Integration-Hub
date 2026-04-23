@@ -14,6 +14,7 @@ class AgentType(str, Enum):
     HYPERSCALAR = "hyperscalar"
     FRAMEWORK = "framework"
     A2A = "a2a"  # Native A2A protocol agents
+    SPECIALIST = "specialist"  # Specialist single-purpose agents (e.g. code migrator)
 
 
 class AgentProvider(str, Enum):
@@ -24,6 +25,7 @@ class AgentProvider(str, Enum):
     LANGGRAPH = "langgraph"
     CREWAI = "crewai"
     UNIVERSAL_PROVIDER = "universal_provider"
+    INTERNAL = "internal"  # Internally hosted specialist agents
 
 
 class AuthType(str, Enum):

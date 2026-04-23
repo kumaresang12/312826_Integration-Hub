@@ -41,6 +41,20 @@ class WorkflowState(str, Enum):
     PAUSED = "PAUSED"  # Stopped by error or user action
 
 
+class WorkflowType(str, Enum):
+    """
+    Classifies the kind of workflow, used to route it through the correct
+    processing path.
+
+    STANDARD       — normal M1 planning + EM retrieval + agent-matching flow.
+    CODE_MIGRATION — standalone code-migration request; bypasses EM/planning
+                     and routes directly to the migrator agent for every turn.
+    """
+
+    STANDARD = "STANDARD"
+    CODE_MIGRATION = "CODE_MIGRATION"
+
+
 class ValidationSeverity(str, Enum):
     ERROR = "ERROR"  # Hard block — plan cannot proceed to PLAN_READY
     WARNING = "WARNING"  # Soft — plan proceeds but user sees the issue
@@ -110,6 +124,7 @@ class Workflow(BaseModel):
     tenant_id: str
     goal: str  # The user's original natural-language goal
     state: WorkflowState = WorkflowState.THINKING
+    workflow_type: WorkflowType = WorkflowType.STANDARD
     plan: Plan | None = None
     # Stage B — clarification sub-phase (both live inside THINKING state)
     # pending_questions_xml: raw <metadata>...</metadata> XML block returned by the LLM,

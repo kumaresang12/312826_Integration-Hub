@@ -273,8 +273,24 @@ class ContextBuilderService:
 
 Classify the user query below as either TECHNICAL or GENERIC.
 
-TECHNICAL: The user is describing a real business transformation need — e.g. modernising a system, migrating a platform, adopting cloud, implementing SAP/ERP/PLM, digital reinvention, process improvement, AI adoption, etc.
-GENERIC: The user is asking a meta question or making small talk — e.g. greetings ("Hi", "Hello"), capability questions ("What can you do?", "How can you help me?"), identity questions ("Who are you?"), or any query with no transformation intent.
+TECHNICAL: The user is describing a real business or technology transformation goal — either a named initiative OR a clear strategic objective with business scope. Examples:
+  - "migrate our SAP ERP to S/4HANA"
+  - "move our on-prem infrastructure to AWS"
+  - "develop a transformation strategy with an integrated roadmap across technology, operations, and business"
+  - "implement a PLM system for our manufacturing division"
+  - "digitise our finance processes"
+  - "build a cloud-first strategy for our enterprise"
+  - "we need a roadmap for our digital transformation"
+  - "help us modernise our supply chain operations"
+  The query expresses intent to plan, build, transform, migrate, or implement something — even without a named system, as long as a real goal is present.
+
+GENERIC: The query contains no actionable goal whatsoever. This is strictly limited to:
+  - Pure greetings / small talk: "Hi", "Hello", "How are you?", "Good morning"
+  - Pure capability or offer questions: "Can you help me?", "What can you do?", "Do you support X?", "Can you assist with migration tasks?"
+  - Pure identity or meta questions: "Who are you?", "What is this tool?", "What are your capabilities?"
+  - Acknowledgements / filler: "Okay", "Got it", "Thanks", "Sure"
+
+When in doubt, classify as GENERIC. If the goal is unclear or could be interpreted either way, prefer GENERIC so the assistant can ask the user to rephrase with more detail.
 
 User query: \"{query}\"
 

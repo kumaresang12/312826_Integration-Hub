@@ -1810,5 +1810,115 @@
     "registered_at": "2026-03-23T10:00:00.000000+00:00",
     "last_executed_at": null,
     "is_active": true
+  },
+  {
+    "agent_id": "migrator-001",
+    "agent_name": "Code Migrator",
+    "display_name": "Code Migrator",
+    "agent_type": "specialist",
+    "provider": "internal",
+    "url": "https://devops11.riai-le.accenture.com/riai/agent/migrator",
+    "protocol_version": "1.0",
+    "agent_card": {
+      "name": "Code Migrator",
+      "description": "Specialist agent that handles end-to-end code migration between languages, frameworks, and platforms. Autonomously analyses source code, maps constructs to target equivalents, migrates the codebase, and validates the output.",
+      "provider": "Internal",
+      "url": "https://devops11.riai-le.accenture.com/riai/agent/migrator",
+      "version": "1.0.0",
+      "documentationUrl": "https://devops11.riai-le.accenture.com/riai/agent/migrator/docs",
+      "model": {
+        "name": "Claude 3.5 Sonnet",
+        "version": "20241022",
+        "type": "large-language-model",
+        "contextWindow": 200000,
+        "maxOutputTokens": 8192,
+        "supportedLanguages": [
+          "en"
+        ]
+      },
+      "capabilities": {
+        "streaming": true,
+        "pushNotifications": false,
+        "stateTransitionHistory": true
+      },
+      "authentication": {
+        "schemes": [
+          "Bearer"
+        ]
+      },
+      "industry": [
+        "Technology",
+        "Finance",
+        "Healthcare",
+        "Retail",
+        "Manufacturing"
+      ],
+      "region": [
+        "us-east-1",
+        "eu-west-1"
+      ],
+      "skills": [
+        {
+          "id": "code-migration",
+          "name": "Code Migration",
+          "description": "Migrates entire codebases or individual components between languages (e.g. Java → Python), frameworks (e.g. Spring Boot → FastAPI, Angular → React), or platforms (e.g. on-premise → cloud-native). Handles dependency mapping, construct translation, test migration, and output validation.",
+          "inputModes": [
+            "text",
+            "file"
+          ],
+          "outputModes": [
+            "text",
+            "file"
+          ],
+          "examples": [
+            "Migrate this Java Spring Boot application to Python FastAPI",
+            "Convert this Angular project to React",
+            "Port this Node.js REST service to Go",
+            "Rewrite this Python 2 codebase to Python 3",
+            "Migrate this monolith to microservices"
+          ]
+        }
+      ]
+    },
+    "runtime": {
+      "http_config": {
+        "method": "POST",
+        "endpoint": "/api/migrate",
+        "timeout_seconds": 300,
+        "headers": {
+          "Content-Type": "application/json"
+        }
+      }
+    },
+    "skills": [
+      {
+        "skill_id": "code-migration",
+        "skill_name": "Code Migration",
+        "category": "engineering",
+        "proficiency_level": "expert"
+      }
+    ],
+    "supported_input_modes": [
+      "text",
+      "file"
+    ],
+    "supported_output_modes": [
+      "text",
+      "file"
+    ],
+    "description": "Specialist agent for end-to-end code migration across languages, frameworks, and platforms.",
+    "version": "1.0.0",
+    "tags": [
+      "code-migration",
+      "language-porting",
+      "framework-migration",
+      "refactoring",
+      "engineering"
+    ],
+    "metadata": {},
+    "status": "active",
+    "registered_at": "2026-04-22T10:00:00.000000+00:00",
+    "last_executed_at": null,
+    "is_active": true
   }
 ]

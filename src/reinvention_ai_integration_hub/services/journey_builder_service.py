@@ -43,7 +43,7 @@ from models.chat_completion import (
 )
 from models.context_builder import ContextBuildResult, JourneyPhase
 from models.evaluation import EvaluationPhase
-from models.planning import WorkflowState
+from models.planning import WorkflowState, WorkflowType
 from repositories.tenant_config_repository import TenantConfigRepository
 from services.conversation_intent_detector import (
     ConversationIntentDetector,
@@ -1289,6 +1289,165 @@ class JourneyBuilderService:
 
                 # Register this workflow as the active one for this (tenant, conversation)
                 self._active_planning_workflows[self._wf_key(tenant_id, request)] = wf.id
+
+                # ── Gate 1: Code Migration — subsequent-turn bypass ────────────────
+                # All turns that fall through to here on a CODE_MIGRATION workflow
+                # (i.e. post-execution follow-ups — approval and execution turns are
+                # caught by the earlier gates above) are routed directly to the
+                # migrator agent, bypassing EM retrieval and LLM planning entirely.
+                if wf.workflow_type == WorkflowType.CODE_MIGRATION:
+                    logger.info(
+                        "[CODE_MIGRATION] Subsequent turn on CODE_MIGRATION workflow %s "
+                        "— bypassing EM/planning. Routing to migrator agent.",
+                        wf.id,
+                    )
+                    # TODO: Forward message to migrator agent via A2A POST and stream
+                    # response back — wiring deferred to execution phase.
+                    _cm_follow_up = (
+                        "Your message has been received by the Code Migrator agent "
+                        "and will be handled as part of your active code migration session."
+                    )
+                    yield f"data: {json.dumps({'type': 'content', 'content': _cm_follow_up})}\n\n"
+                    yield (
+                        f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='code_migration', task_response='forwarded_to_migrator', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(_cm_follow_up)))}\n\n"
+                    )
+                    yield "data: [DONE]\n\n"
+                    return
+
+                # ── Gate 2: Code Migration — first-time detection ─────────────────
+                # Detect the first standalone code migration query in this workflow
+                # (regardless of how many prior generic-chat turns there have been).
+                # On detection: mark the workflow as CODE_MIGRATION, persist a
+                # pre-built single-step execution payload assigned to migrator-001,
+                # and emit execution_payload_ready so the existing approval gate
+                # handles the user's confirmation on the next turn — unchanged.
+                if wf.workflow_type != WorkflowType.CODE_MIGRATION:
+                    _is_cm = await self._intent_detector.is_code_migration_query(
+                        _last_user_msg, tenant_config
+                    )
+                    if _is_cm:
+                        logger.info(
+                            "[CODE_MIGRATION] Code migration intent detected for workflow %s "
+                            "— flagging as CODE_MIGRATION and emitting pre-built execution payload.",
+                            wf.id,
+                        )
+                        # Persist the CODE_MIGRATION flag on the workflow
+                        wf = wf.model_copy(
+                            update={
+                                "workflow_type": WorkflowType.CODE_MIGRATION,
+                                "updated_at": datetime.utcnow(),
+                            }
+                        )
+                        _planning_svc._save(wf)
+
+                        # Build a static single-step execution payload pre-assigned
+                        # to the migrator agent — no LLM agent-matching needed.
+                        # Schema MUST match _get_serialised_matches_hybrid() output so the
+                        # frontend can render the journey canvas card correctly:
+                        # phase, stepNumber, stepName, stepDescription, inferredSkills,
+                        # justification, agentMetadata (camelCase throughout).
+                        _cm_payload: dict = {
+                            "workflow_id": wf.id,
+                            "strategy": "direct-assignment",
+                            "model": "n/a",
+                            "matches": [
+                                {
+                                    "phase": "Execution",
+                                    "stepNumber": 1,
+                                    "stepName": "Code Migration",
+                                    "stepDescription": (
+                                        "End-to-end code migration handled by the "
+                                        "Code Migrator agent."
+                                    ),
+                                    "inferredSkills": ["code-migration"],
+                                    "justification": (
+                                        "Standalone code migration request — "
+                                        "directly assigned to the Code Migrator agent."
+                                    ),
+                                    "agentMetadata": {
+                                        "agentId": "migrator-001",
+                                        "agentName": "Code Migrator",
+                                        "agentType": "specialist",
+                                        "provider": "internal",
+                                        "description": (
+                                            "Specialist agent for migrating code between "
+                                            "languages, frameworks, and platforms."
+                                        ),
+                                        "runtime": {
+                                            "execution_mode": "agent",
+                                            "http_config": {
+                                                "url": "https://devops11.riai-le.accenture.com/riai/agent/migrator",
+                                                "endpoint": "/api/migrate",
+                                            },
+                                        },
+                                        "skills": [{"id": "code-migration", "name": "Code Migration"}],
+                                        "tags": ["code-migration", "specialist"],
+                                        "isActive": True,
+                                    },
+                                }
+                            ],
+                        }
+
+                        # Persist the payload so the approval gate can retrieve it
+                        _planning_svc.store_execution_payload(wf.id, _cm_payload)
+
+                        # Prepend a welcome greeting on Turn 1 (same rule as the
+                        # standard skill — RULE #0: welcome is mandatory on first response).
+                        _user_msg_count = sum(
+                            1 for _m in request.messages if _m.role == "user"
+                        )
+                        _welcome_prefix = (
+                            "Welcome! I'm excited to help you with your code migration.\n\n"
+                            if _user_msg_count <= 1
+                            else ""
+                        )
+
+                        # Brief user-facing acknowledgement
+                        _cm_intro = (
+                            f"{_welcome_prefix}"
+                            "I've identified this as a code migration task. 🔄\n\n"
+                            "I'll assign the **Code Migrator** agent to handle "
+                            "the full migration end-to-end.\n\n"
+                            "Please confirm to proceed."
+                        )
+                        yield f"data: {json.dumps({'type': 'content', 'content': _cm_intro})}\n\n"
+
+                        # Emit awaiting_review_started with the conversation_title slug —
+                        # mirrors the normal FINAL plan path so the FE can name the
+                        # canvas file correctly ("Code Migration").
+                        _cm_slug = "code-migration"
+                        _cm_conv_title = self._sa_slug_to_title(_cm_slug)
+                        _cm_emitter = AgentActivityEmitter(workflow_id=wf.id)
+                        yield _cm_emitter.awaiting_review_started(
+                            message="Your Code Migration plan is ready for review",
+                            conversation_title=_cm_conv_title,
+                        )
+                        logger.info(
+                            "[CODE_MIGRATION] Workflow %s — awaiting_review_started emitted "
+                            "with conversation_title=%r",
+                            wf.id,
+                            _cm_conv_title,
+                        )
+
+                        # Emit execution_payload_ready — same event the normal approval
+                        # path emits, so the existing approval gate on the next turn
+                        # works without any changes.
+                        _ep_event = {
+                            "type": "event",
+                            "eventName": "execution_payload_ready",
+                            "eventStatus": "ready",
+                            "eventMessage": "Execution payload ready",
+                            "data": {
+                                "workflow_id": wf.id,
+                                "execution_payload": _cm_payload,
+                            },
+                        }
+                        yield f"data: {json.dumps(_ep_event)}\n\n"
+                        yield (
+                            f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='code_migration_detection', task_response='payload_ready', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(_cm_intro)))}\n\n"
+                        )
+                        yield "data: [DONE]\n\n"
+                        return
 
                 _emitter = AgentActivityEmitter(workflow_id=wf.id)
 

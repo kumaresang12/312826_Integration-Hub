@@ -458,6 +458,96 @@ class ConversationIntentDetector:
             return {"decision": "rejected", "comment": message.strip()}
         return None
 
+    async def is_code_migration_query(
+        self, user_message: str, tenant_config=None
+    ) -> bool:
+        """Detect whether the user message is a standalone code migration request.
+
+        Makes a single cheap LLM call (max 5 tokens) that returns 'yes' or 'no'.
+        Falls back to a minimal token-based heuristic if the LLM is unavailable.
+
+        Args:
+            user_message: The raw user message text to classify.
+            tenant_config: Tenant configuration for LLM access.
+
+        Returns:
+            True  — message is a standalone request to migrate code from one
+                    language, framework, or platform to another.
+            False — anything else (general chat, mixed M1 query, etc.).
+        """
+        if not user_message or not user_message.strip():
+            return False
+
+        if tenant_config:
+            try:
+                _classifier_req = ChatCompletionRequest(
+                    model=os.getenv("CHAT_MODEL", "bedrock-claude-3-5-sonnet"),
+                    messages=[
+                        ChatMessage(
+                            role="system",
+                            content=(
+                                "You classify user messages for a code migration assistant.\n\n"
+                                "Answer YES only when the user is giving a concrete migration instruction — "
+                                "i.e. they have named a specific source (language, framework, or codebase) "
+                                "AND a target to migrate to, or they have attached/described actual code "
+                                "that needs migrating.\n\n"
+                                "Answer NO for everything else, including:\n"
+                                "- Capability questions: 'Can you help me with code migration?', "
+                                "'Do you support migration?', 'What migrations can you do?'\n"
+                                "- Vague expressions of interest: 'I need help with migration', "
+                                "'I want to migrate something'\n"
+                                "- Greetings or small talk\n\n"
+                                "Examples:\n"
+                                "  'Migrate this Java Spring Boot app to Python FastAPI' → YES\n"
+                                "  'Convert our Angular codebase to React' → YES\n"
+                                "  'Port the attached Node.js service to Go' → YES\n"
+                                "  'Can you help me with code migration?' → NO\n"
+                                "  'I need to do some code migration' → NO\n"
+                                "  'What can you migrate?' → NO\n\n"
+                                "Reply with one word: yes or no."
+                            ),
+                        ),
+                        ChatMessage(role="user", content=user_message),
+                    ],
+                    temperature=0.0,
+                    max_tokens=5,
+                    stream=False,
+                )
+                _connector = MCPConnector(
+                    tenant_config=tenant_config,
+                    include_mcp_tools=False,
+                )
+                _resp = await _connector.chat_completion(_classifier_req)
+                if _resp and _resp.choices:
+                    word = (_resp.choices[0].message.content or "").strip().lower()
+                    result = word.startswith("yes")
+                    logger.info(
+                        "[CODE_MIGRATION_INTENT] LLM classified: %s (raw=%r)",
+                        "yes" if result else "no",
+                        word,
+                    )
+                    return result
+            except Exception as _e:
+                logger.warning(
+                    "[CODE_MIGRATION_INTENT] LLM classification failed — falling back to safety net: %s",
+                    _e,
+                )
+
+        # ── Slim safety-net fallback (LLM unavailable) ──────────────────────
+        _tokens = set(re.findall(r"[a-z0-9_']+", user_message.lower()))
+        _MIGRATE_TOKENS = {
+            "migrate", "migration", "migrating", "port", "porting",
+            "convert", "converting", "conversion", "refactor", "rewrite",
+            "transpile", "translate",
+        }
+        result = bool(_tokens & _MIGRATE_TOKENS)
+        logger.info(
+            "[CODE_MIGRATION_INTENT] Safety-net fallback: %s (tokens matched: %r)",
+            "yes" if result else "no",
+            _tokens & _MIGRATE_TOKENS,
+        )
+        return result
+
     def is_journey_approach_selection(self, request: ChatCompletionRequest) -> bool:
         """
         Detect if the latest message is a Journey Approach form submission.
