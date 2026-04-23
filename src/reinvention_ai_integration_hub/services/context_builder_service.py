@@ -340,7 +340,7 @@ class ContextBuilderService:
             )
             return ContextBuildResult()
 
-        search_query = self._build_search_query(messages)
+        search_query = await self._resolve_search_query(messages, tenant_config)
         if not search_query:
             logger.warning("[CONTEXT_BUILDER] Empty search query — skipping retrieval")
             return ContextBuildResult()
@@ -896,6 +896,10 @@ class ContextBuilderService:
 
         Uses the user messages to construct a focused query string for
         Enterprise Memory's vector similarity search.
+
+        CHAT_CONTEXT and PROJECT_CONTEXT blocks are stripped before use so
+        that document filenames and injected document content (which may
+        contain SQL keywords) never reach the EM search_query validator.
         """
         user_texts: list[str] = []
         for msg in messages:
@@ -907,6 +911,10 @@ class ContextBuilderService:
                         b.get("text", "") for b in msg.content if isinstance(b, dict)
                     )
                 )
+                # Strip embedded context blocks — they contain document content
+                # and filenames that may trigger EM's SQL-injection validator.
+                content = ContextBuilderService.clean_chat_context_from_content(content)
+                content = ContextBuilderService.clean_project_context_from_content(content)
                 content = content.strip()
                 if len(content) > 5:
                     user_texts.append(content[:500])
@@ -915,6 +923,45 @@ class ContextBuilderService:
             return ""
 
         return " ".join(user_texts[-3:])[:1000]
+
+    async def _resolve_search_query(
+        self,
+        messages: list[ChatMessage],
+        tenant_config: Optional["TenantConfig"] = None,
+    ) -> str:
+        """Build a clean EM search query, using LLM when tenant_config is available.
+
+        Resolution order:
+          1. Strip CHAT_CONTEXT/PROJECT_CONTEXT blocks from user messages.
+          2. If tenant_config is available, call the LLM to extract a concise
+             semantic search query free of SQL keywords or injected content.
+          3. Fall back to the stripped plain-text query if LLM is unavailable
+             or returns an empty result.
+        """
+        raw_query = self._build_search_query(messages)
+        if not raw_query:
+            return ""
+        if tenant_config is None:
+            return raw_query
+
+        prompt = (
+            f"Extract a concise semantic search query (10-20 words) representing "
+            f"the enterprise transformation goal from this user request. "
+            f"Return ONLY the search query with no explanation and no punctuation.\n\n"
+            f"User request: {raw_query[:500]}"
+        )
+        result = await self._call_llm_for_synthesis(prompt, tenant_config)
+        result = (result or "").strip()
+        if result:
+            logger.info(
+                "[CONTEXT_BUILDER] LLM-resolved search query: %s", result[:120]
+            )
+            return result[:1000]
+
+        logger.warning(
+            "[CONTEXT_BUILDER] LLM query resolution failed — falling back to stripped text query"
+        )
+        return raw_query
 
     # -- project context parsing ---------------------------------------------
 
@@ -1062,7 +1109,7 @@ class ContextBuilderService:
             enterprise_memory=pc_cfg.enterprise_memory,
         )
 
-        search_query = self._build_search_query(messages)
+        search_query = await self._resolve_search_query(messages)
         em_token = self._exchange_token(subject_token, [source])
 
         results: list[RetrievedContext] = []
@@ -1180,7 +1227,7 @@ class ContextBuilderService:
         search_query = (
             project_context.description
             or project_context.project_name
-            or self._build_search_query(messages)
+            or await self._resolve_search_query(messages)
         )
 
         em_token = self._exchange_token(subject_token, [source])
