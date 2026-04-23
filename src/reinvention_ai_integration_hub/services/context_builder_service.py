@@ -1565,6 +1565,29 @@ class ContextBuilderService:
                         total,
                     )
 
+                    if logger.isEnabledFor(logging.DEBUG):
+                        for _i, _chunk in enumerate(chunks):
+                            _text = (
+                                _chunk.get("chunk_text")
+                                or _chunk.get("text")
+                                or _chunk.get("content")
+                                or ""
+                            )
+                            logger.debug(
+                                "[CONTEXT_BUILDER] '%s' chunk[%d] score=%s id=%s text=%s",
+                                source.name,
+                                _i,
+                                _chunk.get("similarity_score", _chunk.get("score", "n/a")),
+                                _chunk.get("chunk_id", _chunk.get("id", "n/a")),
+                                _text[:500],
+                            )
+                        if llm_response:
+                            logger.debug(
+                                "[CONTEXT_BUILDER] '%s' llm_response=%s",
+                                source.name,
+                                llm_response[:1000],
+                            )
+
                     # Log Method One specific data if present
                     if em.method_one_retrieval and sa_plan:
                         logger.info(
