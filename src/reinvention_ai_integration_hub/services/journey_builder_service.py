@@ -589,15 +589,35 @@ class JourneyBuilderService:
                     )
                 request.model = chosen_model
 
-                # ── Chat Context: clean block from user messages (ask mode) ──
-                # The CHAT_CONTEXT block must be stripped before the skill is
-                # injected so it doesn't pollute the search query or LLM input.
-                # Document retrieval is skipped in ask mode — EM ARC sources
-                # serve as the knowledge base instead.
+                # ── Chat Context: parse, retrieve content, then strip block ──
+                # Parse first to capture ingestion IDs, then fetch document
+                # content from Enterprise Memory so ask mode can answer
+                # questions about user-attached files regardless of topic.
                 _chat_ctx_ask = ContextBuilderService.parse_chat_context(
                     request.messages
                 )
+                _chat_doc_context: str = ""
                 if _chat_ctx_ask:
+                    try:
+                        _chat_doc_context = await self._context_builder.retrieve_chat_documents(
+                            chat_context=_chat_ctx_ask,
+                            messages=request.messages,
+                            subject_token=subject_token,
+                            transaction_id=transaction_id,
+                            product_caller=product_caller,
+                        )
+                        if _chat_doc_context:
+                            logger.info(
+                                "[ASK_MODE] Chat document context retrieved — %d chars, %d doc(s)",
+                                len(_chat_doc_context),
+                                len(_chat_ctx_ask.documents),
+                            )
+                    except Exception as _chat_doc_err:
+                        logger.warning(
+                            "[ASK_MODE] Failed to retrieve chat document context: %s",
+                            _chat_doc_err,
+                        )
+                    # Strip the CHAT_CONTEXT block from user messages after retrieval
                     for _msg in request.messages:
                         if (
                             _msg.role == "user"
@@ -714,6 +734,19 @@ class JourneyBuilderService:
                     logger.info(
                         "[ASK_MODE] No search attempted (greeting/short message) — "
                         "proceeding with skill instructions only"
+                    )
+
+                # Inject chat document context (user-attached files via CHAT_CONTEXT).
+                # Injected after EM context so it appears closest to the user's question.
+                # The ask_mode.md RULE #1 exception allows the LLM to answer from these
+                # documents even when the topic is outside enterprise knowledge scope.
+                if _chat_doc_context:
+                    DocumentProcessor.inject_journey_context(
+                        request, _chat_doc_context
+                    )
+                    logger.info(
+                        "[ASK_MODE] Chat document context injected — %d chars",
+                        len(_chat_doc_context),
                     )
 
                 # Stream LLM response (no MCP tools, no planning)

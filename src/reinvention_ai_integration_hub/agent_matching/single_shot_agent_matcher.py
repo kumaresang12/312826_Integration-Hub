@@ -174,17 +174,16 @@ class SingleShotAgentMatcher:
             num_agents_to_rank=num_agents_to_rank,
         )
 
-        # Dynamic max_tokens: enough for all steps x agents (agent_id + score + skill ids + depends_on) with 30% buffer.
-        # Per-step and per-agent justifications are removed from the prompt schema, so output is leaner.
-        # Avoids over-reserving the 4096 default which wastes LiteLLM generation budget.
-        # Formula: num_steps * (num_agents_to_rank * ~28 tokens per agent entry + ~12 tokens for depends_on) * 1.3 buffer
-        _raw = int(len(steps) * (num_agents_to_rank * 28 + 12) * 1.3)
-        _max_tokens = max(
-            512, ((_raw + 255) // 256) * 256
-        )  # ceil to next 256, minimum 512
+        # max_tokens: dynamic estimate scaled to plan size, floored by AGENT_MATCHING_MAX_TOKENS (default 4096).
+        # Formula: num_steps * (num_agents_to_rank * ~28 tokens per agent entry + ~12 tokens for depends_on + ~40 tokens for skills/structure) * 1.3 buffer
+        _min_tokens = int(os.getenv("AGENT_MATCHING_MAX_TOKENS", "4096"))
+        _raw = int(len(steps) * (num_agents_to_rank * 28 + 12 + 40) * 1.3)
+        _dynamic = ((_raw + 255) // 256) * 256  # ceil to next 256
+        _max_tokens = max(_min_tokens, _dynamic)
         logger.debug(
-            f"[SingleShotMatcher] Dynamic max_tokens={_max_tokens} "
-            f"({len(steps)} steps x {num_agents_to_rank} agents)"
+            f"[SingleShotMatcher] max_tokens={_max_tokens} "
+            f"(dynamic={_dynamic}, floor={_min_tokens}, "
+            f"{len(steps)} steps x {num_agents_to_rank} agents)"
         )
 
         request = ChatCompletionRequest(
