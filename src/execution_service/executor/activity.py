@@ -138,6 +138,53 @@ def _normalize_hitl_suggestions(raw_suggestions: Any) -> list[dict[str, Any]]:
     return normalized
 
 
+# ── HITL mandate field extraction ────────────────────────────────────────────
+# Patterns that identify fields which a tool description explicitly prohibits
+# the LLM from auto-filling.  Any field matched here is stripped from the
+# LLM-generated arguments and routed to HITL regardless of context.
+_HITL_MANDATE_FIELD_PATTERNS: list[re.Pattern] = [
+    # "MUST NOT fill in 'FieldName'"
+    re.compile(r"(?i)must\s+not\s+fill\s+in\s+'([a-zA-Z_][a-zA-Z0-9_]*)'"),
+    # "HITL REQUEST is MANDATORY ... 'FieldName'"
+    re.compile(r"(?i)hitl\s+request\s+is\s+mandatory[^.\n]{0,400}?'([a-zA-Z_][a-zA-Z0-9_]*)'"),
+    # "user must provide/choose/select 'FieldName'"
+    re.compile(r"(?i)user\s+must\s+(?:provide|choose|select)\s+'([a-zA-Z_][a-zA-Z0-9_]*)'"),
+    # "'FieldName' ... user must provide/choose/select"
+    re.compile(r"'([a-zA-Z_][a-zA-Z0-9_]*)'[^.\n]{0,200}?user\s+must\s+(?:provide|choose|select)", re.IGNORECASE),
+    # "ask the user to provide 'FieldName'"
+    re.compile(r"(?i)ask\s+the\s+user\s+to\s+provide\s+'([a-zA-Z_][a-zA-Z0-9_]*)'"),
+    # "NEVER auto-select/auto-fill/auto-populate 'FieldName'"
+    re.compile(r"(?i)never\s+auto[-_]?(?:select|fill|populate)\s+'([a-zA-Z_][a-zA-Z0-9_]*)'"),
+    # "pause and ask ... 'FieldName'"
+    re.compile(r"(?i)pause\s+and\s+ask[^.\n]{0,200}?'([a-zA-Z_][a-zA-Z0-9_]*)'"),
+    # "'FieldName' must be provided by the user / be user-provided"
+    re.compile(
+        r"'([a-zA-Z_][a-zA-Z0-9_]*)'[^.\n]{0,150}?"
+        r"must\s+(?:always\s+)?(?:be\s+)?(?:provided\s+by\s+the\s+user|come\s+from\s+the\s+user|be\s+user[-_]provided)",
+        re.IGNORECASE,
+    ),
+]
+
+
+def _extract_hitl_required_fields(description: str) -> list[str]:
+    """Return field names that a tool description marks as requiring user input.
+
+    Scans for patterns such as "MUST NOT fill in 'FieldName'",
+    "HITL REQUEST is MANDATORY ... 'FieldName'", "user must provide 'FieldName'",
+    "NEVER auto-select 'FieldName'", etc.
+
+    Fields returned must NEVER be auto-filled by the LLM.  Any value the LLM
+    generates for them will be stripped and the field will be forced to HITL.
+    """
+    if not description:
+        return []
+    found: set[str] = set()
+    for pattern in _HITL_MANDATE_FIELD_PATTERNS:
+        for match in pattern.finditer(description):
+            found.add(match.group(1))
+    return sorted(found)
+
+
 def _sanitize_tool_payload_for_history(
     payload: Any,
     tool_schema: dict | None,
@@ -882,6 +929,175 @@ def _hitl_response_decision(response: Any) -> str | None:
     return getattr(response, "decision", None)
 
 
+# Natural-language patterns used to extract the success condition from descriptions
+# that carry the "POLLING TOOL" marker but no explicit POLL_UNTIL: directive.
+# Each pattern must capture (field, success_value) in groups 1 and 2.
+_POLL_NL_PATTERNS: list[re.Pattern] = [
+    # "STOP polling only when state is 'SUCCESS'"
+    re.compile(
+        r"STOP\s+polling\s+(?:only\s+)?when\s+['\"]?(\w[\w.]*)['\"]?\s+is\s+['\"](\w+)['\"]",
+        re.IGNORECASE,
+    ),
+    # "Repeat until state is 'SUCCESS'" / "until state is 'SUCCESS'"
+    re.compile(
+        r"(?:Repeat\s+)?until\s+(?:the\s+(?:response\s+)?)?['\"]?(\w[\w.]*)['\"]?\s+is\s+['\"](\w+)['\"]",
+        re.IGNORECASE,
+    ),
+    # "when state == 'SUCCESS'" / "when state equals 'SUCCESS'"
+    re.compile(
+        r"when\s+['\"]?(\w[\w.]*)['\"]?\s+(?:==|equals?)\s+['\"](\w+)['\"]",
+        re.IGNORECASE,
+    ),
+    # "inspect the 'state' field … state is 'SUCCESS'"
+    re.compile(
+        r"inspect\s+the\s+['\"](\w[\w.]*)['\"].*?state\s+is\s+['\"](\w+)['\"]",
+        re.IGNORECASE | re.DOTALL,
+    ),
+]
+
+
+def _parse_poll_condition(description: str | None) -> dict | None:
+    """Determine whether a tool is a polling tool and extract its exit condition.
+
+    Detection order:
+      1. Explicit ``POLL_UNTIL: <field> <op> <value>`` directive anywhere in
+         the description (highest priority, most precise).
+      2. ``POLLING TOOL`` marker anywhere in the description — the success
+         condition is then extracted using natural-language regex patterns
+         common in polling-tool descriptions (e.g. "STOP polling only when
+         state is 'SUCCESS'", "until the response state is 'SUCCESS'").
+
+    Explicit POLL_UNTIL format:
+        POLL_UNTIL: <field.path> <operator> <value>
+        POLL_UNTIL: <field.path> exists
+
+    Supported operators (explicit format): ==, !=, >, >=, <, <=, in, exists
+
+    Returns a dict with keys {field, operator, value} or None if the tool is
+    not a polling tool.
+    """
+    if not description:
+        return None
+
+    # ── Priority 1: explicit POLL_UNTIL directive ────────────────────────
+    explicit = re.search(r"POLL_UNTIL:\s*(.+?)(?:\n|$)", description, re.IGNORECASE)
+    if explicit:
+        parts = explicit.group(1).strip().split(None, 2)
+        if len(parts) == 2 and parts[1].lower() == "exists":
+            return {"field": parts[0], "operator": "exists", "value": None}
+        if len(parts) == 3:
+            field, operator, value = parts
+            if operator in ("==", "!=", ">", ">=", "<", "<=", "in"):
+                return {"field": field, "operator": operator, "value": value.strip("\"'")}
+
+    # ── Priority 2: "POLLING TOOL" marker + NL condition extraction ──────
+    if not re.search(r"\bPOLLING\s+TOOL\b", description, re.IGNORECASE):
+        return None
+
+    for pattern in _POLL_NL_PATTERNS:
+        m = pattern.search(description)
+        if m:
+            logger.debug(
+                "[POLL] Detected polling tool via NL pattern %r → field=%r value=%r",
+                pattern.pattern[:60],
+                m.group(1),
+                m.group(2),
+            )
+            return {"field": m.group(1), "operator": "==", "value": m.group(2)}
+
+    logger.warning(
+        "[POLL] Description contains 'POLLING TOOL' but no extractable success "
+        "condition was found. Add 'POLL_UNTIL: <field> == <value>' for reliable polling."
+    )
+    return None
+
+
+def _navigate_field(obj: Any, path: str) -> Any:
+    """Traverse *obj* using a dot-notation *path* with optional array indices.
+
+    Supports:
+        ``data.state``          → obj["data"]["state"]
+        ``items[0].status``     → obj["items"][0]["status"]
+    Returns None when any segment is missing or the type is incompatible.
+    """
+    current: Any = obj
+    for part in path.split("."):
+        if current is None:
+            return None
+        arr_match = re.match(r"^(\w+)\[(\d+)\]$", part)
+        if arr_match:
+            key, idx = arr_match.group(1), int(arr_match.group(2))
+            current = current.get(key) if isinstance(current, dict) else None
+            if isinstance(current, (list, tuple)) and idx < len(current):
+                current = current[idx]
+            else:
+                return None
+        elif isinstance(current, dict):
+            current = current.get(part)
+        else:
+            return None
+    return current
+
+
+def _check_poll_condition(result: Any, condition: dict) -> bool:
+    """Return True when *result* satisfies *condition* from _parse_poll_condition.
+
+    Field path resolution strategy (tried in order):
+      1. Navigate directly on *result* as-is.
+      2. If the value is not found, probe common single-level wrapper keys
+         (``workflow``, ``data``, ``result``, ``response``) so that the
+         condition works regardless of how the executor envelopes the payload.
+    This keeps the logic envelope-agnostic — it handles MCP executor responses,
+    direct dict responses, and any future result shapes without code changes.
+    """
+    field = condition["field"]
+    operator = condition["operator"]
+    expected = condition["value"]
+
+    # Resolve the field value: try raw result first, then common wrappers
+    current = _navigate_field(result, field)
+    if current is None and isinstance(result, dict):
+        for wrapper_key in ("workflow", "data", "result", "response"):
+            wrapped = result.get(wrapper_key)
+            if isinstance(wrapped, dict):
+                candidate = _navigate_field(wrapped, field)
+                if candidate is not None:
+                    current = candidate
+                    break
+
+    if operator == "exists":
+        return current is not None
+    if current is None:
+        return False
+
+    current_str = str(current).lower()
+    expected_str = str(expected).lower() if expected is not None else ""
+
+    if operator == "==":
+        return current_str == expected_str
+    if operator == "!=":
+        return current_str != expected_str
+    if operator == "in":
+        candidates = {v.strip().lower() for v in expected_str.split(",")}
+        return current_str in candidates
+
+    # Numeric operators
+    try:
+        current_num = float(current)
+        expected_num = float(expected_str)
+    except (TypeError, ValueError):
+        return False
+    if operator == ">":
+        return current_num > expected_num
+    if operator == ">=":
+        return current_num >= expected_num
+    if operator == "<":
+        return current_num < expected_num
+    if operator == "<=":
+        return current_num <= expected_num
+    return False
+
+
 class Activity(ABC):
     """
     Abstract base class for activities.
@@ -981,26 +1197,17 @@ class ExecuteStepActivity(Activity):
                     context.metadata.pop("injected_hitl_response", None)
                     return _TemporalHITLResponse(injected)
                 else:
-                    # The injected response targets a DIFFERENT tool further in the chain.
-                    # Auto-skip the current (also-failing) tool so the chain can advance
-                    # to the tool that actually has a pending human response.
-                    # Without this, re-running the activity from scratch would cause the
-                    # first failing tool to raise HITL_REQUIRED again, creating an
-                    # infinite loop when multiple tools in the same chain fail.
+                    # The injected response targets a different tool in the chain.
+                    # Return None so execution continues with whatever args are available —
+                    # tools must not be skipped unless the user explicitly requests it.
                     logger.info(
-                        f"[HITL-TEMPORAL] Auto-skipping tool '{hitl_ctx.get('tool_name')}' "
+                        f"[HITL-TEMPORAL] No injected response for tool "
+                        f"'{hitl_ctx.get('tool_name')}' "
                         f"(index={hitl_ctx.get('tool_index')}, injected targets "
                         f"'{injected.get('tool_name')}' index={injected.get('tool_index')}) "
-                        f"to avoid recursive HITL loop"
+                        f"— proceeding with available args"
                     )
-                    return _TemporalHITLResponse(
-                        {
-                            "decision": "skip",
-                            "tool_name": hitl_ctx.get("tool_name"),
-                            "tool_index": hitl_ctx.get("tool_index"),
-                            "scenario": hitl_ctx.get("scenario"),
-                        }
-                    )
+                    return None
             # No injected response yet — signal the workflow to pause
             raise RuntimeError(f"HITL_REQUIRED:{json.dumps(hitl_ctx, default=str)}")
 
@@ -1975,6 +2182,11 @@ class ExecuteStepActivity(Activity):
             # ── Execute with HITL failure handling ──────────────────────────
             _retry_count = 0
             _max_retries = 1
+            # Polling: re-execute tool until description condition met (≤600 s)
+            _poll_condition = _parse_poll_condition(tool_description)
+            _poll_timeout = 600.0
+            _poll_interval = 30.0
+            _poll_start: float | None = None
             while True:
                 try:
                     result = await executor.call(current_tool, arguments)
@@ -1989,6 +2201,29 @@ class ExecuteStepActivity(Activity):
                             )
                         except Exception:
                             current_image_url = None
+                    # ── Result polling ───────────────────────────────────────
+                    if _poll_condition is not None:
+                        if _poll_start is None:
+                            _poll_start = asyncio.get_event_loop().time()
+                        _elapsed = asyncio.get_event_loop().time() - _poll_start
+                        if _check_poll_condition(result, _poll_condition):
+                            logger.info(
+                                f"[POLL] Tool '{current_tool}' condition met "
+                                f"after {_elapsed:.1f}s"
+                            )
+                        elif _elapsed + _poll_interval < _poll_timeout:
+                            logger.info(
+                                f"[POLL] Tool '{current_tool}' condition not met "
+                                f"({_elapsed:.1f}s elapsed) — retrying in "
+                                f"{_poll_interval}s"
+                            )
+                            await asyncio.sleep(_poll_interval)
+                            continue
+                        else:
+                            logger.warning(
+                                f"[POLL] Tool '{current_tool}' timed out after "
+                                f"{_elapsed:.1f}s — proceeding with last result"
+                            )
                     break
                 except Exception as exc:
                     logger.warning(
@@ -2440,8 +2675,7 @@ class ExecuteStepActivity(Activity):
         1. Value is not parseable as JSON  → flag for HITL.
         2. Value parses to an empty dict/list  → flag for HITL.
         3. Inner keys referenced in the field description that are either absent
-           from the parsed object OR present with an empty-string / null value
-           → flag for HITL (covers mandatory fields like SelectedCapabilityId="").
+           from the parsed object OR present with an empty-string / null value.
         4. Generic scan: any inner key whose value is an empty string ("")
            → flag for HITL regardless of whether the key appears in the
            description (catches fileData[0].fileName="" etc.).
@@ -3337,6 +3571,16 @@ class ExecuteStepActivity(Activity):
         )
         prev_md = _extract_md_context(previous_results)
 
+        # Detect fields the description explicitly prohibits auto-filling.
+        # These will be injected into the LLM prompt as a hard rule AND enforced
+        # post-LLM by stripping any auto-generated value and routing to HITL.
+        hitl_mandate_fields = _extract_hitl_required_fields(tool_description or "")
+        if hitl_mandate_fields:
+            logger.info(
+                f"[MCP-EXEC] Description-mandated HITL fields for '{tool_name}': "
+                f"{hitl_mandate_fields}"
+            )
+
         user_parts = [
             f"Tool to call: {tool_name}",
         ]
@@ -3442,6 +3686,19 @@ class ExecuteStepActivity(Activity):
             ]
         )
 
+        # Inject a hard prohibition for any fields the description mandates
+        # must be user-supplied.  This is the first line of defence — the LLM
+        # should exclude them from arguments entirely.  Post-LLM enforcement
+        # below removes them even if the LLM ignores this instruction.
+        if hitl_mandate_fields:
+            user_parts.append(
+                f"\nCRITICAL OVERRIDE — the tool description explicitly forbids "
+                f"auto-filling the following field(s): {hitl_mandate_fields}. "
+                "You MUST NOT include them in 'arguments' under any circumstances "
+                "— even if their values appear in previous tool outputs or payloads. "
+                "Place them in 'missing_fields' so the user can provide them."
+            )
+
         system_content = (
             "You are a precise tool payload analyzer for MCP tool calls. "
             "Given a tool's JSON schema, its description, and all available "
@@ -3512,6 +3769,17 @@ class ExecuteStepActivity(Activity):
             # Filter arguments to match schema-allowed keys and types
             arguments = self._filter_args_to_schema(arguments, tool_schema, tool_name)
 
+            # Enforce description-mandated HITL fields: strip any LLM-generated
+            # value even if the LLM ignored the critical override in the prompt.
+            # The field will be caught by the safety-net / mandate loop below.
+            for _hf in hitl_mandate_fields:
+                if _hf in arguments:
+                    del arguments[_hf]
+                    logger.info(
+                        f"[MCP-EXEC] Stripped '{_hf}' from auto-generated args for "
+                        f"'{tool_name}' — tool description mandates user must provide it"
+                    )
+
             # Validate missing_fields: only keep entries for truly required params
             valid_missing: list[dict] = []
             required_set = set(tool_schema.get("required", []))
@@ -3576,6 +3844,30 @@ class ExecuteStepActivity(Activity):
                     logger.warning(
                         f"[MCP-EXEC] Required field '{req_field}' for '{tool_name}' "
                         "absent from filtered args — adding to missing_fields for HITL"
+                    )
+
+            # Guarantee every description-mandated HITL field is in valid_missing.
+            # The strip above removed them from arguments; this ensures they are
+            # always surfaced to the user regardless of the schema's required list.
+            already_missing_mandate = {m["name"] for m in valid_missing}
+            for hf in hitl_mandate_fields:
+                if hf not in already_missing_mandate:
+                    prop = properties.get(hf, {})
+                    valid_missing.append({
+                        "name": hf,
+                        "type": prop.get("type", "string"),
+                        "description": prop.get("description", ""),
+                        "reason": (
+                            "The tool description explicitly requires this field "
+                            "to be provided by the user — it must never be auto-filled."
+                        ),
+                        "suggestions": [],
+                        "allow_free_text": not bool(prop.get("enum")),
+                    })
+                    already_missing_mandate.add(hf)
+                    logger.info(
+                        f"[MCP-EXEC] Field '{hf}' for '{tool_name}' added to "
+                        "missing_fields — tool description mandates HITL"
                     )
 
             # JSON-string field validation: for string fields that carry JSON
