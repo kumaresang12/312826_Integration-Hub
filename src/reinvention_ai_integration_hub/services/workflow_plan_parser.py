@@ -7,6 +7,7 @@ Extracted from JourneyBuilderService for single responsibility.
 """
 
 import json
+import hashlib
 import logging
 import os
 import re
@@ -86,6 +87,103 @@ class WorkflowPlanParser:
         if not stripped:
             return "Generated from LLM workflow plan."
         return stripped[:240]
+
+    @staticmethod
+    def _normalize_for_fingerprint(value: Any) -> str:
+        """Normalize free text for stable step fingerprint generation."""
+        text = str(value or "").lower().strip()
+        text = re.sub(r"\s+", " ", text)
+        return text
+
+    @classmethod
+    def _build_step_fingerprint(
+        cls,
+        phase: str,
+        step_name: str,
+        prerequisite_refs: list[str] | None = None,
+        description: str = "",
+    ) -> str:
+        """Build a deterministic fingerprint from phase + step_name only.
+
+        description and prereqs are intentionally excluded: LLMs rephrase
+        descriptions on every revision and prereq step-numbers shift when steps
+        are inserted/deleted, both causing false fingerprint mismatches.
+        """
+        payload = {
+            "phase": cls._normalize_for_fingerprint(phase),
+            "step_name": cls._normalize_for_fingerprint(step_name),
+        }
+        return hashlib.sha256(
+            json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+
+    @classmethod
+    def _canonicalize_plan_step(cls, step: dict, index: int) -> dict[str, Any]:
+        """Convert plan step payload into a canonical shape used by incremental matcher."""
+        phase = str(step.get("Phase") or "").strip()
+        step_no = str(step.get("Step No.") or f"Step: {index}").strip()
+        step_name = str(step.get("Step Name") or "").strip()
+        description = str(step.get("Description") or "").strip()
+        prereq_refs = cls._split_dependency_references(step.get("Pre-Requisite"))
+        if not prereq_refs:
+            prereq_refs = cls._split_dependency_references(step.get("depends_on"))
+
+        return {
+            "phase": phase,
+            "step_no": step_no,
+            "step_name": step_name,
+            "description": description,
+            "prereq_refs": prereq_refs,
+            "fingerprint": cls._build_step_fingerprint(
+                phase=phase,
+                step_name=step_name,
+                prerequisite_refs=prereq_refs,
+                description=description,
+            ),
+            "raw_step": step,
+        }
+
+    @classmethod
+    def _canonicalize_match_entry(cls, match: dict) -> dict[str, Any]:
+        """Canonicalize a serialised match row to support fingerprint-based reuse."""
+        phase = str(match.get("phase") or "").strip()
+        step_no = str(match.get("stepNumber") or "").strip()
+        step_name = str(match.get("step_name") or match.get("stepName") or "").strip()
+        description = str(
+            match.get("step_description") or match.get("stepDescription") or ""
+        ).strip()
+        prereq_refs = cls._split_dependency_references(match.get("dependsOn"))
+        if not prereq_refs:
+            prereq_refs = cls._split_dependency_references(match.get("depends_on"))
+
+        return {
+            "phase": phase,
+            "step_no": step_no,
+            "step_name": step_name,
+            "description": description,
+            "prereq_refs": prereq_refs,
+            "fingerprint": cls._build_step_fingerprint(
+                phase=phase,
+                step_name=step_name,
+                prerequisite_refs=prereq_refs,
+                description=description,
+            ),
+            "match": match,
+        }
+
+    @staticmethod
+    def _apply_canonical_step_fields(match: dict, canonical_step: dict[str, Any]) -> dict:
+        """Ensure reused/new matches reflect the current plan step identity and ordering."""
+        updated = dict(match)
+        updated["phase"] = canonical_step["phase"]
+        updated["stepNumber"] = canonical_step["step_no"]
+        updated["step_name"] = canonical_step["step_name"]
+        updated["step_description"] = canonical_step["description"]
+        updated["dependsOn"] = list(canonical_step["prereq_refs"])
+        # Keep legacy aliases for compatibility with existing consumers.
+        updated["stepName"] = canonical_step["step_name"]
+        updated["stepDescription"] = canonical_step["description"]
+        return updated
 
     async def build_validated_plan(
         self,
@@ -662,7 +760,11 @@ class WorkflowPlanParser:
         return constructed_response
 
     async def run_agent_matching_and_embed(
-        self, plan_steps: list[dict], workflow_id: str, tenant_id: str
+        self,
+        plan_steps: list[dict],
+        workflow_id: str,
+        tenant_id: str,
+        previous_payload: dict | None = None,
     ) -> tuple[dict | None, str | None]:
         """Run agent matching and return (payload_dict, hidden_comment_str)."""
         try:
@@ -738,14 +840,135 @@ class WorkflowPlanParser:
             else:
                 logger.info("[TOOL-MATCH] Not a market-research plan — skipping tool matching entirely")
 
-            # ========== PHASE 2b: Agent matching ==========
-            _exec_payload = (
-                await self.workflow_matching_service.get_serialised_matches_from_json_hybrid(
-                    workflow_payload=plan_steps,
-                    tenant_id=tenant_id,
-                    model_name=os.getenv("CHAT_MODEL", "gpt-5-mini"),
+            # ========== PHASE 2b: Deterministic incremental agent matching ==========
+            canonical_steps = [
+                self._canonicalize_plan_step(step, index)
+                for index, step in enumerate(plan_steps, start=1)
+            ]
+
+            previous_matches = []
+            if previous_payload and isinstance(previous_payload, dict):
+                previous_matches = previous_payload.get("matches") or []
+
+            _exec_payload: dict[str, Any]
+            if previous_matches:
+                previous_by_fingerprint: dict[str, list[dict]] = {}
+                for prev in previous_matches:
+                    canonical_prev = self._canonicalize_match_entry(prev)
+                    previous_by_fingerprint.setdefault(canonical_prev["fingerprint"], []).append(
+                        dict(canonical_prev["match"])
+                    )
+
+                ordered_reconstruction: list[dict[str, Any]] = []
+                steps_to_match: list[dict] = []
+
+                for canonical_step in canonical_steps:
+                    reusable = previous_by_fingerprint.get(canonical_step["fingerprint"], [])
+                    if reusable:
+                        reused_match = reusable.pop(0)
+                        ordered_reconstruction.append(
+                            {
+                                "mode": "reused",
+                                "canonical": canonical_step,
+                                "match": self._apply_canonical_step_fields(
+                                    reused_match, canonical_step
+                                ),
+                            }
+                        )
+                    else:
+                        steps_to_match.append(canonical_step["raw_step"])
+                        ordered_reconstruction.append(
+                            {
+                                "mode": "fresh",
+                                "canonical": canonical_step,
+                            }
+                        )
+
+                fresh_matches: list[dict] = []
+                fresh_payload: dict[str, Any] | None = None
+                if steps_to_match:
+                    fresh_payload = (
+                        await self.workflow_matching_service.get_serialised_matches_from_json_hybrid(
+                            workflow_payload=steps_to_match,
+                            tenant_id=tenant_id,
+                            model_name=os.getenv("CHAT_MODEL", "gpt-5-mini"),
+                        )
+                    )
+                    for match in fresh_payload.get("matches", []):
+                        normalized = dict(match)
+                        if "stepName" in normalized:
+                            normalized["step_name"] = normalized.pop("stepName")
+                        if "stepDescription" in normalized:
+                            normalized["step_description"] = normalized.pop("stepDescription")
+                        fresh_matches.append(normalized)
+
+                fresh_by_fingerprint: dict[str, list[dict]] = {}
+                for fresh in fresh_matches:
+                    canonical_fresh = self._canonicalize_match_entry(fresh)
+                    fresh_by_fingerprint.setdefault(canonical_fresh["fingerprint"], []).append(
+                        fresh
+                    )
+
+                merged_matches: list[dict] = []
+                fresh_fallback_index = 0
+                for item in ordered_reconstruction:
+                    canonical_step = item["canonical"]
+                    if item["mode"] == "reused":
+                        merged_matches.append(item["match"])
+                        continue
+
+                    selected: dict | None = None
+                    fp_bucket = fresh_by_fingerprint.get(canonical_step["fingerprint"], [])
+                    if fp_bucket:
+                        selected = fp_bucket.pop(0)
+                    elif fresh_fallback_index < len(fresh_matches):
+                        selected = fresh_matches[fresh_fallback_index]
+                        fresh_fallback_index += 1
+
+                    if selected is None:
+                        logger.warning(
+                            "[AGENT_MATCHING] No fresh match found for step %s; skipping",
+                            canonical_step["step_no"],
+                        )
+                        continue
+
+                    merged_matches.append(
+                        self._apply_canonical_step_fields(selected, canonical_step)
+                    )
+
+                _exec_payload = {
+                    "strategy": (
+                        fresh_payload.get("strategy")
+                        if fresh_payload
+                        else previous_payload.get("strategy", "incremental-reuse")
+                    ),
+                    "model": (
+                        fresh_payload.get("model")
+                        if fresh_payload
+                        else previous_payload.get("model", os.getenv("CHAT_MODEL", "gpt-5-mini"))
+                    ),
+                    "matches": merged_matches,
+                }
+
+                logger.info(
+                    "[AGENT_MATCHING] Incremental merge complete: total=%d reused=%d rematched=%d",
+                    len(merged_matches),
+                    sum(1 for x in ordered_reconstruction if x["mode"] == "reused"),
+                    sum(1 for x in ordered_reconstruction if x["mode"] == "fresh"),
                 )
-            )
+            else:
+                _exec_payload = (
+                    await self.workflow_matching_service.get_serialised_matches_from_json_hybrid(
+                        workflow_payload=plan_steps,
+                        tenant_id=tenant_id,
+                        model_name=os.getenv("CHAT_MODEL", "gpt-5-mini"),
+                    )
+                )
+                for match in _exec_payload.get("matches", []):
+                    if "stepName" in match:
+                        match["step_name"] = match.pop("stepName")
+                    if "stepDescription" in match:
+                        match["step_description"] = match.pop("stepDescription")
             
             # CRITICAL: Add workflow_id to payload root for frontend consumption
             # This ensures workflow_id is ALWAYS present in every execution payload

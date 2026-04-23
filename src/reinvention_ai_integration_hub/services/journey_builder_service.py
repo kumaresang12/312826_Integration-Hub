@@ -574,6 +574,8 @@ class JourneyBuilderService:
                             approval_intent = "approve"
                     elif _unified.is_modify:
                         approval_intent = "request_changes"
+                    elif _unified.is_use_version:
+                        approval_intent = "use_version"
 
                 # When the user requests inline modifications to an existing plan the
                 # code falls through to the LLM streaming section below.  In that case
@@ -582,6 +584,67 @@ class JourneyBuilderService:
                 # LiteLLM to do multiple server-side tool-call round-trips that add
                 # 4+ minutes of unnecessary latency.
                 _replan_mode = False
+                if approval_intent == "use_version" and _approval_wf_id:
+                    # User wants to go back to a historical plan version.
+                    # Retrieve the snapshot, re-emit execution_payload_ready, and return
+                    # without triggering a re-plan.
+                    _use_ver_wf_id = _approval_wf_id
+                    _target_ver = _unified.version_number if _unified else None
+                    _ver_payload = None
+                    if _target_ver is not None:
+                        _ver_payload = _planning_svc.get_plan_version(_use_ver_wf_id, _target_ver)
+                    if _ver_payload is None:
+                        # No specific version found — fall back to latest stored payload
+                        _wf_fallback = _planning_svc.get_workflow(_use_ver_wf_id)
+                        _ver_payload = _wf_fallback.execution_payload
+                        _target_ver = len(_wf_fallback.plan_versions)
+                        logger.info(
+                            "[PLANNING] use_version: no snapshot for requested version, "
+                            "falling back to latest payload (v%s) for %s",
+                            _target_ver, _use_ver_wf_id,
+                        )
+                    _use_ver_msg = (
+                        "I couldn't find a stored plan version to restore. "
+                        "Please refine or approve the current plan."
+                    )
+                    if _ver_payload:
+                        # Persist the restored payload back to the DB record so that
+                        # a subsequent approve_and_execute turn reads the correct version
+                        # instead of always falling back to the latest written payload.
+                        _planning_svc.restore_execution_payload(_use_ver_wf_id, _ver_payload)
+                        _ep_ver_event: dict = {
+                            "type": "event",
+                            "eventName": "execution_payload_ready",
+                            "eventStatus": "ready",
+                            "eventMessage": f"Restored plan version {_target_ver}",
+                            "data": {
+                                "workflow_id": _use_ver_wf_id,
+                                "plan_version": _target_ver,
+                                "plan_version_count": len(
+                                    _planning_svc.get_workflow(_use_ver_wf_id).plan_versions
+                                ),
+                                "execution_payload": _ver_payload,
+                            },
+                        }
+                        _use_ver_msg = (
+                            f"Restored plan **version {_target_ver}** for workflow `{_use_ver_wf_id}`. "
+                            "You can approve and execute it, or continue refining."
+                        )
+                        yield f"data: {json.dumps({'type': 'content', 'content': _use_ver_msg})}\n\n"
+                        yield f"data: {json.dumps(_ep_ver_event)}\n\n"
+                        logger.info(
+                            "[PLANNING] use_version: restored v%s for %s",
+                            _target_ver, _use_ver_wf_id,
+                        )
+                    else:
+                        yield f"data: {json.dumps({'type': 'content', 'content': _use_ver_msg})}\n\n"
+                        logger.warning(
+                            "[PLANNING] use_version: no payload found for %s", _use_ver_wf_id
+                        )
+                    yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='use_version', task_response='version_restored', total_time_ms=0, total_chunks=1, total_characters=len(_use_ver_msg)))}\n\n"
+                    yield "data: [DONE]\n\n"
+                    return
+
                 if approval_intent in ("approve", "request_changes"):
                     workflow_id = self._extract_workflow_id_from_context(
                         request, tenant_id
@@ -663,6 +726,11 @@ class JourneyBuilderService:
                                 # ALWAYS emit execution_payload_ready event if we have a payload.
                                 # This is critical for frontend to receive workflow_id and matches.
                                 if execution_payload:
+                                    # Include version metadata so the frontend can save a
+                                    # labelled snapshot and later request a specific version.
+                                    _wf_for_version = _planning_svc.get_workflow(workflow_id)
+                                    _plan_version = len(_wf_for_version.plan_versions)
+                                    _plan_version_count = _plan_version
                                     _ep_ready_event: dict = {
                                         "type": "event",
                                         "eventName": "execution_payload_ready",
@@ -670,13 +738,16 @@ class JourneyBuilderService:
                                         "eventMessage": "Execution payload ready",
                                         "data": {
                                             "workflow_id": workflow_id,
+                                            "plan_version": _plan_version,
+                                            "plan_version_count": _plan_version_count,
                                             "execution_payload": execution_payload,
                                         },
                                     }
                                     yield f"data: {json.dumps(_ep_ready_event)}\n\n"
                                     logger.info(
-                                        "[PLANNING] execution_payload_ready emitted for %s (%d matches)",
+                                        "[PLANNING] execution_payload_ready emitted for %s v%d (%d matches)",
                                         workflow_id,
+                                        _plan_version,
                                         len(execution_payload.get("matches", []))
                                     )
                                 else:
@@ -797,9 +868,36 @@ class JourneyBuilderService:
                                 )
                             )
                             if _exec_unified.is_execute:
-                                matching_payload = self._extract_matching_payload(
-                                    request.messages
-                                )
+                                matching_payload = None
+
+                                # Priority 1: caller explicitly requested a specific version
+                                # (frontend sends target_plan_version when user picks a
+                                # historical plan from the version history panel).
+                                _target_version = getattr(request, "target_plan_version", None)
+                                if _target_version is not None:
+                                    matching_payload = _planning_svc.get_plan_version(
+                                        _approval_wf_id, _target_version
+                                    )
+                                    if matching_payload:
+                                        logger.info(
+                                            "[PLANNING] Using plan version v%d for workflow %s (user-selected)",
+                                            _target_version,
+                                            _approval_wf_id,
+                                        )
+                                    else:
+                                        logger.warning(
+                                            "[PLANNING] Requested plan version v%d not found for workflow %s — falling through",
+                                            _target_version,
+                                            _approval_wf_id,
+                                        )
+
+                                # Priority 2: extract from conversation history (default)
+                                if not matching_payload:
+                                    matching_payload = self._extract_matching_payload(
+                                        request.messages
+                                    )
+
+                                # Priority 3: workflow-stored latest payload
                                 if not matching_payload:
                                     matching_payload = getattr(
                                         _exec_guard_wf, "execution_payload", None
@@ -1834,6 +1932,7 @@ class JourneyBuilderService:
                         plan_steps=plan_steps,
                         workflow_id=wf.id,
                         tenant_id=tenant_id,
+                        previous_payload=wf.execution_payload,
                     )
 
                 if wf.state == WorkflowState.THINKING:
