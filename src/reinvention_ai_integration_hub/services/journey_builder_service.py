@@ -52,9 +52,6 @@ from services.context_builder_service import (
     get_context_builder_service,
 )
 from services.document_processor import DocumentProcessor
-from services.document_retrieval_service import (
-    get_document_retrieval_service,
-)
 from services.form_metadata_extractor import FormMetadataExtractor
 from services.planning_service import PlanningService, WorkflowNotFoundError
 from reinvention_ai_integration_hub.repositories.sqlalchemy_workflow_repository import (
@@ -134,7 +131,7 @@ class JourneyBuilderService:
 
     def __init__(self):
         self.tenant_repo = TenantConfigRepository()
-        self.document_service = get_document_retrieval_service()
+
         # Initialize workflow matching service for agent assignment
         self.workflow_matching_service = WorkflowMatchingService()
 
@@ -204,23 +201,6 @@ class JourneyBuilderService:
         if conversation_id:
             return f"{tenant_id}:{conversation_id}"
         return tenant_id
-
-    async def _process_documents(
-        self,
-        request: ChatCompletionRequest,
-        tenant_config: Optional["TenantConfig"] = None,
-        subject_token: str | None = None,
-    ) -> bool:
-        """Process document references in the request - retrieve content and inject into context."""
-        return await self._doc_processor.process_documents(
-            request, tenant_config, subject_token
-        )
-
-    def _inject_document_context(
-        self, request: ChatCompletionRequest, document_context: str
-    ) -> None:
-        """Inject document content into the conversation context"""
-        self._doc_processor._inject_document_context(request, document_context)
 
     async def _retrieve_and_inject_journey_context(
         self,
@@ -406,14 +386,6 @@ class JourneyBuilderService:
                     )
                     if _chat_doc_ctx:
                         DocumentProcessor.inject_journey_context(request, _chat_doc_ctx)
-
-            # ✅ Process documents if provided - retrieve from third-party API and inject
-            # Pass tenant_config so document service can use tenant's LiteLLM for summarization
-            documents_processed = await self._process_documents(
-                request, tenant_config, subject_token
-            )
-            if documents_processed:
-                logger.info(f"Documents processed and injected for tenant: {tenant_id}")
 
             # Inject MCP passthrough prompt for Journey Builder
             self._inject_passthrough_prompt(request)
@@ -2145,7 +2117,6 @@ class JourneyBuilderService:
                         request.model,
                     )
 
-                await self._process_documents(request, tenant_config, subject_token)
                 self._inject_passthrough_prompt(request)
 
                 # Stream LLM response through StreamResponseBuilder.
@@ -2785,16 +2756,6 @@ class JourneyBuilderService:
                     ),
                 )
             request.model = chosen_model
-
-            # ✅ Process documents if provided - retrieve from third-party API and inject
-            # Pass tenant_config so document service can use tenant's LiteLLM for summarization
-            documents_processed = await self._process_documents(
-                request, tenant_config, subject_token
-            )
-            if documents_processed:
-                logger.info(
-                    f"Documents processed and injected for streaming tenant: {tenant_id}"
-                )
 
             # Inject MCP passthrough prompt for Journey Builder
             self._inject_passthrough_prompt(request)

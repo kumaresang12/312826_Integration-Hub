@@ -15,7 +15,7 @@ weighting instructions in the prompt, so the LLM reasons about them holistically
   - Provider / platform fit    (5%)
   - Overall step-agent alignment (15%)
 
-Model used: AGENT_MATCHING_MODEL env var (defaults to "sonnet-4-5")
+Model used: AGENT_MATCHING_MODEL env var (defaults to "bedrock-claude-sonnet-4-5")
 """
 
 from __future__ import annotations
@@ -92,7 +92,7 @@ class SingleShotAgentMatcher:
     ) -> None:
         self._agent_service = agent_registry_service or get_agent_registry_service()
         self._tenant_repo = tenant_repository or TenantConfigRepository()
-        self.model_name = model_name or os.getenv("AGENT_MATCHING_MODEL", "sonnet-4-5")
+        self.model_name = model_name or os.getenv("AGENT_MATCHING_MODEL", "bedrock-claude-sonnet-4-5")
 
     # ------------------------------------------------------------------
     # Prompt builders
