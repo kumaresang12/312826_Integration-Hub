@@ -67,7 +67,9 @@ CLIENT_SECRET: str = os.getenv("KEYCLOAK_CLIENT_SECRET", "")
 # e.g. TOKEN_EXCHANGE_AUDIENCES=ent-mem-backend-core,tools-backend-core
 TOKEN_EXCHANGE_AUDIENCES: set[str] = {
     a.strip()
-    for a in os.getenv("TOKEN_EXCHANGE_AUDIENCES", "ent-mem-backend-core").split(",")
+    for a in os.getenv(
+        "TOKEN_EXCHANGE_AUDIENCES", "enterprise-memory-backend-core"
+    ).split(",")
     if a.strip()
 }
 DECISION_API_URL: str = os.getenv("DECISION_API_URL", "")
@@ -251,7 +253,7 @@ def exchange_token(subject_token: str, audience: str) -> str:
 
     Args:
         subject_token: The JWT token that IH received from its caller (Canvas).
-        audience:      Target service client ID (e.g. ``ent-mem-backend-core``).
+        audience:      Target service client ID (e.g. ``enterprise-memory-backend-core``).
 
     Returns:
         New access token string scoped for *audience*.
@@ -355,7 +357,7 @@ def exchange_token(subject_token: str, audience: str) -> str:
 
 def resolve_em_token(
     subject_token: str | None = None,
-    audience: str = "ent-mem-backend-core",
+    audience: str = "enterprise-memory-backend-core",
 ) -> str | None:
     """Resolve a Bearer token for Enterprise Memory API calls.
 
