@@ -1197,14 +1197,31 @@ class ExecuteStepActivity(Activity):
                     context.metadata.pop("injected_hitl_response", None)
                     return _TemporalHITLResponse(injected)
                 else:
-                    # The injected response targets a different tool in the chain.
-                    # Return None so execution continues with whatever args are available —
-                    # tools must not be skipped unless the user explicitly requests it.
+                    _injected_tool = injected.get("tool_name")
+                    _current_tool = hitl_ctx.get("tool_name")
+                    if _injected_tool == _current_tool:
+                        # Same tool but a DIFFERENT scenario (e.g., injected=FILE_UPLOAD
+                        # but current is MISSING_INPUT). Re-raise HITL_REQUIRED so the
+                        # user is prompted for the current scenario — silently bypassing
+                        # it would skip collecting required fields like SelectedCapabilityId.
+                        # The injected response is preserved and will be consumed when its
+                        # own scenario is reached later in this tool's execution.
+                        logger.info(
+                            f"[HITL-TEMPORAL] Same tool '{_current_tool}' but different "
+                            f"scenario (injected={injected.get('scenario')!r}, "
+                            f"current={hitl_ctx.get('scenario')!r}) "
+                            f"— re-raising HITL for current scenario"
+                        )
+                        raise RuntimeError(
+                            f"HITL_REQUIRED:{json.dumps(hitl_ctx, default=str)}"
+                        )
+                    # Different tool entirely: no injected response for this tool.
+                    # Proceed with whatever args are available — tools must not be
+                    # skipped unless the user explicitly requests it.
                     logger.info(
-                        f"[HITL-TEMPORAL] No injected response for tool "
-                        f"'{hitl_ctx.get('tool_name')}' "
+                        f"[HITL-TEMPORAL] No injected response for tool '{_current_tool}' "
                         f"(index={hitl_ctx.get('tool_index')}, injected targets "
-                        f"'{injected.get('tool_name')}' index={injected.get('tool_index')}) "
+                        f"'{_injected_tool}' index={injected.get('tool_index')}) "
                         f"— proceeding with available args"
                     )
                     return None
@@ -2675,7 +2692,8 @@ class ExecuteStepActivity(Activity):
         1. Value is not parseable as JSON  → flag for HITL.
         2. Value parses to an empty dict/list  → flag for HITL.
         3. Inner keys referenced in the field description that are either absent
-           from the parsed object OR present with an empty-string / null value.
+           from the parsed object OR present with an empty-string / null value
+           → flag for HITL (covers mandatory fields like SelectedCapabilityId="").
         4. Generic scan: any inner key whose value is an empty string ("")
            → flag for HITL regardless of whether the key appears in the
            description (catches fileData[0].fileName="" etc.).
