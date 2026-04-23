@@ -196,9 +196,18 @@ class ExecutionServiceClient:
                 timeout=httpx.Timeout(1800.0, connect=10.0),
             ) as resp:
                 resp.raise_for_status()
-                async for line in resp.aiter_lines():
-                    if line:
-                        yield line + "\n"
+                try:
+                    async for line in resp.aiter_lines():
+                        if line:
+                            yield line + "\n"
+                except (httpx.RemoteProtocolError, httpx.ReadError) as stream_err:
+                    logger.error(
+                        "[EXEC_CLIENT] Stream interrupted for journey %s: %s",
+                        journey_id,
+                        stream_err,
+                    )
+                    yield f'data: {{"type": "error", "error": "Stream interrupted: {stream_err}"}}\n\n'
+                    yield "data: [DONE]\n\n"
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code == 409:
                 # Journey already executing — attach to the running stream
@@ -227,16 +236,37 @@ class ExecutionServiceClient:
         and yield SSE event lines.
         """
         client = await self._get_client()
-        async with client.stream(
-            "GET",
-            f"/v1/journeys/{journey_id}/stream",
-            headers=self._headers(tenant_id, token),
-            timeout=httpx.Timeout(1800.0, connect=10.0),
-        ) as resp:
-            resp.raise_for_status()
-            async for line in resp.aiter_lines():
-                if line:
-                    yield line + "\n"
+        try:
+            async with client.stream(
+                "GET",
+                f"/v1/journeys/{journey_id}/stream",
+                headers=self._headers(tenant_id, token),
+                timeout=httpx.Timeout(1800.0, connect=10.0),
+            ) as resp:
+                resp.raise_for_status()
+                try:
+                    async for line in resp.aiter_lines():
+                        if line:
+                            yield line + "\n"
+                except (httpx.RemoteProtocolError, httpx.ReadError) as stream_err:
+                    logger.error(
+                        "[EXEC_CLIENT] Stream interrupted for journey %s: %s",
+                        journey_id,
+                        stream_err,
+                    )
+                    yield f'data: {{"type": "error", "error": "Stream interrupted: {stream_err}"}}\n\n'
+                    yield "data: [DONE]\n\n"
+        except httpx.HTTPStatusError:
+            raise
+        except Exception as exc:
+            logger.error(
+                "[EXEC_CLIENT] stream_journey_events failed for %s: %s",
+                journey_id,
+                exc,
+                exc_info=True,
+            )
+            yield f'data: {{"type": "error", "error": "Stream connection failed: {exc}"}}\n\n'
+            yield "data: [DONE]\n\n"
 
     # ── HITL / Input ──────────────────────────────────────────────────
 

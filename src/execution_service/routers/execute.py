@@ -135,125 +135,142 @@ async def execute_journey_stream(
         seen_events = 0
         terminal_states = {"success", "failed", "cancelled"}
 
-        while True:
-            await asyncio.sleep(2)
+        try:
+            while True:
+                await asyncio.sleep(2)
 
-            events = await client.query_execution_events(exec_workflow_id)
-            new_events = events[seen_events:]
-            for event in new_events:
-                sse_str = _format_event(event, tenant_id)
-                yield sse_str
-            seen_events = len(events)
-
-            status = await client.query_execution_status(exec_workflow_id)
-            current_status = status.get("status", "running")
-
-            if current_status in terminal_states:
-                # Final poll to catch any remaining events
-                final_events = await client.query_execution_events(exec_workflow_id)
-                for event in final_events[seen_events:]:
+                events = await client.query_execution_events(exec_workflow_id)
+                new_events = events[seen_events:]
+                for event in new_events:
                     sse_str = _format_event(event, tenant_id)
                     yield sse_str
+                seen_events = len(events)
 
-                # Sync final execution counters to store workflow cumulatively.
-                # Read existing store counts first so partial executions accumulate
-                # rather than overwrite (e.g. two 1-step runs → total 2 completed).
-                try:
-                    existing_state = await store.get_journey_state(
-                        tenant_id=tenant_id, journey_id=journey_id
-                    )
-                except Exception:
-                    existing_state = {}
+                status = await client.query_execution_status(exec_workflow_id)
+                current_status = status.get("status", "running")
 
-                exec_completed = status.get("steps_completed", 0)
-                exec_failed = status.get("steps_failed", 0)
-                exec_skipped = status.get("steps_skipped", 0)
-                cumulative_completed = (
-                    existing_state.get("steps_completed", 0) + exec_completed
-                )
-                cumulative_failed = existing_state.get("steps_failed", 0) + exec_failed
-                cumulative_skipped = (
-                    existing_state.get("steps_skipped", 0) + exec_skipped
-                )
-                plan_total_steps = len(plan_dict.get("steps", []))
+                if current_status in terminal_states:
+                    # Final poll to catch any remaining events
+                    final_events = await client.query_execution_events(exec_workflow_id)
+                    for event in final_events[seen_events:]:
+                        sse_str = _format_event(event, tenant_id)
+                        yield sse_str
 
-                try:
-                    await client.sync_execution_state(
-                        tenant_id=tenant_id,
-                        journey_id=journey_id,
-                        state={
-                            "current_step": status.get("current_step"),
-                            "steps_completed": cumulative_completed,
-                            "steps_failed": cumulative_failed,
-                            "steps_skipped": cumulative_skipped,
-                            "total_steps": plan_total_steps,
-                        },
-                    )
-                    logger.info(
-                        f"Synced execution state to store for {journey_id}: "
-                        f"cumulative completed={cumulative_completed}/{plan_total_steps}"
-                    )
-                except Exception as e:
-                    logger.warning(
-                        f"Failed to sync execution state for {journey_id}: {e}"
-                    )
+                    # Sync final execution counters to store workflow cumulatively.
+                    # Read existing store counts first so partial executions accumulate
+                    # rather than overwrite (e.g. two 1-step runs → total 2 completed).
+                    try:
+                        existing_state = await store.get_journey_state(
+                            tenant_id=tenant_id, journey_id=journey_id
+                        )
+                    except Exception:
+                        existing_state = {}
 
-                # Sync step results from execution workflow to store workflow
-                try:
-                    step_results = await client.query_execution_step_results(
-                        exec_workflow_id
+                    exec_completed = status.get("steps_completed", 0)
+                    exec_failed = status.get("steps_failed", 0)
+                    exec_skipped = status.get("steps_skipped", 0)
+                    cumulative_completed = (
+                        existing_state.get("steps_completed", 0) + exec_completed
                     )
-                    if step_results:
-                        await client.sync_step_results(
+                    cumulative_failed = (
+                        existing_state.get("steps_failed", 0) + exec_failed
+                    )
+                    cumulative_skipped = (
+                        existing_state.get("steps_skipped", 0) + exec_skipped
+                    )
+                    plan_total_steps = len(plan_dict.get("steps", []))
+
+                    try:
+                        await client.sync_execution_state(
                             tenant_id=tenant_id,
                             journey_id=journey_id,
-                            step_results=step_results,
+                            state={
+                                "current_step": status.get("current_step"),
+                                "steps_completed": cumulative_completed,
+                                "steps_failed": cumulative_failed,
+                                "steps_skipped": cumulative_skipped,
+                                "total_steps": plan_total_steps,
+                            },
                         )
                         logger.info(
-                            f"Synced {len(step_results)} step results to store for {journey_id}"
+                            f"Synced execution state to store for {journey_id}: "
+                            f"cumulative completed={cumulative_completed}/{plan_total_steps}"
                         )
-                except Exception as e:
-                    logger.warning(f"Failed to sync step results for {journey_id}: {e}")
+                    except Exception as e:
+                        logger.warning(
+                            f"Failed to sync execution state for {journey_id}: {e}"
+                        )
 
-                # Determine if ALL plan steps are now complete across all runs.
-                # Use cumulative count — works for both single full runs and
-                # multiple partial runs that together cover all steps.
-                all_steps_succeeded = (
-                    current_status == "success"
-                    and cumulative_completed == plan_total_steps
-                    and plan_total_steps > 0
-                    and cumulative_failed == 0
-                )
+                    # Sync step results from execution workflow to store workflow
+                    try:
+                        step_results = await client.query_execution_step_results(
+                            exec_workflow_id
+                        )
+                        if step_results:
+                            await client.sync_step_results(
+                                tenant_id=tenant_id,
+                                journey_id=journey_id,
+                                step_results=step_results,
+                            )
+                            logger.info(
+                                f"Synced {len(step_results)} step results to store for {journey_id}"
+                            )
+                    except Exception as e:
+                        logger.warning(
+                            f"Failed to sync step results for {journey_id}: {e}"
+                        )
 
-                # Transition store workflow based on outcome
-                try:
-                    if all_steps_succeeded:
-                        # Full journey executed successfully — mark as COMPLETE (terminal)
-                        await client.complete_planning(
-                            tenant_id=tenant_id,
-                            journey_id=journey_id,
-                        )
-                        logger.info(
-                            f"Journey {journey_id} fully completed "
-                            f"({cumulative_completed}/{plan_total_steps} steps)"
-                        )
-                    else:
-                        # Partial execution, failed, or cancelled — revert to APPROVED
-                        # so the journey can be re-executed or updated.
-                        await client.revert_to_approved(
-                            tenant_id=tenant_id,
-                            journey_id=journey_id,
-                        )
-                        logger.info(
-                            f"Journey {journey_id} reverted to APPROVED "
-                            f"(status={current_status}, "
-                            f"cumulative_completed={cumulative_completed}/{plan_total_steps})"
-                        )
-                except Exception as e:
-                    logger.warning(f"Failed to finalize journey {journey_id}: {e}")
-                break
+                    # Determine if ALL plan steps are now complete across all runs.
+                    # Use cumulative count — works for both single full runs and
+                    # multiple partial runs that together cover all steps.
+                    all_steps_succeeded = (
+                        current_status == "success"
+                        and cumulative_completed == plan_total_steps
+                        and plan_total_steps > 0
+                        and cumulative_failed == 0
+                    )
 
-        yield "data: [DONE]\n\n"
+                    # Transition store workflow based on outcome
+                    try:
+                        if all_steps_succeeded:
+                            # Full journey executed successfully — mark as COMPLETE (terminal)
+                            await client.complete_planning(
+                                tenant_id=tenant_id,
+                                journey_id=journey_id,
+                            )
+                            logger.info(
+                                f"Journey {journey_id} fully completed "
+                                f"({cumulative_completed}/{plan_total_steps} steps)"
+                            )
+                        else:
+                            # Partial execution, failed, or cancelled — revert to APPROVED
+                            # so the journey can be re-executed or updated.
+                            await client.revert_to_approved(
+                                tenant_id=tenant_id,
+                                journey_id=journey_id,
+                            )
+                            logger.info(
+                                f"Journey {journey_id} reverted to APPROVED "
+                                f"(status={current_status}, "
+                                f"cumulative_completed={cumulative_completed}/{plan_total_steps})"
+                            )
+                    except Exception as e:
+                        logger.warning(f"Failed to finalize journey {journey_id}: {e}")
+                    break
+        except Exception as poll_err:
+            logger.error(
+                "SSE event_stream error for journey %s (exec_wf=%s): %s",
+                journey_id,
+                exec_workflow_id,
+                poll_err,
+                exc_info=True,
+            )
+            error_event = {
+                "type": "error",
+                "error": f"Execution stream error: {poll_err}",
+                "journey_id": journey_id,
+            }
+            yield f"data: {json.dumps(error_event)}\n\n"
 
     return StreamingResponse(event_stream(), media_type="text/event-stream")
 

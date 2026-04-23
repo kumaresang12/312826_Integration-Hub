@@ -59,7 +59,7 @@ RETRY_DELAY_SECONDS = 2  # Initial delay, increases exponentially
 # refreshed after TTL expires. MCPExecutor reads tool_server_map via
 # get_tool_server_map() to route execution to the correct MCP server.
 # ---------------------------------------------------------------------------
-_MCP_CACHE_TTL_SECONDS = int(os.getenv("MCP_TOOL_CACHE_TTL_SECONDS", "300"))
+_MCP_CACHE_TTL_SECONDS = int(os.getenv("MCP_TOOL_CACHE_TTL_SECONDS", "1800"))
 
 _mcp_tool_registry: dict = {
     "tools": [],  # OpenAI-format tool definitions

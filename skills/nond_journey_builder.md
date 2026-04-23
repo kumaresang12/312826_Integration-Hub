@@ -516,16 +516,19 @@ CHECK if [METHOD ONE REFERENCE PLAN - PRESERVE STRUCTURE] appears in the system 
 The backend has injected the original Method One plan as a structural reference.
 During refinement you MUST:
 
-1. Keep the EXACT same phases, step names, step count, and step order.
-2. Do NOT add, remove, reorder, or rename any phases or steps.
-3. ONLY enrich the step DESCRIPTIONS by incorporating the user's answers from
+1. Keep ALL existing phases, step names, step count, and step order.
+2. Do NOT remove, reorder, or rename any existing phases or steps.
+3. ENRICH existing step DESCRIPTIONS by incorporating the user's answers from
    context-gathering and step-refining (industry, constraints, objectives, etc.).
-4. Re-present the plan with the same structure but updated descriptions.
-5. Emit the EXECUTION_PAYLOAD JSON with the same step names/phases but enriched
-   descriptions.
+4. You MAY ADD new steps if the user's context-gathering answers reveal additional
+   needs not covered by the existing plan. Insert them in a logical position.
+5. Re-present the plan with the preserved structure, enriched descriptions,
+   and any new steps added.
+6. Emit the EXECUTION_PAYLOAD JSON with the preserved structure, enriched
+   descriptions, and any new steps.
 
-This is a Method One proven journey — the structure is authoritative and must
-not be altered. Only descriptions may be enriched with user context.
+This is a Method One proven journey — the existing structure is authoritative and must
+not be altered. Descriptions may be enriched and new steps may be added based on user context.
 
 **IF NO PRE-SYNTHESIZED PLAN:**
 

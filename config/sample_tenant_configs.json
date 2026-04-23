@@ -19,7 +19,9 @@
     "allowed_models": [
       "bedrock-claude-haiku-4-5",
       "bedrock-claude-sonnet-3-7",
-      "bedrock-claude-sonnet-4-5"
+      "bedrock-claude-sonnet-4-5",
+      "gpt-4o",
+      "qwen.qwen3-next-80b-a3b"
     ]
   }
 ]

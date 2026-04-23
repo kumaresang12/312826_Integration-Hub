@@ -64,21 +64,36 @@ async def stream_journey_events(
         }
         yield f"data: {json.dumps(metadata)}\n\n"
 
-        while True:
-            await asyncio.sleep(2)
+        try:
+            while True:
+                await asyncio.sleep(2)
 
-            events = await client.query_execution_events(exec_workflow_id)
-            new_events = events[seen_events:]
-            for event in new_events:
-                yield f"data: {json.dumps(event)}\n\n"
-            seen_events = len(events)
-
-            status = await client.query_execution_status(exec_workflow_id)
-            if status.get("status") in ("success", "failed"):
-                final_events = await client.query_execution_events(exec_workflow_id)
-                for event in final_events[seen_events:]:
+                events = await client.query_execution_events(exec_workflow_id)
+                new_events = events[seen_events:]
+                for event in new_events:
                     yield f"data: {json.dumps(event)}\n\n"
-                break
+                seen_events = len(events)
+
+                status_resp = await client.query_execution_status(exec_workflow_id)
+                if status_resp.get("status") in ("success", "failed"):
+                    final_events = await client.query_execution_events(exec_workflow_id)
+                    for event in final_events[seen_events:]:
+                        yield f"data: {json.dumps(event)}\n\n"
+                    break
+        except Exception as poll_err:
+            logger.error(
+                "SSE stream error for journey %s (exec_wf=%s): %s",
+                journey_id,
+                exec_workflow_id,
+                poll_err,
+                exc_info=True,
+            )
+            error_event = {
+                "type": "error",
+                "error": f"Stream error: {poll_err}",
+                "journey_id": journey_id,
+            }
+            yield f"data: {json.dumps(error_event)}\n\n"
 
         yield "data: [DONE]\n\n"
 

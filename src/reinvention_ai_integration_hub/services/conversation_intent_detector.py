@@ -112,12 +112,61 @@ def _build_context_block(messages: list[ChatMessage]) -> str:
 
 
 class ConversationIntentDetector:
-    """Detects user intents from conversation messages.
 
-    All natural-language understanding is delegated to a single LLM call that
-    receives the last 5 messages as context. This avoids negation-blind regex
-    and fragile heuristic gates.
-    """
+    async def detect_ppt_word_response(
+        self, request: ChatCompletionRequest, tenant_config=None
+    ) -> str | None:
+        """Detect a GeneratePPT/Word response. Returns 'ppt', 'word', 'no', or None.
+
+        Feeds last 5 messages to the LLM so it can see the assistant asked
+        about PPT/Word generation and classify the user's reply.
+        """
+        if not request.messages:
+            return None
+        last_user = next(
+            (m for m in reversed(request.messages) if m.role == "user"), None
+        )
+        if not last_user or not last_user.content:
+            return None
+
+        if not tenant_config:
+            return None
+
+        system_prompt = (
+            "You are classifying whether the user wants to generate a PowerPoint presentation or a Word document.\n"
+            "You will receive the recent conversation as [User] and [Assistant] messages.\n"
+            "The assistant likely just offered to generate a PPT or Word doc — classify the user's reply.\n"
+            "Reply with ONLY a compact JSON object — no extra text.\n\n"
+            "JSON schema:\n"
+            '{"intent": "<value>"}\n\n'
+            "Possible intent values:\n"
+            '"ppt" — user wants to generate the PPT.\n'
+            '    Examples: "ppt", "generate ppt", "presentation", "0"\n'
+            '"word" — user wants to generate the Word document.\n'
+            '    Examples: "word", "generate word", "doc", "document", "1"\n'
+            '"no" — user does NOT want to generate either.\n'
+            '    Examples: "no", "no thank you", "skip", "not now", "2"\n'
+            '"neither" — message is unrelated to PPT/Word generation.\n'
+        )
+        valid = {"ppt", "word", "no", "neither"}
+
+        try:
+            parsed = await self._llm_classify(
+                request.messages, system_prompt, tenant_config, valid
+            )
+            if parsed:
+                intent = parsed["intent"]
+                logger.info("[PPT_WORD_INTENT] LLM classified: %s", intent)
+                if intent == "ppt":
+                    return "ppt"
+                if intent == "word":
+                    return "word"
+                if intent == "no":
+                    return "no"
+        except Exception as e:
+            logger.error("[PPT_WORD_INTENT] LLM classification failed: %s", e)
+
+        return None
 
     # ── Core LLM classifier ───────────────────────────────────────────────
 
@@ -133,12 +182,6 @@ class ConversationIntentDetector:
         Returns the parsed dict on success, or None on failure.
         """
         context_block = _build_context_block(messages)
-
-        last_user_msg = ""
-        for msg in reversed(messages):
-            if msg.role == "user" and msg.content:
-                last_user_msg = msg.content.strip()
-                break
 
         _classifier_req = ChatCompletionRequest(
             model=os.getenv("CHAT_MODEL", "bedrock-claude-3-5-sonnet"),
@@ -199,6 +242,14 @@ class ConversationIntentDetector:
         if not request.messages:
             return UnifiedIntentResult(intent="neither")
 
+        if not tenant_config:
+            logger.warning(
+                "[UNIFIED_INTENT] No tenant_config — returning 'neither' as safe default"
+            )
+            return UnifiedIntentResult(intent="neither")
+
+        # ── Deterministic fast-path for obvious keywords ───────────────────
+        # Prevents LLM misclassification of simple, unambiguous commands.
         last_user_msg = ""
         for msg in reversed(request.messages):
             if msg.role == "user" and msg.content:
@@ -207,11 +258,74 @@ class ConversationIntentDetector:
         if not last_user_msg:
             return UnifiedIntentResult(intent="neither")
 
-        if not tenant_config:
-            logger.warning(
-                "[UNIFIED_INTENT] No tenant_config — returning 'neither' as safe default"
+        logger.info(
+            "\n############################################# CLASSIFY_INTENT START #############################################\n"
+            "  user_message  = '%s'\n"
+            "  workflow_state = %s\n"
+            "#############################################################################################################",
+            last_user_msg,
+            workflow_state,
+        )
+
+        _normalised = last_user_msg.lower().strip().rstrip("!.?")
+        _EXECUTE_KEYWORDS = {
+            "execute",
+            "run",
+            "go",
+            "start",
+            "proceed",
+            "yes",
+            "do it",
+            "ship it",
+            "let's go",
+            "go ahead",
+            "run it",
+            "execute the plan",
+            "run the plan",
+            "execute it",
+            "yes execute",
+            "yes run",
+            "yes please",
+        }
+        _APPROVE_KEYWORDS = {
+            "approve",
+            "approved",
+            "lgtm",
+            "looks good",
+            "i agree",
+            "that works",
+            "looks great",
+        }
+        if workflow_state == "APPROVED" and _normalised in _EXECUTE_KEYWORDS:
+            logger.info(
+                "\n############################################# FAST-PATH HIT ##############################################\n"
+                "  DETERMINISTIC: '%s' → intent=execute  |  state=%s\n"
+                "  (skipping LLM call — keyword matched)\n"
+                "#############################################################################################################",
+                last_user_msg,
+                workflow_state,
             )
-            return UnifiedIntentResult(intent="neither")
+            return UnifiedIntentResult(intent="execute")
+        if workflow_state == "PLAN_READY" and _normalised in _EXECUTE_KEYWORDS:
+            logger.info(
+                "\n############################################# FAST-PATH HIT ##############################################\n"
+                "  DETERMINISTIC: '%s' → intent=approve_and_execute  |  state=%s\n"
+                "  (skipping LLM call — keyword matched)\n"
+                "#############################################################################################################",
+                last_user_msg,
+                workflow_state,
+            )
+            return UnifiedIntentResult(intent="approve_and_execute")
+        if workflow_state == "PLAN_READY" and _normalised in _APPROVE_KEYWORDS:
+            logger.info(
+                "\n############################################# FAST-PATH HIT ##############################################\n"
+                "  DETERMINISTIC: '%s' → intent=approve  |  state=%s\n"
+                "  (skipping LLM call — keyword matched)\n"
+                "#############################################################################################################",
+                last_user_msg,
+                workflow_state,
+            )
+            return UnifiedIntentResult(intent="approve")
 
         # ── Build state-specific prompt ────────────────────────────────────
         state_hint = (
@@ -286,11 +400,18 @@ class ConversationIntentDetector:
                 phases = [str(p) for p in (parsed.get("phases") or [])]
                 step_ids = [str(s) for s in (parsed.get("step_ids") or [])]
                 logger.info(
-                    "[UNIFIED_INTENT] LLM classified: %s (phases=%r, step_ids=%r, state=%s)",
+                    "\n############################################# LLM CLASSIFY RESULT ########################################\n"
+                    "  LLM returned: intent=%s  |  state=%s\n"
+                    "  phases=%r  |  step_ids=%r\n"
+                    "  is_execute=%s  |  is_approve=%s  |  is_modify=%s\n"
+                    "#############################################################################################################",
                     intent,
+                    workflow_state,
                     phases,
                     step_ids,
-                    workflow_state,
+                    intent in ("execute", "approve_and_execute"),
+                    intent in ("approve", "approve_and_execute"),
+                    intent == "modify",
                 )
                 return UnifiedIntentResult(
                     intent=intent, phases=phases, step_ids=step_ids
@@ -299,7 +420,10 @@ class ConversationIntentDetector:
             logger.error("[UNIFIED_INTENT] LLM classification failed: %s", e)
 
         logger.warning(
-            "[UNIFIED_INTENT] LLM unavailable — returning 'neither' as safe default"
+            "\n############################################# LLM FALLBACK ##############################################\n"
+            "  LLM unavailable — returning intent=neither (safe default)  |  state=%s\n"
+            "#############################################################################################################",
+            workflow_state,
         )
         return UnifiedIntentResult(intent="neither")
 
