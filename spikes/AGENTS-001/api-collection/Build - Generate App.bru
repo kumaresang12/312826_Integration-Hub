@@ -1,0 +1,52 @@
+meta {
+  name: Build - Generate App
+  type: http
+  seq: 10
+}
+
+post {
+  url: http://localhost:8000/api/build
+  body: multipartForm
+  auth: none
+}
+
+headers {
+  accept: application/json
+}
+
+body:multipart-form {
+  product_requirements: Build a task management application with the ability to create, update, delete, and list tasks. Each task should have a title, description, status (todo, in-progress, done), priority (low, medium, high), and due date. Include a dashboard that shows task counts by status and priority.
+  ~project_name: task-manager
+}
+
+docs {
+  ## Build - Generate App
+
+  Generates a complete FastAPI application from product requirements.
+
+  ### Response Fields
+
+  **Build Info:**
+  - `success` (bool) — whether the build succeeded
+  - `build_number` (string) — unique build identifier (e.g. "build-20260414101802-59fa86")
+  - `project_name` (string) — kebab-case project name
+  - `description` (string) — one-line app description
+  - `files_count` (int) — number of files generated
+  - `timestamp` (string) — ISO 8601 build timestamp
+
+  **S3 (always present):**
+  - `s3_path` (string) — S3 URI for the build directory
+  - `presigned_url` (string) — 1-hour presigned URL to download the source zip
+
+  **GitLab (present when GITLAB_ENABLED=true):**
+  - `gitlab_enabled` (bool) — whether GitLab push is active
+  - `gitlab_repo_url` (string) — HTTPS URL of the GitLab project (e.g. "https://gitlab.com/code-builder2/task-manager")
+  - `gitlab_branch` (string) — branch name for this build (same as build_number)
+  - `gitlab_namespace` (string) — GitLab group/namespace (e.g. "code-builder2")
+  - `gitlab_project_url` (string) — direct link to the branch tree (e.g. "https://gitlab.com/code-builder2/task-manager/-/tree/build-20260414101802-59fa86")
+
+  ### Canvas Integration
+  - Use `presigned_url` to download source zip from S3
+  - Use `gitlab_project_url` to link to the code on GitLab
+  - Use `gitlab_repo_url` + `gitlab_branch` to clone: `git clone -b {gitlab_branch} {gitlab_repo_url}.git`
+}

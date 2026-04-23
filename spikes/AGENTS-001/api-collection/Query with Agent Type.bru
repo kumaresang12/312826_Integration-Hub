@@ -1,0 +1,27 @@
+meta {
+  name: Query with Agent Type
+  type: http
+  seq: 3
+}
+
+post {
+  url: http://localhost:8000/api/query
+  body: multipartForm
+  auth: none
+}
+
+headers {
+  accept: application/json
+}
+
+body:multipart-form {
+  query: Design a scalable event-driven architecture for an e-commerce platform
+  output_format: md
+  ~agent_type: ux_expert
+  ~deliverable: ADR
+  ~methodology: C4 Model
+  ~industry: retail
+  ~constraints: AWS only, budget 100k
+  ~target_audience: CTO
+  ~input_type: requirement
+}

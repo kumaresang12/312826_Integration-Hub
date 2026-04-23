@@ -1,0 +1,345 @@
+# ========================
+# UI Developer Agent
+# ========================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agent-ui-developer
+  namespace: jegapoc
+  labels:
+    app: agent
+    agent-type: ui-developer
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: agent
+      agent-type: ui-developer
+  template:
+    metadata:
+      labels:
+        app: agent
+        agent-type: ui-developer
+    spec:
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+      containers:
+        - name: agent
+          image: 787673060237.dkr.ecr.us-east-1.amazonaws.com/riai-integrationhub/agent:jegaagent # Replace with your actual image registry path
+          ports:
+            - containerPort: 8000
+          env:
+            - name: AGENT_TYPE
+              value: "ui_developer"
+            - name: UVICORN_LOG_LEVEL
+              value: "debug"
+              
+          envFrom:
+            - secretRef:
+                name: agent-env
+          resources:
+            requests:
+              cpu: "1"        # guaranteed CPU
+              memory: "2Gi"   # guaranteed RAM
+            limits:
+              cpu: "2"        # max CPU
+              memory: "4Gi"
+      restartPolicy: Always
+---
+# ========================
+# Developer Agent
+# ========================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agent-developer
+  namespace: jegapoc
+  labels:
+    app: agent
+    agent-type: developer
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: agent
+      agent-type: developer
+  template:
+    metadata:
+      labels:
+        app: agent
+        agent-type: developer
+    spec:
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+      containers:
+        - name: agent
+          image: 787673060237.dkr.ecr.us-east-1.amazonaws.com/riai-integrationhub/agent:jegaagent # Replace with your actual image registry path
+          ports:
+            - containerPort: 8000
+          env:
+            - name: AGENT_TYPE
+              value: "developer"
+            - name: UVICORN_LOG_LEVEL
+              value: "debug"
+          envFrom:
+            - secretRef:
+                name: agent-env
+          resources:
+            requests:
+              cpu: "1"        # guaranteed CPU
+              memory: "2Gi"   # guaranteed RAM
+            limits:
+              cpu: "2"        # max CPU
+              memory: "4Gi"
+      restartPolicy: Always
+---
+# ========================
+# Tester Agent
+# ========================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agent-tester
+  namespace: jegapoc
+  labels:
+    app: agent
+    agent-type: tester
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: agent
+      agent-type: tester
+  template:
+    metadata:
+      labels:
+        app: agent
+        agent-type: tester
+    spec:
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+      containers:
+        - name: agent
+          image: 787673060237.dkr.ecr.us-east-1.amazonaws.com/riai-integrationhub/agent:jegaagent # Replace with your actual image registry path
+          ports:
+            - containerPort: 8000
+          env:
+            - name: AGENT_TYPE
+              value: "tester"
+            - name: UVICORN_LOG_LEVEL
+              value: "debug"
+          envFrom:
+            - secretRef:
+                name: agent-env
+          resources:
+            requests:
+              cpu: "1"        # guaranteed CPU
+              memory: "2Gi"   # guaranteed RAM
+            limits:
+              cpu: "2"        # max CPU
+              memory: "4Gi"
+      restartPolicy: Always
+---
+# ========================
+# Business Analyst Agent
+# ========================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agent-business-analyst
+  namespace: jegapoc
+  labels:
+    app: agent
+    agent-type: business-analyst
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: agent
+      agent-type: business-analyst
+  template:
+    metadata:
+      labels:
+        app: agent
+        agent-type: business-analyst
+    spec:
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+      containers:
+        - name: agent
+          image: 787673060237.dkr.ecr.us-east-1.amazonaws.com/riai-integrationhub/agent:jegaagent # Replace with your actual image registry path
+          ports:
+            - containerPort: 8000
+          env:
+            - name: AGENT_TYPE
+              value: "business_analyst"
+            - name: UVICORN_LOG_LEVEL
+              value: "debug"
+            
+
+          envFrom:
+            - secretRef:
+                name: agent-env
+          resources:
+            requests:
+              cpu: "1"        # guaranteed CPU
+              memory: "2Gi"   # guaranteed RAM
+            limits:
+              cpu: "2"        # max CPU
+              memory: "4Gi"
+      restartPolicy: Always
+---
+# ========================
+# Architect Agent
+# ========================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agent-architect
+  namespace: jegapoc
+  labels:
+    app: agent
+    agent-type: architect
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: agent
+      agent-type: architect
+  template:
+    metadata:
+      labels:
+        app: agent
+        agent-type: architect
+    spec:
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+      containers:
+        - name: agent
+          image: 787673060237.dkr.ecr.us-east-1.amazonaws.com/riai-integrationhub/agent:jegaagent # Replace with your actual image registry path
+          ports:
+            - containerPort: 8000
+          env:
+            - name: AGENT_TYPE
+              value: "architect"
+            - name: UVICORN_LOG_LEVEL
+              value: "debug"
+          envFrom:
+            - secretRef:
+                name: agent-env
+          resources:
+            requests:
+              cpu: "1"        # guaranteed CPU
+              memory: "2Gi"   # guaranteed RAM
+            limits:
+              cpu: "2"        # max CPU
+              memory: "4Gi"
+      restartPolicy: Always
+---
+# ========================
+# Scrum Master Agent
+# ========================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agent-scrum-master
+  namespace: jegapoc
+  labels:
+    app: agent
+    agent-type: scrum-master
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: agent
+      agent-type: scrum-master
+  template:
+    metadata:
+      labels:
+        app: agent
+        agent-type: scrum-master
+    spec:
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+      containers:
+        - name: agent
+          image: 787673060237.dkr.ecr.us-east-1.amazonaws.com/riai-integrationhub/agent:jegaagent # Replace with your actual image registry path
+          ports:
+            - containerPort: 8000
+          env:
+            - name: AGENT_TYPE
+              value: "scrum_master"
+            - name: UVICORN_LOG_LEVEL
+              value: "debug"
+          envFrom:
+            - secretRef:
+                name: agent-env
+          resources:
+            requests:
+              cpu: "1"        # guaranteed CPU
+              memory: "2Gi"   # guaranteed RAM
+            limits:
+              cpu: "2"        # max CPU
+              memory: "4Gi"
+      restartPolicy: Always
+---
+# ========================
+# UX Expert Agent
+# ========================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agent-ux-expert
+  namespace: jegapoc
+  labels:
+    app: agent
+    agent-type: ux-expert
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: agent
+      agent-type: ux-expert
+  template:
+    metadata:
+      labels:
+        app: agent
+        agent-type: ux-expert
+    spec:
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+      containers:
+        - name: agent
+          image: 787673060237.dkr.ecr.us-east-1.amazonaws.com/riai-integrationhub/agent:jegaagent # Replace with your actual image registry path
+          ports:
+            - containerPort: 8000
+          env:
+            - name: AGENT_TYPE
+              value: "ux_expert"
+            - name: UVICORN_LOG_LEVEL
+              value: "debug"
+          envFrom:
+            - secretRef:
+                name: agent-env
+          resources:
+            requests:
+              cpu: "1"        # guaranteed CPU
+              memory: "2Gi"   # guaranteed RAM
+            limits:
+              cpu: "2"        # max CPU
+              memory: "4Gi"
+      restartPolicy: Always

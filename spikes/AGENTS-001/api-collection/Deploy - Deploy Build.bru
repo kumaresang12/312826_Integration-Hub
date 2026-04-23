@@ -1,0 +1,25 @@
+meta {
+  name: Deploy - Deploy Build
+  type: http
+  seq: 14
+}
+
+post {
+  url: http://localhost:8000/api/deploy
+  body: json
+  auth: none
+}
+
+headers {
+  accept: application/json
+  content-type: application/json
+}
+
+body:json {
+  {
+    "build_s3_path": "s3://builder-agent-artefacts/builds/task-manager/build-20260413050839-0730c7",
+    "build_number": "build-20260413050839-0730c7",
+    "environment": "staging",
+    "cloud_provider": "aws"
+  }
+}

@@ -1,0 +1,1467 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Multi-Agent Test Console</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+
+        body {
+            font-family: 'Graphik', 'Segoe UI', Roboto, Arial, sans-serif;
+            background: #F5F8F8;
+            color: #1D163D;
+            min-height: 100vh;
+        }
+
+        .top-bar {
+            background: linear-gradient(135deg, #1D163D 0%, #2d2460 100%);
+            color: white;
+            padding: 16px 32px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            position: sticky;
+            top: 0;
+            z-index: 100;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.15);
+        }
+
+        .top-bar h1 {
+            font-size: 18px;
+            font-weight: 600;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .top-bar .server-info {
+            font-size: 12px;
+            color: #a8a0cc;
+            display: flex;
+            align-items: center;
+            gap: 16px;
+        }
+
+        .server-info .dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: #4ade80;
+            display: inline-block;
+        }
+
+        .layout {
+            display: flex;
+            height: calc(100vh - 56px);
+        }
+
+        .sidebar {
+            width: 280px;
+            background: white;
+            border-right: 1px solid #DFE7E8;
+            display: flex;
+            flex-direction: column;
+            flex-shrink: 0;
+        }
+
+        .sidebar-header {
+            padding: 20px;
+            border-bottom: 1px solid #DFE7E8;
+        }
+
+        .sidebar-header h2 {
+            font-size: 13px;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            color: #74777A;
+            margin-bottom: 4px;
+        }
+
+        .sidebar-header p {
+            font-size: 12px;
+            color: #a0a3a6;
+        }
+
+        .agent-list {
+            flex: 1;
+            overflow-y: auto;
+            padding: 8px;
+        }
+
+        .agent-card {
+            padding: 14px 16px;
+            border-radius: 8px;
+            cursor: pointer;
+            margin-bottom: 4px;
+            border: 2px solid transparent;
+            transition: all 0.2s ease;
+            position: relative;
+        }
+
+        .agent-card:hover {
+            background: #F5F8F8;
+        }
+
+        .agent-card.selected {
+            background: #eef8f9;
+            border-color: #46AFB8;
+        }
+
+        .agent-card .agent-name {
+            font-size: 14px;
+            font-weight: 600;
+            color: #1D163D;
+        }
+
+        .agent-card .agent-desc {
+            font-size: 11px;
+            color: #74777A;
+            margin-top: 2px;
+            line-height: 1.4;
+        }
+
+        .agent-card .default-badge {
+            position: absolute;
+            top: 8px;
+            right: 8px;
+            font-size: 9px;
+            background: #46AFB8;
+            color: white;
+            padding: 2px 6px;
+            border-radius: 4px;
+            font-weight: 600;
+            text-transform: uppercase;
+        }
+
+        .main-area {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+
+        .query-bar {
+            padding: 20px 24px;
+            background: white;
+            border-bottom: 1px solid #DFE7E8;
+            display: flex;
+            gap: 12px;
+            align-items: flex-end;
+        }
+
+        .query-input-wrap {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+
+        .query-input-wrap label {
+            font-size: 12px;
+            font-weight: 600;
+            color: #74777A;
+            text-transform: uppercase;
+            letter-spacing: 0.3px;
+        }
+
+        .query-input-wrap textarea {
+            width: 100%;
+            padding: 10px 14px;
+            border: 1px solid #DFE7E8;
+            border-radius: 8px;
+            font-family: inherit;
+            font-size: 14px;
+            color: #1D163D;
+            resize: none;
+            height: 44px;
+            line-height: 22px;
+            transition: border-color 0.2s;
+        }
+
+        .query-input-wrap textarea:focus {
+            outline: none;
+            border-color: #46AFB8;
+        }
+
+        .send-btn {
+            padding: 0 28px;
+            height: 44px;
+            background: linear-gradient(135deg, #46AFB8 0%, #3d9ca4 100%);
+            color: white;
+            border: none;
+            border-radius: 8px;
+            font-family: inherit;
+            font-size: 14px;
+            font-weight: 600;
+            cursor: pointer;
+            white-space: nowrap;
+            transition: opacity 0.2s;
+        }
+
+        .send-btn:hover { opacity: 0.9; }
+        .send-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+        .send-all-btn {
+            padding: 0 28px;
+            height: 44px;
+            background: linear-gradient(135deg, #7A8BB8 0%, #5A6F9C 100%);
+            color: white;
+            border: none;
+            border-radius: 8px;
+            font-family: inherit;
+            font-size: 14px;
+            font-weight: 600;
+            cursor: pointer;
+            white-space: nowrap;
+            transition: opacity 0.2s;
+        }
+
+        .send-all-btn:hover { opacity: 0.9; }
+        .send-all-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+        .results-area {
+            flex: 1;
+            overflow-y: auto;
+            padding: 20px 24px;
+        }
+
+        .result-panel {
+            background: white;
+            border-radius: 10px;
+            border: 1px solid #DFE7E8;
+            margin-bottom: 16px;
+            overflow: hidden;
+        }
+
+        .result-header {
+            padding: 14px 20px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            border-bottom: 1px solid #DFE7E8;
+            background: #fafbfc;
+        }
+
+        .result-header .agent-label {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .result-header .agent-label .name {
+            font-size: 14px;
+            font-weight: 600;
+            color: #1D163D;
+        }
+
+        .result-header .status {
+            font-size: 12px;
+            padding: 4px 12px;
+            border-radius: 12px;
+            font-weight: 600;
+        }
+
+        .status-pending { background: #f3f4f6; color: #74777A; }
+        .status-loading { background: #fef3e2; color: #b8862e; }
+        .status-done { background: #e8f5e9; color: #4a8a5c; }
+        .status-error { background: #fce4e4; color: #b45656; }
+
+        .result-body {
+            padding: 16px 20px;
+            min-height: 60px;
+        }
+
+        .result-body.empty {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: #a0a3a6;
+            font-size: 13px;
+            font-style: italic;
+        }
+
+        .result-timing {
+            padding: 8px 20px 12px;
+            font-size: 11px;
+            color: #74777A;
+            border-top: 1px solid #f0f2f3;
+        }
+
+        .loading-spinner {
+            display: inline-block;
+            width: 16px;
+            height: 16px;
+            border: 2px solid #DFE7E8;
+            border-top-color: #46AFB8;
+            border-radius: 50%;
+            animation: spin 0.8s linear infinite;
+            margin-right: 8px;
+            vertical-align: middle;
+        }
+
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+
+        .tab-bar {
+            display: flex;
+            gap: 0;
+            padding: 0 24px;
+            background: white;
+            border-bottom: 1px solid #DFE7E8;
+        }
+
+        .tab-btn {
+            padding: 12px 20px;
+            font-family: inherit;
+            font-size: 13px;
+            font-weight: 600;
+            color: #74777A;
+            background: none;
+            border: none;
+            border-bottom: 2px solid transparent;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+
+        .tab-btn:hover { color: #1D163D; }
+        .tab-btn.active {
+            color: #46AFB8;
+            border-bottom-color: #46AFB8;
+        }
+
+        .single-view { display: block; }
+        .compare-view { display: none; }
+        .compare-view.active { display: block; }
+        .single-view.active { display: block; }
+        .single-view:not(.active) { display: none; }
+
+        .compare-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(400px, 1fr));
+            gap: 16px;
+        }
+
+        .preset-queries {
+            padding: 12px 24px;
+            background: white;
+            border-bottom: 1px solid #DFE7E8;
+            display: flex;
+            gap: 8px;
+            align-items: center;
+            flex-wrap: wrap;
+        }
+
+        .preset-queries span {
+            font-size: 11px;
+            color: #74777A;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.3px;
+        }
+
+        .preset-btn {
+            padding: 5px 12px;
+            font-size: 12px;
+            font-family: inherit;
+            background: #F5F8F8;
+            border: 1px solid #DFE7E8;
+            border-radius: 6px;
+            cursor: pointer;
+            color: #1D163D;
+            transition: all 0.2s;
+        }
+
+        .preset-btn:hover {
+            background: #eef8f9;
+            border-color: #46AFB8;
+        }
+
+        .format-toggle {
+            display: inline-flex;
+            border: 1px solid #DFE7E8;
+            border-radius: 6px;
+            overflow: hidden;
+            margin-left: auto;
+        }
+
+        .fmt-btn {
+            padding: 4px 12px;
+            font-size: 11px;
+            font-family: inherit;
+            font-weight: 600;
+            border: none;
+            cursor: pointer;
+            background: white;
+            color: #74777A;
+            transition: all 0.15s;
+        }
+
+        .fmt-btn.active {
+            background: #1D163D;
+            color: white;
+        }
+
+        .md-view {
+            font-family: 'Consolas', 'Courier New', monospace;
+            font-size: 13px;
+            line-height: 1.6;
+            white-space: pre-wrap;
+            word-wrap: break-word;
+            color: #1D163D;
+            background: #fafbfc;
+            padding: 16px;
+            border-radius: 6px;
+            border: 1px solid #DFE7E8;
+            max-height: 600px;
+            overflow-y: auto;
+        }
+
+        .file-upload-area {
+            padding: 8px 24px 12px;
+            background: white;
+            border-bottom: 1px solid #DFE7E8;
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+
+        .file-upload-btn {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 6px 14px;
+            font-size: 12px;
+            font-family: inherit;
+            font-weight: 600;
+            background: #F5F8F8;
+            border: 1px dashed #DFE7E8;
+            border-radius: 6px;
+            cursor: pointer;
+            color: #74777A;
+            transition: all 0.2s;
+        }
+
+        .file-upload-btn:hover {
+            background: #eef8f9;
+            border-color: #46AFB8;
+            color: #1D163D;
+        }
+
+        .file-tags {
+            display: flex;
+            gap: 6px;
+            flex-wrap: wrap;
+            flex: 1;
+        }
+
+        .file-tag {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            padding: 3px 10px;
+            font-size: 11px;
+            font-weight: 600;
+            background: #eef8f9;
+            color: #1D163D;
+            border: 1px solid #46AFB8;
+            border-radius: 12px;
+        }
+
+        .file-tag .remove {
+            cursor: pointer;
+            color: #b45656;
+            font-size: 13px;
+            line-height: 1;
+            margin-left: 2px;
+        }
+
+        .file-tag .remove:hover { color: #8b2e2e; }
+
+        .advanced-toggle {
+            padding: 8px 24px;
+            background: white;
+            border-bottom: 1px solid #DFE7E8;
+        }
+
+        .advanced-toggle button {
+            font-family: inherit;
+            font-size: 12px;
+            font-weight: 600;
+            color: #74777A;
+            background: none;
+            border: none;
+            cursor: pointer;
+            padding: 4px 0;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            transition: color 0.2s;
+        }
+
+        .advanced-toggle button:hover { color: #1D163D; }
+
+        .advanced-toggle .arrow {
+            display: inline-block;
+            font-size: 10px;
+            transition: transform 0.2s;
+        }
+
+        .advanced-toggle .arrow.open { transform: rotate(90deg); }
+
+        .advanced-options {
+            display: none;
+            padding: 12px 24px 16px;
+            background: white;
+            border-bottom: 1px solid #DFE7E8;
+        }
+
+        .advanced-options.open { display: block; }
+
+        .advanced-grid {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 10px;
+        }
+
+        .advanced-grid .field label {
+            display: block;
+            font-size: 11px;
+            font-weight: 600;
+            color: #74777A;
+            text-transform: uppercase;
+            letter-spacing: 0.3px;
+            margin-bottom: 4px;
+        }
+
+        .advanced-grid .field input {
+            width: 100%;
+            padding: 7px 10px;
+            border: 1px solid #DFE7E8;
+            border-radius: 6px;
+            font-family: inherit;
+            font-size: 12px;
+            color: #1D163D;
+            transition: border-color 0.2s;
+        }
+
+        .advanced-grid .field input:focus {
+            outline: none;
+            border-color: #46AFB8;
+        }
+
+        .advanced-grid .field input::placeholder {
+            color: #b0b3b6;
+            font-style: italic;
+        }
+
+        /* ── Builder / Deployer tabs ── */
+        .tool-panel {
+            display: none;
+            flex: 1;
+            overflow-y: auto;
+            padding: 24px;
+        }
+        .tool-panel.active { display: block; }
+
+        .tool-form {
+            background: white;
+            border: 1px solid #DFE7E8;
+            border-radius: 10px;
+            padding: 28px;
+            max-width: 860px;
+        }
+
+        .tool-form h2 {
+            font-size: 16px;
+            font-weight: 700;
+            color: #1D163D;
+            margin-bottom: 4px;
+        }
+
+        .tool-form .tool-subtitle {
+            font-size: 12px;
+            color: #74777A;
+            margin-bottom: 20px;
+        }
+
+        .form-field {
+            margin-bottom: 16px;
+        }
+
+        .form-field label {
+            display: block;
+            font-size: 11px;
+            font-weight: 700;
+            color: #74777A;
+            text-transform: uppercase;
+            letter-spacing: 0.4px;
+            margin-bottom: 6px;
+        }
+
+        .form-field textarea,
+        .form-field input[type="text"],
+        .form-field select {
+            width: 100%;
+            padding: 10px 14px;
+            border: 1px solid #DFE7E8;
+            border-radius: 8px;
+            font-family: inherit;
+            font-size: 13px;
+            color: #1D163D;
+            transition: border-color 0.2s;
+            background: white;
+        }
+
+        .form-field textarea:focus,
+        .form-field input[type="text"]:focus,
+        .form-field select:focus {
+            outline: none;
+            border-color: #46AFB8;
+        }
+
+        .form-field textarea {
+            resize: vertical;
+            min-height: 140px;
+        }
+
+        .form-row {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 16px;
+        }
+
+        .tool-action-btn {
+            padding: 10px 28px;
+            background: linear-gradient(135deg, #46AFB8 0%, #3d9ca4 100%);
+            color: white;
+            border: none;
+            border-radius: 8px;
+            font-family: inherit;
+            font-size: 14px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: opacity 0.2s;
+        }
+
+        .tool-action-btn:hover { opacity: 0.9; }
+        .tool-action-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+        .tool-result {
+            margin-top: 20px;
+            border: 1px solid #DFE7E8;
+            border-radius: 8px;
+            overflow: hidden;
+            display: none;
+        }
+
+        .tool-result.visible { display: block; }
+
+        .tool-result-header {
+            padding: 12px 18px;
+            background: #fafbfc;
+            border-bottom: 1px solid #DFE7E8;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+        }
+
+        .tool-result-header .result-title {
+            font-size: 13px;
+            font-weight: 700;
+            color: #1D163D;
+        }
+
+        .tool-result-body {
+            padding: 18px;
+        }
+
+        .kv-grid {
+            display: grid;
+            grid-template-columns: max-content 1fr;
+            gap: 6px 16px;
+            font-size: 13px;
+        }
+
+        .kv-key {
+            font-weight: 700;
+            color: #74777A;
+            white-space: nowrap;
+        }
+
+        .kv-val {
+            color: #1D163D;
+            word-break: break-all;
+        }
+
+        .kv-val.mono {
+            font-family: 'Consolas', 'Courier New', monospace;
+            font-size: 12px;
+            background: #F5F8F8;
+            padding: 2px 8px;
+            border-radius: 4px;
+        }
+
+        .service-config-hint {
+            font-size: 11px;
+            color: #a0a3a6;
+            font-style: italic;
+            margin-top: 4px;
+        }
+    </style>
+</head>
+<body>
+    <div class="top-bar">
+        <h1>Multi-Agent Test Console</h1>
+        <div class="server-info">
+            <span><span class="dot"></span> Single Server Mode</span>
+            <span id="serverUrl">http://localhost:8000</span>
+        </div>
+    </div>
+
+    <div class="layout">
+        <div class="sidebar">
+            <div class="sidebar-header">
+                <h2>Agent Personas</h2>
+                <p>Select one or test all at once</p>
+            </div>
+            <div class="agent-list" id="agentList"></div>
+        </div>
+
+        <div class="main-area">
+            <div class="preset-queries" id="presetBar">
+                <span>Quick:</span>
+                <button class="preset-btn" onclick="setQuery('Show all applications and their technologies')">List Apps</button>
+                <button class="preset-btn" onclick="setQuery('What are the top 5 highest cost applications?')">Top 5 Cost</button>
+                <button class="preset-btn" onclick="setQuery('Analyze the application portfolio for modernization candidates')">Modernize</button>
+                <button class="preset-btn" onclick="setQuery('Create test cases for the application migration process')">Test Cases</button>
+                <button class="preset-btn" onclick="setQuery('Design the system architecture for migrating legacy applications to cloud')">Architecture</button>
+                <button class="preset-btn" onclick="setQuery('Write user stories for the application rationalization epic')">User Stories</button>
+            </div>
+
+            <div class="query-bar" id="queryBarArea">
+                <div class="query-input-wrap">
+                    <label>Query</label>
+                    <textarea id="queryInput" placeholder="Type your query here..." onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendSelected()}"></textarea>
+                </div>
+                <div style="display:flex;flex-direction:column;gap:6px">
+                    <label style="font-size:12px;font-weight:600;color:#74777A;text-transform:uppercase;letter-spacing:0.3px">Format</label>
+                    <select id="outputFormat" style="height:44px;padding:0 10px;border:1px solid #DFE7E8;border-radius:8px;font-family:inherit;font-size:13px;color:#1D163D;background:white;cursor:pointer">
+                        <option value="md">Markdown</option>
+                        <option value="html">HTML</option>
+                        <option value="both">Both</option>
+                    </select>
+                </div>
+                <button class="send-btn" id="sendBtn" onclick="sendSelected()">Send to Selected</button>
+                <button class="send-all-btn" id="sendAllBtn" onclick="sendToAll()">Send to All</button>
+            </div>
+
+            <div class="file-upload-area" id="fileUploadArea">
+                <input type="file" id="fileInput" multiple hidden accept=".txt,.md,.xlsx,.docx,.pdf" onchange="onFilesSelected(this)">
+                <label class="file-upload-btn" for="fileInput">+ Attach Files</label>
+                <div class="file-tags" id="fileTags"></div>
+                <span id="fileHint" style="font-size:11px;color:#a0a3a6">Optional — .txt .md .xlsx .docx .pdf (up to 5 files, 2MB each)</span>
+            </div>
+
+            <div class="advanced-toggle" id="advToggleArea">
+                <button onclick="toggleAdvanced()">
+                    <span class="arrow" id="advArrow">&#9654;</span> Advanced Options
+                </button>
+            </div>
+            <div class="advanced-options" id="advOptionsArea">
+                <div class="advanced-grid">
+                    <div class="field">
+                        <label>Deliverable</label>
+                        <input type="text" id="advDeliverable" placeholder="e.g. ADR, Test Plan, PRD, Epic Breakdown">
+                    </div>
+                    <div class="field">
+                        <label>Methodology</label>
+                        <input type="text" id="advMethodology" placeholder="e.g. TOGAF, C4 Model, SAFe, BDD">
+                    </div>
+                    <div class="field">
+                        <label>Industry</label>
+                        <input type="text" id="advIndustry" placeholder="e.g. healthcare, fintech, retail">
+                    </div>
+                    <div class="field">
+                        <label>Constraints</label>
+                        <input type="text" id="advConstraints" placeholder="e.g. HIPAA, budget 50k, 6 month deadline">
+                    </div>
+                    <div class="field">
+                        <label>Target Audience</label>
+                        <input type="text" id="advTargetAudience" placeholder="e.g. CTO, junior developer, stakeholders">
+                    </div>
+                    <div class="field">
+                        <label>Input Type</label>
+                        <input type="text" id="advInputType" placeholder="e.g. requirement, bug report, brainstorm">
+                    </div>
+                </div>
+            </div>
+
+            <div class="tab-bar">
+                <button class="tab-btn active" onclick="switchTab('single', this)">Selected Agent</button>
+                <button class="tab-btn" onclick="switchTab('compare', this)">Compare All</button>
+                <button class="tab-btn" onclick="switchTab('builder', this)">&#128736; Builder</button>
+                <button class="tab-btn" onclick="switchTab('deployer', this)">&#128640; Deployer</button>
+            </div>
+
+            <div class="results-area">
+                <div class="single-view active" id="singleView">
+                    <div class="result-panel" id="singleResult">
+                        <div class="result-header">
+                            <div class="agent-label">
+                                <span class="name" id="singleName">Select an agent</span>
+                            </div>
+                            <div style="display:flex;align-items:center;gap:10px">
+                                <div class="format-toggle" id="singleFormatToggle" style="display:none">
+                                    <button class="fmt-btn active" onclick="setSingleFormat('html',this)">HTML</button>
+                                    <button class="fmt-btn" onclick="setSingleFormat('md',this)">Markdown</button>
+                                </div>
+                                <span class="status status-pending" id="singleStatus">Ready</span>
+                            </div>
+                        </div>
+                        <div class="result-body empty" id="singleBody">
+                            Select an agent from the sidebar and send a query
+                        </div>
+                    </div>
+                </div>
+                <div class="compare-view" id="compareView">
+                    <div class="compare-grid" id="compareGrid"></div>
+                </div>
+
+                <!-- Builder Agent Panel -->
+                <div class="tool-panel" id="builderView">
+                    <div class="tool-form">
+                        <h2>&#128736; Builder Agent</h2>
+                        <p class="tool-subtitle">Describe your product requirements and the agent will generate a complete Python FastAPI application, write it to the builds folder, and upload to S3.</p>
+
+                        <div class="form-field">
+                            <label>Product Requirements <span style="color:#b45656">*</span></label>
+                            <textarea id="buildRequirements" placeholder="Describe what the application should do, its features, data models, user workflows, and any technical constraints..."></textarea>
+                        </div>
+                        <div class="form-field" style="max-width:340px">
+                            <label>Project Name <span style="color:#a0a3a6;font-style:italic;text-transform:none">(optional — auto-generated if blank)</span></label>
+                            <input type="text" id="buildProjectName" placeholder="e.g. task-manager, invoice-api">
+                        </div>
+
+                        <div class="form-field">
+                            <label>Architecture / Design Documents <span style="color:#a0a3a6;font-style:italic;text-transform:none">(optional — .txt .md .pdf .docx .xlsx)</span></label>
+                            <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+                                <input type="file" id="buildFileInput" multiple hidden accept=".txt,.md,.pdf,.docx,.xlsx" onchange="onBuildFilesSelected(this)">
+                                <label class="file-upload-btn" for="buildFileInput" style="cursor:pointer">+ Attach Docs</label>
+                                <div class="file-tags" id="buildFileTags"></div>
+                                <span id="buildFileHint" style="font-size:11px;color:#a0a3a6">Domain knowledge, data models, API contracts — tech stack is always Python FastAPI + HTML</span>
+                            </div>
+                        </div>
+
+                        <button class="tool-action-btn" id="buildBtn" onclick="runBuild()">Generate &amp; Build</button>
+
+                        <div class="tool-result" id="buildResult">
+                            <div class="tool-result-header">
+                                <span class="result-title" id="buildResultTitle">Build Result</span>
+                                <span class="status" id="buildStatus"></span>
+                            </div>
+                            <div class="tool-result-body">
+                                <div class="kv-grid" id="buildKV"></div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Deployer Agent Panel -->
+                <div class="tool-panel" id="deployerView">
+                    <div class="tool-form">
+                        <h2>&#128640; Deployer Agent</h2>
+                        <p class="tool-subtitle">Provide the S3 build path and build number from a completed build. The agent will download the build, deploy to AWS Lambda, and return a live public URL.</p>
+
+                        <div class="form-row">
+                            <div class="form-field">
+                                <label>S3 Build Path <span style="color:#b45656">*</span></label>
+                                <input type="text" id="deployS3Path" placeholder="builds/my-app/build-20240101120000-abc123">
+                            </div>
+                            <div class="form-field">
+                                <label>Build Number <span style="color:#b45656">*</span></label>
+                                <input type="text" id="deployBuildNumber" placeholder="build-20240101120000-abc123">
+                            </div>
+                        </div>
+                        <div class="form-row">
+                            <div class="form-field">
+                                <label>Environment</label>
+                                <select id="deployEnvironment">
+                                    <option value="staging">Staging</option>
+                                    <option value="production">Production</option>
+                                    <option value="development">Development</option>
+                                </select>
+                            </div>
+                            <div class="form-field">
+                                <label>Cloud Provider</label>
+                                <select id="deployCloudProvider">
+                                    <option value="aws">AWS (Lambda / ECS)</option>
+                                    <option value="azure" disabled>Azure (coming soon)</option>
+                                    <option value="gcp" disabled>GCP (coming soon)</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="form-field">
+                            <label>Service Config Override <span style="color:#a0a3a6;font-style:italic;text-transform:none">(optional JSON)</span></label>
+                            <textarea id="deployServiceConfig" style="min-height:80px;font-family:'Consolas','Courier New',monospace;font-size:12px" placeholder='{"cluster_name": "my-cluster", "service_name": "my-service", "cpu": "512", "memory": "1024"}'></textarea>
+                            <p class="service-config-hint">Override Lambda/ECS config from .env — leave blank to use defaults</p>
+                        </div>
+
+                        <div style="display:flex;gap:12px;align-items:center">
+                            <button class="tool-action-btn" id="deployBtn" onclick="runDeploy()">Deploy Build</button>
+                            <button class="tool-action-btn" id="deployStatusBtn" onclick="checkDeployStatus()" style="background:linear-gradient(135deg,#7A8BB8,#5A6F9C);display:none">Check Status</button>
+                        </div>
+
+                        <div class="tool-result" id="deployResult">
+                            <div class="tool-result-header">
+                                <span class="result-title" id="deployResultTitle">Deployment Result</span>
+                                <span class="status" id="deployStatus"></span>
+                            </div>
+                            <div class="tool-result-body">
+                                <div class="kv-grid" id="deployKV"></div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let AGENTS = [];
+        let selectedAgent = null;
+        let defaultAgent = '';
+        let defaultFormat = 'md';
+        let results = {};
+
+        function formatAgentName(key) {
+            return key.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+        }
+
+        async function init() {
+            try {
+                const resp = await fetch('/api/agents');
+                const data = await resp.json();
+                defaultAgent = data.default_agent_type || '';
+                defaultFormat = data.default_output_format || 'md';
+                document.getElementById('outputFormat').value = defaultFormat;
+                AGENTS = (data.available_agents || []).map(key => ({
+                    key,
+                    name: formatAgentName(key),
+                }));
+            } catch (e) {
+                console.warn('Could not fetch agent info:', e);
+            }
+            if (AGENTS.length === 0) return;
+            renderAgentList();
+            renderCompareGrid();
+            selectAgent(AGENTS[0].key);
+        }
+
+        function renderAgentList() {
+            const list = document.getElementById('agentList');
+            list.innerHTML = AGENTS.map(a => `
+                <div class="agent-card" id="card-${a.key}" onclick="selectAgent('${a.key}')">
+                    ${a.key === defaultAgent ? '<span class="default-badge">.env default</span>' : ''}
+                    <div class="agent-name">${a.name}</div>
+                </div>
+            `).join('');
+        }
+
+        function renderCompareGrid() {
+            const grid = document.getElementById('compareGrid');
+            grid.innerHTML = AGENTS.map(a => `
+                <div class="result-panel" id="compare-${a.key}">
+                    <div class="result-header">
+                        <div class="agent-label">
+                            <span class="name">${a.name}</span>
+                        </div>
+                        <div style="display:flex;align-items:center;gap:8px">
+                            <div class="format-toggle" id="compare-toggle-${a.key}" style="display:none">
+                                <button class="fmt-btn active" onclick="setCompareFormat('${a.key}','html',this)">HTML</button>
+                                <button class="fmt-btn" onclick="setCompareFormat('${a.key}','md',this)">MD</button>
+                            </div>
+                            <span class="status status-pending" id="compare-status-${a.key}">Ready</span>
+                        </div>
+                    </div>
+                    <div class="result-body empty" id="compare-body-${a.key}">Waiting for query...</div>
+                    <div class="result-timing" id="compare-timing-${a.key}" style="display:none"></div>
+                </div>
+            `).join('');
+        }
+
+        function selectAgent(key) {
+            selectedAgent = key;
+            document.querySelectorAll('.agent-card').forEach(c => c.classList.remove('selected'));
+            document.getElementById('card-' + key).classList.add('selected');
+
+            const a = AGENTS.find(x => x.key === key);
+            document.getElementById('singleName').textContent = a ? a.name : key;
+
+            if (results[key]) {
+                showSingleResult(key);
+            } else {
+                document.getElementById('singleBody').className = 'result-body empty';
+                document.getElementById('singleBody').innerHTML = 'Send a query to see results';
+                document.getElementById('singleStatus').className = 'status status-pending';
+                document.getElementById('singleStatus').textContent = 'Ready';
+            }
+        }
+
+        let singleViewFmt = 'html';
+
+        function renderContent(body, r, viewFmt) {
+            body.className = 'result-body';
+            if (viewFmt === 'md' && r.md) {
+                body.innerHTML = `<div class="md-view">${escapeHtml(r.md)}</div>`;
+            } else if (r.html) {
+                body.innerHTML = r.html;
+            } else if (r.md) {
+                body.innerHTML = `<div class="md-view">${escapeHtml(r.md)}</div>`;
+            } else {
+                body.className = 'result-body empty';
+                body.innerHTML = 'No content returned';
+            }
+        }
+
+        function showSingleResult(key) {
+            const r = results[key];
+            if (!r) return;
+
+            const body = document.getElementById('singleBody');
+            const status = document.getElementById('singleStatus');
+            const toggle = document.getElementById('singleFormatToggle');
+
+            if (r.loading) {
+                body.className = 'result-body empty';
+                body.innerHTML = '<span class="loading-spinner"></span> Processing...';
+                status.className = 'status status-loading';
+                status.textContent = 'Loading';
+                toggle.style.display = 'none';
+            } else if (r.error) {
+                body.className = 'result-body';
+                body.innerHTML = `<div style="color:#b45656;padding:12px;background:#fce4e4;border-radius:6px">${r.error}</div>`;
+                status.className = 'status status-error';
+                status.textContent = 'Error';
+                toggle.style.display = 'none';
+            } else {
+                toggle.style.display = (r.fmt === 'both') ? 'inline-flex' : 'none';
+                const viewFmt = (r.fmt === 'both') ? singleViewFmt : r.fmt;
+                renderContent(body, r, viewFmt);
+                status.className = 'status status-done';
+                status.textContent = r.time ? `${r.time}s` : 'Done';
+            }
+        }
+
+        function setSingleFormat(fmt, btn) {
+            singleViewFmt = fmt;
+            btn.parentElement.querySelectorAll('.fmt-btn').forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
+            if (selectedAgent && results[selectedAgent]) showSingleResult(selectedAgent);
+        }
+
+        function showCompareResult(key) {
+            const r = results[key];
+            if (!r) return;
+
+            const body = document.getElementById('compare-body-' + key);
+            const status = document.getElementById('compare-status-' + key);
+            const timing = document.getElementById('compare-timing-' + key);
+            const toggle = document.getElementById('compare-toggle-' + key);
+
+            if (r.loading) {
+                body.className = 'result-body empty';
+                body.innerHTML = '<span class="loading-spinner"></span> Processing...';
+                status.className = 'status status-loading';
+                status.textContent = 'Loading';
+                timing.style.display = 'none';
+                if (toggle) toggle.style.display = 'none';
+            } else if (r.error) {
+                body.className = 'result-body';
+                body.innerHTML = `<div style="color:#b45656;padding:12px;background:#fce4e4;border-radius:6px">${r.error}</div>`;
+                status.className = 'status status-error';
+                status.textContent = 'Error';
+                timing.style.display = 'none';
+                if (toggle) toggle.style.display = 'none';
+            } else {
+                if (toggle) toggle.style.display = (r.fmt === 'both') ? 'inline-flex' : 'none';
+                const viewFmt = (r.fmt === 'both') ? (r.compareViewFmt || 'html') : r.fmt;
+                renderContent(body, r, viewFmt);
+                status.className = 'status status-done';
+                status.textContent = r.time ? `${r.time}s` : 'Done';
+                if (r.time) {
+                    timing.style.display = 'block';
+                    timing.textContent = `Response time: ${r.time}s`;
+                }
+            }
+        }
+
+        function setCompareFormat(key, fmt, btn) {
+            if (results[key]) results[key].compareViewFmt = fmt;
+            btn.parentElement.querySelectorAll('.fmt-btn').forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
+            showCompareResult(key);
+        }
+
+        function escapeHtml(text) {
+            const div = document.createElement('div');
+            div.textContent = text;
+            return div.innerHTML;
+        }
+
+        let uploadedFiles = [];
+
+        function onFilesSelected(input) {
+            const newFiles = Array.from(input.files).slice(0, 5 - uploadedFiles.length);
+            uploadedFiles = uploadedFiles.concat(newFiles).slice(0, 5);
+            input.value = '';
+            renderFileTags();
+        }
+
+        function removeFile(idx) {
+            uploadedFiles.splice(idx, 1);
+            renderFileTags();
+        }
+
+        function renderFileTags() {
+            const container = document.getElementById('fileTags');
+            const hint = document.getElementById('fileHint');
+            if (uploadedFiles.length === 0) {
+                container.innerHTML = '';
+                hint.style.display = 'inline';
+                return;
+            }
+            hint.style.display = 'none';
+            container.innerHTML = uploadedFiles.map((f, i) =>
+                `<span class="file-tag">${escapeHtml(f.name)}<span class="remove" onclick="removeFile(${i})">x</span></span>`
+            ).join('');
+        }
+
+        function toggleAdvanced() {
+            const panel = document.getElementById('advOptionsArea');
+            const arrow = document.getElementById('advArrow');
+            panel.classList.toggle('open');
+            arrow.classList.toggle('open');
+        }
+
+        function getAdvancedOptions() {
+            return {
+                deliverable: document.getElementById('advDeliverable').value.trim(),
+                methodology: document.getElementById('advMethodology').value.trim(),
+                industry: document.getElementById('advIndustry').value.trim(),
+                constraints: document.getElementById('advConstraints').value.trim(),
+                target_audience: document.getElementById('advTargetAudience').value.trim(),
+                input_type: document.getElementById('advInputType').value.trim(),
+            };
+        }
+
+        function setQuery(text) {
+            document.getElementById('queryInput').value = text;
+        }
+
+        function switchTab(tab, btn) {
+            document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
+
+            document.getElementById('singleView').classList.toggle('active', tab === 'single');
+            document.getElementById('compareView').classList.toggle('active', tab === 'compare');
+
+            const builderView = document.getElementById('builderView');
+            const deployerView = document.getElementById('deployerView');
+            builderView.classList.toggle('active', tab === 'builder');
+            deployerView.classList.toggle('active', tab === 'deployer');
+
+            // Hide query-specific controls when in builder/deployer mode
+            const queryOnly = ['presetBar', 'queryBarArea', 'fileUploadArea', 'advToggleArea', 'advOptionsArea'];
+            const isQueryMode = tab === 'single' || tab === 'compare';
+            queryOnly.forEach(id => {
+                const el = document.getElementById(id);
+                if (el) el.style.display = isQueryMode ? '' : 'none';
+            });
+        }
+
+        // ── Builder Agent ──
+        let lastDeploymentId = '';
+        let buildUploadedFiles = [];
+
+        function onBuildFilesSelected(input) {
+            const newFiles = Array.from(input.files).slice(0, 5 - buildUploadedFiles.length);
+            buildUploadedFiles = buildUploadedFiles.concat(newFiles).slice(0, 5);
+            input.value = '';
+            renderBuildFileTags();
+        }
+
+        function removeBuildFile(idx) {
+            buildUploadedFiles.splice(idx, 1);
+            renderBuildFileTags();
+        }
+
+        function renderBuildFileTags() {
+            const container = document.getElementById('buildFileTags');
+            const hint = document.getElementById('buildFileHint');
+            if (buildUploadedFiles.length === 0) {
+                container.innerHTML = '';
+                hint.style.display = 'inline';
+                return;
+            }
+            hint.style.display = 'none';
+            container.innerHTML = buildUploadedFiles.map((f, i) =>
+                `<span class="file-tag">${escapeHtml(f.name)}<span class="remove" onclick="removeBuildFile(${i})" aria-label="Remove file">×</span></span>`
+            ).join('');
+        }
+
+        async function runBuild() {
+            const requirements = document.getElementById('buildRequirements').value.trim();
+            if (!requirements) {
+                alert('Please enter product requirements.');
+                return;
+            }
+
+            const projectName = document.getElementById('buildProjectName').value.trim();
+            const btn = document.getElementById('buildBtn');
+            const resultEl = document.getElementById('buildResult');
+            const statusEl = document.getElementById('buildStatus');
+            const kvEl = document.getElementById('buildKV');
+
+            btn.disabled = true;
+            btn.textContent = 'Generating…';
+            resultEl.classList.add('visible');
+            statusEl.className = 'status status-loading';
+            statusEl.textContent = buildUploadedFiles.length
+                ? `Building (+ ${buildUploadedFiles.length} doc${buildUploadedFiles.length > 1 ? 's' : ''})…`
+                : 'Building…';
+            kvEl.innerHTML = '<span class="loading-spinner"></span> Generating code and uploading to S3…';
+
+            const start = performance.now();
+            try {
+                const formData = new FormData();
+                formData.append('product_requirements', requirements);
+                if (projectName) formData.append('project_name', projectName);
+                buildUploadedFiles.forEach(f => formData.append('files', f));
+
+                const resp = await fetch('/api/build', {
+                    method: 'POST',
+                    body: formData,
+                });
+                const data = await resp.json();
+                const elapsed = ((performance.now() - start) / 1000).toFixed(1);
+
+                if (data.success) {
+                    statusEl.className = 'status status-done';
+                    statusEl.textContent = `Done (${elapsed}s)`;
+                    kvEl.innerHTML = kvRow('Build Number', data.build_number, true) +
+                        kvRow('Project', data.project_name) +
+                        kvRow('Description', data.description) +
+                        kvRow('S3 Path', data.s3_path, true) +
+                        (data.presigned_url ? kvRowLink('Download Build', data.presigned_url, 'Download build artefacts (1h link)') : '') +
+                        (data.gitlab_enabled && data.gitlab_project_url ? kvRowLink('GitLab Repo', data.gitlab_project_url, `${data.gitlab_namespace}/${data.project_name} (${data.gitlab_branch})`) : '') +
+                        (data.gitlab_enabled && data.gitlab_project_id ? kvRow('GitLab Project ID', data.gitlab_project_id) : '') +
+                        kvRow('Files Written', data.files_count) +
+                        (buildUploadedFiles.length ? kvRow('Arch Docs Used', buildUploadedFiles.length) : '') +
+                        kvRow('Timestamp', data.timestamp);
+
+                    // Pre-fill deploy form
+                    document.getElementById('deployS3Path').value = data.s3_path || '';
+                    document.getElementById('deployBuildNumber').value = data.build_number || '';
+                } else {
+                    statusEl.className = 'status status-error';
+                    statusEl.textContent = 'Failed';
+                    kvEl.innerHTML = `<span style="color:#b45656">${escapeHtml(data.error || 'Unknown error')}</span>`;
+                }
+            } catch (e) {
+                statusEl.className = 'status status-error';
+                statusEl.textContent = 'Error';
+                kvEl.innerHTML = `<span style="color:#b45656">${escapeHtml(e.message)}</span>`;
+            }
+
+            btn.disabled = false;
+            btn.textContent = 'Generate & Build';
+        }
+
+        // ── Deployer Agent ──
+        async function runDeploy() {
+            const s3Path = document.getElementById('deployS3Path').value.trim();
+            const buildNumber = document.getElementById('deployBuildNumber').value.trim();
+            if (!s3Path || !buildNumber) {
+                alert('S3 Build Path and Build Number are required.');
+                return;
+            }
+
+            let serviceConfig = null;
+            const scRaw = document.getElementById('deployServiceConfig').value.trim();
+            if (scRaw) {
+                try { serviceConfig = JSON.parse(scRaw); }
+                catch { alert('Service Config must be valid JSON.'); return; }
+            }
+
+            const payload = {
+                build_s3_path: s3Path,
+                build_number: buildNumber,
+                environment: document.getElementById('deployEnvironment').value,
+                cloud_provider: document.getElementById('deployCloudProvider').value,
+                service_config: serviceConfig,
+            };
+
+            const btn = document.getElementById('deployBtn');
+            const statusBtn = document.getElementById('deployStatusBtn');
+            const resultEl = document.getElementById('deployResult');
+            const statusEl = document.getElementById('deployStatus');
+            const kvEl = document.getElementById('deployKV');
+
+            btn.disabled = true;
+            btn.textContent = 'Deploying…';
+            resultEl.classList.add('visible');
+            statusEl.className = 'status status-loading';
+            statusEl.textContent = 'Deploying…';
+            kvEl.innerHTML = '<span class="loading-spinner"></span> Downloading build and deploying to AWS Lambda…';
+            statusBtn.style.display = 'none';
+
+            const start = performance.now();
+            try {
+                const resp = await fetch('/api/deploy', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+                const data = await resp.json();
+                const elapsed = ((performance.now() - start) / 1000).toFixed(1);
+
+                if (data.success) {
+                    lastDeploymentId = data.deployment_id;
+                    statusEl.className = 'status status-done';
+                    statusEl.textContent = `${data.status || 'DEPLOYING'} (${elapsed}s)`;
+                    kvEl.innerHTML =
+                        (data.app_url ? kvRowLink('🌐 App URL', data.app_url, data.app_url) : '') +
+                        kvRow('Deployment ID', data.deployment_id, true) +
+                        kvRow('Build Number', data.build_number) +
+                        kvRow('Cloud Provider', data.cloud_provider) +
+                        kvRow('Cluster / Function', data.cluster_name || data.service_name) +
+                        kvRow('Task Definition', data.task_definition, true) +
+                        kvRow('Image URI', data.image_uri, true) +
+                        kvRow('Status', data.status) +
+                        kvRow('Health Check', data.health_check) +
+                        kvRow('Message', data.message) +
+                        kvRow('Timestamp', data.timestamp);
+                    statusBtn.style.display = 'inline-block';
+                } else {
+                    statusEl.className = 'status status-error';
+                    statusEl.textContent = 'Failed';
+                    kvEl.innerHTML = `<span style="color:#b45656">${escapeHtml(data.error || data.message || 'Unknown error')}</span>`;
+                }
+            } catch (e) {
+                statusEl.className = 'status status-error';
+                statusEl.textContent = 'Error';
+                kvEl.innerHTML = `<span style="color:#b45656">${escapeHtml(e.message)}</span>`;
+            }
+
+            btn.disabled = false;
+            btn.textContent = 'Deploy Build';
+        }
+
+        async function checkDeployStatus() {
+            if (!lastDeploymentId) return;
+            const kvEl = document.getElementById('deployKV');
+            const statusEl = document.getElementById('deployStatus');
+            statusEl.className = 'status status-loading';
+            statusEl.textContent = 'Checking…';
+
+            try {
+                const resp = await fetch(`/api/deploy/${lastDeploymentId}/status`);
+                const data = await resp.json();
+                statusEl.className = data.health_check === 'passed' ? 'status status-done' : 'status status-loading';
+                statusEl.textContent = data.status || 'UNKNOWN';
+                kvEl.innerHTML =
+                    (data.app_url ? kvRowLink('🌐 App URL', data.app_url, data.app_url) : '') +
+                    kvRow('Deployment ID', data.deployment_id, true) +
+                    kvRow('Task Definition', data.task_definition, true) +
+                    kvRow('Status', data.status) +
+                    kvRow('Health Check', data.health_check) +
+                    kvRow('Message', data.message) +
+                    kvRow('Checked At', data.timestamp);
+            } catch (e) {
+                statusEl.className = 'status status-error';
+                statusEl.textContent = 'Error';
+            }
+        }
+
+        function kvRow(label, value, mono = false) {
+            if (!value && value !== 0) return '';
+            const cls = mono ? 'kv-val mono' : 'kv-val';
+            return `<span class="kv-key">${escapeHtml(label)}</span><span class="${cls}">${escapeHtml(String(value))}</span>`;
+        }
+
+        function kvRowLink(label, href, linkText) {
+            if (!href) return '';
+            return `<span class="kv-key">${escapeHtml(label)}</span>` +
+                `<span class="kv-val"><a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer" ` +
+                `style="color:#7EB8F7;text-decoration:underline">${escapeHtml(linkText)}</a></span>`;
+        }
+
+        async function callAgent(agentKey, query) {
+            const start = performance.now();
+            const fmt = document.getElementById('outputFormat').value;
+
+            results[agentKey] = { loading: true };
+            if (agentKey === selectedAgent) showSingleResult(agentKey);
+            showCompareResult(agentKey);
+
+            try {
+                const formData = new FormData();
+                formData.append('query', query);
+                formData.append('agent_type', agentKey);
+                formData.append('output_format', fmt);
+                uploadedFiles.forEach(f => formData.append('files', f));
+
+                const adv = getAdvancedOptions();
+                for (const [k, v] of Object.entries(adv)) {
+                    if (v) formData.append(k, v);
+                }
+
+                const resp = await fetch('/api/query', {
+                    method: 'POST',
+                    body: formData
+                });
+
+                const data = await resp.json();
+                const elapsed = ((performance.now() - start) / 1000).toFixed(1);
+
+                if (data.success) {
+                    results[agentKey] = {
+                        html: data.html_content || '',
+                        md: data.md_content || '',
+                        fmt: data.output_format || fmt,
+                        time: elapsed
+                    };
+                } else {
+                    results[agentKey] = { error: data.error || 'Unknown error', time: elapsed };
+                }
+            } catch (e) {
+                const elapsed = ((performance.now() - start) / 1000).toFixed(1);
+                results[agentKey] = { error: e.message, time: elapsed };
+            }
+
+            if (agentKey === selectedAgent) showSingleResult(agentKey);
+            showCompareResult(agentKey);
+        }
+
+        function sendSelected() {
+            const query = document.getElementById('queryInput').value.trim();
+            if (!query || !selectedAgent) return;
+            callAgent(selectedAgent, query);
+        }
+
+        function sendToAll() {
+            const query = document.getElementById('queryInput').value.trim();
+            if (!query) return;
+
+            switchTab('compare', document.querySelectorAll('.tab-btn')[1]);
+
+            AGENTS.forEach(a => callAgent(a.key, query));
+        }
+
+        init();
+    </script>
+</body>
+</html>

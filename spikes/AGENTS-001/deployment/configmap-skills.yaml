@@ -1,0 +1,17 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: agent-skills
+  namespace: jegapoc
+  labels:
+    app: agent
+# Populate with your skills/agents files
+# data:
+#   agent_file1.py: |
+#     <file contents here>
+#   agent_file2.py: |
+#     <file contents here>
+#
+# Alternatively, create from directory:
+#   kubectl create configmap agent-skills --from-file=./skills/agents/
+data: {}

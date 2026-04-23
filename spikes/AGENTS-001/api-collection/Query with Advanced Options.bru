@@ -1,0 +1,27 @@
+meta {
+  name: Query with Advanced Options
+  type: http
+  seq: 5
+}
+
+post {
+  url: http://localhost:8000/api/query
+  body: multipartForm
+  auth: none
+}
+
+headers {
+  accept: application/json
+}
+
+body:multipart-form {
+  query: We need to migrate our monolith to microservices
+  agent_type: architect
+  output_format: md
+  deliverable: ADR
+  methodology: TOGAF
+  industry: fintech
+  constraints: HIPAA compliant, budget 50k, team of 3, 6 month deadline
+  target_audience: CTO
+  input_type: requirement
+}

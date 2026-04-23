@@ -1,0 +1,20 @@
+meta {
+  name: Deploy - Rollback
+  type: http
+  seq: 16
+}
+
+post {
+  url: http://localhost:8000/api/deploy/rollback
+  body: multipartForm
+  auth: none
+}
+
+headers {
+  accept: application/json
+}
+
+body:multipart-form {
+  ~service_name: agent-deployed-app
+  ~cluster_name: 
+}

@@ -1,0 +1,25 @@
+meta {
+  name: Query with File Upload
+  type: http
+  seq: 4
+}
+
+post {
+  url: http://localhost:8000/api/query
+  body: multipartForm
+  auth: none
+}
+
+headers {
+  accept: application/json
+}
+
+body:multipart-form {
+  query: Analyze the uploaded document and provide a summary
+  ~agent_type: business_analyst
+  ~output_format: md
+  ~files: @file(sample.docx)
+  ~deliverable: Impact Analysis
+  ~industry: healthcare
+  ~target_audience: stakeholders
+}
