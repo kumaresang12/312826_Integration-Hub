@@ -1195,18 +1195,25 @@ class ContextBuilderService:
 
         parts: list[str] = ["[CHAT DOCUMENTS CONTEXT START]"]
         for result in results:
-            if result.llm_response:
+            # Always use raw chunks for chat documents — llm_response is EM's
+            # attempt to answer the search query using the document, which fails
+            # when the query is vague.  The raw chunks contain the actual document
+            # content the LLM needs.
+            chunk_texts = []
+            for chunk in result.chunks:
+                text = (
+                    chunk.get("chunk_text")
+                    or chunk.get("text")
+                    or chunk.get("content")
+                    or ""
+                )
+                if text:
+                    chunk_texts.append(text.strip())
+            if chunk_texts:
+                parts.extend(chunk_texts)
+            elif result.llm_response:
+                # Fallback: no chunks but llm_response present
                 parts.append(result.llm_response)
-            elif result.chunks:
-                for chunk in result.chunks:
-                    text = (
-                        chunk.get("chunk_text")
-                        or chunk.get("text")
-                        or chunk.get("content")
-                        or ""
-                    )
-                    if text:
-                        parts.append(text.strip())
         parts.append("[CHAT DOCUMENTS CONTEXT END]")
 
         formatted = "\n\n".join(parts)
@@ -1597,6 +1604,22 @@ class ContextBuilderService:
                                 "[CONTEXT_BUILDER] '%s' llm_response=%s",
                                 source.name,
                                 llm_response[:1000],
+                            )
+                    else:
+                        # Fallback: always log chunk summaries at INFO when DEBUG is unavailable
+                        for _i, _chunk in enumerate(chunks):
+                            _text = (
+                                _chunk.get("chunk_text")
+                                or _chunk.get("text")
+                                or _chunk.get("content")
+                                or ""
+                            )
+                            logger.info(
+                                "[CONTEXT_BUILDER][CHUNK] '%s'[%d] score=%s text=%s",
+                                source.name,
+                                _i,
+                                _chunk.get("similarity_score", _chunk.get("score", "n/a")),
+                                _text[:300],
                             )
 
                     # Log Method One specific data if present
