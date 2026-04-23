@@ -794,11 +794,14 @@ class JourneyBuilderService:
 
                 # ── Emit stream_start, journey_source, context event, content ───
                 yield _response_builder.build_stream_start_event()
+                _ask_event_source = "ARC" if _ask_result.has_context else "LLM"
                 _normal_journey_source = {
                     "type": "event",
                     "eventName": "journey_source",
-                    "eventSource": "ARC" if _ask_result.has_context else "LLM",
+                    "eventSource": _ask_event_source,
                 }
+                if _ask_event_source == "LLM":
+                    _normal_journey_source["model"] = _response_builder.get_resolved_model()
                 yield f"data: {json.dumps(_normal_journey_source)}\n\n"
                 yield f"data: {json.dumps(_ask_context_event)}\n\n"
                 logger.info(
@@ -2078,6 +2081,8 @@ class JourneyBuilderService:
                             ),
                         },
                     }
+                    if _event_source == "LLM":
+                        _journey_source_event["model"] = request.model
                     yield f"data: {json.dumps(_journey_source_event)}\n\n"
                     # Persist journey source on the workflow so refinement can
                     # lock to the same source that produced the draft.
@@ -2093,10 +2098,18 @@ class JourneyBuilderService:
                 elif wf and wf.id and wf.id not in self._journey_source_map:
                     # No Method1 retrieval at all → source is LLM
                     self._journey_source_map[wf.id] = "LLM"
+                    _llm_journey_source_event = {
+                        "type": "event",
+                        "eventName": "journey_source",
+                        "eventSource": "LLM",
+                        "model": request.model,
+                    }
+                    yield f"data: {json.dumps(_llm_journey_source_event)}\n\n"
                     logger.info(
                         "[CONTEXT_BUILDER] No method_one_retrieval — "
-                        "journey_source set to LLM for wf_id=%s",
+                        "journey_source set to LLM for wf_id=%s, model=%s",
                         wf.id,
+                        request.model,
                     )
 
                 await self._process_documents(request, tenant_config, subject_token)
@@ -2307,6 +2320,29 @@ class JourneyBuilderService:
                 #  2. Context-gathering form metadata (journey still asking questions)
                 #  3. Workflow step generation markers
                 _full_content = _response_builder.get_full_content()
+
+                # Re-emit journey_source with resolved model when original was "auto"
+                _resolved = _response_builder.get_resolved_model()
+                if (
+                    request.model
+                    and request.model.lower() == "auto"
+                    and _resolved
+                    and _resolved.lower() != "auto"
+                    and self._journey_source_map.get(wf.id if wf else None) == "LLM"
+                ):
+                    _resolved_source_event = {
+                        "type": "event",
+                        "eventName": "journey_source",
+                        "eventSource": "LLM",
+                        "model": _resolved,
+                    }
+                    yield f"data: {json.dumps(_resolved_source_event)}\n\n"
+                    logger.info(
+                        "[CONTEXT_BUILDER] journey_source re-emitted with resolved model=%s "
+                        "(was auto) for wf_id=%s",
+                        _resolved,
+                        wf.id if wf else None,
+                    )
 
                 # Inject workflow_id into the streamed content so future
                 # requests can recover it via _extract_workflow_id_from_context.

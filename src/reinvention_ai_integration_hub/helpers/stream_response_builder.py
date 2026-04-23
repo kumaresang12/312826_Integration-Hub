@@ -150,6 +150,9 @@ class StreamContext:
     # Anthropic content-block tracking (index -> block type: thinking/text)
     content_block_types: dict[int, str] = field(default_factory=dict)
 
+    # Resolved model name captured from first LLM response chunk
+    resolved_model: str = ""
+
     # Extended thinking summarization (IH_EXTENDED_THINKING_DISPLAY)
     thinking_display_mode: str = "raw"
     raw_thinking_buffer: str = ""
@@ -224,6 +227,14 @@ class StreamResponseBuilder:
     def add_custom_metadata(self, key: str, value: Any) -> None:
         """Add custom metadata that will be included in all events"""
         self.context.custom_metadata[key] = value
+
+    def get_resolved_model(self) -> str:
+        """Return the actual model name resolved from LLM response chunks.
+
+        Falls back to the model passed at construction time if no chunk
+        has been processed yet.
+        """
+        return self.context.resolved_model or self.context.model
 
     def _build_base_metadata(self) -> dict[str, Any]:
         """Build base metadata object included in all events"""
@@ -660,6 +671,10 @@ class StreamResponseBuilder:
         Returns:
             Formatted response for client
         """
+        # Capture the actual model name from the first LLM response chunk
+        if not self.context.resolved_model and data.get("model"):
+            self.context.resolved_model = data["model"]
+
         block_chunk = self._extract_block_content_from_chunk(data)
 
         # ── Fallback: LiteLLM proxy translates Anthropic thinking to OpenAI-compat
