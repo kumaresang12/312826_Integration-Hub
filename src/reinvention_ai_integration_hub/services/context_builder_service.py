@@ -1116,6 +1116,7 @@ class ContextBuilderService:
         subject_token: str | None = None,
         transaction_id: str | None = None,
         product_caller: str | None = None,
+        tenant_config: Optional["TenantConfig"] = None,
     ) -> str:
         """Retrieve chat-uploaded document context from Enterprise Memory.
 
@@ -1154,7 +1155,7 @@ class ContextBuilderService:
             enterprise_memory=pc_cfg.enterprise_memory,
         )
 
-        search_query = await self._resolve_search_query(messages)
+        search_query = await self._resolve_search_query(messages, tenant_config)
         em_token = self._exchange_token(subject_token, [source])
 
         results: list[RetrievedContext] = []
