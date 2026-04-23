@@ -383,6 +383,7 @@ class JourneyBuilderService:
                         subject_token=subject_token,
                         transaction_id=transaction_id,
                         product_caller=product_caller,
+                        tenant_config=tenant_config,
                     )
                     if _chat_doc_ctx:
                         DocumentProcessor.inject_journey_context(request, _chat_doc_ctx)
@@ -581,6 +582,7 @@ class JourneyBuilderService:
                             subject_token=subject_token,
                             transaction_id=transaction_id,
                             product_caller=product_caller,
+                            tenant_config=tenant_config,
                         )
                         if _chat_doc_context:
                             logger.info(
@@ -1994,6 +1996,7 @@ class JourneyBuilderService:
                                 subject_token=subject_token,
                                 transaction_id=transaction_id,
                                 product_caller=product_caller,
+                                tenant_config=tenant_config,
                             )
                         )
                         if _chat_doc_ctx:
