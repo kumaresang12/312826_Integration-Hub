@@ -996,7 +996,16 @@ class ContextBuilderService:
 
         result = await self._call_llm_for_synthesis(prompt, tenant_config)
         result = (result or "").strip()
-        if result:
+        # Reject meta-statements the LLM returns when it can't find intent
+        _rejection_phrases = (
+            "insufficient information",
+            "cannot determine",
+            "unable to determine",
+            "not enough information",
+            "no clear",
+            "unclear",
+        )
+        if result and not any(p in result.lower() for p in _rejection_phrases):
             logger.info(
                 "[CONTEXT_BUILDER] LLM-resolved search query (from full conversation): %s",
                 result[:120],
@@ -1004,7 +1013,9 @@ class ContextBuilderService:
             return result[:1000]
 
         logger.warning(
-            "[CONTEXT_BUILDER] LLM query resolution failed — falling back to first user message"
+            "[CONTEXT_BUILDER] LLM query resolution failed or returned meta-statement "
+            "('%s...') — falling back to first user message",
+            result[:60] if result else "",
         )
         return fallback_query or ""
 
