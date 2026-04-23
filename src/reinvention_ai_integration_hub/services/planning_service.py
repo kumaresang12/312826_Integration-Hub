@@ -26,6 +26,7 @@ from reinvention_ai_integration_hub.models.planning import (
     PlanSnapshot,
     Workflow,
     WorkflowState,
+    WorkflowType,
 )
 from reinvention_ai_integration_hub.repositories.workflow_repository import (
     WorkflowRepository,

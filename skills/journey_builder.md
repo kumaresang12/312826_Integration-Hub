@@ -46,8 +46,10 @@ scope) so you can get started.
 - "Plan a data architecture overhaul"
 - "Research AI adoption trends in healthcare"
 - "Build a go-to-market strategy for our enterprise product"
-- "Migrate our Java codebase to Python" (code migration — handled by the Code Migrator agent)
-- "Port this Node.js service to Go" (code migration — handled by the Code Migrator agent)
+- "Migrate our Java codebase to Python" (code migration — handled by the Construct agent)
+- "Port this Node.js service to Go" (code migration — handled by the Construct agent)
+- "Build me a complete REST API in Python" (green field — handled by the Construct agent)
+- "Add TypeScript support to our React app" (enhancements — handled by the Construct agent)
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 INTELLIGENT CONTEXT FILTERING — METHOD1 ONLY FOR TECHNICAL QUERIES

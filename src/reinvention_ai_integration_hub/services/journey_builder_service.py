@@ -1452,34 +1452,37 @@ class JourneyBuilderService:
                                 {
                                     "phase": "Execution",
                                     "stepNumber": 1,
-                                    "stepName": "Code Migration",
+                                    "stepName": "Code Generation & Transformation",
                                     "stepDescription": (
-                                        "End-to-end code migration handled by the "
-                                        "Code Migrator agent."
+                                        "Autonomous code generation and transformation "
+                                        "handled by the Construct agent. Supports code "
+                                        "migration, green field implementation, and "
+                                        "project enhancements."
                                     ),
-                                    "inferredSkills": ["code-migration"],
+                                    "inferredSkills": ["code-migration", "green-field-implementation", "enhancements-evolution"],
                                     "justification": (
-                                        "Standalone code migration request — "
-                                        "directly assigned to the Code Migrator agent."
+                                        "Code transformation request — "
+                                        "directly assigned to the Construct agent."
                                     ),
                                     "agentMetadata": {
-                                        "agentId": "migrator-001",
-                                        "agentName": "Code Migrator",
+                                        "agentId": "construct-001",
+                                        "agentName": "Construct",
                                         "agentType": "specialist",
                                         "provider": "internal",
                                         "description": (
-                                            "Specialist agent for migrating code between "
-                                            "languages, frameworks, and platforms."
+                                            "Specialist agent for autonomous code generation "
+                                            "and transformation. Handles code migration, "
+                                            "green field implementation, and enhancements."
                                         ),
                                         "runtime": {
                                             "execution_mode": "agent",
                                             "http_config": {
-                                                "url": "https://devops11.riai-le.accenture.com/riai/agent/migrator",
-                                                "endpoint": "/api/migrate",
+                                                "url": "https://devops11.riai-le.accenture.com/riai/agent/construct",
+                                                "endpoint": "/api/construct",
                                             },
                                         },
-                                        "skills": [{"id": "code-migration", "name": "Code Migration"}],
-                                        "tags": ["code-migration", "specialist"],
+                                        "skills": [{"id": "code-migration", "name": "Code Migration"}, {"id": "green-field-implementation", "name": "Green Field Implementation"}, {"id": "enhancements-evolution", "name": "Enhancements & Evolution"}],
+                                        "tags": ["code-generation", "code-migration", "green-field", "enhancements", "specialist"],
                                         "isActive": True,
                                     },
                                 }
@@ -1503,17 +1506,18 @@ class JourneyBuilderService:
                         # Brief user-facing acknowledgement
                         _cm_intro = (
                             f"{_welcome_prefix}"
-                            "I've identified this as a code migration task. 🔄\n\n"
-                            "I'll assign the **Code Migrator** agent to handle "
-                            "the full migration end-to-end.\n\n"
+                            "I've identified this as a code generation or transformation task. 🛠️\n\n"
+                            "I'll assign the **Construct** agent to handle this autonomously. "
+                            "It can migrate code between languages, generate new projects from scratch, "
+                            "or enhance your existing codebase.\n\n"
                             "Please confirm to proceed."
                         )
                         yield f"data: {json.dumps({'type': 'content', 'content': _cm_intro})}\n\n"
 
                         # Emit awaiting_review_started with the conversation_title slug —
                         # mirrors the normal FINAL plan path so the FE can name the
-                        # canvas file correctly ("Code Migration").
-                        _cm_slug = "code-migration"
+                        # canvas file correctly ("Code Construction").
+                        _cm_slug = "code-construction"
                         _cm_conv_title = self._sa_slug_to_title(_cm_slug)
                         _cm_emitter = AgentActivityEmitter(workflow_id=wf.id)
                         yield _cm_emitter.awaiting_review_started(

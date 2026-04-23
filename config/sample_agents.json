@@ -1812,20 +1812,20 @@
     "is_active": true
   },
   {
-    "agent_id": "migrator-001",
-    "agent_name": "Code Migrator",
-    "display_name": "Code Migrator",
+    "agent_id": "construct-001",
+    "agent_name": "Construct",
+    "display_name": "Construct",
     "agent_type": "specialist",
     "provider": "internal",
-    "url": "https://devops11.riai-le.accenture.com/riai/agent/migrator",
+    "url": "https://devops11.riai-le.accenture.com/riai/agent/construct",
     "protocol_version": "1.0",
     "agent_card": {
-      "name": "Code Migrator",
-      "description": "Specialist agent that handles end-to-end code migration between languages, frameworks, and platforms. Autonomously analyses source code, maps constructs to target equivalents, migrates the codebase, and validates the output.",
+      "name": "Construct",
+      "description": "Specialist agent for autonomous code generation and transformation. Handles three core use cases: (1) Code Migration — transforming source code between languages/frameworks; (2) Green Field Implementation — generating complete codebases from scratch; (3) Enhancements & Evolution — enhancing or fixing code in existing projects.",
       "provider": "Internal",
-      "url": "https://devops11.riai-le.accenture.com/riai/agent/migrator",
-      "version": "1.0.0",
-      "documentationUrl": "https://devops11.riai-le.accenture.com/riai/agent/migrator/docs",
+      "url": "https://devops11.riai-le.accenture.com/riai/agent/construct",
+      "version": "2.0.0",
+      "documentationUrl": "https://devops11.riai-le.accenture.com/riai/agent/construct/docs",
       "model": {
         "name": "Claude 3.5 Sonnet",
         "version": "20241022",
@@ -1861,7 +1861,7 @@
         {
           "id": "code-migration",
           "name": "Code Migration",
-          "description": "Migrates entire codebases or individual components between languages (e.g. Java → Python), frameworks (e.g. Spring Boot → FastAPI, Angular → React), or platforms (e.g. on-premise → cloud-native). Handles dependency mapping, construct translation, test migration, and output validation.",
+          "description": "Migrates entire codebases or individual components between languages (e.g. Java → Python), frameworks (e.g. Spring Boot → FastAPI, Angular → React), or platforms. Takes source code from an existing Git repository and generates equivalent code in the target language/framework.",
           "inputModes": [
             "text",
             "file"
@@ -1877,13 +1877,51 @@
             "Rewrite this Python 2 codebase to Python 3",
             "Migrate this monolith to microservices"
           ]
+        },
+        {
+          "id": "green-field-implementation",
+          "name": "Green Field Implementation",
+          "description": "Generates complete, production-ready codebases from scratch based on requirements. Creates a new Git repository and generates all necessary code without requiring a source project.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "file"
+          ],
+          "examples": [
+            "Build a complete REST API backend in Python with FastAPI",
+            "Generate a full React + TypeScript web application",
+            "Create a microservices architecture for order processing",
+            "Scaffold a complete Go service with all standard patterns",
+            "Build a full-stack application with React frontend and Node.js backend"
+          ]
+        },
+        {
+          "id": "enhancements-evolution",
+          "name": "Enhancements & Evolution",
+          "description": "Enhances, optimizes, or evolves existing codebases. Takes a Git repository as input and modifies code in-place to implement new features, fix bugs, or modernize stacks.",
+          "inputModes": [
+            "text",
+            "file"
+          ],
+          "outputModes": [
+            "text",
+            "file"
+          ],
+          "examples": [
+            "Add TypeScript support to this JavaScript project",
+            "Implement authentication in this API",
+            "Refactor this codebase for better performance",
+            "Add comprehensive unit tests to this module",
+            "Upgrade this legacy framework to the latest version"
+          ]
         }
       ]
     },
     "runtime": {
       "http_config": {
         "method": "POST",
-        "endpoint": "/api/migrate",
+        "endpoint": "/api/construct",
         "timeout_seconds": 300,
         "headers": {
           "Content-Type": "application/json"
@@ -1896,6 +1934,18 @@
         "skill_name": "Code Migration",
         "category": "engineering",
         "proficiency_level": "expert"
+      },
+      {
+        "skill_id": "green-field-implementation",
+        "skill_name": "Green Field Implementation",
+        "category": "engineering",
+        "proficiency_level": "expert"
+      },
+      {
+        "skill_id": "enhancements-evolution",
+        "skill_name": "Enhancements & Evolution",
+        "category": "engineering",
+        "proficiency_level": "expert"
       }
     ],
     "supported_input_modes": [
@@ -1906,12 +1956,13 @@
       "text",
       "file"
     ],
-    "description": "Specialist agent for end-to-end code migration across languages, frameworks, and platforms.",
-    "version": "1.0.0",
+    "description": "Specialist agent for autonomous code generation and transformation. Handles code migration, green field implementation, and project enhancements.",
+    "version": "2.0.0",
     "tags": [
+      "code-generation",
       "code-migration",
-      "language-porting",
-      "framework-migration",
+      "green-field",
+      "enhancements",
       "refactoring",
       "engineering"
     ],
