@@ -340,7 +340,7 @@ class ContextBuilderService:
             )
             return ContextBuildResult()
 
-        search_query = self._build_search_query(messages)
+        search_query = await self._resolve_search_query(messages, tenant_config)
         if not search_query:
             logger.warning("[CONTEXT_BUILDER] Empty search query — skipping retrieval")
             return ContextBuildResult()
@@ -896,6 +896,10 @@ class ContextBuilderService:
 
         Uses the user messages to construct a focused query string for
         Enterprise Memory's vector similarity search.
+
+        CHAT_CONTEXT and PROJECT_CONTEXT blocks are stripped before use so
+        that document filenames and injected document content (which may
+        contain SQL keywords) never reach the EM search_query validator.
         """
         user_texts: list[str] = []
         for msg in messages:
@@ -907,6 +911,10 @@ class ContextBuilderService:
                         b.get("text", "") for b in msg.content if isinstance(b, dict)
                     )
                 )
+                # Strip embedded context blocks — they contain document content
+                # and filenames that may trigger EM's SQL-injection validator.
+                content = ContextBuilderService.clean_chat_context_from_content(content)
+                content = ContextBuilderService.clean_project_context_from_content(content)
                 content = content.strip()
                 if len(content) > 5:
                     user_texts.append(content[:500])
@@ -915,6 +923,101 @@ class ContextBuilderService:
             return ""
 
         return " ".join(user_texts[-3:])[:1000]
+
+    async def _resolve_search_query(
+        self,
+        messages: list[ChatMessage],
+        tenant_config: Optional["TenantConfig"] = None,
+    ) -> str:
+        """Build a clean EM search query by summarising the full conversation.
+
+        Resolution order:
+          1. Build a full conversation transcript (user + assistant turns),
+             stripping CHAT_CONTEXT/PROJECT_CONTEXT blocks so document content
+             and filenames never reach the EM SQL-injection validator.
+          2. If tenant_config is available, call the LLM with the full
+             conversation to identify the user's primary enterprise
+             transformation objective and return it as a concise search query.
+             This is robust regardless of which turn a document was uploaded —
+             the LLM synthesises intent from the whole conversation, not just
+             the first or last message.
+          3. Fall back to the first user message (stripped) if LLM is
+             unavailable or returns an empty result.
+        """
+        # --- Build fallback from first user message (stripped) --------------
+        fallback_query = self._build_search_query(messages)
+
+        if tenant_config is None:
+            return fallback_query or ""
+
+        # --- Build full conversation transcript for LLM ---------------------
+        turns: list[str] = []
+        for msg in messages:
+            if not msg.content:
+                continue
+            content = (
+                msg.content if isinstance(msg.content, str)
+                else " ".join(
+                    b.get("text", "") for b in msg.content if isinstance(b, dict)
+                )
+            )
+            # Strip embedded context blocks
+            content = self.clean_chat_context_from_content(content)
+            content = self.clean_project_context_from_content(content)
+            # Skip injected context blocks added by the service itself
+            for _marker in (
+                "[ENTERPRISE MEMORY CONTEXT START]",
+                "[CHAT DOCUMENTS CONTEXT START]",
+                "[PROJECT DOCUMENTS CONTEXT START]",
+                "[ASK MODE CONTEXT START]",
+            ):
+                if _marker in content:
+                    content = ""
+                    break
+            content = content.strip()
+            if len(content) > 10:
+                role_label = "User" if msg.role == "user" else "Assistant"
+                turns.append(f"[{role_label}] {content[:400]}")
+
+        if not turns:
+            return fallback_query or ""
+
+        conversation_text = "\n".join(turns[-20:])  # last 20 turns, ~8000 chars max
+
+        prompt = (
+            "You are helping identify the primary enterprise transformation objective "
+            "from a conversation between a user and an AI assistant.\n\n"
+            "Based on the full conversation below, extract the user's core enterprise "
+            "transformation goal as a concise semantic search query of 10-20 words. "
+            "Focus on the business domain, technology, and transformation type. "
+            "Return ONLY the search query — no explanation, no punctuation, no quotes.\n\n"
+            f"Conversation:\n{conversation_text}"
+        )
+
+        result = await self._call_llm_for_synthesis(prompt, tenant_config)
+        result = (result or "").strip()
+        # Reject meta-statements the LLM returns when it can't find intent
+        _rejection_phrases = (
+            "insufficient information",
+            "cannot determine",
+            "unable to determine",
+            "not enough information",
+            "no clear",
+            "unclear",
+        )
+        if result and not any(p in result.lower() for p in _rejection_phrases):
+            logger.info(
+                "[CONTEXT_BUILDER] LLM-resolved search query (from full conversation): %s",
+                result[:120],
+            )
+            return result[:1000]
+
+        logger.warning(
+            "[CONTEXT_BUILDER] LLM query resolution failed or returned meta-statement "
+            "('%s...') — falling back to first user message",
+            result[:60] if result else "",
+        )
+        return fallback_query or ""
 
     # -- project context parsing ---------------------------------------------
 
@@ -1024,6 +1127,7 @@ class ContextBuilderService:
         subject_token: str | None = None,
         transaction_id: str | None = None,
         product_caller: str | None = None,
+        tenant_config: Optional["TenantConfig"] = None,
     ) -> str:
         """Retrieve chat-uploaded document context from Enterprise Memory.
 
@@ -1062,7 +1166,7 @@ class ContextBuilderService:
             enterprise_memory=pc_cfg.enterprise_memory,
         )
 
-        search_query = self._build_search_query(messages)
+        search_query = await self._resolve_search_query(messages, tenant_config)
         em_token = self._exchange_token(subject_token, [source])
 
         results: list[RetrievedContext] = []
@@ -1091,18 +1195,25 @@ class ContextBuilderService:
 
         parts: list[str] = ["[CHAT DOCUMENTS CONTEXT START]"]
         for result in results:
-            if result.llm_response:
+            # Always use raw chunks for chat documents — llm_response is EM's
+            # attempt to answer the search query using the document, which fails
+            # when the query is vague.  The raw chunks contain the actual document
+            # content the LLM needs.
+            chunk_texts = []
+            for chunk in result.chunks:
+                text = (
+                    chunk.get("chunk_text")
+                    or chunk.get("text")
+                    or chunk.get("content")
+                    or ""
+                )
+                if text:
+                    chunk_texts.append(text.strip())
+            if chunk_texts:
+                parts.extend(chunk_texts)
+            elif result.llm_response:
+                # Fallback: no chunks but llm_response present
                 parts.append(result.llm_response)
-            elif result.chunks:
-                for chunk in result.chunks:
-                    text = (
-                        chunk.get("chunk_text")
-                        or chunk.get("text")
-                        or chunk.get("content")
-                        or ""
-                    )
-                    if text:
-                        parts.append(text.strip())
         parts.append("[CHAT DOCUMENTS CONTEXT END]")
 
         formatted = "\n\n".join(parts)
@@ -1180,7 +1291,7 @@ class ContextBuilderService:
         search_query = (
             project_context.description
             or project_context.project_name
-            or self._build_search_query(messages)
+            or await self._resolve_search_query(messages)
         )
 
         em_token = self._exchange_token(subject_token, [source])
@@ -1471,6 +1582,45 @@ class ContextBuilderService:
                         len(chunks),
                         total,
                     )
+
+                    if logger.isEnabledFor(logging.DEBUG):
+                        for _i, _chunk in enumerate(chunks):
+                            _text = (
+                                _chunk.get("chunk_text")
+                                or _chunk.get("text")
+                                or _chunk.get("content")
+                                or ""
+                            )
+                            logger.debug(
+                                "[CONTEXT_BUILDER] '%s' chunk[%d] score=%s id=%s text=%s",
+                                source.name,
+                                _i,
+                                _chunk.get("similarity_score", _chunk.get("score", "n/a")),
+                                _chunk.get("chunk_id", _chunk.get("id", "n/a")),
+                                _text[:500],
+                            )
+                        if llm_response:
+                            logger.debug(
+                                "[CONTEXT_BUILDER] '%s' llm_response=%s",
+                                source.name,
+                                llm_response[:1000],
+                            )
+                    else:
+                        # Fallback: always log chunk summaries at INFO when DEBUG is unavailable
+                        for _i, _chunk in enumerate(chunks):
+                            _text = (
+                                _chunk.get("chunk_text")
+                                or _chunk.get("text")
+                                or _chunk.get("content")
+                                or ""
+                            )
+                            logger.info(
+                                "[CONTEXT_BUILDER][CHUNK] '%s'[%d] score=%s text=%s",
+                                source.name,
+                                _i,
+                                _chunk.get("similarity_score", _chunk.get("score", "n/a")),
+                                _text[:300],
+                            )
 
                     # Log Method One specific data if present
                     if em.method_one_retrieval and sa_plan:

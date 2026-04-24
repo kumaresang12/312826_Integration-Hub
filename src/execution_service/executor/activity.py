@@ -1297,7 +1297,9 @@ class ExecuteStepActivity(Activity):
                         augmented_prev.append(pr)
 
             try:
-                agent_model = os.getenv("AGENT_MATCHING_MODEL", "bedrock-claude-sonnet-4-5")
+                agent_model = os.getenv(
+                    "AGENT_MATCHING_MODEL", "bedrock-claude-sonnet-4-5"
+                )
                 analysis = await self._llm_analyze_tool_payload(
                     tool_name=agent.agent_id,
                     tool_description=agent.description or step.description,
@@ -1704,12 +1706,23 @@ class ExecuteStepActivity(Activity):
                 spec = field_spec if isinstance(field_spec, dict) else {}
                 # Map well-known field names to context values
                 field_lower = field_name.lower()
-                if field_lower in ("input", "prompt", "query", "text", "message"):
+                if field_lower in (
+                    "input",
+                    "prompt",
+                    "query",
+                    "text",
+                    "message",
+                    "userintent",
+                    "user_intent",
+                ):
                     data_part[field_name] = prompt
                 elif field_lower in ("session_id", "sessionid"):
                     data_part[field_name] = context.execution_id
                 elif field_lower in ("reset_session", "resetsession"):
                     data_part[field_name] = False
+                elif field_name in context.metadata:
+                    # Runtime values supplied via step/journey metadata
+                    data_part[field_name] = context.metadata[field_name]
                 elif "default" in spec:
                     data_part[field_name] = spec["default"]
                 # Other fields are left to the caller or skipped

@@ -757,7 +757,18 @@ class WorkflowPlanParser:
         # TODO: MCP Tool matching (market-research only) - pinned tools for demo
         tool_matches: dict[str, dict] = {}
         logger.info(
-            f"[TOOL-MATCH] Phase 2a: Checking if plan is market-research (steps={len(steps_array)})"
+            f"[TOOL-MATCH] Phase 2a: Checking if plan is market-research "
+            f"(steps={len(steps_array)}, content_len={len(content)})"
+        )
+        logger.info(
+            f"[TOOL-MATCH] Content passed to MCPToolMatcher (first 500 chars): {content[:500]}"
+        )
+        logger.info(
+            f"[TOOL-MATCH] Steps passed to MCPToolMatcher: "
+            + str([
+                {"no": s.get("Step No.", ""), "name": s.get("Step Name", "")}
+                for s in steps_array
+            ])
         )
         is_market_research = MCPToolMatcher.is_market_research_plan(
             content, steps_array

@@ -2750,5 +2750,288 @@
     "last_executed_at": null,
     "is_active": true,
     "enabled": true
+  },
+  {
+    "agent_id": "reverseeng-013",
+    "agent_name": "Reverse Engineering Agent",
+    "display_name": "Reverse Engineering Agent",
+    "agent_type": "a2a",
+    "provider": "universal_provider",
+    "url": "https://dev01.riai-le.accenture.com/riai/agent/reverseengineer/",
+    "protocol_version": "2.0",
+    "agent_card": {
+      "name": "Reverse Engineering Agent",
+      "description": "A2A agent that clones Git repositories (GitLab or GitHub), performs multi-stage code analysis through repository ingestion, static code analysis, runtime behavior inference, business semantics extraction, documentation synthesis, and verification critique, then produces comprehensive reverse-engineered documentation including functional specifications, technical appendices, and architecture diagrams.",
+      "provider": "Reinvention AI",
+      "url": "https://dev01.riai-le.accenture.com/riai/agent/reverseengineer/",
+      "version": "1.0.0",
+      "documentationUrl": "https://dev01.riai-le.accenture.com/riai/agent/reverseengineer/",
+      "capabilities": {
+        "streaming": false,
+        "pushNotifications": false,
+        "stateTransitionHistory": false
+      },
+      "skills": [
+        {
+          "id": "repo-documentation",
+          "name": "Repository Documentation Generation",
+          "description": "Clone a Git repository, analyse the codebase through a multi-agent pipeline (ingestion, static analysis, runtime inference, business semantics, documentation synthesis, critic review), and produce comprehensive reverse-engineered documentation.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text",
+            "file"
+          ],
+          "examples": [
+            "Generate documentation for this repository",
+            "Reverse engineer and document this codebase",
+            "Analyse this GitLab repo and create functional specification",
+            "Produce architecture documentation from source code"
+          ]
+        },
+        {
+          "id": "code-analysis",
+          "name": "Static & Runtime Code Analysis",
+          "description": "Perform static code analysis and runtime behavior inference to identify architecture layers, API endpoints, entity candidates, state transitions, dependency hotspots, and design patterns.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text",
+            "file"
+          ],
+          "examples": [
+            "Analyse architecture patterns in this repo",
+            "Identify API endpoints and entity models",
+            "Detect dependency hotspots and code quality issues",
+            "Infer runtime behavior from source code"
+          ]
+        },
+        {
+          "id": "business-semantics-extraction",
+          "name": "Business Semantics Extraction",
+          "description": "Extract business capabilities, actors, functional workflows, and business rules from source code to bridge the gap between implementation and business documentation.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text",
+            "file"
+          ],
+          "examples": [
+            "Extract business rules from this codebase",
+            "Identify actors and workflows in the repository",
+            "Map code modules to business capabilities",
+            "Generate business semantics documentation"
+          ]
+        }
+      ],
+      "defaultInputModes": [
+        "text"
+      ],
+      "defaultOutputModes": [
+        "text",
+        "file"
+      ]
+    },
+    "runtime": {
+      "type": "universal_provider",
+      "protocol": "a2a",
+      "a2a_method": "message/send",
+      "http_config": {
+        "base_url": "https://dev01.riai-le.accenture.com/riai/agent/reverseengineer/",
+        "http_method": "POST",
+        "headers": {
+          "Content-Type": "application/json",
+          "Accept": "application/json"
+        },
+        "timeout": 900
+      },
+      "input_schema": {
+        "repoUrl": {
+          "type": "string",
+          "required": true,
+          "description": "Git repository URL (GitLab or GitHub) to clone and analyse"
+        },
+        "branch": {
+          "type": "string",
+          "required": false,
+          "default": "main",
+          "description": "Branch to checkout for analysis"
+        },
+        "token": {
+          "type": "string",
+          "required": true,
+          "description": "Personal access token for authenticating with the Git provider"
+        },
+        "userIntent": {
+          "type": "string",
+          "required": true,
+          "description": "The documentation generation intent or instruction from the user"
+        },
+        "options": {
+          "type": "object",
+          "required": false,
+          "description": "Optional flags controlling documentation output sections",
+          "properties": {
+            "includeDiagrams": {
+              "type": "boolean",
+              "default": true,
+              "description": "Whether to include architecture and flow diagrams"
+            },
+            "includeCriticReview": {
+              "type": "boolean",
+              "default": true,
+              "description": "Whether to include the verification critic review"
+            },
+            "includeTechnicalAppendix": {
+              "type": "boolean",
+              "default": true,
+              "description": "Whether to include the detailed technical appendix"
+            }
+          }
+        },
+        "waitForCompletion": {
+          "type": "boolean",
+          "required": false,
+          "default": true,
+          "description": "Whether to wait for the full pipeline to complete before returning"
+        },
+        "waitTimeoutMs": {
+          "type": "integer",
+          "required": false,
+          "default": 900000,
+          "description": "Maximum time in milliseconds to wait for pipeline completion"
+        },
+        "pushOutputDocs": {
+          "type": "boolean",
+          "required": false,
+          "default": true,
+          "description": "Whether to push generated documentation back to the repository"
+        },
+        "outputDocsBranch": {
+          "type": "string",
+          "required": false,
+          "default": "main",
+          "description": "Branch to push the generated documentation to"
+        }
+      },
+      "output_schema": {
+        "runId": {
+          "type": "string",
+          "display": true,
+          "description": "Unique identifier for this analysis run"
+        },
+        "status": {
+          "type": "string",
+          "display": true,
+          "description": "Pipeline execution status (completed, failed, running)"
+        },
+        "mode": {
+          "type": "string",
+          "display": true,
+          "description": "Analysis mode (e.g. reverse)"
+        },
+        "intent": {
+          "type": "string",
+          "display": true,
+          "description": "Resolved documentation intent (e.g. functional-doc)"
+        },
+        "repoUrl": {
+          "type": "string",
+          "display": true,
+          "description": "Repository URL that was analysed"
+        },
+        "startedAt": {
+          "type": "string",
+          "display": true,
+          "description": "ISO-8601 timestamp when the pipeline started"
+        },
+        "completedAt": {
+          "type": "string",
+          "display": true,
+          "description": "ISO-8601 timestamp when the pipeline completed"
+        },
+        "executionPlan": {
+          "type": "array",
+          "display": true,
+          "description": "Ordered list of agent steps executed in the pipeline"
+        },
+        "steps": {
+          "type": "array",
+          "display": true,
+          "description": "Detailed status of each pipeline step with timing"
+        },
+        "markdownFiles": {
+          "type": "array",
+          "display": true,
+          "description": "List of generated markdown documentation files with download URLs"
+        },
+        "result": {
+          "type": "object",
+          "display": true,
+          "description": "Full documentation output including sections, technical appendix, and raw markdown"
+        },
+        "critic": {
+          "type": "object",
+          "display": true,
+          "description": "Verification critic assessment with confidence score, issues, and coverage gaps"
+        },
+        "errors": {
+          "type": "array",
+          "display": true,
+          "description": "List of errors encountered during pipeline execution, empty on success"
+        },
+        "meta": {
+          "type": "object",
+          "display": false,
+          "description": "Service metadata including service name and version"
+        }
+      }
+    },
+    "skills": [
+      {
+        "id": "repo-documentation",
+        "name": "Repository Documentation Generation",
+        "description": "Clone a Git repository and produce comprehensive reverse-engineered documentation through multi-agent analysis pipeline."
+      },
+      {
+        "id": "code-analysis",
+        "name": "Static & Runtime Code Analysis",
+        "description": "Perform static code analysis and runtime behavior inference to identify architecture, APIs, entities, and design patterns."
+      },
+      {
+        "id": "business-semantics-extraction",
+        "name": "Business Semantics Extraction",
+        "description": "Extract business capabilities, actors, workflows, and business rules from source code."
+      }
+    ],
+    "supported_input_modes": [
+      "text"
+    ],
+    "supported_output_modes": [
+      "text",
+      "file"
+    ],
+    "description": "A2A reverse engineering agent that clones Git repositories, runs a multi-stage analysis pipeline (ingestion, static analysis, runtime inference, business semantics, documentation synthesis, critic review), and produces comprehensive reverse-engineered documentation with functional specs, technical appendices, and architecture diagrams.",
+    "version": "1.0.0",
+    "tags": [
+      "a2a",
+      "jsonrpc",
+      "reverse-engineering",
+      "documentation-generation",
+      "code-analysis",
+      "repository-analysis",
+      "static-analysis",
+      "business-semantics",
+      "architecture-documentation"
+    ],
+    "metadata": {},
+    "status": "active",
+    "registered_at": "2026-04-24T00:00:00.000000+00:00",
+    "last_executed_at": null,
+    "is_active": true,
+    "enabled": true
   }
 ]

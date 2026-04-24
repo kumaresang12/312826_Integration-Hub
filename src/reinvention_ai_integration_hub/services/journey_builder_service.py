@@ -383,6 +383,7 @@ class JourneyBuilderService:
                         subject_token=subject_token,
                         transaction_id=transaction_id,
                         product_caller=product_caller,
+                        tenant_config=tenant_config,
                     )
                     if _chat_doc_ctx:
                         DocumentProcessor.inject_journey_context(request, _chat_doc_ctx)
@@ -583,6 +584,7 @@ class JourneyBuilderService:
                                 transaction_id=transaction_id,
                                 product_caller=product_caller,
                             )
+                            tenant_config=tenant_config,
                         )
                         if _chat_doc_context:
                             logger.info(
@@ -2027,6 +2029,7 @@ class JourneyBuilderService:
                                 subject_token=subject_token,
                                 transaction_id=transaction_id,
                                 product_caller=product_caller,
+                                tenant_config=tenant_config,
                             )
                         )
                         if _chat_doc_ctx:
@@ -3617,9 +3620,6 @@ class JourneyBuilderService:
         self, request: ChatCompletionRequest, tenant_config=None
     ) -> str | None:
         """Detect a GeneratePPT/Word response. Returns 'ppt', 'word', 'no', or None."""
-        return await self._intent_detector.detect_ppt_word_response(
-            request, tenant_config
-        )
 
     async def _detect_explore_journey_response(
         self, request: ChatCompletionRequest, tenant_config=None

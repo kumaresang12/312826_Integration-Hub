@@ -25,8 +25,8 @@
         "classification_context": "method1",
         "language": "en",
         "auth_audience": "${TOKEN_EXCHANGE_AUDIENCES}",
-        "similarity_percentage": 50,
-        "chunk_limit": 10,
+        "similarity_percentage": 15,
+        "chunk_limit": 20,
         "timeout": 30,
         "method_one_retrieval": true
       }
@@ -43,7 +43,7 @@
         "language": "en",
         "auth_audience": "${TOKEN_EXCHANGE_AUDIENCES}",
         "similarity_percentage": 15,
-        "chunk_limit": 10,
+        "chunk_limit": 20,
         "timeout": 60,
         "arc_retrieval": true
       }
@@ -61,8 +61,8 @@
         "classification_context": "${CLIENT_CLASSIFICATION_CONTEXT}",
         "language": "en",
         "auth_audience": "${TOKEN_EXCHANGE_AUDIENCES}",
-        "similarity_percentage": 40,
-        "chunk_limit": 15,
+        "similarity_percentage": 15,
+        "chunk_limit": 20,
         "timeout": 30
       }
     }
@@ -75,8 +75,8 @@
       "classification_context": "sop",
       "language": "en",
       "auth_audience": "${TOKEN_EXCHANGE_AUDIENCES}",
-      "similarity_percentage": 50,
-      "chunk_limit": 10,
+      "similarity_percentage": 15,
+      "chunk_limit": 20,
       "timeout": 30
     }
   },
@@ -88,8 +88,8 @@
       "classification_context": "sop",
       "language": "en",
       "auth_audience": "${TOKEN_EXCHANGE_AUDIENCES}",
-      "similarity_percentage": 50,
-      "chunk_limit": 10,
+      "similarity_percentage": 15,
+      "chunk_limit": 20,
       "timeout": 30
     }
   }
