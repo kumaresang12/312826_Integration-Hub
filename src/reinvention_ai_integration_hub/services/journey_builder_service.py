@@ -583,8 +583,8 @@ class JourneyBuilderService:
                                 subject_token=subject_token,
                                 transaction_id=transaction_id,
                                 product_caller=product_caller,
+                                tenant_config=tenant_config,
                             )
-                            tenant_config=tenant_config,
                         )
                         if _chat_doc_context:
                             logger.info(
