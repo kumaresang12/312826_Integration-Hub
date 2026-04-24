@@ -1255,7 +1255,7 @@ Respond with ONLY one word: MATCH or NO_MATCH
             ]
         )
 
-        prompt = f"""You are condensing a project phase into {min_steps}-{max_steps} high-level steps.
+        prompt = f"""You are condensing a project phase into {min_steps}-{max_steps} high-level steps grouped into sub-phases.
 
 Phase: {phase_name}
 Original steps ({len(steps)} total):
@@ -1263,13 +1263,15 @@ Original steps ({len(steps)} total):
 
 Instructions:
 1. Group related steps into {min_steps}-{max_steps} high-level steps
-2. Each condensed step should represent a logical grouping of activities
-3. Use clear, action-oriented step names (3-5 words)
-4. Keep descriptions to 2 sentences max
+2. Assign each step a SubPhase name (2-3 SubPhases per phase, each with 1-3 steps)
+3. SubPhase names MUST be short (1-3 words) and MUST NOT repeat the Phase name
+4. Each condensed step should represent a logical grouping of activities
+5. Use clear, action-oriented step names (3-5 words)
+6. Keep descriptions to 2 sentences max
 
 Return ONLY a JSON array, no other text:
 [
-  {{"stepName": "Step Name Here", "description": "Two sentence description."}},
+  {{"subPhase": "SubPhase Name", "stepName": "Step Name Here", "description": "Two sentence description."}},
   ...
 ]"""
 
@@ -1282,6 +1284,7 @@ Return ONLY a JSON array, no other text:
             )
             return [
                 {
+                    "subPhase": "",
                     "stepName": s.get("stepName", ""),
                     "description": s.get("stepDescription", "")[:200],
                 }
@@ -1310,6 +1313,7 @@ Return ONLY a JSON array, no other text:
         # Fallback
         return [
             {
+                "subPhase": "",
                 "stepName": s.get("stepName", ""),
                 "description": s.get("stepDescription", "")[:200],
             }
@@ -1371,6 +1375,7 @@ Return ONLY a JSON array, no other text:
                     {
                         "Step No.": f"Step: {step_num}",
                         "Phase": phase_name,
+                        "SubPhase": step.get("subPhase", ""),
                         "Step Name": step.get("stepName", f"Step {step_num}"),
                         "Description": step.get("description", ""),
                         "Pre-Requisite": (
@@ -1460,6 +1465,7 @@ Return ONLY a JSON array, no other text:
                                 {
                                     "Step No.": f"Step: {step_num}",
                                     "Phase": phase_name,
+                                    "SubPhase": "",
                                     "Step Name": step.get("stepName", ""),
                                     "Description": step.get("stepDescription", "")[
                                         :200
