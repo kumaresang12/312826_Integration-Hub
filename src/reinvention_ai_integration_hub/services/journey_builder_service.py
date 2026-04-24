@@ -52,6 +52,7 @@ from services.context_builder_service import (
     get_context_builder_service,
 )
 from services.document_processor import DocumentProcessor
+from services.document_retrieval_service import get_document_retrieval_service
 from services.form_metadata_extractor import FormMetadataExtractor
 from services.planning_service import PlanningService, WorkflowNotFoundError
 from reinvention_ai_integration_hub.repositories.sqlalchemy_workflow_repository import (
@@ -539,6 +540,48 @@ class JourneyBuilderService:
                         yield f"data: {json.dumps({'type': 'content', 'content': err_msg})}\n\n"
                         yield "data: [DONE]\n\n"
                         return
+
+            # ── Auto-classify mode from prompt content ───────────────────────
+            # In an ongoing agent conversation (any prior assistant message exists)
+            # the user is replying to the agent — skip classification and keep
+            # AGENT mode.  Mode switches from agent→ask must come from the UI
+            # toggle, not from auto-detection of a mid-conversation message.
+            # For a fresh conversation or when the UI is already in ask mode,
+            # run the LLM classifier so ask→agent switching still works.
+            _ui_ask_mode = getattr(request, "ask_mode", False)
+            _is_ongoing_agent_conv = (
+                not _ui_ask_mode
+                and any(m.role == "assistant" for m in request.messages)
+            )
+            if _is_ongoing_agent_conv:
+                _detected_mode = "AGENT"
+                logger.info(
+                    "[MODE_CLASSIFIER] Ongoing agent conversation — skipping LLM classification, keeping AGENT (tenant=%s)",
+                    tenant_id,
+                )
+            else:
+                _detected_mode = await get_document_retrieval_service().resolve_interaction_mode(
+                    request.messages, tenant_config
+                )
+
+            request.ask_mode = (_detected_mode == "ASK")
+            logger.info(
+                "[MODE_CLASSIFIER] Mode resolved: ui=%s → detected=%s (tenant=%s)",
+                "ask" if _ui_ask_mode else "agent",
+                "ask" if request.ask_mode else "agent",
+                tenant_id,
+            )
+            if request.ask_mode != _ui_ask_mode:
+                _mode_override_event = {
+                    "type": "event",
+                    "eventName": "mode_override",
+                    "data": {
+                        "ui_mode": "ask" if _ui_ask_mode else "agent",
+                        "detected_mode": "ask" if request.ask_mode else "agent",
+                        "reason": "prompt_classification",
+                    },
+                }
+                yield f"data: {json.dumps(_mode_override_event)}\n\n"
 
             # ── Ask Mode: simple Q&A from enterprise memory ──────────────────
             # When ask_mode=True the entire journey planning pipeline is bypassed.

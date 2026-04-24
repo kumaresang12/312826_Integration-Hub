@@ -6229,6 +6229,28 @@
               if (currentAssistantMessage) { currentAssistantMessage.appendChild(bar); chatContainer.scrollTop = chatContainer.scrollHeight; }
               continue;
             }
+
+            if (eventName === 'mode_override') {
+              const evData = json.data || {};
+              const detectedMode = evData.detected_mode || 'agent';
+              const uiMode = evData.ui_mode || currentChatMode;
+              log(`[MODE_OVERRIDE] Server detected '${detectedMode}' (was '${uiMode}') — switching UI mode`, 'event');
+              // Switch the UI toggle without triggering the greeting side-effect
+              // (the stream is already in-flight so we update state silently).
+              currentChatMode = detectedMode;
+              document.querySelectorAll('#chat-mode-toggle .mode-btn').forEach(btn => {
+                btn.classList.toggle('active', btn.dataset.mode === detectedMode);
+              });
+              const badge = document.getElementById('chat-mode-badge');
+              if (badge) {
+                badge.className = 'chat-mode-indicator ' + detectedMode;
+                badge.textContent = detectedMode === 'ask' ? 'Ask' : 'Agent';
+              }
+              if (modeText) {
+                modeText.textContent = detectedMode === 'ask' ? 'Ask Mode' : 'Agent Mode';
+              }
+              continue;
+            }
           }
         }
 
@@ -7110,6 +7132,28 @@ ${toolOutput}
 
                 // DEBUG: Log all SSE events to console
                 //console.log('🔔 SSE Event:', json.type, json);
+
+                // ── mode_override: switch UI toggle when backend reclassifies ask↔agent ──
+                // Handled BEFORE the switch so no case-routing issues can interfere.
+                if (json.type === 'event' && json.eventName === 'mode_override') {
+                  const _moData = json.data || {};
+                  const _detectedMode = _moData.detected_mode || 'agent';
+                  const _uiMode = _moData.ui_mode || currentChatMode;
+                  log(`[MODE_OVERRIDE] Server detected '${_detectedMode}' (was '${_uiMode}') — switching UI mode`, 'event');
+                  currentChatMode = _detectedMode;
+                  document.querySelectorAll('#chat-mode-toggle .mode-btn').forEach(function(btn) {
+                    btn.classList.toggle('active', btn.dataset.mode === _detectedMode);
+                  });
+                  const _modeBadge = document.getElementById('chat-mode-badge');
+                  if (_modeBadge) {
+                    _modeBadge.className = 'chat-mode-indicator ' + _detectedMode;
+                    _modeBadge.textContent = _detectedMode === 'ask' ? 'Ask' : 'Agent';
+                  }
+                  if (modeText) {
+                    modeText.textContent = _detectedMode === 'ask' ? 'Ask Mode' : 'Agent Mode';
+                  }
+                  continue;
+                }
 
                 // ✅ Handle different event types from StreamResponseBuilder
                 switch (json.type) {

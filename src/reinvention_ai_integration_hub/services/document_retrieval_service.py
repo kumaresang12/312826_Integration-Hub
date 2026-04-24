@@ -347,6 +347,115 @@ class DocumentRetrievalService:
             logger.error("[ASK_MODE_INTENT] Error: %s", e, exc_info=True)
             return self._fallback_search_query(messages)
 
+    async def resolve_interaction_mode(
+        self,
+        messages: List[ChatMessage],
+        tenant_config: Optional["TenantConfig"] = None,
+    ) -> str:
+        """Classify the user's prompt as 'ASK' or 'AGENT' using an LLM call.
+
+        Returns:
+            'ASK' for information/Q&A requests.
+            'AGENT' for workflow/journey creation/execution requests.
+            Defaults to 'AGENT' on any failure.
+        """
+        if not messages:
+            return "AGENT"
+
+        from prompts.mode_classifier import MODE_CLASSIFIER_PROMPT
+
+        turns: list[str] = []
+        for msg in messages:
+            if msg.content:
+                content = (
+                    msg.content
+                    if isinstance(msg.content, str)
+                    else " ".join(
+                        b.get("text", "") for b in msg.content if isinstance(b, dict)
+                    )
+                ).strip()[:500]
+                if content:
+                    role_label = "User" if msg.role == "user" else "Assistant"
+                    turns.append(f"[{role_label}] {content}")
+
+        if not turns:
+            return "AGENT"
+
+        last_assistant_content = next(
+            (t[len("[Assistant] "):] for t in reversed(turns) if t.startswith("[Assistant]")),
+            None,
+        )
+        last_user_content = next(
+            (t[len("[User] "):] for t in reversed(turns) if t.startswith("[User]")),
+            None,
+        )
+
+        # If the last assistant message was a plain-text question the user's
+        # reply is structurally an answer — keep AGENT mode without calling LLM.
+        if last_assistant_content and last_user_content:
+            if "?" in last_assistant_content:
+                logger.info(
+                    "[MODE_CLASSIFIER] Last assistant message was a question — keeping AGENT mode"
+                )
+                return "AGENT"
+
+        conversation_text = "\n".join(turns[-10:])
+        prompt = MODE_CLASSIFIER_PROMPT.format(conversation=conversation_text)
+
+        logger.info("[MODE_CLASSIFIER] Classifying mode for %d turn(s)", len(turns))
+
+        try:
+            litellm_url, litellm_api_key = self._get_litellm_config(tenant_config)
+            url = f"{litellm_url}/chat/completions"
+            headers = {"Content-Type": "application/json"}
+            if litellm_api_key:
+                headers["Authorization"] = f"Bearer {litellm_api_key}"
+
+            payload = {
+                "model": self.summarization_model,
+                "messages": [{"role": "user", "content": prompt}],
+                "max_tokens": 10,
+                "temperature": 0.0,
+            }
+
+            loop = asyncio.get_event_loop()
+            response = await loop.run_in_executor(
+                None,
+                lambda: requests.post(url, json=payload, headers=headers, timeout=15),
+            )
+
+            if response.status_code != 200:
+                logger.warning(
+                    "[MODE_CLASSIFIER] LLM call failed: %d — defaulting to AGENT",
+                    response.status_code,
+                )
+                return "AGENT"
+
+            result = response.json()
+            output = (
+                result.get("choices", [{}])[0]
+                .get("message", {})
+                .get("content", "")
+                .strip()
+                .upper()
+            )
+
+            if output in ("ASK", "AGENT"):
+                logger.info("[MODE_CLASSIFIER] Detected mode: %s", output)
+                return output
+
+            logger.warning(
+                "[MODE_CLASSIFIER] Unexpected LLM output '%s' — defaulting to AGENT",
+                output,
+            )
+            return "AGENT"
+
+        except Exception as e:
+            logger.error(
+                "[MODE_CLASSIFIER] Error: %s — defaulting to AGENT", e, exc_info=True
+            )
+            return "AGENT"
+
     def _fallback_search_query(self, messages: List[ChatMessage]) -> str:
         """
         Fallback method to create search query from user messages
