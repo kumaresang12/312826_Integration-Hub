@@ -587,6 +587,12 @@ Respond with ONLY one word: MATCH or NO_MATCH
         total_chunks = 0
         source_names: list[str] = []
 
+        # Raw Method1 artifacts preserved for AskSession persistence.
+        # These are NOT truncated — they are the full artifacts from EM.
+        _full_sa_plan: list[dict] = []
+        _full_chunks: list[dict] = []
+        _selected_sa: str | None = None
+
         parts: list[str] = ["[ASK MODE CONTEXT START]"]
         char_budget = self._config.max_context_chars
         chars_used = 0
@@ -603,14 +609,104 @@ Respond with ONLY one word: MATCH or NO_MATCH
             parts.append(source_header)
             chars_used += len(source_header)
 
-            # --- Method One: use synthesized LLM response as primary context ---
-            if result.method_one_retrieval and result.llm_response:
+            # --- Method One: inject structured sa_plan steps as primary context ---
+            # Planning mode runs expensive per-phase LLM synthesis; Ask Mode does
+            # not need that — we format the sa_plan directly so the LLM has rich
+            # material (phases, step names, descriptions, deliverables) to answer
+            # detailed questions.  The brief llm_response blurb is kept as a
+            # preamble so context is still grounded if sa_plan is absent.
+            if result.method_one_retrieval:
                 all_similarities.append(100.0)
-                trimmed = result.llm_response.strip()[: char_budget - chars_used]
-                if trimmed:
-                    parts.append(trimmed)
-                    chars_used += len(trimmed)
                 total_chunks += len(result.chunks)
+
+                # Preserve raw Method1 artifacts for session follow-up drilling.
+                if result.sa_plan and not _full_sa_plan:
+                    _full_sa_plan = list(result.sa_plan)
+                if result.selected_sa and not _selected_sa:
+                    _selected_sa = result.selected_sa
+                _full_chunks.extend(result.chunks)
+
+                sa_name = result.selected_sa or "Standard Approach"
+
+                # Preamble: brief EM summary (if present)
+                if result.llm_response:
+                    preamble = f"Overview: {result.llm_response.strip()}"
+                    trimmed = preamble[: char_budget - chars_used]
+                    if trimmed:
+                        parts.append(trimmed)
+                        chars_used += len(trimmed)
+
+                # Structured plan: group steps by phase and emit each step
+                if result.sa_plan and chars_used < char_budget:
+                    parts.append(f"\nSolution Area: {sa_name}")
+                    chars_used += len(sa_name) + 20
+
+                    phase_groups: dict[str, list[dict]] = {}
+                    for step in result.sa_plan:
+                        phase = (
+                            step.get("phase")
+                            or step.get("Phase")
+                            or "General"
+                        )
+                        phase_groups.setdefault(phase, []).append(step)
+
+                    for phase_name, steps in phase_groups.items():
+                        if chars_used >= char_budget:
+                            break
+                        phase_header = f"\nPhase: {phase_name}"
+                        parts.append(phase_header)
+                        chars_used += len(phase_header)
+
+                        for step in steps:
+                            if chars_used >= char_budget:
+                                break
+                            step_name = (
+                                step.get("stepName")
+                                or step.get("step_name")
+                                or step.get("name")
+                                or step.get("Step Name")
+                                or ""
+                            )
+                            step_desc = (
+                                step.get("stepDescription")
+                                or step.get("step_description")
+                                or step.get("description")
+                                or step.get("Description")
+                                or ""
+                            )
+                            deliverables = (
+                                step.get("deliverables")
+                                or step.get("Deliverables")
+                                or ""
+                            )
+                            duration = (
+                                step.get("duration")
+                                or step.get("Duration")
+                                or ""
+                            )
+
+                            step_lines = [f"  - {step_name}"]
+                            if step_desc:
+                                step_lines.append(f"    Description: {step_desc}")
+                            if deliverables:
+                                if isinstance(deliverables, list):
+                                    deliverables = "; ".join(str(d) for d in deliverables)
+                                step_lines.append(f"    Deliverables: {deliverables}")
+                            if duration:
+                                step_lines.append(f"    Duration: {duration}")
+
+                            step_text = "\n".join(step_lines)
+                            trimmed = step_text[: char_budget - chars_used]
+                            parts.append(trimmed)
+                            chars_used += len(trimmed)
+
+                logger.info(
+                    "[ASK_MODE] Method1 plan formatted — sa=%s phases=%d steps=%d chars_used=%d",
+                    sa_name,
+                    len(phase_groups) if result.sa_plan else 0,
+                    len(result.sa_plan) if result.sa_plan else 0,
+                    chars_used,
+                )
 
             # --- ARC: use companion_summary from entity results ---
             elif result.entities:
@@ -632,6 +728,7 @@ Respond with ONLY one word: MATCH or NO_MATCH
                         chars_used += len(trimmed)
 
                 total_chunks += len(result.chunks)
+                _full_chunks.extend(result.chunks)
 
             # --- Fallback: raw chunks when no ARC entities present ---
             else:
@@ -663,6 +760,8 @@ Respond with ONLY one word: MATCH or NO_MATCH
                         parts.append(trimmed)
                         chars_used += len(trimmed)
 
+                _full_chunks.extend(result.chunks)
+
             parts.append(f"--- End Source: {result.source_name} ---")
 
         parts.append("[ASK MODE CONTEXT END]")
@@ -677,12 +776,15 @@ Respond with ONLY one word: MATCH or NO_MATCH
 
         logger.info(
             "[ASK_MODE] Context ready — %d source(s), %d chunks, %d chars, "
-            "avg_similarity=%.1f%%, max_similarity=%.1f%%",
+            "avg_similarity=%.1f%%, max_similarity=%.1f%%"
+            " | sa_plan_steps=%d selected_sa=%s",
             len(results),
             total_chunks,
             len(formatted),
             avg_sim,
             max_sim,
+            len(_full_sa_plan),
+            _selected_sa,
         )
         return AskModeResult(
             formatted_context=formatted,
@@ -692,6 +794,9 @@ Respond with ONLY one word: MATCH or NO_MATCH
             max_similarity=max_sim,
             total_chunks=total_chunks,
             source_names=source_names,
+            full_sa_plan=_full_sa_plan,
+            full_chunks=_full_chunks,
+            selected_sa=_selected_sa,
         )
 
     # -- conversational message detection ------------------------------------

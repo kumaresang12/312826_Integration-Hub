@@ -317,3 +317,19 @@ class AskModeResult(BaseModel):
     max_similarity: float = 0.0
     total_chunks: int = 0
     source_names: list[str] = Field(default_factory=list)
+
+    # Raw Method1 artifacts preserved for Ask session persistence and
+    # step/phase follow-up drilling.  Not injected into the prompt directly;
+    # the AskSession layer selects the relevant slice per turn.
+    full_sa_plan: list[dict[str, Any]] = Field(
+        default_factory=list,
+        description="Raw Method1 sa_plan steps (uncompressed).",
+    )
+    full_chunks: list[dict[str, Any]] = Field(
+        default_factory=list,
+        description="All retrieved chunks before prompt-assembly truncation.",
+    )
+    selected_sa: str | None = Field(
+        default=None,
+        description="Method1 solution area selected for this retrieval.",
+    )

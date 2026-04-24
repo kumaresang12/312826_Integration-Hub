@@ -35,6 +35,7 @@ from helpers.event_builder import EventBuilder, TaskResponse, TaskType
 from helpers.metadata_builder import MetadataBuilder
 from helpers.stream_response_builder import StreamResponseBuilder, stream_summarize_thinking
 from helpers.request_activity_log import RequestActivityLog, ActivityCategory
+from services.ask_session import get_ask_session_store
 from models.chat_completion import (
     AgenticState,
     ChatCompletionRequest,
@@ -161,6 +162,10 @@ class JourneyBuilderService:
         # Keyed by (tenant_id, conversation_id) to isolate concurrent Canvas sessions
         # on the same tenant from each other.
         self._active_planning_workflows: dict[tuple[str, str | None], str] = {}
+
+        # Ask Mode session store — per-chat refinement context persisted across
+        # up to 3 Ask turns.  Read by Planning Mode for handoff enrichment.
+        self._ask_sessions = get_ask_session_store()
 
         # Initialize workflow repository (Postgres) once and reuse across requests.
         try:
@@ -445,6 +450,20 @@ class JourneyBuilderService:
                 import time as _ask_time
 
                 _ask_start = _ask_time.time()
+                # Per-request activity log — collects facts from services for
+                # the thinking summarizer (EM retrieval, model routing, etc.)
+                _activity_log = RequestActivityLog()
+                from helpers.event_bus import EventBus
+                EventBus.setup_request(_activity_log)
+                # Capture the user's intent as the first log entry so the
+                # summarizer can anchor the narrative on the actual request.
+                _last_user_msg = next(
+                    (m.content for m in reversed(request.messages) if m.role == "user"), ""
+                ) or ""
+                EventBus.publish(
+                    ActivityCategory.REQUEST_INTENT,
+                    _last_user_msg[:80].strip(),
+                )
                 logger.info("[ASK_MODE] Ask mode activated for tenant=%s", tenant_id)
 
                 model_from_env = os.getenv("CHAT_MODEL", "auto")
@@ -472,6 +491,48 @@ class JourneyBuilderService:
                     "[ASK_MODE] ask_mode.md skill injected — %d chars",
                     len(_ask_skill),
                 )
+
+                # ── Ask Session: reset command handling ───────────────────
+                _ask_chat_id = request.chat_id
+                _ask_conv_id = getattr(request, "conversation_id", None)
+                _reset_phrases = ("reset ask context", "clear ask context", "start over ask")
+                if any(_last_user_msg.lower().strip().startswith(p) for p in _reset_phrases):
+                    self._ask_sessions.reset(tenant_id, _ask_chat_id, _ask_conv_id)
+                    logger.info("[ASK_SESSION] Session reset by user request for tenant=%s", tenant_id)
+                    _reset_rb = StreamResponseBuilder(
+                        tenant_id=tenant_id,
+                        transaction_id=transaction_id,
+                        product_caller=product_caller,
+                        model=request.model,
+                        chat_id=request.chat_id,
+                    )
+                    yield _reset_rb.build_stream_start_event()
+                    _reset_msg = "Ask Mode context has been cleared. Feel free to start a new line of questions."
+                    yield f"data: {json.dumps({'type': 'content', 'content': _reset_msg})}\n\n"
+                    yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='ask_mode', task_response='complete', total_time_ms=0, total_chunks=1, total_characters=len(_reset_msg)))}\n\n"
+                    yield "data: [DONE]\n\n"
+                    return
+
+                # ── Ask Session: look up or create session for this chat ──
+                _ask_session = self._ask_sessions.get_or_create(
+                    tenant_id, _ask_chat_id, _ask_conv_id
+                )
+                logger.info(
+                    "[ASK_SESSION] Session key — chat_id=%s conv_id=%s session=%s",
+                    _ask_chat_id,
+                    _ask_conv_id,
+                    _ask_session.chat_key if _ask_session else "None (no stable key)",
+                )
+                _session_has_prior_turns = (
+                    _ask_session is not None and len(_ask_session.turns) > 0
+                )
+                if _session_has_prior_turns:
+                    logger.info(
+                        "[ASK_SESSION] Resuming session for tenant=%s turns=%d sa_history=%s",
+                        tenant_id,
+                        len(_ask_session.turns),
+                        _ask_session.selected_sa_history,
+                    )
 
                 _ask_result = await self._context_builder.build_ask_mode_context(
                     messages=request.messages,
@@ -555,6 +616,16 @@ class JourneyBuilderService:
                         _ask_result.avg_similarity,
                         _ask_result.max_similarity,
                     )
+                    # ── Ask Session: inject step-specific detail when user
+                    # references a known step/phase from a prior Ask turn ──
+                    if _session_has_prior_turns and _ask_session is not None:
+                        _step_ctx = _ask_session.find_step_context(_last_user_msg)
+                        if _step_ctx:
+                            DocumentProcessor.inject_journey_context(request, _step_ctx)
+                            logger.info(
+                                "[ASK_SESSION] Step detail injected for follow-up: %d chars",
+                                len(_step_ctx),
+                            )
                 elif not _search_tried:
                     logger.info(
                         "[ASK_MODE] No search attempted (greeting/short message) — "
@@ -615,6 +686,24 @@ class JourneyBuilderService:
                             try:
                                 _data = json.loads(_data_str)
                                 _formatted = _response_builder.format_for_client(_data)
+
+                                _pending_thinking = (
+                                    _response_builder.get_pending_thinking_summary()
+                                )
+                                if _pending_thinking:
+                                    async for _summary_chunk in stream_summarize_thinking(
+                                        _pending_thinking,
+                                        litellm_base_url=tenant_config.litellm_proxy_url,
+                                        api_key=tenant_config.litellm_api_key or "",
+                                        activity_entries=_activity_log.drain(),
+                                    ):
+                                        yield _response_builder.format_sse_event(
+                                            {
+                                                "type": "reasoning_content",
+                                                "content": _summary_chunk,
+                                            }
+                                        )
+
                                 if _formatted:
                                     for _sse in _response_builder.buffer_content_event(
                                         _formatted
@@ -630,6 +719,28 @@ class JourneyBuilderService:
                         exc_info=True,
                     )
 
+                if (
+                    _response_builder.context.thinking_display_mode == "summarized"
+                    and _response_builder.context.raw_thinking_buffer
+                    and not _response_builder.context.thinking_complete
+                ):
+                    _response_builder.context.thinking_complete = True
+
+                _pending_final_thinking = _response_builder.get_pending_thinking_summary()
+                if _pending_final_thinking:
+                    async for _summary_chunk in stream_summarize_thinking(
+                        _pending_final_thinking,
+                        litellm_base_url=tenant_config.litellm_proxy_url,
+                        api_key=tenant_config.litellm_api_key or "",
+                        activity_entries=_activity_log.drain(),
+                    ):
+                        yield _response_builder.format_sse_event(
+                            {
+                                "type": "reasoning_content",
+                                "content": _summary_chunk,
+                            }
+                        )
+
                 for _flush in _response_builder.flush_content_buffer():
                     yield _flush
 
@@ -640,6 +751,18 @@ class JourneyBuilderService:
                     len(_full),
                     _elapsed,
                 )
+
+                # ── Ask Session: persist this turn's Method1 artifacts ───
+                if _ask_session is not None and _ask_result.has_context and _ask_result.search_attempted:
+                    _ask_session.add_turn(
+                        user_prompt=_last_user_msg[:300],
+                        ask_result=_ask_result,
+                    )
+                    logger.info(
+                        "[ASK_SESSION] Turn persisted — total_turns=%d sa=%s",
+                        len(_ask_session.turns),
+                        _ask_result.selected_sa,
+                    )
 
                 yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='ask_mode', task_response='complete', total_time_ms=_elapsed, total_chunks=1, total_characters=len(_full)))}\n\n"
                 yield "data: [DONE]\n\n"
@@ -1752,7 +1875,33 @@ class JourneyBuilderService:
                 await self._process_documents(request, tenant_config, subject_token)
                 self._inject_passthrough_prompt(request)
 
-                # Stream LLM response through StreamResponseBuilder.
+                # ── Ask→Planning handoff: if the user explored via Ask Mode ─
+                # in this chat before starting a planning journey, inject a  ─
+                # compact summary of what was already refined.               ─
+                # Planning behavior is UNCHANGED when no Ask session exists.  ─
+                _planning_chat_id = request.chat_id
+                _planning_conv_id = getattr(request, "conversation_id", None)
+                logger.info(
+                    "[ASK_SESSION] Planning handoff lookup — chat_id=%s conv_id=%s store_keys=%s",
+                    _planning_chat_id,
+                    _planning_conv_id,
+                    list(self._ask_sessions._sessions.keys()),
+                )
+                _ask_handoff_session = self._ask_sessions.get(
+                    tenant_id,
+                    _planning_chat_id,
+                    _planning_conv_id,
+                )
+                if _ask_handoff_session is not None:
+                    _handoff_block = _ask_handoff_session.build_handoff_block()
+                    if _handoff_block:
+                        DocumentProcessor.inject_journey_context(request, _handoff_block)
+                        logger.info(
+                            "[ASK_SESSION] Handoff block injected into Planning \u2014 "
+                            "turns=%d, sa_history=%s",
+                            len(_ask_handoff_session.turns),
+                            _ask_handoff_session.selected_sa_history,
+                        )
                 # Re-planning (inline plan modification) disables MCP tools: the LLM
                 # only needs the existing plan in conversation context to revise JSON.
                 # Injecting 21 tools allows LiteLLM to make server-side tool-call
