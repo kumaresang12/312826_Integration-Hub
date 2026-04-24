@@ -101,10 +101,14 @@ _FILE_SCHEMA_FORMATS: set[str] = {
 
 def _is_file_property(prop_name: str, prop_schema: dict) -> bool:
     """Return True if the property looks like a file/binary upload field."""
+    # Scalar types can never be file uploads — skip all further checks.
+    prop_type = str(prop_schema.get("type", "")).lower()
+    if prop_type in {"boolean", "bool", "integer", "number"}:
+        return False
+
     name_lower = prop_name.lower()
     if any(fp in name_lower for fp in _FILE_PARAM_NAMES):
         return True
-    prop_type = str(prop_schema.get("type", "")).lower()
     if prop_type in _FILE_PARAM_TYPES:
         return True
     prop_format = str(prop_schema.get("format", "")).lower()
