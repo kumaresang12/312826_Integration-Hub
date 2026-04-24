@@ -459,6 +459,7 @@ class MCPConnector:
 
         payload.pop("agentic_mode", None)
         payload.pop("journey_builder_mode", None)
+        payload.pop("ask_mode", None)
         payload.pop("planning_mode", None)
         payload.pop("chat_id", None)
         payload.pop("conversation_id", None)  # IH-internal field — not a valid LiteLLM/Bedrock param
