@@ -16,7 +16,7 @@ from datetime import datetime
 from enum import Enum
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 # ---------------------------------------------------------------------------
 # Enums
@@ -131,6 +131,8 @@ class Workflow(BaseModel):
     Top-level workflow entity.  Holds state machine position + the current plan.
     Stage A: in-memory only.  Stage B+: persisted to DB.
     """
+
+    model_config = ConfigDict(use_enum_values=True)
 
     id: str = Field(default_factory=lambda: f"wf-{uuid.uuid4().hex[:12]}")
     tenant_id: str

@@ -83,6 +83,17 @@ logger.info("Journey Builder skill loaded from skills/journey_builder.md")
 logger.info(f"Skill size: {len(MCP_PASSTHROUGH_PROMPT)} characters")
 
 
+def _wf_state_val(state) -> str:
+    """Safely extract the string value from a WorkflowState enum or plain str.
+
+    Pydantic v2 with ``use_enum_values=True`` stores enum fields as plain
+    strings after round-tripping through the repository. This helper handles
+    both cases so callers never crash with ``'str' object has no attribute
+    'value'``.
+    """
+    return state.value if isinstance(state, WorkflowState) else str(state)
+
+
 def _build_agent_assignment_hint(payload: dict) -> str:
     """Build a human-readable agent-assignment line for the thinking panel.
 
@@ -552,13 +563,18 @@ class JourneyBuilderService:
 
                 # Single unified LLM call classifies the user's intent.
                 _unified: UnifiedIntentResult | None = None
-                if _approval_wf_state == WorkflowState.THINKING:
+                # _approval_wf_state may be a WorkflowState enum OR a plain str
+                # (Pydantic v2 use_enum_values=True stores it as str after reload).
+                _approval_wf_state_val = (
+                    _approval_wf_state.value
+                    if isinstance(_approval_wf_state, WorkflowState)
+                    else _approval_wf_state
+                )
+                if _approval_wf_state_val == WorkflowState.THINKING.value:
                     _unified = await self._classify_intent(
                         request,
                         tenant_config,
-                        workflow_state=(
-                            _approval_wf_state.value if _approval_wf_state else None
-                        ),
+                        workflow_state=_approval_wf_state_val,
                     )
 
                 approval_intent: str | None = None
@@ -667,7 +683,7 @@ class JourneyBuilderService:
                                 if current_wf.state != WorkflowState.THINKING:
                                     err_text = (
                                         f"Cannot approve workflow `{workflow_id}` while in "
-                                        f"state `{current_wf.state.value}`. "
+                                        f"state `{_wf_state_val(current_wf.state)}`. "
                                         "The workflow must be in THINKING state to approve."
                                     )
                                     yield f"data: {json.dumps({'type': 'content', 'content': err_text})}\n\n"
@@ -710,7 +726,7 @@ class JourneyBuilderService:
                                 # Emit planning_approved event (standard envelope).
                                 _pa_data: dict = {
                                     "workflow_id": workflow_id,
-                                    "state": wf.state.value,
+                                    "state": _wf_state_val(wf.state),
                                 }
                                 if execution_payload:
                                     _pa_data["execution_payload"] = execution_payload
@@ -813,9 +829,9 @@ class JourneyBuilderService:
                         except (InvalidTransitionError, HubInvalidTransitionError):
                             current_state = "unknown"
                             try:
-                                current_state = _planning_svc.get_workflow(
-                                    workflow_id
-                                ).state.value
+                                current_state = _wf_state_val(
+                                        _planning_svc.get_workflow(workflow_id).state
+                                    )
                             except Exception:
                                 pass
                             err_text = (
@@ -863,7 +879,7 @@ class JourneyBuilderService:
                                     await self._classify_intent(
                                         request,
                                         tenant_config,
-                                        workflow_state=_exec_guard_wf.state.value,
+                                        workflow_state=_wf_state_val(_exec_guard_wf.state),
                                     )
                                 )
                             )
@@ -1413,23 +1429,25 @@ class JourneyBuilderService:
                     return
 
                 # ── Gate 2: Code Migration — first-time detection ─────────────────
-                # Detect the first standalone code migration query in this workflow
-                # (regardless of how many prior generic-chat turns there have been).
-                # On detection: mark the workflow as CODE_MIGRATION, persist a
-                # pre-built single-step execution payload assigned to migrator-001,
-                # and emit execution_payload_ready so the existing approval gate
-                # handles the user's confirmation on the next turn — unchanged.
+                # Detect the first construct-related query (code migration, green field,
+                # enhancements) in this workflow. On detection: mark the workflow as
+                # CODE_MIGRATION and fall through to the normal LLM planning path so
+                # the LLM generates a proper multi-phase plan using the journey_builder
+                # skill + construct static context. Agent matching runs as normal and
+                # assigns construct-builder-001 / construct-deployer-001 to the steps.
                 if wf.workflow_type != WorkflowType.CODE_MIGRATION:
                     _is_cm = await self._intent_detector.is_code_migration_query(
                         _last_user_msg, tenant_config
                     )
                     if _is_cm:
                         logger.info(
-                            "[CODE_MIGRATION] Code migration intent detected for workflow %s "
-                            "— flagging as CODE_MIGRATION and emitting pre-built execution payload.",
+                            "[CODE_MIGRATION] Code migration / construct intent detected for "
+                            "workflow %s — flagging as CODE_MIGRATION and continuing to LLM "
+                            "planning for an LLM-generated multi-phase plan.",
                             wf.id,
                         )
-                        # Persist the CODE_MIGRATION flag on the workflow
+                        # Persist the CODE_MIGRATION flag on the workflow so subsequent
+                        # turns are routed via Gate 1 above.
                         wf = wf.model_copy(
                             update={
                                 "workflow_type": WorkflowType.CODE_MIGRATION,
@@ -1437,119 +1455,7 @@ class JourneyBuilderService:
                             }
                         )
                         _planning_svc._save(wf)
-
-                        # Build a static single-step execution payload pre-assigned
-                        # to the migrator agent — no LLM agent-matching needed.
-                        # Schema MUST match _get_serialised_matches_hybrid() output so the
-                        # frontend can render the journey canvas card correctly:
-                        # phase, stepNumber, stepName, stepDescription, inferredSkills,
-                        # justification, agentMetadata (camelCase throughout).
-                        _cm_payload: dict = {
-                            "workflow_id": wf.id,
-                            "strategy": "direct-assignment",
-                            "model": "n/a",
-                            "matches": [
-                                {
-                                    "phase": "Execution",
-                                    "stepNumber": 1,
-                                    "stepName": "Code Generation & Transformation",
-                                    "stepDescription": (
-                                        "Autonomous code generation and transformation "
-                                        "handled by the Construct agent. Supports code "
-                                        "migration, green field implementation, and "
-                                        "project enhancements."
-                                    ),
-                                    "inferredSkills": ["code-migration", "green-field-implementation", "enhancements-evolution"],
-                                    "justification": (
-                                        "Code transformation request — "
-                                        "directly assigned to the Construct agent."
-                                    ),
-                                    "agentMetadata": {
-                                        "agentId": "construct-001",
-                                        "agentName": "Construct",
-                                        "agentType": "specialist",
-                                        "provider": "internal",
-                                        "description": (
-                                            "Specialist agent for autonomous code generation "
-                                            "and transformation. Handles code migration, "
-                                            "green field implementation, and enhancements."
-                                        ),
-                                        "runtime": {
-                                            "execution_mode": "agent",
-                                            "http_config": {
-                                                "url": "https://devops11.riai-le.accenture.com/riai/agent/construct",
-                                                "endpoint": "/api/construct",
-                                            },
-                                        },
-                                        "skills": [{"id": "code-migration", "name": "Code Migration"}, {"id": "green-field-implementation", "name": "Green Field Implementation"}, {"id": "enhancements-evolution", "name": "Enhancements & Evolution"}],
-                                        "tags": ["code-generation", "code-migration", "green-field", "enhancements", "specialist"],
-                                        "isActive": True,
-                                    },
-                                }
-                            ],
-                        }
-
-                        # Persist the payload so the approval gate can retrieve it
-                        _planning_svc.store_execution_payload(wf.id, _cm_payload)
-
-                        # Prepend a welcome greeting on Turn 1 (same rule as the
-                        # standard skill — RULE #0: welcome is mandatory on first response).
-                        _user_msg_count = sum(
-                            1 for _m in request.messages if _m.role == "user"
-                        )
-                        _welcome_prefix = (
-                            "Welcome! I'm excited to help you with your code migration.\n\n"
-                            if _user_msg_count <= 1
-                            else ""
-                        )
-
-                        # Brief user-facing acknowledgement
-                        _cm_intro = (
-                            f"{_welcome_prefix}"
-                            "I've identified this as a code generation or transformation task. 🛠️\n\n"
-                            "I'll assign the **Construct** agent to handle this autonomously. "
-                            "It can migrate code between languages, generate new projects from scratch, "
-                            "or enhance your existing codebase.\n\n"
-                            "Please confirm to proceed."
-                        )
-                        yield f"data: {json.dumps({'type': 'content', 'content': _cm_intro})}\n\n"
-
-                        # Emit awaiting_review_started with the conversation_title slug —
-                        # mirrors the normal FINAL plan path so the FE can name the
-                        # canvas file correctly ("Code Construction").
-                        _cm_slug = "code-construction"
-                        _cm_conv_title = self._sa_slug_to_title(_cm_slug)
-                        _cm_emitter = AgentActivityEmitter(workflow_id=wf.id)
-                        yield _cm_emitter.awaiting_review_started(
-                            message="Your Code Migration plan is ready for review",
-                            conversation_title=_cm_conv_title,
-                        )
-                        logger.info(
-                            "[CODE_MIGRATION] Workflow %s — awaiting_review_started emitted "
-                            "with conversation_title=%r",
-                            wf.id,
-                            _cm_conv_title,
-                        )
-
-                        # Emit execution_payload_ready — same event the normal approval
-                        # path emits, so the existing approval gate on the next turn
-                        # works without any changes.
-                        _ep_event = {
-                            "type": "event",
-                            "eventName": "execution_payload_ready",
-                            "eventStatus": "ready",
-                            "eventMessage": "Execution payload ready",
-                            "data": {
-                                "workflow_id": wf.id,
-                                "execution_payload": _cm_payload,
-                            },
-                        }
-                        yield f"data: {json.dumps(_ep_event)}\n\n"
-                        yield (
-                            f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='code_migration_detection', task_response='payload_ready', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(_cm_intro)))}\n\n"
-                        )
-                        yield "data: [DONE]\n\n"
-                        return
+                        # Fall through — normal LLM planning runs from here.
 
                 _emitter = AgentActivityEmitter(workflow_id=wf.id)
 
@@ -2697,7 +2603,7 @@ class JourneyBuilderService:
                 raise HTTPException(
                     status_code=409,
                     detail=(
-                        f"Workflow {workflow_id} is in state {wf.state.value}; "
+                        f"Workflow {workflow_id} is in state {_wf_state_val(wf.state)}; "
                         "must be APPROVED to execute."
                     ),
                 )

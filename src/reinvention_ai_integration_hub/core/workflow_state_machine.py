@@ -62,8 +62,9 @@ class InvalidTransitionError(Exception):
         self.from_state = from_state
         self.event = event
         self.allowed = allowed
+        _state_val = from_state.value if isinstance(from_state, WorkflowState) else str(from_state)
         super().__init__(
-            f"Cannot apply event '{event}' to workflow in state '{from_state.value}'. "
+            f"Cannot apply event '{event}' to workflow in state '{_state_val}'. "
             f"Allowed events from this state: {allowed or ['(none)']}"
         )
 
@@ -84,11 +85,20 @@ class WorkflowStateMachine:
         Apply *event* to *workflow* and return an updated workflow copy.
         Raises InvalidTransitionError if the event is not valid.
         """
-        allowed = self._allowed_events(workflow.state)
+        # Pydantic v2 with use_enum_values=True stores state as a plain str after
+        # round-tripping through the repository.  Coerce it back to WorkflowState
+        # so dict lookups and .value calls work correctly throughout this method.
+        current_state = (
+            workflow.state
+            if isinstance(workflow.state, WorkflowState)
+            else WorkflowState(workflow.state)
+        )
+
+        allowed = self._allowed_events(current_state)
 
         if event not in allowed:
             raise InvalidTransitionError(
-                from_state=workflow.state,
+                from_state=current_state,
                 event=event,
                 allowed=list(allowed.keys()),
             )
@@ -98,7 +108,7 @@ class WorkflowStateMachine:
         logger.info(
             "[STATE_MACHINE] Workflow %s: %s --[%s]--> %s",
             workflow.id,
-            workflow.state.value,
+            current_state.value,
             event,
             next_state.value,
         )
@@ -113,11 +123,21 @@ class WorkflowStateMachine:
 
     def can_transition(self, workflow: Workflow, event: str) -> bool:
         """Return True if *event* is valid in the workflow's current state."""
-        return event in self._allowed_events(workflow.state)
+        state = (
+            workflow.state
+            if isinstance(workflow.state, WorkflowState)
+            else WorkflowState(workflow.state)
+        )
+        return event in self._allowed_events(state)
 
     def allowed_events(self, workflow: Workflow) -> list[str]:
         """Return the list of event names valid right now."""
-        return list(self._allowed_events(workflow.state).keys())
+        state = (
+            workflow.state
+            if isinstance(workflow.state, WorkflowState)
+            else WorkflowState(workflow.state)
+        )
+        return list(self._allowed_events(state).keys())
 
     # ------------------------------------------------------------------
     # Internal helpers

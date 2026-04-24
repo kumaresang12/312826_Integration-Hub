@@ -1812,29 +1812,27 @@
     "is_active": true
   },
   {
-    "agent_id": "construct-001",
-    "agent_name": "Construct",
-    "display_name": "Construct",
+    "agent_id": "construct-builder-001",
+    "agent_name": "Construct Builder",
+    "display_name": "Construct Builder",
     "agent_type": "specialist",
     "provider": "internal",
-    "url": "https://devops11.riai-le.accenture.com/riai/agent/construct",
+    "url": "https://devops11.riai-le.accenture.com/riai/agent/construct-builder",
     "protocol_version": "1.0",
     "agent_card": {
-      "name": "Construct",
-      "description": "Specialist agent for autonomous code generation and transformation. Handles three core use cases: (1) Code Migration — transforming source code between languages/frameworks; (2) Green Field Implementation — generating complete codebases from scratch; (3) Enhancements & Evolution — enhancing or fixing code in existing projects.",
+      "name": "Construct Builder",
+      "description": "Specialist sub-agent responsible for code generation and transformation. Accepts a user query describing the desired code output along with optional input artefacts (files, folders, or a GitHub repository link). Produces generated or migrated code committed to a local Git repository.",
       "provider": "Internal",
-      "url": "https://devops11.riai-le.accenture.com/riai/agent/construct",
-      "version": "2.0.0",
-      "documentationUrl": "https://devops11.riai-le.accenture.com/riai/agent/construct/docs",
+      "url": "https://devops11.riai-le.accenture.com/riai/agent/construct-builder",
+      "version": "1.0.0",
+      "documentationUrl": "https://devops11.riai-le.accenture.com/riai/agent/construct-builder/docs",
       "model": {
         "name": "Claude 3.5 Sonnet",
         "version": "20241022",
         "type": "large-language-model",
         "contextWindow": 200000,
         "maxOutputTokens": 8192,
-        "supportedLanguages": [
-          "en"
-        ]
+        "supportedLanguages": ["en"]
       },
       "capabilities": {
         "streaming": true,
@@ -1842,78 +1840,23 @@
         "stateTransitionHistory": true
       },
       "authentication": {
-        "schemes": [
-          "Bearer"
-        ]
+        "schemes": ["Bearer"]
       },
-      "industry": [
-        "Technology",
-        "Finance",
-        "Healthcare",
-        "Retail",
-        "Manufacturing"
-      ],
-      "region": [
-        "us-east-1",
-        "eu-west-1"
-      ],
+      "industry": ["Technology", "Finance", "Healthcare", "Retail", "Manufacturing"],
+      "region": ["us-east-1", "eu-west-1"],
       "skills": [
         {
-          "id": "code-migration",
-          "name": "Code Migration",
-          "description": "Migrates entire codebases or individual components between languages (e.g. Java → Python), frameworks (e.g. Spring Boot → FastAPI, Angular → React), or platforms. Takes source code from an existing Git repository and generates equivalent code in the target language/framework.",
-          "inputModes": [
-            "text",
-            "file"
-          ],
-          "outputModes": [
-            "text",
-            "file"
-          ],
+          "id": "code-generation",
+          "name": "Code Generation",
+          "description": "Generates or transforms code based on a natural language prompt. Accepts an optional source — files, a local folder, or a GitHub repository link — and writes the output to a local Git repository.",
+          "inputModes": ["text", "file"],
+          "outputModes": ["file"],
           "examples": [
-            "Migrate this Java Spring Boot application to Python FastAPI",
-            "Convert this Angular project to React",
-            "Port this Node.js REST service to Go",
-            "Rewrite this Python 2 codebase to Python 3",
-            "Migrate this monolith to microservices"
-          ]
-        },
-        {
-          "id": "green-field-implementation",
-          "name": "Green Field Implementation",
-          "description": "Generates complete, production-ready codebases from scratch based on requirements. Creates a new Git repository and generates all necessary code without requiring a source project.",
-          "inputModes": [
-            "text"
-          ],
-          "outputModes": [
-            "file"
-          ],
-          "examples": [
-            "Build a complete REST API backend in Python with FastAPI",
-            "Generate a full React + TypeScript web application",
-            "Create a microservices architecture for order processing",
-            "Scaffold a complete Go service with all standard patterns",
-            "Build a full-stack application with React frontend and Node.js backend"
-          ]
-        },
-        {
-          "id": "enhancements-evolution",
-          "name": "Enhancements & Evolution",
-          "description": "Enhances, optimizes, or evolves existing codebases. Takes a Git repository as input and modifies code in-place to implement new features, fix bugs, or modernize stacks.",
-          "inputModes": [
-            "text",
-            "file"
-          ],
-          "outputModes": [
-            "text",
-            "file"
-          ],
-          "examples": [
-            "Add TypeScript support to this JavaScript project",
-            "Implement authentication in this API",
-            "Refactor this codebase for better performance",
-            "Add comprehensive unit tests to this module",
-            "Upgrade this legacy framework to the latest version"
+            "Build a REST API in Python from this OpenAPI spec",
+            "Migrate this Java Spring Boot project to Python FastAPI",
+            "Generate a React + TypeScript frontend from these wireframes",
+            "Scaffold a complete Go microservice from scratch",
+            "Convert this GitHub repo from Node.js to Go"
           ]
         }
       ]
@@ -1921,7 +1864,91 @@
     "runtime": {
       "http_config": {
         "method": "POST",
-        "endpoint": "/api/construct",
+        "endpoint": "/api/construct-builder",
+        "timeout_seconds": 600,
+        "headers": {
+          "Content-Type": "application/json"
+        }
+      }
+    },
+    "skills": [
+      { "id": "code-generation",           "name": "Code Generation",           "description": "Autonomously generates new code from a natural language prompt and commits to a local Git repository.",      "category": "engineering", "proficiency_level": "expert" },
+      { "id": "code-migration",             "name": "Code Migration",             "description": "Migrates an existing codebase to a target language or framework, producing fully migrated output committed to Git.", "category": "engineering", "proficiency_level": "expert" },
+      { "id": "green-field-implementation", "name": "Green Field Implementation", "description": "Scaffolds and builds a brand-new application or service from scratch based on a user specification.",              "category": "engineering", "proficiency_level": "expert" },
+      { "id": "enhancements-evolution",     "name": "Enhancements & Evolution",   "description": "Adds features, refactors, or evolves an existing codebase in-place based on enhancement requirements.",          "category": "engineering", "proficiency_level": "expert" },
+      { "id": "code-analysis",              "name": "Code Analysis",              "description": "Analyses source code structure, dependencies, and quality to inform migration or generation planning.",             "category": "engineering", "proficiency_level": "expert" }
+    ],
+    "supported_input_modes": ["text", "file"],
+    "supported_output_modes": ["file"],
+    "description": "Specialist agent for autonomous code generation, code migration, green-field implementation, and codebase enhancements. Accepts a prompt and optional source artefacts (files, folder, or GitHub link) and commits generated or migrated code to a local Git repository. Use for any step that produces, transforms, or evolves source code.",
+    "version": "1.0.0",
+    "tags": ["code-generation", "code-migration", "green-field", "enhancements", "engineering", "git", "autonomous-code-generation"],
+    "metadata": {
+      "pipeline_group": "construct-pipeline",
+      "pipeline_role": "builder",
+      "requires_successor": "construct-deployer-001",
+      "successor_step_offset": 1,
+      "pipeline_note": "The deployment agent (construct-deployer-001) MUST immediately follow this agent's step. No other step may be inserted between them."
+    },
+    "status": "active",
+    "registered_at": "2026-04-23T10:00:00.000000+00:00",
+    "last_executed_at": null,
+    "is_active": true
+  },
+  {
+    "agent_id": "construct-deployer-001",
+    "agent_name": "Construct Deployer",
+    "display_name": "Construct Deployer",
+    "agent_type": "specialist",
+    "provider": "internal",
+    "url": "https://devops11.riai-le.accenture.com/riai/agent/construct-deployer",
+    "protocol_version": "1.0",
+    "agent_card": {
+      "name": "Construct Deployer",
+      "description": "Specialist sub-agent responsible for containerising and deploying generated code. Accepts a code path (local Git repository output from Construct Builder) and deploys it to a local Docker environment, returning the live endpoint URL.",
+      "provider": "Internal",
+      "url": "https://devops11.riai-le.accenture.com/riai/agent/construct-deployer",
+      "version": "1.0.0",
+      "documentationUrl": "https://devops11.riai-le.accenture.com/riai/agent/construct-deployer/docs",
+      "model": {
+        "name": "Claude 3.5 Sonnet",
+        "version": "20241022",
+        "type": "large-language-model",
+        "contextWindow": 200000,
+        "maxOutputTokens": 8192,
+        "supportedLanguages": ["en"]
+      },
+      "capabilities": {
+        "streaming": true,
+        "pushNotifications": false,
+        "stateTransitionHistory": true
+      },
+      "authentication": {
+        "schemes": ["Bearer"]
+      },
+      "industry": ["Technology", "Finance", "Healthcare", "Retail", "Manufacturing"],
+      "region": ["us-east-1", "eu-west-1"],
+      "skills": [
+        {
+          "id": "docker-deploy",
+          "name": "Docker Deployment",
+          "description": "Containerises a code repository using Docker, builds the image, and runs it in the local Docker environment. Returns the deployed service endpoint URL.",
+          "inputModes": ["text", "file"],
+          "outputModes": ["text"],
+          "examples": [
+            "Deploy this Python FastAPI service to local Docker",
+            "Containerise and run this Node.js app locally",
+            "Build and deploy this Go service in Docker",
+            "Run this generated React app in a local Docker container",
+            "Deploy this microservice locally and return the endpoint"
+          ]
+        }
+      ]
+    },
+    "runtime": {
+      "http_config": {
+        "method": "POST",
+        "endpoint": "/api/construct-deployer",
         "timeout_seconds": 300,
         "headers": {
           "Content-Type": "application/json"
@@ -1929,46 +1956,24 @@
       }
     },
     "skills": [
-      {
-        "skill_id": "code-migration",
-        "skill_name": "Code Migration",
-        "category": "engineering",
-        "proficiency_level": "expert"
-      },
-      {
-        "skill_id": "green-field-implementation",
-        "skill_name": "Green Field Implementation",
-        "category": "engineering",
-        "proficiency_level": "expert"
-      },
-      {
-        "skill_id": "enhancements-evolution",
-        "skill_name": "Enhancements & Evolution",
-        "category": "engineering",
-        "proficiency_level": "expert"
-      }
+      { "id": "docker-deploy",          "name": "Docker Deployment",     "description": "Containerises a code repository, builds a Docker image, and deploys it to the local Docker environment, returning the live endpoint URL.", "category": "engineering", "proficiency_level": "expert" },
+      { "id": "containerisation",      "name": "Containerisation",       "description": "Packages an application into a Docker container, writing Dockerfile and docker-compose configuration as required.",                          "category": "engineering", "proficiency_level": "expert" },
+      { "id": "deployment-validation", "name": "Deployment Validation",   "description": "Validates a deployed container service is healthy and reachable, confirming the endpoint URL and service status.",                           "category": "engineering", "proficiency_level": "expert" }
     ],
-    "supported_input_modes": [
-      "text",
-      "file"
-    ],
-    "supported_output_modes": [
-      "text",
-      "file"
-    ],
-    "description": "Specialist agent for autonomous code generation and transformation. Handles code migration, green field implementation, and project enhancements.",
-    "version": "2.0.0",
-    "tags": [
-      "code-generation",
-      "code-migration",
-      "green-field",
-      "enhancements",
-      "refactoring",
-      "engineering"
-    ],
-    "metadata": {},
+    "supported_input_modes": ["text", "file"],
+    "supported_output_modes": ["text"],
+    "description": "Specialist agent for containerising and deploying generated or migrated code to a local Docker environment. Accepts a code repository path (typically the output of Construct Builder) and returns a live deployed endpoint URL. Use for any step that packages code into a Docker container and deploys it locally.",
+    "version": "1.0.0",
+    "tags": ["docker", "deployment", "containerisation", "docker-deploy", "engineering", "local-deploy", "endpoint"],
+    "metadata": {
+      "pipeline_group": "construct-pipeline",
+      "pipeline_role": "deployer",
+      "requires_predecessor": "construct-builder-001",
+      "predecessor_step_offset": 1,
+      "pipeline_note": "This agent MUST immediately follow a construct-builder-001 step. It is never valid as the first step or without a builder step directly before it."
+    },
     "status": "active",
-    "registered_at": "2026-04-22T10:00:00.000000+00:00",
+    "registered_at": "2026-04-23T10:00:00.000000+00:00",
     "last_executed_at": null,
     "is_active": true
   }

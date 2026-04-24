@@ -81,6 +81,17 @@
         "chunk_limit": 15,
         "timeout": 30
       }
+    },
+    {
+      "name": "construct",
+      "enabled": true,
+      "priority": 3,
+      "applicable_phases": [
+        "indicative_journey",
+        "refined_journey"
+      ],
+      "requires_synthesis": false,
+      "static_context": "[CONSTRUCT CONTEXT]\n\nThis query involves a code generation or transformation task (code migration, green field implementation, or enhancements/evolution). Generate a DYNAMIC multi-phase journey plan tailored to the user's specific prompt — derive phases and steps from the actual technology, scope, and constraints described. Do NOT use a fixed template.\n\nBUILD → DEPLOYMENT ADJACENCY RULE (MANDATORY):\nEvery plan MUST end with the final code generation or build step immediately followed by a deployment step. No steps may appear between them. The deployment step name must reflect the user's target environment.\n\nAGENT ROSTER & SKILL IDs (use these for inferredSkills in EXECUTION_PAYLOAD):\n\nconstruct-builder-001\n  Purpose: Source analysis, architecture design, code generation, migration, enhancements\n  Skills:\n    code-analysis              — analyse existing codebases, dependency mapping, risk assessment\n    code-migration             — port or rewrite code between languages or frameworks\n    green-field-implementation — build new applications or services from scratch\n    enhancements-evolution     — add features, fix bugs, refactor, or optimise in-place\n    code-generation            — generate code for any step (scaffold, implement, test)\n\nconstruct-deployer-001\n  Purpose: Containerisation and deployment to target environments\n  Skills:\n    docker-deploy              — package application into Docker container and deploy\n    containerisation           — container image build, registry push, runtime configuration\n    deployment-validation      — verify the deployed service is running and accessible\n\nSKILL SELECTION GUIDE:\n- Analysis / profiling steps        → code-analysis\n- Migration / porting steps         → code-migration, code-generation\n- Green field / scaffold steps      → green-field-implementation, code-generation\n- Enhancement / refactor steps      → enhancements-evolution, code-generation\n- Testing / validation steps        → code-generation (or enhancements-evolution for regression)\n- Deployment step (always last)     → docker-deploy, containerisation"
     }
   ]
 }

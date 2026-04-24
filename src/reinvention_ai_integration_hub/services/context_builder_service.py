@@ -269,11 +269,12 @@ class ContextBuilderService:
             )
             return True
 
-        prompt = """You are a query classifier for an enterprise business transformation planning assistant.
+        prompt = """You are a query classifier for an enterprise business transformation and software engineering planning assistant.
 
 Classify the user query below as either TECHNICAL or GENERIC.
 
-TECHNICAL: The user is describing a real business or technology transformation goal — either a named initiative OR a clear strategic objective with business scope. Examples:
+TECHNICAL: The user is describing a real business, technology, or software engineering goal. This includes:
+  Enterprise transformation goals:
   - "migrate our SAP ERP to S/4HANA"
   - "move our on-prem infrastructure to AWS"
   - "develop a transformation strategy with an integrated roadmap across technology, operations, and business"
@@ -282,7 +283,21 @@ TECHNICAL: The user is describing a real business or technology transformation g
   - "build a cloud-first strategy for our enterprise"
   - "we need a roadmap for our digital transformation"
   - "help us modernise our supply chain operations"
-  The query expresses intent to plan, build, transform, migrate, or implement something — even without a named system, as long as a real goal is present.
+  Code migration goals (source code between languages or frameworks):
+  - "migrate this Java Spring Boot app to Python FastAPI"
+  - "port our Node.js service to Go"
+  - "convert this Angular project to React"
+  Green field implementation goals (build new software from scratch):
+  - "build me a REST API in Python"
+  - "create a complete microservices backend for order processing"
+  - "generate a full-stack web app with React and Node.js"
+  - "scaffold a new Go service from scratch"
+  Enhancements and evolution goals (modify or improve existing code):
+  - "add TypeScript support to our React app"
+  - "implement authentication in this API"
+  - "refactor this codebase for better performance"
+  - "add unit tests to this module"
+  The query expresses intent to plan, build, transform, migrate, implement, or generate something — as long as a real actionable goal is present.
 
 GENERIC: The query contains no actionable goal whatsoever. This is strictly limited to:
   - Pure greetings / small talk: "Hi", "Hello", "How are you?", "Good morning"
@@ -405,13 +420,22 @@ Respond with ONLY one word: MATCH or NO_MATCH
                 )
                 return ContextBuildResult(retrieval_failed=True, retrieval_failure_reason="no_match")
             
-            # Check if query matches Method1 capabilities before calling Method1
+            # Check if query matches Method1 capabilities before calling EM sources.
+            # If it does NOT match, remove EM-backed sources from the list so the
+            # priority loop falls through to static sources (e.g. 'construct').
+            # Static sources are never gated by Method1 capability matching.
             if latest_message and not await self._matches_method1_capabilities(latest_message, tenant_config):
                 logger.info(
-                    "[CONTEXT_BUILDER] Query outside Method1 capabilities — returning EM_NO_MATCH: %s",
+                    "[CONTEXT_BUILDER] Query outside Method1 capabilities — removing EM sources, "
+                    "falling through to static sources: %s",
                     latest_message[:120],
                 )
-                return ContextBuildResult(retrieval_failed=True, retrieval_failure_reason="no_match")
+                sources = [s for s in sources if s.enterprise_memory is None]
+                if not sources:
+                    logger.info(
+                        "[CONTEXT_BUILDER] No static sources available — returning no_match"
+                    )
+                    return ContextBuildResult(retrieval_failed=True, retrieval_failure_reason="no_match")
             
             if latest_message:
                 logger.info(
@@ -579,10 +603,17 @@ Respond with ONLY one word: MATCH or NO_MATCH
         Delegates to the shared ``resolve_em_token`` helper which handles
         OBO exchange (Keycloak enabled) and ``EM_STATIC_TOKEN`` fallback
         (Keycloak disabled / local testing).
+
+        Static sources (no ``enterprise_memory``) are excluded from token
+        exchange since they don't make network calls.
         """
         from auth.keycloak import resolve_em_token
 
-        audiences = {s.enterprise_memory.auth_audience for s in sources}
+        em_sources = [s for s in sources if s.enterprise_memory is not None]
+        if not em_sources:
+            return None
+
+        audiences = {s.enterprise_memory.auth_audience for s in em_sources}
         if len(audiences) != 1:
             logger.warning(
                 "[CONTEXT_BUILDER] Multiple distinct auth audiences across sources: %s. "
@@ -681,7 +712,35 @@ Respond with ONLY one word: MATCH or NO_MATCH
         transaction_id: str | None,
         product_caller: str | None,
     ) -> RetrievedContext | None:
-        """Call Enterprise Memory ``POST /v1/retrieval`` for a single source."""
+        """Retrieve context from a single source.
+
+        Routes to a static handler when ``enterprise_memory`` is absent and
+        ``static_context`` is present; otherwise calls Enterprise Memory.
+        """
+        # --- Static source (no EM) ---
+        if source.enterprise_memory is None:
+            if source.static_context:
+                logger.info(
+                    "[CONTEXT_BUILDER] '%s' is a static source — returning inline context (%d chars)",
+                    source.name,
+                    len(source.static_context),
+                )
+                return RetrievedContext(
+                    source_name=source.name,
+                    classification_context=source.name,
+                    chunks=[{"content": source.static_context, "score": 1.0}],
+                    total_results=1,
+                    search_query=search_query,
+                    requires_synthesis=source.requires_synthesis,
+                    method_one_retrieval=False,
+                )
+            logger.warning(
+                "[CONTEXT_BUILDER] '%s' has no enterprise_memory and no static_context — skipping",
+                source.name,
+            )
+            return None
+
+        # --- Enterprise Memory source ---
         em = source.enterprise_memory
         url = f"{em.base_url.rstrip('/')}/v1/retrieval"
 
