@@ -22,6 +22,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
+from auth.keycloak_mcp_token_service import get_mcp_entra_token
 from core.mcp_connector import MCPConnector
 from core.mcp_executor import MCPExecutor
 from core.skills_loader import get_discovery_system_prompt
@@ -69,6 +70,7 @@ class AgenticOrchestrator:
         tenant_config: TenantConfig,
         transaction_id: str | None = None,
         product_caller: str | None = None,
+        user_token: str | None = None,
     ):
         """
         Initialize the orchestrator.
@@ -77,10 +79,14 @@ class AgenticOrchestrator:
             tenant_config: Tenant configuration with LiteLLM and MCP settings
             transaction_id: Transaction ID for tracking
             product_caller: Product caller identifier
+            user_token: Caller JWT from Authorization header. When present and
+                MCP token exchange is enabled, it is exchanged to an MCP-ready
+                OIDC token for tool invocation.
         """
         self.tenant_config = tenant_config
         self.transaction_id = transaction_id
         self.product_caller = product_caller
+        self.user_token = user_token
         self.max_iterations = tenant_config.max_agentic_iterations
         self.tools_requiring_approval = tenant_config.tools_requiring_approval
 
@@ -94,11 +100,16 @@ class AgenticOrchestrator:
         # Initialize agent registry service (Raksha's implementation)
         self.agent_registry_service = get_agent_registry_service()
 
+        _mcp_bearer_token = (
+            get_mcp_entra_token(user_token) if user_token else None
+        )
+
         # MCP executor — uses LiteLLM proxy URL (where /mcp-rest/tools/call is exposed)
         # api_key intentionally omitted — MCPExecutor resolves via MCP_API_KEY env var
         self.mcp_executor = MCPExecutor(
             litellm_proxy_url=tenant_config.litellm_proxy_url,
             allowed_server_ids=tenant_config.mcp_server_urls,
+            mcp_bearer_token=_mcp_bearer_token,
         )
 
         # Tool call handler (approval checks, execution, decision responses)

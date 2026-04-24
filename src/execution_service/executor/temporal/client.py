@@ -64,6 +64,7 @@ class ExecutorTemporalClient(TemporalClientWrapper):
         tenant_id: str,
         execution_id: str | None = None,
         step_selection: dict[str, Any] | None = None,
+        user_token: str | None = None,
     ) -> str:
         """
         Start a journey execution workflow on Temporal.
@@ -93,7 +94,7 @@ class ExecutorTemporalClient(TemporalClientWrapper):
         # Start the workflow (non-blocking)
         handle = await client.start_workflow(
             JourneyExecutionWorkflow.run,
-            args=[plan_dict, tenant_id, execution_id, step_selection],
+            args=[plan_dict, tenant_id, execution_id, step_selection, user_token],
             id=workflow_id,
             task_queue=task_queue,
             # Note: search_attributes require pre-registration in Temporal namespace

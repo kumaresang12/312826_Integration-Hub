@@ -39,6 +39,7 @@ _ih_dir = str(
 if _ih_dir not in sys.path:
     sys.path.insert(0, _ih_dir)
 
+from auth.keycloak_mcp_token_service import get_mcp_entra_token
 from core.mcp_connector import MCPConnector
 from core.mcp_executor import MCPExecutor
 from models.chat_completion import ChatCompletionRequest, ChatMessage
@@ -1850,9 +1851,19 @@ class ExecuteStepActivity(Activity):
             if _t not in _schema_cache:
                 _schema_cache[_t] = self._get_tool_schema(_t)
 
+        # Exchange the caller token (if available) into an OIDC token accepted
+        # by dev01 MCP tooling, then use it as Bearer for MCP tool invocations.
+        _user_token = context.metadata.get("user_token")
+        _mcp_bearer_token = (
+            get_mcp_entra_token(_user_token)
+            if isinstance(_user_token, str) and _user_token
+            else None
+        )
+
         executor = MCPExecutor(
             litellm_proxy_url=self.tenant_config.litellm_proxy_url,
             api_key=self.tenant_config.litellm_api_key,
+            mcp_bearer_token=_mcp_bearer_token,
         )
 
         class _SyntheticPrev:

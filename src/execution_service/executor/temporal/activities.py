@@ -442,6 +442,11 @@ async def resolve_and_execute_step(
             metadata={
                 "executor_backend": "temporal",
                 **(
+                    {"user_token": step_dict.get("_user_token")}
+                    if step_dict.get("_user_token")
+                    else {}
+                ),
+                **(
                     {"injected_hitl_response": injected_hitl_response}
                     if injected_hitl_response
                     else {}

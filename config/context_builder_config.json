@@ -24,7 +24,7 @@
         "tenant_id": "emtenant1",
         "classification_context": "method1",
         "language": "en",
-        "auth_audience": "${TOKEN_EXCHANGE_AUDIENCES}",
+        "auth_audience": "${CONTEXT_BUILDER_AUTH_AUDIENCE}",
         "similarity_percentage": 50,
         "chunk_limit": 10,
         "timeout": 30,
@@ -41,7 +41,7 @@
         "tenant_id": "emtenant1",
         "classification_context": "policy",
         "language": "en",
-        "auth_audience": "${TOKEN_EXCHANGE_AUDIENCES}",
+        "auth_audience": "${CONTEXT_BUILDER_AUTH_AUDIENCE}",
         "similarity_percentage": 50,
         "chunk_limit": 10,
         "timeout": 30
@@ -59,7 +59,7 @@
         "tenant_id": "emtenant1",
         "classification_context": "${CLIENT_CLASSIFICATION_CONTEXT}",
         "language": "en",
-        "auth_audience": "${TOKEN_EXCHANGE_AUDIENCES}",
+        "auth_audience": "${CONTEXT_BUILDER_AUTH_AUDIENCE}",
         "similarity_percentage": 40,
         "chunk_limit": 15,
         "timeout": 30
@@ -73,7 +73,7 @@
       "tenant_id": "emtenant1",
       "classification_context": "sop",
       "language": "en",
-      "auth_audience": "${TOKEN_EXCHANGE_AUDIENCES}",
+      "auth_audience": "${CONTEXT_BUILDER_AUTH_AUDIENCE}",
       "similarity_percentage": 50,
       "chunk_limit": 10,
       "timeout": 30

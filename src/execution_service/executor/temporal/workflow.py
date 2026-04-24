@@ -184,6 +184,7 @@ class JourneyExecutionWorkflow:
         tenant_id: str,
         execution_id: str,
         initial_step_selection: dict[str, Any] | None = None,
+        user_token: str | None = None,
     ) -> dict[str, Any]:
         """
         Execute a normalized plan with throttled parallel Temporal activities.
@@ -336,7 +337,12 @@ class JourneyExecutionWorkflow:
             )
 
             for step_dict in steps:
-                task = asyncio.create_task(tool_handler.throttled_execute(step_dict))
+                _step_payload = dict(step_dict)
+                if user_token:
+                    # Carry the caller token through Temporal so activities can
+                    # exchange it for MCP-compatible OIDC tokens at execution time.
+                    _step_payload["_user_token"] = user_token
+                task = asyncio.create_task(tool_handler.throttled_execute(_step_payload))
                 tasks.append(task)
 
             # Wait for all steps to complete

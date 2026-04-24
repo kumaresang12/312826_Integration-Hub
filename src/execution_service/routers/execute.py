@@ -163,6 +163,7 @@ async def execute_journey_stream(
         journey_id=journey_id,
         plan_dict=plan_dict,
         step_selection=step_selection,
+        user_token=token_claims.token_str if token_claims else None,
     )
 
     # Stream events via SSE polling with proper formatting

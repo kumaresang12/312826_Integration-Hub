@@ -17,6 +17,7 @@ aiohttp
 
 # Keycloak JWT authentication
 PyJWT[cryptography]>=2.8.0
+msal>=1.30.0
 
 # A2A Protocol SDK (Agent-to-Agent communication)
 a2a-sdk[http-server]>=0.3.23

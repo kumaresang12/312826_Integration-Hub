@@ -381,6 +381,7 @@ class JourneyBuilderService:
                     tenant_config=tenant_config,
                     transaction_id=transaction_id,
                     product_caller=product_caller,
+                    user_token=subject_token,
                 )
                 response = await orchestrator.run(request)
                 logger.info(
@@ -392,6 +393,7 @@ class JourneyBuilderService:
                     tenant_config=tenant_config,
                     transaction_id=transaction_id,
                     product_caller=product_caller,
+                    user_token=subject_token,
                 )
                 response = await connector.chat_completion(request)
                 logger.info(f"Simple completion for tenant: {tenant_id}")
