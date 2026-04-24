@@ -93,37 +93,53 @@ class MCPToolMatcher:
         """
         text = content.lower()
         logger.info(
-            f"[MCPToolMatcher] Checking content (len={len(text)}) for market-research signals"
+            f"[MCPToolMatcher] is_market_research_plan called — "
+            f"content_len={len(text)}, steps_count={len(steps) if steps else 0}"
         )
-        if any(signal in text for signal in _MARKET_RESEARCH_SIGNALS):
-            logger.info("[MCPToolMatcher] Detected market-research plan from content")
+        logger.info(f"[MCPToolMatcher] Content snippet (first 500 chars): {text[:500]}")
+        logger.info(f"[MCPToolMatcher] All signals to check: {sorted(_MARKET_RESEARCH_SIGNALS)}")
+
+        # ── Check 1: content-level scan ──
+        content_matched = [sig for sig in _MARKET_RESEARCH_SIGNALS if sig in text]
+        if content_matched:
+            logger.info(
+                f"[MCPToolMatcher] MATCH in content — signals found: {content_matched}"
+            )
             return True
+        logger.info("[MCPToolMatcher] No market-research signals found in content text")
 
         if steps:
             # TODO - Market Research UMP - Demo: Enhanced logging for refined journey detection
-            # Build combined text from step names and descriptions
+            # Log each step so we can see exactly what names/descriptions the LLM produced
+            for idx, s in enumerate(steps, start=1):
+                logger.info(
+                    f"[MCPToolMatcher] Step {idx}: "
+                    f"no='{s.get('Step No.', '')}' "
+                    f"name='{s.get('Step Name', '')}' "
+                    f"desc='{s.get('Description', '')[:120]}'"
+                )
+
             combined = " ".join(
-                f"{s.get('Step Name', '')} {s.get('Description', '')}" for s in steps
+                f"{s.get('Step Name', '')} {s.get('Description', '')}"
+                for s in steps
             ).lower()
             logger.info(
-                f"[MCPToolMatcher] Steps combined text (first 300 chars): {combined[:300]}..."
+                f"[MCPToolMatcher] Steps combined text (first 500 chars): {combined[:500]}"
             )
 
-            # Check for market-research signals
-            matched_signals = [
-                sig for sig in _MARKET_RESEARCH_SIGNALS if sig in combined
-            ]
+            matched_signals = [sig for sig in _MARKET_RESEARCH_SIGNALS if sig in combined]
             if matched_signals:
                 logger.info(
-                    f"[MCPToolMatcher] Detected market-research plan from step data, matched: {matched_signals}"
+                    f"[MCPToolMatcher] MATCH in step data — signals found: {matched_signals}"
                 )
                 return True
-            else:
-                logger.info(
-                    f"[MCPToolMatcher] No market-research signals found in steps"
-                )
+            logger.info(
+                f"[MCPToolMatcher] No market-research signals found in steps combined text"
+            )
 
-        logger.info("[MCPToolMatcher] NOT a market-research plan - no signals matched")
+        logger.info(
+            "[MCPToolMatcher] RESULT: NOT a market-research plan — no signals matched anywhere"
+        )
         return False
 
     def match_step(
@@ -132,6 +148,9 @@ class MCPToolMatcher:
         step_description: str | None = None,
     ) -> str | None:
         """Middle steps never match a tool — always returns None."""
+        logger.info(
+            f"[MCPToolMatcher] match_step called for '{step_name}' — middle step, no tool assigned"
+        )
         return None
 
     def match_first_step(
@@ -147,14 +166,22 @@ class MCPToolMatcher:
             ``"tavily_search"`` if matched, else ``None``.
         """
         text = f"{step_name} {step_description or ''}".lower()
-        if any(kw in text for kw in _FIRST_STEP_KEYWORDS):
+        logger.info(
+            f"[MCPToolMatcher] match_first_step — checking text: '{text[:200]}'"
+        )
+        logger.info(
+            f"[MCPToolMatcher] match_first_step — keywords to match: {sorted(_FIRST_STEP_KEYWORDS)}"
+        )
+        matched_kws = [kw for kw in _FIRST_STEP_KEYWORDS if kw in text]
+        if matched_kws:
             logger.info(
-                f"[MCPToolMatcher] PINNED first step '{step_name}' -> '{_TAVILY_SEARCH_TOOL}'"
+                f"[MCPToolMatcher] match_first_step PINNED '{step_name}' -> '{_TAVILY_SEARCH_TOOL}' "
+                f"(matched keywords: {matched_kws})"
             )
             return _TAVILY_SEARCH_TOOL
 
         logger.info(
-            f"[MCPToolMatcher] First step '{step_name}' did not match research keywords — "
+            f"[MCPToolMatcher] match_first_step '{step_name}' — NO keyword match found, "
             "no tool assigned"
         )
         return None
