@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING, Optional
 import aiohttp
 
 from models.context_builder import (
+    AskModeResult,
     ContextBuilderConfig,
     ContextBuildResult,
     ContextSourceConfig,
@@ -502,6 +503,260 @@ Respond with ONLY one word: MATCH or NO_MATCH
             source_name=source_name,
         )
 
+    # -- ask mode entry ------------------------------------------------------
+
+    async def build_ask_mode_context(
+        self,
+        *,
+        messages: list[ChatMessage],
+        subject_token: str | None = None,
+        transaction_id: str | None = None,
+        product_caller: str | None = None,
+    ) -> AskModeResult:
+        """Retrieve context from ask-mode sources for simple Q&A.
+
+        Uses the same retrieval strategy as journey context but queries only
+        sources flagged with ``askMode: true`` in the config.
+        """
+        if not self._config.enabled:
+            return AskModeResult()
+
+        sources = self._config.ask_mode_sources()
+        if not sources:
+            logger.info("[ASK_MODE] No ask-mode sources configured")
+            return AskModeResult()
+
+        # Check if the latest user message is conversational (greeting,
+        # confirmation, etc.) — skip EM retrieval entirely for these.
+        _last_user = ""
+        for msg in reversed(messages):
+            if msg.role == "user" and msg.content:
+                _last_user = (
+                    msg.content
+                    if isinstance(msg.content, str)
+                    else " ".join(
+                        b.get("text", "")
+                        for b in msg.content
+                        if isinstance(b, dict)
+                    )
+                ).strip()
+                break
+
+        if _last_user and self.is_conversational_message(_last_user):
+            logger.info(
+                "[ASK_MODE] Conversational message detected ('%s') — skipping retrieval",
+                _last_user[:60],
+            )
+            return AskModeResult()
+
+        # Ask mode uses only the latest user question to avoid polluting retrieval
+        # with previous turns that may be unrelated.
+        search_query = _last_user[:1000] if _last_user else ""
+        if not search_query:
+            logger.warning("[ASK_MODE] Empty search query — skipping retrieval")
+            return AskModeResult()
+
+        logger.info(
+            "[ASK_MODE] strategy=%s, sources=%s, query=%s",
+            self._config.retrieval_strategy.value,
+            [s.name for s in sources],
+            search_query[:120],
+        )
+
+        em_token = self._exchange_token(subject_token, sources)
+
+        strategy = self._config.retrieval_strategy
+        if strategy == RetrievalStrategy.UNION:
+            results = await self._retrieve_union(
+                sources, search_query, em_token, transaction_id, product_caller
+            )
+        elif strategy == RetrievalStrategy.SEQUENTIAL_FALLBACK:
+            results = await self._retrieve_sequential(
+                sources, search_query, em_token, transaction_id, product_caller
+            )
+        else:
+            results = await self._retrieve_priority(
+                sources, search_query, em_token, transaction_id, product_caller
+            )
+
+        if not results:
+            logger.info("[ASK_MODE] No context retrieved from any source")
+            return AskModeResult(search_attempted=True)
+
+        all_similarities: list[float] = []
+        total_chunks = 0
+        source_names: list[str] = []
+
+        parts: list[str] = ["[ASK MODE CONTEXT START]"]
+        char_budget = self._config.max_context_chars
+        chars_used = 0
+
+        for result in results:
+            if chars_used >= char_budget:
+                break
+
+            source_names.append(result.source_name)
+            source_header = (
+                f"\n--- Source: {result.source_name} "
+                f"(collection: {result.classification_context}) ---"
+            )
+            parts.append(source_header)
+            chars_used += len(source_header)
+
+            # --- Method One: use synthesized LLM response as primary context ---
+            if result.method_one_retrieval and result.llm_response:
+                all_similarities.append(100.0)
+                trimmed = result.llm_response.strip()[: char_budget - chars_used]
+                if trimmed:
+                    parts.append(trimmed)
+                    chars_used += len(trimmed)
+                total_chunks += len(result.chunks)
+
+            # --- ARC: use companion_summary from entity results ---
+            elif result.entities:
+                for entity in result.entities:
+                    if chars_used >= char_budget:
+                        break
+
+                    confidence = entity.get("confidence")
+                    if confidence is not None:
+                        try:
+                            all_similarities.append(float(confidence))
+                        except (ValueError, TypeError):
+                            pass
+
+                    summary = entity.get("companion_summary", "")
+                    if summary:
+                        trimmed = summary.strip()[: char_budget - chars_used]
+                        parts.append(trimmed)
+                        chars_used += len(trimmed)
+
+                total_chunks += len(result.chunks)
+
+            # --- Fallback: raw chunks when no ARC entities present ---
+            else:
+                for chunk in result.chunks:
+                    if chars_used >= char_budget:
+                        break
+                    total_chunks += 1
+
+                    sim = chunk.get("similarity_percentage") or chunk.get(
+                        "cosine_similarity"
+                    )
+                    if sim is not None:
+                        try:
+                            sim_val = float(sim)
+                            if sim_val <= 1.0:
+                                sim_val *= 100
+                            all_similarities.append(sim_val)
+                        except (ValueError, TypeError):
+                            pass
+
+                    text = (
+                        chunk.get("chunk_text")
+                        or chunk.get("text")
+                        or chunk.get("content")
+                        or ""
+                    )
+                    if text:
+                        trimmed = text.strip()[: char_budget - chars_used]
+                        parts.append(trimmed)
+                        chars_used += len(trimmed)
+
+            parts.append(f"--- End Source: {result.source_name} ---")
+
+        parts.append("[ASK MODE CONTEXT END]")
+        formatted = "\n\n".join(parts)
+
+        avg_sim = (
+            sum(all_similarities) / len(all_similarities)
+            if all_similarities
+            else 0.0
+        )
+        max_sim = max(all_similarities) if all_similarities else 0.0
+
+        logger.info(
+            "[ASK_MODE] Context ready — %d source(s), %d chunks, %d chars, "
+            "avg_similarity=%.1f%%, max_similarity=%.1f%%",
+            len(results),
+            total_chunks,
+            len(formatted),
+            avg_sim,
+            max_sim,
+        )
+        return AskModeResult(
+            formatted_context=formatted,
+            has_context=True,
+            search_attempted=True,
+            avg_similarity=avg_sim,
+            max_similarity=max_sim,
+            total_chunks=total_chunks,
+            source_names=source_names,
+        )
+
+    # -- conversational message detection ------------------------------------
+
+    _CONVERSATIONAL_RE = re.compile(
+        r"^("
+        r"h(i|ey|ello|owdy|iya)(\s+there)?[!.\s]*"
+        r"|good\s*(morning|afternoon|evening|day)[!.\s]*"
+        r"|what'?s\s+up[!?\s]*"
+        r"|yo[!.\s]*"
+        r"|y(es|ep|eah|up|a)[!.\s]*"
+        r"|sure[!.\s]*"
+        r"|ok(ay)?[!.\s]*"
+        r"|go\s+ahead[!.\s]*"
+        r"|proceed[!.\s]*"
+        r"|let'?s\s+(do\s+it|go|proceed)[!.\s]*"
+        r"|sounds?\s+good[!.\s]*"
+        r"|(that\s+)?sounds?\s+(good|great|fine)[!.\s]*"
+        r"|that'?s?\s+(fine|great|good|correct|right)[!.\s]*"
+        r"|please\s+proceed[!.\s]*"
+        r"|yes[,\s]*(please|proceed|go\s+ahead|do\s+it)[!.\s]*"
+        r"|yes[,\s]*proceed\s+with\s+.{0,60}[!.\s]*"
+        r"|no[,\.\s]+thank\s+you[!.\s]*"
+        r"|no[!.\s]*"
+        r"|nope[!.\s]*"
+        r"|not?\s+(now|yet|right\s+now|at\s+this\s+time)[!.\s]*"
+        r"|i'?m\s+(good|fine|ok(ay)?)[!.\s]*"
+        r"|never\s*mind[!.\s]*"
+        r"|cancel[!.\s]*"
+        r"|thank\s+you(\s+so\s+much)?[!.\s]*"
+        r"|thanks?[!.\s]*"
+        r"|cheers[!.\s]*"
+        r"|bye[!.\s]*"
+        r"|goodbye[!.\s]*"
+        r"|see\s+you[!.\s]*"
+        r"|great[!.\s]*"
+        r"|awesome[!.\s]*"
+        r"|perfect[!.\s]*"
+        r"|cool[!.\s]*"
+        r"|got\s+it[!.\s]*"
+        r"|understood[!.\s]*"
+        r"|done[!.\s]*"
+        r"|noted[!.\s]*"
+        r"|alright[!.\s]*"
+        r")$",
+        re.IGNORECASE,
+    )
+
+    _INTERROGATIVE_RE = re.compile(
+        r"\b(what|which|where|when|why|how|who|whose|whom)\b", re.IGNORECASE
+    )
+
+    @classmethod
+    def is_conversational_message(cls, text: str) -> bool:
+        """Return True if *text* is a greeting, confirmation, or short filler."""
+        normalized = text.strip()
+        words = normalized.split()
+        if (
+            len(words) <= 3
+            and "?" not in normalized
+            and not cls._INTERROGATIVE_RE.search(normalized)
+        ):
+            return True
+        return bool(cls._CONVERSATIONAL_RE.match(normalized))
+
     # -- search query --------------------------------------------------------
 
     @staticmethod
@@ -694,6 +949,10 @@ Respond with ONLY one word: MATCH or NO_MATCH
         if em.method_one_retrieval:
             payload["method_one_retrieval"] = True
 
+        # Add arc_retrieval flag so EM resolves entities with companion_summary + companion_data
+        if em.arc_retrieval:
+            payload["arc_retrieval"] = True
+
         # Log API request in debug mode for Method One calls
         if em.method_one_retrieval:
             logger.debug(
@@ -758,6 +1017,9 @@ Respond with ONLY one word: MATCH or NO_MATCH
                     chunks = data.get("chunks", [])
                     total = data.get("total_results", len(chunks))
 
+                    # Extract ARC entity results (companion_summary + companion_data)
+                    entities = data.get("entities", [])
+
                     # Extract Method One specific fields
                     llm_response = data.get("llm_response")
                     selected_sa = data.get("selected_sa")
@@ -790,6 +1052,7 @@ Respond with ONLY one word: MATCH or NO_MATCH
                         selected_sa=selected_sa,
                         sa_plan=sa_plan if isinstance(sa_plan, list) else [],
                         method_one_retrieval=em.method_one_retrieval,
+                        entities=entities if isinstance(entities, list) else [],
                     )
 
         except asyncio.TimeoutError:
