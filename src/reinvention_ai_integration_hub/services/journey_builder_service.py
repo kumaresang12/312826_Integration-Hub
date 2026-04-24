@@ -575,12 +575,14 @@ class JourneyBuilderService:
                 _chat_doc_context: str = ""
                 if _chat_ctx_ask:
                     try:
-                        _chat_doc_context = await self._context_builder.retrieve_chat_documents(
-                            chat_context=_chat_ctx_ask,
-                            messages=request.messages,
-                            subject_token=subject_token,
-                            transaction_id=transaction_id,
-                            product_caller=product_caller,
+                        _chat_doc_context = (
+                            await self._context_builder.retrieve_chat_documents(
+                                chat_context=_chat_ctx_ask,
+                                messages=request.messages,
+                                subject_token=subject_token,
+                                transaction_id=transaction_id,
+                                product_caller=product_caller,
+                            )
                         )
                         if _chat_doc_context:
                             logger.info(
@@ -717,9 +719,7 @@ class JourneyBuilderService:
                 # The ask_mode.md RULE #1 exception allows the LLM to answer from these
                 # documents even when the topic is outside enterprise knowledge scope.
                 if _chat_doc_context:
-                    DocumentProcessor.inject_journey_context(
-                        request, _chat_doc_context
-                    )
+                    DocumentProcessor.inject_journey_context(request, _chat_doc_context)
                     logger.info(
                         "[ASK_MODE] Chat document context injected — %d chars",
                         len(_chat_doc_context),
@@ -806,7 +806,9 @@ class JourneyBuilderService:
                     "eventSource": _ask_event_source,
                 }
                 if _ask_event_source == "LLM":
-                    _normal_journey_source["model"] = _response_builder.get_resolved_model()
+                    _normal_journey_source["model"] = (
+                        _response_builder.get_resolved_model()
+                    )
                 yield f"data: {json.dumps(_normal_journey_source)}\n\n"
                 yield f"data: {json.dumps(_ask_context_event)}\n\n"
                 logger.info(
@@ -888,7 +890,9 @@ class JourneyBuilderService:
                 # as PPT/explore responses and hijacks the approval flow.
                 if _prefetch_wf_state == WorkflowState.COMPLETE:
                     # Detect PPT/Word/No response
-                    ppt_word_resp = await self._detect_ppt_word_response(request, tenant_config)
+                    ppt_word_resp = await self._detect_ppt_word_response(
+                        request, tenant_config
+                    )
                     # Also check if user typed 'ppt' or 'word' directly (case-insensitive)
                     last_user_msg = ""
                     for msg in reversed(request.messages):
@@ -896,15 +900,44 @@ class JourneyBuilderService:
                             last_user_msg = msg.content.strip().lower()
                             break
                     ppt_keywords = {
-                        "ppt", "generate ppt", "presentation", "powerpoint", "create ppt", "make ppt", "pptx", "slide", "slides", "presentation deck", "0", "generate presentation", "create presentation", "make presentation"
+                        "ppt",
+                        "generate ppt",
+                        "presentation",
+                        "powerpoint",
+                        "create ppt",
+                        "make ppt",
+                        "pptx",
+                        "slide",
+                        "slides",
+                        "presentation deck",
+                        "0",
+                        "generate presentation",
+                        "create presentation",
+                        "make presentation",
                     }
                     word_keywords = {
-                        "word", "generate word", "doc", "document", "word doc", "word document", "create word", "make word", "docx", "ms word", "microsoft word", "1", "generate document", "create document", "make document"
+                        "word",
+                        "generate word",
+                        "doc",
+                        "document",
+                        "word doc",
+                        "word document",
+                        "create word",
+                        "make word",
+                        "docx",
+                        "ms word",
+                        "microsoft word",
+                        "1",
+                        "generate document",
+                        "create document",
+                        "make document",
                     }
                     direct_ppt = last_user_msg in ppt_keywords
                     direct_word = last_user_msg in word_keywords
                     if ppt_word_resp is not None or direct_ppt or direct_word:
-                        resp = ppt_word_resp or ("ppt" if direct_ppt else ("word" if direct_word else None))
+                        resp = ppt_word_resp or (
+                            "ppt" if direct_ppt else ("word" if direct_word else None)
+                        )
                         if resp == "ppt":
                             task_name = "generate_ppt"
                             yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name=task_name, task_response='ppt', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=0))}\n\n"
@@ -2275,7 +2308,8 @@ class JourneyBuilderService:
                     if _llm_count_pre != _condensed_count:
                         logger.info(
                             "[PLANNING] Step count validation FAILED: LLM=%d, "
-                            "condensed=%d — replacing ```json block before UI send",
+                            "condensed=%d — rebuilding narrative + JSON from "
+                            "condensed plan before UI send",
                             _llm_count_pre,
                             _condensed_count,
                         )
@@ -2283,28 +2317,156 @@ class JourneyBuilderService:
                         _corrected_json_str = json.dumps(
                             list(_context_result.condensed_sa_plan), indent=2
                         )
-                        # Replace the wrong ```json block in full content
-                        _corrected_content = re.sub(
-                            r"```(?:json)?\s*\[[\s\S]*?\]\s*```",
-                            f"```json\n{_corrected_json_str}\n```",
+
+                        # ── Rebuild narrative from condensed plan ─────────────
+                        # The UI renders the markdown narrative (Phase headings,
+                        # Step bullet points) as the visual plan.  The ```json
+                        # block is data for downstream processing.  When the LLM
+                        # generates a wrong step count, its narrative describes
+                        # steps that don't match the condensed plan.  We must
+                        # rebuild the narrative from the condensed plan data so
+                        # the visual display matches the JSON.
+
+                        # Keep the LLM's intro paragraphs (before first **Phase)
+                        _phase_heading_match = re.search(
+                            r"\n\*\*Phase\s+\d+",
                             _full_content_pre,
                         )
-                        # Emit the corrected content as a single block
-                        # instead of the buffered (wrong) events.
-                        _m1_buffered_events.clear()
-                        _m1_buffered_events.append(
-                            _response_builder.format_sse_event(
-                                {"type": "content", "content": _corrected_content}
-                            )
+                        if _phase_heading_match:
+                            _intro_text = _full_content_pre[
+                                : _phase_heading_match.start()
+                            ].rstrip()
+                        else:
+                            # No phase heading found — use text before ```json
+                            _json_block_start = _full_content_pre.find("```")
+                            if _json_block_start > 0:
+                                _intro_text = _full_content_pre[
+                                    :_json_block_start
+                                ].rstrip()
+                            else:
+                                _intro_text = ""
+
+                        # Extract tail text after the ```json array block
+                        # (closing line + question form)
+                        _array_block_match = re.search(
+                            r"```(?:json)?\s*\[[\s\S]*?\]\s*```",
+                            _full_content_pre,
                         )
+                        _tail_text = ""
+                        if _array_block_match:
+                            _tail_text = _full_content_pre[
+                                _array_block_match.end() :
+                            ].strip()
+
+                        # Count phases
+                        _phase_names_ordered: list[str] = []
+                        _seen_phases: set[str] = set()
+                        for _cs in _context_result.condensed_sa_plan:
+                            _p = _cs.get("Phase", "")
+                            if _p and _p not in _seen_phases:
+                                _phase_names_ordered.append(_p)
+                                _seen_phases.add(_p)
+                        _num_phases = len(_phase_names_ordered)
+
+                        # Fix step/phase count in intro text
+                        _intro_text = re.sub(
+                            r"(\d+)\s+phases?,\s*(\d+)\s+steps",
+                            f"{_num_phases} phases, {_condensed_count} steps",
+                            _intro_text,
+                        )
+
+                        # Build narrative from condensed plan steps
+                        _narrative_lines: list[str] = []
+                        _current_phase = ""
+                        _current_subphase = ""
+                        for _step_idx, _cs in enumerate(
+                            _context_result.condensed_sa_plan
+                        ):
+                            _s_phase = _cs.get("Phase", "")
+                            _s_subphase = _cs.get("SubPhase", "")
+                            _s_name = _cs.get("Step Name", "")
+                            _s_desc = _cs.get("Description", "")
+                            _s_no = _step_idx + 1
+
+                            if _s_phase != _current_phase:
+                                _current_phase = _s_phase
+                                _current_subphase = ""
+                                if _narrative_lines:
+                                    _narrative_lines.append("")
+                                _narrative_lines.append(f"**{_s_phase}**")
+                                _narrative_lines.append("")
+
+                            if _s_subphase and _s_subphase != _current_subphase:
+                                _current_subphase = _s_subphase
+                                _narrative_lines.append(f"  *{_s_subphase}*")
+                                _narrative_lines.append("")
+
+                            # Truncate description to first sentence for narrative
+                            _short_desc = (
+                                _s_desc.split(". ")[0] + "." if _s_desc else ""
+                            )
+                            _narrative_lines.append(
+                                f"  - Step {_s_no}: {_s_name} \u2014 {_short_desc}"
+                            )
+                            _narrative_lines.append("")
+
+                        _narrative_text = "\n".join(_narrative_lines)
+
+                        # Assemble corrected content:
+                        # intro + narrative + ```json block + tail
+                        _corrected_content = _intro_text
+                        if _narrative_text:
+                            _corrected_content += f"\n\n{_narrative_text}"
+                        _corrected_content += f"\n```json\n{_corrected_json_str}\n```"
+                        if _tail_text:
+                            _corrected_content += f"\n\n{_tail_text}"
+
+                        # Verify the corrected content has the right step count
+                        _post_steps = self._try_extract_plan_steps(_corrected_content)
+                        _post_count = len(_post_steps) if _post_steps else 0
+                        if _post_count != _condensed_count:
+                            logger.warning(
+                                "[PLANNING] Post-rebuild verification FAILED: "
+                                "post_count=%d, expected=%d",
+                                _post_count,
+                                _condensed_count,
+                            )
+
+                        logger.info(
+                            "[PLANNING] Rebuilt narrative from condensed plan: "
+                            "phases=%d, steps=%d, intro_len=%d, "
+                            "narrative_len=%d, tail_len=%d, total_len=%d",
+                            _num_phases,
+                            _condensed_count,
+                            len(_intro_text),
+                            len(_narrative_text),
+                            len(_tail_text),
+                            len(_corrected_content),
+                        )
+
+                        # Re-emit as line-by-line SSE events so the UI can
+                        # render incrementally (matching the original stream format).
+                        _m1_buffered_events.clear()
+                        for _line in _corrected_content.split("\n"):
+                            _m1_buffered_events.append(
+                                _response_builder.format_sse_event(
+                                    {"type": "content", "content": _line + "\n"}
+                                )
+                            )
+
                         # Update the response builder's accumulated content
                         # so downstream code (_full_content) sees the fix.
                         _response_builder.context.total_content = _corrected_content
+                        _ui_steps_post = self._try_extract_plan_steps(
+                            _response_builder.context.total_content
+                        )
                         logger.info(
                             "[PLANNING] Corrected ```json block: %d steps "
-                            "(was %d from LLM)",
+                            "(was %d from LLM, outbound=%d, events=%d)",
                             _condensed_count,
                             _llm_count_pre,
+                            len(_ui_steps_post) if _ui_steps_post else 0,
+                            len(_m1_buffered_events),
                         )
                     else:
                         logger.info(
@@ -2314,8 +2476,50 @@ class JourneyBuilderService:
                             _condensed_count,
                         )
 
-                    # Now yield all buffered events to the UI
-                    for _buffered_evt in _m1_buffered_events:
+                    for _buf_idx, _buffered_evt in enumerate(_m1_buffered_events):
+                        # Log first event's content (the corrected full block)
+                        if _buf_idx == 0:
+                            try:
+                                _evt_data = _buffered_evt
+                                if _evt_data.startswith("data: "):
+                                    _evt_data = _evt_data[6:].strip()
+                                _evt_json = json.loads(_evt_data)
+                                _evt_content = _evt_json.get("content", "")
+                                # Extract just the ```json array block from the content for logging
+                                _json_block_match = re.search(
+                                    r"```(?:json)?\s*(\[[\s\S]*?\])\s*```",
+                                    _evt_content,
+                                )
+                                if _json_block_match:
+                                    _json_arr = json.loads(_json_block_match.group(1))
+                                    logger.info(
+                                        "[PLANNING][UI_SEND] Event[0] JSON block has %d steps, "
+                                        "first_step=%s, last_step=%s",
+                                        len(_json_arr),
+                                        (
+                                            _json_arr[0].get("Step Name", "?")
+                                            if _json_arr
+                                            else "?"
+                                        ),
+                                        (
+                                            _json_arr[-1].get("Step Name", "?")
+                                            if _json_arr
+                                            else "?"
+                                        ),
+                                    )
+                                else:
+                                    logger.warning(
+                                        "[PLANNING][UI_SEND] Event[0] has NO ```json array block! "
+                                        "content_len=%d, content_preview=%.300s",
+                                        len(_evt_content),
+                                        _evt_content[:300],
+                                    )
+                            except Exception as _log_exc:
+                                logger.warning(
+                                    "[PLANNING][UI_SEND] Could not parse event[0] for logging: %s",
+                                    _log_exc,
+                                )
+
                         yield _buffered_evt
 
                 # Post-stream: detect plan content in LLM output.
@@ -2324,6 +2528,11 @@ class JourneyBuilderService:
                 #  2. Context-gathering form metadata (journey still asking questions)
                 #  3. Workflow step generation markers
                 _full_content = _response_builder.get_full_content()
+                logger.info(
+                    "[PLANNING][UI_SEND] _full_content length=%d, total_content length=%d",
+                    len(_full_content),
+                    len(_response_builder.context.total_content),
+                )
 
                 # Re-emit journey_source with resolved model when original was "auto"
                 _resolved = _response_builder.get_resolved_model()
@@ -3408,7 +3617,9 @@ class JourneyBuilderService:
         self, request: ChatCompletionRequest, tenant_config=None
     ) -> str | None:
         """Detect a GeneratePPT/Word response. Returns 'ppt', 'word', 'no', or None."""
-        return await self._intent_detector.detect_ppt_word_response(request, tenant_config)
+        return await self._intent_detector.detect_ppt_word_response(
+            request, tenant_config
+        )
 
     async def _detect_explore_journey_response(
         self, request: ChatCompletionRequest, tenant_config=None
