@@ -48,18 +48,20 @@ def _resolve_subphase_name(
     phase_name: str,
     step_name: str = "",
 ) -> str:
-    """Return a sub-phase name that never duplicates its parent phase name."""
+    """Return a sub-phase name that never duplicates its parent phase name.
+
+    Fix 2: Falls back to a phase-derived label instead of the step name or
+    the meaningless "General Activities" sentinel.
+    """
     is_duplicate = (
         not sub_phase_name.strip()
         or _strip_phase_prefix(sub_phase_name) == _strip_phase_prefix(phase_name)
         or sub_phase_name.strip().lower() == phase_name.strip().lower()
     )
     if is_duplicate:
-        return (
-            step_name.strip()
-            if step_name and step_name.strip()
-            else "General Activities"
-        )
+        # Derive a meaningful name from the phase (e.g. "Phase 1: Discover" → "Discover")
+        # rather than using the step name or a generic "General Activities" label.
+        return _derive_subphase_from_phase(phase_name)
     return sub_phase_name
 
 
@@ -78,6 +80,12 @@ def _extract_subphases_from_narrative(content: str) -> dict[str, str]:
         if re.match(r"^(?:#{1,3}\s*)?Phase\s+\d+", stripped, re.IGNORECASE):
             current_subphase = ""
             continue
+        # Fix 3a: bold **SubPhase N.N: Name** pattern (written by updated skill prompt)
+        m = re.match(r"^\*\*SubPhase\s+[\d.]+\s*:\s*(.+?)\*\*$", stripped)
+        if m:
+            current_subphase = m.group(1).strip()
+            continue
+        # Fix 3b: legacy *italic* SubPhase pattern
         m = re.match(r"^\*([^*]+)\*$", stripped)
         if m:
             current_subphase = m.group(1).strip()
@@ -296,6 +304,30 @@ class WorkflowPlanParser:
         # Populate SubPhase from narrative markdown when available
         if content:
             _populate_subphases_from_narrative(steps_array, content)
+
+        # Fix 1: Positional inheritance — if a step has no SubPhase, inherit from
+        # the nearest preceding step in the same phase that does have one.
+        # This covers user-added steps and any step the LLM forgot to label.
+        _last_subphase_per_phase: dict[str, str] = {}
+        for item in steps_array:
+            phase = str(item.get("Phase") or "Planning Steps").strip()
+            sp = str(item.get("SubPhase") or "").strip()
+            ph = item.get("Phase") or ""
+            # Only treat as empty if it's truly blank or duplicates the phase name
+            sp_is_empty = (
+                not sp
+                or _strip_phase_prefix(sp) == _strip_phase_prefix(str(ph))
+                or sp.lower() == str(ph).strip().lower()
+            )
+            if not sp_is_empty:
+                _last_subphase_per_phase[phase] = sp
+            elif phase in _last_subphase_per_phase:
+                item["SubPhase"] = _last_subphase_per_phase[phase]
+                logger.debug(
+                    "[SUBPHASE] Step '%s': SubPhase inherited from predecessor -> '%s'",
+                    item.get("Step Name", ""),
+                    _last_subphase_per_phase[phase],
+                )
 
         # phases[phase_name][sub_phase_name] = list of (PlanStep, raw_dep_refs)
         phases: dict[str, dict[str, list[tuple[PlanStep, list[str]]]]] = {}
@@ -535,6 +567,7 @@ class WorkflowPlanParser:
                             steps.append(
                                 {
                                     "Phase": item.get("Phase", "Planning Steps"),
+                                    "SubPhase": item.get("SubPhase", ""),
                                     "Step No.": item.get(
                                         "Step No.",
                                         item.get("step_number", f"Step: {len(steps) + 1}"),
