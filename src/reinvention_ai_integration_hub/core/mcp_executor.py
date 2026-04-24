@@ -46,12 +46,16 @@ class MCPExecutor:
         litellm_proxy_url: str = LITELLM_BASE_URL,
         api_key: str | None = None,
         allowed_server_ids: list[str] | None = None,
+        allowed_tool_names: list[str] | None = None,
     ):
         self.mcp_server_url = litellm_proxy_url
         self.api_key = api_key or LITELLM_API_KEY
         self.mcp_rest_endpoint = f"{litellm_proxy_url}/mcp-rest/tools/call"
         self._allowed_server_ids: set[str] = (
             set(allowed_server_ids) if allowed_server_ids else set()
+        )
+        self._allowed_tool_names: set[str] = (
+            set(allowed_tool_names) if allowed_tool_names else set()
         )
 
         logger.info(
@@ -61,11 +65,28 @@ class MCPExecutor:
                 if self._allowed_server_ids
                 else ""
             )
+            + (
+                f", allowed_tools={sorted(self._allowed_tool_names)}"
+                if self._allowed_tool_names
+                else ""
+            )
         )
 
     def _resolve_server_id(self, tool_name: str) -> str:
         """Resolve the MCP server_id for a given tool using the dynamic registry."""
         from core.mcp_connector import get_tool_server_map
+
+        # ── Tool-name allowlist check ─────────────────────────────────────
+        if self._allowed_tool_names and tool_name not in self._allowed_tool_names:
+            logger.warning(
+                "[MCP_FILTER] Tool '%s' is NOT in tenant's allowed tool set %s — "
+                "blocking execution",
+                tool_name,
+                sorted(self._allowed_tool_names),
+            )
+            raise ValueError(
+                f"Tool '{tool_name}' is not in the tenant's allowed MCP tool list."
+            )
 
         server_map = get_tool_server_map()
         server_id = server_map.get(tool_name)

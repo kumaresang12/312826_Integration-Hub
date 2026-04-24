@@ -2071,6 +2071,7 @@ class ExecuteStepActivity(Activity):
             litellm_proxy_url=self.tenant_config.litellm_proxy_url,
             api_key=self.tenant_config.litellm_api_key,
             allowed_server_ids=self.tenant_config.mcp_server_urls,
+            allowed_tool_names=self.tenant_config.mcp_allowed_tools or None,
         )
 
         class _SyntheticPrev:

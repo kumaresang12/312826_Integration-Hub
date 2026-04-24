@@ -54,6 +54,7 @@ class TenantConfigTable(Base):
     litellm_proxy_url = Column(String, nullable=False)
     litellm_api_key = Column(String, nullable=True)
     mcp_server_urls = Column(String, nullable=False)  # Comma-separated URLs
+    mcp_allowed_tools = Column(String, nullable=True)  # JSON array of allowed tool names (NULL = no restriction)
     enable_fallback_agent = Column(
         Boolean, default=True, nullable=False
     )  # Enable fallback agent

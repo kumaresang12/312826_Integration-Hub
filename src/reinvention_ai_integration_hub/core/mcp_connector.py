@@ -451,13 +451,35 @@ class MCPConnector:
             server_info.get(sid, {}).get("server_name", sid) for sid in allowed_ids
         ]
         logger.info(
-            "[MCP_FILTER] tenant=%s — %d/%d tools after filtering "
+            "[MCP_FILTER] tenant=%s — %d/%d tools after server filtering "
             "(allowed_servers=%s)",
             self.tenant_config.tenant_id,
             len(filtered),
             len(all_tools),
             allowed_names,
         )
+
+        # ── Tool-name allowlist (mcp_allowed_tools) ───────────────────────
+        # When the tenant specifies an explicit tool-name allowlist, apply it
+        # as a second filter on top of the server filter.  An empty list means
+        # "no restriction at the tool level".
+        allowed_tools: set[str] = set(
+            t.strip() for t in (self.tenant_config.mcp_allowed_tools or []) if t.strip()
+        )
+        if allowed_tools:
+            before = len(filtered)
+            filtered = [
+                t for t in filtered
+                if t.get("function", {}).get("name", "") in allowed_tools
+            ]
+            logger.info(
+                "[MCP_FILTER] tenant=%s — %d/%d tools after tool-name filtering "
+                "(allowed_tools=%s)",
+                self.tenant_config.tenant_id,
+                len(filtered),
+                before,
+                sorted(allowed_tools),
+            )
 
         return filtered
 

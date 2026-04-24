@@ -63,6 +63,13 @@ class AWSRDSPostgresAdapter(DatabaseAdapter):
             except (json.JSONDecodeError, TypeError):
                 allowed_models = None
 
+            # Handle mcp_allowed_tools - JSON array of tool names, NULL = no restriction
+            mcp_allowed_tools_raw = getattr(tenant_record, 'mcp_allowed_tools', None)
+            try:
+                mcp_allowed_tools = json.loads(mcp_allowed_tools_raw) if mcp_allowed_tools_raw else []
+            except (json.JSONDecodeError, TypeError):
+                mcp_allowed_tools = []
+
             # Create TenantConfig
             tenant_config = TenantConfig(
                 tenant_id=tenant_record.tenant_id,
@@ -70,6 +77,7 @@ class AWSRDSPostgresAdapter(DatabaseAdapter):
                 litellm_proxy_url=tenant_record.litellm_proxy_url,
                 litellm_api_key=tenant_record.litellm_api_key,
                 mcp_server_urls=mcp_server_urls,
+                mcp_allowed_tools=mcp_allowed_tools,
                 enable_fallback_agent=getattr(tenant_record, 'enable_fallback_agent', True),
                 fallback_agent_id=getattr(tenant_record, 'fallback_agent_id', None),
                 enable_secondary_agents=getattr(tenant_record, 'enable_secondary_agents', True),
@@ -109,6 +117,7 @@ class AWSRDSPostgresAdapter(DatabaseAdapter):
                 litellm_proxy_url=tenant_config.litellm_proxy_url,
                 litellm_api_key=tenant_config.litellm_api_key,
                 mcp_server_urls=mcp_server_urls_str,
+                mcp_allowed_tools=json.dumps(tenant_config.mcp_allowed_tools) if tenant_config.mcp_allowed_tools else None,
                 enable_fallback_agent=tenant_config.enable_fallback_agent,
                 fallback_agent_id=tenant_config.fallback_agent_id,
                 enable_secondary_agents=tenant_config.enable_secondary_agents,
@@ -154,6 +163,7 @@ class AWSRDSPostgresAdapter(DatabaseAdapter):
             tenant_record.litellm_proxy_url = tenant_config.litellm_proxy_url
             tenant_record.litellm_api_key = tenant_config.litellm_api_key
             tenant_record.mcp_server_urls = ",".join(tenant_config.mcp_server_urls)
+            tenant_record.mcp_allowed_tools = json.dumps(tenant_config.mcp_allowed_tools) if tenant_config.mcp_allowed_tools else None
             tenant_record.enable_fallback_agent = tenant_config.enable_fallback_agent
             tenant_record.fallback_agent_id = tenant_config.fallback_agent_id
             tenant_record.enable_secondary_agents = tenant_config.enable_secondary_agents
