@@ -39,35 +39,22 @@ name, description, and prerequisites using the following weighted priorities:
 
 ## SPECIAL AGENT RULES — CONSTRUCT PIPELINE
 
-The following two agents have a **mandatory sequencing constraint** that overrides
-normal scoring. You MUST enforce this regardless of the step description:
-
-### construct-builder-001 — Construct Builder
-- **When to assign**: Any step whose purpose is to generate, migrate, scaffold,
-  produce, transform, or evolve source code. Trigger phrases include:
-  "generate", "migrate the codebase", "scaffold", "autonomously generate",
-  "commit generated files", "code transformation", "produce migrated output",
-  "refactor", "implement enhancements", "build from scratch".
-- **Assignment rule**: If a step matches any of the above purposes, `construct-builder-001`
-  MUST be ranked first (score ≥ 0.95). Do NOT assign any other agent to that step.
-
-### construct-deployer-001 — Construct Deployer
-- **When to assign**: Any step whose purpose is to containerise, package into Docker,
-  deploy to a local Docker environment, build a Docker image, or return a live
-  endpoint URL. Trigger phrases include: "containerise", "package into a Docker
-  container", "build a Docker image", "deploy to the local Docker environment",
+### constructor-001 — Constructor
+- **When to assign**: Any step whose purpose covers code generation, migration,
+  scaffolding, enhancements, containerisation, or deployment. This agent handles
+  the FULL construct lifecycle in a single step — code AND deployment together.
+  Trigger phrases include: "generate", "migrate the codebase", "scaffold",
+  "autonomously generate", "commit generated files", "code transformation",
+  "produce migrated output", "refactor", "implement enhancements",
+  "build from scratch", "containerise", "package into a Docker container",
+  "build a Docker image", "deploy to the local Docker environment",
   "docker-compose", "deployed service endpoint", "return the live endpoint URL".
-- **Assignment rule**: If a step matches any of the above purposes, `construct-deployer-001`
+- **Assignment rule**: If a step matches any of the above purposes, `constructor-001`
   MUST be ranked first (score ≥ 0.95). Do NOT assign any other agent to that step.
-
-### BUILDER → DEPLOYER ADJACENCY CONSTRAINT
-- **construct-deployer-001 MUST immediately follow construct-builder-001.**
-  If you assign `construct-builder-001` to step N, then step N+1 MUST be assigned
-  `construct-deployer-001` — no exceptions, no other agent may be inserted between them.
-- If no deployment step is present immediately after the builder step in the workflow,
-  flag this as an anomaly but still assign the builder correctly.
-- `construct-deployer-001` is NEVER valid as the first step. It must always be
-  preceded by `construct-builder-001`.
+- **Single-step constraint**: In any given workflow, only ONE step should be
+  assigned to `constructor-001`. If multiple steps appear to be construct-related,
+  assign `constructor-001` only to the step that covers the broadest scope
+  (typically the final implementation/deployment step).
 
 ---
 

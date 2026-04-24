@@ -1434,7 +1434,7 @@ class JourneyBuilderService:
                 # CODE_MIGRATION and fall through to the normal LLM planning path so
                 # the LLM generates a proper multi-phase plan using the journey_builder
                 # skill + construct static context. Agent matching runs as normal and
-                # assigns construct-builder-001 / construct-deployer-001 to the steps.
+                # assigns constructor-001 to the steps.
                 if wf.workflow_type != WorkflowType.CODE_MIGRATION:
                     _is_cm = await self._intent_detector.is_code_migration_query(
                         _last_user_msg, tenant_config

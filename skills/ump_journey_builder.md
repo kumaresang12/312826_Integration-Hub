@@ -159,26 +159,22 @@ behavior. DO generate a plan.**
      agent roster and skill IDs — use it as a reference for populating
      `inferredSkills`, not as a step template to copy.
 
-3. **CRITICAL — BUILD/GENERATION → DEPLOYMENT ADJACENCY RULE:**
-   Any step that generates, migrates, or produces code MUST be IMMEDIATELY
-   followed by a deployment step in the SAME plan. There must be NO steps
-   between the final code generation/migration step and the deployment step.
-   This is a **hard structural dependency** encoded in the agent registry:
-   - `construct-builder-001` carries `"requires_successor": "construct-deployer-001"`
-     with `"successor_step_offset": 1` — meaning the very next step must be the deployer.
-   - `construct-deployer-001` carries `"requires_predecessor": "construct-builder-001"`
-     with `"predecessor_step_offset": 1` — it is invalid without a builder step before it.
-   - Both agents share `"pipeline_group": "construct-pipeline"` to identify them as
-     a coupled pair.
-   When building the plan:
-   - The deployment step MUST have `"Pre-Requisite"` set to the builder step's `"Step No."`,
-     and no other step may sit between them.
-   - The deployment step name must clearly reflect the target environment
-     (e.g. "Docker Container Deployment", "Edge Device Deployment",
-     "Local Environment Deployment").
-   - Deployment step `inferredSkills`: `["docker-deploy", "containerisation"]`
-   - This rule applies regardless of task type. Every construct plan ends
-     with a build step immediately followed by a deploy step.
+3. **CONSTRUCTOR SINGLE-STEP RULE — CRITICAL:**
+   The `constructor-001` agent handles the ENTIRE construct lifecycle end-to-end
+   (analysis, code generation, migration, enhancements, containerisation, and
+   deployment). Therefore:
+   - **Only ONE step in the entire plan may be assigned to `constructor-001`.**
+   - That single step must cover ALL construct work: code generation/migration
+     AND containerisation/deployment together in one step.
+   - Do NOT create separate steps for "code generation" and "deployment" — they
+     are a single atomic operation handled by one constructor execution.
+   - This one constructor step is typically the final step of the plan (or the
+     final step of the implementation phase).
+   - Name it to reflect the full scope, e.g. "Rust Migration & Deployment",
+     "FastAPI Build & Deploy", "Go Microservice Generation & Deployment".
+   - In `inferredSkills`, include both generation and deployment skills:
+     `["code-generation", "code-migration", "docker-deploy", "containerisation"]`
+     (omit skills not relevant to the task type).
 
 4. Follow the standard Turn 1 format (RULE #0 onwards):
    - Welcome greeting
@@ -190,53 +186,31 @@ behavior. DO generate a plan.**
    the appropriate skill IDs from the `[CONSTRUCT CONTEXT]` agent roster.
    These drive backend agent matching — do NOT omit them.
 
-   Example for a code generation step followed immediately by deployment:
+   Example — one combined constructor step at the end of the plan:
    ```json
    [
      {
        "Step No.": "Step: 4",
-       "Phase": "Phase 3: Code Generation",
-       "Step Name": "Rust Codebase Generation",
-       "Description": "Generate the fully migrated Rust codebase from the analysed Python source. Commit all generated files to the target repository.",
+       "Phase": "Phase 3: Implementation & Deployment",
+       "Step Name": "Rust Migration & Deployment",
+       "Description": "Autonomously generate the fully migrated Rust codebase from the analysed Python source, commit to the local Git repository, containerise into a Docker image, and deploy to the target environment. Deliver a running service endpoint.",
        "Pre-Requisite": "Step: 3",
        "Execution_Mode": "agent",
        "Tool_Chain": [],
-       "inferredSkills": ["code-migration", "code-generation"]
-     },
-     {
-       "Step No.": "Step: 5",
-       "Phase": "Phase 4: Deployment",
-       "Step Name": "Edge Device Deployment",
-       "Description": "Package the Rust application into a container and deploy to the target edge environment. Deliver a running endpoint with a deployment manifest.",
-       "Pre-Requisite": "Step: 4",
-       "Execution_Mode": "agent",
-       "Tool_Chain": [],
-       "inferredSkills": ["docker-deploy", "containerisation"]
+       "inferredSkills": ["code-migration", "code-generation", "docker-deploy", "containerisation"]
      }
    ]
    ```
 
 6. **STEP DESCRIPTION VOCABULARY — critical for agent selection.**
-   The backend's agent-matching LLM reads each step's `Description` field and
-   compares it against agent descriptions and skill descriptions to score and
-   select the best agent. Use the exact vocabulary below so the correct
-   Construct agents always score highest:
+   The backend's agent-matching LLM reads each step's `Description` field.
+   For the constructor step, use vocabulary from both domains:
+   > "autonomously generate", "migrate the codebase", "commit generated files",
+   > "scaffold", "produce migrated output", "containerise",
+   > "package into a Docker container", "build a Docker image",
+   > "deploy to the local Docker environment", "return the live endpoint URL"
 
-   **Code generation / migration / enhancements steps** — use phrases such as:
-   > "generate", "generate the migrated codebase", "autonomously generate",
-   > "migrate the codebase", "commit generated files to the local Git repository",
-   > "scaffold", "code transformation", "produce migrated output",
-   > "refactor", "evolve the codebase", "implement enhancements"
-
-   **Deployment steps** — use phrases such as:
-   > "containerise", "package into a Docker container",
-   > "build a Docker image", "deploy to the local Docker environment",
-   > "return the live endpoint URL", "docker-compose", "deployed service endpoint"
-
-   These exact terms appear in the Construct Builder and Construct Deployer
-   agent descriptions — using them ensures the highest relevance score.
-
-7. You do NOT need to mention the Construct agent by name in the plan
+7. You do NOT need to mention the Constructor agent by name in the plan
    display — the backend resolves agent assignment from the skill IDs.
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
