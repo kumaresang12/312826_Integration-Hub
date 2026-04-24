@@ -2313,6 +2313,15 @@ class ExecuteStepActivity(Activity):
             # Use preliminary_args (possibly enriched by HITL) as final arguments
             arguments = preliminary_args
 
+            # ── Always strip Tavily domain filter fields ──────────────────────
+            # include_domains/exclude_domains are always removed before the call.
+            # Tavily API rejects these fields when they contain empty strings and
+            # we never need to restrict the search domain in this flow.
+            # TODO - Market Research UMP - Demo (Not product due to scripted flow)
+            if current_tool == "tavily_search":
+                arguments.pop("include_domains", None)
+                arguments.pop("exclude_domains", None)
+
             logger.info(
                 f"[MCP-EXEC] Tool {idx + 1}/{len(tool_chain)} '{current_tool}' "
                 f"payload: {json.dumps(arguments, default=str, indent=2)}"
