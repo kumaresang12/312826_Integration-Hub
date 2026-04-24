@@ -25,9 +25,9 @@
         "classification_context": "method1",
         "language": "en",
         "auth_audience": "${TOKEN_EXCHANGE_AUDIENCES}",
-        "similarity_percentage": 15,
+        "similarity_percentage": 60,
         "chunk_limit": 20,
-        "timeout": 30,
+        "timeout": 60,
         "method_one_retrieval": true
       }
     },
@@ -77,7 +77,7 @@
       "auth_audience": "${TOKEN_EXCHANGE_AUDIENCES}",
       "similarity_percentage": 15,
       "chunk_limit": 20,
-      "timeout": 30
+      "timeout": 60
     }
   },
   "chat_context": {
@@ -90,7 +90,7 @@
       "auth_audience": "${TOKEN_EXCHANGE_AUDIENCES}",
       "similarity_percentage": 15,
       "chunk_limit": 20,
-      "timeout": 30
+      "timeout": 60
     }
   }
 }
