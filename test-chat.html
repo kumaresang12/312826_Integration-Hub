@@ -6181,7 +6181,14 @@
                 const dur = durationMs ? `(${durationMs}ms)` : '';
                 log(`✅ Step completed: ${stepDisplayName} ${dur}`, 'event');
                 fullContent += `\n\n---\n**✅ ${stepDisplayName}** - Completed ${dur}\n${stepExecutorLabel}\n`;
-                if (stepId) updateStepState(stepId, 'completed', durationMs, stepOutput);
+                // Read image_url from top-level event field (sent by backend for image tools)
+                const stepImageUrl = json.image_url || evData.image_url || null;
+                // Wrap as JSON envelope so showStepModal can find image_url
+                let storedOutput = stepOutput;
+                if (stepOutput && stepImageUrl) {
+                  storedOutput = JSON.stringify({ md_content: stepOutput, image_url: stepImageUrl });
+                }
+                if (stepId) updateStepState(stepId, 'completed', durationMs, storedOutput);
                 if (stepOutput) {
                   // TODO - Market Research UMP - Demo (Not product due to scripted flow)
                   // Extract md_content from JSON envelope if present (MCP tool output format)
@@ -6198,6 +6205,10 @@
                   fullContent += displayContent.trim().startsWith('<')
                     ? `\n📊 Output available - click step in workflow panel to view\n`
                     : `\n${displayContent}\n`;
+                  if (stepImageUrl) {
+                    fullContent += `\n![Visual](${stepImageUrl})\n`;
+                    log(`🖼️ Image URL found for step: ${stepImageUrl}`, 'event');
+                  }
                 }
                 updateAssistantContent(fullContent);
               } else if (stepStatus === 'failed') {
@@ -6772,6 +6783,8 @@
       const headerColor = toolStatus === 'success' ? '#f0fdf4' : '#fff1f2';
       const borderColor = toolStatus === 'success' ? '#86efac' : '#fca5a5';
 
+      const toolImageUrl = json.image_url || null;
+
       const card = document.createElement('div');
       card.id = uid;
       card.style.cssText = [
@@ -6779,7 +6792,15 @@
         'border-radius:10px;margin:0.5rem 0;font-family:inherit;overflow:hidden;',
       ].join('');
 
-      const hasOutput = toolOutput.trim().length > 0;
+      const hasOutput = toolOutput.trim().length > 0 || !!toolImageUrl;
+
+      const imageHtml = toolImageUrl
+        ? `<div style="text-align:center;padding:0.75rem 1rem;border-top:1px solid ${borderColor};background:#fff;">
+            <img src="${toolImageUrl}" alt="Tool visual"
+                 style="max-width:100%;max-height:300px;border-radius:8px;box-shadow:0 2px 12px rgba(0,0,0,0.12);"
+                 onerror="this.parentElement.innerHTML='<p style=color:#999>Image could not be loaded</p>'" />
+           </div>`
+        : '';
 
       card.innerHTML = `
         <div id="${uid}-header"
@@ -6801,7 +6822,8 @@
                     font-size:0.83rem;color:#334155;white-space:pre-wrap;word-break:break-word;
                     max-height:320px;overflow-y:auto;background:#fff;">
 ${toolOutput}
-        </div>` : ''}
+        </div>
+        ${imageHtml}` : ''}
       `;
 
       if (currentAssistantMessage) {
@@ -8658,7 +8680,14 @@ ${toolOutput}
                         );
                         fullContent += `\n\n---\n**✅ ${stepDisplayName}** - Completed ${duration}\n`;
                         fullContent += `${stepExecutorLabel}\n`;
-                        if (stepId) updateStepState(stepId, 'completed', durationMs, stepOutput);
+                        // Read image_url from top-level event field (sent by backend for image tools)
+                        const stepImageUrl2 = json.image_url || evData.image_url || null;
+                        // Wrap as JSON envelope so showStepModal can find image_url
+                        let storedOutput2 = stepOutput;
+                        if (stepOutput && stepImageUrl2) {
+                          storedOutput2 = JSON.stringify({ md_content: stepOutput, image_url: stepImageUrl2 });
+                        }
+                        if (stepId) updateStepState(stepId, 'completed', durationMs, storedOutput2);
 
                         if (stepOutput) {
                           // TODO - Market Research UMP - Demo (Not product due to scripted flow)
@@ -8683,6 +8712,10 @@ ${toolOutput}
                             fullContent += `\n📊 Output available - click step in workflow panel to view\n`;
                           } else {
                             fullContent += `\n${displayContent}\n`;
+                          }
+                          if (stepImageUrl2) {
+                            fullContent += `\n![Visual](${stepImageUrl2})\n`;
+                            log(`🖼️ Image URL found for step: ${stepImageUrl2}`, 'event');
                           }
                         }
                         updateAssistantContent(fullContent);

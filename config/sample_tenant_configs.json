@@ -10,7 +10,9 @@
       "81b9ae998d30a441e2c0d4c42ebecd5b",
       "e3351f278edcbe9540a05032bff1d376"
     ],
-    "mcp_allowed_tools": [],
+    "mcp_allowed_tools": [
+      "exculude_all_tools"
+    ],
     "enable_fallback_agent": true,
     "fallback_agent_id": "orchestrator-001",
     "enable_secondary_agents": true,

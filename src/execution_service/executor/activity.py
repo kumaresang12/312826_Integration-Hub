@@ -2071,7 +2071,10 @@ class ExecuteStepActivity(Activity):
             litellm_proxy_url=self.tenant_config.litellm_proxy_url,
             api_key=self.tenant_config.litellm_api_key,
             allowed_server_ids=self.tenant_config.mcp_server_urls,
-            allowed_tool_names=self.tenant_config.mcp_allowed_tools or None,
+            # Do NOT pass allowed_tool_names here — tool filtering is already done
+            # at tool-matching time (MCPConnector/MCPToolMatcher). Re-checking during
+            # execution is redundant and breaks valid tool calls.
+            allowed_tool_names=None,
         )
 
         class _SyntheticPrev:
@@ -2339,16 +2342,30 @@ class ExecuteStepActivity(Activity):
                 try:
                     result = await executor.call(current_tool, arguments)
                     _prev_raw_result = result
-                    current_md = _serialize_mcp_raw_output(result)
-                    if current_tool == "generateImageUrl":
-                        try:
-                            _, current_image_url = self._fmt_image(
-                                result.get("workflow", result)
-                                if isinstance(result, dict)
-                                else result
-                            )
-                        except Exception:
-                            current_image_url = None
+                    # Use the markdown formatter for known tools; fall back to
+                    # raw JSON serialization for unknown/generic tools.
+                    if isinstance(result, dict) and current_tool in (
+                        "tavily_search",
+                        "fetch",
+                        "creative-brief",
+                        "generateImageUrl",
+                        "llm_translation",
+                        "llm_synthesis",
+                    ):
+                        current_md, current_image_url = self._format_mcp_result_as_md(
+                            result, current_tool
+                        )
+                    else:
+                        current_md = _serialize_mcp_raw_output(result)
+                        if current_tool == "generateImageUrl":
+                            try:
+                                _, current_image_url = self._fmt_image(
+                                    result.get("workflow", result)
+                                    if isinstance(result, dict)
+                                    else result
+                                )
+                            except Exception:
+                                current_image_url = None
                     break
                 except Exception as exc:
                     logger.warning(
@@ -2463,8 +2480,10 @@ class ExecuteStepActivity(Activity):
                 extra_metadata["tool_chain_results"].append(_tool_result_entry)
 
                 # Local (non-Temporal) path: emit immediately for real-time streaming.
+                # Always emit when: (a) multi-tool chain, or (b) image was generated
+                # so the UI receives the image_url without waiting for step_completed.
                 _on_step_event = context.metadata.get("on_step_event")
-                if _on_step_event and len(tool_chain) > 1:
+                if _on_step_event and (len(tool_chain) > 1 or current_image_url):
                     _tool_event = StepEvent(
                         type=StepEventType.TOOL_RESULT,
                         step=context.step,
@@ -2477,7 +2496,7 @@ class ExecuteStepActivity(Activity):
                 # in real-time (before the activity returns).  The workflow's
                 # tool_result_signal handler calls _emit_event immediately.
                 _signal_tool_result = context.metadata.get("_signal_tool_result")
-                if _signal_tool_result and len(tool_chain) > 1:
+                if _signal_tool_result and (len(tool_chain) > 1 or current_image_url):
                     try:
                         await _signal_tool_result(_tool_result_entry)
                     except Exception as _sig_err:
@@ -2493,8 +2512,20 @@ class ExecuteStepActivity(Activity):
         if final_image_url:
             extra_metadata["image_url"] = final_image_url
 
-        # Return raw MCP output payloads (single-tool returns raw payload directly).
-        if extra_metadata.get("tool_raw_results"):
+        # Known tools with dedicated formatters get the markdown output;
+        # all other tools return raw MCP output so nothing is lost.
+        _FORMATTED_TOOLS = {
+            "tavily_search",
+            "fetch",
+            "creative-brief",
+            "generateImageUrl",
+            "llm_translation",
+            "llm_synthesis",
+        }
+        last_tool = tool_chain[-1] if tool_chain else None
+        if last_tool in _FORMATTED_TOOLS:
+            output = md_content
+        elif extra_metadata.get("tool_raw_results"):
             raw_entry = extra_metadata["tool_raw_results"][-1]
             raw_payload = raw_entry.get("raw")
             output = _serialize_mcp_raw_output(raw_payload)
