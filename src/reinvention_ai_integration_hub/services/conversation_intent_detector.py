@@ -50,6 +50,7 @@ class UnifiedIntentResult:
         "approve",
         "approve_and_execute",
         "execute",
+        "review",
         "modify",
         "new_journey",
         "ppt_yes",
@@ -61,6 +62,10 @@ class UnifiedIntentResult:
         "step_rejected",
         "neither",
     }
+
+    @property
+    def is_review(self) -> bool:
+        return self.intent == "review"
 
     @property
     def is_approve(self) -> bool:
@@ -287,6 +292,16 @@ class ConversationIntentDetector:
             "yes run",
             "yes please",
         }
+        _REVIEW_KEYWORDS = {
+            "review",
+            "review step by step",
+            "step by step",
+            "walk through",
+            "walk me through",
+            "show steps",
+            "show me steps",
+            "stepwise",
+        }
         _APPROVE_KEYWORDS = {
             "approve",
             "approved",
@@ -296,6 +311,20 @@ class ConversationIntentDetector:
             "that works",
             "looks great",
         }
+        # Recognize 'review' intent in both PLAN_READY and APPROVED
+        if (
+            workflow_state in ("APPROVED", "PLAN_READY")
+            and _normalised in _REVIEW_KEYWORDS
+        ):
+            logger.info(
+                "\n############################################# FAST-PATH HIT ##############################################\n"
+                "  DETERMINISTIC: '%s' → intent=review  |  state=%s\n"
+                "  (skipping LLM call — keyword matched)\n"
+                "#############################################################################################################",
+                last_user_msg,
+                workflow_state,
+            )
+            return UnifiedIntentResult(intent="review")
         if workflow_state == "APPROVED" and _normalised in _EXECUTE_KEYWORDS:
             logger.info(
                 "\n############################################# FAST-PATH HIT ##############################################\n"
@@ -386,6 +415,7 @@ class ConversationIntentDetector:
             "approve",
             "approve_and_execute",
             "execute",
+            "review",
             "modify",
             "new_journey",
             "neither",

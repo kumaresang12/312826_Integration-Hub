@@ -2755,10 +2755,10 @@
     "agent_id": "reverseeng-013",
     "agent_name": "Reverse Engineering Agent",
     "display_name": "Reverse Engineering Agent",
-    "agent_type": "a2a",
+    "agent_type": "framework",
     "provider": "universal_provider",
-    "url": "https://dev01.riai-le.accenture.com/riai/agent/reverseengineer/",
-    "protocol_version": "2.0",
+    "url": "http://localhost:4100",
+    "protocol_version": "1.0",
     "agent_card": {
       "name": "Reverse Engineering Agent",
       "description": "A2A agent that clones Git repositories (GitLab or GitHub), performs multi-stage code analysis through repository ingestion, static code analysis, runtime behavior inference, business semantics extraction, documentation synthesis, and verification critique, then produces comprehensive reverse-engineered documentation including functional specifications, technical appendices, and architecture diagrams.",
@@ -2837,10 +2837,14 @@
     },
     "runtime": {
       "type": "universal_provider",
-      "protocol": "a2a",
-      "a2a_method": "message/send",
+      "protocol": "http",
       "http_config": {
-        "base_url": "https://dev01.riai-le.accenture.com/riai/agent/reverseengineer/",
+        "base_url": "http://localhost:4100",
+        "endpoints": {
+          "execute": {
+            "path": "/run"
+          }
+        },
         "http_method": "POST",
         "headers": {
           "Content-Type": "application/json",
@@ -2856,7 +2860,7 @@
         },
         "branch": {
           "type": "string",
-          "required": false,
+          "required": true,
           "default": "main",
           "description": "Branch to checkout for analysis"
         },
@@ -2872,7 +2876,7 @@
         },
         "options": {
           "type": "object",
-          "required": false,
+          "required": true,
           "description": "Optional flags controlling documentation output sections",
           "properties": {
             "includeDiagrams": {
@@ -2894,25 +2898,25 @@
         },
         "waitForCompletion": {
           "type": "boolean",
-          "required": false,
+          "required": true,
           "default": true,
           "description": "Whether to wait for the full pipeline to complete before returning"
         },
         "waitTimeoutMs": {
           "type": "integer",
-          "required": false,
+          "required": true,
           "default": 900000,
           "description": "Maximum time in milliseconds to wait for pipeline completion"
         },
         "pushOutputDocs": {
           "type": "boolean",
-          "required": false,
+          "required": true,
           "default": true,
           "description": "Whether to push generated documentation back to the repository"
         },
         "outputDocsBranch": {
           "type": "string",
-          "required": false,
+          "required": true,
           "default": "main",
           "description": "Branch to push the generated documentation to"
         }

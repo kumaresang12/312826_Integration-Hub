@@ -783,6 +783,10 @@ class ExecuteStepActivity(Activity):
                 prop["description"] = field_spec["description"]
             if field_spec.get("enum"):
                 prop["enum"] = field_spec["enum"]
+            if "default" in field_spec:
+                prop["default"] = field_spec["default"]
+            if field_spec.get("properties"):
+                prop["properties"] = field_spec["properties"]
             properties[field_name] = prop
             if field_spec.get("required"):
                 required.append(field_name)
@@ -1346,6 +1350,25 @@ class ExecuteStepActivity(Activity):
                     f"{agent.agent_id}: {exc}. Using deterministic fallback."
                 )
 
+        # ── Append schema defaults for any still-unfilled required fields ──
+        # After LLM extraction + HITL, some required fields may still be
+        # missing (e.g. HITL raised in Temporal path).  Fill them from
+        # input_schema defaults WITHOUT overwriting LLM-matched values.
+        if base_data and input_schema:
+            _defaults_filled: list[str] = []
+            for _fname, _fspec in input_schema.items():
+                if _fname in base_data:
+                    continue
+                _spec = _fspec if isinstance(_fspec, dict) else {}
+                if "default" in _spec:
+                    base_data[_fname] = _spec["default"]
+                    _defaults_filled.append(_fname)
+            if _defaults_filled:
+                logger.info(
+                    f"[PAYLOAD] Appended {len(_defaults_filled)} schema "
+                    f"default(s): {_defaults_filled}"
+                )
+
         # ── Deterministic fallback ───────────────────────────────────────
         # Fires when: (a) LLM returned empty arguments, (b) LLM call failed,
         # or (c) agent has no input_schema (legacy).
@@ -1393,6 +1416,23 @@ class ExecuteStepActivity(Activity):
         # No input_schema at all — legacy agents
         if not base_data:
             base_data = {"query": step.description}
+
+        # ── Decode base64-encoded values ──
+        # The planning phase may encode sensitive values (e.g. tokens)
+        # as "base64:<encoded>" to avoid plaintext exposure in plan
+        # reviews.  Decode them before sending to the agent.
+        for _field, _val in list(base_data.items()):
+            if isinstance(_val, str) and _val.startswith("base64:"):
+                try:
+                    base_data[_field] = base64.b64decode(_val[len("base64:") :]).decode(
+                        "utf-8"
+                    )
+                    logger.info(f"[PAYLOAD] Decoded base64 value for field '{_field}'")
+                except Exception:
+                    logger.warning(
+                        f"[PAYLOAD] Failed to decode base64 value for "
+                        f"field '{_field}', passing as-is"
+                    )
 
         # Normalize content type (remove charset and other parameters)
         content_type_normalized = content_type.lower().split(";")[0].strip()
@@ -1518,24 +1558,63 @@ class ExecuteStepActivity(Activity):
             request_kwargs["headers"] = headers
 
         # Execute single HTTP POST request
+        logger.info(
+            f"[HTTP-AGENT] Sending {http_method} to {api_url} (timeout={timeout}s)"
+        )
+        logger.debug(f"[HTTP-AGENT] Request headers: {headers}")
+        logger.debug(
+            f"[HTTP-AGENT] Request payload keys: {list(payload_data.keys()) if isinstance(payload_data, dict) else 'non-dict'}"
+        )
         response = await loop.run_in_executor(
             None, lambda: requests.post(**request_kwargs)
         )
 
+        logger.info(
+            f"[HTTP-AGENT] Response from {api_url}: status={response.status_code}, length={len(response.content)}"
+        )
+        logger.debug(f"[HTTP-AGENT] Response headers: {dict(response.headers)}")
+
         # Check response status
         if response.status_code == 422:
             error_detail = response.json().get("detail", "Validation error")
-            logger.error(f"Agent API validation error: {error_detail}")
+            logger.error(
+                f"[HTTP-AGENT] Validation error from {api_url}: {error_detail}"
+            )
             raise Exception(f"Agent API validation error: {error_detail}")
+
+        if not response.ok:
+            logger.error(
+                f"[HTTP-AGENT] HTTP error from {api_url}: status={response.status_code}, body={response.text[:1000]}"
+            )
+            response.raise_for_status()
 
         response.raise_for_status()
 
         # Parse response
-        result = response.json()
+        try:
+            result = response.json()
+        except Exception as e:
+            logger.error(
+                f"[HTTP-AGENT] Failed to parse JSON from {api_url}: {e}, body={response.text[:500]}"
+            )
+            raise
 
-        if not result.get("success"):
+        logger.debug(
+            f"[HTTP-AGENT] Response JSON keys: {list(result.keys()) if isinstance(result, dict) else type(result).__name__}"
+        )
+
+        # Only treat as error if the response explicitly signals failure via
+        # a ``success`` key set to False.  When the key is absent (e.g. the
+        # reverse-engineering orchestrator), trust the HTTP 200 and forward
+        # the full JSON to the schema-driven extraction below.
+        if isinstance(result, dict) and "success" in result and not result["success"]:
             error_msg = result.get("error", "Unknown error")
-            logger.error(f"Agent API returned error: {error_msg}")
+            logger.error(
+                f"[HTTP-AGENT] Agent {agent.agent_id} at {api_url} returned error: {error_msg}"
+            )
+            logger.error(
+                f"[HTTP-AGENT] Full error response: {json.dumps(result, default=str)[:2000]}"
+            )
             raise Exception(f"Agent API error: {error_msg}")
 
         # ── Schema-driven response extraction ─────────────────────────────
@@ -1730,6 +1809,130 @@ class ExecuteStepActivity(Activity):
             logger.info(
                 f"[A2A] Built data part from input_schema: " f"{list(data_part.keys())}"
             )
+
+        # ── LLM-driven extraction for unfilled required fields ──
+        # After deterministic mapping, check if required fields remain
+        # unfilled.  Use the LLM to extract values from the step
+        # description (e.g. "Repository: <url> | Branch: main | Token:
+        # base64:xxx | Intent: ...") and any previous step results.
+        # This is critical for the first step (no previous results) where
+        # the planning phase embeds structured data in the description.
+        # Only fires when there ARE unfilled required fields — other agents
+        # whose fields are fully resolved by the deterministic mapping
+        # above are not affected.
+        if data_part is not None and input_schema:
+            unfilled_required = [
+                fname
+                for fname, fspec in input_schema.items()
+                if (fspec if isinstance(fspec, dict) else {}).get("required", False)
+                and fname not in data_part
+            ]
+            if unfilled_required:
+                logger.info(
+                    f"[A2A] {len(unfilled_required)} required field(s) unfilled "
+                    f"after deterministic mapping: {unfilled_required}. "
+                    f"Attempting LLM extraction from step context."
+                )
+                try:
+                    _json_schema = self._input_schema_to_json_schema(input_schema)
+                    # Build augmented previous_results so the LLM sees
+                    # structured output_data from upstream steps.
+                    _augmented_prev: list = []
+                    if context.previous_results:
+                        for _pr in context.previous_results:
+                            if (
+                                _pr.status == ExecutionStatus.SUCCESS
+                                and _pr.output_data
+                            ):
+                                _augmented_prev.append(
+                                    type(
+                                        "_Prev",
+                                        (),
+                                        {
+                                            "output": _pr.output or "",
+                                            "raw_result": _pr.output_data,
+                                            "metadata": _pr.metadata,
+                                        },
+                                    )()
+                                )
+                            elif _pr.output:
+                                _augmented_prev.append(_pr)
+
+                    _agent_model = os.getenv(
+                        "AGENT_MATCHING_MODEL", "bedrock-claude-sonnet-4-5"
+                    )
+                    _analysis = await self._llm_analyze_tool_payload(
+                        tool_name=agent.agent_id,
+                        tool_description=agent.description or step.description,
+                        tool_schema=_json_schema,
+                        step=step,
+                        previous_results=_augmented_prev,
+                        model=_agent_model,
+                    )
+                    _llm_args = _analysis.get("arguments", {})
+                    # Only merge fields NOT already in data_part to preserve
+                    # the deterministic mapping (e.g. prompt/input fields).
+                    _merged_keys: list[str] = []
+                    for _k, _v in _llm_args.items():
+                        if _k not in data_part:
+                            data_part[_k] = _v
+                            _merged_keys.append(_k)
+                    if _merged_keys:
+                        logger.info(
+                            f"[A2A] LLM extracted {len(_merged_keys)} field(s) "
+                            f"from step context: {_merged_keys}"
+                        )
+
+                    # HITL for still-missing required fields
+                    _missing = _analysis.get("missing_fields", [])
+                    if _missing and context:
+                        _hitl_ctx = {
+                            "scenario": HITLScenario.MISSING_INPUT,
+                            "message": (
+                                f"Agent '{agent.agent_id}' requires input that "
+                                "could not be resolved from available context. "
+                                "Please provide the missing values."
+                            ),
+                            "tool_name": agent.agent_id,
+                            "tool_index": 0,
+                            "missing_params": _missing,
+                        }
+                        _resp = await self._hitl_pause(context, _hitl_ctx)
+                        if _resp and _hitl_response_decision(_resp) != "skip":
+                            _provided = getattr(_resp, "provided_inputs", None) or {}
+                            if isinstance(_provided, dict):
+                                for _k, _v in _provided.items():
+                                    if _k not in data_part:
+                                        data_part[_k] = _v
+                                logger.info(
+                                    f"[A2A][HITL] User provided "
+                                    f"{list(_provided.keys())} for "
+                                    f"'{agent.agent_id}'"
+                                )
+                except Exception as _exc:
+                    logger.warning(
+                        f"[A2A] LLM extraction failed for "
+                        f"'{agent.agent_id}': {_exc}. "
+                        f"Continuing with deterministic values only."
+                    )
+
+        # ── Decode base64-encoded values in data_part ──
+        # The planning phase may encode sensitive values (e.g. tokens)
+        # as "base64:<encoded>" to avoid plaintext exposure in plan
+        # reviews.  Decode them before sending to the agent.
+        if data_part:
+            for _field, _val in list(data_part.items()):
+                if isinstance(_val, str) and _val.startswith("base64:"):
+                    try:
+                        data_part[_field] = base64.b64decode(
+                            _val[len("base64:") :]
+                        ).decode("utf-8")
+                        logger.info(f"[A2A] Decoded base64 value for field '{_field}'")
+                    except Exception:
+                        logger.warning(
+                            f"[A2A] Failed to decode base64 value for "
+                            f"field '{_field}', passing as-is"
+                        )
 
         # ── Inject file data for structured A2A agents ──
         # BRD-style agents expect base64 file content and metadata in the
@@ -3252,21 +3455,34 @@ class ExecuteStepActivity(Activity):
             arguments = self._filter_args_to_schema(arguments, tool_schema, tool_name)
 
             # Validate missing_fields: only keep entries for truly required params
+            # that have NO default value.  Fields with defaults are auto-filled.
             valid_missing: list[dict] = []
             required_set = set(tool_schema.get("required", []))
             properties = tool_schema.get("properties", {})
+            _defaults_applied: list[str] = []
             for mf in missing_fields:
                 if isinstance(mf, dict) and mf.get("name") in required_set:
                     # Skip fields already present in arguments (LLM inconsistency)
                     if mf["name"] in arguments:
                         continue
-                    # Enrich with schema info if LLM didn't provide it
                     prop = properties.get(mf["name"], {})
+                    # If the schema defines a default, use it instead of
+                    # reporting the field as missing.
+                    if "default" in prop:
+                        arguments[mf["name"]] = prop["default"]
+                        _defaults_applied.append(mf["name"])
+                        continue
+                    # Enrich with schema info if LLM didn't provide it
                     mf.setdefault("type", prop.get("type", "string"))
                     mf.setdefault("description", prop.get("description", ""))
                     if prop.get("enum"):
                         mf["enum"] = prop["enum"]
                     valid_missing.append(mf)
+            if _defaults_applied:
+                logger.info(
+                    f"[MCP-EXEC] Auto-filled {len(_defaults_applied)} field(s) "
+                    f"with schema defaults: {_defaults_applied}"
+                )
 
             logger.info(
                 f"[MCP-EXEC] LLM analysis for '{tool_name}': "

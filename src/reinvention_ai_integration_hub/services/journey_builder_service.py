@@ -1044,6 +1044,7 @@ class JourneyBuilderService:
 
                 approval_intent: str | None = None
                 _approve_and_execute = False
+                _review_requested = False
                 if _unified is not None:
                     if _unified.intent == "approve_and_execute":
                         # Approve now, then fall through to execution guard
@@ -1053,6 +1054,9 @@ class JourneyBuilderService:
                         approval_intent = "approve"
                     elif _unified.is_modify:
                         approval_intent = "request_changes"
+                    elif _unified.is_review:
+                        approval_intent = "approve"
+                        _review_requested = True
                 logger.info(
                     "\n############################################# APPROVAL DECISION ##########################################\n"
                     "  unified_intent=%s  |  approval_intent=%s  |  approve_and_execute=%s\n"
@@ -1360,9 +1364,13 @@ class JourneyBuilderService:
                                 "→ EXECUTOR (will execute)"
                                 if _exec_unified.is_execute
                                 else (
-                                    "→ NEW JOURNEY (clearing stale workflow, falling through to LLM)"
-                                    if _exec_unified.intent == "new_journey"
-                                    else "→ SKIP (not execution intent)"
+                                    "→ REVIEW (step-by-step review)"
+                                    if _exec_unified.intent == "review"
+                                    else (
+                                        "→ NEW JOURNEY (clearing stale workflow, falling through to LLM)"
+                                        if _exec_unified.intent == "new_journey"
+                                        else "→ SKIP (not execution intent)"
+                                    )
                                 )
                             ),
                         )
@@ -1382,6 +1390,7 @@ class JourneyBuilderService:
                             _guard_wf_state = None
                             _prefetch_wf_id = None
                             _prefetch_wf_state = None
+                        # For 'review' intent, do NOT intercept—let it fall through to LLM (journey_builder.md will handle review flow)
                         elif _exec_unified.is_execute:
                             # Auto-approve PLAN_READY workflows when user
                             # expresses execution intent directly (e.g.
@@ -1745,7 +1754,7 @@ class JourneyBuilderService:
                         _guard_wf_state = None
 
                 _fallback_wf_id = _guard_wf_id
-                if _fallback_wf_id and not _is_new_goal:
+                if _fallback_wf_id and not _is_new_goal and not _replan_mode:
                     _fallback_guard_state = _guard_wf_state
                     if _fallback_guard_state is None:
                         try:
@@ -1763,9 +1772,30 @@ class JourneyBuilderService:
                                 _fallback_wf_id,
                                 _fb_fetch_err,
                             )
-                    if _fallback_guard_state in (
-                        WorkflowState.APPROVED,
-                        WorkflowState.PLAN_READY,
+                    # Always classify intent if not already done
+                    _last_intent = None
+                    if _unified is not None:
+                        _last_intent = _unified.intent
+                    else:
+                        # Call classify_intent if not already called
+                        _classify_result = await self._classify_intent(
+                            request,
+                            tenant_config,
+                            workflow_state=(
+                                _fallback_guard_state.value
+                                if _fallback_guard_state
+                                else None
+                            ),
+                        )
+                        _last_intent = _classify_result.intent
+                    # If the last intent is 'review', do not block LLM
+                    if (
+                        _fallback_guard_state
+                        in (
+                            WorkflowState.APPROVED,
+                            WorkflowState.PLAN_READY,
+                        )
+                        and _last_intent != "review"
                     ):
                         logger.warning(
                             "\n############################################# FALLBACK GUARD BLOCKED ###################################\n"
@@ -1778,14 +1808,23 @@ class JourneyBuilderService:
                             _is_new_goal,
                             _fallback_wf_id,
                         )
-                        clarify_msg = (
-                            "Your plan is approved and ready. "
-                            "Please let me know what you'd like to do:\n\n"
-                            "1. **Execute the plan** — start running all steps\n"
-                            "2. **Review step by step** — walk through each step before execution\n"
-                            "3. **Make amendments** — modify or adjust the plan\n\n"
-                            "Just say 'execute', 'review', or describe your changes."
-                        )
+                        if _fallback_guard_state == WorkflowState.PLAN_READY:
+                            clarify_msg = (
+                                "Your plan is ready for approval. "
+                                "Please let me know what you'd like to do:\n\n"
+                                "1. **Execute the plan** — start running all steps\n"
+                                "2. **Review step by step** — walk through each step before execution\n"
+                                "3. **Make amendments** — modify or adjust the plan\n\n"
+                                "Just say 'execute', 'review', or describe your changes."
+                            )
+                        else:  # APPROVED
+                            clarify_msg = (
+                                "Your plan is approved and ready. "
+                                "Please let me know what you'd like to do:\n\n"
+                                "1. **Execute the plan** — start running all steps\n"
+                                "2. **Review step by step** — walk through each step before execution\n\n"
+                                "Just say 'execute' or 'review'. Amendments are not allowed after approval."
+                            )
                         yield f"data: {json.dumps({'type': 'content', 'content': clarify_msg})}\n\n"
                         yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=False, task_name='planning', task_response='awaiting_clarification', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(clarify_msg)))}\n\n"
                         yield "data: [DONE]\n\n"
