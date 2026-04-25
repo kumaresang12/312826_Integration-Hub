@@ -85,6 +85,17 @@ class JourneyStoreService:
         )
         logger.info(f"Journey cancelled: {journey_id}")
 
+    async def get_all_step_results(
+        self,
+        tenant_id: str,
+        journey_id: str,
+    ) -> dict[str, dict[str, Any]]:
+        """Get all step results for a journey."""
+        return await self._client.get_all_step_results(
+            tenant_id=tenant_id,
+            journey_id=journey_id,
+        )
+
     async def get_step_result(
         self,
         tenant_id: str,

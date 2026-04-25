@@ -3113,7 +3113,7 @@
 
     let isStreaming = false;
 
-    // ✅ CHAT MODE — 'agent' (journey builder) or 'ask' (enterprise Q&A)
+    // ✅ CHAT MODE — 'agent' (journey builder) | 'ask' (enterprise Q&A)
     let currentChatMode = 'agent';
 
     function setChatMode(mode) {
@@ -3123,17 +3123,22 @@
       document.querySelectorAll('#chat-mode-toggle .mode-btn').forEach(btn => {
         btn.classList.toggle('active', btn.dataset.mode === mode);
       });
+
+      // Mode label helpers
+      const modeLabels = { agent: 'Agent Mode', ask: 'Ask Mode' };
+      const modeBadgeLabels = { agent: 'Agent', ask: 'Ask' };
+
       // Update badge in welcome area
       const badge = document.getElementById('chat-mode-badge');
       if (badge) {
         badge.className = 'chat-mode-indicator ' + mode;
-        badge.textContent = mode === 'ask' ? 'Ask' : 'Agent';
+        badge.textContent = modeBadgeLabels[mode] || mode;
       }
       // Update header mode text
       if (modeText) {
-        modeText.textContent = mode === 'ask' ? 'Ask Mode' : 'Agent Mode';
+        modeText.textContent = modeLabels[mode] || mode;
       }
-      log(`Chat mode switched to: ${mode} (ask_mode=${mode === 'ask'})`, 'event');
+      log(`Chat mode switched to: ${mode}`, 'event');
 
       // Fire a greeting to IH when switching to ask mode so the LLM returns
       // the ask mode welcome message. Only fires once per mode switch.
@@ -7742,6 +7747,9 @@ ${toolOutput}
                       fullContent += `✅ Completed: ${json.steps_completed}${json.total_steps ? '/' + json.total_steps : ''}\n`;
                     if (json.steps_failed) fullContent += `❌ Failed: ${json.steps_failed}\n`;
                     if (json.steps_skipped) fullContent += `⏭️ Skipped: ${json.steps_skipped}\n`;
+                    if (!journeyFailed) {
+                      fullContent += `\n💡 *Tip: Switch to **Workflow Ask** mode to ask questions about this execution.*\n`;
+                    }
                     updateAssistantContent(fullContent);
                     break;
                   }

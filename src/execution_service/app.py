@@ -16,6 +16,7 @@ import os
 
 from fastapi import APIRouter
 
+from execution_service.routers.context import router as context_router
 from execution_service.routers.execute import router as execute_router
 from execution_service.routers.execute import set_execution_client
 from execution_service.routers.health import router as health_router
@@ -42,6 +43,7 @@ def get_all_routers() -> list[APIRouter]:
         stream_router,
         input_router,
         planning_router,
+        context_router,
     ]
 
 

@@ -24,7 +24,15 @@
       "bedrock-claude-sonnet-3-7",
       "bedrock-claude-sonnet-4-5",
       "gpt-4o",
-      "qwen.qwen3-next-80b-a3b"
-    ]
+      "qwen.qwen3-next-80b-a3b",
+      "sonnet-4-5"
+    ],
+    "workflow_ask_mode_config": {
+      "enabled": true,
+      "source_type": "temporal",
+      "source_config": {},
+      "model": null,
+      "max_context_chars": 8000
+    }
   }
 ]

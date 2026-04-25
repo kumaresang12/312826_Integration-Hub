@@ -3,7 +3,44 @@ Tenant configuration model with LiteLLM and MCP server details
 """
 
 from pydantic import BaseModel, Field
-from typing import Optional, List
+from typing import Any, Optional, List
+
+
+class WorkflowAskModeConfig(BaseModel):
+    """
+    Per-tenant configuration for Workflow Ask Mode.
+
+    Controls how the Journey Builder fetches execution context when
+    workflow_ask_mode=True is set in a chat completion request.
+
+    source_type selects the data backend:
+      "temporal"     — default; calls GET /v1/journeys/{id}/context on the
+                       execution service (backed by Temporal workflow state).
+      "postgresql"   — future; query a relational DB for archived results.
+      "s3"           — future; read execution snapshots from object storage.
+      "elasticsearch"— future; search indexed execution events.
+
+    source_config passes source-specific settings (connection strings, bucket
+    names, etc.) to the chosen source implementation.
+    """
+
+    enabled: bool = Field(default=True, description="Enable Workflow Ask Mode")
+    source_type: str = Field(
+        default="temporal",
+        description="Data source for workflow context: 'temporal' (default) or future types",
+    )
+    source_config: dict[str, Any] = Field(
+        default_factory=dict,
+        description="Source-specific settings (e.g. DB URL, S3 bucket)",
+    )
+    model: Optional[str] = Field(
+        default=None,
+        description="Override model for workflow Q&A (falls back to tenant default)",
+    )
+    max_context_chars: int = Field(
+        default=8000,
+        description="Max characters of workflow context to inject into the LLM prompt",
+    )
 
 
 class TenantConfig(BaseModel):
@@ -53,6 +90,12 @@ class TenantConfig(BaseModel):
     allowed_models: Optional[List[str]] = Field(
         default=None,
         description="Tenant-level model allowlist. None = use LiteLLM proxy list.",
+    )
+
+    # Workflow Ask Mode — Q&A on executed workflows using Temporal data (or future sources)
+    workflow_ask_mode_config: Optional[WorkflowAskModeConfig] = Field(
+        default=None,
+        description="Configuration for Workflow Ask Mode (source type, model, limits)",
     )
 
     class Config:

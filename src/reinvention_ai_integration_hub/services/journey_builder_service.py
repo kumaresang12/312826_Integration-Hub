@@ -27,7 +27,7 @@ from core.planning_orchestrator import AgentActivityEmitter
 from core.workflow_state_machine import InvalidTransitionError
 
 from fastapi import HTTPException
-from helpers.claude_skill_loader import load_journey_builder_skill, load_ask_mode_skill
+from helpers.claude_skill_loader import load_journey_builder_skill, load_ask_mode_skill, load_workflow_ask_mode_skill
 from helpers.event_builder import EventBuilder, TaskResponse, TaskType
 from helpers.metadata_builder import MetadataBuilder
 from helpers.stream_response_builder import StreamResponseBuilder, summarize_thinking
@@ -112,6 +112,128 @@ if TYPE_CHECKING:
     from models.tenant_config import TenantConfig
 
 logger = logging.getLogger(__name__)
+
+
+def _format_workflow_context(ctx: dict, max_chars: int = 8000) -> str:
+    """
+    Format a workflow context dict into a structured text block for the LLM.
+
+    The output is wrapped in sentinel tags that the LLM skill uses as its
+    sole source of truth.  Step results are rendered as an ordered list so
+    the model can quickly find per-step outcomes.
+    """
+    if not ctx:
+        return ""
+
+    lines: list[str] = [
+        "[WORKFLOW EXECUTION CONTEXT START]",
+        f"Journey ID : {ctx.get('journey_id', 'unknown')}",
+        f"Status     : {ctx.get('status', 'unknown')}",
+        f"Progress   : {ctx.get('steps_completed', 0)}/{ctx.get('total_steps', 0)} steps completed"
+        f"  |  Failed: {ctx.get('steps_failed', 0)}"
+        f"  |  Skipped: {ctx.get('steps_skipped', 0)}",
+    ]
+    if ctx.get("current_step"):
+        lines.append(f"Current step: {ctx['current_step']}")
+    if ctx.get("created_at"):
+        lines.append(f"Started     : {ctx['created_at']}")
+    if ctx.get("updated_at"):
+        lines.append(f"Last updated: {ctx['updated_at']}")
+
+    # Plan (step definitions)
+    plan = ctx.get("plan")
+    if plan:
+        lines.append("")
+        lines.append("--- PLAN (Step Definitions) ---")
+        phases = plan.get("phases", [])
+        if phases:
+            for ph in phases:
+                lines.append(f"Phase: {ph.get('name', ph.get('id', ''))}")
+                for st in ph.get("steps", []):
+                    tool = st.get("tool", st.get("agent", ""))
+                    lines.append(
+                        f"  Step [{st.get('id', '')}] {st.get('name', '')} — tool: {tool}"
+                    )
+        else:
+            # Flat steps format
+            for st in plan.get("steps", []):
+                tool = st.get("tool", st.get("agent", ""))
+                lines.append(
+                    f"  Step [{st.get('id', '')}] {st.get('name', '')} — tool: {tool}"
+                )
+
+    # Step results
+    step_results: dict = ctx.get("step_results", {})
+    if step_results:
+        lines.append("")
+        lines.append("--- STEP RESULTS ---")
+        for step_id, result in step_results.items():
+            status_icon = {"success": "✅", "failed": "❌", "skipped": "⏭"}.get(
+                result.get("status", ""), "❓"
+            )
+            lines.append(
+                f"{status_icon} Step [{step_id}] {result.get('status', 'unknown').upper()}"
+                + (f" ({result.get('duration_ms', 0)} ms)" if result.get("duration_ms") else "")
+            )
+            if result.get("output"):
+                output_str = str(result["output"])[:500]
+                lines.append(f"   Output  : {output_str}")
+            if result.get("error"):
+                lines.append(f"   Error   : {result['error']}")
+
+    lines.append("[WORKFLOW EXECUTION CONTEXT END]")
+
+    full_text = "\n".join(lines)
+    if len(full_text) > max_chars:
+        full_text = full_text[:max_chars] + "\n... [context truncated]"
+    return full_text
+
+
+# ── Ask-mode question classifier ─────────────────────────────────────────────
+# Used inside the ask_mode branch to decide whether the user is asking about
+# a specific executed workflow (→ route to Workflow Ask Mode) or a general
+# enterprise knowledge question (→ use enterprise memory as usual).
+
+_JOURNEY_ID_RE = re.compile(
+    r"\bj-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\b"
+)
+
+ = {
+    "workflow", "journey", "execution", "executed", "ran", "step", "phase",
+    "result", "output", "status", "completed", "failed", "success", "summary",
+    "how many steps", "what happened", "what did", "how did", "tell me about",
+    "explain the", "which steps", "step output", "step result", "journey result",
+}
+
+
+def _extract_journey_id_from_history(messages: list) -> str | None:
+    """Scan all conversation messages for a journey ID; return the most recent one."""
+    last_found: str | None = None
+    for msg in messages:
+        text: str = ""
+        if hasattr(msg, "text_content"):
+            text = msg.text_content or ""
+        elif isinstance(getattr(msg, "content", None), str):
+            text = msg.content or ""
+        m = _JOURNEY_ID_RE.search(text)
+        if m:
+            last_found = m.group(0)
+    return last_found
+
+
+def _is_workflow_question(messages: list) -> bool:
+    """Return True when the latest user message appears to be about a workflow execution."""
+    for msg in reversed(messages):
+        if getattr(msg, "role", None) == "user":
+            text: str = ""
+            if hasattr(msg, "text_content"):
+                text = msg.text_content or ""
+            elif isinstance(getattr(msg, "content", None), str):
+                text = msg.content or ""
+            text_lower = text.lower()
+            return any(kw in text_lower for kw in _WORKFLOW_QUESTION_KEYWORDS)
+    return False
+
 
 MCP_PASSTHROUGH_PROMPT = load_journey_builder_skill(mode="conversational")
 logger.info("Journey Builder skill loaded from skills/journey_builder.md")
@@ -540,6 +662,23 @@ class JourneyBuilderService:
                         yield "data: [DONE]\n\n"
                         return
 
+            # ── Ask Mode pre-classification ───────────────────────────────────
+            # When the user is in ask_mode, classify the question before entering
+            # the enterprise memory pipeline.  If the question is about a specific
+            # executed workflow (workflow keywords + a journey ID in conversation
+            # history), redirect to Workflow Ask Mode instead so the answer is
+            # grounded in Temporal execution data rather than enterprise memory.
+            if getattr(request, "ask_mode", False):
+                _wf_journey_from_history = _extract_journey_id_from_history(request.messages)
+                if _wf_journey_from_history and _is_workflow_question(request.messages):
+                    logger.info(
+                        "[ASK_MODE] Workflow question detected (journey=%s) — routing to Workflow Ask Mode",
+                        _wf_journey_from_history,
+                    )
+                    request.workflow_ask_mode = True
+                    request.workflow_journey_id = _wf_journey_from_history
+                    request.ask_mode = False  # prevent enterprise memory block from running
+
             # ── Ask Mode: simple Q&A from enterprise memory ──────────────────
             # When ask_mode=True the entire journey planning pipeline is bypassed.
             # We retrieve context from ask-mode sources (sorted by priority),
@@ -837,6 +976,158 @@ class JourneyBuilderService:
 
                 # Stream end event
                 yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='ask_mode', task_response='complete', total_time_ms=_elapsed, total_chunks=1, total_characters=len(_full)))}\n\n"
+                yield "data: [DONE]\n\n"
+                return
+
+            # ── Workflow Ask Mode: Q&A on executed workflow data ──────────────────────
+            # When workflow_ask_mode=True, bypass planning entirely.
+            # Fetch Temporal workflow context (state + plan + step results) from the
+            # configured source, inject it as a structured context block, and stream
+            # the LLM answer back.  Source type is configurable per-tenant.
+            if getattr(request, "workflow_ask_mode", False):
+                import time as _wfask_time
+
+                _wfask_start = _wfask_time.time()
+                _wfask_journey_id = getattr(request, "workflow_journey_id", None)
+                logger.info(
+                    "[WF_ASK_MODE] Activated for tenant=%s journey=%s",
+                    tenant_id,
+                    _wfask_journey_id,
+                )
+
+                if not _wfask_journey_id:
+                    _err_msg = "workflow_ask_mode requires workflow_journey_id to be set."
+                    logger.warning("[WF_ASK_MODE] %s", _err_msg)
+                    yield f'data: {{"type":"error","error":"{_err_msg}"}}\n\n'
+                    yield "data: [DONE]\n\n"
+                    return
+
+                # ── Resolve model ─────────────────────────────────────────────
+                _wfask_cfg = getattr(tenant_config, "workflow_ask_mode_config", None)
+                _wfask_enabled = getattr(_wfask_cfg, "enabled", True)
+                if not _wfask_enabled:
+                    yield f'data: {{"type":"error","error":"Workflow Ask Mode is disabled for this tenant."}}\n\n'
+                    yield "data: [DONE]\n\n"
+                    return
+
+                _wfask_model_override = getattr(_wfask_cfg, "model", None)
+                _wfask_model = _wfask_model_override or request.model or os.getenv("CHAT_MODEL", "auto")
+                _wfask_max_ctx = getattr(_wfask_cfg, "max_context_chars", 8000)
+                _wfask_source_type = getattr(_wfask_cfg, "source_type", "temporal")
+                _wfask_source_cfg = getattr(_wfask_cfg, "source_config", {})
+                request.model = _wfask_model
+
+                # ── Inject workflow_ask_mode.md skill ─────────────────────────
+                _wfask_skill = load_workflow_ask_mode_skill()
+                request.messages = [
+                    _msg for _msg in request.messages if _msg.role != "system"
+                ]
+                request.messages.insert(
+                    0, ChatMessage(role="system", content=_wfask_skill)
+                )
+                logger.info(
+                    "[WF_ASK_MODE] workflow_ask_mode.md skill injected — %d chars",
+                    len(_wfask_skill),
+                )
+
+                # ── Fetch workflow context from configured source ──────────────
+                _wfask_context: dict = {}
+                try:
+                    from services.workflow_context_source import get_workflow_context_source
+
+                    _wfask_source = get_workflow_context_source(_wfask_source_type)
+                    _wfask_context = await _wfask_source.get_workflow_context(
+                        tenant_id=tenant_id,
+                        journey_id=_wfask_journey_id,
+                        source_config=_wfask_source_cfg,
+                        token=subject_token,
+                    )
+                    logger.info(
+                        "[WF_ASK_MODE] Context fetched from source_type=%s — "
+                        "status=%s steps=%d/%d step_results=%d",
+                        _wfask_source_type,
+                        _wfask_context.get("status"),
+                        _wfask_context.get("steps_completed", 0),
+                        _wfask_context.get("total_steps", 0),
+                        len(_wfask_context.get("step_results", {})),
+                    )
+                except Exception as _wfask_src_err:
+                    logger.error(
+                        "[WF_ASK_MODE] Failed to fetch context: %s", _wfask_src_err
+                    )
+
+                # ── Format context block and inject into messages ─────────────
+                _wfask_formatted = _format_workflow_context(
+                    _wfask_context, max_chars=_wfask_max_ctx
+                )
+                if _wfask_formatted:
+                    DocumentProcessor.inject_journey_context(request, _wfask_formatted)
+                    logger.info(
+                        "[WF_ASK_MODE] Workflow context injected — %d chars",
+                        len(_wfask_formatted),
+                    )
+                else:
+                    logger.warning(
+                        "[WF_ASK_MODE] No workflow context available for journey=%s",
+                        _wfask_journey_id,
+                    )
+
+                # ── Stream LLM answer (no MCP tools) ─────────────────────────
+                _wfask_connector = MCPConnector(
+                    tenant_config=tenant_config,
+                    transaction_id=transaction_id,
+                    product_caller=product_caller,
+                    include_mcp_tools=False,
+                )
+                _wfask_builder = StreamResponseBuilder(
+                    tenant_id=tenant_id,
+                    transaction_id=transaction_id,
+                    product_caller=product_caller,
+                    model=request.model,
+                    chat_id=request.chat_id,
+                )
+
+                _wfask_buffered: list[dict] = []
+                try:
+                    async for _wfask_chunk in _wfask_connector.chat_completion_stream(request):
+                        if not _wfask_chunk or _wfask_chunk.strip() == "":
+                            continue
+                        if _wfask_chunk.startswith("data: "):
+                            _wfask_data_str = _wfask_chunk[6:].strip()
+                            if _wfask_data_str == "[DONE]":
+                                continue
+                            try:
+                                _wfask_data = json.loads(_wfask_data_str)
+                                _wfask_fmt = _wfask_builder.format_for_client(_wfask_data)
+                                if _wfask_fmt:
+                                    _wfask_buffered.append(_wfask_fmt)
+                            except json.JSONDecodeError:
+                                continue
+                except Exception as _wfask_err:
+                    logger.error(
+                        "[WF_ASK_MODE] LLM stream error: %s", _wfask_err, exc_info=True
+                    )
+
+                _wfask_full = _wfask_builder.get_full_content()
+                _wfask_elapsed = int((_wfask_time.time() - _wfask_start) * 1000)
+
+                yield _wfask_builder.build_stream_start_event()
+                yield f"data: {json.dumps({'type':'event','eventName':'journey_source','eventSource':'temporal'})}\n\n"
+                yield f"data: {json.dumps({'type':'event','eventName':'workflow_ask_mode_context','data':{'journey_id':_wfask_journey_id,'source_type':_wfask_source_type,'status':_wfask_context.get('status'),'steps_completed':_wfask_context.get('steps_completed',0),'total_steps':_wfask_context.get('total_steps',0)}})}\n\n"
+
+                for _wfask_f in _wfask_buffered:
+                    for _wfask_sse in _wfask_builder.buffer_content_event(_wfask_f):
+                        yield _wfask_sse
+
+                for _wfask_flush in _wfask_builder.flush_content_buffer():
+                    yield _wfask_flush
+
+                logger.info(
+                    "[WF_ASK_MODE] Response complete — %d chars, %d ms",
+                    len(_wfask_full),
+                    _wfask_elapsed,
+                )
+                yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='workflow_ask_mode', task_response='complete', total_time_ms=_wfask_elapsed, total_chunks=1, total_characters=len(_wfask_full)))}\n\n"
                 yield "data: [DONE]\n\n"
                 return
 

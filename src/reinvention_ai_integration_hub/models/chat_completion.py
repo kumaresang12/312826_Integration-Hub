@@ -209,6 +209,20 @@ class ChatCompletionRequest(BaseModel):
         ),
     )
 
+    # Workflow Ask Mode — Q&A on an executed workflow using its Temporal data
+    workflow_ask_mode: bool = Field(
+        default=False,
+        description=(
+            "When True, fetches the executed workflow's context (step results, plan, "
+            "execution summary) from the configured source and uses it to answer "
+            "the user's question. Requires workflow_journey_id."
+        ),
+    )
+    workflow_journey_id: str | None = Field(
+        default=None,
+        description="Journey ID whose execution context should be used for Workflow Ask Mode.",
+    )
+
 
 class ChatCompletionChoice(BaseModel):
     """Chat completion choice"""
