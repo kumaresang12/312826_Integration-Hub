@@ -6376,6 +6376,93 @@
         return;
       }
 
+      // ── Required Fields (dynamic form for ALL required tool params) ────────
+      if (evType === 'tool_awaiting_required_fields') {
+        const toolName    = json.tool_name || 'Tool';
+        const stepId      = json.step?.step_id || 'unknown';
+        const uid         = `${stepId.replace(/[^a-zA-Z0-9]/g, '_')}-${toolName.replace(/[^a-zA-Z0-9]/g, '_')}-rf`;
+        const fields      = json.required_fields || [];
+        log(`📝 HITL required-fields: ${toolName} — ${fields.length} field(s)`, 'event');
+
+        const _RF_FILE_NAMES = ['file', 'upload', 'attachment', 'document', 'image', 'pdf', 'csv', 'binary', 'blob', 'file_path', 'file_url', 'file_content', 'file_data'];
+        const _isRFFileField = f => {
+          const n = (f.name || '').toLowerCase(), t = (f.type || '').toLowerCase();
+          return t === 'file' || _RF_FILE_NAMES.some(fn => n.includes(fn));
+        };
+
+        const fieldsHtml = fields.map((f, i) => {
+          const reqMark = f.required !== false ? '<span style="color:#dc2626;">*</span>' : '';
+          const labelText = f.label || f.description || f.name;
+          const typeHint = f.type ? ` <span style="opacity:0.55;font-size:0.72rem;">(${f.type})</span>` : '';
+          const defaultVal = f.default != null ? f.default : '';
+
+          // File field
+          if (_isRFFileField(f)) {
+            return `<div style="margin-bottom:0.9rem;">
+              <label style="display:block;margin-bottom:0.3rem;font-size:0.85rem;font-weight:600;color:#555;">${labelText} ${reqMark}${typeHint}</label>
+              <input id="hitl-rf-${i}-${uid}" type="text" placeholder="Enter presigned URL…" value="${defaultVal}" style="width:100%;padding:0.6rem;border:1px solid #7c3aed;border-radius:6px;font-size:0.88rem;">
+            </div>`;
+          }
+          // Boolean field
+          if (f.type === 'boolean') {
+            const checked = defaultVal === true || defaultVal === 'true' ? 'checked' : '';
+            return `<div style="margin-bottom:0.9rem;display:flex;align-items:center;gap:0.5rem;">
+              <input id="hitl-rf-${i}-${uid}" type="checkbox" ${checked} style="width:18px;height:18px;cursor:pointer;">
+              <label style="font-size:0.85rem;font-weight:600;color:#555;cursor:pointer;">${labelText} ${reqMark}${typeHint}</label>
+            </div>`;
+          }
+          // Select / enum field
+          if ((f.type === 'select' || (f.enum && f.enum.length)) && f.enum) {
+            return `<div style="margin-bottom:0.9rem;">
+              <label style="display:block;margin-bottom:0.3rem;font-size:0.85rem;font-weight:600;color:#555;">${labelText} ${reqMark}${typeHint}</label>
+              <select id="hitl-rf-${i}-${uid}" style="width:100%;padding:0.6rem;border:1px solid #7c3aed;border-radius:6px;font-size:0.88rem;">
+                <option value="">-- select --</option>
+                ${f.enum.map(v => `<option value="${v}"${v === defaultVal ? ' selected' : ''}>${v}</option>`).join('')}
+              </select>
+            </div>`;
+          }
+          // Number field
+          const inputType = (f.type === 'number' || f.type === 'integer') ? 'number' : 'text';
+          return `<div style="margin-bottom:0.9rem;">
+            <label style="display:block;margin-bottom:0.3rem;font-size:0.85rem;font-weight:600;color:#555;">${labelText} ${reqMark}${typeHint}</label>
+            <input id="hitl-rf-${i}-${uid}" type="${inputType}" placeholder="Enter ${f.name}…" value="${defaultVal}" style="width:100%;padding:0.6rem;border:1px solid #7c3aed;border-radius:6px;font-size:0.88rem;">
+          </div>`;
+        }).join('');
+
+        const card = document.createElement('div');
+        card.id = `hitl-rf-${uid}`;
+        card.style.cssText = 'background:#f5f0ff;border:2px solid #7c3aed;border-radius:12px;padding:1.25rem 1.5rem;margin:1rem 0;font-family:inherit;';
+        card.innerHTML = `
+          <div style="font-weight:700;font-size:1rem;color:#4c1d95;margin-bottom:0.5rem;">📝 ${toolName} — Required Fields</div>
+          <div style="font-size:0.9rem;color:#555;margin-bottom:1rem;">${json.message || 'Please provide all required fields to proceed with this tool.'}</div>
+          ${fieldsHtml}
+          <div style="display:flex;gap:0.75rem;margin-top:0.5rem;">
+            <button id="hitl-rf-submit-${uid}" style="background:#7c3aed;color:#fff;border:none;border-radius:8px;padding:0.55rem 1.25rem;font-size:0.9rem;cursor:pointer;font-weight:600;">✔ Submit</button>
+            <button id="hitl-rf-skip-${uid}" style="background:#fff;color:#666;border:1px solid #ccc;border-radius:8px;padding:0.55rem 1.25rem;font-size:0.9rem;cursor:pointer;">⊗ Skip</button>
+          </div>`;
+        if (currentAssistantMessage) { currentAssistantMessage.appendChild(card); chatContainer.scrollTop = chatContainer.scrollHeight; }
+
+        card.querySelector(`#hitl-rf-submit-${uid}`).addEventListener('click', async () => {
+          const values = {};
+          let hasEmpty = false;
+          fields.forEach((f, i) => {
+            const el = card.querySelector(`#hitl-rf-${i}-${uid}`);
+            if (!el) return;
+            const val = f.type === 'boolean' ? el.checked : el.value;
+            values[f.name] = val;
+            if (f.required !== false && (val === '' || val === null || val === undefined)) hasEmpty = true;
+          });
+          if (hasEmpty) { alert('Please fill in all required fields.'); return; }
+          card.style.opacity = '0.5'; card.style.pointerEvents = 'none';
+          await sendHITLToolResponse(null, { step_id: stepId, tool_name: toolName, scenario: 'required_fields', provided_inputs: values });
+        });
+        card.querySelector(`#hitl-rf-skip-${uid}`).addEventListener('click', async () => {
+          card.style.opacity = '0.5'; card.style.pointerEvents = 'none';
+          await sendHITLToolResponse(null, { step_id: stepId, tool_name: toolName, scenario: 'required_fields', decision: 'skip' });
+        });
+        return;
+      }
+
       // ── Missing Input ─────────────────────────────────────────────────────
       if (evType === 'tool_awaiting_missing_input') {
         const toolName    = json.tool_name || 'Tool';
@@ -6388,38 +6475,96 @@
         const _MI_FILE_DESC  = ['upload', 'file', 'attachment', 'binary', 'base64'];
         const _isMIFileParam = p => {
           const n = (p.name || '').toLowerCase(), t = (p.type || '').toLowerCase(), d = (p.description || '').toLowerCase();
-          return _MI_FILE_NAMES.some(fn => n.includes(fn)) || _MI_FILE_TYPES.includes(t) || _MI_FILE_DESC.some(kw => d.includes(kw));
+          return _MI_FILE_NAMES.some(fn => n.includes(fn)) || _MI_FILE_TYPES.includes(t) || _MI_FILE_DESC.some(kw => d.includes(kw)) || t.includes('file upload');
         };
         const inputsHtml = missingList.map((p, i) => {
+          const reqMark = '<span style="color:#dc2626;margin-left:2px;">*</span>';
+          // Render suggestions as radio buttons if available
+          const suggestions = Array.isArray(p.suggestions) ? p.suggestions.filter(s => s && (s.label || s.value)) : [];
+          const hasEnum = p.enum && p.enum.length;
           if (_isMIFileParam(p)) {
             return `<div style="margin-bottom:0.9rem;">
-              <label style="display:block;margin-bottom:0.3rem;font-size:0.85rem;font-weight:600;color:#555;">Presigned URL for: ${p.description || p.name}</label>
-              <input id="hitl-mi-${i}-${uid}" type="text" placeholder="Enter presigned URL…" style="width:100%;padding:0.6rem;border:1px solid #d97706;border-radius:6px;font-size:0.88rem;">
+              <label style="display:block;margin-bottom:0.3rem;font-size:0.85rem;font-weight:600;color:#555;">📁 ${p.description || p.name} ${reqMark}</label>
+              <input id="hitl-mi-${i}-${uid}" type="text" placeholder="Enter presigned URL for file…" style="width:100%;padding:0.6rem;border:1px solid #d97706;border-radius:6px;font-size:0.88rem;">
+              ${p.reason ? `<div style="font-size:0.75rem;color:#888;margin-top:0.3rem;">ℹ️ ${p.reason}</div>` : ''}
+            </div>`;
+          }
+          if (hasEnum) {
+            return `<div style="margin-bottom:0.9rem;">
+              <label style="display:block;margin-bottom:0.3rem;font-size:0.85rem;font-weight:600;color:#555;">${p.description || p.name} ${reqMark}${p.type ? ` <span style="opacity:0.6;font-size:0.75rem;">(${p.type})</span>` : ''}</label>
+              <select id="hitl-mi-${i}-${uid}" style="width:100%;padding:0.6rem;border:1px solid #d97706;border-radius:6px;font-size:0.88rem;"><option value="">-- select --</option>${p.enum.map(v => `<option value="${v}">${v}</option>`).join('')}</select>
+              ${p.reason ? `<div style="font-size:0.75rem;color:#888;margin-top:0.3rem;">ℹ️ ${p.reason}</div>` : ''}
+            </div>`;
+          }
+          if (suggestions.length > 0 && !p.allow_free_text) {
+            // Render as radio buttons when suggestions exist and free text is not allowed
+            return `<div style="margin-bottom:0.9rem;">
+              <label style="display:block;margin-bottom:0.3rem;font-size:0.85rem;font-weight:600;color:#555;">${p.description || p.name} ${reqMark}</label>
+              <div id="hitl-mi-${i}-${uid}" data-input-type="radio" style="display:flex;flex-direction:column;gap:0.4rem;max-height:200px;overflow-y:auto;">
+                ${suggestions.map((s, si) => `<label style="display:flex;align-items:center;gap:0.5rem;padding:0.4rem 0.6rem;background:#fff;border:1px solid #e0c060;border-radius:6px;cursor:pointer;font-size:0.85rem;">
+                  <input type="radio" name="hitl-mi-radio-${i}-${uid}" value="${(s.value || s.label || '').toString().replace(/"/g,'&quot;')}">
+                  <span>${s.label || s.value}${s.reason ? ` <span style="color:#888;font-size:0.75rem;">(${s.reason})</span>` : ''}</span>
+                </label>`).join('')}
+              </div>
+              ${p.reason ? `<div style="font-size:0.75rem;color:#888;margin-top:0.3rem;">ℹ️ ${p.reason}</div>` : ''}
+            </div>`;
+          }
+          if (suggestions.length > 0 && p.allow_free_text) {
+            // Render as dropdown with an extra free-text input
+            return `<div style="margin-bottom:0.9rem;">
+              <label style="display:block;margin-bottom:0.3rem;font-size:0.85rem;font-weight:600;color:#555;">${p.description || p.name} ${reqMark}</label>
+              <select id="hitl-mi-sel-${i}-${uid}" style="width:100%;padding:0.6rem;border:1px solid #d97706;border-radius:6px;font-size:0.88rem;margin-bottom:0.4rem;">
+                <option value="">-- select a suggestion or type below --</option>
+                ${suggestions.map(s => `<option value="${(s.value || s.label || '').toString().replace(/"/g,'&quot;')}">${s.label || s.value}${s.reason ? ` (${s.reason})` : ''}</option>`).join('')}
+              </select>
+              <input id="hitl-mi-${i}-${uid}" type="text" placeholder="Or type a custom value for ${p.name}…" style="width:100%;padding:0.6rem;border:1px solid #d97706;border-radius:6px;font-size:0.88rem;">
+              ${p.reason ? `<div style="font-size:0.75rem;color:#888;margin-top:0.3rem;">ℹ️ ${p.reason}</div>` : ''}
             </div>`;
           }
           const type = p.type === 'number' || p.type === 'integer' ? 'number' : 'text';
           return `<div style="margin-bottom:0.9rem;">
-            <label style="display:block;margin-bottom:0.3rem;font-size:0.85rem;font-weight:600;color:#555;">${p.description || p.name}${p.type ? ` <span style="opacity:0.6;font-size:0.75rem;">(${p.type})</span>` : ''}</label>
-            ${p.enum && p.enum.length
-              ? `<select id="hitl-mi-${i}-${uid}" style="width:100%;padding:0.6rem;border:1px solid #d97706;border-radius:6px;font-size:0.88rem;"><option value="">-- select --</option>${p.enum.map(v => `<option value="${v}">${v}</option>`).join('')}</select>`
-              : `<input id="hitl-mi-${i}-${uid}" type="${type}" placeholder="Enter ${p.name}…" style="width:100%;padding:0.6rem;border:1px solid #d97706;border-radius:6px;font-size:0.88rem;">`}
+            <label style="display:block;margin-bottom:0.3rem;font-size:0.85rem;font-weight:600;color:#555;">${p.description || p.name} ${reqMark}${p.type ? ` <span style="opacity:0.6;font-size:0.75rem;">(${p.type})</span>` : ''}</label>
+            <input id="hitl-mi-${i}-${uid}" type="${type}" placeholder="Enter ${p.name}…" style="width:100%;padding:0.6rem;border:1px solid #d97706;border-radius:6px;font-size:0.88rem;">
+            ${p.reason ? `<div style="font-size:0.75rem;color:#888;margin-top:0.3rem;">ℹ️ ${p.reason}</div>` : ''}
           </div>`;
         }).join('');
         const card = document.createElement('div');
         card.id = `hitl-missing-${uid}`;
         card.style.cssText = 'background:#fff8f0;border:2px solid #d97706;border-radius:12px;padding:1.25rem 1.5rem;margin:1rem 0;font-family:inherit;';
         card.innerHTML = `
-          <div style="font-weight:700;font-size:1rem;color:#92400e;margin-bottom:0.5rem;">⚠️ ${toolName} — Provide Missing Values</div>
-          <div style="font-size:0.9rem;color:#555;margin-bottom:1rem;">${json.message || 'Please provide the required parameters.'}</div>
+          <div style="font-weight:700;font-size:1rem;color:#92400e;margin-bottom:0.5rem;">⚠️ ${toolName} — Provide All Required Values</div>
+          <div style="font-size:0.9rem;color:#555;margin-bottom:0.5rem;">${json.message || 'Please provide the required parameters.'}</div>
+          <div style="font-size:0.8rem;color:#b45309;margin-bottom:1rem;">📝 <strong>${missingList.length} field(s)</strong> need your input. Please fill in all fields below and submit once.</div>
           ${inputsHtml}
           <div style="display:flex;gap:0.75rem;margin-top:0.5rem;">
-            <button id="hitl-mi-submit-${uid}" style="background:#d97706;color:#fff;border:none;border-radius:8px;padding:0.55rem 1.25rem;font-size:0.9rem;cursor:pointer;font-weight:600;">✔ Submit</button>
+            <button id="hitl-mi-submit-${uid}" style="background:#d97706;color:#fff;border:none;border-radius:8px;padding:0.55rem 1.25rem;font-size:0.9rem;cursor:pointer;font-weight:600;">✔ Submit All</button>
             <button id="hitl-mi-skip-${uid}" style="background:#fff;color:#666;border:1px solid #ccc;border-radius:8px;padding:0.55rem 1.25rem;font-size:0.9rem;cursor:pointer;">⊗ Skip</button>
           </div>`;
         if (currentAssistantMessage) { currentAssistantMessage.appendChild(card); chatContainer.scrollTop = chatContainer.scrollHeight; }
+        // Wire suggestion dropdowns to auto-fill the text input
+        missingList.forEach((p, i) => {
+          const sel = card.querySelector(`#hitl-mi-sel-${i}-${uid}`);
+          const inp = card.querySelector(`#hitl-mi-${i}-${uid}`);
+          if (sel && inp) {
+            sel.addEventListener('change', () => { if (sel.value) inp.value = sel.value; });
+          }
+        });
         card.querySelector(`#hitl-mi-submit-${uid}`).addEventListener('click', async () => {
           const values = {};
-          missingList.forEach((p, i) => { const el = card.querySelector(`#hitl-mi-${i}-${uid}`); if (el) values[p.name] = el.value; });
+          let hasEmpty = false;
+          missingList.forEach((p, i) => {
+            // For radio-button groups, read the checked radio
+            const radioContainer = card.querySelector(`#hitl-mi-${i}-${uid}[data-input-type="radio"]`);
+            if (radioContainer) {
+              const checked = radioContainer.querySelector(`input[name="hitl-mi-radio-${i}-${uid}"]:checked`);
+              values[p.name] = checked ? checked.value : '';
+            } else {
+              const el = card.querySelector(`#hitl-mi-${i}-${uid}`);
+              if (el) values[p.name] = el.value;
+            }
+            if (!values[p.name] && values[p.name] !== false) hasEmpty = true;
+          });
+          if (hasEmpty) { alert('Please fill in all required fields before submitting.'); return; }
           card.style.opacity = '0.5'; card.style.pointerEvents = 'none';
           await sendHITLToolResponse(null, { step_id: stepId, tool_name: toolName, scenario: 'missing_input', provided_inputs: values });
         });

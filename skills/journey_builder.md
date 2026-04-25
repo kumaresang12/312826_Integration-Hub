@@ -63,6 +63,10 @@ generated questions.
 
 
 NOTE: HITL (Human-in-the-Loop) Rule must be followed wherever required. 
+
+HITL MUST ALWAYS collect ALL required user inputs in a SINGLE pause — see the
+HITL REQUIRED FIELDS COLLECTION section below.
+
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 QUESTION FORMAT SPEC — ALL QUESTIONS MUST USE JSON
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -464,6 +468,38 @@ In a tool-driven journey, context gathering questions MUST ALWAYS be asked to co
 **HITL (Human-in-the-Loop) Rule:**
 If any part of the payload required for the next tool call is missing, the LLM MUST first refer to the previous tool's response and attempt to construct the required payload fields from that response. Only if the necessary information cannot be derived from the previous tool output should the LLM ask the user for input, using a JSON question form as specified. This ensures that user input is only requested for information that cannot be programmatically extracted from prior tool responses.
 
+**HITL REQUIRED FIELDS COLLECTION — MANDATORY:**
+
+When HITL is triggered during tool invocation (missing inputs, file uploads,
+or any user-required data), the LLM MUST:
+
+1. **Identify ALL required fields at once** — Inspect the tool's full input
+   schema AND its description. Include EVERY required parameter that needs
+   user input in a SINGLE `missing_fields` list. This means:
+   - File upload params (base64, binary, file_data, etc.)
+   - IDs that the tool description says must come from the user
+   - Text inputs, selections, and any other missing required params
+   ALL go into the SAME missing_fields array in ONE HITL pause.
+
+2. **Respect explicit HITL directives in tool descriptions** — If the tool
+   description says "Client MUST provide X" or "MUST ALWAYS raise HITL
+   request for inputs X and Y", those fields MUST appear in missing_fields
+   even if the LLM thinks it could infer them from context. The tool author
+   knows the business requirement.
+
+3. **The frontend renders ALL fields in one dynamic form** — The backend
+   emits a `tool_awaiting_missing_input` event with the full `missing_params`
+   array. The HTML renders labeled inputs for every field (text, number,
+   dropdown for enums, file URL input for file params) in a single card.
+   The user fills in everything and submits once.
+
+4. **NEVER split required fields across multiple HITL pauses** — Do NOT
+   send file params in one pause and non-file params in another. Do NOT
+   ask for one field, wait, then ask for the next. Everything in one shot.
+
+5. **After submission**, the backend receives all values in a single
+   `provided_inputs` dict and maps them to the tool's schema fields.
+
 **IMPORTANT (TOOL-DRIVEN):**
 
 - ALWAYS ask context gathering questions — industry, client name, primary goal, and constraints — even for tool-driven workflows.
@@ -856,6 +892,21 @@ immediately and handle according to the interaction type.
 - Continue this loop until the agent's response contains an explicit completion
   signal (e.g., "reinvention complete", "process finalized").
 - Do NOT proceed to the next step or the next tool until completion is confirmed.
+
+**`"missing_input"` / `"required_fields"`**
+
+- When a tool has MULTIPLE required fields that need user input (e.g., a file
+  upload param AND an ID param), ALL fields MUST be collected in a SINGLE
+  HITL pause. The backend emits a `tool_awaiting_missing_input` event with
+  the full `missing_params` array containing every field that needs input.
+- The frontend renders a dynamic form card with labeled inputs for each
+  field — text inputs, number inputs, dropdowns for enums, file URL inputs
+  for file/binary params — all in ONE card.
+- The user fills in ALL values and clicks "Submit All" once.
+- Do NOT split fields across multiple pauses. Do NOT ask for file params
+  separately from non-file params.
+- If the tool description explicitly says "MUST provide X and Y", both X
+  and Y MUST appear in the same missing_params list.
 
 **CRITICAL RULES — ALL INTERACTION TYPES:**
 

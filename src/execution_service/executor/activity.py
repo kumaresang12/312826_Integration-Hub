@@ -86,7 +86,7 @@ _TOOL_RESULT_SIGNAL_STRING_MAX_CHARS = int(
     os.getenv("EXECUTOR_TEMPORAL_TOOL_RESULT_SIGNAL_STRING_MAX_CHARS", "2400000")
 )
 _TOOL_RESULT_SIGNAL_OUTPUT_MAX_CHARS = int(
-    os.getenv("EXECUTOR_TEMPORAL_TOOL_RESULT_SIGNAL_OUTPUT_MAX_CHARS", "1048576")
+    os.getenv("EXECUTOR_TEMPORAL_TOOL_RESULT_SIGNAL_OUTPUT_MAX_CHARS", "200000")
 )
 _TOOL_RESULT_SIGNAL_LIST_MAX_ITEMS = int(
     os.getenv("EXECUTOR_TEMPORAL_TOOL_RESULT_SIGNAL_LIST_MAX_ITEMS", "20")
@@ -94,6 +94,8 @@ _TOOL_RESULT_SIGNAL_LIST_MAX_ITEMS = int(
 _TOOL_RESULT_SIGNAL_CHUNK_MAX_BYTES = int(
     os.getenv("EXECUTOR_TEMPORAL_TOOL_RESULT_SIGNAL_CHUNK_MAX_BYTES", "65536")
 )
+# Hard cap on the number of signal chunks to prevent storms with huge outputs
+_MAX_SIGNAL_CHUNKS = int(os.getenv("EXECUTOR_TEMPORAL_MAX_SIGNAL_CHUNKS", "32"))
 
 
 def _serialize_mcp_raw_output(result: Any) -> str:
@@ -346,6 +348,10 @@ def _build_tool_result_signal_payloads(tool_result_entry: dict[str, Any]) -> lis
         fallback_payload["signal_payload_compacted"] = True
         return [fallback_payload]
 
+    # Clip output before chunking to prevent storms with huge tool responses
+    if len(tool_output) > _TOOL_RESULT_SIGNAL_OUTPUT_MAX_CHARS:
+        tool_output = _clip_signal_text(tool_output, _TOOL_RESULT_SIGNAL_OUTPUT_MAX_CHARS)
+
     chunks: list[str] = []
     cursor = 0
     while cursor < len(tool_output):
@@ -354,6 +360,13 @@ def _build_tool_result_signal_payloads(tool_result_entry: dict[str, Any]) -> lis
             next_cursor = min(len(tool_output), cursor + max(1, chunk_budget // 4))
         chunks.append(tool_output[cursor:next_cursor])
         cursor = next_cursor
+
+    # Hard cap: merge trailing chunks if we exceed _MAX_SIGNAL_CHUNKS
+    if len(chunks) > _MAX_SIGNAL_CHUNKS:
+        keep = chunks[:_MAX_SIGNAL_CHUNKS - 1]
+        tail = "".join(chunks[_MAX_SIGNAL_CHUNKS - 1:])
+        tail = _clip_signal_text(tail, chunk_budget)
+        chunks = keep + [tail]
 
     chunk_count = len(chunks)
     payloads: list[dict[str, Any]] = []
@@ -1978,6 +1991,8 @@ class ExecuteStepActivity(Activity):
                 "generateImageUrl",
             }
             llm_missing_fields: list[dict] = []
+            llm_should_skip = False
+            llm_skip_reason: str | None = None
 
             if current_tool not in _HEURISTIC_ONLY_TOOLS and tool_schema is not None:
                 payload_result = await self._llm_analyze_tool_payload(
@@ -1990,6 +2005,8 @@ class ExecuteStepActivity(Activity):
                 )
                 preliminary_args = payload_result["arguments"]
                 llm_missing_fields = payload_result.get("missing_fields", [])
+                llm_should_skip = bool(payload_result.get("should_skip", False))
+                llm_skip_reason = payload_result.get("skip_reason")
             else:
                 # Heuristic-only tools or no schema — use existing builder
                 preliminary_args = await self._build_tool_arguments(
@@ -1999,6 +2016,215 @@ class ExecuteStepActivity(Activity):
                     step=step,
                     previous_results=chain_context,
                 )
+
+            # ── Post-heuristic gap detection ─────────────────────────────────
+            # Catch ALL missing inputs in one pass:
+            #  1. Top-level required params missing, empty, or placeholder strings
+            #  2. Top-level file params not yet provided
+            #  3. Fields the tool description explicitly marks HITL-mandatory
+            #     (including fields nested inside a JSON-string param like "payload")
+            # This runs for BOTH LLM-analyze and heuristic paths so everything
+            # gets collected into a single MISSING_INPUT HITL card.
+            _file_params_collected_via_missing_input: set[str] = set()
+            if tool_schema:
+                _placeholder_re = re.compile(
+                    r"<\s*(user|client|human|provide|enter|given|required|input)[^>]*>",
+                    re.IGNORECASE,
+                )
+                _properties = tool_schema.get("properties", {})
+                _required_set = set(tool_schema.get("required", []))
+                _file_param_names = set(_schema_has_file_params(tool_schema))
+                _already_flagged = {
+                    m["name"] for m in llm_missing_fields if isinstance(m, dict)
+                }
+
+                # All fields the description explicitly marks as user-mandatory
+                _mandate_fields = set(_extract_hitl_required_fields(tool_description or ""))
+                if _mandate_fields:
+                    logger.info(
+                        f"[MCP-EXEC] HITL-mandate fields for '{current_tool}': "
+                        f"{_mandate_fields}"
+                    )
+
+                # ── Top-level required field checks ──
+                for _pn in _required_set:
+                    if _pn in _already_flagged:
+                        continue
+                    _prop = _properties.get(_pn, {})
+                    _val = preliminary_args.get(_pn)
+
+                    _is_missing = _val is None or _val == ""
+                    _is_placeholder = isinstance(_val, str) and bool(
+                        _placeholder_re.search(_val)
+                    )
+                    _is_unresolved_file = _pn in _file_param_names and not (
+                        isinstance(_val, str) and len(_val) > 100
+                    )
+                    _is_mandate = _pn in _mandate_fields
+
+                    if _is_missing or _is_placeholder or _is_unresolved_file or _is_mandate:
+                        _removed = None
+                        if _is_placeholder or (_is_mandate and not _is_missing):
+                            _removed = preliminary_args.pop(_pn, None)
+                        _sugg: list[dict] = []
+                        if (
+                            _is_mandate and _removed is not None
+                            and isinstance(_removed, str) and _removed.strip()
+                            and not _is_placeholder
+                        ):
+                            _sugg = [{
+                                "label": str(_removed),
+                                "value": _removed,
+                                "reason": "Auto-detected — confirm or change",
+                            }]
+                        _ftype = _prop.get("type", "string")
+                        if _pn in _file_param_names and "(file upload)" not in _ftype:
+                            _ftype += " (file upload)"
+                        if _pn in _file_param_names:
+                            _file_params_collected_via_missing_input.add(_pn)
+                        llm_missing_fields.append({
+                            "name": _pn,
+                            "type": _ftype,
+                            "description": _prop.get("description", ""),
+                            "reason": (
+                                f"Tool description requires user to provide '{_pn}' (HITL mandatory)"
+                                if _is_mandate and not _is_missing and not _is_unresolved_file
+                                else "File upload required by user"
+                                if _pn in _file_param_names
+                                else "Value is a placeholder — actual input required"
+                                if _is_placeholder
+                                else "Required value not available in context"
+                            ),
+                            "suggestions": _sugg,
+                            "allow_free_text": not bool(_prop.get("enum")),
+                            **({"enum": _prop["enum"]} if _prop.get("enum") else {}),
+                        })
+                        _already_flagged.add(_pn)
+
+                # ── Nested HITL-mandate fields inside JSON-string params ──
+                # e.g. SelectedCapabilityId inside payload='{...}'
+                _nested_mandate = _mandate_fields - _required_set - _already_flagged
+                _containers_with_nested: set[str] = set()
+                if _nested_mandate:
+                    for _arg_name, _arg_val in list(preliminary_args.items()):
+                        if not isinstance(_arg_val, str) or not _arg_val.lstrip().startswith("{"):
+                            continue
+                        try:
+                            _parsed_json = json.loads(_arg_val)
+                        except (json.JSONDecodeError, ValueError):
+                            continue
+                        if not isinstance(_parsed_json, dict):
+                            continue
+                        for _nc in list(_nested_mandate):
+                            if _nc not in _parsed_json:
+                                continue
+                            _auto = _parsed_json[_nc]
+                            _nsugg: list[dict] = []
+                            if _auto and str(_auto).strip():
+                                _nsugg = [{
+                                    "label": str(_auto),
+                                    "value": _auto,
+                                    "reason": "Auto-detected — confirm or change",
+                                }]
+                            llm_missing_fields.append({
+                                "name": _nc,
+                                "type": "string",
+                                "description": f"User-mandatory field inside '{_arg_name}'",
+                                "reason": f"Tool description requires user to provide '{_nc}' (HITL mandatory)",
+                                "suggestions": _nsugg,
+                                "allow_free_text": True,
+                                "_nested_in": _arg_name,
+                            })
+                            _already_flagged.add(_nc)
+                            _nested_mandate.discard(_nc)
+                            _containers_with_nested.add(_arg_name)
+                            logger.info(
+                                f"[MCP-EXEC] Nested HITL-mandate field '{_nc}' "
+                                f"extracted from '{_arg_name}' for '{current_tool}'"
+                            )
+
+                # ── Remove redundant JSON-container params ──────────────
+                # If a HITL field's current value in preliminary_args is a
+                # JSON string whose keys overlap with OTHER fields already in
+                # the HITL list, the container is redundant — we're already
+                # asking for the specific sub-fields the user needs to fill.
+                # This covers both LLM-flagged and gap-detection-flagged fields.
+                _all_hitl_names = {
+                    m["name"] for m in llm_missing_fields if isinstance(m, dict)
+                }
+                _containers_to_remove: set[str] = set()
+                _nested_in_map: dict[str, str] = {}
+                for _mf in list(llm_missing_fields):
+                    if not isinstance(_mf, dict):
+                        continue
+                    _mf_name = _mf.get("name", "")
+                    _mf_val = preliminary_args.get(_mf_name)
+                    if not isinstance(_mf_val, str) or not _mf_val.lstrip().startswith("{"):
+                        continue
+                    try:
+                        _parsed = json.loads(_mf_val)
+                    except (json.JSONDecodeError, ValueError):
+                        continue
+                    if not isinstance(_parsed, dict):
+                        continue
+                    # Any sub-key of this JSON that is also a HITL field?
+                    _overlap = (_all_hitl_names - {_mf_name}) & set(_parsed.keys())
+                    if _overlap:
+                        _containers_to_remove.add(_mf_name)
+                        for _sub in _overlap:
+                            _nested_in_map[_sub] = _mf_name
+
+                if _containers_to_remove:
+                    # Tag sub-fields with _nested_in so HITL response handler
+                    # knows to inject user values back into the JSON container
+                    for _mf in llm_missing_fields:
+                        if (
+                            isinstance(_mf, dict)
+                            and _mf.get("name") in _nested_in_map
+                            and "_nested_in" not in _mf
+                        ):
+                            _mf["_nested_in"] = _nested_in_map[_mf["name"]]
+                    # Drop the containers themselves
+                    llm_missing_fields = [
+                        _mf for _mf in llm_missing_fields
+                        if not (
+                            isinstance(_mf, dict)
+                            and _mf.get("name") in _containers_to_remove
+                        )
+                    ]
+                    for _cn in _containers_to_remove:
+                        logger.info(
+                            f"[MCP-EXEC] Removed container param '{_cn}' from HITL fields "
+                            f"— asking for specific nested fields instead for '{current_tool}'"
+                        )
+
+                if llm_missing_fields:
+                    logger.info(
+                        f"[MCP-EXEC] Total HITL fields for '{current_tool}': "
+                        f"{[m['name'] for m in llm_missing_fields if isinstance(m, dict)]}"
+                    )
+
+            # Auto-skip when LLM determined the tool's preconditions are not met
+            if llm_should_skip:
+                logger.info(
+                    f"[MCP-EXEC] Auto-skipping '{current_tool}': "
+                    f"{llm_skip_reason or 'preconditions not met'}"
+                )
+                await self._emit_tool_chain_result(
+                    context,
+                    {
+                        "step_id": context.step.step_id,
+                        "tool_name": current_tool,
+                        "tool_index": idx,
+                        "total_tools": len(tool_chain),
+                        "tool_output": "",
+                        "tool_status": "skipped",
+                        "skip_reason": llm_skip_reason
+                        or "Tool preconditions not met — skipped automatically.",
+                    },
+                    extra_metadata,
+                )
+                continue
 
             # Inject list-selection value into args if applicable
             if selected_value is not None and not isinstance(selected_value, (dict, list)):
@@ -2012,11 +2238,18 @@ class ExecuteStepActivity(Activity):
                         )
                         break
 
-            # ── HITL Step 3: Pause for fields the LLM could not fill ────────
-            # If the LLM identified required fields whose values are not
-            # available from any context, pause the workflow and request those
-            # specific values from the user.
+            # ── HITL Step 3: Pause for ALL fields in a single card ───────────
+            # Collect missing top-level params, file params, and HITL-mandatory
+            # nested fields into one MISSING_INPUT pause.
             if llm_missing_fields:
+                # Tag file-type params for frontend rendering
+                if tool_schema:
+                    for _mf in llm_missing_fields:
+                        if isinstance(_mf, dict) and _mf.get("name") in _file_param_names:
+                            if "(file upload)" not in (_mf.get("type") or ""):
+                                _mf["type"] = _mf.get("type", "string") + " (file upload)"
+                            _file_params_collected_via_missing_input.add(_mf["name"])
+
                 missing_hitl_ctx = {
                     "scenario": HITLScenario.MISSING_INPUT,
                     "message": (
@@ -2038,19 +2271,51 @@ class ExecuteStepActivity(Activity):
                 if response:
                     provided = getattr(response, "provided_inputs", None) or {}
                     if isinstance(provided, dict):
-                        # Use LLM to map user-provided values to exact schema fields
-                        preliminary_args = await self._llm_map_hitl_values(
-                            tool_name=current_tool,
-                            tool_description=tool_description,
-                            tool_schema=tool_schema,
-                            user_provided=provided,
-                            missing_fields=llm_missing_fields,
-                            existing_args=preliminary_args,
-                        )
+                        # Inject nested HITL values back into their JSON-string container
+                        _nested_fields = [
+                            _mf for _mf in llm_missing_fields
+                            if isinstance(_mf, dict) and _mf.get("_nested_in")
+                        ]
+                        for _nf in _nested_fields:
+                            _container = _nf["_nested_in"]
+                            _fname = _nf["name"]
+                            _uval = provided.pop(_fname, None)
+                            if _uval is None:
+                                continue
+                            _cval = preliminary_args.get(_container, "")
+                            if isinstance(_cval, str) and _cval.lstrip().startswith("{"):
+                                try:
+                                    _cj = json.loads(_cval)
+                                    _cj[_fname] = _uval
+                                    preliminary_args[_container] = json.dumps(_cj)
+                                    logger.info(
+                                        f"[HITL] Injected '{_fname}'='{_uval}' "
+                                        f"into '{_container}' for '{current_tool}'"
+                                    )
+                                except (json.JSONDecodeError, ValueError):
+                                    provided[_fname] = _uval  # fallback to top-level
+                        # Map remaining values to schema fields
+                        if provided:
+                            preliminary_args = await self._llm_map_hitl_values(
+                                tool_name=current_tool,
+                                tool_description=tool_description,
+                                tool_schema=tool_schema,
+                                user_provided=provided,
+                                missing_fields=llm_missing_fields,
+                                existing_args=preliminary_args,
+                            )
                         logger.info(
-                            f"[HITL] MISSING_INPUT: LLM-mapped user values "
-                            f"{list(provided.keys())} for tool '{current_tool}'"
+                            f"[HITL] MISSING_INPUT: user values mapped for '{current_tool}'"
                         )
+
+            # Suppress separate FILE_UPLOAD HITL when file already collected above
+            if _file_params_collected_via_missing_input and not presigned_data:
+                presigned_data = {"content": True}  # sentinel — skip check_file_upload
+                context.metadata["presigned_data"] = presigned_data
+                logger.info(
+                    f"[MCP-EXEC] File params {_file_params_collected_via_missing_input} "
+                    f"collected via MISSING_INPUT — suppressing FILE_UPLOAD HITL"
+                )
 
             # ── Fetch presigned URLs found in file params and convert to base64 ──
             if tool_schema:
@@ -2693,7 +2958,6 @@ class ExecuteStepActivity(Activity):
         2. Value parses to an empty dict/list  → flag for HITL.
         3. Inner keys referenced in the field description that are either absent
            from the parsed object OR present with an empty-string / null value
-           → flag for HITL (covers mandatory fields like SelectedCapabilityId="").
         4. Generic scan: any inner key whose value is an empty string ("")
            → flag for HITL regardless of whether the key appears in the
            description (catches fileData[0].fileName="" etc.).
@@ -3657,7 +3921,7 @@ class ExecuteStepActivity(Activity):
             [
                 "",
                 "Analyze the tool schema and all available context above, then "
-                "respond with a JSON object containing exactly TWO keys:",
+                "respond with a JSON object containing exactly FOUR keys:",
                 "",
                 '1. "arguments": An object with all fields you CAN confidently fill '
                 "from the context provided above.",
@@ -3683,6 +3947,14 @@ class ExecuteStepActivity(Activity):
                 '   - "allow_free_text": optional boolean. Use true unless the field '
                 "must be chosen from a constrained set.",
                 "",
+                '3. "should_skip": true when the tool must NOT be called based on '
+                "conditions stated in the tool description AND the available context. "
+                "Use this when the description says things like 'ONLY call when X is null', "
+                "'do not call if Y exists', 'skip if Z is already set', and the context "
+                "shows those conditions are NOT met. Set to false otherwise.",
+                '4. "skip_reason": a single clear sentence explaining why the tool should '
+                "be skipped. Required when should_skip=true, otherwise null.",
+                "",
                 "Rules:",
                 "- NEVER invent, guess, or hallucinate values for required fields.",
                 "- A required field belongs in 'arguments' ONLY if you can point to the "
@@ -3693,6 +3965,11 @@ class ExecuteStepActivity(Activity):
                 "put it in arguments.",
                 "- If a required field's value is NOT available in the context, "
                 "put it in missing_fields — EVEN IF you could guess a plausible value.",
+                "- CRITICAL: Read the tool description for conditional execution rules "
+                "(e.g. 'ONLY call when digitalTwinJourneyUid is null'). If the condition "
+                "is NOT satisfied based on previous tool outputs, you MUST set "
+                "should_skip=true and explain in skip_reason. Do NOT ask the user — "
+                "just skip the tool automatically.",
                 "- Optional fields you cannot fill should simply be omitted — "
                 "do NOT put them in missing_fields.",
                 "- Suggestions must come only from the provided context or from schema enum values.",
@@ -3721,15 +3998,18 @@ class ExecuteStepActivity(Activity):
             "You are a precise tool payload analyzer for MCP tool calls. "
             "Given a tool's JSON schema, its description, and all available "
             "context (previous tool outputs, step description), you must: "
-            "1) Fill argument fields with values extracted from the provided "
-            "context, and 2) Identify REQUIRED arguments that need human input "
-            "because the values are not available in the context. "
+            "1) Determine whether the tool's preconditions are met — if the description "
+            "says the tool should only run under specific conditions (e.g. 'ONLY call "
+            "when X is null') and the context shows those conditions are NOT met, set "
+            "should_skip=true immediately without asking the user. "
+            "2) Fill argument fields with values extracted from the provided context. "
+            "3) Identify REQUIRED arguments that need human input because the values "
+            "are not available in the context. "
             "Always check previous tool payloads first and reuse exact values from them. "
             "Only when a field is not present in those payloads should you search previous tool outputs. "
-            "Use the tool description to infer dependencies on specific previous tool outputs, "
-            "and prefer the matching tool sections in the provided context. "
-            "Respond with a JSON object containing 'arguments' and "
-            "'missing_fields' keys. NEVER invent values — accuracy is "
+            "Use the tool description to infer dependencies on specific previous tool outputs. "
+            "Respond with a JSON object containing 'arguments', 'missing_fields', "
+            "'should_skip', and 'skip_reason' keys. NEVER invent values — accuracy is "
             "critical. Output only raw JSON."
         )
 
@@ -3778,11 +4058,27 @@ class ExecuteStepActivity(Activity):
 
             arguments = parsed.get("arguments", {})
             missing_fields = parsed.get("missing_fields", [])
+            should_skip = bool(parsed.get("should_skip", False))
+            skip_reason = parsed.get("skip_reason") or None
 
             if not isinstance(arguments, dict):
                 arguments = {}
             if not isinstance(missing_fields, list):
                 missing_fields = []
+            if skip_reason is not None and not isinstance(skip_reason, str):
+                skip_reason = str(skip_reason)
+
+            if should_skip:
+                logger.info(
+                    f"[MCP-EXEC] LLM marked '{tool_name}' as skippable: "
+                    f"{skip_reason or 'preconditions not met'}"
+                )
+                return {
+                    "arguments": {},
+                    "missing_fields": [],
+                    "should_skip": True,
+                    "skip_reason": skip_reason or "Tool preconditions not met based on available context.",
+                }
 
             # Filter arguments to match schema-allowed keys and types
             arguments = self._filter_args_to_schema(arguments, tool_schema, tool_name)
@@ -3909,6 +4205,8 @@ class ExecuteStepActivity(Activity):
             return {
                 "arguments": arguments,
                 "missing_fields": valid_missing,
+                "should_skip": False,
+                "skip_reason": None,
             }
 
         except Exception as exc:
@@ -3927,6 +4225,8 @@ class ExecuteStepActivity(Activity):
             return {
                 "arguments": fallback_args,
                 "missing_fields": [],
+                "should_skip": False,
+                "skip_reason": None,
             }
 
     # ------------------------------------------------------------------
