@@ -222,6 +222,86 @@ class ConversationIntentDetector:
         parsed["intent"] = intent
         return parsed
 
+    # ── Ask-mode query classifier (workflow vs. general) ──────────────────
+
+    async def classify_ask_mode_query(
+        self,
+        messages: list[ChatMessage],
+        tenant_config=None,
+    ) -> str:
+        """Classify an ask-mode query as 'workflow' or 'general'.
+
+        Uses LLM classification to determine whether the user's latest
+        message is asking about a previously executed workflow (phases,
+        steps, status, results, errors) or is a general/enterprise
+        knowledge question.
+
+        Returns ``"workflow"`` or ``"general"``.
+        """
+        if not messages:
+            return "general"
+
+        last_user_msg = ""
+        for msg in reversed(messages):
+            if getattr(msg, "role", None) == "user":
+                last_user_msg = (
+                    msg.text_content
+                    if hasattr(msg, "text_content") and msg.text_content
+                    else (msg.content or "")
+                )
+                break
+
+        if not last_user_msg.strip():
+            return "general"
+
+        if not tenant_config:
+            logger.warning(
+                "[ASK_MODE_CLASSIFY] No tenant_config — defaulting to 'general'"
+            )
+            return "general"
+
+        system_prompt = (
+            "You are classifying a user's question in an AI assistant that has BOTH:\n"
+            "1. Workflow execution data — phases, steps, status, outputs, errors from a previously executed workflow.\n"
+            "2. General enterprise knowledge — products, solutions, assets, services.\n\n"
+            "Determine whether the user is asking about the EXECUTED WORKFLOW or asking a GENERAL question.\n\n"
+            "Reply with ONLY a compact JSON object — no extra text.\n\n"
+            "JSON schema:\n"
+            '{"intent": "<value>"}\n\n'
+            "Possible intent values:\n"
+            '"workflow" — the user is asking about the executed workflow.\n'
+            "    This includes questions about: phases, steps, execution status, results,\n"
+            "    outputs, errors, failures, what happened, what ran, step details, duration,\n"
+            "    which steps completed/failed/skipped, tool outputs, execution summary,\n"
+            "    what was the result of a specific phase or step, retry status, approvals.\n"
+            '    Examples: "what was the status of phase 2?", "did the data migration step complete?",\n'
+            '    "which steps failed?", "show me the output of step 3", "what happened during execution?",\n'
+            '    "how many steps completed?", "what errors occurred?", "summarize the execution",\n'
+            '    "tell me about the results", "what was the output?"\n\n'
+            '"general" — the user is asking a general knowledge question unrelated to the workflow execution.\n'
+            "    This includes questions about: products, solutions, enterprise services,\n"
+            "    general knowledge, greetings, or anything NOT about the specific workflow run.\n"
+            '    Examples: "what is Accenture Reinvention Console?", "tell me about cloud migration best practices",\n'
+            '    "hello", "what can you help me with?", "explain microservices architecture"\n'
+        )
+        valid = {"workflow", "general"}
+
+        try:
+            parsed = await self._llm_classify(
+                messages, system_prompt, tenant_config, valid
+            )
+            if parsed:
+                intent = parsed["intent"]
+                logger.info("[ASK_MODE_CLASSIFY] LLM classified query as: %s", intent)
+                return intent
+        except Exception as e:
+            logger.error(
+                "[ASK_MODE_CLASSIFY] LLM classification failed: %s — defaulting to 'general'",
+                e,
+            )
+
+        return "general"
+
     # ── Unified intent classifier ──────────────────────────────────────────
 
     async def classify_intent(

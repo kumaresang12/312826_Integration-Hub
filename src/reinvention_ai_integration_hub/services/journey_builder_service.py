@@ -198,7 +198,7 @@ _JOURNEY_ID_RE = re.compile(
     r"\bj-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\b"
 )
 
- = {
+_WORKFLOW_QUESTION_KEYWORDS = {
     "workflow", "journey", "execution", "executed", "ran", "step", "phase",
     "result", "output", "status", "completed", "failed", "success", "summary",
     "how many steps", "what happened", "what did", "how did", "tell me about",
@@ -669,15 +669,57 @@ class JourneyBuilderService:
             # history), redirect to Workflow Ask Mode instead so the answer is
             # grounded in Temporal execution data rather than enterprise memory.
             if getattr(request, "ask_mode", False):
+                # Step 1: Try to find a journey ID from conversation history
                 _wf_journey_from_history = _extract_journey_id_from_history(request.messages)
-                if _wf_journey_from_history and _is_workflow_question(request.messages):
-                    logger.info(
-                        "[ASK_MODE] Workflow question detected (journey=%s) — routing to Workflow Ask Mode",
-                        _wf_journey_from_history,
+
+                # Step 2: Fallback — check active temporal workflows for this session
+                if not _wf_journey_from_history:
+                    _wf_journey_from_history = self._active_temporal_workflows.get(_skey)
+                    if _wf_journey_from_history:
+                        logger.info(
+                            "[ASK_MODE] Journey ID from active temporal workflows: %s",
+                            _wf_journey_from_history,
+                        )
+
+                # Step 3: Fallback — check workflow_id markers in assistant messages
+                if not _wf_journey_from_history:
+                    _wf_journey_from_history = self._extract_workflow_id_from_context(
+                        request, tenant_id, request.conversation_id
                     )
-                    request.workflow_ask_mode = True
-                    request.workflow_journey_id = _wf_journey_from_history
-                    request.ask_mode = False  # prevent enterprise memory block from running
+                    if _wf_journey_from_history:
+                        logger.info(
+                            "[ASK_MODE] Journey ID from workflow_id markers: %s",
+                            _wf_journey_from_history,
+                        )
+
+                # Step 4: If a journey ID exists, classify the query systematically
+                if _wf_journey_from_history:
+                    # Fast path: obvious workflow keywords skip LLM call
+                    if _is_workflow_question(request.messages):
+                        logger.info(
+                            "[ASK_MODE] Keyword match — routing to Workflow Ask Mode (journey=%s)",
+                            _wf_journey_from_history,
+                        )
+                        request.workflow_ask_mode = True
+                        request.workflow_journey_id = _wf_journey_from_history
+                        request.ask_mode = False
+                    else:
+                        # LLM-based classification for nuanced queries
+                        _query_type = await self._intent_detector.classify_ask_mode_query(
+                            request.messages, tenant_config
+                        )
+                        if _query_type == "workflow":
+                            logger.info(
+                                "[ASK_MODE] LLM classified as workflow question (journey=%s) — routing to Workflow Ask Mode",
+                                _wf_journey_from_history,
+                            )
+                            request.workflow_ask_mode = True
+                            request.workflow_journey_id = _wf_journey_from_history
+                            request.ask_mode = False
+                        else:
+                            logger.info(
+                                "[ASK_MODE] LLM classified as general question — staying in Ask Mode",
+                            )
 
             # ── Ask Mode: simple Q&A from enterprise memory ──────────────────
             # When ask_mode=True the entire journey planning pipeline is bypassed.
