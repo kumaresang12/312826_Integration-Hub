@@ -1038,9 +1038,13 @@ class JourneyBuilderService:
                     "#############################################################################################################",
                     _approval_wf_id,
                     _approval_wf_state.value if _approval_wf_state else None,
-                    _approval_wf_state == WorkflowState.PLAN_READY,
+                    _approval_wf_state
+                    in (WorkflowState.PLAN_READY, WorkflowState.APPROVED),
                 )
-                if _approval_wf_state == WorkflowState.PLAN_READY:
+                if _approval_wf_state in (
+                    WorkflowState.PLAN_READY,
+                    WorkflowState.APPROVED,
+                ):
                     _unified = await self._classify_intent(
                         request,
                         tenant_config,
@@ -1053,17 +1057,26 @@ class JourneyBuilderService:
                 _approve_and_execute = False
                 _review_requested = False
                 if _unified is not None:
-                    if _unified.intent == "approve_and_execute":
-                        # Approve now, then fall through to execution guard
-                        approval_intent = "approve"
-                        _approve_and_execute = True
-                    elif _unified.is_approve:
-                        approval_intent = "approve"
-                    elif _unified.is_modify:
+                    if (
+                        _approval_wf_state == WorkflowState.APPROVED
+                        and _unified.is_modify
+                    ):
+                        # APPROVED workflows only enter the approval handler for
+                        # modify/replan — execute and review are handled by the
+                        # EXEC GUARD and LLM fallback respectively.
                         approval_intent = "request_changes"
-                    elif _unified.is_review:
-                        approval_intent = "approve"
-                        _review_requested = True
+                    elif _approval_wf_state == WorkflowState.PLAN_READY:
+                        if _unified.intent == "approve_and_execute":
+                            # Approve now, then fall through to execution guard
+                            approval_intent = "approve"
+                            _approve_and_execute = True
+                        elif _unified.is_approve:
+                            approval_intent = "approve"
+                        elif _unified.is_modify:
+                            approval_intent = "request_changes"
+                        elif _unified.is_review:
+                            approval_intent = "approve"
+                            _review_requested = True
                 logger.info(
                     "\n############################################# APPROVAL DECISION ##########################################\n"
                     "  unified_intent=%s  |  approval_intent=%s  |  approve_and_execute=%s\n"
@@ -1184,11 +1197,17 @@ class JourneyBuilderService:
                                         payload_json = json.dumps(execution_payload)
                                         payload_comment = f"\n\n<!-- EXECUTION_PAYLOAD ```json\n{payload_json}\n``` -->"
 
+                                    # Embed workflow_id marker so future turns can
+                                    # recover it even if older messages are truncated.
+                                    wf_id_marker = (
+                                        f"\n<!-- workflow_id: `{workflow_id}` -->"
+                                    )
+
                                     reply_text = (
                                         f"Your plan has been approved! "
                                         f"Would you like to review step by step, execute the plan, "
                                         f"or do you have any final amendments? "
-                                        f"{payload_comment}"
+                                        f"{payload_comment}{wf_id_marker}"
                                     )
                             else:  # request_changes
                                 wf = _state_dict_to_workflow(
@@ -1199,7 +1218,10 @@ class JourneyBuilderService:
                                     ),
                                     journey_id=workflow_id,
                                 )
-                                if wf.state == WorkflowState.PLAN_READY:
+                                if wf.state in (
+                                    WorkflowState.PLAN_READY,
+                                    WorkflowState.APPROVED,
+                                ):
                                     await _planning_svc.reject_plan(
                                         tenant_id=_planning_tenant_id,
                                         journey_id=workflow_id,
@@ -2714,7 +2736,7 @@ class JourneyBuilderService:
                         content=_full_content,
                     )
 
-                if wf.state == WorkflowState.THINKING:
+                if wf.state == WorkflowState.THINKING or _replan_mode:
                     if _plan_steps_current and (
                         _has_context_form or _is_presynth_rescue
                     ):

@@ -146,9 +146,9 @@ class JourneyStoreWorkflow:
     @workflow.signal
     async def attach_plan(self, data: dict[str, Any]) -> None:
         """Attach plan + execution payload and advance to PLAN_READY."""
-        if self._status != _STATUS_THINKING:
+        if self._status not in (_STATUS_THINKING, _STATUS_APPROVED, _STATUS_PLAN_READY):
             workflow.logger.warning(
-                f"attach_plan called in status={self._status}, expected THINKING — ignoring"
+                f"attach_plan called in status={self._status}, expected THINKING/APPROVED — ignoring"
             )
             return
         self._plan = data.get("plan")
@@ -172,10 +172,10 @@ class JourneyStoreWorkflow:
 
     @workflow.signal
     async def reject_plan(self) -> None:
-        """Reject plan — revert from PLAN_READY to THINKING and clear plan."""
-        if self._status != _STATUS_PLAN_READY:
+        """Reject plan — revert from PLAN_READY or APPROVED to THINKING and clear plan."""
+        if self._status not in (_STATUS_PLAN_READY, _STATUS_APPROVED):
             workflow.logger.warning(
-                f"reject_plan called in status={self._status}, expected PLAN_READY — ignoring"
+                f"reject_plan called in status={self._status}, expected PLAN_READY/APPROVED — ignoring"
             )
             return
         self._plan = None
@@ -186,9 +186,9 @@ class JourneyStoreWorkflow:
     @workflow.signal
     async def reject_for_replan(self, updates: dict[str, Any]) -> None:
         """Reject plan with clarification notes — revert to THINKING."""
-        if self._status != _STATUS_PLAN_READY:
+        if self._status not in (_STATUS_PLAN_READY, _STATUS_APPROVED):
             workflow.logger.warning(
-                f"reject_for_replan called in status={self._status}, expected PLAN_READY — ignoring"
+                f"reject_for_replan called in status={self._status}, expected PLAN_READY/APPROVED — ignoring"
             )
             return
         self._plan = None
