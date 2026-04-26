@@ -2329,6 +2329,14 @@ Return ONLY a JSON array, no other text:
         # --- Reassemble in original order, assign sequential step numbers ---
         condensed_journey: list[dict] = []
         step_num = 0
+        # Track subphase names already used across ALL phases so that the same
+        # subphase label cannot appear under two different phases.
+        seen_subphases: set[str] = set()
+        # Track all step names ever used globally to ensure no cross-phase duplicate step names
+        seen_step_names_global: set[str] = set()
+        # Track step names already used within each (phase, subphase) bucket to
+        # ensure step names are unique within a subphase.
+        seen_step_names_per_subphase: dict[str, set[str]] = {}
         for idx, (phase_name, method_group, _steps, _min, _max) in enumerate(
             work_items
         ):
@@ -2347,20 +2355,126 @@ Return ONLY a JSON array, no other text:
             _mg_core = re.sub(
                 r"^phase\s*\d+[:\-–]?\s*", "", method_group, flags=re.IGNORECASE
             ).strip()
-            subphase_is_duplicate = (
+            subphase_is_dup_of_phase = (
                 _mg_core.lower() == _phase_core.lower()
                 or method_group.strip().lower() == _phase_bare.lower()
             )
-            if subphase_is_duplicate:
+            # Also treat as duplicate when the same subphase name was already
+            # used under a different phase (subphase names must be unique across phases).
+            _mg_norm = method_group.strip().lower()
+            subphase_already_used = (
+                not subphase_is_dup_of_phase and _mg_norm in seen_subphases
+            )
+            
+            resolved_method_group = method_group
+            
+            if subphase_is_dup_of_phase or subphase_already_used:
+                # Instead of using step names as the subphase (which shatters groups), 
+                # generate a unique semantic subphase name!
+                _phase_label = _phase_core or _phase_bare
+                alternatives = [
+                    f"{_phase_label} Execution",
+                    f"{_phase_label} Operations",
+                    f"{_phase_label} Activities",
+                    f"Manage {_phase_label}",
+                    f"Execute {_phase_label}"
+                ]
+                resolved = False
+                for alt in alternatives:
+                    if alt.lower() not in seen_subphases:
+                        resolved_method_group = alt
+                        resolved = True
+                        break
+                        
+                if not resolved:
+                    _fallback_suffixes = ["Processes", "Procedures", "Initiatives", "Actions", "Workflows"]
+                    _fallback_idx = 0
+                    while True:
+                        suffix = _fallback_suffixes[_fallback_idx % len(_fallback_suffixes)]
+                        alt = f"{_phase_label} {suffix}"
+                        if _fallback_idx >= len(_fallback_suffixes):
+                            alt = f"{alt} {_fallback_idx}"
+                        if alt.lower() not in seen_subphases:
+                            resolved_method_group = alt
+                            break
+                        _fallback_idx += 1
+                
                 logger.info(
-                    "[SYNTHESIS] SubPhase '%s' matches Phase '%s' — will use step names as SubPhase",
+                    "[SYNTHESIS] SubPhase '%s' replaced with '%s' to avoid duplication",
                     method_group,
-                    phase_name,
+                    resolved_method_group
                 )
+                seen_subphases.add(resolved_method_group.lower())
+            else:
+                seen_subphases.add(_mg_norm)
+                
             for step in subphase_condensed:
                 step_num += 1
                 step_name = step.get("stepName", f"Step {step_num}")
-                resolved_subphase = step_name if subphase_is_duplicate else method_group
+                # Strip trailing standalone numbers from the step name to identify pseudo-duplicates
+                step_name = re.sub(r"\s+\d+$", "", str(step_name).strip())
+                
+                resolved_subphase = resolved_method_group
+                
+                # Deduplicate step names globally and within the same bucket
+                subphase_key = f"{phase_name}::{resolved_subphase}"
+                if subphase_key not in seen_step_names_per_subphase:
+                    seen_step_names_per_subphase[subphase_key] = set()
+                
+                base_name = step_name
+                is_duplicate = step_name.lower() in seen_step_names_global or step_name.lower() in seen_step_names_per_subphase[subphase_key]
+                
+                if is_duplicate:
+                    _sp_label = re.sub(
+                        r"^phase\s*\d+[:\-\u2013]?\s*", "", resolved_subphase, flags=re.IGNORECASE
+                    ).strip() or resolved_subphase.strip()
+                    
+                    alternatives = [
+                        f"Execute {_sp_label}",
+                        f"Perform {_sp_label}",
+                        f"Complete {_sp_label}",
+                        f"Manage {_sp_label}",
+                        f"Review {_sp_label}",
+                        f"Finalize {_sp_label}",
+                        f"Implement {_sp_label}",
+                        f"Validate {_sp_label}",
+                        f"Prepare {_sp_label}",
+                        f"Assess {_sp_label}"
+                    ]
+                    
+                    resolved_step = False
+                    for alt in alternatives:
+                        first_word = alt.split(" ")[0].lower()
+                        if first_word in _sp_label.lower():
+                            continue
+                            
+                        if alt.lower() not in seen_step_names_global and alt.lower() not in seen_step_names_per_subphase[subphase_key]:
+                            step_name = alt
+                            resolved_step = True
+                            break
+                            
+                    if not resolved_step:
+                        _fallback_suffixes = ["Process", "Procedure", "Action", "Routine", "Operation", "Initiative"]
+                        _fallback_idx = 0
+                        while True:
+                            suffix = _fallback_suffixes[_fallback_idx % len(_fallback_suffixes)]
+                            alt = f"{_sp_label} {suffix}"
+                            if _fallback_idx >= len(_fallback_suffixes):
+                                alt = f"{alt} {_fallback_idx}"
+                            if alt.lower() not in seen_step_names_global and alt.lower() not in seen_step_names_per_subphase[subphase_key]:
+                                step_name = alt
+                                break
+                            _fallback_idx += 1
+                            
+                    logger.info(
+                        "[SYNTHESIS] Duplicate step name '%s' in SubPhase '%s' — renamed to '%s'",
+                        base_name,
+                        resolved_subphase,
+                        step_name,
+                    )
+                
+                seen_step_names_per_subphase[subphase_key].add(step_name.lower())
+                seen_step_names_global.add(step_name.lower())
                 condensed_journey.append(
                     {
                         "Step No.": f"Step: {step_num}",
@@ -2374,6 +2488,21 @@ Return ONLY a JSON array, no other text:
                     }
                 )
 
+        # ── Trim to user-requested total when specified ─────────────────────────
+        # The per-subphase distribution may still yield more steps than the user
+        # asked for (e.g. 3 subphases × 1 step when user asked for 2).  Trim from
+        # the tail so the most important phases appear first, then re-sequence.
+        if _requested_step_count and len(condensed_journey) > _requested_step_count:
+            condensed_journey = condensed_journey[:_requested_step_count]
+            for i, s in enumerate(condensed_journey, 1):
+                s["Step No."] = f"Step: {i}"
+                s["Pre-Requisite"] = f"Step: {i - 1}" if i > 1 else None
+            logger.info(
+                "[SYNTHESIS] Trimmed condensed journey to %d steps per user request",
+                _requested_step_count,
+            )
+
+
         logger.info(
             "[SYNTHESIS] Completed: %d total condensed steps from %d phases (%d LLM calls, %d passthrough)",
             len(condensed_journey),
@@ -2381,15 +2510,6 @@ Return ONLY a JSON array, no other text:
             len(llm_indices),
             len(passthrough_results),
         )
-
-        # ── Hard cap to user-requested count if still over budget ─────────────────
-        if _requested_step_count and len(condensed_journey) > _requested_step_count:
-            logger.info(
-                "[SYNTHESIS] Truncating journey from %d to requested %d steps",
-                len(condensed_journey),
-                _requested_step_count,
-            )
-            condensed_journey = condensed_journey[:_requested_step_count]
 
         return condensed_journey
 
