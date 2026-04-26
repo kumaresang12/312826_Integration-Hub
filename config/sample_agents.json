@@ -2411,6 +2411,9 @@
       "release-validation",
       "monitoring"
     ],
+    "dependencies": [
+      "codebuilder-009"
+    ],
     "metadata": {},
     "status": "active",
     "registered_at": "2026-03-23T10:00:00.000000+00:00",

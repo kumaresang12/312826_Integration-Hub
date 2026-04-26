@@ -136,6 +136,10 @@ class AgentRegistry(BaseModel):
     description: Optional[str] = Field(None, description="Description of the agent")
     version: str = Field(default="1.0.0", description="Agent version")
     tags: Optional[List[str]] = Field(None, description="Tags for categorization")
+    dependencies: Optional[List[str]] = Field(
+        default_factory=list,
+        description="List of agent_ids that must be assigned to a preceding step before this agent can be used",
+    )
     agent_metadata: Optional[Dict[str, Any]] = Field(
         default_factory=dict, description="Additional metadata"
     )
