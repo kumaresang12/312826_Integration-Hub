@@ -2146,12 +2146,28 @@ class JourneyBuilderService:
                     _journey_phase == JourneyPhase.REFINED_JOURNEY
                     and _locked_source == "LLM"
                 )
+                # ── Plan-already-exists guard ─────────────────────────────
+                # When workflow state is APPROVED or PLAN_READY the plan has
+                # already been generated.  Retrieval (especially Method1) adds
+                # ~10 s of latency and is unnecessary for review / approval
+                # interactions that don't modify the plan.
+                _skip_retrieval_plan_exists = wf is not None and wf.state in (
+                    WorkflowState.APPROVED,
+                    WorkflowState.PLAN_READY,
+                )
                 if _skip_retrieval_for_llm_source:
                     logger.info(
                         "[CONTEXT_BUILDER_FLOW] SKIPPING retrieval — journey_source "
                         "is LLM for wf_id=%s, phase=%s. LLM will refine its own draft.",
                         wf.id,
                         _journey_phase.value,
+                    )
+                elif _skip_retrieval_plan_exists:
+                    logger.info(
+                        "[CONTEXT_BUILDER_FLOW] SKIPPING retrieval — wf_state=%s "
+                        "for wf_id=%s, plan already exists. No Method1 needed.",
+                        wf.state.value,
+                        wf.id,
                     )
                 else:
                     _context_result = await self._retrieve_and_inject_journey_context(

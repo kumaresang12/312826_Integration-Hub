@@ -41,6 +41,8 @@ from models.context_builder import (
     RetrievedContext,
 )
 
+from models.planning import WorkflowState
+
 if TYPE_CHECKING:
     from models.chat_completion import ChatMessage
     from models.planning import Workflow
@@ -172,7 +174,21 @@ def detect_journey_phase(
     # No plan produced yet → still in the indicative-journey phase.
     # This covers: (a) actual first turn, (b) follow-up after a greeting-only
     # turn where no plan was generated.
+    # Exception: APPROVED / PLAN_READY workflows already have a plan even if
+    # workflow.plan is None (the Temporal query doesn't return the plan body).
+    # Treat these as REFINED_JOURNEY to avoid redundant Method One retrieval.
     if workflow is None or workflow.plan is None:
+        if workflow is not None and workflow.state in (
+            WorkflowState.APPROVED,
+            WorkflowState.PLAN_READY,
+        ):
+            logger.info(
+                "[PHASE_DETECT] → REFINED_JOURNEY (workflow=%s, state=%s — "
+                "plan already exists even though plan field is None)",
+                workflow.id,
+                workflow.state.value,
+            )
+            return JourneyPhase.REFINED_JOURNEY
         logger.info(
             "[PHASE_DETECT] → INDICATIVE_JOURNEY (workflow=%s, plan=%s)",
             "None" if workflow is None else workflow.id,
@@ -376,14 +392,24 @@ class ContextBuilderService:
         em_token = self._exchange_token(subject_token, sources)
 
         # Split Method1 and non-Method1 sources so each gets the right query
-        method1_sources = [
-            s for s in sources
-            if getattr(s.enterprise_memory, "method_one_retrieval", False)
-        ] if _has_method1_sources else []
-        other_sources = [
-            s for s in sources
-            if not getattr(s.enterprise_memory, "method_one_retrieval", False)
-        ] if _has_method1_sources else sources
+        method1_sources = (
+            [
+                s
+                for s in sources
+                if getattr(s.enterprise_memory, "method_one_retrieval", False)
+            ]
+            if _has_method1_sources
+            else []
+        )
+        other_sources = (
+            [
+                s
+                for s in sources
+                if not getattr(s.enterprise_memory, "method_one_retrieval", False)
+            ]
+            if _has_method1_sources
+            else sources
+        )
 
         strategy = self._config.retrieval_strategy
         results: list = []
@@ -392,30 +418,54 @@ class ContextBuilderService:
         if other_sources:
             if strategy == RetrievalStrategy.UNION:
                 results += await self._retrieve_union(
-                    other_sources, search_query, em_token, transaction_id, product_caller
+                    other_sources,
+                    search_query,
+                    em_token,
+                    transaction_id,
+                    product_caller,
                 )
             elif strategy == RetrievalStrategy.SEQUENTIAL_FALLBACK:
                 results += await self._retrieve_sequential(
-                    other_sources, search_query, em_token, transaction_id, product_caller
+                    other_sources,
+                    search_query,
+                    em_token,
+                    transaction_id,
+                    product_caller,
                 )
             else:
                 results += await self._retrieve_priority(
-                    other_sources, search_query, em_token, transaction_id, product_caller
+                    other_sources,
+                    search_query,
+                    em_token,
+                    transaction_id,
+                    product_caller,
                 )
 
         # Retrieve from Method1 sources with the generic (client-free) query
         if method1_sources:
             if strategy == RetrievalStrategy.UNION:
                 results += await self._retrieve_union(
-                    method1_sources, method1_query, em_token, transaction_id, product_caller
+                    method1_sources,
+                    method1_query,
+                    em_token,
+                    transaction_id,
+                    product_caller,
                 )
             elif strategy == RetrievalStrategy.SEQUENTIAL_FALLBACK:
                 results += await self._retrieve_sequential(
-                    method1_sources, method1_query, em_token, transaction_id, product_caller
+                    method1_sources,
+                    method1_query,
+                    em_token,
+                    transaction_id,
+                    product_caller,
                 )
             else:
                 results += await self._retrieve_priority(
-                    method1_sources, method1_query, em_token, transaction_id, product_caller
+                    method1_sources,
+                    method1_query,
+                    em_token,
+                    transaction_id,
+                    product_caller,
                 )
 
         if not results:
@@ -963,7 +1013,9 @@ class ContextBuilderService:
                 # Strip embedded context blocks — they contain document content
                 # and filenames that may trigger EM's SQL-injection validator.
                 content = ContextBuilderService.clean_chat_context_from_content(content)
-                content = ContextBuilderService.clean_project_context_from_content(content)
+                content = ContextBuilderService.clean_project_context_from_content(
+                    content
+                )
                 content = content.strip()
                 if len(content) > 5:
                     user_texts.append(content[:500])
@@ -1012,7 +1064,8 @@ class ContextBuilderService:
             if not msg.content:
                 continue
             content = (
-                msg.content if isinstance(msg.content, str)
+                msg.content
+                if isinstance(msg.content, str)
                 else " ".join(
                     b.get("text", "") for b in msg.content if isinstance(b, dict)
                 )
@@ -1307,7 +1360,7 @@ class ContextBuilderService:
         s = chat_doc_ctx.find(_START)
         e = chat_doc_ctx.find(_END)
         if s != -1 and e != -1:
-            doc_text = chat_doc_ctx[s + len(_START):e].strip()[:1200]
+            doc_text = chat_doc_ctx[s + len(_START) : e].strip()[:1200]
         elif chat_doc_ctx.strip():
             doc_text = chat_doc_ctx.strip()[:1200]
 
@@ -1829,7 +1882,9 @@ class ContextBuilderService:
                                 "[CONTEXT_BUILDER] '%s' chunk[%d] score=%s id=%s text=%s",
                                 source.name,
                                 _i,
-                                _chunk.get("similarity_score", _chunk.get("score", "n/a")),
+                                _chunk.get(
+                                    "similarity_score", _chunk.get("score", "n/a")
+                                ),
                                 _chunk.get("chunk_id", _chunk.get("id", "n/a")),
                                 _text[:500],
                             )
@@ -1852,7 +1907,9 @@ class ContextBuilderService:
                                 "[CONTEXT_BUILDER][CHUNK] '%s'[%d] score=%s text=%s",
                                 source.name,
                                 _i,
-                                _chunk.get("similarity_score", _chunk.get("score", "n/a")),
+                                _chunk.get(
+                                    "similarity_score", _chunk.get("score", "n/a")
+                                ),
                                 _text[:300],
                             )
 
@@ -2134,9 +2191,7 @@ Return ONLY a JSON array, no other text:
         """
 
         # ── Extract user intent from conversation ─────────────────────────────────
-        _chat_doc_text: str = (
-            self._extract_chat_doc_text(messages) if messages else ""
-        )
+        _chat_doc_text: str = self._extract_chat_doc_text(messages) if messages else ""
         _requested_step_count: int | None = (
             self._extract_requested_step_count(messages) if messages else None
         )
@@ -2178,7 +2233,9 @@ Return ONLY a JSON array, no other text:
         # Typical 3-phase journey: 3 × 3 × 2 = 18 steps
         MAX_PHASES = 5
         MAX_SUBPHASES_PER_PHASE = 3
-        MAX_STEPS_PER_SUBPHASE = 2  # default cap per sub-phase (may be overridden below)
+        MAX_STEPS_PER_SUBPHASE = (
+            2  # default cap per sub-phase (may be overridden below)
+        )
 
         # Group by phase, then by methodGroup within each phase
         phase_groups: dict[str, dict[str, list[dict]]] = {}
@@ -2365,11 +2422,11 @@ Return ONLY a JSON array, no other text:
             subphase_already_used = (
                 not subphase_is_dup_of_phase and _mg_norm in seen_subphases
             )
-            
+
             resolved_method_group = method_group
-            
+
             if subphase_is_dup_of_phase or subphase_already_used:
-                # Instead of using step names as the subphase (which shatters groups), 
+                # Instead of using step names as the subphase (which shatters groups),
                 # generate a unique semantic subphase name!
                 _phase_label = _phase_core or _phase_bare
                 alternatives = [
@@ -2377,7 +2434,7 @@ Return ONLY a JSON array, no other text:
                     f"{_phase_label} Operations",
                     f"{_phase_label} Activities",
                     f"Manage {_phase_label}",
-                    f"Execute {_phase_label}"
+                    f"Execute {_phase_label}",
                 ]
                 resolved = False
                 for alt in alternatives:
@@ -2385,12 +2442,20 @@ Return ONLY a JSON array, no other text:
                         resolved_method_group = alt
                         resolved = True
                         break
-                        
+
                 if not resolved:
-                    _fallback_suffixes = ["Processes", "Procedures", "Initiatives", "Actions", "Workflows"]
+                    _fallback_suffixes = [
+                        "Processes",
+                        "Procedures",
+                        "Initiatives",
+                        "Actions",
+                        "Workflows",
+                    ]
                     _fallback_idx = 0
                     while True:
-                        suffix = _fallback_suffixes[_fallback_idx % len(_fallback_suffixes)]
+                        suffix = _fallback_suffixes[
+                            _fallback_idx % len(_fallback_suffixes)
+                        ]
                         alt = f"{_phase_label} {suffix}"
                         if _fallback_idx >= len(_fallback_suffixes):
                             alt = f"{alt} {_fallback_idx}"
@@ -2398,37 +2463,46 @@ Return ONLY a JSON array, no other text:
                             resolved_method_group = alt
                             break
                         _fallback_idx += 1
-                
+
                 logger.info(
                     "[SYNTHESIS] SubPhase '%s' replaced with '%s' to avoid duplication",
                     method_group,
-                    resolved_method_group
+                    resolved_method_group,
                 )
                 seen_subphases.add(resolved_method_group.lower())
             else:
                 seen_subphases.add(_mg_norm)
-                
+
             for step in subphase_condensed:
                 step_num += 1
                 step_name = step.get("stepName", f"Step {step_num}")
                 # Strip trailing standalone numbers from the step name to identify pseudo-duplicates
                 step_name = re.sub(r"\s+\d+$", "", str(step_name).strip())
-                
+
                 resolved_subphase = resolved_method_group
-                
+
                 # Deduplicate step names globally and within the same bucket
                 subphase_key = f"{phase_name}::{resolved_subphase}"
                 if subphase_key not in seen_step_names_per_subphase:
                     seen_step_names_per_subphase[subphase_key] = set()
-                
+
                 base_name = step_name
-                is_duplicate = step_name.lower() in seen_step_names_global or step_name.lower() in seen_step_names_per_subphase[subphase_key]
-                
+                is_duplicate = (
+                    step_name.lower() in seen_step_names_global
+                    or step_name.lower() in seen_step_names_per_subphase[subphase_key]
+                )
+
                 if is_duplicate:
-                    _sp_label = re.sub(
-                        r"^phase\s*\d+[:\-\u2013]?\s*", "", resolved_subphase, flags=re.IGNORECASE
-                    ).strip() or resolved_subphase.strip()
-                    
+                    _sp_label = (
+                        re.sub(
+                            r"^phase\s*\d+[:\-\u2013]?\s*",
+                            "",
+                            resolved_subphase,
+                            flags=re.IGNORECASE,
+                        ).strip()
+                        or resolved_subphase.strip()
+                    )
+
                     alternatives = [
                         f"Execute {_sp_label}",
                         f"Perform {_sp_label}",
@@ -2439,40 +2513,57 @@ Return ONLY a JSON array, no other text:
                         f"Implement {_sp_label}",
                         f"Validate {_sp_label}",
                         f"Prepare {_sp_label}",
-                        f"Assess {_sp_label}"
+                        f"Assess {_sp_label}",
                     ]
-                    
+
                     resolved_step = False
                     for alt in alternatives:
                         first_word = alt.split(" ")[0].lower()
                         if first_word in _sp_label.lower():
                             continue
-                            
-                        if alt.lower() not in seen_step_names_global and alt.lower() not in seen_step_names_per_subphase[subphase_key]:
+
+                        if (
+                            alt.lower() not in seen_step_names_global
+                            and alt.lower()
+                            not in seen_step_names_per_subphase[subphase_key]
+                        ):
                             step_name = alt
                             resolved_step = True
                             break
-                            
+
                     if not resolved_step:
-                        _fallback_suffixes = ["Process", "Procedure", "Action", "Routine", "Operation", "Initiative"]
+                        _fallback_suffixes = [
+                            "Process",
+                            "Procedure",
+                            "Action",
+                            "Routine",
+                            "Operation",
+                            "Initiative",
+                        ]
                         _fallback_idx = 0
                         while True:
-                            suffix = _fallback_suffixes[_fallback_idx % len(_fallback_suffixes)]
+                            suffix = _fallback_suffixes[
+                                _fallback_idx % len(_fallback_suffixes)
+                            ]
                             alt = f"{_sp_label} {suffix}"
                             if _fallback_idx >= len(_fallback_suffixes):
                                 alt = f"{alt} {_fallback_idx}"
-                            if alt.lower() not in seen_step_names_global and alt.lower() not in seen_step_names_per_subphase[subphase_key]:
+                            if (
+                                alt.lower() not in seen_step_names_global
+                                and alt.lower()
+                                not in seen_step_names_per_subphase[subphase_key]
+                            ):
                                 step_name = alt
                                 break
                             _fallback_idx += 1
-                            
+
                     logger.info(
                         "[SYNTHESIS] Duplicate step name '%s' in SubPhase '%s' — renamed to '%s'",
                         base_name,
                         resolved_subphase,
                         step_name,
                     )
-                
+
                 seen_step_names_per_subphase[subphase_key].add(step_name.lower())
                 seen_step_names_global.add(step_name.lower())
                 condensed_journey.append(
@@ -2501,7 +2592,6 @@ Return ONLY a JSON array, no other text:
                 "[SYNTHESIS] Trimmed condensed journey to %d steps per user request",
                 _requested_step_count,
             )
-
 
         logger.info(
             "[SYNTHESIS] Completed: %d total condensed steps from %d phases (%d LLM calls, %d passthrough)",
