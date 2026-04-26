@@ -311,10 +311,65 @@ class ConversationIntentDetector:
             "that works",
             "looks great",
         }
+        # ── Modify fast-path (must run BEFORE review) ─────────────────────
+        # Words like "add", "remove", "delete", "change" are unambiguous
+        # modify signals even if the message also contains "review" as
+        # part of a step name (e.g. "add 4th step as client data review").
+        _MODIFY_PREFIXES = (
+            "add ",
+            "add a ",
+            "remove ",
+            "delete ",
+            "change ",
+            "update ",
+            "modify ",
+            "rename ",
+            "replace ",
+            "swap ",
+            "reorder ",
+            "merge ",
+            "split ",
+            "move ",
+            "insert ",
+        )
+        if workflow_state in ("APPROVED", "PLAN_READY") and any(
+            _normalised.startswith(p) for p in _MODIFY_PREFIXES
+        ):
+            logger.info(
+                "\n############################################# FAST-PATH HIT ##############################################\n"
+                "  DETERMINISTIC: '%s' → intent=modify  |  state=%s\n"
+                "  (skipping LLM call — modify prefix matched)\n"
+                "#############################################################################################################",
+                last_user_msg,
+                workflow_state,
+            )
+            return UnifiedIntentResult(intent="modify")
+
         # Recognize 'review' intent in both PLAN_READY and APPROVED
-        if (
-            workflow_state in ("APPROVED", "PLAN_READY")
-            and _normalised in _REVIEW_KEYWORDS
+        # Check exact match first, then substring patterns for natural phrasing.
+        # Note: bare "review" is only in exact-match keywords, NOT substrings,
+        # to avoid false positives like "add a data review step".
+        _REVIEW_SUBSTRINGS = {
+            "show me step",
+            "show me the step",
+            "show step",
+            "walk through",
+            "walk me through",
+            "step by step",
+            "go through step",
+            "explain step",
+            "detail step",
+            "details of step",
+            "i want to review",
+            "let me review",
+            "want to review",
+            "review the plan",
+            "review the step",
+            "review step",
+        }
+        if workflow_state in ("APPROVED", "PLAN_READY") and (
+            _normalised in _REVIEW_KEYWORDS
+            or any(sub in _normalised for sub in _REVIEW_SUBSTRINGS)
         ):
             logger.info(
                 "\n############################################# FAST-PATH HIT ##############################################\n"
@@ -399,6 +454,9 @@ class ConversationIntentDetector:
             '    Examples: "execute", "run", "go", "start", "yes"\n'
             '"modify" — user wants to change the existing plan.\n'
             '    Examples: "add a step", "remove phase 3", "change the order", "update the plan"\n'
+            '"review" — user wants to review, inspect, or see details of the plan or specific steps.\n'
+            '    Examples: "review", "show me step 3", "I want to review step 3", "walk me through",\n'
+            '    "step by step", "show steps", "show me the step", "explain step 2"\n'
             '"new_journey" — user is describing a brand new goal/project/initiative, NOT acting on the current plan.\n'
             '    Examples: "I want to build a new e-commerce platform", "help me create a mobile app",\n'
             '    "new project for migrating our database", long descriptive messages about a new idea\n'

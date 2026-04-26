@@ -1074,9 +1074,8 @@ class JourneyBuilderService:
                             approval_intent = "approve"
                         elif _unified.is_modify:
                             approval_intent = "request_changes"
-                        elif _unified.is_review:
-                            approval_intent = "approve"
-                            _review_requested = True
+                        # review intent: do NOT set approval_intent — let it
+                        # fall through to the LLM which handles the review flow.
                 logger.info(
                     "\n############################################# APPROVAL DECISION ##########################################\n"
                     "  unified_intent=%s  |  approval_intent=%s  |  approve_and_execute=%s\n"
@@ -1852,7 +1851,8 @@ class JourneyBuilderService:
                                 "Please let me know what you'd like to do:\n\n"
                                 "1. **Execute the plan** — start running all steps\n"
                                 "2. **Review step by step** — walk through each step before execution\n\n"
-                                "Just say 'execute' or 'review'. Amendments are not allowed after approval."
+                                "3. **Make amendments** — modify or adjust the plan\n\n"
+                                "Just say 'execute' or 'review'."
                             )
                         yield f"data: {json.dumps({'type': 'content', 'content': clarify_msg})}\n\n"
                         yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=False, task_name='planning', task_response='awaiting_clarification', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(clarify_msg)))}\n\n"
@@ -2736,7 +2736,11 @@ class JourneyBuilderService:
                         content=_full_content,
                     )
 
-                if wf.state == WorkflowState.THINKING or _replan_mode:
+                if (
+                    wf.state == WorkflowState.THINKING
+                    or _replan_mode
+                    or _plan_steps_current
+                ):
                     if _plan_steps_current and (
                         _has_context_form or _is_presynth_rescue
                     ):
