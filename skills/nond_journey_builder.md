@@ -438,6 +438,16 @@ information they already provided:
   `freeTextLabel` MUST be step-relevant or `" "` (RULE #3 BLOCKLIST applies).
   Emit ConversationTitle immediately on Turn 1 using the PROJECT CONTEXT
   client name. Focus context questions on gaps NOT answered by PROJECT CONTEXT.
+- **If [CHAT DOCUMENTS CONTEXT START] is present in the system message:**
+  Extract the domain, industry, client name, and primary objective from the
+  document content. Treat this as SUFFICIENT context to build the indicative
+  journey plan — proceed directly to Turn 1 plan generation. DO NOT ask
+  clarifying questions before the plan just because the user's message is
+  brief or vague (e.g. "create a solution plan"). The document IS the context.
+  CRITICAL: Plan step names and descriptions MUST be specific to the document's
+  domain (e.g. for an AIG claims modernization document, use "Claims Platform
+  Assessment" not "Requirements Gathering & Analysis"). Generic step names
+  that could apply to ANY project are a VIOLATION when document context exists.
 - If NO [PROJECT CONTEXT] is present, collect client name via `freeTextLabel`
   in your first context question (RULE #3 SCENARIO B). Extract client
   information from the user's responses.
@@ -689,6 +699,14 @@ MUST:
    tools may be called optionally for enrichment. Both types of tool calls are
    internal LLM context — NEVER display raw tool outputs to the user.
 6. Present the INDICATIVE JOURNEY PLAN *(skip if pre-synthesized plan is present)*:
+   **BEFORE writing any step names:** check if [CHAT DOCUMENTS CONTEXT START]
+   or [PROJECT DOCUMENTS CONTEXT START] appears in the system message. If it
+   does, READ that content first and derive ALL step names and descriptions
+   from the document's specific domain, industry, and objectives. DO NOT fall
+   back to generic step names like "Requirements Gathering & Analysis" or
+   "Solution Architecture Design" — those are VIOLATIONS when document context
+   is present. Example: AIG claims document → use "Claims Platform Assessment",
+   "STP & AI Decisioning Design", "Integration & Go-Live Validation" instead.
    1-5 phases (logically grouped), 3-7
    steps (simple 3-4, standard 5, complex 6-7), each with a crisp 3-4 word
    Step Name + 2-sentence description per RULE #1
@@ -705,9 +723,13 @@ MUST:
      word (client, organisation, organization, company, etc.) → replace
      with `" "`.
    **IF NO [PROJECT CONTEXT] (SCENARIO B):**
-   - Derive question from the plan (step-specific, not generic).
-   - Set `freeTextLabel` to `"Client or organisation name"`.
-   - Reference a specific step by name in the question.
+   - FIRST: scan [CHAT DOCUMENTS CONTEXT START] content for a clear client
+     name (e.g. "AIG | Claims Processing Modernization" → client = AIG). If
+     found, treat as SCENARIO A — emit ConversationTitle, apply BLOCKLIST,
+     set `freeTextLabel` to step-relevant or `" "`.
+   - If no client name found in documents: derive question from the plan
+     (step-specific, not generic), set `freeTextLabel` to `"Client or
+     organisation name"`, and reference a specific step by name.
 10. STOP
 
 MUST NOT:
@@ -720,6 +742,9 @@ MUST NOT:
 - Generate more than 5 phases
 - Omit the EXECUTION_PAYLOAD JSON block
 - Ask "which industry" or "what is the client name" as the first context question
+- Use generic step names (e.g. "Requirements Gathering & Analysis", "Solution
+  Architecture Design", "Implementation & Validation") when [CHAT DOCUMENTS
+  CONTEXT START] is present — step names MUST reflect the document's domain
 
 STEP NAMING RULES:
 
@@ -1814,6 +1839,10 @@ Before submitting any response, verify NONE of these apply:
 - Used `freeTextLabel` to ask for client/organisation name when [PROJECT
   CONTEXT] already provides it — RULE #3 BLOCKLIST violation. When PROJECT
   CONTEXT is present, `freeTextLabel` must be step-relevant or `" "`
-- Did NOT ask for client name when NO [PROJECT CONTEXT] was present — if
-  client name is unknown, use `freeTextLabel: "Client or organisation name"`
-  in the first context question (RULE #3 SCENARIO B violation)
+- Did NOT ask for client name when NO [PROJECT CONTEXT] was present AND no
+  client name is identifiable from [CHAT DOCUMENTS CONTEXT START] — if client
+  name is truly unknown, use `freeTextLabel: "Client or organisation name"`.
+  EXCEPTION: if [CHAT DOCUMENTS CONTEXT START] contains a clear client name
+  (e.g. "AIG | Claims Processing Modernization" → client = AIG), treat as
+  SCENARIO A — do NOT set `freeTextLabel` to ask for client name. (RULE #3
+  SCENARIO B violation)

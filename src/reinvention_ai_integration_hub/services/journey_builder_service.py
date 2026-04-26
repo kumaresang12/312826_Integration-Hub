@@ -386,6 +386,13 @@ class JourneyBuilderService:
                         tenant_config=tenant_config,
                     )
                     if _chat_doc_ctx:
+                        _domain_hint = ContextBuilderService.build_doc_domain_hint(
+                            _chat_doc_ctx, request.messages
+                        )
+                        if _domain_hint:
+                            DocumentProcessor.inject_journey_context(
+                                request, _domain_hint
+                            )
                         DocumentProcessor.inject_journey_context(request, _chat_doc_ctx)
 
             # Inject MCP passthrough prompt for Journey Builder
@@ -2664,20 +2671,25 @@ class JourneyBuilderService:
                     and _context_result.has_sa_plan
                     and _context_result.condensed_sa_plan
                 ):
-                    if _plan_steps_current is not None:
-                        logger.info(
-                            "[PLANNING] Pre-synthesized plan override: "
-                            "replacing LLM's %d steps with %d condensed steps",
-                            len(_plan_steps_current),
-                            len(_context_result.condensed_sa_plan),
-                        )
-                    else:
+                    if _plan_steps_current is None:
+                        # LLM produced no plan (stream failure) — rescue with condensed plan.
                         logger.info(
                             "[PLANNING] Pre-synthesized plan rescue: "
                             "LLM produced no plan, using %d condensed steps",
                             len(_context_result.condensed_sa_plan),
                         )
-                    _plan_steps_current = list(_context_result.condensed_sa_plan)
+                        _plan_steps_current = list(_context_result.condensed_sa_plan)
+                    else:
+                        # LLM produced a plan that was already validated/corrected by
+                        # the buffer step above — use those steps so the execution
+                        # payload matches exactly what the user sees in the stream.
+                        logger.info(
+                            "[PLANNING] Pre-synthesized plan: using LLM's %d buffered "
+                            "steps for payload (condensed plan had %d) — stream and "
+                            "payload will be consistent",
+                            len(_plan_steps_current),
+                            len(_context_result.condensed_sa_plan),
+                        )
 
                 _has_context_form = (
                     self._extract_context_gathering(_full_content) is not None
