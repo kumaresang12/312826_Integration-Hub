@@ -604,7 +604,7 @@ class ExecuteStepActivity(Activity):
         self,
         context: StepContext,
         hitl_ctx: dict,
-        timeout_seconds: float = 300.0,
+        timeout_seconds: float = 620.0,
     ):
         """
         Emit a HITL pause SSE event and wait for a human response.
