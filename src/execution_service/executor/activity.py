@@ -1052,16 +1052,39 @@ def _navigate_field(obj: Any, path: str) -> Any:
     return current
 
 
+def _deep_find_field(obj: Any, field: str) -> Any:
+    """Recursively search *obj* for a simple field name anywhere in the structure.
+
+    Used as a last-resort fallback when the direct/wrapper navigation in
+    _check_poll_condition cannot locate the field via dot-notation paths.
+    Only used for simple names (no dots) to avoid ambiguous matches.
+    """
+    if isinstance(obj, dict):
+        if field in obj:
+            return obj[field]
+        for v in obj.values():
+            found = _deep_find_field(v, field)
+            if found is not None:
+                return found
+    elif isinstance(obj, (list, tuple)):
+        for item in obj:
+            found = _deep_find_field(item, field)
+            if found is not None:
+                return found
+    return None
+
+
 def _check_poll_condition(result: Any, condition: dict) -> bool:
     """Return True when *result* satisfies *condition* from _parse_poll_condition.
 
     Field path resolution strategy (tried in order):
       1. Navigate directly on *result* as-is.
-      2. If the value is not found, probe common single-level wrapper keys
-         (``workflow``, ``data``, ``result``, ``response``) so that the
-         condition works regardless of how the executor envelopes the payload.
-    This keeps the logic envelope-agnostic — it handles MCP executor responses,
-    direct dict responses, and any future result shapes without code changes.
+      2. Probe common single-level wrapper keys (``workflow``, ``data``,
+         ``result``, ``response``) so the condition works regardless of how
+         the executor envelopes the payload.
+      3. Deep recursive search through the entire result tree (simple field
+         names only) so that fields nested more than one level deep are still
+         found even without an explicit dot-notation path.
     """
     field = condition["field"]
     operator = condition["operator"]
@@ -1077,6 +1100,18 @@ def _check_poll_condition(result: Any, condition: dict) -> bool:
                 if candidate is not None:
                     current = candidate
                     break
+
+    # Last resort: deep recursive search (only for simple field names)
+    if current is None and "." not in field:
+        current = _deep_find_field(result, field)
+
+    logger.debug(
+        "[POLL] condition check: field=%r resolved_value=%r operator=%r expected=%r",
+        field,
+        current,
+        operator,
+        expected,
+    )
 
     if operator == "exists":
         return current is not None
@@ -1991,8 +2026,6 @@ class ExecuteStepActivity(Activity):
                 "generateImageUrl",
             }
             llm_missing_fields: list[dict] = []
-            llm_should_skip = False
-            llm_skip_reason: str | None = None
 
             if current_tool not in _HEURISTIC_ONLY_TOOLS and tool_schema is not None:
                 payload_result = await self._llm_analyze_tool_payload(
@@ -2005,8 +2038,6 @@ class ExecuteStepActivity(Activity):
                 )
                 preliminary_args = payload_result["arguments"]
                 llm_missing_fields = payload_result.get("missing_fields", [])
-                llm_should_skip = bool(payload_result.get("should_skip", False))
-                llm_skip_reason = payload_result.get("skip_reason")
             else:
                 # Heuristic-only tools or no schema — use existing builder
                 preliminary_args = await self._build_tool_arguments(
@@ -2203,28 +2234,6 @@ class ExecuteStepActivity(Activity):
                         f"[MCP-EXEC] Total HITL fields for '{current_tool}': "
                         f"{[m['name'] for m in llm_missing_fields if isinstance(m, dict)]}"
                     )
-
-            # Auto-skip when LLM determined the tool's preconditions are not met
-            if llm_should_skip:
-                logger.info(
-                    f"[MCP-EXEC] Auto-skipping '{current_tool}': "
-                    f"{llm_skip_reason or 'preconditions not met'}"
-                )
-                await self._emit_tool_chain_result(
-                    context,
-                    {
-                        "step_id": context.step.step_id,
-                        "tool_name": current_tool,
-                        "tool_index": idx,
-                        "total_tools": len(tool_chain),
-                        "tool_output": "",
-                        "tool_status": "skipped",
-                        "skip_reason": llm_skip_reason
-                        or "Tool preconditions not met — skipped automatically.",
-                    },
-                    extra_metadata,
-                )
-                continue
 
             # Inject list-selection value into args if applicable
             if selected_value is not None and not isinstance(selected_value, (dict, list)):
@@ -3921,7 +3930,7 @@ class ExecuteStepActivity(Activity):
             [
                 "",
                 "Analyze the tool schema and all available context above, then "
-                "respond with a JSON object containing exactly FOUR keys:",
+                "respond with a JSON object containing exactly TWO keys:",
                 "",
                 '1. "arguments": An object with all fields you CAN confidently fill '
                 "from the context provided above.",
@@ -3947,14 +3956,6 @@ class ExecuteStepActivity(Activity):
                 '   - "allow_free_text": optional boolean. Use true unless the field '
                 "must be chosen from a constrained set.",
                 "",
-                '3. "should_skip": true when the tool must NOT be called based on '
-                "conditions stated in the tool description AND the available context. "
-                "Use this when the description says things like 'ONLY call when X is null', "
-                "'do not call if Y exists', 'skip if Z is already set', and the context "
-                "shows those conditions are NOT met. Set to false otherwise.",
-                '4. "skip_reason": a single clear sentence explaining why the tool should '
-                "be skipped. Required when should_skip=true, otherwise null.",
-                "",
                 "Rules:",
                 "- NEVER invent, guess, or hallucinate values for required fields.",
                 "- A required field belongs in 'arguments' ONLY if you can point to the "
@@ -3965,11 +3966,6 @@ class ExecuteStepActivity(Activity):
                 "put it in arguments.",
                 "- If a required field's value is NOT available in the context, "
                 "put it in missing_fields — EVEN IF you could guess a plausible value.",
-                "- CRITICAL: Read the tool description for conditional execution rules "
-                "(e.g. 'ONLY call when digitalTwinJourneyUid is null'). If the condition "
-                "is NOT satisfied based on previous tool outputs, you MUST set "
-                "should_skip=true and explain in skip_reason. Do NOT ask the user — "
-                "just skip the tool automatically.",
                 "- Optional fields you cannot fill should simply be omitted — "
                 "do NOT put them in missing_fields.",
                 "- Suggestions must come only from the provided context or from schema enum values.",
@@ -3998,18 +3994,14 @@ class ExecuteStepActivity(Activity):
             "You are a precise tool payload analyzer for MCP tool calls. "
             "Given a tool's JSON schema, its description, and all available "
             "context (previous tool outputs, step description), you must: "
-            "1) Determine whether the tool's preconditions are met — if the description "
-            "says the tool should only run under specific conditions (e.g. 'ONLY call "
-            "when X is null') and the context shows those conditions are NOT met, set "
-            "should_skip=true immediately without asking the user. "
-            "2) Fill argument fields with values extracted from the provided context. "
-            "3) Identify REQUIRED arguments that need human input because the values "
+            "1) Fill argument fields with values extracted from the provided context. "
+            "2) Identify REQUIRED arguments that need human input because the values "
             "are not available in the context. "
             "Always check previous tool payloads first and reuse exact values from them. "
             "Only when a field is not present in those payloads should you search previous tool outputs. "
             "Use the tool description to infer dependencies on specific previous tool outputs. "
-            "Respond with a JSON object containing 'arguments', 'missing_fields', "
-            "'should_skip', and 'skip_reason' keys. NEVER invent values — accuracy is "
+            "Respond with a JSON object containing 'arguments' and 'missing_fields' keys. "
+            "NEVER invent values — accuracy is "
             "critical. Output only raw JSON."
         )
 
@@ -4058,27 +4050,11 @@ class ExecuteStepActivity(Activity):
 
             arguments = parsed.get("arguments", {})
             missing_fields = parsed.get("missing_fields", [])
-            should_skip = bool(parsed.get("should_skip", False))
-            skip_reason = parsed.get("skip_reason") or None
 
             if not isinstance(arguments, dict):
                 arguments = {}
             if not isinstance(missing_fields, list):
                 missing_fields = []
-            if skip_reason is not None and not isinstance(skip_reason, str):
-                skip_reason = str(skip_reason)
-
-            if should_skip:
-                logger.info(
-                    f"[MCP-EXEC] LLM marked '{tool_name}' as skippable: "
-                    f"{skip_reason or 'preconditions not met'}"
-                )
-                return {
-                    "arguments": {},
-                    "missing_fields": [],
-                    "should_skip": True,
-                    "skip_reason": skip_reason or "Tool preconditions not met based on available context.",
-                }
 
             # Filter arguments to match schema-allowed keys and types
             arguments = self._filter_args_to_schema(arguments, tool_schema, tool_name)
@@ -4205,8 +4181,6 @@ class ExecuteStepActivity(Activity):
             return {
                 "arguments": arguments,
                 "missing_fields": valid_missing,
-                "should_skip": False,
-                "skip_reason": None,
             }
 
         except Exception as exc:
@@ -4225,8 +4199,6 @@ class ExecuteStepActivity(Activity):
             return {
                 "arguments": fallback_args,
                 "missing_fields": [],
-                "should_skip": False,
-                "skip_reason": None,
             }
 
     # ------------------------------------------------------------------
