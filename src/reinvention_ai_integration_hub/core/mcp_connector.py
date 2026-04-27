@@ -469,7 +469,8 @@ class MCPConnector:
         if allowed_tools:
             before = len(filtered)
             filtered = [
-                t for t in filtered
+                t
+                for t in filtered
                 if t.get("function", {}).get("name", "") in allowed_tools
             ]
             logger.info(
@@ -556,6 +557,8 @@ class MCPConnector:
         """Build request payload, injecting dynamically discovered MCP tools."""
         payload = request.model_dump(exclude_none=True, exclude={"documents"})
         payload["stream"] = stream
+
+        payload["max_tokens"] = 8192
 
         # Sanitize messages to remove token-heavy display-only fields (e.g., marketplaceInfo)
         # This reduces token usage without affecting LLM reasoning quality
