@@ -321,11 +321,26 @@ class WorkflowPlanParser:
         if not steps_array:
             return None, 0, 0
 
+        # GenWizardProxy workflows use the gen_wizard_proxy agent namespace;
+        # all other flows use the default agent pool (no namespace).
+        from models.workflow import WorkflowType
+        namespace_filter = (
+            "gen_wizard_proxy"
+            if getattr(wf, "workflow_type", None) == WorkflowType.GENWIZARD_PROXY
+            else None
+        )
+        logger.info(
+            "[WorkflowPlanParser] run_agent_matching_for_workflow: workflow_type=%s → namespace_filter=%s",
+            getattr(wf, "workflow_type", None),
+            namespace_filter,
+        )
+
         execution_payload = (
             await self.workflow_matching_service.get_serialised_matches_from_json_hybrid(
                 workflow_payload=steps_array,
                 tenant_id=tenant_id,
                 model_name=os.getenv("CHAT_MODEL", "gpt-5-mini"),
+                namespace_filter=namespace_filter,
             )
         )
 
@@ -765,6 +780,7 @@ class WorkflowPlanParser:
         workflow_id: str,
         tenant_id: str,
         previous_payload: dict | None = None,
+        namespace_filter: str | None = None,
     ) -> tuple[dict | None, str | None]:
         """Run agent matching and return (payload_dict, hidden_comment_str)."""
         try:
@@ -892,6 +908,7 @@ class WorkflowPlanParser:
                             workflow_payload=steps_to_match,
                             tenant_id=tenant_id,
                             model_name=os.getenv("CHAT_MODEL", "gpt-5-mini"),
+                            namespace_filter=namespace_filter,
                         )
                     )
                     for match in fresh_payload.get("matches", []):
@@ -962,6 +979,7 @@ class WorkflowPlanParser:
                         workflow_payload=plan_steps,
                         tenant_id=tenant_id,
                         model_name=os.getenv("CHAT_MODEL", "gpt-5-mini"),
+                        namespace_filter=namespace_filter,
                     )
                 )
                 for match in _exec_payload.get("matches", []):

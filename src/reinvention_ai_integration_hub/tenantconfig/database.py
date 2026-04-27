@@ -69,7 +69,8 @@ class AgentRegistryTable(Base):
     provider = Column(String(100), nullable=False)   # aws_bedrock, azure_ai_foundry, vertex_ai, langgraph, crewai
     url = Column(String(500), nullable=True)  # NEW: Agent URL
     protocol_version = Column(String(50), nullable=True)  # NEW: Protocol version
-    
+    namespace = Column(String(100), nullable=True)  # Agent namespace for grouping (e.g. 'gen_wizard_proxy')
+
     # Agent Card (A2A Protocol)
     agent_card = Column(JSONB, nullable=True)  # A2A Agent Card with capabilities, skills, endpoints
     

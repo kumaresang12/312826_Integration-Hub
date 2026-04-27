@@ -694,6 +694,7 @@ class SingleShotAgentMatcher:
         steps: Sequence[WorkflowStep],
         *,
         model_override: str | None = None,
+        namespace_filter: str | None = None,
     ) -> HybridAgentMatcherResult:
         """
         Perform single-shot LLM agent matching for all workflow steps.
@@ -725,6 +726,29 @@ class SingleShotAgentMatcher:
             agents = _fetch
         if not agents:
             raise SingleShotAgentMatcherError("No active agents available for matching")
+
+        # ── Namespace filtering ───────────────────────────────────────────────────
+        # When namespace_filter is set (e.g. 'gen_wizard_proxy'), keep only agents
+        # whose namespace matches.  When it is None, keep only agents that have NO
+        # namespace (the default pool used by method1 / standard flows).
+        if namespace_filter is not None:
+            agents = [a for a in agents if getattr(a, "namespace", None) == namespace_filter]
+            logger.info(
+                "[SingleShotMatcher] Namespace filter='%s' → %d agents retained",
+                namespace_filter,
+                len(agents),
+            )
+        else:
+            agents = [a for a in agents if not getattr(a, "namespace", None)]
+            logger.info(
+                "[SingleShotMatcher] No namespace filter (default pool) → %d agents retained",
+                len(agents),
+            )
+
+        if not agents:
+            raise SingleShotAgentMatcherError(
+                f"No active agents available for namespace_filter={namespace_filter!r}"
+            )
 
         agents_by_id: dict[str, AgentRegistry] = {a.agent_id: a for a in agents}
 

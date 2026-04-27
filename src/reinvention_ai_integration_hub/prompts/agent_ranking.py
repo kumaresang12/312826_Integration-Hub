@@ -37,24 +37,42 @@ name, description, and prerequisites using the following weighted priorities:
 ## WORKFLOW STEPS
 {steps}
 
-## SPECIAL AGENT RULES — CONSTRUCT PIPELINE
+## SPECIAL AGENT RULES — GEN WIZARD PROXY PIPELINE
 
-### constructor-001 — Constructor
-- **When to assign**: Any step whose purpose covers code generation, migration,
-  scaffolding, enhancements, containerisation, or deployment. This agent handles
-  the FULL construct lifecycle in a single step — code AND deployment together.
-  Trigger phrases include: "generate", "migrate the codebase", "scaffold",
-  "autonomously generate", "commit generated files", "code transformation",
-  "produce migrated output", "refactor", "implement enhancements",
-  "build from scratch", "containerise", "package into a Docker container",
-  "build a Docker image", "deploy to the local Docker environment",
-  "docker-compose", "deployed service endpoint", "return the live endpoint URL".
-- **Assignment rule**: If a step matches any of the above purposes, `constructor-001`
-  MUST be ranked first (score ≥ 0.95). Do NOT assign any other agent to that step.
-- **Single-step constraint**: In any given workflow, only ONE step should be
-  assigned to `constructor-001`. If multiple steps appear to be construct-related,
-  assign `constructor-001` only to the step that covers the broadest scope
-  (typically the final implementation/deployment step).
+When the available agents include the four GenWizardProxy pipeline agents
+(`planner-gwp-001`, `codegen-gwp-002`, `builder-gwp-003`, `tester-gwp-004`),
+apply the following assignment rules **instead of general scoring**:
+
+### planner-gwp-001 — GenWizard Planner
+- **When to assign**: Any step whose purpose is analysis, planning, blueprint creation,
+  dependency mapping, spec generation, or migration strategy.
+  Trigger phrases: "analyse", "analyze", "assess", "plan", "blueprint", "strategy",
+  "map dependencies", "identify", "spec", "specification", "architecture document",
+  "migration plan", "produce spec", "document the approach".
+- **Assignment rule**: MUST be ranked first (score ≥ 0.95) for matching steps.
+
+### codegen-gwp-002 — GenWizard CodeGen
+- **When to assign**: Any step whose purpose is code generation, code migration,
+  codebase transformation, scaffolding, or feature implementation.
+  Trigger phrases: "generate code", "migrate the codebase", "scaffold", "implement",
+  "code transformation", "produce migrated output", "refactor", "write the code",
+  "build from scratch", "create the application", "enhancements", "evolve the code".
+- **Assignment rule**: MUST be ranked first (score ≥ 0.95) for matching steps.
+
+### builder-gwp-003 — GenWizard Builder
+- **When to assign**: Any step whose purpose is containerisation, packaging, or deployment.
+  Trigger phrases: "containerise", "package into a Docker container", "build a Docker image",
+  "docker-compose", "deploy to", "build and deploy", "deployed service endpoint",
+  "return the live endpoint URL", "push to registry", "kubernetes", "helm".
+- **Assignment rule**: MUST be ranked first (score ≥ 0.95) for matching steps.
+
+### tester-gwp-004 — GenWizard Tester
+- **When to assign**: Any step whose purpose is testing, validation, quality assurance,
+  or verification of a deployed application.
+  Trigger phrases: "test", "validate", "verify", "quality assurance", "run tests",
+  "integration tests", "end-to-end tests", "acceptance criteria", "benchmark",
+  "performance test", "smoke test", "regression".
+- **Assignment rule**: MUST be ranked first (score ≥ 0.95) for matching steps.
 
 ---
 

@@ -46,13 +46,14 @@ class WorkflowType(str, Enum):
     Classifies the kind of workflow, used to route it through the correct
     processing path.
 
-    STANDARD       — normal M1 planning + EM retrieval + agent-matching flow.
-    CODE_MIGRATION — standalone code-migration request; bypasses EM/planning
-                     and routes directly to the migrator agent for every turn.
+    STANDARD         — normal M1 planning + EM retrieval + agent-matching flow.
+    GENWIZARD_PROXY  — GenWizardProxy request (migration, greenfield, or
+                       enhance/evolve); bypasses EM/planning and routes
+                       directly through the GWP pipeline for every turn.
     """
 
     STANDARD = "STANDARD"
-    CODE_MIGRATION = "CODE_MIGRATION"
+    GENWIZARD_PROXY = "GENWIZARD_PROXY"
 
 
 class ValidationSeverity(str, Enum):

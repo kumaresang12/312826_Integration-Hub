@@ -377,6 +377,58 @@ Respond with ONLY one word: MATCH or NO_MATCH
         )
         return is_match
 
+    async def _matches_gen_wizard_proxy_capabilities(
+        self, query: str, tenant_config: Optional["TenantConfig"] = None
+    ) -> bool:
+        """Check if query matches GenWizardProxy capabilities before routing to the static source.
+
+        Returns True if query aligns with GenWizardProxy capabilities (code/tech tasks),
+        False otherwise.
+        """
+        if not tenant_config:
+            logger.debug(
+                "[CONTEXT_BUILDER] No tenant_config — skipping GenWizardProxy capability check, defaulting to True"
+            )
+            return True
+
+        capabilities = self._config.gen_wizard_proxy_capabilities
+        if not capabilities or not capabilities.get("enabled", False):
+            logger.debug("[CONTEXT_BUILDER] GenWizardProxy capability check disabled")
+            return True
+
+        capability_list = capabilities.get("capabilities", [])
+        if not capability_list:
+            logger.debug("[CONTEXT_BUILDER] No GenWizardProxy capabilities defined in config")
+            return True
+
+        capabilities_str = "\n".join([f"- {cap}" for cap in capability_list])
+
+        prompt = f"""You are a capability matcher for a code generation and transformation service.
+
+Below is a list of topics GenWizardProxy can handle:
+
+{capabilities_str}
+
+User query: "{query}"
+
+Determine if the user's query is related to ANY of the capabilities above.
+
+Respond with ONLY one word: MATCH or NO_MATCH
+- MATCH: Query is related to one or more listed capabilities
+- NO_MATCH: Query is outside the scope of listed capabilities"""
+
+        response = await self._call_llm_for_synthesis(prompt, tenant_config)
+
+        result = response.strip().upper()
+        is_match = result.startswith("MATCH")
+
+        logger.info(
+            "[CONTEXT_BUILDER] GenWizardProxy capability check → %s | query: %s",
+            result,
+            query[:120],
+        )
+        return is_match
+
     async def build_context_with_metadata(
         self,
         *,
@@ -386,6 +438,7 @@ Respond with ONLY one word: MATCH or NO_MATCH
         tenant_config: Optional[TenantConfig] = None,
         transaction_id: str | None = None,
         product_caller: str | None = None,
+        skip_em_sources: bool = False,
     ) -> ContextBuildResult:
         """Retrieve and format journey context from Enterprise Memory with metadata.
 
@@ -413,7 +466,27 @@ Respond with ONLY one word: MATCH or NO_MATCH
         # earlier generic/greeting messages should not pollute the Method1 retrieval.
         if phase == JourneyPhase.INDICATIVE_JOURNEY:
             latest_message = self._get_latest_user_message(messages)
-            if latest_message and not await self._is_technical_query(latest_message, tenant_config):
+
+            # GENWIZARD_PROXY flows must bypass Method1 EM entirely
+            # and go straight to the GWP static source, even though a migration query
+            # would normally pass the Method1 capability check.
+            if skip_em_sources:
+                logger.info(
+                    "[CONTEXT_BUILDER] skip_em_sources=True — removing EM sources, routing to GWP static source"
+                )
+                sources = [s for s in sources if s.enterprise_memory is None]
+                if not sources:
+                    logger.info("[CONTEXT_BUILDER] No static sources available after skip_em_sources — returning no_match")
+                    return ContextBuildResult(retrieval_failed=True, retrieval_failure_reason="no_match")
+                if latest_message and not await self._matches_gen_wizard_proxy_capabilities(latest_message, tenant_config):
+                    logger.info(
+                        "[CONTEXT_BUILDER] Query outside GenWizardProxy capabilities — returning no_match: %s",
+                        latest_message[:120],
+                    )
+                    return ContextBuildResult(retrieval_failed=True, retrieval_failure_reason="no_match")
+                if latest_message:
+                    search_query = latest_message
+            elif latest_message and not await self._is_technical_query(latest_message, tenant_config):
                 logger.info(
                     "[CONTEXT_BUILDER] Generic query detected — skipping Method1 for indicative_journey: %s",
                     latest_message[:120],
@@ -422,7 +495,7 @@ Respond with ONLY one word: MATCH or NO_MATCH
             
             # Check if query matches Method1 capabilities before calling EM sources.
             # If it does NOT match, remove EM-backed sources from the list so the
-            # priority loop falls through to static sources (e.g. 'construct').
+            # priority loop falls through to static sources (e.g. 'GenWizardProxy').
             # Static sources are never gated by Method1 capability matching.
             if latest_message and not await self._matches_method1_capabilities(latest_message, tenant_config):
                 logger.info(
@@ -434,6 +507,15 @@ Respond with ONLY one word: MATCH or NO_MATCH
                 if not sources:
                     logger.info(
                         "[CONTEXT_BUILDER] No static sources available — returning no_match"
+                    )
+                    return ContextBuildResult(retrieval_failed=True, retrieval_failure_reason="no_match")
+
+                # Static sources remain (e.g. GenWizardProxy) — check if the query actually
+                # matches GenWizardProxy capabilities before routing to it.
+                if latest_message and not await self._matches_gen_wizard_proxy_capabilities(latest_message, tenant_config):
+                    logger.info(
+                        "[CONTEXT_BUILDER] Query outside GenWizardProxy capabilities — returning no_match: %s",
+                        latest_message[:120],
                     )
                     return ContextBuildResult(retrieval_failed=True, retrieval_failure_reason="no_match")
             
@@ -532,6 +614,23 @@ Respond with ONLY one word: MATCH or NO_MATCH
                     sa_plan = result.sa_plan
                     break
 
+        # Derive a conversation title for GenWizardProxy flows from the synthesised
+        # step names. Step 2 (code-gen/migration) is the most descriptive.
+        # Falls back to Step 1 name, then None if no condensed steps.
+        gwp_title: str | None = None
+        if skip_em_sources and condensed_steps:
+            _title_step = next(
+                (s for s in condensed_steps if s.get("Step No.") == "Step: 2"),
+                condensed_steps[0] if condensed_steps else None,
+            )
+            if _title_step:
+                gwp_title = _title_step.get("Step Name")
+                logger.info(
+                    "[CONTEXT_BUILDER][GenWizardProxy] Derived conversation_title=%r from step: %s",
+                    gwp_title,
+                    _title_step.get("Step No."),
+                )
+
         return ContextBuildResult(
             formatted_context=formatted,
             has_sa_plan=has_sa_plan,
@@ -540,6 +639,7 @@ Respond with ONLY one word: MATCH or NO_MATCH
             condensed_steps=condensed_steps,
             method_one_retrieval=method_one_retrieval,
             source_name=source_name,
+            conversation_title=gwp_title,
         )
 
     # -- search query --------------------------------------------------------
@@ -888,6 +988,122 @@ Respond with ONLY one word: MATCH or NO_MATCH
                 search_query=search_query,
                 error=str(exc),
             )
+
+    # -- Construct plan synthesis -------------------------------------------
+
+    async def _synthesize_gen_wizard_proxy_plan(
+        self,
+        search_query: str,
+        tenant_config: "TenantConfig",
+    ) -> list[dict]:
+        """Pre-synthesise a 4-step execution plan for a construct (code/greenfield) query.
+
+        Calls the LLM with a structured prompt that forces the mandatory 4-step
+        structure (Plan → Generate → Build/Deploy → Test) and returns a list of
+        step dicts matching the EXECUTION_PAYLOAD schema.
+        """
+        import json as _json
+
+        prompt = f"""You are a journey planning engine for enterprise code transformation tasks.
+Generate a concise execution plan for the following user request.
+
+USER REQUEST: {search_query[:400]}
+
+MANDATORY RULES:
+1. The plan MUST have EXACTLY 4 steps in this order:
+   Step 1 — Planning/Analysis: analyse the codebase or requirements, map dependencies, identify risks.
+     inferredSkills: ["code-analysis"]
+   Step 2 — Code Generation: migrate or generate the full codebase.
+     inferredSkills: include "code-generation" PLUS one of:
+       "code-migration" for migration tasks,
+       "green-field-implementation" for greenfield builds,
+       "enhancements-evolution" for enhancements/refactoring.
+   Step 3 — Build/Deploy: containerise the output, build a Docker image, deploy to target environment.
+     inferredSkills: ["docker-deploy", "containerisation"]
+   Step 4 — Test/Validate: verify the deployed service, validate outputs, confirm correctness.
+     inferredSkills: ["deployment-validation"]
+
+2. Step names must be technology-specific (e.g. "Python Codebase Analysis", "Python to C++ Migration").
+
+3. Descriptions: EXACTLY 2 short sentences each.
+   Sentence 1: what the step does (the action).
+   Sentence 2: the key output or deliverable.
+
+4. Phase assignments (fixed):
+   Step 1 → "Phase 1: Analysis & Planning"
+   Steps 2 and 3 → "Phase 2: Code Generation & Build"
+   Step 4 → "Phase 3: Testing & Validation"
+
+Return ONLY a valid JSON array — no markdown fences, no extra text:
+[
+  {{
+    "Step No.": "Step: 1",
+    "Phase": "Phase 1: Analysis & Planning",
+    "Step Name": "...",
+    "Description": "...",
+    "Pre-Requisite": null,
+    "Execution_Mode": "agent",
+    "Tool_Chain": [],
+    "inferredSkills": ["..."]
+  }},
+  {{
+    "Step No.": "Step: 2",
+    "Phase": "Phase 2: Code Generation & Build",
+    "Step Name": "...",
+    "Description": "...",
+    "Pre-Requisite": "Step: 1",
+    "Execution_Mode": "agent",
+    "Tool_Chain": [],
+    "inferredSkills": ["...", "..."]
+  }},
+  {{
+    "Step No.": "Step: 3",
+    "Phase": "Phase 2: Code Generation & Build",
+    "Step Name": "...",
+    "Description": "...",
+    "Pre-Requisite": "Step: 2",
+    "Execution_Mode": "agent",
+    "Tool_Chain": [],
+    "inferredSkills": ["docker-deploy", "containerisation"]
+  }},
+  {{
+    "Step No.": "Step: 4",
+    "Phase": "Phase 3: Testing & Validation",
+    "Step Name": "...",
+    "Description": "...",
+    "Pre-Requisite": "Step: 3",
+    "Execution_Mode": "agent",
+    "Tool_Chain": [],
+    "inferredSkills": ["deployment-validation"]
+  }}
+]"""
+
+        raw = await self._call_llm_for_synthesis(prompt, tenant_config)
+        raw = raw.strip()
+
+        # Strip markdown fences if the LLM wrapped the output despite instructions
+        if raw.startswith("```"):
+            parts = raw.split("```", 2)
+            inner = parts[1] if len(parts) > 1 else ""
+            if inner.startswith("json"):
+                inner = inner[4:]
+            raw = inner.rsplit("```", 1)[0].strip()
+
+        try:
+            steps = _json.loads(raw)
+            if not isinstance(steps, list) or len(steps) == 0:
+                raise ValueError("Expected non-empty JSON array")
+            logger.info(
+                "[CONTEXT_BUILDER][GenWizardProxy] Synthesis produced %d steps", len(steps)
+            )
+            return steps
+        except Exception as exc:
+            logger.error(
+                "[CONTEXT_BUILDER][GenWizardProxy] Failed to parse synthesised plan: %s | raw: %s",
+                exc,
+                raw[:300],
+            )
+            return []
 
     # -- Phase-wise LLM synthesis --------------------------------------------
 
@@ -1263,7 +1479,57 @@ INSTRUCTIONS: Present this plan to the user.
                     len(condensed_steps),
                 )
             else:
-                # Fallback to chunks for non-Method One sources
+                # For the GenWizardProxy static source, pre-synthesise the plan via LLM
+                # on INDICATIVE_JOURNEY only. On refinement turns the LLM already has
+                # the full plan in its conversation history — re-synthesising would
+                # overwrite any user amendments.
+                if (
+                    result.source_name == "GenWizardProxy"
+                    and phase == JourneyPhase.INDICATIVE_JOURNEY
+                    and tenant_config
+                    and result.search_query
+                ):
+                    logger.info(
+                        "[CONTEXT_BUILDER][GenWizardProxy] Synthesising GenWizardProxy plan for query: %s",
+                        result.search_query[:120],
+                    )
+                    gen_wizard_proxy_steps = await self._synthesize_gen_wizard_proxy_plan(
+                        result.search_query, tenant_config
+                    )
+                    if gen_wizard_proxy_steps:
+                        import json as _json
+
+                        _all_condensed_steps = gen_wizard_proxy_steps
+                        pre_made_plan = f"""
+[PRE-SYNTHESIZED PLAN - USE THIS EXACTLY]
+
+INSTRUCTIONS: Present this GenWizardProxy plan to the user.
+- Welcome the user warmly (RULE #0)
+- Present the plan phases and steps in plain text
+- Copy the JSON block below EXACTLY as-is
+- Then ask the APPROVAL QUESTION
+
+```json
+{_json.dumps(gen_wizard_proxy_steps, indent=2)}
+```
+
+[END PRE-SYNTHESIZED PLAN - USE THIS EXACTLY]
+"""
+                        parts.append(pre_made_plan)
+                        chars_used += len(pre_made_plan)
+                        logger.info(
+                            "[CONTEXT_BUILDER][GenWizardProxy] Pre-synthesised %d-step GenWizardProxy plan injected",
+                            len(gen_wizard_proxy_steps),
+                        )
+                        parts.append(f"--- End Source: {result.source_name} ---")
+                        continue
+                    else:
+                        logger.warning(
+                            "[CONTEXT_BUILDER][GenWizardProxy] Synthesis returned empty plan — "
+                            "falling back to raw static context"
+                        )
+
+                # Fallback to chunks for non-Method One sources (or failed GenWizardProxy synthesis)
                 sorted_chunks = sorted(
                     result.chunks,
                     key=lambda c: (

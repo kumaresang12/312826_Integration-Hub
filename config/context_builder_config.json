@@ -36,6 +36,24 @@
       "IT operations modernization and reinvention"
     ]
   },
+  "gen_wizard_proxy_capabilities": {
+    "enabled": true,
+    "require_capability_match": true,
+    "capabilities": [
+      "Code migration between programming languages or frameworks",
+      "Green field application development from scratch",
+      "Application enhancements, feature additions, and refactoring",
+      "Bug fixes and code optimisation",
+      "API or microservice development and implementation",
+      "Database schema design and implementation",
+      "Application containerisation and Docker deployment",
+      "CI/CD pipeline setup and automation",
+      "Frontend or backend application development",
+      "Code generation, scaffolding, and boilerplate creation",
+      "Software modernisation and legacy code transformation",
+      "Integration development between systems or services"
+    ]
+  },
   "retrieval_triggers": {
     "indicative_journey": true,
     "context_gathering": false,
@@ -83,15 +101,14 @@
       }
     },
     {
-      "name": "construct",
+      "name": "GenWizardProxy",
       "enabled": true,
       "priority": 3,
       "applicable_phases": [
-        "indicative_journey",
-        "refined_journey"
+        "indicative_journey"
       ],
       "requires_synthesis": false,
-      "static_context": "[CONSTRUCT CONTEXT]\n\nThis query involves a code generation or transformation task (code migration, green field implementation, or enhancements/evolution). Generate a DYNAMIC multi-phase journey plan tailored to the user's specific prompt — derive phases and steps from the actual technology, scope, and constraints described. Do NOT use a fixed template.\n\nCRITICAL — CONSTRUCTOR SINGLE-STEP RULE:\nAll construct work (code generation/migration AND containerisation/deployment) MUST be handled in a single step assigned to constructor-001. Do NOT create separate steps for code generation and deployment — they are one atomic operation. Only ONE step in the plan may use constructor-001.\n\nAGENT ROSTER & SKILL IDs (use these for inferredSkills in EXECUTION_PAYLOAD):\n\nconstructor-001\n  Purpose: End-to-end code generation, migration, and deployment — handles the FULL lifecycle in a single execution (source analysis, code generation/migration, containerisation, and deployment)\n  Skills:\n    code-analysis              — analyse existing codebases, dependency mapping, risk assessment\n    code-migration             — port or rewrite code between languages or frameworks\n    green-field-implementation — build new applications or services from scratch\n    enhancements-evolution     — add features, fix bugs, refactor, or optimise in-place\n    code-generation            — generate code for any step (scaffold, implement, test)\n    docker-deploy              — package application into Docker container and deploy\n    containerisation           — container image build, registry push, runtime configuration\n    deployment-validation      — verify the deployed service is running and accessible\n\nSKILL SELECTION GUIDE (for the single constructor step):\n- Code migration tasks    → code-migration, code-generation, docker-deploy, containerisation\n- Green field tasks       → green-field-implementation, code-generation, docker-deploy, containerisation\n- Enhancement tasks       → enhancements-evolution, code-generation, docker-deploy, containerisation\n- Always include docker-deploy and containerisation in the constructor step inferredSkills"
+      "static_context": "[GenWizardProxy CONTEXT]"
     }
   ]
 }

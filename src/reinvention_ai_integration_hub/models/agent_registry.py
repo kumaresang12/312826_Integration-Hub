@@ -81,6 +81,7 @@ class AgentRegistry(BaseModel):
     provider: AgentProvider = Field(..., description="Provider name")
     url: Optional[str] = Field(None, description="Agent URL")
     protocol_version: Optional[str] = Field(None, description="Protocol version")
+    namespace: Optional[str] = Field(None, description="Agent namespace for grouping (e.g. 'gen_wizard_proxy'). Agents without a namespace belong to the default pool.")
     
     # Agent Card (A2A Protocol)
     agent_card: Optional[Dict[str, Any]] = Field(None, description="A2A Agent Card with capabilities")
@@ -123,6 +124,7 @@ class AgentRegistryCreate(BaseModel):
     provider: AgentProvider = Field(..., description="Provider name")
     url: Optional[str] = Field(None, description="Agent URL")
     protocol_version: Optional[str] = Field(None, description="Protocol version")
+    namespace: Optional[str] = Field(None, description="Agent namespace for grouping (e.g. 'gen_wizard_proxy'). Agents without a namespace belong to the default pool.")
     
     # Agent Card (A2A Protocol)
     agent_card: Optional[Dict[str, Any]] = Field(None, description="A2A Agent Card")

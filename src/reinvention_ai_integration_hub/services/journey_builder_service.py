@@ -213,6 +213,7 @@ class JourneyBuilderService:
         tenant_config: Optional["TenantConfig"] = None,
         transaction_id: str | None = None,
         product_caller: str | None = None,
+        skip_em_sources: bool = False,
     ) -> ContextBuildResult | None:
         """Retrieve journey context from Enterprise Memory and inject into the request.
 
@@ -233,6 +234,7 @@ class JourneyBuilderService:
                 tenant_config=tenant_config,
                 transaction_id=transaction_id,
                 product_caller=product_caller,
+                skip_em_sources=skip_em_sources,
             )
             if context_result.formatted_context:
                 DocumentProcessor.inject_journey_context(
@@ -1405,13 +1407,22 @@ class JourneyBuilderService:
                 self._active_planning_workflows[self._wf_key(tenant_id, request)] = wf.id
 
                 # ── Gate 1: Code Migration — subsequent-turn bypass ────────────────
-                # All turns that fall through to here on a CODE_MIGRATION workflow
+                # All turns that fall through to here on a GENWIZARD_PROXY workflow
                 # (i.e. post-execution follow-ups — approval and execution turns are
                 # caught by the earlier gates above) are routed directly to the
                 # migrator agent, bypassing EM retrieval and LLM planning entirely.
-                if wf.workflow_type == WorkflowType.CODE_MIGRATION:
+                #
+                # IMPORTANT: Do NOT bypass while the workflow is still in THINKING
+                # state — the user may be refining/amending the plan (adding steps,
+                # changing descriptions, etc.) which must follow the same flow as
+                # any other journey type. Gate 1 only applies once the plan has been
+                # approved and execution is under way.
+                if (
+                    wf.workflow_type == WorkflowType.GENWIZARD_PROXY
+                    and wf.state != WorkflowState.THINKING
+                ):
                     logger.info(
-                        "[CODE_MIGRATION] Subsequent turn on CODE_MIGRATION workflow %s "
+                        "[GENWIZARD_PROXY] Subsequent turn on GENWIZARD_PROXY workflow %s "
                         "— bypassing EM/planning. Routing to migrator agent.",
                         wf.id,
                     )
@@ -1423,7 +1434,7 @@ class JourneyBuilderService:
                     )
                     yield f"data: {json.dumps({'type': 'content', 'content': _cm_follow_up})}\n\n"
                     yield (
-                        f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='code_migration', task_response='forwarded_to_migrator', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(_cm_follow_up)))}\n\n"
+                        f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='genwizard_proxy', task_response='forwarded_to_migrator', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(_cm_follow_up)))}\n\n"
                     )
                     yield "data: [DONE]\n\n"
                     return
@@ -1431,26 +1442,26 @@ class JourneyBuilderService:
                 # ── Gate 2: Code Migration — first-time detection ─────────────────
                 # Detect the first construct-related query (code migration, green field,
                 # enhancements) in this workflow. On detection: mark the workflow as
-                # CODE_MIGRATION and fall through to the normal LLM planning path so
+                # GENWIZARD_PROXY and fall through to the normal LLM planning path so
                 # the LLM generates a proper multi-phase plan using the journey_builder
-                # skill + construct static context. Agent matching runs as normal and
-                # assigns constructor-001 to the steps.
-                if wf.workflow_type != WorkflowType.CODE_MIGRATION:
-                    _is_cm = await self._intent_detector.is_code_migration_query(
+                # skill + GWP static context. Agent matching runs with namespace_filter
+                # 'gen_wizard_proxy' so only the 4 GWP pipeline agents are candidates.
+                if wf.workflow_type != WorkflowType.GENWIZARD_PROXY:
+                    _is_cm = await self._intent_detector.is_genwizard_proxy_query(
                         _last_user_msg, tenant_config
                     )
                     if _is_cm:
                         logger.info(
-                            "[CODE_MIGRATION] Code migration / construct intent detected for "
-                            "workflow %s — flagging as CODE_MIGRATION and continuing to LLM "
+                            "[GENWIZARD_PROXY] GenWizardProxy intent detected for "
+                            "workflow %s — flagging as GENWIZARD_PROXY and continuing to LLM "
                             "planning for an LLM-generated multi-phase plan.",
                             wf.id,
                         )
-                        # Persist the CODE_MIGRATION flag on the workflow so subsequent
+                        # Persist the GENWIZARD_PROXY flag on the workflow so subsequent
                         # turns are routed via Gate 1 above.
                         wf = wf.model_copy(
                             update={
-                                "workflow_type": WorkflowType.CODE_MIGRATION,
+                                "workflow_type": WorkflowType.GENWIZARD_PROXY,
                                 "updated_at": datetime.utcnow(),
                             }
                         )
@@ -1511,6 +1522,7 @@ class JourneyBuilderService:
                     tenant_config=tenant_config,
                     transaction_id=transaction_id,
                     product_caller=product_caller,
+                    skip_em_sources=(wf.workflow_type == WorkflowType.GENWIZARD_PROXY),
                 )
 
                 # If indicative_journey and Method1 did not return a valid sa_plan,
@@ -1838,11 +1850,21 @@ class JourneyBuilderService:
 
                 async def _run_agent_matching_and_embed(plan_steps):
                     """Run agent matching and return (payload_dict, hidden_comment_str)."""
+                    _gwp_context_used = (
+                        _context_result is not None
+                        and getattr(_context_result, "source_name", None) == "GenWizardProxy"
+                    )
+                    _ns_filter = (
+                        "gen_wizard_proxy"
+                        if wf.workflow_type == WorkflowType.GENWIZARD_PROXY or _gwp_context_used
+                        else None
+                    )
                     return await self._plan_parser.run_agent_matching_and_embed(
                         plan_steps=plan_steps,
                         workflow_id=wf.id,
                         tenant_id=tenant_id,
                         previous_payload=wf.execution_payload,
+                        namespace_filter=_ns_filter,
                     )
 
                 if wf.state == WorkflowState.THINKING:
@@ -2037,10 +2059,21 @@ class JourneyBuilderService:
                                     _context_result.selected_sa,
                                     _conv_title,
                                 )
+                            elif (
+                                _context_result is not None
+                                and _context_result.conversation_title
+                            ):
+                                # GWP flow: title pre-derived from synthesised step names
+                                _conv_title = _context_result.conversation_title
+                                logger.info(
+                                    "[CONV_TITLE] Workflow %s — title from GWP context steps: %r",
+                                    wf.id,
+                                    _conv_title,
+                                )
                             else:
                                 logger.info(
                                     "[CONV_TITLE] Workflow %s — no title source available "
-                                    "(no LLM ConversationTitle, no SA slug); omitting from event",
+                                    "(no LLM ConversationTitle, no SA slug, no GWP title); omitting from event",
                                     wf.id,
                                 )
                             yield _emitter.awaiting_review_started(

@@ -127,7 +127,7 @@ class ContextSourceConfig(BaseModel):
 
     name: str = Field(
         ...,
-        description="Human-readable name for this source (e.g. 'method1', 'construct').",
+        description="Human-readable name for this source (e.g. 'method1', 'GenWizardProxy').",
     )
     enabled: bool = Field(
         default=True,
@@ -161,7 +161,7 @@ class ContextSourceConfig(BaseModel):
         default=None,
         description=(
             "Static plain-text context returned directly without any network call. "
-            "Used for sources that supply their own fixed context (e.g. 'construct')."
+            "Used for sources that supply their own fixed context (e.g. 'GenWizardProxy')."
         ),
     )
 
@@ -240,6 +240,14 @@ class ContextBuilderConfig(BaseModel):
         },
         description="Method1 capability matcher configuration for pre-filtering queries before EM retrieval.",
     )
+    gen_wizard_proxy_capabilities: dict = Field(
+        default_factory=lambda: {
+            "enabled": False,
+            "require_capability_match": True,
+            "capabilities": []
+        },
+        description="GenWizardProxy capability matcher configuration for pre-filtering code/tech queries before routing to the static source.",
+    )
     retrieval_triggers: RetrievalTriggers = Field(
         default_factory=RetrievalTriggers,
         description="Per-phase on/off switches.",
@@ -295,3 +303,4 @@ class ContextBuildResult(BaseModel):
     source_name: str | None = None
     retrieval_failed: bool = False
     retrieval_failure_reason: str | None = None  # 'em_unreachable' | 'no_match'
+    conversation_title: str | None = None  # Pre-derived title for frontend display (GWP flows)

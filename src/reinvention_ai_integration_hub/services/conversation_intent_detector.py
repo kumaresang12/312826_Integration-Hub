@@ -481,10 +481,14 @@ class ConversationIntentDetector:
             return {"decision": "rejected", "comment": message.strip()}
         return None
 
-    async def is_code_migration_query(
+    async def is_genwizard_proxy_query(
         self, user_message: str, tenant_config=None
     ) -> bool:
-        """Detect whether the user message is a standalone code migration request.
+        """Detect whether the user message is a GenWizardProxy task.
+
+        Covers: code migration, greenfield development, enhancements/feature
+        additions, refactoring, containerisation, and CI/CD setup — i.e. any
+        task that should be handled by the GenWizardProxy pipeline.
 
         Makes a single cheap LLM call (max 5 tokens) that returns 'yes' or 'no'.
         Falls back to a minimal token-based heuristic if the LLM is unavailable.
@@ -494,8 +498,7 @@ class ConversationIntentDetector:
             tenant_config: Tenant configuration for LLM access.
 
         Returns:
-            True  — message is a standalone request to migrate code from one
-                    language, framework, or platform to another.
+            True  — message is a concrete software build/migrate/enhance request.
             False — anything else (general chat, mixed M1 query, etc.).
         """
         if not user_message or not user_message.strip():
@@ -509,24 +512,29 @@ class ConversationIntentDetector:
                         ChatMessage(
                             role="system",
                             content=(
-                                "You classify user messages for a code migration assistant.\n\n"
-                                "Answer YES only when the user is giving a concrete migration instruction — "
-                                "i.e. they have named a specific source (language, framework, or codebase) "
-                                "AND a target to migrate to, or they have attached/described actual code "
-                                "that needs migrating.\n\n"
+                                "You classify user messages for a software engineering assistant.\n\n"
+                                "Answer YES when the user is making a concrete software engineering request in any of these categories:\n"
+                                "- CODE MIGRATION: moving a codebase from one language, framework, or platform to another\n"
+                                "- GREENFIELD: building a new application or service from scratch\n"
+                                "- ENHANCEMENT: adding a feature, capability, or module to an existing system\n"
+                                "- REFACTORING: restructuring or modernising existing code\n"
+                                "- CONTAINERISATION / DEPLOYMENT: packaging or deploying an application\n"
+                                "- CI/CD / API / DATABASE: setting up pipelines, APIs, or database schemas\n\n"
                                 "Answer NO for everything else, including:\n"
-                                "- Capability questions: 'Can you help me with code migration?', "
-                                "'Do you support migration?', 'What migrations can you do?'\n"
-                                "- Vague expressions of interest: 'I need help with migration', "
-                                "'I want to migrate something'\n"
-                                "- Greetings or small talk\n\n"
+                                "- Capability questions: 'Can you help me with migration?', 'What can you build?'\n"
+                                "- Vague interest: 'I need help with some code', 'I want to migrate something'\n"
+                                "- Greetings or small talk\n"
+                                "- Questions about IT operations, ERP, CRM, cloud infra, managed services\n\n"
                                 "Examples:\n"
                                 "  'Migrate this Java Spring Boot app to Python FastAPI' → YES\n"
                                 "  'Convert our Angular codebase to React' → YES\n"
-                                "  'Port the attached Node.js service to Go' → YES\n"
+                                "  'Add surround view monitoring to our existing driver monitoring system' → YES\n"
+                                "  'Build a new FastAPI microservice for authentication' → YES\n"
+                                "  'Containerise this Node.js app with Docker and deploy it' → YES\n"
+                                "  'Add OAuth2 support to our existing Python service' → YES\n"
                                 "  'Can you help me with code migration?' → NO\n"
-                                "  'I need to do some code migration' → NO\n"
-                                "  'What can you migrate?' → NO\n\n"
+                                "  'I need to do some code work' → NO\n"
+                                "  'Help me manage my cloud infrastructure' → NO\n\n"
                                 "Reply with one word: yes or no."
                             ),
                         ),
@@ -545,14 +553,14 @@ class ConversationIntentDetector:
                     word = (_resp.choices[0].message.content or "").strip().lower()
                     result = word.startswith("yes")
                     logger.info(
-                        "[CODE_MIGRATION_INTENT] LLM classified: %s (raw=%r)",
+                        "[GENWIZARD_PROXY_INTENT] LLM classified: %s (raw=%r)",
                         "yes" if result else "no",
                         word,
                     )
                     return result
             except Exception as _e:
                 logger.warning(
-                    "[CODE_MIGRATION_INTENT] LLM classification failed — falling back to safety net: %s",
+                    "[GENWIZARD_PROXY_INTENT] LLM classification failed — falling back to safety net: %s",
                     _e,
                 )
 
@@ -562,10 +570,14 @@ class ConversationIntentDetector:
             "migrate", "migration", "migrating", "port", "porting",
             "convert", "converting", "conversion", "refactor", "rewrite",
             "transpile", "translate",
+            # enhancements / greenfield
+            "implement", "add", "build", "create", "develop", "generate",
+            "scaffold", "containerise", "containerize", "deploy", "dockerise",
+            "dockerize", "enhancement", "feature", "greenfield",
         }
         result = bool(_tokens & _MIGRATE_TOKENS)
         logger.info(
-            "[CODE_MIGRATION_INTENT] Safety-net fallback: %s (tokens matched: %r)",
+            "[GENWIZARD_PROXY_INTENT] Safety-net fallback: %s (tokens matched: %r)",
             "yes" if result else "no",
             _tokens & _MIGRATE_TOKENS,
         )

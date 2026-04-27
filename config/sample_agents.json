@@ -1812,20 +1812,180 @@
     "is_active": true
   },
   {
-    "agent_id": "constructor-001",
-    "agent_name": "Constructor",
-    "display_name": "Constructor",
+    "agent_id": "planner-gwp-001",
+    "agent_name": "Planner",
+    "display_name": "Planner",
     "agent_type": "specialist",
     "provider": "internal",
-    "url": "http://127.0.0.1:7000/migrate",
+    "namespace": "gen_wizard_proxy",
+    "url": "http://127.0.0.1:7001/plan",
     "protocol_version": "1.0",
     "agent_card": {
-      "name": "Constructor",
-      "description": "End-to-end specialist agent that handles the full lifecycle of code generation and deployment. Accepts a user query describing the desired output along with optional input artefacts (files, folders, or a GitHub repository link). Generates or migrates code, commits it to a local Git repository, containerises it using Docker, and deploys it to the target environment — returning a live endpoint URL.",
+      "name": "GenWizard Planner",
+      "description": "Planning specialist for GenWizardProxy tasks. Analyses the user prompt and — for migration/evolve tasks — the existing source code to produce a comprehensive set of specification documents (specs.md files) covering architecture decisions, dependency mapping, migration strategy, data model changes, API contracts, and acceptance criteria. Output is consumed by downstream GenWizardProxy agents.",
       "provider": "Internal",
-      "url": "http://127.0.0.1:7000/migrate",
+      "url": "http://127.0.0.1:7001/plan",
       "version": "1.0.0",
-      "documentationUrl": "http://127.0.0.1:7000/docs",
+      "documentationUrl": "http://127.0.0.1:7001/docs",
+      "model": {
+        "name": "Claude 3.5 Sonnet",
+        "version": "20241022",
+        "type": "large-language-model",
+        "contextWindow": 200000,
+        "maxOutputTokens": 8192,
+        "supportedLanguages": ["en"]
+      },
+      "capabilities": {
+        "streaming": true,
+        "pushNotifications": false,
+        "stateTransitionHistory": true
+      },
+      "authentication": {
+        "schemes": ["Bearer"]
+      },
+      "industry": ["Technology", "Finance", "Healthcare", "Retail", "Manufacturing"],
+      "region": ["us-east-1", "eu-west-1"],
+      "skills": [
+        {
+          "id": "code-analysis",
+          "name": "Code Analysis & Dependency Mapping",
+          "description": "Analyses the existing codebase to produce a structured inventory of modules, dependencies, entry points, and risk areas that inform the migration or evolution plan.",
+          "inputModes": ["text", "file"],
+          "outputModes": ["file"],
+          "examples": [
+            "Analyse this Java Spring Boot repo and map all dependencies",
+            "Identify high-risk modules for Python-to-Go migration",
+            "Produce a dependency graph for this Node.js monorepo"
+          ]
+        },
+        {
+          "id": "migration-planning",
+          "name": "Migration & Evolution Planning",
+          "description": "Produces a detailed migration or evolution strategy document covering phased approach, technology decisions, breaking changes, and rollback considerations.",
+          "inputModes": ["text", "file"],
+          "outputModes": ["file"],
+          "examples": [
+            "Plan a Java-to-Python migration with phased approach",
+            "Design an evolution strategy for adding OAuth2 to this service",
+            "Produce a greenfield architecture plan for a FastAPI microservice"
+          ]
+        },
+        {
+          "id": "spec-generation",
+          "name": "Specification Document Generation",
+          "description": "Generates structured specs.md artefacts — architecture spec, API contract, data model spec, and test acceptance criteria — consumed by codegen, builder, and tester agents.",
+          "inputModes": ["text", "file"],
+          "outputModes": ["file"],
+          "examples": [
+            "Generate architecture spec for this greenfield Go service",
+            "Produce API contract spec from this OpenAPI definition",
+            "Write acceptance criteria spec for this feature enhancement"
+          ]
+        }
+      ]
+    },
+    "runtime": {
+      "type": "http",
+      "protocol": "http",
+      "http_config": {
+        "base_url": "http://127.0.0.1:7001",
+        "endpoints": {
+          "execute": {
+            "path": "/plan"
+          }
+        },
+        "http_method": "POST",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "timeout": 300,
+        "auth": {
+          "type": "none"
+        }
+      },
+      "input_schema": {
+        "prompt": {
+          "type": "string",
+          "required": true,
+          "description": "Natural language description of the task — what to build, migrate, or evolve."
+        },
+        "task_type": {
+          "type": "string",
+          "required": false,
+          "enum": ["migration", "greenfield", "evolve"],
+          "description": "Category of the task. If omitted the agent infers it from the prompt."
+        },
+        "source_code": {
+          "type": "object",
+          "required": false,
+          "description": "Existing codebase to analyse. Required for 'migration' and 'evolve' tasks. Provide exactly one sub-field.",
+          "properties": {
+            "github_url": { "type": "string", "description": "Public or authenticated GitHub repository URL." },
+            "zip_path": { "type": "string", "description": "Path to a .zip archive of the codebase." },
+            "workspace_path": { "type": "string", "description": "Absolute path to a local workspace directory." }
+          }
+        }
+      },
+      "output_schema": {
+        "status": {
+          "type": "string",
+          "enum": ["success", "failure"],
+          "description": "Overall outcome of the planning run."
+        },
+        "specs_path": {
+          "type": "string",
+          "description": "Absolute path to the directory containing all generated specs.md artefacts."
+        },
+        "specs": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "List of absolute file paths for each generated spec document (e.g. architecture.md, api-contract.md, data-model.md, acceptance-criteria.md)."
+        },
+        "summary": {
+          "type": "string",
+          "description": "Human-readable summary of the plan and key decisions made."
+        },
+        "error": {
+          "type": "string",
+          "description": "Error message if status is 'failure'."
+        }
+      }
+    },
+    "skills": [
+      { "id": "code-analysis",      "name": "Code Analysis & Dependency Mapping", "description": "Analyses existing source code to map modules, dependencies, and risk areas.",                                     "category": "planning", "proficiency_level": "expert" },
+      { "id": "migration-planning", "name": "Migration & Evolution Planning",      "description": "Produces detailed migration or evolution strategy documents covering phased approach and technology decisions.", "category": "planning", "proficiency_level": "expert" },
+      { "id": "spec-generation",    "name": "Specification Document Generation",  "description": "Generates structured specs.md artefacts (architecture, API contract, data model, acceptance criteria).",      "category": "planning", "proficiency_level": "expert" }
+    ],
+    "supported_input_modes": ["text", "file"],
+    "supported_output_modes": ["file"],
+    "description": "GenWizardProxy planning specialist. Analyses the user prompt and optionally the existing codebase to produce a comprehensive set of specs.md artefacts — architecture, API contract, data model, and acceptance criteria — that drive all downstream GenWizardProxy agents.",
+    "version": "1.0.0",
+    "tags": ["planning", "code-analysis", "spec-generation", "migration-planning", "gen-wizard-proxy"],
+    "metadata": {
+      "pipeline_group": "gen-wizard-proxy-pipeline",
+      "pipeline_role": "planner"
+    },
+    "status": "active",
+    "registered_at": "2026-04-27T10:00:00.000000+00:00",
+    "last_executed_at": null,
+    "is_active": true
+  },
+  {
+    "agent_id": "codegen-gwp-002",
+    "agent_name": "CodeGen",
+    "display_name": "CodeGen",
+    "agent_type": "specialist",
+    "provider": "internal",
+    "namespace": "gen_wizard_proxy",
+    "url": "http://127.0.0.1:7002/generate",
+    "protocol_version": "1.0",
+    "agent_card": {
+      "name": "GenWizard CodeGen",
+      "description": "Code generation specialist for GenWizardProxy tasks. Consumes the specs.md artefacts produced by the Planner and — for migration/evolve tasks — the original source code, to produce fully generated, migrated, or evolved code committed to a local Git repository. Does not deploy; output is a clean repository ready for the Builder.",
+      "provider": "Internal",
+      "url": "http://127.0.0.1:7002/generate",
+      "version": "1.0.0",
+      "documentationUrl": "http://127.0.0.1:7002/docs",
       "model": {
         "name": "Claude 3.5 Sonnet",
         "version": "20241022",
@@ -1848,29 +2008,37 @@
         {
           "id": "code-generation",
           "name": "Code Generation",
-          "description": "Generates or transforms code based on a natural language prompt. Accepts an optional source — files, a local folder, or a GitHub repository link — and writes the output to a local Git repository.",
+          "description": "Generates a new codebase from scratch using the prompt and architecture/API spec documents as input. Commits output to a local Git repository.",
           "inputModes": ["text", "file"],
           "outputModes": ["file"],
           "examples": [
-            "Build a REST API in Python from this OpenAPI spec",
-            "Migrate this Java Spring Boot project to Python FastAPI",
-            "Generate a React + TypeScript frontend from these wireframes",
-            "Scaffold a complete Go microservice from scratch",
-            "Convert this GitHub repo from Node.js to Go"
+            "Generate a FastAPI service from the architecture and API contract specs",
+            "Scaffold a React + TypeScript frontend from the UI spec",
+            "Build a Go microservice from the greenfield spec"
           ]
         },
         {
-          "id": "docker-deploy",
-          "name": "Docker Deployment",
-          "description": "Containerises a code repository using Docker, builds the image, and runs it in the local Docker environment. Returns the deployed service endpoint URL.",
+          "id": "code-migration",
+          "name": "Code Migration",
+          "description": "Migrates an existing codebase to the target language or framework as defined in the migration spec, preserving business logic and applying the planned structural changes.",
           "inputModes": ["text", "file"],
-          "outputModes": ["text"],
+          "outputModes": ["file"],
           "examples": [
-            "Deploy this Python FastAPI service to local Docker",
-            "Containerise and run this Node.js app locally",
-            "Build and deploy this Go service in Docker",
-            "Run this generated React app in a local Docker container",
-            "Deploy this microservice locally and return the endpoint"
+            "Migrate this Java repo to Python FastAPI per the migration spec",
+            "Convert this Node.js service to Go using the spec documents",
+            "Replatform this Spring Boot app to Quarkus"
+          ]
+        },
+        {
+          "id": "enhancements-evolution",
+          "name": "Enhancements & Evolution",
+          "description": "Applies feature additions, refactors, or bug fixes to an existing codebase as specified in the evolution spec documents.",
+          "inputModes": ["text", "file"],
+          "outputModes": ["file"],
+          "examples": [
+            "Add OAuth2 authentication per the enhancement spec",
+            "Refactor database layer as defined in the evolution plan",
+            "Implement the new API endpoints from the spec"
           ]
         }
       ]
@@ -1879,10 +2047,10 @@
       "type": "http",
       "protocol": "http",
       "http_config": {
-        "base_url": "http://127.0.0.1:7000",
+        "base_url": "http://127.0.0.1:7002",
         "endpoints": {
           "execute": {
-            "path": "/migrate"
+            "path": "/generate"
           }
         },
         "http_method": "POST",
@@ -1898,62 +2066,43 @@
         "prompt": {
           "type": "string",
           "required": true,
-          "description": "Natural language instruction describing the task — what to migrate, build, or evolve. For migration: describe the target language/framework. For greenfield: describe the app to build. For evolve: describe the feature or change required."
+          "description": "Natural language description of what to build, migrate, or evolve."
         },
         "task_type": {
           "type": "string",
           "required": false,
           "enum": ["migration", "greenfield", "evolve"],
-          "description": "Optional hint about the task category. If omitted the agent infers it from the prompt."
+          "description": "Category of the task. If omitted the agent infers it from the prompt."
+        },
+        "specs_path": {
+          "type": "string",
+          "required": true,
+          "description": "Absolute path to the directory containing specs.md artefacts produced by the Planner."
         },
         "source_code": {
           "type": "object",
           "required": false,
-          "description": "The existing codebase to migrate or evolve. Required for 'migration' and 'evolve' tasks; not applicable for 'greenfield'. Provide exactly one of the three sub-fields.",
+          "description": "Existing codebase to migrate or evolve. Required for 'migration' and 'evolve' tasks. Provide exactly one sub-field.",
           "properties": {
-            "github_url": {
-              "type": "string",
-              "description": "Public or authenticated GitHub repository URL (e.g. https://github.com/org/repo)."
-            },
-            "zip_path": {
-              "type": "string",
-              "description": "Absolute or relative path to a .zip archive of the codebase on the local filesystem."
-            },
-            "workspace_path": {
-              "type": "string",
-              "description": "Absolute path to an already-checked-out local workspace directory."
-            }
+            "github_url": { "type": "string", "description": "Public or authenticated GitHub repository URL." },
+            "zip_path": { "type": "string", "description": "Path to a .zip archive of the codebase." },
+            "workspace_path": { "type": "string", "description": "Absolute path to a local workspace directory." }
           }
-        },
-        "spec_doc": {
-          "type": "string",
-          "required": false,
-          "description": "Path or URL to a requirements specification, architecture document, or design brief. Most useful for 'greenfield' tasks; optional for all task types."
-        },
-        "supporting_docs": {
-          "type": "array",
-          "required": false,
-          "items": { "type": "string" },
-          "description": "List of paths or URLs to any additional supporting documents (e.g. API contracts, data models, test specs). Optional for all task types."
         }
       },
       "output_schema": {
         "status": {
           "type": "string",
           "enum": ["success", "failure"],
-          "description": "Overall outcome of the constructor execution."
-        },
-        "deployed_url": {
-          "type": "string",
-          "description": "Live endpoint URL of the deployed application (e.g. http://localhost:8080). Present on success when deployment was performed."
+          "description": "Overall outcome of the code generation run."
         },
         "repository_path": {
           "type": "string",
-          "description": "Absolute path to the local Git repository containing the generated, migrated, or evolved codebase."
+          "description": "Absolute path to the local Git repository containing the generated or migrated codebase."
         },
         "summary": {
           "type": "string",
-          "description": "Human-readable summary of what was built, migrated, or changed, including key decisions and any caveats."
+          "description": "Human-readable summary of what was generated or migrated, including key decisions and any deviations from the spec."
         },
         "error": {
           "type": "string",
@@ -1962,26 +2111,321 @@
       }
     },
     "skills": [
-      { "id": "code-generation",           "name": "Code Generation",           "description": "Autonomously generates new code from a natural language prompt and commits to a local Git repository.",                                   "category": "engineering", "proficiency_level": "expert" },
-      { "id": "code-migration",             "name": "Code Migration",             "description": "Migrates an existing codebase to a target language or framework, producing fully migrated output committed to Git.",                    "category": "engineering", "proficiency_level": "expert" },
-      { "id": "green-field-implementation", "name": "Green Field Implementation", "description": "Scaffolds and builds a brand-new application or service from scratch based on a user specification.",                                   "category": "engineering", "proficiency_level": "expert" },
-      { "id": "enhancements-evolution",     "name": "Enhancements & Evolution",   "description": "Adds features, refactors, or evolves an existing codebase in-place based on enhancement requirements.",                               "category": "engineering", "proficiency_level": "expert" },
-      { "id": "code-analysis",              "name": "Code Analysis",              "description": "Analyses source code structure, dependencies, and quality to inform migration or generation planning.",                                  "category": "engineering", "proficiency_level": "expert" },
-      { "id": "docker-deploy",              "name": "Docker Deployment",          "description": "Containerises a code repository, builds a Docker image, and deploys it to the local Docker environment, returning the live endpoint URL.", "category": "engineering", "proficiency_level": "expert" },
-      { "id": "containerisation",           "name": "Containerisation",           "description": "Packages an application into a Docker container, writing Dockerfile and docker-compose configuration as required.",                      "category": "engineering", "proficiency_level": "expert" },
-      { "id": "deployment-validation",      "name": "Deployment Validation",      "description": "Validates a deployed container service is healthy and reachable, confirming the endpoint URL and service status.",                       "category": "engineering", "proficiency_level": "expert" }
+      { "id": "code-generation",        "name": "Code Generation",           "description": "Generates a new codebase from prompt and spec documents, committed to a local Git repository.",          "category": "engineering", "proficiency_level": "expert" },
+      { "id": "code-migration",         "name": "Code Migration",            "description": "Migrates an existing codebase to the target language or framework per the migration spec.",              "category": "engineering", "proficiency_level": "expert" },
+      { "id": "enhancements-evolution", "name": "Enhancements & Evolution",  "description": "Applies feature additions, refactors, or bug fixes to an existing codebase per the evolution spec.",   "category": "engineering", "proficiency_level": "expert" }
+    ],
+    "supported_input_modes": ["text", "file"],
+    "supported_output_modes": ["file"],
+    "description": "GenWizardProxy code generation specialist. Consumes specs.md artefacts from the Planner and optionally the original source code to produce a fully generated, migrated, or evolved codebase committed to a local Git repository. Output is a clean repository ready for the Builder.",
+    "version": "1.0.0",
+    "tags": ["code-generation", "code-migration", "enhancements", "engineering", "git", "gen-wizard-proxy"],
+    "metadata": {
+      "pipeline_group": "gen-wizard-proxy-pipeline",
+      "pipeline_role": "codegen"
+    },
+    "status": "active",
+    "registered_at": "2026-04-27T10:00:00.000000+00:00",
+    "last_executed_at": null,
+    "is_active": true
+  },
+  {
+    "agent_id": "builder-gwp-003",
+    "agent_name": "Builder",
+    "display_name": "Builder",
+    "agent_type": "specialist",
+    "provider": "internal",
+    "namespace": "gen_wizard_proxy",
+    "url": "http://127.0.0.1:7003/build",
+    "protocol_version": "1.0",
+    "agent_card": {
+      "name": "GenWizard Builder",
+      "description": "Deployment specialist for GenWizardProxy tasks. Takes the Git repository produced by the CodeGen agent and a target environment descriptor, containerises the application, and deploys it to the specified environment — returning a live endpoint URL.",
+      "provider": "Internal",
+      "url": "http://127.0.0.1:7003/build",
+      "version": "1.0.0",
+      "documentationUrl": "http://127.0.0.1:7003/docs",
+      "model": {
+        "name": "Claude 3.5 Sonnet",
+        "version": "20241022",
+        "type": "large-language-model",
+        "contextWindow": 200000,
+        "maxOutputTokens": 8192,
+        "supportedLanguages": ["en"]
+      },
+      "capabilities": {
+        "streaming": true,
+        "pushNotifications": false,
+        "stateTransitionHistory": true
+      },
+      "authentication": {
+        "schemes": ["Bearer"]
+      },
+      "industry": ["Technology", "Finance", "Healthcare", "Retail", "Manufacturing"],
+      "region": ["us-east-1", "eu-west-1"],
+      "skills": [
+        {
+          "id": "containerisation",
+          "name": "Containerisation",
+          "description": "Packages the generated codebase into a Docker container, writing Dockerfile and docker-compose configuration as required.",
+          "inputModes": ["text", "file"],
+          "outputModes": ["text"],
+          "examples": [
+            "Containerise this FastAPI repository",
+            "Write a Dockerfile for this Go service",
+            "Package this React app for Docker deployment"
+          ]
+        },
+        {
+          "id": "deployment",
+          "name": "Environment Deployment",
+          "description": "Deploys the containerised application to the target environment (local Docker, Kubernetes, or cloud). Returns the live endpoint URL.",
+          "inputModes": ["text", "file"],
+          "outputModes": ["text"],
+          "examples": [
+            "Deploy this container to local Docker and return the endpoint",
+            "Deploy to the staging Kubernetes namespace",
+            "Push and run this image in the target cloud environment"
+          ]
+        },
+        {
+          "id": "deployment-validation",
+          "name": "Deployment Health Check",
+          "description": "Verifies the deployed service is healthy and reachable before handing off to the Tester.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": [
+            "Confirm the deployed service returns 200 on /health",
+            "Validate the endpoint is accessible and responsive"
+          ]
+        }
+      ]
+    },
+    "runtime": {
+      "type": "http",
+      "protocol": "http",
+      "http_config": {
+        "base_url": "http://127.0.0.1:7003",
+        "endpoints": {
+          "execute": {
+            "path": "/build"
+          }
+        },
+        "http_method": "POST",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "timeout": 600,
+        "auth": {
+          "type": "none"
+        }
+      },
+      "input_schema": {
+        "repository_path": {
+          "type": "string",
+          "required": true,
+          "description": "Absolute path to the local Git repository produced by the CodeGen agent."
+        },
+        "target_environment": {
+          "type": "string",
+          "required": false,
+          "enum": ["local_docker", "kubernetes", "cloud"],
+          "description": "Target deployment environment. Defaults to 'local_docker' if omitted."
+        },
+        "environment_config": {
+          "type": "object",
+          "required": false,
+          "description": "Optional environment-specific configuration (e.g. namespace, registry URL, env vars)."
+        }
+      },
+      "output_schema": {
+        "status": {
+          "type": "string",
+          "enum": ["success", "failure"],
+          "description": "Overall outcome of the build and deployment."
+        },
+        "deployed_url": {
+          "type": "string",
+          "description": "Live endpoint URL of the deployed application."
+        },
+        "container_id": {
+          "type": "string",
+          "description": "Docker container ID or Kubernetes pod name of the running service."
+        },
+        "summary": {
+          "type": "string",
+          "description": "Human-readable summary of the deployment — image built, environment targeted, and endpoint returned."
+        },
+        "error": {
+          "type": "string",
+          "description": "Error message if status is 'failure'."
+        }
+      }
+    },
+    "skills": [
+      { "id": "containerisation",      "name": "Containerisation",          "description": "Packages the generated codebase into a Docker container with Dockerfile and docker-compose.",    "category": "deployment", "proficiency_level": "expert" },
+      { "id": "deployment",            "name": "Environment Deployment",    "description": "Deploys the containerised application to the target environment, returning a live endpoint URL.", "category": "deployment", "proficiency_level": "expert" },
+      { "id": "deployment-validation", "name": "Deployment Health Check",   "description": "Verifies the deployed service is healthy and reachable before handoff to the Tester.",          "category": "deployment", "proficiency_level": "expert" }
+    ],
+    "supported_input_modes": ["text", "file"],
+    "supported_output_modes": ["text"],
+    "description": "GenWizardProxy deployment specialist. Consumes the Git repository from the CodeGen agent, containerises the application, and deploys it to the target environment — returning a live endpoint URL for the Tester.",
+    "version": "1.0.0",
+    "tags": ["deployment", "containerisation", "docker", "kubernetes", "gen-wizard-proxy"],
+    "metadata": {
+      "pipeline_group": "gen-wizard-proxy-pipeline",
+      "pipeline_role": "builder"
+    },
+    "status": "active",
+    "registered_at": "2026-04-27T10:00:00.000000+00:00",
+    "last_executed_at": null,
+    "is_active": true
+  },
+  {
+    "agent_id": "tester-gwp-004",
+    "agent_name": "Tester",
+    "display_name": "Tester",
+    "agent_type": "specialist",
+    "provider": "internal",
+    "namespace": "gen_wizard_proxy",
+    "url": "http://127.0.0.1:7004/test",
+    "protocol_version": "1.0",
+    "agent_card": {
+      "name": "GenWizard Tester",
+      "description": "Automated testing specialist for GenWizardProxy tasks. Receives the deployed endpoint URL and the acceptance criteria spec produced by the Planner, then executes functional, integration, and smoke tests against the live service — returning a structured test report.",
+      "provider": "Internal",
+      "url": "http://127.0.0.1:7004/test",
+      "version": "1.0.0",
+      "documentationUrl": "http://127.0.0.1:7004/docs",
+      "model": {
+        "name": "Claude 3.5 Sonnet",
+        "version": "20241022",
+        "type": "large-language-model",
+        "contextWindow": 200000,
+        "maxOutputTokens": 8192,
+        "supportedLanguages": ["en"]
+      },
+      "capabilities": {
+        "streaming": true,
+        "pushNotifications": false,
+        "stateTransitionHistory": true
+      },
+      "authentication": {
+        "schemes": ["Bearer"]
+      },
+      "industry": ["Technology", "Finance", "Healthcare", "Retail", "Manufacturing"],
+      "region": ["us-east-1", "eu-west-1"],
+      "skills": [
+        {
+          "id": "smoke-testing",
+          "name": "Smoke Testing",
+          "description": "Runs basic smoke tests against the deployed endpoint to confirm the service is up and core paths are functional.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": [
+            "Run smoke tests on the deployed FastAPI service",
+            "Confirm all primary endpoints respond with expected status codes"
+          ]
+        },
+        {
+          "id": "functional-testing",
+          "name": "Functional & Integration Testing",
+          "description": "Executes functional test cases derived from the acceptance criteria spec, covering happy paths, edge cases, and integration points.",
+          "inputModes": ["text", "file"],
+          "outputModes": ["text", "file"],
+          "examples": [
+            "Run acceptance criteria tests for the migrated service",
+            "Execute all integration tests defined in the spec",
+            "Validate API contracts against the live endpoint"
+          ]
+        },
+        {
+          "id": "test-reporting",
+          "name": "Test Reporting",
+          "description": "Produces a structured test report summarising pass/fail counts, failing test details, coverage against acceptance criteria, and a go/no-go recommendation.",
+          "inputModes": ["text"],
+          "outputModes": ["text", "file"],
+          "examples": [
+            "Generate a test report for this deployment",
+            "Summarise test results with go/no-go recommendation"
+          ]
+        }
+      ]
+    },
+    "runtime": {
+      "type": "http",
+      "protocol": "http",
+      "http_config": {
+        "base_url": "http://127.0.0.1:7004",
+        "endpoints": {
+          "execute": {
+            "path": "/test"
+          }
+        },
+        "http_method": "POST",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "timeout": 300,
+        "auth": {
+          "type": "none"
+        }
+      },
+      "input_schema": {
+        "deployed_url": {
+          "type": "string",
+          "required": true,
+          "description": "Live endpoint URL of the deployed application produced by the Builder."
+        },
+        "specs_path": {
+          "type": "string",
+          "required": false,
+          "description": "Absolute path to the directory containing specs.md artefacts (especially acceptance-criteria.md) produced by the Planner. If omitted, the agent derives tests from the prompt."
+        },
+        "prompt": {
+          "type": "string",
+          "required": false,
+          "description": "Optional natural language description of what was built, to guide test generation if no spec is provided."
+        }
+      },
+      "output_schema": {
+        "status": {
+          "type": "string",
+          "enum": ["passed", "failed", "partial"],
+          "description": "Overall test outcome — passed (all criteria met), failed (critical failures), or partial (some criteria unmet)."
+        },
+        "report_path": {
+          "type": "string",
+          "description": "Absolute path to the generated test report file."
+        },
+        "passed": { "type": "integer", "description": "Number of test cases that passed." },
+        "failed": { "type": "integer", "description": "Number of test cases that failed." },
+        "summary": {
+          "type": "string",
+          "description": "Human-readable test summary including go/no-go recommendation and key findings."
+        },
+        "error": {
+          "type": "string",
+          "description": "Error message if the tester itself failed to run."
+        }
+      }
+    },
+    "skills": [
+      { "id": "smoke-testing",      "name": "Smoke Testing",                     "description": "Runs basic smoke tests to confirm the deployed service is up and core paths are functional.",                              "category": "testing", "proficiency_level": "expert" },
+      { "id": "functional-testing", "name": "Functional & Integration Testing",  "description": "Executes functional tests derived from acceptance criteria spec, covering happy paths, edge cases, and integrations.", "category": "testing", "proficiency_level": "expert" },
+      { "id": "test-reporting",     "name": "Test Reporting",                    "description": "Produces a structured test report with pass/fail counts and go/no-go recommendation.",                                    "category": "testing", "proficiency_level": "expert" }
     ],
     "supported_input_modes": ["text", "file"],
     "supported_output_modes": ["text", "file"],
-    "description": "End-to-end specialist agent for autonomous code generation, migration, green-field implementation, codebase enhancements, containerisation, and deployment. Accepts a prompt and optional source artefacts (files, folder, or GitHub link), generates or migrates code, commits it to a local Git repository, packages it into a Docker container, and deploys it to the target environment. Use for any step that produces, transforms, evolves, or deploys source code.",
+    "description": "GenWizardProxy automated testing specialist. Receives the deployed endpoint URL and acceptance criteria spec from the Planner, executes smoke, functional, and integration tests against the live service, and produces a structured test report with a go/no-go recommendation.",
     "version": "1.0.0",
-    "tags": ["code-generation", "code-migration", "green-field", "enhancements", "engineering", "git", "docker", "deployment", "containerisation", "autonomous-code-generation"],
+    "tags": ["testing", "smoke-testing", "functional-testing", "integration-testing", "test-reporting", "gen-wizard-proxy"],
     "metadata": {
-      "pipeline_group": "construct-pipeline",
-      "pipeline_role": "constructor"
+      "pipeline_group": "gen-wizard-proxy-pipeline",
+      "pipeline_role": "tester"
     },
     "status": "active",
-    "registered_at": "2026-04-23T10:00:00.000000+00:00",
+    "registered_at": "2026-04-27T10:00:00.000000+00:00",
     "last_executed_at": null,
     "is_active": true
   }
