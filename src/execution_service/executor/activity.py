@@ -1499,7 +1499,7 @@ class ExecuteStepActivity(Activity):
         execute_path = endpoints.get("execute", {}).get("path", "/api/query")
         http_method = http_config.get("http_method", "POST")
         headers = http_config.get("headers", {})
-        timeout = http_config.get("timeout", 300)
+        timeout = http_config.get("timeout", 620)
 
         # Build full URL
         api_url = f"{base_url}{execute_path}"
@@ -1741,7 +1741,7 @@ class ExecuteStepActivity(Activity):
 
         # ── Resolve timeout from runtime config ──
         timeout = float(
-            (agent.runtime or {}).get("http_config", {}).get("timeout", 300)
+            (agent.runtime or {}).get("http_config", {}).get("timeout", 620)
         )
 
         # ── Resolve auth headers from runtime config ──
