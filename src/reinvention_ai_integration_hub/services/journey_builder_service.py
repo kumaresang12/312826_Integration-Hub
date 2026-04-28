@@ -1154,19 +1154,21 @@ class JourneyBuilderService:
                                     # ── End pre-execution reasoning ───────────────────────
 
                                     try:
-                                        async for (
-                                            event_str
-                                        ) in helper.execute_and_stream(
+                                        _exec_kwargs: dict = dict(
                                             matching_payload=matching_payload,
                                             execution_id=transaction_id,
                                             step_selection=_inline_selection,
                                             presigned_url=getattr(
                                                 request, "presigned_url", None
                                             ),
-                                            source_code=getattr(
+                                        )
+                                        if isinstance(helper, GenwizardExecutorService):
+                                            _exec_kwargs["source_code"] = getattr(
                                                 request, "source_code", None
-                                            ),
-                                        ):
+                                            )
+                                        async for (
+                                            event_str
+                                        ) in helper.execute_and_stream(**_exec_kwargs):
                                             if (
                                                 not _workflow_registered
                                                 and executor_backend == "temporal"
