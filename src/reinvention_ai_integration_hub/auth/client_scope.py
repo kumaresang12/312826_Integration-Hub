@@ -77,7 +77,7 @@ from __future__ import annotations
 CONTEXT_SOURCE_METHOD1 = "method1"
 CONTEXT_SOURCE_METHOD1_ASK = "method1_ask"
 CONTEXT_SOURCE_CLIENT_COLLECTION = "client_collection"
-# CONTEXT_SOURCE_GENWIZARD = "GenWizardProxy"  # uncomment when Raksha's work lands
+CONTEXT_SOURCE_GENWIZARD = "GenWizardProxy"
 
 # Base set every client gets — method1 + its ask variant + client knowledge base.
 _BASE_SOURCES: list[str] = [
@@ -97,20 +97,15 @@ _ALL_CLIENTS: list[dict] = [
         "client_id": "GSK",
         "client_name": "GlaxoSmithKline",
         "industry": "Pharma",
-        "allowed_context_sources": _BASE_SOURCES,
-        # Future: add CONTEXT_SOURCE_GENWIZARD here for code-gen access
-    },
-    {
-        "client_id": "NOVARTIS",
-        "client_name": "Novartis AG",
-        "industry": "Pharma",
+        # Base sources only — no GenWizardProxy (code-gen) access for this engagement.
         "allowed_context_sources": _BASE_SOURCES,
     },
     {
-        "client_id": "JPMORGAN",
-        "client_name": "JPMorgan Chase",
-        "industry": "Financial Services",
-        "allowed_context_sources": _BASE_SOURCES,
+        "client_id": "ACCENTURE_INTERNAL",
+        "client_name": "Accenture Internal",
+        "industry": "Consulting",
+        # Full access including GenWizardProxy code-gen capability.
+        "allowed_context_sources": _BASE_SOURCES + [CONTEXT_SOURCE_GENWIZARD],
     },
 ]
 

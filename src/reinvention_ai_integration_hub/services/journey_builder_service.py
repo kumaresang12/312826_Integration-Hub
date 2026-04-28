@@ -221,6 +221,7 @@ class JourneyBuilderService:
         transaction_id: str | None = None,
         product_caller: str | None = None,
         skip_em_sources: bool = False,
+        allowed_context_sources: list[str] | None = None,
     ) -> ContextBuildResult | None:
         """Retrieve journey context from Enterprise Memory and inject into the request.
 
@@ -242,6 +243,7 @@ class JourneyBuilderService:
                 transaction_id=transaction_id,
                 product_caller=product_caller,
                 skip_em_sources=skip_em_sources,
+                allowed_context_sources=allowed_context_sources,
             )
             if context_result.formatted_context:
                 DocumentProcessor.inject_journey_context(
@@ -2040,6 +2042,7 @@ class JourneyBuilderService:
                     transaction_id=transaction_id,
                     product_caller=product_caller,
                     skip_em_sources=(wf.workflow_type == WorkflowType.GENWIZARD_PROXY),
+                    allowed_context_sources=request.allowed_context_sources,
                 )
 
                 # If indicative_journey and Method1 did not return a valid sa_plan,
@@ -2050,6 +2053,16 @@ class JourneyBuilderService:
                 _em_signal: str | None = None
                 if _journey_phase == JourneyPhase.INDICATIVE_JOURNEY and _context_result is not None:
                     if _context_result.retrieval_failed:
+                        # Tenant is not entitled to the matched source — hard 403, no LLM call.
+                        if _context_result.retrieval_failure_reason == "not_entitled":
+                            raise HTTPException(
+                                status_code=403,
+                                detail=(
+                                    "This request requires a capability that is not available "
+                                    "for your current client engagement. Contact your engagement "
+                                    "lead to request access."
+                                ),
+                            )
                         _em_signal = (
                             "[EM_UNAVAILABLE]"
                             if _context_result.retrieval_failure_reason == "em_unreachable"

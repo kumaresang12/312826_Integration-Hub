@@ -8,7 +8,6 @@ import uuid
 from auth import TokenClaims, get_token_claims
 from auth.client_scope import get_allowed_context_sources, get_clients_for_user
 from fastapi import APIRouter, Depends, Header, HTTPException
-from services.scope_classifier import classify_message_scope, GENERAL_BUCKET, OUT_OF_DOMAIN_BUCKET
 from fastapi.responses import StreamingResponse
 from models.chat_completion import (
     ChatCompletionChoice,
@@ -64,24 +63,10 @@ async def chat_completions(
                     status_code=403,
                     detail=f"Client '{x_client_id}' is not assigned to your account.",
                 )
-            if x_service_line_override:
-                detected_bucket = x_service_line_override
-            else:
-                user_message = next(
-                    (m.content for m in reversed(request.messages) if m.role == "user"),
-                    "",
-                )
-                detected_bucket = await classify_message_scope(user_message)
-            if detected_bucket != GENERAL_BUCKET and detected_bucket != OUT_OF_DOMAIN_BUCKET and detected_bucket not in allowed:
-                raise HTTPException(
-                    status_code=403,
-                    detail=(
-                        f"This question requires '{detected_bucket}', which is not available "
-                        f"for your {x_client_id} engagement. "
-                        f"Available context sources: {', '.join(allowed)}."
-                    ),
-                )
-            logger.info("Scope check passed — client: %s, bucket: %s", x_client_id, detected_bucket)
+            # Pass allowed sources to context_builder_service for entitlement checks.
+            # No pre-flight LLM classification — routing happens inside the service.
+            request.allowed_context_sources = allowed
+            logger.info("[CLIENT_SCOPE] Client: %s — allowed sources: %s", x_client_id, allowed)
             # TEMPORARY: build full client context and inject as leading system message.
             # inject_passthrough_prompt (journey) and ask_mode.md injection (ask) both
             # handle this correctly — see journey_builder_service.py comments.
@@ -160,24 +145,10 @@ async def chat_completions_stream(
                     status_code=403,
                     detail=f"Client '{x_client_id}' is not assigned to your account.",
                 )
-            if x_service_line_override:
-                detected_bucket = x_service_line_override
-            else:
-                user_message = next(
-                    (m.content for m in reversed(request.messages) if m.role == "user"),
-                    "",
-                )
-                detected_bucket = await classify_message_scope(user_message)
-            if detected_bucket != GENERAL_BUCKET and detected_bucket != OUT_OF_DOMAIN_BUCKET and detected_bucket not in allowed:
-                raise HTTPException(
-                    status_code=403,
-                    detail=(
-                        f"This question requires '{detected_bucket}', which is not available "
-                        f"for your {x_client_id} engagement. "
-                        f"Available context sources: {', '.join(allowed)}."
-                    ),
-                )
-            logger.info("Scope check passed — client: %s, bucket: %s", x_client_id, detected_bucket)
+            # Pass allowed sources to context_builder_service for entitlement checks.
+            # No pre-flight LLM classification — routing happens inside the service.
+            request.allowed_context_sources = allowed
+            logger.info("[CLIENT_SCOPE] Client: %s — allowed sources: %s", x_client_id, allowed)
             # TEMPORARY: build full client context and inject as leading system message.
             # For ask mode: ask_mode.md injection strips system messages and then
             # appends client_context back — see journey_builder_service.py.

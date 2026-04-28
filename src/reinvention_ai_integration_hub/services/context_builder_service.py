@@ -440,6 +440,7 @@ Respond with ONLY one word: MATCH or NO_MATCH
         transaction_id: str | None = None,
         product_caller: str | None = None,
         skip_em_sources: bool = False,
+        allowed_context_sources: list[str] | None = None,
     ) -> ContextBuildResult:
         """Retrieve and format journey context from Enterprise Memory with metadata.
 
@@ -485,6 +486,14 @@ Respond with ONLY one word: MATCH or NO_MATCH
                         latest_message[:120],
                     )
                     return ContextBuildResult(retrieval_failed=True, retrieval_failure_reason="no_match")
+                # GWP capability confirmed — verify tenant is entitled to this source.
+                if allowed_context_sources is not None and "GenWizardProxy" not in allowed_context_sources:
+                    logger.warning(
+                        "[CONTEXT_BUILDER] GenWizardProxy capability matched but tenant is not entitled "
+                        "— returning not_entitled: %s",
+                        latest_message[:120] if latest_message else "",
+                    )
+                    return ContextBuildResult(retrieval_failed=True, retrieval_failure_reason="not_entitled")
                 if latest_message:
                     search_query = latest_message
             elif latest_message and not await self._is_technical_query(latest_message, tenant_config):
@@ -519,6 +528,14 @@ Respond with ONLY one word: MATCH or NO_MATCH
                         latest_message[:120],
                     )
                     return ContextBuildResult(retrieval_failed=True, retrieval_failure_reason="no_match")
+                # GWP capability confirmed — verify tenant is entitled to this source.
+                if allowed_context_sources is not None and "GenWizardProxy" not in allowed_context_sources:
+                    logger.warning(
+                        "[CONTEXT_BUILDER] GenWizardProxy capability matched but tenant is not entitled "
+                        "— returning not_entitled: %s",
+                        latest_message[:120] if latest_message else "",
+                    )
+                    return ContextBuildResult(retrieval_failed=True, retrieval_failure_reason="not_entitled")
             
             if latest_message:
                 logger.info(
