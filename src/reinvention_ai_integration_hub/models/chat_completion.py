@@ -198,6 +198,15 @@ class ChatCompletionRequest(BaseModel):
         description="Journey Builder interaction mode: 'conversational' (default, uses journey_builder.md) or 'form' (uses journey_builder_form.md)",
     )
 
+    # Ask Mode — simple Q&A from enterprise memory (no journey planning)
+    ask_mode: bool = Field(
+        default=False,
+        description=(
+            "When True, bypasses journey planning entirely and uses ask-mode "
+            "context sources to answer the user's question directly."
+        ),
+    )
+
     # Plan version selection — frontend sends this to execute a specific historical
     # plan version (1-based) instead of the latest one.  When present the backend
     # will look up that snapshot from Workflow.plan_versions and use it directly,

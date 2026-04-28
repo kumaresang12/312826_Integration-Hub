@@ -83,6 +83,23 @@
       }
     },
     {
+      "name": "method1_ask",
+      "enabled": true,
+      "askMode": true,
+      "priority": 1,
+      "enterprise_memory": {
+        "base_url": "${DOCUMENT_API_BASE_URL}",
+        "tenant_id": "emtenant1",
+        "classification_context": "method1",
+        "language": "en",
+        "auth_audience": "${TOKEN_EXCHANGE_AUDIENCES}",
+        "similarity_percentage": 50,
+        "chunk_limit": 10,
+        "timeout": 30,
+        "method_one_retrieval": true
+      }
+    },
+    {
       "name": "client_collection",
       "enabled": false,
       "priority": 2,

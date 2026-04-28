@@ -31,11 +31,12 @@ from executor.execution_orchestrator import ExecutionOrchestrator
 from executor.genwizard_executor_service import GenwizardExecutorService
 from executor.temporal import TemporalExecutionStreamHelper
 from fastapi import HTTPException
-from helpers.claude_skill_loader import load_journey_builder_skill
+from helpers.claude_skill_loader import load_journey_builder_skill, load_ask_mode_skill
 from helpers.event_builder import EventBuilder, TaskResponse, TaskType
 from helpers.metadata_builder import MetadataBuilder
 from helpers.stream_response_builder import StreamResponseBuilder, stream_summarize_thinking
 from helpers.request_activity_log import RequestActivityLog, ActivityCategory
+from services.ask_session import get_ask_session_store
 from models.chat_completion import (
     AgenticState,
     ChatCompletionRequest,
@@ -174,6 +175,10 @@ class JourneyBuilderService:
         # Keyed by (tenant_id, conversation_id) to isolate concurrent Canvas sessions
         # on the same tenant from each other.
         self._active_planning_workflows: dict[tuple[str, str | None], str] = {}
+
+        # Ask Mode session store — per-chat refinement context persisted across
+        # up to 3 Ask turns.  Read by Planning Mode for handoff enrichment.
+        self._ask_sessions = get_ask_session_store()
 
         # Initialize workflow repository (Postgres) once and reuse across requests.
         try:
@@ -454,6 +459,330 @@ class JourneyBuilderService:
                     except Exception as _hitl_err:
                         logger.warning(f"HITL: approval signal failed: {_hitl_err}")
 
+            # ── Ask Mode: simple Q&A from enterprise memory ──────────────────
+            # When ask_mode=True the journey planning pipeline is bypassed.
+            if getattr(request, "ask_mode", False):
+                import time as _ask_time
+
+                _ask_start = _ask_time.time()
+                # Per-request activity log — collects facts from services for
+                # the thinking summarizer (EM retrieval, model routing, etc.)
+                _activity_log = RequestActivityLog()
+                from helpers.event_bus import EventBus
+                EventBus.setup_request(_activity_log)
+                # Capture the user's intent as the first log entry so the
+                # summarizer can anchor the narrative on the actual request.
+                _last_user_msg = next(
+                    (m.content for m in reversed(request.messages) if m.role == "user"), ""
+                ) or ""
+                EventBus.publish(
+                    ActivityCategory.REQUEST_INTENT,
+                    _last_user_msg[:80].strip(),
+                )
+                logger.info("[ASK_MODE] Ask mode activated for tenant=%s", tenant_id)
+
+                model_from_env = os.getenv("CHAT_MODEL", "auto")
+                chosen_model = request.model or model_from_env
+                if chosen_model.lower() != "auto" and (
+                    tenant_config.allowed_models
+                    and chosen_model not in tenant_config.allowed_models
+                ):
+                    raise HTTPException(
+                        status_code=400,
+                        detail=(
+                            f"Model '{chosen_model}' is not in the allowed model list for this tenant. "
+                            f"Available: {tenant_config.allowed_models}"
+                        ),
+                    )
+                request.model = chosen_model
+
+                # Replace any existing system prompt with ask-mode instructions.
+                _ask_skill = load_ask_mode_skill()
+                request.messages = [
+                    _msg for _msg in request.messages if _msg.role != "system"
+                ]
+                request.messages.insert(0, ChatMessage(role="system", content=_ask_skill))
+                logger.info(
+                    "[ASK_MODE] ask_mode.md skill injected — %d chars",
+                    len(_ask_skill),
+                )
+
+                # ── Ask Session: reset command handling ───────────────────
+                _ask_chat_id = request.chat_id
+                _ask_conv_id = getattr(request, "conversation_id", None)
+                _reset_phrases = ("reset ask context", "clear ask context", "start over ask")
+                if any(_last_user_msg.lower().strip().startswith(p) for p in _reset_phrases):
+                    self._ask_sessions.reset(tenant_id, _ask_chat_id, _ask_conv_id)
+                    logger.info("[ASK_SESSION] Session reset by user request for tenant=%s", tenant_id)
+                    _reset_rb = StreamResponseBuilder(
+                        tenant_id=tenant_id,
+                        transaction_id=transaction_id,
+                        product_caller=product_caller,
+                        model=request.model,
+                        chat_id=request.chat_id,
+                    )
+                    yield _reset_rb.build_stream_start_event()
+                    _reset_msg = "Ask Mode context has been cleared. Feel free to start a new line of questions."
+                    yield f"data: {json.dumps({'type': 'content', 'content': _reset_msg})}\n\n"
+                    yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='ask_mode', task_response='complete', total_time_ms=0, total_chunks=1, total_characters=len(_reset_msg)))}\n\n"
+                    yield "data: [DONE]\n\n"
+                    return
+
+                # ── Ask Session: look up or create session for this chat ──
+                _ask_session = self._ask_sessions.get_or_create(
+                    tenant_id, _ask_chat_id, _ask_conv_id
+                )
+                logger.info(
+                    "[ASK_SESSION] Session key — chat_id=%s conv_id=%s session=%s",
+                    _ask_chat_id,
+                    _ask_conv_id,
+                    _ask_session.chat_key if _ask_session else "None (no stable key)",
+                )
+                _session_has_prior_turns = (
+                    _ask_session is not None and len(_ask_session.turns) > 0
+                )
+                if _session_has_prior_turns:
+                    logger.info(
+                        "[ASK_SESSION] Resuming session for tenant=%s turns=%d sa_history=%s",
+                        tenant_id,
+                        len(_ask_session.turns),
+                        _ask_session.selected_sa_history,
+                    )
+
+                _ask_result = await self._context_builder.build_ask_mode_context(
+                    messages=request.messages,
+                    subject_token=subject_token,
+                    transaction_id=transaction_id,
+                    product_caller=product_caller,
+                )
+
+                # Confidence gate applies only when a search was attempted.
+                _ask_min_similarity = float(os.getenv("ASK_MODE_MIN_SIMILARITY", "50"))
+                _search_tried = _ask_result.search_attempted
+                _no_context = _search_tried and not _ask_result.has_context
+                _low_confidence = (
+                    _search_tried
+                    and _ask_result.has_context
+                    and _ask_result.avg_similarity < _ask_min_similarity
+                )
+
+                if _no_context or _low_confidence:
+                    _reason = (
+                        "no matching context"
+                        if _no_context
+                        else f"low confidence (avg similarity {_ask_result.avg_similarity:.1f}%)"
+                    )
+                    logger.info("[ASK_MODE] Knowledge gap detected — %s", _reason)
+
+                    _gap_msg = (
+                        "Reinvention AI was not able to map your query to any existing knowledge base "
+                        "to give a very accurate, fine-tuned answer for your use case.\n\n"
+                        "We can still give you an answer that is AI-generated. "
+                        "Let us know if you would like to proceed.\n\n"
+                        "*We have logged the gap and our product engineers will be looking at "
+                        "fine-tuning as soon as possible.*\n\n"
+                        "```json\n"
+                        "{\n"
+                        '  "question": "Would you like to proceed with an AI-generated answer?",\n'
+                        '  "options": [\n'
+                        '    {"value": "0", "label": "Yes, proceed with AI-generated answer"},\n'
+                        '    {"value": "1", "label": "No, thank you"}\n'
+                        "  ]\n"
+                        "}\n"
+                        "```"
+                    )
+
+                    _gap_event = {
+                        "type": "event",
+                        "eventName": "ask_mode_knowledge_gap",
+                        "data": {
+                            "reason": _reason,
+                            "avg_similarity": _ask_result.avg_similarity,
+                            "max_similarity": _ask_result.max_similarity,
+                            "total_chunks": _ask_result.total_chunks,
+                            "sources": _ask_result.source_names,
+                        },
+                    }
+
+                    _elapsed = int((_ask_time.time() - _ask_start) * 1000)
+
+                    _response_builder = StreamResponseBuilder(
+                        tenant_id=tenant_id,
+                        transaction_id=transaction_id,
+                        product_caller=product_caller,
+                        model=request.model,
+                        chat_id=request.chat_id,
+                    )
+                    yield _response_builder.build_stream_start_event()
+                    yield f"data: {json.dumps(_gap_event)}\n\n"
+                    yield f"data: {json.dumps({'type': 'content', 'content': _gap_msg})}\n\n"
+                    yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='ask_mode', task_response='knowledge_gap', total_time_ms=_elapsed, total_chunks=0, total_characters=len(_gap_msg)))}\n\n"
+                    yield "data: [DONE]\n\n"
+                    return
+
+                if _ask_result.has_context:
+                    DocumentProcessor.inject_journey_context(
+                        request, _ask_result.formatted_context
+                    )
+                    logger.info(
+                        "[ASK_MODE] Enterprise memory context injected — %d chars, "
+                        "avg_sim=%.1f%%, max_sim=%.1f%%",
+                        len(_ask_result.formatted_context),
+                        _ask_result.avg_similarity,
+                        _ask_result.max_similarity,
+                    )
+                    # ── Ask Session: inject step-specific detail when user
+                    # references a known step/phase from a prior Ask turn ──
+                    if _session_has_prior_turns and _ask_session is not None:
+                        _step_ctx = _ask_session.find_step_context(_last_user_msg)
+                        if _step_ctx:
+                            DocumentProcessor.inject_journey_context(request, _step_ctx)
+                            logger.info(
+                                "[ASK_SESSION] Step detail injected for follow-up: %d chars",
+                                len(_step_ctx),
+                            )
+                elif not _search_tried:
+                    logger.info(
+                        "[ASK_MODE] No search attempted (greeting/short message) — "
+                        "proceeding with skill instructions only"
+                    )
+
+                _connector = MCPConnector(
+                    tenant_config=tenant_config,
+                    transaction_id=transaction_id,
+                    product_caller=product_caller,
+                    include_mcp_tools=False,
+                )
+
+                _response_builder = StreamResponseBuilder(
+                    tenant_id=tenant_id,
+                    transaction_id=transaction_id,
+                    product_caller=product_caller,
+                    model=request.model,
+                    chat_id=request.chat_id,
+                )
+
+                yield _response_builder.build_stream_start_event()
+
+                _ask_context_event = {
+                    "type": "event",
+                    "eventName": "ask_mode_context",
+                    "data": {
+                        "answer_source": (
+                            "enterprise_memory"
+                            if _ask_result.has_context
+                            else "conversational"
+                        ),
+                        "search_attempted": _search_tried,
+                        "sources": _ask_result.source_names,
+                        "avg_similarity": round(_ask_result.avg_similarity, 1),
+                        "max_similarity": round(_ask_result.max_similarity, 1),
+                        "total_chunks": _ask_result.total_chunks,
+                    },
+                }
+                yield f"data: {json.dumps(_ask_context_event)}\n\n"
+                logger.info(
+                    "[ASK_MODE] ask_mode_context event emitted — answer_source=%s, "
+                    "sources=%s, avg_sim=%.1f%%",
+                    _ask_context_event["data"]["answer_source"],
+                    _ask_result.source_names,
+                    _ask_result.avg_similarity,
+                )
+
+                _raw_stream = _connector.chat_completion_stream(request)
+                try:
+                    async for _chunk in _raw_stream:
+                        if not _chunk or _chunk.strip() == "":
+                            continue
+                        if _chunk.startswith("data: "):
+                            _data_str = _chunk[6:].strip()
+                            if _data_str == "[DONE]":
+                                continue
+                            try:
+                                _data = json.loads(_data_str)
+                                _formatted = _response_builder.format_for_client(_data)
+
+                                _pending_thinking = (
+                                    _response_builder.get_pending_thinking_summary()
+                                )
+                                if _pending_thinking:
+                                    async for _summary_chunk in stream_summarize_thinking(
+                                        _pending_thinking,
+                                        litellm_base_url=tenant_config.litellm_proxy_url,
+                                        api_key=tenant_config.litellm_api_key or "",
+                                        activity_entries=_activity_log.drain(),
+                                    ):
+                                        yield _response_builder.format_sse_event(
+                                            {
+                                                "type": "reasoning_content",
+                                                "content": _summary_chunk,
+                                            }
+                                        )
+
+                                if _formatted:
+                                    for _sse in _response_builder.buffer_content_event(
+                                        _formatted
+                                    ):
+                                        yield _sse
+                            except json.JSONDecodeError:
+                                continue
+                except Exception as _ask_err:
+                    logger.error(
+                        "[ASK_MODE] LLM stream error for tenant %s: %s",
+                        tenant_id,
+                        _ask_err,
+                        exc_info=True,
+                    )
+
+                if (
+                    _response_builder.context.thinking_display_mode == "summarized"
+                    and _response_builder.context.raw_thinking_buffer
+                    and not _response_builder.context.thinking_complete
+                ):
+                    _response_builder.context.thinking_complete = True
+
+                _pending_final_thinking = _response_builder.get_pending_thinking_summary()
+                if _pending_final_thinking:
+                    async for _summary_chunk in stream_summarize_thinking(
+                        _pending_final_thinking,
+                        litellm_base_url=tenant_config.litellm_proxy_url,
+                        api_key=tenant_config.litellm_api_key or "",
+                        activity_entries=_activity_log.drain(),
+                    ):
+                        yield _response_builder.format_sse_event(
+                            {
+                                "type": "reasoning_content",
+                                "content": _summary_chunk,
+                            }
+                        )
+
+                for _flush in _response_builder.flush_content_buffer():
+                    yield _flush
+
+                _full = _response_builder.get_full_content()
+                _elapsed = int((_ask_time.time() - _ask_start) * 1000)
+                logger.info(
+                    "[ASK_MODE] Response complete — %d chars, %d ms",
+                    len(_full),
+                    _elapsed,
+                )
+
+                # ── Ask Session: persist this turn's Method1 artifacts ───
+                if _ask_session is not None and _ask_result.has_context and _ask_result.search_attempted:
+                    _ask_session.add_turn(
+                        user_prompt=_last_user_msg[:300],
+                        ask_result=_ask_result,
+                    )
+                    logger.info(
+                        "[ASK_SESSION] Turn persisted — total_turns=%d sa=%s",
+                        len(_ask_session.turns),
+                        _ask_result.selected_sa,
+                    )
+
+                yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='ask_mode', task_response='complete', total_time_ms=_elapsed, total_chunks=1, total_characters=len(_full)))}\n\n"
+                yield "data: [DONE]\n\n"
+                return
+
             # ── Cluster 4 Stage A: Governed Planning Shell ────────────────────────────
             # planning_mode is always True — every request goes through PlanningService.
             # No checkbox or explicit flag needed from the client.
@@ -546,6 +875,116 @@ class JourneyBuilderService:
                         )
                     yield f"data: {json.dumps({'type': 'content', 'content': reply})}\n\n"
                     yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='explore_journey', task_response=f'explore_{explore_resp}', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(reply)))}\n\n"
+                    yield "data: [DONE]\n\n"
+                    return
+
+                # ── Agent mapping actions: swap agent or remove mapping ───────────
+                # Detect either "use_alternate_agent" or "clear_step_agent" actions
+                _override_action = self._try_parse_agent_override_action(_last_user_msg)
+                _clear_action = self._try_parse_clear_step_agent_action(_last_user_msg) if not _override_action else None
+
+                if _override_action or _clear_action:
+                    _action = _override_action or _clear_action
+                    _action_type = "use_alternate_agent" if _override_action else "clear_step_agent"
+                    
+                    _ov_wf_id = _action.get("workflow_id") or (
+                        self._extract_workflow_id_from_context(request, tenant_id)
+                        or self._active_planning_workflows.get(self._wf_key(tenant_id, request))
+                    )
+                    _ov_msg = "Unable to apply mapping action — workflow not found."
+                    if _ov_wf_id:
+                        try:
+                            if _action_type == "use_alternate_agent":
+                                _ov_workflow, _ov_meta = _planning_svc.apply_agent_override(
+                                    workflow_id=_ov_wf_id,
+                                    step_number=_action["step_number"],
+                                    selected_agent_id=_action["selected_agent_id"],
+                                    plan_version=_action.get("plan_version"),
+                                )
+                            else:  # clear_step_agent
+                                _ov_workflow, _ov_meta = _planning_svc.clear_step_agent(
+                                    workflow_id=_ov_wf_id,
+                                    step_number=_action["step_number"],
+                                    plan_version=_action.get("plan_version"),
+                                )
+
+                            _ov_payload = _ov_workflow.execution_payload
+                            _ov_new_ver = _ov_meta["plan_version"]
+                            _ov_ep_event: dict = {
+                                "type": "event",
+                                "eventName": "execution_payload_ready",
+                                "eventStatus": "ready",
+                                "eventMessage": (
+                                    f"Agent mapping cleared for step {_action['step_number']}"
+                                    if _action_type == "clear_step_agent"
+                                    else f"Agent swapped for step {_action['step_number']}"
+                                ),
+                                "data": {
+                                    "workflow_id": _ov_wf_id,
+                                    "plan_version": _ov_new_ver,
+                                    "plan_version_count": len(_ov_workflow.plan_versions),
+                                    "execution_payload": _ov_payload,
+                                    "step_number": _ov_meta["step_number"],
+                                },
+                            }
+
+                            if _action_type == "use_alternate_agent":
+                                _ov_ep_event["data"]["override_applied"] = not _ov_meta["already_primary"]
+                                _ov_ep_event["data"]["previous_primary_agent_id"] = _ov_meta["previous_primary_agent_id"]
+                                _ov_ep_event["data"]["new_primary_agent_id"] = _ov_meta["new_primary_agent_id"]
+                                if _ov_meta["already_primary"]:
+                                    _ov_msg = (
+                                        f"Agent `{_action['selected_agent_id']}` is already "
+                                        f"the primary agent for step **{_action['step_number']}**."
+                                    )
+                                else:
+                                    _ov_msg = (
+                                        f"Switched **{_action['step_number']}** to use "
+                                        f"agent `{_ov_meta['new_primary_agent_id']}` "
+                                        f"(was `{_ov_meta['previous_primary_agent_id']}`)."
+                                    )
+                                logger.info(
+                                    "[PLANNING] agent_override: step=%r, %r → %r (v%d) for %s",
+                                    _ov_meta["step_number"],
+                                    _ov_meta["previous_primary_agent_id"],
+                                    _ov_meta["new_primary_agent_id"],
+                                    _ov_new_ver,
+                                    _ov_wf_id,
+                                )
+                            else:  # clear_step_agent
+                                _ov_ep_event["data"]["cleared_agent_id"] = _ov_meta["cleared_agent_id"]
+                                if _ov_meta["already_unassigned"]:
+                                    _ov_msg = (
+                                        f"Step **{_action['step_number']}** has no agent assigned."
+                                    )
+                                else:
+                                    _ov_msg = (
+                                        f"Removed agent `{_ov_meta['cleared_agent_id']}` "
+                                        f"from step **{_action['step_number']}**. "
+                                        f"You can restore it or assign a different agent."
+                                    )
+                                logger.info(
+                                    "[PLANNING] clear_agent: step=%r, cleared %r (v%d) for %s",
+                                    _ov_meta["step_number"],
+                                    _ov_meta["cleared_agent_id"],
+                                    _ov_new_ver,
+                                    _ov_wf_id,
+                                )
+
+                            yield f"data: {json.dumps({'type': 'content', 'content': _ov_msg})}\n\n"
+                            yield f"data: {json.dumps(_ov_ep_event)}\n\n"
+                        except ValueError as _ov_err:
+                            _ov_msg = f"Mapping action failed: {_ov_err}"
+                            yield f"data: {json.dumps({'type': 'content', 'content': _ov_msg})}\n\n"
+                            logger.warning("[PLANNING] mapping action error: %s", _ov_err)
+                        except WorkflowNotFoundError as _ov_wf_err:
+                            _ov_msg = f"Mapping action failed: workflow not found ({_ov_wf_err})"
+                            yield f"data: {json.dumps({'type': 'content', 'content': _ov_msg})}\n\n"
+                            logger.warning("[PLANNING] mapping action: workflow not found: %s", _ov_wf_err)
+                    else:
+                        yield f"data: {json.dumps({'type': 'content', 'content': _ov_msg})}\n\n"
+                        logger.warning("[PLANNING] mapping action: no workflow_id found in action or context")
+                    yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='mapping_action', task_response=_action_type, total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(_ov_msg)))}\n\n"
                     yield "data: [DONE]\n\n"
                     return
 
@@ -928,6 +1367,39 @@ class JourneyBuilderService:
                                             _approval_wf_id,
                                         )
                                 if matching_payload:
+                                    _unmapped_steps = self._find_unmapped_steps(
+                                        matching_payload
+                                    )
+                                    if _unmapped_steps:
+                                        _blocked_msg = (
+                                            "Execution is blocked because one or more steps have no mapped "
+                                            "agent/tool. Please assign mappings for all steps before execution. "
+                                            f"Unmapped steps: {', '.join(_unmapped_steps)}"
+                                        )
+                                        _blocked_event: dict = {
+                                            "type": "event",
+                                            "eventName": "execution_blocked",
+                                            "eventStatus": "blocked",
+                                            "eventMessage": "Execution blocked - unmapped steps detected",
+                                            "data": {
+                                                "workflow_id": _approval_wf_id,
+                                                "reason": "unmapped_steps",
+                                                "unmapped_step_count": len(_unmapped_steps),
+                                                "unmapped_steps": _unmapped_steps,
+                                                "execution_payload": matching_payload,
+                                            },
+                                        }
+                                        logger.warning(
+                                            "[PLANNING] Execution blocked for %s - unmapped steps: %s",
+                                            _approval_wf_id,
+                                            _unmapped_steps,
+                                        )
+                                        yield f"data: {json.dumps({'type': 'content', 'content': _blocked_msg})}\n\n"
+                                        yield f"data: {json.dumps(_blocked_event)}\n\n"
+                                        yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=False, task_name='execution', task_response='blocked_unmapped_steps', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(_blocked_msg)))}\n\n"
+                                        yield "data: [DONE]\n\n"
+                                        return
+
                                     logger.info(
                                         f"APPROVED workflow {_approval_wf_id} — routing to executor "
                                         f"for tenant {tenant_id}"
@@ -1650,7 +2122,33 @@ class JourneyBuilderService:
                 await self._process_documents(request, tenant_config, subject_token)
                 self._inject_passthrough_prompt(request)
 
-                # Stream LLM response through StreamResponseBuilder.
+                # ── Ask→Planning handoff: if the user explored via Ask Mode ─
+                # in this chat before starting a planning journey, inject a  ─
+                # compact summary of what was already refined.               ─
+                # Planning behavior is UNCHANGED when no Ask session exists.  ─
+                _planning_chat_id = request.chat_id
+                _planning_conv_id = getattr(request, "conversation_id", None)
+                logger.info(
+                    "[ASK_SESSION] Planning handoff lookup — chat_id=%s conv_id=%s store_keys=%s",
+                    _planning_chat_id,
+                    _planning_conv_id,
+                    list(self._ask_sessions._sessions.keys()),
+                )
+                _ask_handoff_session = self._ask_sessions.get(
+                    tenant_id,
+                    _planning_chat_id,
+                    _planning_conv_id,
+                )
+                if _ask_handoff_session is not None:
+                    _handoff_block = _ask_handoff_session.build_handoff_block()
+                    if _handoff_block:
+                        DocumentProcessor.inject_journey_context(request, _handoff_block)
+                        logger.info(
+                            "[ASK_SESSION] Handoff block injected into Planning \u2014 "
+                            "turns=%d, sa_history=%s",
+                            len(_ask_handoff_session.turns),
+                            _ask_handoff_session.selected_sa_history,
+                        )
                 # Re-planning (inline plan modification) disables MCP tools: the LLM
                 # only needs the existing plan in conversation context to revise JSON.
                 # Injecting 21 tools allows LiteLLM to make server-side tool-call
@@ -2671,6 +3169,17 @@ class JourneyBuilderService:
                     detail=f"Workflow {workflow_id} has no stored execution payload.",
                 )
 
+            _unmapped_steps = self._find_unmapped_steps(matching_payload)
+            if _unmapped_steps:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        "Execution blocked: one or more steps have no mapped "
+                        "agent/tool. Assign mappings for all steps before execution. "
+                        f"Unmapped steps: {', '.join(_unmapped_steps)}"
+                    ),
+                )
+
             temporal_client = get_temporal_client()
             if temporal_client is None:
                 raise HTTPException(
@@ -2944,6 +3453,123 @@ class JourneyBuilderService:
     def _extract_goal_from_messages(messages: list) -> str:
         """Return the content of the last user message as the planning goal."""
         return FormMetadataExtractor.extract_goal_from_messages(messages)
+
+    @staticmethod
+    def _find_unmapped_steps(execution_payload: dict | None) -> list[str]:
+        """Return steps that have neither a primary agent nor a primary tool."""
+        if not execution_payload:
+            return []
+
+        unmapped_steps: list[str] = []
+        for match in execution_payload.get("matches", []) or []:
+            primary_agent = match.get("primaryAgent") or {}
+            primary_tool = match.get("primaryTool") or {}
+            tool_metadata = match.get("toolMetadata") or {}
+
+            has_primary_agent = bool(primary_agent.get("agentId"))
+            has_primary_tool = bool(
+                primary_tool.get("toolName") or tool_metadata.get("tool_name")
+            )
+
+            if not has_primary_agent and not has_primary_tool:
+                step_number = (
+                    match.get("stepNumber")
+                    or match.get("Step No.")
+                    or match.get("step_number")
+                    or "Unknown Step"
+                )
+                unmapped_steps.append(step_number)
+
+        return unmapped_steps
+
+    @staticmethod
+    def _try_parse_agent_override_action(message_content: str) -> dict | None:
+        """Parse a structured 'use_alternate_agent' action from a user message.
+
+        The frontend canvas sends this JSON as the full user message content when
+        the user clicks "Use This Agent" on a secondary agent card.
+
+        Expected shape::
+
+            {
+                "action": "use_alternate_agent",
+                "workflow_id": "wf-...",
+                "step_number": "Step: 12",
+                "selected_agent_id": "agent-...",
+                "selected_from": "secondaryAgents",
+                "plan_version": 4
+            }
+
+        Returns the parsed dict when valid, None otherwise.
+        """
+        if not message_content:
+            return None
+        text = message_content.strip()
+        if not (text.startswith("{") and text.endswith("}")):
+            return None
+        try:
+            data = json.loads(text)
+        except (json.JSONDecodeError, ValueError):
+            return None
+        if not isinstance(data, dict):
+            return None
+        if data.get("action") != "use_alternate_agent":
+            return None
+        if not data.get("step_number") or not data.get("selected_agent_id"):
+            return None
+        # CRITICAL: Reject if there are unexpected top-level fields
+        # (e.g., "target_plan_version", "board", etc.) — hybrid payloads must be rejected
+        allowed_fields = {"action", "workflow_id", "step_number", "selected_agent_id", 
+                          "selected_from", "plan_version"}
+        extra_fields = set(data.keys()) - allowed_fields
+        if extra_fields:
+            logger.warning(f"[AGENT_ACTION] Rejecting use_alternate_agent payload with unexpected fields: {extra_fields}")
+            return None
+        
+        return data
+
+    @staticmethod
+    def _try_parse_clear_step_agent_action(message_content: str) -> dict | None:
+        """Parse a structured 'clear_step_agent' action from a user message.
+
+        The frontend canvas sends this JSON as the full user message content when
+        the user clicks "Remove Mapping" on a step to clear the primary agent.
+
+        Expected shape::
+
+            {
+                "action": "clear_step_agent",
+                "workflow_id": "wf-...",
+                "step_number": "Step: 12",
+                "plan_version": 4
+            }
+
+        Returns the parsed dict when valid, None otherwise.
+        """
+        if not message_content:
+            return None
+        text = message_content.strip()
+        if not (text.startswith("{") and text.endswith("}")):
+            return None
+        try:
+            data = json.loads(text)
+        except (json.JSONDecodeError, ValueError):
+            return None
+        if not isinstance(data, dict):
+            return None
+        if data.get("action") != "clear_step_agent":
+            return None
+        if not data.get("step_number"):
+            return None
+        # CRITICAL: Reject if there are unexpected top-level fields
+        # (e.g., "target_plan_version", "board", etc.) — hybrid payloads must be rejected
+        allowed_fields = {"action", "workflow_id", "step_number", "plan_version"}
+        extra_fields = set(data.keys()) - allowed_fields
+        if extra_fields:
+            logger.warning(f"[AGENT_ACTION] Rejecting clear_step_agent payload with unexpected fields: {extra_fields}")
+            return None
+        
+        return data
 
     # ── End Cluster 4 helpers ─────────────────────────────────────────────────
 

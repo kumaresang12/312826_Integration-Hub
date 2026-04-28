@@ -109,6 +109,13 @@ class EnterpriseMemorySourceConfig(BaseModel):
         default=False,
         description="When True, indicates this is a Method One retrieval source.",
     )
+    arc_retrieval: bool = Field(
+        default=False,
+        description=(
+            "When True, the EM API is called with arc_retrieval=true to enable "
+            "ARC entity resolution (companion_summary + companion_data)."
+        ),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -132,6 +139,14 @@ class ContextSourceConfig(BaseModel):
     enabled: bool = Field(
         default=True,
         description="Toggle this source on/off without removing it from config.",
+    )
+    ask_mode: bool = Field(
+        default=False,
+        alias="askMode",
+        description=(
+            "When True, this source is used exclusively for Ask Mode retrieval "
+            "(simple Q&A) and is NOT included in journey planning phases."
+        ),
     )
     priority: int = Field(
         default=1,
@@ -164,6 +179,8 @@ class ContextSourceConfig(BaseModel):
             "Used for sources that supply their own fixed context (e.g. 'GenWizardProxy')."
         ),
     )
+
+    model_config = {"populate_by_name": True}
 
 
 # ---------------------------------------------------------------------------
@@ -263,8 +280,15 @@ class ContextBuilderConfig(BaseModel):
             [
                 s
                 for s in self.context_sources
-                if s.enabled and phase in s.applicable_phases
+                if s.enabled and not s.ask_mode and phase in s.applicable_phases
             ],
+            key=lambda s: s.priority,
+        )
+
+    def ask_mode_sources(self) -> list[ContextSourceConfig]:
+        """Return enabled sources flagged for Ask Mode, sorted by priority."""
+        return sorted(
+            [s for s in self.context_sources if s.enabled and s.ask_mode],
             key=lambda s: s.priority,
         )
 
@@ -289,6 +313,8 @@ class RetrievedContext(BaseModel):
     selected_sa: str | None = None
     sa_plan: list[dict[str, Any]] = Field(default_factory=list)
     method_one_retrieval: bool = False
+    # ARC entity results (companion_summary + companion_data)
+    entities: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class ContextBuildResult(BaseModel):
@@ -304,3 +330,31 @@ class ContextBuildResult(BaseModel):
     retrieval_failed: bool = False
     retrieval_failure_reason: str | None = None  # 'em_unreachable' | 'no_match'
     conversation_title: str | None = None  # Pre-derived title for frontend display (GWP flows)
+
+
+class AskModeResult(BaseModel):
+    """Result of ask-mode Enterprise Memory retrieval with confidence metadata."""
+
+    formatted_context: str = ""
+    has_context: bool = False
+    search_attempted: bool = False
+    avg_similarity: float = 0.0
+    max_similarity: float = 0.0
+    total_chunks: int = 0
+    source_names: list[str] = Field(default_factory=list)
+
+    # Raw Method1 artifacts preserved for Ask session persistence and
+    # step/phase follow-up drilling.  Not injected into the prompt directly;
+    # the AskSession layer selects the relevant slice per turn.
+    full_sa_plan: list[dict[str, Any]] = Field(
+        default_factory=list,
+        description="Raw Method1 sa_plan steps (uncompressed).",
+    )
+    full_chunks: list[dict[str, Any]] = Field(
+        default_factory=list,
+        description="All retrieved chunks before prompt-assembly truncation.",
+    )
+    selected_sa: str | None = Field(
+        default=None,
+        description="Method1 solution area selected for this retrieval.",
+    )
