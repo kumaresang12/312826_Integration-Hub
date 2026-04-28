@@ -154,3 +154,10 @@ CREATE TABLE IF NOT EXISTS workflows (
 CREATE INDEX IF NOT EXISTS idx_workflows_tenant_id ON workflows(tenant_id);
 
 COMMENT ON TABLE workflows IS 'Persisted workflows for the PlanningService';
+
+-- ---------------------------------------------------------------------------
+-- Idempotent migrations — safe to re-run on existing databases.
+-- These ADD COLUMN IF NOT EXISTS statements bring older workflow tables
+-- up to date without requiring a full table drop/recreate.
+-- ---------------------------------------------------------------------------
+ALTER TABLE workflows ADD COLUMN IF NOT EXISTS workflow_type VARCHAR(50) NOT NULL DEFAULT 'STANDARD';
