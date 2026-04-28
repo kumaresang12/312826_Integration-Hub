@@ -696,13 +696,15 @@ class ExecuteStepActivity(Activity):
             - For multipart/form-data: returns (form_data_dict, files_dict)
             - For application/x-www-form-urlencoded: returns (form_data_dict, None)
         """
-        # Base payload data
-        base_data = {"query": step.description}
+        # Base payload data — use the first key from input_schema if defined, else "query"
+        input_schema = (agent.runtime or {}).get("input_schema", {}) if agent.runtime else {}
+        query_field = next(iter(input_schema), "query") if input_schema else "query"
+        base_data = {query_field: step.description}
 
         # Normalize content type (remove charset and other parameters)
         content_type_normalized = content_type.lower().split(";")[0].strip()
 
-        logger.info(f"Preparing request body for Content-Type: {content_type_normalized}")
+        logger.info(f"Preparing request body for Content-Type: {content_type_normalized}, field: {query_field}")
 
         if content_type_normalized == "application/json":
             # JSON payload - return as dict for json parameter
@@ -711,7 +713,7 @@ class ExecuteStepActivity(Activity):
         if content_type_normalized == "multipart/form-data":
             # Multipart form data - prepare form fields and files
             # For multipart, we send data as form fields
-            form_data = {"query": step.description}
+            form_data = {query_field: step.description}
 
             # Files dict for multipart (empty for now, can be extended)
             files = {}
@@ -732,7 +734,7 @@ class ExecuteStepActivity(Activity):
 
         if content_type_normalized == "application/x-www-form-urlencoded":
             # URL-encoded form data
-            form_data = {"query": step.description}
+            form_data = {query_field: step.description}
             return form_data, None
 
         # Default to JSON for unknown content types

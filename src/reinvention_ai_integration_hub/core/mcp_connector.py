@@ -705,6 +705,7 @@ class MCPConnector:
             except (
                 requests.exceptions.Timeout,
                 requests.exceptions.ConnectionError,
+                requests.exceptions.ChunkedEncodingError,
             ) as e:
                 last_error = e
                 if attempt < max_retries:
@@ -834,13 +835,26 @@ class MCPConnector:
         response.raise_for_status()
 
         # Stream SSE events
-        for line in response.iter_lines():
-            if line:
-                decoded_line = line.decode("utf-8")
-                if decoded_line.startswith("data: "):
-                    data_content = decoded_line[6:]
-                    if data_content.strip() != "[DONE]":
-                        yield f"data: {data_content}\n\n"
+        try:
+            for line in response.iter_lines():
+                if line:
+                    decoded_line = line.decode("utf-8")
+                    if decoded_line.startswith("data: "):
+                        data_content = decoded_line[6:]
+                        if data_content.strip() != "[DONE]":
+                            yield f"data: {data_content}\n\n"
+        except (
+            requests.exceptions.ChunkedEncodingError,
+            requests.exceptions.ConnectionError,
+        ) as e:
+            # The upstream LiteLLM proxy closed the connection before sending the
+            # final chunk.  Log a warning and let the caller treat whatever was
+            # received so far as the complete response — do NOT raise so that
+            # _retry_with_backoff considers this attempt successful.
+            logger.warning(
+                f"[ChatCompletionStream] Stream ended prematurely (content may be "
+                f"complete): {type(e).__name__}: {e!s}"
+            )
 
         yield "data: [DONE]\n\n"
 

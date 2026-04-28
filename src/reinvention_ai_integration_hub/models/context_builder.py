@@ -12,7 +12,7 @@ add/remove/reorder sources in ``context_builder_config.json`` without code chang
 from __future__ import annotations
 
 from enum import Enum
-from typing import Any
+from typing import Any, Optional
 
 from pydantic import BaseModel, Field
 
@@ -124,11 +124,17 @@ class EnterpriseMemorySourceConfig(BaseModel):
 
 
 class ContextSourceConfig(BaseModel):
-    """One retrievable source (collection) in Enterprise Memory."""
+    """One retrievable source in the Context Builder.
+
+    Supports two modes:
+    - Enterprise Memory (EM) source: set ``enterprise_memory`` with connection config.
+    - Static source: set ``static_context`` with a plain-text string that is
+      returned directly as context without any network call.
+    """
 
     name: str = Field(
         ...,
-        description="Human-readable name for this source (e.g. 'method1').",
+        description="Human-readable name for this source (e.g. 'method1', 'GenWizardProxy').",
     )
     enabled: bool = Field(
         default=True,
@@ -162,7 +168,17 @@ class ContextSourceConfig(BaseModel):
             "methods into grouped phases/steps. Typical for Method One sources."
         ),
     )
-    enterprise_memory: EnterpriseMemorySourceConfig
+    enterprise_memory: Optional[EnterpriseMemorySourceConfig] = Field(
+        default=None,
+        description="EM connection config. Required for Enterprise Memory sources. Omit for static sources.",
+    )
+    static_context: Optional[str] = Field(
+        default=None,
+        description=(
+            "Static plain-text context returned directly without any network call. "
+            "Used for sources that supply their own fixed context (e.g. 'GenWizardProxy')."
+        ),
+    )
 
     model_config = {"populate_by_name": True}
 
@@ -241,6 +257,14 @@ class ContextBuilderConfig(BaseModel):
         },
         description="Method1 capability matcher configuration for pre-filtering queries before EM retrieval.",
     )
+    gen_wizard_proxy_capabilities: dict = Field(
+        default_factory=lambda: {
+            "enabled": False,
+            "require_capability_match": True,
+            "capabilities": []
+        },
+        description="GenWizardProxy capability matcher configuration for pre-filtering code/tech queries before routing to the static source.",
+    )
     retrieval_triggers: RetrievalTriggers = Field(
         default_factory=RetrievalTriggers,
         description="Per-phase on/off switches.",
@@ -305,6 +329,7 @@ class ContextBuildResult(BaseModel):
     source_name: str | None = None
     retrieval_failed: bool = False
     retrieval_failure_reason: str | None = None  # 'em_unreachable' | 'no_match'
+    conversation_title: str | None = None  # Pre-derived title for frontend display (GWP flows)
 
 
 class AskModeResult(BaseModel):

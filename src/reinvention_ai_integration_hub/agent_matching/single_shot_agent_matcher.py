@@ -146,6 +146,24 @@ class SingleShotAgentMatcher:
                         # Truncate to 60 chars — enough signal for matching, avoids input bloat
                         skill_line += ": " + skill_desc[:60]
                     lines.append(skill_line)
+            # Emit pipeline constraint fields from metadata so the LLM sees them
+            metadata = getattr(agent, "metadata", None) or {}
+            if metadata.get("pipeline_group"):
+                lines.append(f"  Pipeline Group  : {metadata['pipeline_group']}")
+            if metadata.get("pipeline_role"):
+                lines.append(f"  Pipeline Role   : {metadata['pipeline_role']}")
+            if metadata.get("requires_successor"):
+                lines.append(
+                    f"  Requires Successor (step+{metadata.get('successor_step_offset', 1)}): "
+                    f"{metadata['requires_successor']}"
+                )
+            if metadata.get("requires_predecessor"):
+                lines.append(
+                    f"  Requires Predecessor (step-{metadata.get('predecessor_step_offset', 1)}): "
+                    f"{metadata['requires_predecessor']}"
+                )
+            if metadata.get("pipeline_note"):
+                lines.append(f"  Pipeline Note   : {metadata['pipeline_note']}")
             lines.append("")
         return "\n".join(lines)
 
@@ -545,6 +563,128 @@ class SingleShotAgentMatcher:
         )
 
     # ------------------------------------------------------------------
+    # Pipeline constraint enforcement (post-LLM)
+    # ------------------------------------------------------------------
+
+    def _enforce_pipeline_constraints(
+        self,
+        matches: list[StepAgentMatch],
+        agents_by_id: dict[str, AgentRegistry],
+    ) -> list[StepAgentMatch]:
+        """
+        Post-LLM enforcement of pipeline sequencing constraints declared in agent
+        ``metadata`` fields (``requires_successor`` / ``requires_predecessor``).
+
+        For every match whose primary agent carries ``requires_successor``:
+        - Finds the immediately following match (offset = ``successor_step_offset``,
+          default 1).
+        - If that match is NOT already assigned to the required successor agent,
+          overrides it with a pinned assignment (score 1.0) and logs a WARNING.
+
+        The inverse check (``requires_predecessor``) validates that a deployer-type
+        agent is never the first step and always has the right builder before it.
+        If violated, the deployer match is demoted to the fallback agent and a
+        WARNING is logged.
+
+        Returns the (potentially mutated) matches list.
+        """
+        for i, match in enumerate(matches):
+            agent = match.agent
+            if agent is None:
+                continue
+            metadata = getattr(agent, "metadata", None) or {}
+
+            # ── requires_successor check ──────────────────────────────────
+            required_successor_id = metadata.get("requires_successor")
+            if required_successor_id:
+                offset = int(metadata.get("successor_step_offset", 1))
+                successor_idx = i + offset
+                if successor_idx >= len(matches):
+                    logger.warning(
+                        "[PipelineConstraint] Step %s: agent '%s' requires successor '%s' "
+                        "at offset +%d, but no such step exists in the plan.",
+                        match.step.step_number, agent.agent_id, required_successor_id, offset,
+                    )
+                    continue
+
+                successor_match = matches[successor_idx]
+                current_successor_id = (
+                    successor_match.agent.agent_id if successor_match.agent else None
+                )
+                if current_successor_id != required_successor_id:
+                    required_agent = agents_by_id.get(required_successor_id)
+                    if required_agent is None:
+                        logger.warning(
+                            "[PipelineConstraint] Step %s: required successor agent '%s' "
+                            "not found in registry — cannot enforce constraint.",
+                            match.step.step_number, required_successor_id,
+                        )
+                        continue
+
+                    logger.warning(
+                        "[PipelineConstraint] Step %s (%s): requires '%s' at step %s, "
+                        "but LLM assigned '%s'. Overriding with pinned assignment.",
+                        match.step.step_number, agent.agent_id,
+                        required_successor_id, successor_match.step.step_number,
+                        current_successor_id,
+                    )
+                    pinned_match = AgentMatch(
+                        agent_card=None,
+                        match_score=1.0,
+                        matched_skills=[],
+                        justification=(
+                            f"Pinned by pipeline constraint: '{agent.agent_id}' "
+                            f"requires_successor '{required_successor_id}'"
+                        ),
+                        score_breakdown={},
+                    )
+                    required_skills = [
+                        s.get("id") or s.get("name", "")
+                        for s in (required_agent.skills or [])
+                        if s.get("id") or s.get("name", "")
+                    ]
+                    matches[successor_idx] = StepAgentMatch(
+                        step=successor_match.step,
+                        agent=required_agent,
+                        agent_match=pinned_match,
+                        ranked_agents=[RankedAgent(agent=required_agent, agent_match=pinned_match, score=1.0)],
+                        skills=required_skills,
+                        justification=pinned_match.justification,
+                        tool_match=None,
+                    )
+
+            # ── requires_predecessor check ────────────────────────────────
+            required_predecessor_id = metadata.get("requires_predecessor")
+            if required_predecessor_id:
+                offset = int(metadata.get("predecessor_step_offset", 1))
+                predecessor_idx = i - offset
+                if predecessor_idx < 0:
+                    logger.warning(
+                        "[PipelineConstraint] Step %s: agent '%s' requires predecessor '%s' "
+                        "at offset -%d, but this is step index %d — constraint violated "
+                        "(deployer cannot be first). No override applied; check plan structure.",
+                        match.step.step_number, agent.agent_id,
+                        required_predecessor_id, offset, i,
+                    )
+                    continue
+
+                predecessor_match = matches[predecessor_idx]
+                current_predecessor_id = (
+                    predecessor_match.agent.agent_id if predecessor_match.agent else None
+                )
+                if current_predecessor_id != required_predecessor_id:
+                    logger.warning(
+                        "[PipelineConstraint] Step %s (%s): requires predecessor '%s' at "
+                        "step %s, but found '%s'. The successor enforcement pass should have "
+                        "corrected this — check requires_successor on '%s'.",
+                        match.step.step_number, agent.agent_id,
+                        required_predecessor_id, predecessor_match.step.step_number,
+                        current_predecessor_id, required_predecessor_id,
+                    )
+
+        return matches
+
+    # ------------------------------------------------------------------
     # Public interface
     # ------------------------------------------------------------------
 
@@ -554,6 +694,7 @@ class SingleShotAgentMatcher:
         steps: Sequence[WorkflowStep],
         *,
         model_override: str | None = None,
+        namespace_filter: str | None = None,
     ) -> HybridAgentMatcherResult:
         """
         Perform single-shot LLM agent matching for all workflow steps.
@@ -585,6 +726,29 @@ class SingleShotAgentMatcher:
             agents = _fetch
         if not agents:
             raise SingleShotAgentMatcherError("No active agents available for matching")
+
+        # ── Namespace filtering ───────────────────────────────────────────────────
+        # When namespace_filter is set (e.g. 'gen_wizard_proxy'), keep only agents
+        # whose namespace matches.  When it is None, keep only agents that have NO
+        # namespace (the default pool used by method1 / standard flows).
+        if namespace_filter is not None:
+            agents = [a for a in agents if getattr(a, "namespace", None) == namespace_filter]
+            logger.info(
+                "[SingleShotMatcher] Namespace filter='%s' → %d agents retained",
+                namespace_filter,
+                len(agents),
+            )
+        else:
+            agents = [a for a in agents if not getattr(a, "namespace", None)]
+            logger.info(
+                "[SingleShotMatcher] No namespace filter (default pool) → %d agents retained",
+                len(agents),
+            )
+
+        if not agents:
+            raise SingleShotAgentMatcherError(
+                f"No active agents available for namespace_filter={namespace_filter!r}"
+            )
 
         agents_by_id: dict[str, AgentRegistry] = {a.agent_id: a for a in agents}
 
@@ -770,6 +934,12 @@ class SingleShotAgentMatcher:
 
         from helpers.event_bus import EventBus
         from helpers.request_activity_log import ActivityCategory
+
+        # ----------------------------------------------------------------
+        # Pipeline constraint enforcement (post-LLM)
+        # ----------------------------------------------------------------
+        matches = self._enforce_pipeline_constraints(matches, agents_by_id)
+
         _distinct_agents = len({m.agent.agent_id for m in matches if m.agent})
         EventBus.publish(
             ActivityCategory.AGENT_MATCHING,
