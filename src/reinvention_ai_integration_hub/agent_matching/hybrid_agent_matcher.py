@@ -103,6 +103,44 @@ class HybridAgentMatcher:
                         }
         return list(skills_map.values())
 
+    @staticmethod
+    def _apply_agent_exclusions(
+        agents: Sequence[AgentRegistry], tenant_config
+    ) -> list[AgentRegistry]:
+        """Filter excluded agents from the candidate pool before matching."""
+        excluded_ids = {
+            (aid or "").strip()
+            for aid in getattr(tenant_config, "excluded_agent_ids", []) or []
+            if (aid or "").strip()
+        }
+        excluded_names = {
+            (name or "").strip().lower()
+            for name in getattr(tenant_config, "excluded_agent_names", []) or []
+            if (name or "").strip()
+        }
+
+        if not excluded_ids and not excluded_names:
+            return list(agents)
+
+        filtered_agents: list[AgentRegistry] = []
+        excluded_matches: list[str] = []
+        for agent in agents:
+            agent_id = (agent.agent_id or "").strip()
+            agent_name = (agent.agent_name or "").strip()
+            if agent_id in excluded_ids or agent_name.lower() in excluded_names:
+                excluded_matches.append(f"{agent_id}:{agent_name}")
+                continue
+            filtered_agents.append(agent)
+
+        if excluded_matches:
+            logger.info(
+                "[HybridMatcher] Excluded %d agent(s) via tenant exclusion list: %s",
+                len(excluded_matches),
+                ", ".join(excluded_matches),
+            )
+
+        return filtered_agents
+
     async def _infer_skills_with_llm(
         self,
         steps: Sequence[WorkflowStep],
@@ -407,15 +445,18 @@ class HybridAgentMatcher:
         Returns:
             HybridAgentMatcherResult with matches and diagnostics
         """
-        # Get active agents
-        agents = self._agent_service.get_all_agents(active_only=True)
-        if not agents:
-            raise HybridAgentMatcherError("No active agents available for matching")
-
-        # Get tenant config
+        # Get tenant config first (used by exclusion/fallback controls)
         tenant_config = self._tenant_repo.get_tenant_config(tenant_id)
         if not tenant_config:
             raise HybridAgentMatcherError(f"Tenant not found: {tenant_id}")
+
+        # Get active agents
+        agents = self._agent_service.get_all_agents(active_only=True)
+        agents = self._apply_agent_exclusions(agents, tenant_config)
+        if not agents:
+            raise HybridAgentMatcherError(
+                "No active agents available for matching after applying exclusion list"
+            )
 
         # Extract all unique skills
         all_skills = self._get_all_skills(agents)

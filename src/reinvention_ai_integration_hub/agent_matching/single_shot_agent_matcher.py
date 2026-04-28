@@ -112,6 +112,44 @@ class SingleShotAgentMatcher:
         self._tenant_repo = tenant_repository or TenantConfigRepository()
         self.model_name = model_name or os.getenv("AGENT_MATCHING_MODEL", "sonnet-4-5")
 
+    @staticmethod
+    def _apply_agent_exclusions(
+        agents: Sequence[AgentRegistry], tenant_config
+    ) -> list[AgentRegistry]:
+        """Filter excluded agents from the candidate pool before matching."""
+        excluded_ids = {
+            (aid or "").strip()
+            for aid in getattr(tenant_config, "excluded_agent_ids", []) or []
+            if (aid or "").strip()
+        }
+        excluded_names = {
+            (name or "").strip().lower()
+            for name in getattr(tenant_config, "excluded_agent_names", []) or []
+            if (name or "").strip()
+        }
+
+        if not excluded_ids and not excluded_names:
+            return list(agents)
+
+        filtered_agents: list[AgentRegistry] = []
+        excluded_matches: list[str] = []
+        for agent in agents:
+            agent_id = (agent.agent_id or "").strip()
+            agent_name = (agent.agent_name or "").strip()
+            if agent_id in excluded_ids or agent_name.lower() in excluded_names:
+                excluded_matches.append(f"{agent_id}:{agent_name}")
+                continue
+            filtered_agents.append(agent)
+
+        if excluded_matches:
+            logger.info(
+                "[SingleShotMatcher] Excluded %d agent(s) via tenant exclusion list: %s",
+                len(excluded_matches),
+                ", ".join(excluded_matches),
+            )
+
+        return filtered_agents
+
     # ------------------------------------------------------------------
     # Prompt builders
     # ------------------------------------------------------------------
@@ -575,6 +613,11 @@ class SingleShotAgentMatcher:
         if model_override:
             self.model_name = model_override
 
+        # Load tenant config up-front (required for exclusion/fallback controls)
+        tenant_config = self._tenant_repo.get_tenant_config(tenant_id)
+        if not tenant_config:
+            raise SingleShotAgentMatcherError(f"Tenant not found: {tenant_id}")
+
         # Load active agents — supports both async (LiteLLMAgentSource) and
         # sync (AgentRegistryService) sources via inspect.iscoroutinefunction.
         import inspect
@@ -583,8 +626,12 @@ class SingleShotAgentMatcher:
             agents = await _fetch
         else:
             agents = _fetch
+
+        agents = self._apply_agent_exclusions(agents, tenant_config)
         if not agents:
-            raise SingleShotAgentMatcherError("No active agents available for matching")
+            raise SingleShotAgentMatcherError(
+                "No active agents available for matching after applying exclusion list"
+            )
 
         agents_by_id: dict[str, AgentRegistry] = {a.agent_id: a for a in agents}
 
@@ -623,11 +670,6 @@ class SingleShotAgentMatcher:
             len(agents),
             len(mcp_tools),
         )
-
-        # Load tenant config
-        tenant_config = self._tenant_repo.get_tenant_config(tenant_id)
-        if not tenant_config:
-            raise SingleShotAgentMatcherError(f"Tenant not found: {tenant_id}")
 
         max_secondary = getattr(tenant_config, "max_secondary_agents", 3)
         include_secondary = getattr(tenant_config, "enable_secondary_agents", True)

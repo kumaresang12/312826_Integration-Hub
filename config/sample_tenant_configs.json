@@ -11,6 +11,16 @@
     "fallback_agent_id": "orchestrator-001",
     "enable_secondary_agents": true,
     "max_secondary_agents": 3,
+    "excluded_agent_ids": [
+      "codebuilder-009",
+      "deployer-010",
+      "brandalyzer-012"
+    ],
+    "excluded_agent_names": [
+      "Code Builder",
+      "Deployer",
+      "BRD Analyzer Agent"
+    ],
     "allowed_models": [
       "bedrock-claude-haiku-4-5",
       "bedrock-claude-sonnet-3-7",
