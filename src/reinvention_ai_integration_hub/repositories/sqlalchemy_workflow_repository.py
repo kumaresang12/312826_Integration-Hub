@@ -16,7 +16,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.exc import NoResultFound
 from sqlalchemy.orm import declarative_base, sessionmaker
 
-from reinvention_ai_integration_hub.models.planning import Plan, Workflow
+from reinvention_ai_integration_hub.models.planning import Plan, Workflow, WorkflowType
 
 Base = declarative_base()
 
@@ -28,6 +28,7 @@ class WorkflowORM(Base):
     tenant_id = Column(String(100), nullable=False)
     goal = Column(Text, nullable=False)
     state = Column(String(50), nullable=False)
+    workflow_type = Column(String(50), nullable=False, default="STANDARD")
     plan = Column(JSONB, nullable=True)
     pending_questions_xml = Column(Text, nullable=True)
     clarification_answers = Column(Text, nullable=True)
@@ -85,6 +86,12 @@ class SQLAlchemyWorkflowRepository:
             plan_obj = payload_serialized.get("plan")
             exec_payload_obj = payload_serialized.get("execution_payload")
 
+            _workflow_type_val = (
+                workflow.workflow_type.value
+                if hasattr(workflow.workflow_type, "value")
+                else str(workflow.workflow_type)
+            )
+
             if obj is None:
                 obj = WorkflowORM(
                     id=workflow.id,
@@ -95,6 +102,7 @@ class SQLAlchemyWorkflowRepository:
                         if hasattr(workflow.state, "value")
                         else str(workflow.state)
                     ),
+                    workflow_type=_workflow_type_val,
                     plan=plan_obj,
                     pending_questions_xml=workflow.pending_questions_xml,
                     clarification_answers=workflow.clarification_answers,
@@ -114,6 +122,7 @@ class SQLAlchemyWorkflowRepository:
                     if hasattr(workflow.state, "value")
                     else str(workflow.state)
                 )
+                obj.workflow_type = _workflow_type_val
                 obj.plan = plan_obj
                 obj.pending_questions_xml = workflow.pending_questions_xml
                 obj.clarification_answers = workflow.clarification_answers
@@ -146,6 +155,7 @@ class SQLAlchemyWorkflowRepository:
                     "tenant_id": obj.tenant_id,
                     "goal": obj.goal,
                     "state": obj.state,
+                    "workflow_type": getattr(obj, "workflow_type", None) or WorkflowType.STANDARD,
                     "plan": obj.plan,
                     "pending_questions_xml": obj.pending_questions_xml,
                     "clarification_answers": obj.clarification_answers,

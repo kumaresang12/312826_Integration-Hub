@@ -19,6 +19,14 @@ class TenantConfig(BaseModel):
     # Secondary agents configuration (RIAI-A2A)
     enable_secondary_agents: bool = Field(default=True, description="Include secondary agent options in workflow matches")
     max_secondary_agents: int = Field(default=3, description="Maximum number of secondary agents to include per step")
+    excluded_agent_ids: List[str] = Field(
+        default_factory=list,
+        description="Agent IDs excluded from matching (never considered as primary/secondary)",
+    )
+    excluded_agent_names: List[str] = Field(
+        default_factory=list,
+        description="Agent names excluded from matching (case-insensitive)",
+    )
 
     # Agentic workflow settings (RIAI-937)
     max_agentic_iterations: int = Field(

@@ -37,6 +37,45 @@ name, description, and prerequisites using the following weighted priorities:
 ## WORKFLOW STEPS
 {steps}
 
+## SPECIAL AGENT RULES — GEN WIZARD PROXY PIPELINE
+
+When the available agents include the four GenWizardProxy pipeline agents
+(`planner-gwp-001`, `codegen-gwp-002`, `builder-gwp-003`, `tester-gwp-004`),
+apply the following assignment rules **instead of general scoring**:
+
+### planner-gwp-001 — GenWizard Planner
+- **When to assign**: Any step whose purpose is analysis, planning, blueprint creation,
+  dependency mapping, spec generation, or migration strategy.
+  Trigger phrases: "analyse", "analyze", "assess", "plan", "blueprint", "strategy",
+  "map dependencies", "identify", "spec", "specification", "architecture document",
+  "migration plan", "produce spec", "document the approach".
+- **Assignment rule**: MUST be ranked first (score ≥ 0.95) for matching steps.
+
+### codegen-gwp-002 — GenWizard CodeGen
+- **When to assign**: Any step whose purpose is code generation, code migration,
+  codebase transformation, scaffolding, or feature implementation.
+  Trigger phrases: "generate code", "migrate the codebase", "scaffold", "implement",
+  "code transformation", "produce migrated output", "refactor", "write the code",
+  "build from scratch", "create the application", "enhancements", "evolve the code".
+- **Assignment rule**: MUST be ranked first (score ≥ 0.95) for matching steps.
+
+### builder-gwp-003 — GenWizard Builder
+- **When to assign**: Any step whose purpose is containerisation, packaging, or deployment.
+  Trigger phrases: "containerise", "package into a Docker container", "build a Docker image",
+  "docker-compose", "deploy to", "build and deploy", "deployed service endpoint",
+  "return the live endpoint URL", "push to registry", "kubernetes", "helm".
+- **Assignment rule**: MUST be ranked first (score ≥ 0.95) for matching steps.
+
+### tester-gwp-004 — GenWizard Tester
+- **When to assign**: Any step whose purpose is testing, validation, quality assurance,
+  or verification of a deployed application.
+  Trigger phrases: "test", "validate", "verify", "quality assurance", "run tests",
+  "integration tests", "end-to-end tests", "acceptance criteria", "benchmark",
+  "performance test", "smoke test", "regression".
+- **Assignment rule**: MUST be ranked first (score ≥ 0.95) for matching steps.
+
+---
+
 ## INSTRUCTIONS
 - For EACH step, output ONE of two patterns:
   - If a tool is the best fit: set `"type": "tool"` and include a `"tool"` object.

@@ -481,6 +481,110 @@ class ConversationIntentDetector:
             return {"decision": "rejected", "comment": message.strip()}
         return None
 
+    async def is_genwizard_proxy_query(
+        self, user_message: str, tenant_config=None
+    ) -> bool:
+        """Detect whether the user message is a GenWizardProxy task.
+
+        Covers: code migration, greenfield development, enhancements/feature
+        additions, refactoring, containerisation, and CI/CD setup — i.e. any
+        task that should be handled by the GenWizardProxy pipeline.
+
+        Makes a single cheap LLM call (max 5 tokens) that returns 'yes' or 'no'.
+        Falls back to a minimal token-based heuristic if the LLM is unavailable.
+
+        Args:
+            user_message: The raw user message text to classify.
+            tenant_config: Tenant configuration for LLM access.
+
+        Returns:
+            True  — message is a concrete software build/migrate/enhance request.
+            False — anything else (general chat, mixed M1 query, etc.).
+        """
+        if not user_message or not user_message.strip():
+            return False
+
+        if tenant_config:
+            try:
+                _classifier_req = ChatCompletionRequest(
+                    model=os.getenv("CHAT_MODEL", "bedrock-claude-3-5-sonnet"),
+                    messages=[
+                        ChatMessage(
+                            role="system",
+                            content=(
+                                "You classify user messages for a software engineering assistant.\n\n"
+                                "Answer YES when the user is making a concrete software engineering request in any of these categories:\n"
+                                "- CODE MIGRATION: moving a codebase from one language, framework, or platform to another\n"
+                                "- GREENFIELD: building a new application or service from scratch\n"
+                                "- ENHANCEMENT: adding a feature, capability, or module to an existing system\n"
+                                "- REFACTORING: restructuring or modernising existing code\n"
+                                "- CONTAINERISATION / DEPLOYMENT: packaging or deploying an application\n"
+                                "- CI/CD / API / DATABASE: setting up pipelines, APIs, or database schemas\n\n"
+                                "Answer NO for everything else, including:\n"
+                                "- Capability questions: 'Can you help me with migration?', 'What can you build?'\n"
+                                "- Vague interest: 'I need help with some code', 'I want to migrate something'\n"
+                                "- Greetings or small talk\n"
+                                "- Questions about IT operations, ERP, CRM, cloud infra, managed services\n\n"
+                                "Examples:\n"
+                                "  'Migrate this Java Spring Boot app to Python FastAPI' → YES\n"
+                                "  'Convert our Angular codebase to React' → YES\n"
+                                "  'Add surround view monitoring to our existing driver monitoring system' → YES\n"
+                                "  'Build a new FastAPI microservice for authentication' → YES\n"
+                                "  'Containerise this Node.js app with Docker and deploy it' → YES\n"
+                                "  'Add OAuth2 support to our existing Python service' → YES\n"
+                                "  'I want to migrate my React workspace to Python' → YES\n"
+                                "  'Can you help me with code migration?' → NO\n"
+                                "  'I want to migrate something' → NO\n"
+                                "  'I need to do some code work' → NO\n"
+                                "  'Help me manage my cloud infrastructure' → NO\n\n"
+                                "Reply with one word: yes or no."
+                            ),
+                        ),
+                        ChatMessage(role="user", content=user_message),
+                    ],
+                    temperature=0.0,
+                    max_tokens=5,
+                    stream=False,
+                )
+                _connector = MCPConnector(
+                    tenant_config=tenant_config,
+                    include_mcp_tools=False,
+                )
+                _resp = await _connector.chat_completion(_classifier_req)
+                if _resp and _resp.choices:
+                    word = (_resp.choices[0].message.content or "").strip().lower()
+                    result = word.startswith("yes")
+                    logger.info(
+                        "[GENWIZARD_PROXY_INTENT] LLM classified: %s (raw=%r)",
+                        "yes" if result else "no",
+                        word,
+                    )
+                    return result
+            except Exception as _e:
+                logger.warning(
+                    "[GENWIZARD_PROXY_INTENT] LLM classification failed — falling back to safety net: %s",
+                    _e,
+                )
+
+        # ── Slim safety-net fallback (LLM unavailable) ──────────────────────
+        _tokens = set(re.findall(r"[a-z0-9_']+", user_message.lower()))
+        _MIGRATE_TOKENS = {
+            "migrate", "migration", "migrating", "port", "porting",
+            "convert", "converting", "conversion", "refactor", "rewrite",
+            "transpile", "translate",
+            # enhancements / greenfield
+            "implement", "add", "build", "create", "develop", "generate",
+            "scaffold", "containerise", "containerize", "deploy", "dockerise",
+            "dockerize", "enhancement", "feature", "greenfield",
+        }
+        result = bool(_tokens & _MIGRATE_TOKENS)
+        logger.info(
+            "[GENWIZARD_PROXY_INTENT] Safety-net fallback: %s (tokens matched: %r)",
+            "yes" if result else "no",
+            _tokens & _MIGRATE_TOKENS,
+        )
+        return result
+
     def is_journey_approach_selection(self, request: ChatCompletionRequest) -> bool:
         """
         Detect if the latest message is a Journey Approach form submission.
