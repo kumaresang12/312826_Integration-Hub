@@ -2051,35 +2051,55 @@ class JourneyBuilderService:
                 #   - Soft failures (no matching sa_plan)     → [EM_NO_MATCH]
                 # Non-Method1 context-gathering flow has been removed.
                 _em_signal: str | None = None
+                _not_entitled: bool = False
                 if _journey_phase == JourneyPhase.INDICATIVE_JOURNEY and _context_result is not None:
                     if _context_result.retrieval_failed:
-                        # Tenant is not entitled to the matched source — hard 403, no LLM call.
-                        if _context_result.retrieval_failure_reason == "not_entitled":
-                            raise HTTPException(
-                                status_code=403,
-                                detail=(
-                                    "This request requires a capability that is not available "
-                                    "for your current client engagement. Contact your engagement "
-                                    "lead to request access."
-                                ),
+                        reason = _context_result.retrieval_failure_reason
+                        if reason == "not_entitled":
+                            # Capability matched but tenant not licensed — signal via SSE, not raise.
+                            # (raise HTTPException inside a streaming generator crashes because
+                            # HTTP 200 + text/event-stream headers are already committed.)
+                            _not_entitled = True
+                        elif reason == "generic_query":
+                            # GENERIC query — LLM should answer from the injected client_context
+                            # system message. Skip signal injection entirely.
+                            logger.info(
+                                "[CONTEXT_BUILDER] Generic query — skipping EM signal, LLM answers from client context"
                             )
-                        _em_signal = (
-                            "[EM_UNAVAILABLE]"
-                            if _context_result.retrieval_failure_reason == "em_unreachable"
-                            else "[EM_NO_MATCH]"
-                        )
-                        logger.warning(
-                            "[CONTEXT_BUILDER] EM retrieval failed for indicative_journey "
-                            "(reason=%s) — injecting %s signal",
-                            _context_result.retrieval_failure_reason,
-                            _em_signal,
-                        )
+                        else:
+                            _em_signal = (
+                                "[EM_UNAVAILABLE]"
+                                if reason == "em_unreachable"
+                                else "[EM_NO_MATCH]"
+                            )
+                            logger.warning(
+                                "[CONTEXT_BUILDER] EM retrieval failed for indicative_journey "
+                                "(reason=%s) — injecting %s signal",
+                                reason,
+                                _em_signal,
+                            )
                     elif _context_result.method_one_retrieval and not _context_result.has_sa_plan:
                         _em_signal = "[EM_NO_MATCH]"
                         logger.warning(
                             "[CONTEXT_BUILDER] Method1 returned no sa_plan for indicative_journey "
                             "— injecting [EM_NO_MATCH] (non-Method1 flow is disabled)"
                         )
+
+                if _not_entitled:
+                    # Capability matched but tenant not licensed for this source.
+                    # Emit as a content SSE event so Canvas renders it as a normal
+                    # assistant bubble — same UX pattern as [EM_NO_MATCH] responses.
+                    logger.warning(
+                        "[CONTEXT_BUILDER] Tenant not entitled to matched capability — emitting graceful content response"
+                    )
+                    _entitlement_msg = (
+                        "I'm sorry, but this capability is not available for your current client engagement. "
+                        "The requested functionality requires access that has not been provisioned for this engagement. "
+                        "Please contact your engagement lead to request access, or try a different type of request."
+                    )
+                    yield f"data: {json.dumps({'type': 'content', 'content': _entitlement_msg})}\n\n"
+                    yield "data: [DONE]\n\n"
+                    return
 
                 if _em_signal is not None:
                     # Load skill first, THEN inject signal so it appears AFTER the 56K skill content

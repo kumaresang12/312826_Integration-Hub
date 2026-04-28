@@ -498,10 +498,12 @@ Respond with ONLY one word: MATCH or NO_MATCH
                     search_query = latest_message
             elif latest_message and not await self._is_technical_query(latest_message, tenant_config):
                 logger.info(
-                    "[CONTEXT_BUILDER] Generic query detected — skipping Method1 for indicative_journey: %s",
+                    "[CONTEXT_BUILDER] Generic query detected — skipping retrieval, letting LLM answer from client context: %s",
                     latest_message[:120],
                 )
-                return ContextBuildResult(retrieval_failed=True, retrieval_failure_reason="no_match")
+                # Use "generic_query" reason so journey_builder skips [EM_NO_MATCH] signal
+                # and lets the LLM respond freely from the injected client_context system message.
+                return ContextBuildResult(retrieval_failed=True, retrieval_failure_reason="generic_query")
             
             # Check if query matches Method1 capabilities before calling EM sources.
             # If it does NOT match, remove EM-backed sources from the list so the
