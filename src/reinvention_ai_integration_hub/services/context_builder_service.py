@@ -613,6 +613,10 @@ Respond with ONLY one word: MATCH or NO_MATCH
                     selected_sa = result.selected_sa
                     sa_plan = result.sa_plan
                     break
+            elif source_name is None and result.source_name:
+                # Capture the first non-Method1 source name (e.g. GenWizardProxy)
+                # so callers can detect which pipeline context was actually used.
+                source_name = result.source_name
 
         # Derive a conversation title for GenWizardProxy flows from the synthesised
         # step names. Step 2 (code-gen/migration) is the most descriptive.

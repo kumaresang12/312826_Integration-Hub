@@ -28,6 +28,7 @@ from core.workflow_state_machine import InvalidTransitionError
 
 # Import executor components
 from executor.execution_orchestrator import ExecutionOrchestrator
+from executor.genwizard_executor_service import GenwizardExecutorService
 from executor.temporal import TemporalExecutionStreamHelper
 from fastapi import HTTPException
 from helpers.claude_skill_loader import load_journey_builder_skill
@@ -142,7 +143,8 @@ class JourneyBuilderService:
         self.tenant_repo = TenantConfigRepository()
         self.document_service = get_document_retrieval_service()
         # Initialize executor for streaming step events
-        self.execution_helper = None  # Will be initialized per tenant
+        self.execution_helper = None  # Will be initialized per tenant (standard M1 flows)
+        self.gwp_execution_helper = None  # Will be initialized per tenant (GENWIZARD_PROXY flows)
         # Initialize workflow matching service for agent assignment
         self.workflow_matching_service = WorkflowMatchingService()
 
@@ -979,21 +981,37 @@ class JourneyBuilderService:
                                             f"Using Temporal executor for tenant: {tenant_id}"
                                         )
                                     else:
-                                        if (
-                                            not self.execution_helper
-                                            or self.execution_helper.tenant_id
-                                            != tenant_id
-                                        ):
-                                            self.execution_helper = (
-                                                ExecutionOrchestrator(
+                                        if wf.workflow_type == WorkflowType.GENWIZARD_PROXY:
+                                            # ── GWP pipeline executor ────────────────────────────
+                                            if (
+                                                not self.gwp_execution_helper
+                                                or self.gwp_execution_helper.tenant_id != tenant_id
+                                            ):
+                                                self.gwp_execution_helper = GenwizardExecutorService(
                                                     tenant_config=tenant_config,
                                                     tenant_id=tenant_id,
                                                 )
+                                            helper = self.gwp_execution_helper
+                                            logger.info(
+                                                "[GWP_EXECUTOR] Using GenwizardExecutorService "
+                                                "for tenant: %s, workflow: %s",
+                                                tenant_id,
+                                                wf.id,
                                             )
-                                        helper = self.execution_helper
-                                        logger.info(
-                                            f"Using local executor for tenant: {tenant_id}"
-                                        )
+                                        else:
+                                            # ── Standard M1 local executor ───────────────────────
+                                            if (
+                                                not self.execution_helper
+                                                or self.execution_helper.tenant_id != tenant_id
+                                            ):
+                                                self.execution_helper = ExecutionOrchestrator(
+                                                    tenant_config=tenant_config,
+                                                    tenant_id=tenant_id,
+                                                )
+                                            helper = self.execution_helper
+                                            logger.info(
+                                                f"Using local executor for tenant: {tenant_id}"
+                                            )
 
                                     # ── Initialise journey tracking for this run ──────────────
                                     _payload_step_count = len(
