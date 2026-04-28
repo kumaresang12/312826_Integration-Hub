@@ -65,6 +65,7 @@ CREATE TABLE IF NOT EXISTS agent_registry (
     provider VARCHAR(100) NOT NULL,               -- Provider: 'aws_bedrock', 'azure_ai_foundry', 'vertex_ai', 'langgraph', 'crewai'
     url VARCHAR(500),                             -- Agent URL for direct access
     protocol_version VARCHAR(50),                 -- Protocol version (e.g., '1.0')
+    namespace VARCHAR(100),                       -- Agent namespace for grouping (e.g., 'gen_wizard_proxy'). NULL = default pool.
     
     -- Agent Card (A2A Protocol)
     -- Based on: https://github.com/google/A2A agent card specification
@@ -138,6 +139,7 @@ CREATE TABLE IF NOT EXISTS workflows (
     tenant_id VARCHAR(100) NOT NULL,
     goal TEXT NOT NULL,
     state VARCHAR(50) NOT NULL,
+    workflow_type VARCHAR(50) NOT NULL DEFAULT 'STANDARD',
     plan JSONB,
     pending_questions_xml TEXT,
     clarification_answers TEXT,

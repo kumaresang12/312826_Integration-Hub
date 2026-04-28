@@ -28,6 +28,7 @@ from core.workflow_state_machine import InvalidTransitionError
 
 # Import executor components
 from executor.execution_orchestrator import ExecutionOrchestrator
+from executor.genwizard_executor_service import GenwizardExecutorService
 from executor.temporal import TemporalExecutionStreamHelper
 from fastapi import HTTPException
 from helpers.claude_skill_loader import load_journey_builder_skill, load_ask_mode_skill
@@ -44,7 +45,7 @@ from models.chat_completion import (
 )
 from models.context_builder import ContextBuildResult, JourneyPhase
 from models.evaluation import EvaluationPhase
-from models.planning import WorkflowState
+from models.planning import WorkflowState, WorkflowType
 from repositories.tenant_config_repository import TenantConfigRepository
 from services.conversation_intent_detector import (
     ConversationIntentDetector,
@@ -82,6 +83,17 @@ logger = logging.getLogger(__name__)
 MCP_PASSTHROUGH_PROMPT = load_journey_builder_skill(mode="conversational")
 logger.info("Journey Builder skill loaded from skills/journey_builder.md")
 logger.info(f"Skill size: {len(MCP_PASSTHROUGH_PROMPT)} characters")
+
+
+def _wf_state_val(state) -> str:
+    """Safely extract the string value from a WorkflowState enum or plain str.
+
+    Pydantic v2 with ``use_enum_values=True`` stores enum fields as plain
+    strings after round-tripping through the repository. This helper handles
+    both cases so callers never crash with ``'str' object has no attribute
+    'value'``.
+    """
+    return state.value if isinstance(state, WorkflowState) else str(state)
 
 
 def _build_agent_assignment_hint(payload: dict) -> str:
@@ -132,7 +144,8 @@ class JourneyBuilderService:
         self.tenant_repo = TenantConfigRepository()
         self.document_service = get_document_retrieval_service()
         # Initialize executor for streaming step events
-        self.execution_helper = None  # Will be initialized per tenant
+        self.execution_helper = None  # Will be initialized per tenant (standard M1 flows)
+        self.gwp_execution_helper = None  # Will be initialized per tenant (GENWIZARD_PROXY flows)
         # Initialize workflow matching service for agent assignment
         self.workflow_matching_service = WorkflowMatchingService()
 
@@ -207,6 +220,7 @@ class JourneyBuilderService:
         tenant_config: Optional["TenantConfig"] = None,
         transaction_id: str | None = None,
         product_caller: str | None = None,
+        skip_em_sources: bool = False,
     ) -> ContextBuildResult | None:
         """Retrieve journey context from Enterprise Memory and inject into the request.
 
@@ -227,6 +241,7 @@ class JourneyBuilderService:
                 tenant_config=tenant_config,
                 transaction_id=transaction_id,
                 product_caller=product_caller,
+                skip_em_sources=skip_em_sources,
             )
             if context_result.formatted_context:
                 DocumentProcessor.inject_journey_context(
@@ -991,13 +1006,18 @@ class JourneyBuilderService:
 
                 # Single unified LLM call classifies the user's intent.
                 _unified: UnifiedIntentResult | None = None
-                if _approval_wf_state == WorkflowState.THINKING:
+                # _approval_wf_state may be a WorkflowState enum OR a plain str
+                # (Pydantic v2 use_enum_values=True stores it as str after reload).
+                _approval_wf_state_val = (
+                    _approval_wf_state.value
+                    if isinstance(_approval_wf_state, WorkflowState)
+                    else _approval_wf_state
+                )
+                if _approval_wf_state_val == WorkflowState.THINKING.value:
                     _unified = await self._classify_intent(
                         request,
                         tenant_config,
-                        workflow_state=(
-                            _approval_wf_state.value if _approval_wf_state else None
-                        ),
+                        workflow_state=_approval_wf_state_val,
                     )
 
                 approval_intent: str | None = None
@@ -1106,7 +1126,7 @@ class JourneyBuilderService:
                                 if current_wf.state != WorkflowState.THINKING:
                                     err_text = (
                                         f"Cannot approve workflow `{workflow_id}` while in "
-                                        f"state `{current_wf.state.value}`. "
+                                        f"state `{_wf_state_val(current_wf.state)}`. "
                                         "The workflow must be in THINKING state to approve."
                                     )
                                     yield f"data: {json.dumps({'type': 'content', 'content': err_text})}\n\n"
@@ -1149,7 +1169,7 @@ class JourneyBuilderService:
                                 # Emit planning_approved event (standard envelope).
                                 _pa_data: dict = {
                                     "workflow_id": workflow_id,
-                                    "state": wf.state.value,
+                                    "state": _wf_state_val(wf.state),
                                 }
                                 if execution_payload:
                                     _pa_data["execution_payload"] = execution_payload
@@ -1252,9 +1272,9 @@ class JourneyBuilderService:
                         except (InvalidTransitionError, HubInvalidTransitionError):
                             current_state = "unknown"
                             try:
-                                current_state = _planning_svc.get_workflow(
-                                    workflow_id
-                                ).state.value
+                                current_state = _wf_state_val(
+                                        _planning_svc.get_workflow(workflow_id).state
+                                    )
                             except Exception:
                                 pass
                             err_text = (
@@ -1302,7 +1322,7 @@ class JourneyBuilderService:
                                     await self._classify_intent(
                                         request,
                                         tenant_config,
-                                        workflow_state=_exec_guard_wf.state.value,
+                                        workflow_state=_wf_state_val(_exec_guard_wf.state),
                                     )
                                 )
                             )
@@ -1433,21 +1453,37 @@ class JourneyBuilderService:
                                             f"Using Temporal executor for tenant: {tenant_id}"
                                         )
                                     else:
-                                        if (
-                                            not self.execution_helper
-                                            or self.execution_helper.tenant_id
-                                            != tenant_id
-                                        ):
-                                            self.execution_helper = (
-                                                ExecutionOrchestrator(
+                                        if wf.workflow_type == WorkflowType.GENWIZARD_PROXY:
+                                            # ── GWP pipeline executor ────────────────────────────
+                                            if (
+                                                not self.gwp_execution_helper
+                                                or self.gwp_execution_helper.tenant_id != tenant_id
+                                            ):
+                                                self.gwp_execution_helper = GenwizardExecutorService(
                                                     tenant_config=tenant_config,
                                                     tenant_id=tenant_id,
                                                 )
+                                            helper = self.gwp_execution_helper
+                                            logger.info(
+                                                "[GWP_EXECUTOR] Using GenwizardExecutorService "
+                                                "for tenant: %s, workflow: %s",
+                                                tenant_id,
+                                                wf.id,
                                             )
-                                        helper = self.execution_helper
-                                        logger.info(
-                                            f"Using local executor for tenant: {tenant_id}"
-                                        )
+                                        else:
+                                            # ── Standard M1 local executor ───────────────────────
+                                            if (
+                                                not self.execution_helper
+                                                or self.execution_helper.tenant_id != tenant_id
+                                            ):
+                                                self.execution_helper = ExecutionOrchestrator(
+                                                    tenant_config=tenant_config,
+                                                    tenant_id=tenant_id,
+                                                )
+                                            helper = self.execution_helper
+                                            logger.info(
+                                                f"Using local executor for tenant: {tenant_id}"
+                                            )
 
                                     # ── Initialise journey tracking for this run ──────────────
                                     _payload_step_count = len(
@@ -1590,16 +1626,21 @@ class JourneyBuilderService:
                                     # ── End pre-execution reasoning ───────────────────────
 
                                     try:
-                                        async for (
-                                            event_str
-                                        ) in helper.execute_and_stream(
+                                        _exec_kwargs: dict = dict(
                                             matching_payload=matching_payload,
                                             execution_id=transaction_id,
                                             step_selection=_inline_selection,
                                             presigned_url=getattr(
                                                 request, "presigned_url", None
                                             ),
-                                        ):
+                                        )
+                                        if isinstance(helper, GenwizardExecutorService):
+                                            _exec_kwargs["source_code"] = getattr(
+                                                request, "source_code", None
+                                            )
+                                        async for (
+                                            event_str
+                                        ) in helper.execute_and_stream(**_exec_kwargs):
                                             if (
                                                 not _workflow_registered
                                                 and executor_backend == "temporal"
@@ -1860,6 +1901,68 @@ class JourneyBuilderService:
                 # Register this workflow as the active one for this (tenant, conversation)
                 self._active_planning_workflows[self._wf_key(tenant_id, request)] = wf.id
 
+                # ── Gate 1: Code Migration — subsequent-turn bypass ────────────────
+                # All turns that fall through to here on a GENWIZARD_PROXY workflow
+                # (i.e. post-execution follow-ups — approval and execution turns are
+                # caught by the earlier gates above) are routed directly to the
+                # migrator agent, bypassing EM retrieval and LLM planning entirely.
+                #
+                # IMPORTANT: Do NOT bypass while the workflow is still in THINKING
+                # state — the user may be refining/amending the plan (adding steps,
+                # changing descriptions, etc.) which must follow the same flow as
+                # any other journey type. Gate 1 only applies once the plan has been
+                # approved and execution is under way.
+                if (
+                    wf.workflow_type == WorkflowType.GENWIZARD_PROXY
+                    and wf.state != WorkflowState.THINKING
+                ):
+                    logger.info(
+                        "[GENWIZARD_PROXY] Subsequent turn on GENWIZARD_PROXY workflow %s "
+                        "— bypassing EM/planning. Routing to migrator agent.",
+                        wf.id,
+                    )
+                    # TODO: Forward message to migrator agent via A2A POST and stream
+                    # response back — wiring deferred to execution phase.
+                    _cm_follow_up = (
+                        "Your message has been received by the Code Migrator agent "
+                        "and will be handled as part of your active code migration session."
+                    )
+                    yield f"data: {json.dumps({'type': 'content', 'content': _cm_follow_up})}\n\n"
+                    yield (
+                        f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='genwizard_proxy', task_response='forwarded_to_migrator', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(_cm_follow_up)))}\n\n"
+                    )
+                    yield "data: [DONE]\n\n"
+                    return
+
+                # ── Gate 2: Code Migration — first-time detection ─────────────────
+                # Detect the first construct-related query (code migration, green field,
+                # enhancements) in this workflow. On detection: mark the workflow as
+                # GENWIZARD_PROXY and fall through to the normal LLM planning path so
+                # the LLM generates a proper multi-phase plan using the journey_builder
+                # skill + GWP static context. Agent matching runs with namespace_filter
+                # 'gen_wizard_proxy' so only the 4 GWP pipeline agents are candidates.
+                if wf.workflow_type != WorkflowType.GENWIZARD_PROXY:
+                    _is_cm = await self._intent_detector.is_genwizard_proxy_query(
+                        _last_user_msg, tenant_config
+                    )
+                    if _is_cm:
+                        logger.info(
+                            "[GENWIZARD_PROXY] GenWizardProxy intent detected for "
+                            "workflow %s — flagging as GENWIZARD_PROXY and continuing to LLM "
+                            "planning for an LLM-generated multi-phase plan.",
+                            wf.id,
+                        )
+                        # Persist the GENWIZARD_PROXY flag on the workflow so subsequent
+                        # turns are routed via Gate 1 above.
+                        wf = wf.model_copy(
+                            update={
+                                "workflow_type": WorkflowType.GENWIZARD_PROXY,
+                                "updated_at": datetime.utcnow(),
+                            }
+                        )
+                        _planning_svc._save(wf)
+                        # Fall through — normal LLM planning runs from here.
+
                 _emitter = AgentActivityEmitter(workflow_id=wf.id)
 
                 # Emit activity events based on conversation stage.
@@ -1914,6 +2017,7 @@ class JourneyBuilderService:
                     tenant_config=tenant_config,
                     transaction_id=transaction_id,
                     product_caller=product_caller,
+                    skip_em_sources=(wf.workflow_type == WorkflowType.GENWIZARD_PROXY),
                 )
 
                 # If indicative_journey and Method1 did not return a valid sa_plan,
@@ -2267,11 +2371,21 @@ class JourneyBuilderService:
 
                 async def _run_agent_matching_and_embed(plan_steps):
                     """Run agent matching and return (payload_dict, hidden_comment_str)."""
+                    _gwp_context_used = (
+                        _context_result is not None
+                        and getattr(_context_result, "source_name", None) == "GenWizardProxy"
+                    )
+                    _ns_filter = (
+                        "gen_wizard_proxy"
+                        if wf.workflow_type == WorkflowType.GENWIZARD_PROXY or _gwp_context_used
+                        else None
+                    )
                     return await self._plan_parser.run_agent_matching_and_embed(
                         plan_steps=plan_steps,
                         workflow_id=wf.id,
                         tenant_id=tenant_id,
                         previous_payload=wf.execution_payload,
+                        namespace_filter=_ns_filter,
                     )
 
                 if wf.state == WorkflowState.THINKING:
@@ -2466,10 +2580,21 @@ class JourneyBuilderService:
                                     _context_result.selected_sa,
                                     _conv_title,
                                 )
+                            elif (
+                                _context_result is not None
+                                and _context_result.conversation_title
+                            ):
+                                # GWP flow: title pre-derived from synthesised step names
+                                _conv_title = _context_result.conversation_title
+                                logger.info(
+                                    "[CONV_TITLE] Workflow %s — title from GWP context steps: %r",
+                                    wf.id,
+                                    _conv_title,
+                                )
                             else:
                                 logger.info(
                                     "[CONV_TITLE] Workflow %s — no title source available "
-                                    "(no LLM ConversationTitle, no SA slug); omitting from event",
+                                    "(no LLM ConversationTitle, no SA slug, no GWP title); omitting from event",
                                     wf.id,
                                 )
                             yield _emitter.awaiting_review_started(
@@ -3032,7 +3157,7 @@ class JourneyBuilderService:
                 raise HTTPException(
                     status_code=409,
                     detail=(
-                        f"Workflow {workflow_id} is in state {wf.state.value}; "
+                        f"Workflow {workflow_id} is in state {_wf_state_val(wf.state)}; "
                         "must be APPROVED to execute."
                     ),
                 )

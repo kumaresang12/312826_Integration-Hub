@@ -41,6 +41,7 @@ def _record_to_agent(record) -> AgentRegistry:
         provider=record.provider,
         url=record.url,
         protocol_version=record.protocol_version,
+        namespace=getattr(record, 'namespace', None),
         
         # Agent Card (A2A Protocol)
         agent_card=record.agent_card,

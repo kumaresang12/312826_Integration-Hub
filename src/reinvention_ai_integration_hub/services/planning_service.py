@@ -26,6 +26,7 @@ from reinvention_ai_integration_hub.models.planning import (
     PlanSnapshot,
     Workflow,
     WorkflowState,
+    WorkflowType,
 )
 from reinvention_ai_integration_hub.repositories.workflow_repository import (
     WorkflowRepository,
@@ -86,9 +87,14 @@ class PlanningService:
     # Create workflow (no LLM call — conversation drives plan creation)
     # ------------------------------------------------------------------
 
-    def create_workflow(self, goal: str, tenant_id: str) -> Workflow:
+    def create_workflow(
+        self,
+        goal: str,
+        tenant_id: str,
+        workflow_type: WorkflowType = WorkflowType.STANDARD,
+    ) -> Workflow:
         """Create a new Workflow in THINKING state. No LLM call."""
-        workflow = Workflow(tenant_id=tenant_id, goal=goal)
+        workflow = Workflow(tenant_id=tenant_id, goal=goal, workflow_type=workflow_type)
         self._save(workflow)
         logger.info(
             "[PLANNING_SERVICE] Created workflow %s for tenant %s",

@@ -14,6 +14,7 @@ class AgentType(str, Enum):
     HYPERSCALAR = "hyperscalar"
     FRAMEWORK = "framework"
     A2A = "a2a"  # Native A2A protocol agents
+    SPECIALIST = "specialist"  # Specialist single-purpose agents (e.g. code migrator)
 
 
 class AgentProvider(str, Enum):
@@ -24,6 +25,7 @@ class AgentProvider(str, Enum):
     LANGGRAPH = "langgraph"
     CREWAI = "crewai"
     UNIVERSAL_PROVIDER = "universal_provider"
+    INTERNAL = "internal"  # Internally hosted specialist agents
 
 
 class AuthType(str, Enum):
@@ -79,6 +81,7 @@ class AgentRegistry(BaseModel):
     provider: AgentProvider = Field(..., description="Provider name")
     url: Optional[str] = Field(None, description="Agent URL")
     protocol_version: Optional[str] = Field(None, description="Protocol version")
+    namespace: Optional[str] = Field(None, description="Agent namespace for grouping (e.g. 'gen_wizard_proxy'). Agents without a namespace belong to the default pool.")
     
     # Agent Card (A2A Protocol)
     agent_card: Optional[Dict[str, Any]] = Field(None, description="A2A Agent Card with capabilities")
@@ -121,6 +124,7 @@ class AgentRegistryCreate(BaseModel):
     provider: AgentProvider = Field(..., description="Provider name")
     url: Optional[str] = Field(None, description="Agent URL")
     protocol_version: Optional[str] = Field(None, description="Protocol version")
+    namespace: Optional[str] = Field(None, description="Agent namespace for grouping (e.g. 'gen_wizard_proxy'). Agents without a namespace belong to the default pool.")
     
     # Agent Card (A2A Protocol)
     agent_card: Optional[Dict[str, Any]] = Field(None, description="A2A Agent Card")

@@ -16,7 +16,7 @@ from datetime import datetime
 from enum import Enum
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 # ---------------------------------------------------------------------------
 # Enums
@@ -39,6 +39,21 @@ class WorkflowState(str, Enum):
     COMPLETE = "COMPLETE"  # Passed testing (stub — Cluster 6 triggers this)
     LIVE = "LIVE"  # Running in production
     PAUSED = "PAUSED"  # Stopped by error or user action
+
+
+class WorkflowType(str, Enum):
+    """
+    Classifies the kind of workflow, used to route it through the correct
+    processing path.
+
+    STANDARD         — normal M1 planning + EM retrieval + agent-matching flow.
+    GENWIZARD_PROXY  — GenWizardProxy request (migration, greenfield, or
+                       enhance/evolve); bypasses EM/planning and routes
+                       directly through the GWP pipeline for every turn.
+    """
+
+    STANDARD = "STANDARD"
+    GENWIZARD_PROXY = "GENWIZARD_PROXY"
 
 
 class ValidationSeverity(str, Enum):
@@ -133,10 +148,13 @@ class Workflow(BaseModel):
     Stage A: in-memory only.  Stage B+: persisted to DB.
     """
 
+    model_config = ConfigDict(use_enum_values=True)
+
     id: str = Field(default_factory=lambda: f"wf-{uuid.uuid4().hex[:12]}")
     tenant_id: str
     goal: str  # The user's original natural-language goal
     state: WorkflowState = WorkflowState.THINKING
+    workflow_type: WorkflowType = WorkflowType.STANDARD
     plan: Plan | None = None
     # Stage B — clarification sub-phase (both live inside THINKING state)
     # pending_questions_xml: raw <metadata>...</metadata> XML block returned by the LLM,
