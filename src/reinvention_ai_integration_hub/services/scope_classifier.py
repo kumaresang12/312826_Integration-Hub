@@ -25,14 +25,31 @@ logger = logging.getLogger(__name__)
 
 _BUCKET_NAMES: list[str] = list(SERVICE_LINE_INTENTS.keys())
 
+# Sentinel returned for greetings, short messages, and conversational chit-chat.
+# Chat router treats this as a passthrough — no service-line gate applied.
+GENERAL_BUCKET = "GENERAL"
+
+# Sentinel returned for substantive questions that are genuinely outside the
+# Reinvention AI service line domain (e.g. financial analysis, pharma research,
+# stock market questions). Chat router passes through so the LLM can respond
+# with its own domain-boundary message instead of a 403.
+OUT_OF_DOMAIN_BUCKET = "OUT_OF_DOMAIN"
+
+# Messages shorter than this threshold skip classification entirely
+_MIN_CLASSIFICATION_LENGTH = 20
+
 _CLASSIFICATION_PROMPT = """\
 You are a service line classifier for an enterprise consulting firm.
 
 Below are 5 service line buckets with representative example intents:
 {bucket_definitions}
 
-Classify the following user query into exactly ONE of the bucket names listed above.
-Respond with ONLY the exact bucket name — no explanation, no punctuation, nothing else.
+Classification rules:
+- If the query is a greeting, small talk, or conversational filler (e.g. "hello", "thanks", "who are you"), respond with exactly: GENERAL
+- If the query is a substantive question but is clearly outside all 5 service line domains above — for example financial analysis, stock market questions, pharma research, legal advice, or any other topic unrelated to enterprise IT transformation — respond with exactly: OUT_OF_DOMAIN
+- Otherwise, classify into exactly ONE of the 5 bucket names listed above.
+
+Respond with ONLY the exact bucket name, GENERAL, or OUT_OF_DOMAIN — no explanation, no punctuation, nothing else.
 
 User query: "{query}"\
 """
@@ -61,12 +78,17 @@ async def classify_message_scope(user_message: str) -> str:
         user_message: The last user-role message content from the chat request.
 
     Returns:
-        The matched canonical bucket name string.
+        The matched canonical bucket name string, or GENERAL for greetings/
+        short/off-topic messages that should pass through without scope gating.
 
     Raises:
         ValueError: If Haiku returns a label that cannot be matched to any known bucket.
         Exception: Propagates Bedrock client errors — caller should surface as HTTP 500.
     """
+    # Short messages (greetings, ack, chit-chat) skip Haiku entirely
+    if len(user_message.strip()) < _MIN_CLASSIFICATION_LENGTH:
+        logger.debug("Message too short to classify (%d chars) — returning GENERAL", len(user_message.strip()))
+        return GENERAL_BUCKET
     prompt = _CLASSIFICATION_PROMPT.format(
         bucket_definitions=_BUCKET_DEFS,
         query=user_message,
@@ -95,6 +117,15 @@ async def classify_message_scope(user_message: str) -> str:
 
     label: str = data["choices"][0]["message"]["content"].strip()
 
+    # GENERAL passthrough — conversational / chit-chat
+    if label.upper() == GENERAL_BUCKET:
+        return GENERAL_BUCKET
+
+    # OUT_OF_DOMAIN passthrough — substantive but outside Reinvention AI domain
+    if label.upper() == OUT_OF_DOMAIN_BUCKET:
+        logger.info("Haiku classified message as OUT_OF_DOMAIN — passing through to LLM")
+        return OUT_OF_DOMAIN_BUCKET
+
     # Exact match first
     if label in _BUCKET_NAMES:
         return label
@@ -105,7 +136,6 @@ async def classify_message_scope(user_message: str) -> str:
             logger.debug("Haiku fuzzy-matched '%s' → '%s'", label, bucket)
             return bucket
 
-    raise ValueError(
-        f"Haiku returned unrecognised service line label: '{label}'. "
-        f"Expected one of: {_BUCKET_NAMES}"
-    )
+    # Unrecognised label — treat as GENERAL rather than hard-failing
+    logger.warning("Haiku returned unrecognised label '%s' — falling back to GENERAL", label)
+    return GENERAL_BUCKET

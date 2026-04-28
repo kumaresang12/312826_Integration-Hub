@@ -318,7 +318,10 @@ class JourneyBuilderService:
             if documents_processed:
                 logger.info(f"Documents processed and injected for tenant: {tenant_id}")
 
-            # Inject MCP passthrough prompt for Journey Builder
+            # Inject MCP passthrough prompt for Journey Builder.
+            # NOTE: if request.client_context is set by the router, it was already
+            # inserted as a system message before this call, so inject_passthrough_prompt
+            # will APPEND the journey skill to it — client context leads, skill follows.
             self._inject_passthrough_prompt(request)
 
             logger.info(
@@ -491,6 +494,25 @@ class JourneyBuilderService:
                     "[ASK_MODE] ask_mode.md skill injected — %d chars",
                     len(_ask_skill),
                 )
+
+                # TEMPORARY: append client context to ask_mode system prompt when set by router.
+                # Must happen AFTER ask_mode.md injection since it strips all prior system messages.
+                # Remove when real BFF layer handles tenant context injection.
+                if getattr(request, "client_context", None):
+                    for _msg in request.messages:
+                        if _msg.role == "system":
+                            existing = _msg.content or ""
+                            _msg.content = (
+                                f"{existing}\n\n{request.client_context}"
+                                if isinstance(existing, str)
+                                else existing
+                            )
+                            break
+                    logger.info(
+                        "[CLIENT_CONTEXT] Appended to ask_mode system prompt — %d chars",
+                        len(request.client_context),
+                    )
+                # END TEMPORARY
 
                 # ── Ask Session: reset command handling ───────────────────
                 _ask_chat_id = request.chat_id

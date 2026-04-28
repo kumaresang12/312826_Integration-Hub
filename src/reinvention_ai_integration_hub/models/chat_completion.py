@@ -207,6 +207,14 @@ class ChatCompletionRequest(BaseModel):
         ),
     )
 
+    # TEMPORARY: client engagement context injected by IH after scope gate passes.
+    # Prepended to the system prompt so the LLM is aware of the active client.
+    # Remove when real BFF layer handles tenant context injection.
+    client_context: str | None = Field(
+        default=None,
+        description="Client engagement context block prepended to the system prompt.",
+    )
+
     # Plan version selection — frontend sends this to execute a specific historical
     # plan version (1-based) instead of the latest one.  When present the backend
     # will look up that snapshot from Workflow.plan_versions and use it directly,
