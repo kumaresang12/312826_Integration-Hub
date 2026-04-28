@@ -1,9 +1,14 @@
 """
-Temporary service-line scope classifier using Claude Haiku via AWS Bedrock.
+Temporary context-source scope classifier using Claude Haiku via AWS Bedrock.
 
-Classifies a free-text user message into one of the 5 service line buckets.
-Haiku is used deliberately: the task is simple label assignment and latency matters
-since this is a pre-flight call before the main EM round-trip.
+Classifies a free-text user message into the context source it requires
+(e.g. "method1" for transformation/migration work, "GenWizardProxy" for code
+generation). Haiku is used for speed — this is a pre-flight call before the
+main LLM round-trip.
+
+Capabilities are read directly from context_builder_config.json so the
+classifier automatically picks up new context sources (e.g. GenWizardProxy)
+when they are added to the config — no code change required.
 
 Deletion checklist (when EM has client tagging / real org-DB API is wired in):
   - Delete this file
@@ -14,63 +19,113 @@ Deletion checklist (when EM has client tagging / real org-DB API is wired in):
 
 from __future__ import annotations
 
+import json
 import logging
 import os
+from pathlib import Path
 
 import httpx
 
-from auth.client_scope import SERVICE_LINE_INTENTS
-
 logger = logging.getLogger(__name__)
 
-_BUCKET_NAMES: list[str] = list(SERVICE_LINE_INTENTS.keys())
-
 # Sentinel returned for greetings, short messages, and conversational chit-chat.
-# Chat router treats this as a passthrough — no service-line gate applied.
+# Chat router treats this as a passthrough — no context-source gate applied.
 GENERAL_BUCKET = "GENERAL"
 
 # Sentinel returned for substantive questions that are genuinely outside the
-# Reinvention AI service line domain (e.g. financial analysis, pharma research,
-# stock market questions). Chat router passes through so the LLM can respond
-# with its own domain-boundary message instead of a 403.
+# Reinvention AI domain (e.g. financial analysis, pharma research, legal advice).
+# Chat router passes through so the LLM can respond with its own domain-boundary
+# message instead of a 403.
 OUT_OF_DOMAIN_BUCKET = "OUT_OF_DOMAIN"
 
-# Messages shorter than this threshold skip classification entirely
+# Messages shorter than this threshold skip classification entirely.
 _MIN_CLASSIFICATION_LENGTH = 20
 
-_CLASSIFICATION_PROMPT = """\
-You are a service line classifier for an enterprise consulting firm.
 
-Below are 5 service line buckets with representative example intents:
+def _load_source_capabilities() -> dict[str, list[str]]:
+    """Load capability lists keyed by context source name from context_builder_config.json.
+
+    Resolution order matches context_builder_service.load_context_builder_config():
+      1. CONTEXT_BUILDER_CONFIG_PATH env var (absolute or relative to cwd).
+      2. config/context_builder_config.json relative to the project root.
+
+    Returns a dict mapping context source name → list of capability strings.
+    Falls back to empty dict (all messages pass through) if config cannot be read.
+
+    To add GenWizardProxy once Raksha's work lands: add gen_wizard_proxy_capabilities
+    to context_builder_config.json — this function will pick it up automatically.
+    """
+    config_path_env = os.getenv("CONTEXT_BUILDER_CONFIG_PATH", "")
+    if config_path_env:
+        path = Path(config_path_env)
+    else:
+        project_root = Path(__file__).resolve().parents[3]
+        path = project_root / "config" / "context_builder_config.json"
+
+    try:
+        raw = path.read_text(encoding="utf-8")
+        cfg = json.loads(raw)
+    except (OSError, json.JSONDecodeError) as exc:
+        logger.warning(
+            "[SCOPE_CLASSIFIER] Could not load context_builder_config.json (%s) — "
+            "classifier will pass all messages through",
+            exc,
+        )
+        return {}
+
+    sources: dict[str, list[str]] = {}
+
+    # method1 — transformation, migration, ERP, cloud, cybersecurity work
+    m1 = cfg.get("method1_capabilities", {})
+    if m1.get("enabled") and m1.get("capabilities"):
+        sources["method1"] = m1["capabilities"]
+
+    # GenWizardProxy — code generation (not yet in config; activates automatically
+    # when Raksha's gen_wizard_proxy_capabilities block is added).
+    gw = cfg.get("gen_wizard_proxy_capabilities", {})
+    if gw.get("enabled") and gw.get("capabilities"):
+        sources["GenWizardProxy"] = gw["capabilities"]
+
+    return sources
+
+
+# Built once at module import — reloads require a server restart (same as config).
+_SOURCE_CAPABILITIES: dict[str, list[str]] = _load_source_capabilities()
+_BUCKET_NAMES: list[str] = list(_SOURCE_CAPABILITIES.keys())
+
+_CLASSIFICATION_PROMPT = """\
+You are a scope classifier for an enterprise consulting platform.
+
+Below are the available context sources and the types of work each one handles:
 {bucket_definitions}
 
 Classification rules:
 - If the query is a greeting, small talk, or conversational filler (e.g. "hello", "thanks", "who are you"), respond with exactly: GENERAL
-- If the query is a substantive question but is clearly outside all 5 service line domains above — for example financial analysis, stock market questions, pharma research, legal advice, or any other topic unrelated to enterprise IT transformation — respond with exactly: OUT_OF_DOMAIN
-- Otherwise, classify into exactly ONE of the 5 bucket names listed above.
+- If the query is a substantive question but is clearly outside all the context source domains above — for example financial analysis, stock market questions, pharma research, legal advice, or any other topic unrelated to enterprise IT transformation — respond with exactly: OUT_OF_DOMAIN
+- Otherwise, classify into exactly ONE of the context source names listed above.
 
-Respond with ONLY the exact bucket name, GENERAL, or OUT_OF_DOMAIN — no explanation, no punctuation, nothing else.
+Respond with ONLY the exact context source name, GENERAL, or OUT_OF_DOMAIN — no explanation, no punctuation, nothing else.
 
 User query: "{query}"\
 """
 
 
 def _build_bucket_definitions() -> str:
-    """Build a human-readable bucket + examples block, constructed once at import."""
+    """Build a human-readable source + capabilities block, constructed once at import."""
     lines: list[str] = []
-    for bucket, intents in SERVICE_LINE_INTENTS.items():
-        lines.append(f"\n{bucket}:")
-        for intent in intents:
-            lines.append(f"  - {intent}")
+    for source, capabilities in _SOURCE_CAPABILITIES.items():
+        lines.append(f"\n{source}:")
+        for cap in capabilities:
+            lines.append(f"  - {cap}")
     return "\n".join(lines)
 
 
-# Built once at module import — avoids re-construction on every request
+# Built once at module import — avoids re-construction on every request.
 _BUCKET_DEFS: str = _build_bucket_definitions()
 
 
 async def classify_message_scope(user_message: str) -> str:
-    """Classify user_message into one of the 5 service line bucket names.
+    """Classify user_message into a context source name.
 
     Uses Claude Haiku (temperature=0, max_tokens=20) for speed and determinism.
 
@@ -78,17 +133,29 @@ async def classify_message_scope(user_message: str) -> str:
         user_message: The last user-role message content from the chat request.
 
     Returns:
-        The matched canonical bucket name string, or GENERAL for greetings/
-        short/off-topic messages that should pass through without scope gating.
+        A context source name (e.g. "method1", "GenWizardProxy"), GENERAL for
+        greetings/short/chit-chat, or OUT_OF_DOMAIN for substantive but
+        out-of-scope questions that should be handled by the LLM's own knowledge
+        boundary rather than a 403.
 
     Raises:
-        ValueError: If Haiku returns a label that cannot be matched to any known bucket.
-        Exception: Propagates Bedrock client errors — caller should surface as HTTP 500.
+        Exception: Propagates Bedrock/LiteLLM client errors — caller surfaces as HTTP 500.
     """
-    # Short messages (greetings, ack, chit-chat) skip Haiku entirely
+    # Short messages (greetings, ack, chit-chat) skip Haiku entirely.
     if len(user_message.strip()) < _MIN_CLASSIFICATION_LENGTH:
-        logger.debug("Message too short to classify (%d chars) — returning GENERAL", len(user_message.strip()))
+        logger.debug(
+            "Message too short to classify (%d chars) — returning GENERAL",
+            len(user_message.strip()),
+        )
         return GENERAL_BUCKET
+
+    # If config failed to load, no buckets are defined — pass everything through.
+    if not _BUCKET_NAMES:
+        logger.warning(
+            "[SCOPE_CLASSIFIER] No context sources loaded from config — passing through"
+        )
+        return GENERAL_BUCKET
+
     prompt = _CLASSIFICATION_PROMPT.format(
         bucket_definitions=_BUCKET_DEFS,
         query=user_message,
@@ -117,25 +184,28 @@ async def classify_message_scope(user_message: str) -> str:
 
     label: str = data["choices"][0]["message"]["content"].strip()
 
-    # GENERAL passthrough — conversational / chit-chat
+    # GENERAL passthrough — conversational / chit-chat.
     if label.upper() == GENERAL_BUCKET:
         return GENERAL_BUCKET
 
-    # OUT_OF_DOMAIN passthrough — substantive but outside Reinvention AI domain
+    # OUT_OF_DOMAIN passthrough — substantive but outside Reinvention AI domain.
     if label.upper() == OUT_OF_DOMAIN_BUCKET:
-        logger.info("Haiku classified message as OUT_OF_DOMAIN — passing through to LLM")
+        logger.info("[SCOPE_CLASSIFIER] Haiku: OUT_OF_DOMAIN — passing through to LLM")
         return OUT_OF_DOMAIN_BUCKET
 
-    # Exact match first
+    # Exact match first.
     if label in _BUCKET_NAMES:
         return label
 
-    # Partial/fuzzy fallback — handles minor formatting noise from the model
+    # Partial/fuzzy fallback — handles minor formatting noise from the model.
     for bucket in _BUCKET_NAMES:
         if label.lower() in bucket.lower() or bucket.lower() in label.lower():
             logger.debug("Haiku fuzzy-matched '%s' → '%s'", label, bucket)
             return bucket
 
-    # Unrecognised label — treat as GENERAL rather than hard-failing
-    logger.warning("Haiku returned unrecognised label '%s' — falling back to GENERAL", label)
+    # Unrecognised label — treat as GENERAL rather than hard-failing.
+    logger.warning(
+        "[SCOPE_CLASSIFIER] Haiku returned unrecognised label '%s' — falling back to GENERAL",
+        label,
+    )
     return GENERAL_BUCKET

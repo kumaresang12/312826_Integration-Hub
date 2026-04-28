@@ -6,7 +6,7 @@ import time
 import uuid
 
 from auth import TokenClaims, get_token_claims
-from auth.client_scope import get_allowed_service_lines, get_clients_for_user
+from auth.client_scope import get_allowed_context_sources, get_clients_for_user
 from fastapi import APIRouter, Depends, Header, HTTPException
 from services.scope_classifier import classify_message_scope, GENERAL_BUCKET, OUT_OF_DOMAIN_BUCKET
 from fastapi.responses import StreamingResponse
@@ -58,7 +58,7 @@ async def chat_completions(
 
         # --- TEMPORARY: client scope gate (remove when EM has client tagging) ---
         if x_client_id:
-            allowed = get_allowed_service_lines(token_claims.user_id, x_client_id)
+            allowed = get_allowed_context_sources(token_claims.user_id, x_client_id)
             if allowed is None:
                 raise HTTPException(
                     status_code=403,
@@ -76,9 +76,9 @@ async def chat_completions(
                 raise HTTPException(
                     status_code=403,
                     detail=(
-                        f"This question falls under '{detected_bucket}', which is not in scope "
+                        f"This question requires '{detected_bucket}', which is not available "
                         f"for your {x_client_id} engagement. "
-                        f"Allowed service lines: {', '.join(allowed)}."
+                        f"Available context sources: {', '.join(allowed)}."
                     ),
                 )
             logger.info("Scope check passed — client: %s, bucket: %s", x_client_id, detected_bucket)
@@ -99,7 +99,7 @@ async def chat_completions(
                 f"Always address this consultant by their first name: {first_name}.\n"
                 f"Confine all context, examples, recommendations, and knowledge retrieval "
                 f"to this client engagement.\n"
-                f"Allowed service lines for this engagement: {', '.join(allowed)}."
+                f"Available context sources for this engagement: {', '.join(allowed)}."
             )
             request.client_context = client_context
             request.messages.insert(0, ChatMessage(role="system", content=client_context))
@@ -154,7 +154,7 @@ async def chat_completions_stream(
 
         # --- TEMPORARY: client scope gate (remove when EM has client tagging) ---
         if x_client_id:
-            allowed = get_allowed_service_lines(token_claims.user_id, x_client_id)
+            allowed = get_allowed_context_sources(token_claims.user_id, x_client_id)
             if allowed is None:
                 raise HTTPException(
                     status_code=403,
@@ -172,9 +172,9 @@ async def chat_completions_stream(
                 raise HTTPException(
                     status_code=403,
                     detail=(
-                        f"This question falls under '{detected_bucket}', which is not in scope "
+                        f"This question requires '{detected_bucket}', which is not available "
                         f"for your {x_client_id} engagement. "
-                        f"Allowed service lines: {', '.join(allowed)}."
+                        f"Available context sources: {', '.join(allowed)}."
                     ),
                 )
             logger.info("Scope check passed — client: %s, bucket: %s", x_client_id, detected_bucket)
@@ -195,7 +195,7 @@ async def chat_completions_stream(
                 f"Always address this consultant by their first name: {first_name}.\n"
                 f"Confine all context, examples, recommendations, and knowledge retrieval "
                 f"to this client engagement.\n"
-                f"Allowed service lines for this engagement: {', '.join(allowed)}."
+                f"Available context sources for this engagement: {', '.join(allowed)}."
             )
             request.client_context = client_context
             request.messages.insert(0, ChatMessage(role="system", content=client_context))

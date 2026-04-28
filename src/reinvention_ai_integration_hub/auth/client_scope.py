@@ -1,12 +1,12 @@
 """
 Temporary mock client-scope registry.
 
-Maps authenticated user (sub) → clients they serve → allowed service lines per client.
+Maps authenticated user (sub) → clients they serve → allowed context sources per client.
 Replace this entire module with a live org-DB lookup when available.
 
 Deletion checklist (when EM has client tagging / real org-DB API is wired in):
   - Delete this file
-  - Remove `get_allowed_service_lines` import from routers/chat.py
+  - Remove `get_allowed_context_sources` import from routers/chat.py
   - Remove X-Client-ID and X-Service-Line-Override header params from chat.py routes
   - Delete auth/user_profile.py and its router registration in app.py
 """
@@ -16,61 +16,81 @@ Deletion checklist (when EM has client tagging / real org-DB API is wired in):
 from __future__ import annotations
 
 # ---------------------------------------------------------------------------
-# Canonical service line identifiers
+# Canonical service line identifiers — COMMENTED OUT, kept for rollback reference.
+# These drove the original 5-bucket classifier. Replaced by context-source-based
+# access control that reads capabilities directly from context_builder_config.json.
 # ---------------------------------------------------------------------------
-MANAGED_SERVICES = "Managed Services & IT Operations Leader"
-CLOUD_PLATFORM = "Cloud & Platform Transformation Consultant"
-ENTERPRISE_APPS = "Enterprise Application & Package Implementation Specialist"
-CYBERSECURITY = "Cybersecurity & Risk Advisor"
-AI_STRATEGY = "AI, Strategy & Business Reinvention Consultant"
+# MANAGED_SERVICES = "Managed Services & IT Operations Leader"
+# CLOUD_PLATFORM = "Cloud & Platform Transformation Consultant"
+# ENTERPRISE_APPS = "Enterprise Application & Package Implementation Specialist"
+# CYBERSECURITY = "Cybersecurity & Risk Advisor"
+# AI_STRATEGY = "AI, Strategy & Business Reinvention Consultant"
 
 # ---------------------------------------------------------------------------
-# Reference intents per bucket — used by the Haiku classifier in scope_classifier.py
+# Reference intents per service-line bucket — COMMENTED OUT, kept for rollback.
+# Classifier now reads capabilities from context_builder_config.json instead.
 # ---------------------------------------------------------------------------
-SERVICE_LINE_INTENTS: dict[str, list[str]] = {
-    MANAGED_SERVICES: [
-        "We need ongoing support and maintenance for our custom enterprise applications after they've gone live",
-        "We need a team to manage and monitor our cloud infrastructure, servers, and network on an ongoing basis",
-        "We need to outsource our IT operations including incident management, service desk, and ITIL processes",
-        "We need a single integrated managed services engagement covering applications, infrastructure, and operations together",
-    ],
-    CLOUD_PLATFORM: [
-        "We want to move our on-premises applications to the cloud as-is without changing any code — a lift and shift",
-        "We want to migrate our applications to the cloud and make some optimizations to take advantage of cloud-native services",
-        "We need to move our existing data warehouse and databases to the cloud without restructuring the data architecture",
-        "We want to migrate our data platform to the cloud and refactor it to use cloud-native data services like managed databases",
-        "We want to completely redesign our data architecture to build a modern cloud-native data platform with a data lake and real-time analytics",
-    ],
-    ENTERPRISE_APPS: [
-        "We need to build a brand new enterprise application from scratch using waterfall methodology with fixed requirements",
-        "We need to build a new application using agile sprints with iterative delivery and continuous feedback",
-        "We're implementing SAP S/4HANA as our core ERP system for finance, procurement, and supply chain",
-        "We want to implement Salesforce CRM for our sales team to manage leads, opportunities, and customer relationships",
-        "We're implementing Oracle Fusion Cloud ERP and HCM modules for our enterprise resource planning needs",
-        "We want to implement Dynamics 365 ERP for our enterprise finance, supply chain, and operations management",
-        "We need to implement an eCommerce platform for our online retail and digital commerce operations",
-        "We need to implement a manufacturing execution system to digitize our shop floor operations and production management",
-        "We need to modernize our product lifecycle management with a PLM platform transformation",
-    ],
-    CYBERSECURITY: [
-        "We need to continuously assess and prioritize our security vulnerabilities and threat exposure across our attack surface",
-        "We need to implement identity governance and access management across our enterprise systems",
-        "We need to scan, assess, and remediate security vulnerabilities in our servers, networks, and infrastructure",
-    ],
-    AI_STRATEGY: [
-        "We want to build and deploy generative AI agents for enterprise automation and decision support",
-        "We need to establish a responsible AI framework with governance, ethics, and bias monitoring for our AI initiatives",
-        "We need to develop a transformation strategy with an integrated roadmap across technology, operations, and business",
-        "We need a structured approach to continuously evolve and reinvent our organization's operating model and capabilities",
-        "We need to optimize our cost structure and improve productivity through technology-driven reinvention",
-        "We need to transform our IT operations into a modern, reinvented operating model with automation and AI",
-    ],
-}
+# SERVICE_LINE_INTENTS: dict[str, list[str]] = {
+#     MANAGED_SERVICES: [
+#         "We need ongoing support and maintenance for our custom enterprise applications after they've gone live",
+#         "We need a team to manage and monitor our cloud infrastructure, servers, and network on an ongoing basis",
+#         "We need to outsource our IT operations including incident management, service desk, and ITIL processes",
+#         "We need a single integrated managed services engagement covering applications, infrastructure, and operations together",
+#     ],
+#     CLOUD_PLATFORM: [
+#         "We want to move our on-premises applications to the cloud as-is without changing any code — a lift and shift",
+#         "We want to migrate our applications to the cloud and make some optimizations to take advantage of cloud-native services",
+#         "We need to move our existing data warehouse and databases to the cloud without restructuring the data architecture",
+#         "We want to migrate our data platform to the cloud and refactor it to use cloud-native data services like managed databases",
+#         "We want to completely redesign our data architecture to build a modern cloud-native data platform with a data lake and real-time analytics",
+#     ],
+#     ENTERPRISE_APPS: [
+#         "We need to build a brand new enterprise application from scratch using waterfall methodology with fixed requirements",
+#         "We need to build a new application using agile sprints with iterative delivery and continuous feedback",
+#         "We're implementing SAP S/4HANA as our core ERP system for finance, procurement, and supply chain",
+#         "We want to implement Salesforce CRM for our sales team to manage leads, opportunities, and customer relationships",
+#         "We're implementing Oracle Fusion Cloud ERP and HCM modules for our enterprise resource planning needs",
+#         "We want to implement Dynamics 365 ERP for our enterprise finance, supply chain, and operations management",
+#         "We need to implement an eCommerce platform for our online retail and digital commerce operations",
+#         "We need to implement a manufacturing execution system to digitize our shop floor operations and production management",
+#         "We need to modernize our product lifecycle management with a PLM platform transformation",
+#     ],
+#     CYBERSECURITY: [
+#         "We need to continuously assess and prioritize our security vulnerabilities and threat exposure across our attack surface",
+#         "We need to implement identity governance and access management across our enterprise systems",
+#         "We need to scan, assess, and remediate security vulnerabilities in our servers, networks, and infrastructure",
+#     ],
+#     AI_STRATEGY: [
+#         "We want to build and deploy generative AI agents for enterprise automation and decision support",
+#         "We need to establish a responsible AI framework with governance, ethics, and bias monitoring for our AI initiatives",
+#         "We need to develop a transformation strategy with an integrated roadmap across technology, operations, and business",
+#         "We need a structured approach to continuously evolve and reinvent our organization's operating model and capabilities",
+#         "We need to optimize our cost structure and improve productivity through technology-driven reinvention",
+#         "We need to transform our IT operations into a modern, reinvented operating model with automation and AI",
+#     ],
+# }
 
 # ---------------------------------------------------------------------------
-# Mock user → client → service line registry
+# Canonical context source identifiers.
+# These match the "name" field in context_builder_config.json → context_sources[].
+# ---------------------------------------------------------------------------
+CONTEXT_SOURCE_METHOD1 = "method1"
+CONTEXT_SOURCE_METHOD1_ASK = "method1_ask"
+CONTEXT_SOURCE_CLIENT_COLLECTION = "client_collection"
+# CONTEXT_SOURCE_GENWIZARD = "GenWizardProxy"  # uncomment when Raksha's work lands
+
+# Base set every client gets — method1 + its ask variant + client knowledge base.
+_BASE_SOURCES: list[str] = [
+    CONTEXT_SOURCE_METHOD1,
+    CONTEXT_SOURCE_METHOD1_ASK,
+    CONTEXT_SOURCE_CLIENT_COLLECTION,
+]
+
+# ---------------------------------------------------------------------------
+# Mock user → client → context source registry.
 # Keyed on JWT `sub` — immutable user identifier from Keycloak.
 # Add more users here as needed for demo purposes.
+# To give a client GenWizard access, add CONTEXT_SOURCE_GENWIZARD to their list.
 # ---------------------------------------------------------------------------
 _USER_CLIENT_REGISTRY: dict[str, dict] = {
     "8c02f483-340f-4b1d-bf01-f30bda3ed120": {  # nitin.joseph@accenture.com
@@ -79,25 +99,20 @@ _USER_CLIENT_REGISTRY: dict[str, dict] = {
                 "client_id": "GSK",
                 "client_name": "GlaxoSmithKline",
                 "industry": "Pharma",
-                "allowed_service_lines": [CLOUD_PLATFORM, ENTERPRISE_APPS, CYBERSECURITY],
+                "allowed_context_sources": _BASE_SOURCES,
+                # Future: add CONTEXT_SOURCE_GENWIZARD here for code-gen access
             },
             {
                 "client_id": "NOVARTIS",
                 "client_name": "Novartis AG",
                 "industry": "Pharma",
-                "allowed_service_lines": [MANAGED_SERVICES, AI_STRATEGY],
+                "allowed_context_sources": _BASE_SOURCES,
             },
             {
                 "client_id": "JPMORGAN",
                 "client_name": "JPMorgan Chase",
                 "industry": "Financial Services",
-                "allowed_service_lines": [CYBERSECURITY, CLOUD_PLATFORM, MANAGED_SERVICES],
-            },
-            {
-                "client_id": "SHELL",
-                "client_name": "Shell International",
-                "industry": "Energy",
-                "allowed_service_lines": [ENTERPRISE_APPS, CLOUD_PLATFORM],
+                "allowed_context_sources": _BASE_SOURCES,
             },
         ]
     },
@@ -113,12 +128,12 @@ def get_clients_for_user(sub: str) -> list[dict]:
     return user["clients"] if user else []
 
 
-def get_allowed_service_lines(sub: str, client_id: str) -> list[str] | None:
-    """Return allowed service lines for a (user, client) pair.
+def get_allowed_context_sources(sub: str, client_id: str) -> list[str] | None:
+    """Return allowed context source names for a (user, client) pair.
 
     Returns None if client_id is not assigned to this user — caller should 403.
     """
     for client in get_clients_for_user(sub):
         if client["client_id"].upper() == client_id.upper():
-            return client["allowed_service_lines"]
+            return client["allowed_context_sources"]
     return None
