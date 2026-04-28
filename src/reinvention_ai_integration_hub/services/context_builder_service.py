@@ -1420,16 +1420,18 @@ MANDATORY RULES:
    Sentence 1: what the step does (the action).
    Sentence 2: the key output or deliverable.
 
-4. Phase assignments (fixed):
-   Step 1 → "Phase 1: Analysis & Planning"
-   Steps 2 and 3 → "Phase 2: Code Generation & Build"
-   Step 4 → "Phase 3: Testing & Validation"
+4. Phase and SubPhase assignments (fixed):
+   Step 1 → Phase: "Phase 1: Analysis & Planning",  SubPhase: "Requirements Analysis"
+   Step 2 → Phase: "Phase 2: Code Generation & Build", SubPhase: "Code Generation"
+   Step 3 → Phase: "Phase 2: Code Generation & Build", SubPhase: "Build & Deployment"
+   Step 4 → Phase: "Phase 3: Testing & Validation",   SubPhase: "Testing & Validation"
 
 Return ONLY a valid JSON array — no markdown fences, no extra text:
 [
   {{
     "Step No.": "Step: 1",
     "Phase": "Phase 1: Analysis & Planning",
+    "SubPhase": "Requirements Analysis",
     "Step Name": "...",
     "Description": "...",
     "Pre-Requisite": null,
@@ -1440,6 +1442,7 @@ Return ONLY a valid JSON array — no markdown fences, no extra text:
   {{
     "Step No.": "Step: 2",
     "Phase": "Phase 2: Code Generation & Build",
+    "SubPhase": "Code Generation",
     "Step Name": "...",
     "Description": "...",
     "Pre-Requisite": "Step: 1",
@@ -1450,6 +1453,7 @@ Return ONLY a valid JSON array — no markdown fences, no extra text:
   {{
     "Step No.": "Step: 3",
     "Phase": "Phase 2: Code Generation & Build",
+    "SubPhase": "Build & Deployment",
     "Step Name": "...",
     "Description": "...",
     "Pre-Requisite": "Step: 2",
@@ -1460,6 +1464,7 @@ Return ONLY a valid JSON array — no markdown fences, no extra text:
   {{
     "Step No.": "Step: 4",
     "Phase": "Phase 3: Testing & Validation",
+    "SubPhase": "Testing & Validation",
     "Step Name": "...",
     "Description": "...",
     "Pre-Requisite": "Step: 3",

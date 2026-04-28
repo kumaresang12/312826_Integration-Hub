@@ -2211,11 +2211,14 @@ class JourneyBuilderService:
                 # Also disable MCP tools when Method1 returns a pre-synthesized sa_plan
                 # to prevent the LLM from overriding/refining the indicative journey.
                 # Uses existing method_one_retrieval flag from context_builder_config.json.
+                # Also applies to GWP workflows — the condensed_steps from
+                # _synthesize_gen_wizard_proxy_plan are authoritative; MCP tools
+                # must not override them.
                 _skip_mcp_for_method1 = (
                     _context_result is not None
                     and _context_result.method_one_retrieval
                     and _context_result.has_sa_plan
-                )
+                ) or wf.workflow_type == WorkflowType.GENWIZARD_PROXY
                 _connector = MCPConnector(
                     tenant_config=tenant_config,
                     transaction_id=transaction_id,
@@ -2404,21 +2407,28 @@ class JourneyBuilderService:
                         f"[PLANNING] Workflow {wf.id} — no plan steps extracted from LLM response"
                     )
 
-                # When Method1 returned a pre-synthesised plan, the condensed_steps
-                # are already available in code — no need to rely on the LLM to
-                # reproduce the JSON block.  Override whatever the LLM extracted
-                # (or failed to extract) with the authoritative code-side steps.
-                # Only applies on the first turn (no existing plan) so that user-
-                # approved or revised plans are not overwritten on subsequent turns.
+                # When Method1 or GWP returned a pre-synthesised plan, the
+                # condensed_steps are already available in code — no need to rely
+                # on the LLM to reproduce the JSON block.  Override whatever the
+                # LLM extracted (or failed to extract) with the authoritative
+                # code-side steps.  Only applies on the first turn (no existing
+                # plan) so that user-approved or revised plans are not overwritten
+                # on subsequent turns.
                 if (
                     not _has_existing_plan
                     and _skip_mcp_for_method1
                     and _context_result is not None
                     and _context_result.condensed_steps
                 ):
+                    _override_source = (
+                        "GWP"
+                        if wf.workflow_type == WorkflowType.GENWIZARD_PROXY
+                        else "Method1"
+                    )
                     logger.info(
-                        "[PLANNING] Method1 code-side override: using %d condensed steps "
+                        "[PLANNING] %s code-side override: using %d condensed steps "
                         "(LLM extracted: %s steps)",
+                        _override_source,
                         len(_context_result.condensed_steps),
                         len(_plan_steps_current) if _plan_steps_current else 0,
                     )
