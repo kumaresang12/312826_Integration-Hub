@@ -207,6 +207,14 @@ class ChatCompletionRequest(BaseModel):
         description="1-based plan version to execute.  If supplied the backend fetches that snapshot from the workflow's plan_versions list.",
     )
 
+    # Source code uploaded by the frontend for GenWizardProxy (migration/evolve)
+    # workflows.  Keyed by relative file path, values are raw file text.
+    # e.g. { "src/App.jsx": "...", "package.json": "..." }
+    source_code: dict[str, str] | None = Field(
+        None,
+        description="Map of relative file paths to file contents for the existing codebase. Used by the GWP planner agent as the 'files' input.",
+    )
+
 
 class ChatCompletionChoice(BaseModel):
     """Chat completion choice"""

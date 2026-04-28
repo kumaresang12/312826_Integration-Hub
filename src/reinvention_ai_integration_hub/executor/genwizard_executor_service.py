@@ -97,6 +97,7 @@ class GenwizardExecutorService:
         execution_id: str | None = None,
         step_selection: dict[str, Any] | None = None,
         presigned_url: str | None = None,
+        source_code: dict[str, str] | None = None,
     ) -> AsyncIterator[str]:
         """
         Execute a GWP plan and stream SSE events.
@@ -110,10 +111,14 @@ class GenwizardExecutorService:
             execution_id:      Optional ID; auto-generated when omitted.
             step_selection:    Reserved — not used yet (parity with base orchestrator).
             presigned_url:     Reserved — not used yet (parity with base orchestrator).
+            source_code:       Optional map of relative file paths → file contents
+                               sent by the frontend.  Forwarded to the planner
+                               agent as the ``files`` field.
 
         Yields:
             SSE-formatted strings (``data: {...}\\n\\n``).
         """
+        self._request_source_code = source_code  # stash for _call_gwp_agent
         execution_id = execution_id or f"gwp-exec-{uuid.uuid4().hex[:12]}"
         start_time = time.time()
 
@@ -201,6 +206,23 @@ class GenwizardExecutorService:
                         timestamp=datetime.utcnow(),
                     )
                 )
+
+                # After the planner finishes, push its artifacts to the frontend
+                # so the UI can save the migration-plan.md and spec files.
+                if agent_id == "planner-gwp-001":
+                    artifacts = getattr(self, "_planner_artifacts", None)
+                    if artifacts:
+                        spec_file_names = list(artifacts["specFiles"].keys())
+                        logger.info(
+                            "[GWP_EXECUTOR][Planner] Emitting gwp_planner_output — "
+                            "markdown=%d chars, specFiles=%s",
+                            len(artifacts["markdown"]),
+                            spec_file_names,
+                        )
+                        import json as _json
+                        yield (
+                            f"data: {_json.dumps({'event': 'gwp_planner_output', 'data': artifacts})}\n\n"
+                        )
             except Exception as exc:
                 duration_ms = int((time.time() - step_start) * 1000)
                 logger.exception(
@@ -284,18 +306,20 @@ class GenwizardExecutorService:
           2. ``step.agent_metadata["url"]`` (top-level agent URL fallback)
           3. Stub — returns a placeholder when neither is configured.
 
-        Request body follows the Planner's ``input_schema`` convention; adapt
-        per-agent once the real services are running:
+        Request body varies by agent role:
 
-            {
-                "prompt":        "<step description>",
-                "task_type":     "<inferred from step name>",
-                "execution_id":  "<execution_id>",
-                "step_id":       "<step.step_id>"
-            }
+        **planner-gwp-001** (POST /plan):
+            { "prompt": "<step description>", "files": <optional dict> }
+            Headers: Content-Type: application/json, X-API-Key: <key>
+            Response: SSE stream — collects all events; returns final 'result'
+                      event data as a JSON string, or accumulated 'plan' content.
 
-        TODO: Replace the stub branch with a real ``httpx`` POST once all four
-        GWP agent endpoints are registered in the agent registry.
+        **codegen-gwp-002, builder-gwp-003, tester-gwp-004**:
+            Same shape; endpoints and fields differ per agent — extend here once
+            those backends are live.
+
+        TODO: Plumb step output (e.g. MigrationPlan from planner) as input to the
+        next step once the full pipeline is wired.
         """
         agent_id = step.matched_agent_id or "unknown"
         agent_meta = step.agent_metadata or {}
@@ -307,13 +331,33 @@ class GenwizardExecutorService:
             (http_cfg.get("endpoints") or {}).get("execute", {}).get("path") or "/execute"
         )
 
-        prompt = step.description or step.name
-        payload = {
-            "prompt": prompt,
-            "task_type": self._infer_task_type(step),
-            "execution_id": execution_id,
-            "step_id": step.step_id,
+        # Build headers — merge config headers, always set Content-Type
+        headers: dict = {
+            "Content-Type": "application/json",
+            **{k: v for k, v in (http_cfg.get("headers") or {}).items()
+               if k.lower() != "content-type"},
         }
+
+        # Build request body per agent contract
+        prompt = step.description or step.name
+        payload: dict = {"prompt": prompt}
+
+        # planner-gwp-001: include files map — priority order:
+        #   1. source_code from the incoming chat request (sent by frontend)
+        #   2. source_files carried in agent/step metadata
+        if agent_id == "planner-gwp-001":
+            source_files = (
+                getattr(self, "_request_source_code", None)
+                or agent_meta.get("source_files")
+                or (step.metadata.get("source_files") if hasattr(step, "metadata") else None)
+            )
+            if source_files:
+                payload["files"] = source_files
+                logger.info(
+                    "[GWP_EXECUTOR][Planner] Attaching %d source file(s) to /plan request: %s",
+                    len(source_files),
+                    list(source_files.keys()),
+                )
 
         if not base_url:
             # ── STUB: real endpoint not yet configured ───────────────────────
@@ -326,7 +370,7 @@ class GenwizardExecutorService:
             )
             return self._stub_response(step, agent_id)
 
-        # ── REAL HTTP CALL (activated once base_url is populated) ────────────
+        # ── REAL HTTP CALL ───────────────────────────────────────────────────
         endpoint = base_url.rstrip("/") + exec_path
         logger.info(
             "[GWP_EXECUTOR] Calling agent %s at %s for step %s",
@@ -339,14 +383,18 @@ class GenwizardExecutorService:
             import httpx  # lazy import — only needed when real endpoints are live
 
             timeout = http_cfg.get("timeout", 300)
-            headers = {**http_cfg.get("headers", {}), "Content-Type": "application/json"}
 
+            # The planner backend streams SSE — collect all events and return the
+            # final result or accumulated plan content.
+            if agent_id == "planner-gwp-001":
+                return await self._call_planner_sse(endpoint, payload, headers, timeout, step)
+
+            # Generic JSON POST for other GWP agents
             async with httpx.AsyncClient(timeout=timeout) as client:
                 response = await client.post(endpoint, json=payload, headers=headers)
                 response.raise_for_status()
                 data = response.json()
 
-            # Normalise response — accept either a plain string or a structured object
             if isinstance(data, str):
                 return data
             if isinstance(data, dict):
@@ -361,6 +409,102 @@ class GenwizardExecutorService:
                 exc,
             )
             raise
+
+    async def _call_planner_sse(
+        self,
+        endpoint: str,
+        payload: dict,
+        headers: dict,
+        timeout: int,
+        step: NormalizedStep,
+    ) -> str:
+        """
+        POST to the planner's SSE endpoint (POST /plan) and collect the stream.
+
+        The planner backend emits newline-delimited ``data: {...}`` SSE events:
+        - ``thinking`` / ``status`` / ``plan``  — progress / intermediate content
+        - ``result``  — final structured payload: { type, data: MigrationPlan }
+        - ``stream_end`` — terminal event; loop exits
+
+        Returns the MigrationPlan JSON string from the ``result`` event, or falls
+        back to concatenated ``plan`` content if no result event was received.
+        """
+        import httpx
+
+        plan_content_parts: list[str] = []
+        result_data: dict | None = None
+
+        logger.info("[GWP_EXECUTOR][Planner] Opening SSE stream at %s", endpoint)
+        logger.debug(
+            "[GWP_EXECUTOR][Planner] POST request — url=%s headers=%s payload=%s",
+            endpoint,
+            json.dumps({k: ("***" if k.lower() in ("x-api-key", "authorization") else v) for k, v in headers.items()}),
+            json.dumps(payload),
+        )
+
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            async with client.stream("POST", endpoint, json=payload, headers=headers) as response:
+                response.raise_for_status()
+                async for raw_line in response.aiter_lines():
+                    line = raw_line.strip()
+                    if not line or not line.startswith("data:"):
+                        continue
+                    try:
+                        event = json.loads(line[len("data:"):].strip())
+                    except Exception:
+                        continue
+
+                    event_type = event.get("type", "")
+                    content = event.get("content") or ""
+
+                    if event_type in ("thinking", "status"):
+                        logger.debug("[GWP_EXECUTOR][Planner] %s: %s", event_type, content[:120])
+
+                    elif event_type == "plan":
+                        logger.info("[GWP_EXECUTOR][Planner] plan event received (%d chars)", len(content))
+                        plan_content_parts.append(content)
+
+                    elif event_type == "result":
+                        result_data = event.get("data") or event
+                        logger.info("[GWP_EXECUTOR][Planner] result event received")
+
+                        # Extract artifacts to send to the frontend after step completion
+                        _d = result_data if isinstance(result_data, dict) else {}
+                        _plan = _d.get("plan") or {}
+                        self._planner_artifacts: dict = {
+                            "markdown":   _d.get("markdown") or "",
+                            "specFiles":  _d.get("specFiles") or {},
+                            "plan": {
+                                "sourceLanguage": _plan.get("sourceLanguage"),
+                                "targetLanguage": _plan.get("targetLanguage"),
+                                "framework":      _plan.get("framework"),
+                                "deployMode":     _plan.get("deployMode"),
+                                "buildCommand":   _plan.get("buildCommand"),
+                                "runCommand":     _plan.get("runCommand"),
+                                "files":          _plan.get("files") or [],
+                                "steps":          _plan.get("steps") or [],
+                            },
+                        }
+                        logger.info(
+                            "[GWP_EXECUTOR][Planner] artifacts extracted — "
+                            "markdown=%d chars, specFiles=%d, plan.files=%d",
+                            len(self._planner_artifacts["markdown"]),
+                            len(self._planner_artifacts["specFiles"]),
+                            len(self._planner_artifacts["plan"]["files"]),
+                        )
+
+                    elif event_type == "error":
+                        raise RuntimeError(f"Planner agent error: {content}")
+
+                    elif event_type == "stream_end":
+                        logger.info("[GWP_EXECUTOR][Planner] stream_end received — done")
+                        break
+
+        if result_data:
+            return json.dumps(result_data)
+        if plan_content_parts:
+            return "\n".join(plan_content_parts)
+        return self._stub_response(step, step.matched_agent_id or "planner-gwp-001")
 
     # ------------------------------------------------------------------
     # Helpers

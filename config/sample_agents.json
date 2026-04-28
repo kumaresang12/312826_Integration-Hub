@@ -1818,15 +1818,15 @@
     "agent_type": "specialist",
     "provider": "internal",
     "namespace": "gen_wizard_proxy",
-    "url": "http://127.0.0.1:7001/plan",
+    "url": "http://127.0.0.1:9000/plan",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "GenWizard Planner",
       "description": "Planning specialist for GenWizardProxy tasks. Analyses the user prompt and — for migration/evolve tasks — the existing source code to produce a comprehensive set of specification documents (specs.md files) covering architecture decisions, dependency mapping, migration strategy, data model changes, API contracts, and acceptance criteria. Output is consumed by downstream GenWizardProxy agents.",
       "provider": "Internal",
-      "url": "http://127.0.0.1:7001/plan",
+      "url": "http://127.0.0.1:9000/plan",
       "version": "1.0.0",
-      "documentationUrl": "http://127.0.0.1:7001/docs",
+      "documentationUrl": "http://127.0.0.1:9000/health",
       "model": {
         "name": "Claude 3.5 Sonnet",
         "version": "20241022",
@@ -1888,7 +1888,7 @@
       "type": "http",
       "protocol": "http",
       "http_config": {
-        "base_url": "http://127.0.0.1:7001",
+        "base_url": "http://127.0.0.1:9000",
         "endpoints": {
           "execute": {
             "path": "/plan"
@@ -1896,11 +1896,14 @@
         },
         "http_method": "POST",
         "headers": {
-          "Content-Type": "application/json"
+          "Content-Type": "application/json",
+          "X-API-Key": "secret123"
         },
         "timeout": 300,
         "auth": {
-          "type": "none"
+          "type": "api_key",
+          "header": "X-API-Key",
+          "api_key": "secret123"
         }
       },
       "input_schema": {
@@ -1909,45 +1912,24 @@
           "required": true,
           "description": "Natural language description of the task — what to build, migrate, or evolve."
         },
-        "task_type": {
-          "type": "string",
-          "required": false,
-          "enum": ["migration", "greenfield", "evolve"],
-          "description": "Category of the task. If omitted the agent infers it from the prompt."
-        },
-        "source_code": {
+        "files": {
           "type": "object",
           "required": false,
-          "description": "Existing codebase to analyse. Required for 'migration' and 'evolve' tasks. Provide exactly one sub-field.",
-          "properties": {
-            "github_url": { "type": "string", "description": "Public or authenticated GitHub repository URL." },
-            "zip_path": { "type": "string", "description": "Path to a .zip archive of the codebase." },
-            "workspace_path": { "type": "string", "description": "Absolute path to a local workspace directory." }
-          }
+          "description": "Optional map of relative file paths to file contents representing the existing codebase. Keys are relative paths (e.g. 'src/main.py'), values are the raw file text. Required for migration and evolve tasks; omit for greenfield."
         }
       },
       "output_schema": {
-        "status": {
+        "type": {
           "type": "string",
-          "enum": ["success", "failure"],
-          "description": "Overall outcome of the planning run."
+          "description": "SSE event type (thinking, status, plan, error, result, stream_end)."
         },
-        "specs_path": {
+        "content": {
           "type": "string",
-          "description": "Absolute path to the directory containing all generated specs.md artefacts."
+          "description": "Human-readable content for thinking/status/plan/error events."
         },
-        "specs": {
-          "type": "array",
-          "items": { "type": "string" },
-          "description": "List of absolute file paths for each generated spec document (e.g. architecture.md, api-contract.md, data-model.md, acceptance-criteria.md)."
-        },
-        "summary": {
-          "type": "string",
-          "description": "Human-readable summary of the plan and key decisions made."
-        },
-        "error": {
-          "type": "string",
-          "description": "Error message if status is 'failure'."
+        "data": {
+          "type": "object",
+          "description": "Structured payload on 'result' events. Contains the MigrationPlan with sourceLanguage, targetLanguage, framework, deployMode, files[], and steps[]."
         }
       }
     },

@@ -1163,6 +1163,9 @@ class JourneyBuilderService:
                                             presigned_url=getattr(
                                                 request, "presigned_url", None
                                             ),
+                                            source_code=getattr(
+                                                request, "source_code", None
+                                            ),
                                         ):
                                             if (
                                                 not _workflow_registered
