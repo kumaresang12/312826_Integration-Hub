@@ -885,6 +885,116 @@ class JourneyBuilderService:
                     yield "data: [DONE]\n\n"
                     return
 
+                # ── Agent mapping actions: swap agent or remove mapping ───────────
+                # Detect either "use_alternate_agent" or "clear_step_agent" actions
+                _override_action = self._try_parse_agent_override_action(_last_user_msg)
+                _clear_action = self._try_parse_clear_step_agent_action(_last_user_msg) if not _override_action else None
+
+                if _override_action or _clear_action:
+                    _action = _override_action or _clear_action
+                    _action_type = "use_alternate_agent" if _override_action else "clear_step_agent"
+                    
+                    _ov_wf_id = _action.get("workflow_id") or (
+                        self._extract_workflow_id_from_context(request, tenant_id)
+                        or self._active_planning_workflows.get(self._wf_key(tenant_id, request))
+                    )
+                    _ov_msg = "Unable to apply mapping action — workflow not found."
+                    if _ov_wf_id:
+                        try:
+                            if _action_type == "use_alternate_agent":
+                                _ov_workflow, _ov_meta = _planning_svc.apply_agent_override(
+                                    workflow_id=_ov_wf_id,
+                                    step_number=_action["step_number"],
+                                    selected_agent_id=_action["selected_agent_id"],
+                                    plan_version=_action.get("plan_version"),
+                                )
+                            else:  # clear_step_agent
+                                _ov_workflow, _ov_meta = _planning_svc.clear_step_agent(
+                                    workflow_id=_ov_wf_id,
+                                    step_number=_action["step_number"],
+                                    plan_version=_action.get("plan_version"),
+                                )
+
+                            _ov_payload = _ov_workflow.execution_payload
+                            _ov_new_ver = _ov_meta["plan_version"]
+                            _ov_ep_event: dict = {
+                                "type": "event",
+                                "eventName": "execution_payload_ready",
+                                "eventStatus": "ready",
+                                "eventMessage": (
+                                    f"Agent mapping cleared for step {_action['step_number']}"
+                                    if _action_type == "clear_step_agent"
+                                    else f"Agent swapped for step {_action['step_number']}"
+                                ),
+                                "data": {
+                                    "workflow_id": _ov_wf_id,
+                                    "plan_version": _ov_new_ver,
+                                    "plan_version_count": len(_ov_workflow.plan_versions),
+                                    "execution_payload": _ov_payload,
+                                    "step_number": _ov_meta["step_number"],
+                                },
+                            }
+
+                            if _action_type == "use_alternate_agent":
+                                _ov_ep_event["data"]["override_applied"] = not _ov_meta["already_primary"]
+                                _ov_ep_event["data"]["previous_primary_agent_id"] = _ov_meta["previous_primary_agent_id"]
+                                _ov_ep_event["data"]["new_primary_agent_id"] = _ov_meta["new_primary_agent_id"]
+                                if _ov_meta["already_primary"]:
+                                    _ov_msg = (
+                                        f"Agent `{_action['selected_agent_id']}` is already "
+                                        f"the primary agent for step **{_action['step_number']}**."
+                                    )
+                                else:
+                                    _ov_msg = (
+                                        f"Switched **{_action['step_number']}** to use "
+                                        f"agent `{_ov_meta['new_primary_agent_id']}` "
+                                        f"(was `{_ov_meta['previous_primary_agent_id']}`)."
+                                    )
+                                logger.info(
+                                    "[PLANNING] agent_override: step=%r, %r → %r (v%d) for %s",
+                                    _ov_meta["step_number"],
+                                    _ov_meta["previous_primary_agent_id"],
+                                    _ov_meta["new_primary_agent_id"],
+                                    _ov_new_ver,
+                                    _ov_wf_id,
+                                )
+                            else:  # clear_step_agent
+                                _ov_ep_event["data"]["cleared_agent_id"] = _ov_meta["cleared_agent_id"]
+                                if _ov_meta["already_unassigned"]:
+                                    _ov_msg = (
+                                        f"Step **{_action['step_number']}** has no agent assigned."
+                                    )
+                                else:
+                                    _ov_msg = (
+                                        f"Removed agent `{_ov_meta['cleared_agent_id']}` "
+                                        f"from step **{_action['step_number']}**. "
+                                        f"You can restore it or assign a different agent."
+                                    )
+                                logger.info(
+                                    "[PLANNING] clear_agent: step=%r, cleared %r (v%d) for %s",
+                                    _ov_meta["step_number"],
+                                    _ov_meta["cleared_agent_id"],
+                                    _ov_new_ver,
+                                    _ov_wf_id,
+                                )
+
+                            yield f"data: {json.dumps({'type': 'content', 'content': _ov_msg})}\n\n"
+                            yield f"data: {json.dumps(_ov_ep_event)}\n\n"
+                        except ValueError as _ov_err:
+                            _ov_msg = f"Mapping action failed: {_ov_err}"
+                            yield f"data: {json.dumps({'type': 'content', 'content': _ov_msg})}\n\n"
+                            logger.warning("[PLANNING] mapping action error: %s", _ov_err)
+                        except WorkflowNotFoundError as _ov_wf_err:
+                            _ov_msg = f"Mapping action failed: workflow not found ({_ov_wf_err})"
+                            yield f"data: {json.dumps({'type': 'content', 'content': _ov_msg})}\n\n"
+                            logger.warning("[PLANNING] mapping action: workflow not found: %s", _ov_wf_err)
+                    else:
+                        yield f"data: {json.dumps({'type': 'content', 'content': _ov_msg})}\n\n"
+                        logger.warning("[PLANNING] mapping action: no workflow_id found in action or context")
+                    yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='mapping_action', task_response=_action_type, total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(_ov_msg)))}\n\n"
+                    yield "data: [DONE]\n\n"
+                    return
+
                 # ── Approval / modification request for an existing workflow ───────
                 # Attempt approval detection when the active workflow is in THINKING
                 # (plan is attached, awaiting user approval or refinement).
@@ -1259,6 +1369,39 @@ class JourneyBuilderService:
                                             _approval_wf_id,
                                         )
                                 if matching_payload:
+                                    _unmapped_steps = self._find_unmapped_steps(
+                                        matching_payload
+                                    )
+                                    if _unmapped_steps:
+                                        _blocked_msg = (
+                                            "Execution is blocked because one or more steps have no mapped "
+                                            "agent/tool. Please assign mappings for all steps before execution. "
+                                            f"Unmapped steps: {', '.join(_unmapped_steps)}"
+                                        )
+                                        _blocked_event: dict = {
+                                            "type": "event",
+                                            "eventName": "execution_blocked",
+                                            "eventStatus": "blocked",
+                                            "eventMessage": "Execution blocked - unmapped steps detected",
+                                            "data": {
+                                                "workflow_id": _approval_wf_id,
+                                                "reason": "unmapped_steps",
+                                                "unmapped_step_count": len(_unmapped_steps),
+                                                "unmapped_steps": _unmapped_steps,
+                                                "execution_payload": matching_payload,
+                                            },
+                                        }
+                                        logger.warning(
+                                            "[PLANNING] Execution blocked for %s - unmapped steps: %s",
+                                            _approval_wf_id,
+                                            _unmapped_steps,
+                                        )
+                                        yield f"data: {json.dumps({'type': 'content', 'content': _blocked_msg})}\n\n"
+                                        yield f"data: {json.dumps(_blocked_event)}\n\n"
+                                        yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=False, task_name='execution', task_response='blocked_unmapped_steps', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(_blocked_msg)))}\n\n"
+                                        yield "data: [DONE]\n\n"
+                                        return
+
                                     logger.info(
                                         f"APPROVED workflow {_approval_wf_id} — routing to executor "
                                         f"for tenant {tenant_id}"
@@ -2923,6 +3066,17 @@ class JourneyBuilderService:
                     detail=f"Workflow {workflow_id} has no stored execution payload.",
                 )
 
+            _unmapped_steps = self._find_unmapped_steps(matching_payload)
+            if _unmapped_steps:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        "Execution blocked: one or more steps have no mapped "
+                        "agent/tool. Assign mappings for all steps before execution. "
+                        f"Unmapped steps: {', '.join(_unmapped_steps)}"
+                    ),
+                )
+
             temporal_client = get_temporal_client()
             if temporal_client is None:
                 raise HTTPException(
@@ -3196,6 +3350,123 @@ class JourneyBuilderService:
     def _extract_goal_from_messages(messages: list) -> str:
         """Return the content of the last user message as the planning goal."""
         return FormMetadataExtractor.extract_goal_from_messages(messages)
+
+    @staticmethod
+    def _find_unmapped_steps(execution_payload: dict | None) -> list[str]:
+        """Return steps that have neither a primary agent nor a primary tool."""
+        if not execution_payload:
+            return []
+
+        unmapped_steps: list[str] = []
+        for match in execution_payload.get("matches", []) or []:
+            primary_agent = match.get("primaryAgent") or {}
+            primary_tool = match.get("primaryTool") or {}
+            tool_metadata = match.get("toolMetadata") or {}
+
+            has_primary_agent = bool(primary_agent.get("agentId"))
+            has_primary_tool = bool(
+                primary_tool.get("toolName") or tool_metadata.get("tool_name")
+            )
+
+            if not has_primary_agent and not has_primary_tool:
+                step_number = (
+                    match.get("stepNumber")
+                    or match.get("Step No.")
+                    or match.get("step_number")
+                    or "Unknown Step"
+                )
+                unmapped_steps.append(step_number)
+
+        return unmapped_steps
+
+    @staticmethod
+    def _try_parse_agent_override_action(message_content: str) -> dict | None:
+        """Parse a structured 'use_alternate_agent' action from a user message.
+
+        The frontend canvas sends this JSON as the full user message content when
+        the user clicks "Use This Agent" on a secondary agent card.
+
+        Expected shape::
+
+            {
+                "action": "use_alternate_agent",
+                "workflow_id": "wf-...",
+                "step_number": "Step: 12",
+                "selected_agent_id": "agent-...",
+                "selected_from": "secondaryAgents",
+                "plan_version": 4
+            }
+
+        Returns the parsed dict when valid, None otherwise.
+        """
+        if not message_content:
+            return None
+        text = message_content.strip()
+        if not (text.startswith("{") and text.endswith("}")):
+            return None
+        try:
+            data = json.loads(text)
+        except (json.JSONDecodeError, ValueError):
+            return None
+        if not isinstance(data, dict):
+            return None
+        if data.get("action") != "use_alternate_agent":
+            return None
+        if not data.get("step_number") or not data.get("selected_agent_id"):
+            return None
+        # CRITICAL: Reject if there are unexpected top-level fields
+        # (e.g., "target_plan_version", "board", etc.) — hybrid payloads must be rejected
+        allowed_fields = {"action", "workflow_id", "step_number", "selected_agent_id", 
+                          "selected_from", "plan_version"}
+        extra_fields = set(data.keys()) - allowed_fields
+        if extra_fields:
+            logger.warning(f"[AGENT_ACTION] Rejecting use_alternate_agent payload with unexpected fields: {extra_fields}")
+            return None
+        
+        return data
+
+    @staticmethod
+    def _try_parse_clear_step_agent_action(message_content: str) -> dict | None:
+        """Parse a structured 'clear_step_agent' action from a user message.
+
+        The frontend canvas sends this JSON as the full user message content when
+        the user clicks "Remove Mapping" on a step to clear the primary agent.
+
+        Expected shape::
+
+            {
+                "action": "clear_step_agent",
+                "workflow_id": "wf-...",
+                "step_number": "Step: 12",
+                "plan_version": 4
+            }
+
+        Returns the parsed dict when valid, None otherwise.
+        """
+        if not message_content:
+            return None
+        text = message_content.strip()
+        if not (text.startswith("{") and text.endswith("}")):
+            return None
+        try:
+            data = json.loads(text)
+        except (json.JSONDecodeError, ValueError):
+            return None
+        if not isinstance(data, dict):
+            return None
+        if data.get("action") != "clear_step_agent":
+            return None
+        if not data.get("step_number"):
+            return None
+        # CRITICAL: Reject if there are unexpected top-level fields
+        # (e.g., "target_plan_version", "board", etc.) — hybrid payloads must be rejected
+        allowed_fields = {"action", "workflow_id", "step_number", "plan_version"}
+        extra_fields = set(data.keys()) - allowed_fields
+        if extra_fields:
+            logger.warning(f"[AGENT_ACTION] Rejecting clear_step_agent payload with unexpected fields: {extra_fields}")
+            return None
+        
+        return data
 
     # ── End Cluster 4 helpers ─────────────────────────────────────────────────
 

@@ -464,6 +464,7 @@ class MCPConnector:
         payload.pop("chat_id", None)
         payload.pop("conversation_id", None)  # IH-internal field — not a valid LiteLLM/Bedrock param
         payload.pop("client_context", None)   # IH-internal field — injected into system prompt, not forwarded to LLM
+        payload.pop("target_plan_version", None)  # IH-internal field — not a valid LiteLLM/Bedrock param
 
         # Model-specific parameter filtering
         # Claude/Anthropic models don't support several OpenAI-specific parameters.
