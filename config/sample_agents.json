@@ -1821,7 +1821,7 @@
     "url": "http://127.0.0.1:9000/plan",
     "protocol_version": "1.0",
     "agent_card": {
-      "name": "GenWizard Planner",
+      "name": "Planner",
       "description": "Planning specialist for GenWizardProxy tasks. Analyses the user prompt and — for migration/evolve tasks — the existing source code to produce a comprehensive set of specification documents (specs.md files) covering architecture decisions, dependency mapping, migration strategy, data model changes, API contracts, and acceptance criteria. Output is consumed by downstream GenWizardProxy agents.",
       "provider": "Internal",
       "url": "http://127.0.0.1:9000/plan",
@@ -1962,7 +1962,7 @@
     "url": "http://127.0.0.1:7002/generate",
     "protocol_version": "1.0",
     "agent_card": {
-      "name": "GenWizard CodeGen",
+      "name": "CodeGen",
       "description": "Code generation specialist for GenWizardProxy tasks. Consumes the specs.md artefacts produced by the Planner and — for migration/evolve tasks — the original source code, to produce fully generated, migrated, or evolved code committed to a local Git repository. Does not deploy; output is a clean repository ready for the Builder.",
       "provider": "Internal",
       "url": "http://127.0.0.1:7002/generate",
@@ -2121,7 +2121,7 @@
     "url": "http://127.0.0.1:7003/build",
     "protocol_version": "1.0",
     "agent_card": {
-      "name": "GenWizard Builder",
+      "name": "Builder",
       "description": "Deployment specialist for GenWizardProxy tasks. Takes the Git repository produced by the CodeGen agent and a target environment descriptor, containerises the application, and deploys it to the specified environment — returning a live endpoint URL.",
       "provider": "Internal",
       "url": "http://127.0.0.1:7003/build",
@@ -2273,7 +2273,7 @@
     "url": "http://127.0.0.1:7004/test",
     "protocol_version": "1.0",
     "agent_card": {
-      "name": "GenWizard Tester",
+      "name": "Tester",
       "description": "Automated testing specialist for GenWizardProxy tasks. Receives the deployed endpoint URL and the acceptance criteria spec produced by the Planner, then executes functional, integration, and smoke tests against the live service — returning a structured test report.",
       "provider": "Internal",
       "url": "http://127.0.0.1:7004/test",
