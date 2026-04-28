@@ -863,6 +863,78 @@ class JourneyBuilderService:
                     yield "data: [DONE]\n\n"
                     return
 
+                # ── Agent override: "Use This Agent" action from canvas ────────────
+                _override_action = self._try_parse_agent_override_action(_last_user_msg)
+                if _override_action:
+                    _ov_wf_id = _override_action.get("workflow_id") or (
+                        self._extract_workflow_id_from_context(request, tenant_id)
+                        or self._active_planning_workflows.get(self._wf_key(tenant_id, request))
+                    )
+                    _ov_msg = "Unable to apply agent override — workflow not found."
+                    if _ov_wf_id:
+                        try:
+                            _ov_workflow, _ov_meta = _planning_svc.apply_agent_override(
+                                workflow_id=_ov_wf_id,
+                                step_number=_override_action["step_number"],
+                                selected_agent_id=_override_action["selected_agent_id"],
+                                plan_version=_override_action.get("plan_version"),
+                            )
+                            _ov_payload = _ov_workflow.execution_payload
+                            _ov_new_ver = _ov_meta["plan_version"]
+                            _ov_ep_event: dict = {
+                                "type": "event",
+                                "eventName": "execution_payload_ready",
+                                "eventStatus": "ready",
+                                "eventMessage": (
+                                    f"Agent swapped for step {_override_action['step_number']}"
+                                ),
+                                "data": {
+                                    "workflow_id": _ov_wf_id,
+                                    "plan_version": _ov_new_ver,
+                                    "plan_version_count": len(_ov_workflow.plan_versions),
+                                    "execution_payload": _ov_payload,
+                                    "override_applied": not _ov_meta["already_primary"],
+                                    "step_number": _ov_meta["step_number"],
+                                    "previous_primary_agent_id": _ov_meta["previous_primary_agent_id"],
+                                    "new_primary_agent_id": _ov_meta["new_primary_agent_id"],
+                                },
+                            }
+                            if _ov_meta["already_primary"]:
+                                _ov_msg = (
+                                    f"Agent `{_override_action['selected_agent_id']}` is already "
+                                    f"the primary agent for step **{_override_action['step_number']}**."
+                                )
+                            else:
+                                _ov_msg = (
+                                    f"Switched **{_override_action['step_number']}** to use "
+                                    f"agent `{_ov_meta['new_primary_agent_id']}` "
+                                    f"(was `{_ov_meta['previous_primary_agent_id']}`)."
+                                )
+                            yield f"data: {json.dumps({'type': 'content', 'content': _ov_msg})}\n\n"
+                            yield f"data: {json.dumps(_ov_ep_event)}\n\n"
+                            logger.info(
+                                "[PLANNING] agent_override: step=%r, %r → %r (v%d) for %s",
+                                _ov_meta["step_number"],
+                                _ov_meta["previous_primary_agent_id"],
+                                _ov_meta["new_primary_agent_id"],
+                                _ov_new_ver,
+                                _ov_wf_id,
+                            )
+                        except ValueError as _ov_err:
+                            _ov_msg = f"Agent override failed: {_ov_err}"
+                            yield f"data: {json.dumps({'type': 'content', 'content': _ov_msg})}\n\n"
+                            logger.warning("[PLANNING] agent_override error: %s", _ov_err)
+                        except WorkflowNotFoundError as _ov_wf_err:
+                            _ov_msg = f"Agent override failed: workflow not found ({_ov_wf_err})"
+                            yield f"data: {json.dumps({'type': 'content', 'content': _ov_msg})}\n\n"
+                            logger.warning("[PLANNING] agent_override: workflow not found: %s", _ov_wf_err)
+                    else:
+                        yield f"data: {json.dumps({'type': 'content', 'content': _ov_msg})}\n\n"
+                        logger.warning("[PLANNING] agent_override: no workflow_id found in action or context")
+                    yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='agent_override', task_response='agent_swapped', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(_ov_msg)))}\n\n"
+                    yield "data: [DONE]\n\n"
+                    return
+
                 # ── Approval / modification request for an existing workflow ───────
                 # Attempt approval detection when the active workflow is in THINKING
                 # (plan is attached, awaiting user approval or refinement).
@@ -3174,6 +3246,43 @@ class JourneyBuilderService:
     def _extract_goal_from_messages(messages: list) -> str:
         """Return the content of the last user message as the planning goal."""
         return FormMetadataExtractor.extract_goal_from_messages(messages)
+
+    @staticmethod
+    def _try_parse_agent_override_action(message_content: str) -> dict | None:
+        """Parse a structured 'use_alternate_agent' action from a user message.
+
+        The frontend canvas sends this JSON as the full user message content when
+        the user clicks "Use This Agent" on a secondary agent card.
+
+        Expected shape::
+
+            {
+                "action": "use_alternate_agent",
+                "workflow_id": "wf-...",
+                "step_number": "Step: 12",
+                "selected_agent_id": "agent-...",
+                "selected_from": "secondaryAgents",
+                "plan_version": 4
+            }
+
+        Returns the parsed dict when valid, None otherwise.
+        """
+        if not message_content:
+            return None
+        text = message_content.strip()
+        if not (text.startswith("{") and text.endswith("}")):
+            return None
+        try:
+            data = json.loads(text)
+        except (json.JSONDecodeError, ValueError):
+            return None
+        if not isinstance(data, dict):
+            return None
+        if data.get("action") != "use_alternate_agent":
+            return None
+        if not data.get("step_number") or not data.get("selected_agent_id"):
+            return None
+        return data
 
     # ── End Cluster 4 helpers ─────────────────────────────────────────────────
 

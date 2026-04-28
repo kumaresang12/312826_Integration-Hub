@@ -257,6 +257,141 @@ class PlanningService:
         )
         return updated
 
+    def apply_agent_override(
+        self,
+        workflow_id: str,
+        step_number: str,
+        selected_agent_id: str,
+        plan_version: int | None = None,
+    ) -> tuple[Workflow, dict]:
+        """Swap a secondaryAgent into the primary slot for the given step.
+
+        Locates the match by stepNumber, validates the selected agent exists
+        in secondaryAgents, performs the swap in-place (old primary is demoted
+        into the secondaryAgents list), and persists the updated payload as a
+        new plan version via store_execution_payload.
+
+        Returns the updated Workflow and a metadata dict with swap details.
+
+        Raises:
+            WorkflowNotFoundError: workflow or execution_payload not found.
+            ValueError: with error-code prefix (STEP_NOT_FOUND,
+                        AGENT_NOT_IN_SECONDARY, ALREADY_PRIMARY).
+        """
+        import copy
+
+        workflow = self.get_workflow(workflow_id)
+
+        # Resolve the payload to operate on.
+        payload: dict | None = None
+        if plan_version is not None:
+            payload = self.get_plan_version(workflow_id, plan_version)
+        if payload is None:
+            payload = workflow.execution_payload
+        if payload is None:
+            raise WorkflowNotFoundError(
+                f"No execution_payload found for workflow {workflow_id}"
+            )
+
+        payload = copy.deepcopy(payload)
+        matches: list = payload.get("matches", [])
+
+        # Locate the target step match.
+        target_idx: int | None = None
+        for i, match in enumerate(matches):
+            sn = (
+                match.get("stepNumber")
+                or match.get("step_number")
+                or match.get("StepNumber")
+                or ""
+            )
+            if sn == step_number:
+                target_idx = i
+                break
+
+        if target_idx is None:
+            raise ValueError(
+                f"STEP_NOT_FOUND: step '{step_number}' not found in execution_payload"
+            )
+
+        target_match = matches[target_idx]
+        current_primary: dict = target_match.get("primaryAgent") or {}
+
+        # Idempotent: already the primary agent.
+        if current_primary.get("agentId") == selected_agent_id:
+            current_version = len(workflow.plan_versions)
+            logger.info(
+                "[PLANNING_SERVICE] Agent override no-op: %r is already primary "
+                "for step %r (workflow %s)",
+                selected_agent_id,
+                step_number,
+                workflow_id,
+            )
+            return workflow, {
+                "already_primary": True,
+                "step_number": step_number,
+                "previous_primary_agent_id": selected_agent_id,
+                "new_primary_agent_id": selected_agent_id,
+                "plan_version": current_version,
+            }
+
+        # Find the selected agent in secondaryAgents.
+        secondary_agents: list = target_match.get("secondaryAgents") or []
+        selected_idx: int | None = None
+        for j, entry in enumerate(secondary_agents):
+            agent_obj = entry.get("agent") or {}
+            if agent_obj.get("agentId") == selected_agent_id:
+                selected_idx = j
+                break
+
+        if selected_idx is None:
+            raise ValueError(
+                f"AGENT_NOT_IN_SECONDARY: agent '{selected_agent_id}' is not in "
+                f"secondaryAgents for step '{step_number}'"
+            )
+
+        # Perform the swap.
+        selected_entry = secondary_agents[selected_idx]
+        old_primary_agent = target_match.get("primaryAgent")
+        old_primary_score = target_match.get("primaryScore")
+        old_justification = target_match.get("justification")
+
+        target_match["primaryAgent"] = selected_entry.get("agent")
+        target_match["primaryScore"] = selected_entry.get("score")
+        target_match["justification"] = selected_entry.get("justification")
+
+        # Demote the old primary into the slot previously occupied by the new primary.
+        new_secondaries = list(secondary_agents)
+        new_secondaries[selected_idx] = {
+            "agent": old_primary_agent,
+            "score": old_primary_score,
+            "justification": old_justification,
+        }
+        target_match["secondaryAgents"] = new_secondaries
+        matches[target_idx] = target_match
+        payload["matches"] = matches
+
+        # Persist as a new plan version.
+        updated_workflow = self.store_execution_payload(workflow_id, payload)
+        new_version = len(updated_workflow.plan_versions)
+        old_agent_id = (old_primary_agent or {}).get("agentId", "")
+
+        logger.info(
+            "[PLANNING_SERVICE] Agent override applied: step=%r, %r → %r (v%d) for workflow %s",
+            step_number,
+            old_agent_id,
+            selected_agent_id,
+            new_version,
+            workflow_id,
+        )
+        return updated_workflow, {
+            "already_primary": False,
+            "step_number": step_number,
+            "previous_primary_agent_id": old_agent_id,
+            "new_primary_agent_id": selected_agent_id,
+            "plan_version": new_version,
+        }
+
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
