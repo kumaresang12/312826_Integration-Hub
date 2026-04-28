@@ -207,6 +207,23 @@ class ChatCompletionRequest(BaseModel):
         ),
     )
 
+    # TEMPORARY: client engagement context injected by IH after scope gate passes.
+    # Prepended to the system prompt so the LLM is aware of the active client.
+    # Remove when real BFF layer handles tenant context injection.
+    client_context: str | None = Field(
+        default=None,
+        description="Client engagement context block prepended to the system prompt.",
+    )
+
+    # TEMPORARY: allowed context source names for the active client, set by the router
+    # after the client entitlement lookup. Passed to context_builder_service so it can
+    # block routing to a source the tenant is not licensed for.
+    # Remove when entitlement is managed by EM / a real org-DB.
+    allowed_context_sources: list[str] | None = Field(
+        default=None,
+        description="Context source names the active client is allowed to use.",
+    )
+
     # Plan version selection — frontend sends this to execute a specific historical
     # plan version (1-based) instead of the latest one.  When present the backend
     # will look up that snapshot from Workflow.plan_versions and use it directly,

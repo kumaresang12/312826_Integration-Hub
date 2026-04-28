@@ -221,6 +221,7 @@ class JourneyBuilderService:
         transaction_id: str | None = None,
         product_caller: str | None = None,
         skip_em_sources: bool = False,
+        allowed_context_sources: list[str] | None = None,
     ) -> ContextBuildResult | None:
         """Retrieve journey context from Enterprise Memory and inject into the request.
 
@@ -242,6 +243,7 @@ class JourneyBuilderService:
                 transaction_id=transaction_id,
                 product_caller=product_caller,
                 skip_em_sources=skip_em_sources,
+                allowed_context_sources=allowed_context_sources,
             )
             if context_result.formatted_context:
                 DocumentProcessor.inject_journey_context(
@@ -333,7 +335,10 @@ class JourneyBuilderService:
             if documents_processed:
                 logger.info(f"Documents processed and injected for tenant: {tenant_id}")
 
-            # Inject MCP passthrough prompt for Journey Builder
+            # Inject MCP passthrough prompt for Journey Builder.
+            # NOTE: if request.client_context is set by the router, it was already
+            # inserted as a system message before this call, so inject_passthrough_prompt
+            # will APPEND the journey skill to it — client context leads, skill follows.
             self._inject_passthrough_prompt(request)
 
             logger.info(
@@ -506,6 +511,25 @@ class JourneyBuilderService:
                     "[ASK_MODE] ask_mode.md skill injected — %d chars",
                     len(_ask_skill),
                 )
+
+                # TEMPORARY: append client context to ask_mode system prompt when set by router.
+                # Must happen AFTER ask_mode.md injection since it strips all prior system messages.
+                # Remove when real BFF layer handles tenant context injection.
+                if getattr(request, "client_context", None):
+                    for _msg in request.messages:
+                        if _msg.role == "system":
+                            existing = _msg.content or ""
+                            _msg.content = (
+                                f"{existing}\n\n{request.client_context}"
+                                if isinstance(existing, str)
+                                else existing
+                            )
+                            break
+                    logger.info(
+                        "[CLIENT_CONTEXT] Appended to ask_mode system prompt — %d chars",
+                        len(request.client_context),
+                    )
+                # END TEMPORARY
 
                 # ── Ask Session: reset command handling ───────────────────
                 _ask_chat_id = request.chat_id
@@ -2018,6 +2042,7 @@ class JourneyBuilderService:
                     transaction_id=transaction_id,
                     product_caller=product_caller,
                     skip_em_sources=(wf.workflow_type == WorkflowType.GENWIZARD_PROXY),
+                    allowed_context_sources=request.allowed_context_sources,
                 )
 
                 # If indicative_journey and Method1 did not return a valid sa_plan,
@@ -2026,25 +2051,55 @@ class JourneyBuilderService:
                 #   - Soft failures (no matching sa_plan)     → [EM_NO_MATCH]
                 # Non-Method1 context-gathering flow has been removed.
                 _em_signal: str | None = None
+                _not_entitled: bool = False
                 if _journey_phase == JourneyPhase.INDICATIVE_JOURNEY and _context_result is not None:
                     if _context_result.retrieval_failed:
-                        _em_signal = (
-                            "[EM_UNAVAILABLE]"
-                            if _context_result.retrieval_failure_reason == "em_unreachable"
-                            else "[EM_NO_MATCH]"
-                        )
-                        logger.warning(
-                            "[CONTEXT_BUILDER] EM retrieval failed for indicative_journey "
-                            "(reason=%s) — injecting %s signal",
-                            _context_result.retrieval_failure_reason,
-                            _em_signal,
-                        )
+                        reason = _context_result.retrieval_failure_reason
+                        if reason == "not_entitled":
+                            # Capability matched but tenant not licensed — signal via SSE, not raise.
+                            # (raise HTTPException inside a streaming generator crashes because
+                            # HTTP 200 + text/event-stream headers are already committed.)
+                            _not_entitled = True
+                        elif reason == "generic_query":
+                            # GENERIC query — LLM should answer from the injected client_context
+                            # system message. Skip signal injection entirely.
+                            logger.info(
+                                "[CONTEXT_BUILDER] Generic query — skipping EM signal, LLM answers from client context"
+                            )
+                        else:
+                            _em_signal = (
+                                "[EM_UNAVAILABLE]"
+                                if reason == "em_unreachable"
+                                else "[EM_NO_MATCH]"
+                            )
+                            logger.warning(
+                                "[CONTEXT_BUILDER] EM retrieval failed for indicative_journey "
+                                "(reason=%s) — injecting %s signal",
+                                reason,
+                                _em_signal,
+                            )
                     elif _context_result.method_one_retrieval and not _context_result.has_sa_plan:
                         _em_signal = "[EM_NO_MATCH]"
                         logger.warning(
                             "[CONTEXT_BUILDER] Method1 returned no sa_plan for indicative_journey "
                             "— injecting [EM_NO_MATCH] (non-Method1 flow is disabled)"
                         )
+
+                if _not_entitled:
+                    # Capability matched but tenant not licensed for this source.
+                    # Emit as a content SSE event so Canvas renders it as a normal
+                    # assistant bubble — same UX pattern as [EM_NO_MATCH] responses.
+                    logger.warning(
+                        "[CONTEXT_BUILDER] Tenant not entitled to matched capability — emitting graceful content response"
+                    )
+                    _entitlement_msg = (
+                        "I'm sorry, but this capability is not available for your current client engagement. "
+                        "The requested functionality requires access that has not been provisioned for this engagement. "
+                        "Please contact your engagement lead to request access, or try a different type of request."
+                    )
+                    yield f"data: {json.dumps({'type': 'content', 'content': _entitlement_msg})}\n\n"
+                    yield "data: [DONE]\n\n"
+                    return
 
                 if _em_signal is not None:
                     # Load skill first, THEN inject signal so it appears AFTER the 56K skill content
@@ -2156,11 +2211,14 @@ class JourneyBuilderService:
                 # Also disable MCP tools when Method1 returns a pre-synthesized sa_plan
                 # to prevent the LLM from overriding/refining the indicative journey.
                 # Uses existing method_one_retrieval flag from context_builder_config.json.
+                # Also applies to GWP workflows — the condensed_steps from
+                # _synthesize_gen_wizard_proxy_plan are authoritative; MCP tools
+                # must not override them.
                 _skip_mcp_for_method1 = (
                     _context_result is not None
                     and _context_result.method_one_retrieval
                     and _context_result.has_sa_plan
-                )
+                ) or wf.workflow_type == WorkflowType.GENWIZARD_PROXY
                 _connector = MCPConnector(
                     tenant_config=tenant_config,
                     transaction_id=transaction_id,
@@ -2349,21 +2407,28 @@ class JourneyBuilderService:
                         f"[PLANNING] Workflow {wf.id} — no plan steps extracted from LLM response"
                     )
 
-                # When Method1 returned a pre-synthesised plan, the condensed_steps
-                # are already available in code — no need to rely on the LLM to
-                # reproduce the JSON block.  Override whatever the LLM extracted
-                # (or failed to extract) with the authoritative code-side steps.
-                # Only applies on the first turn (no existing plan) so that user-
-                # approved or revised plans are not overwritten on subsequent turns.
+                # When Method1 or GWP returned a pre-synthesised plan, the
+                # condensed_steps are already available in code — no need to rely
+                # on the LLM to reproduce the JSON block.  Override whatever the
+                # LLM extracted (or failed to extract) with the authoritative
+                # code-side steps.  Only applies on the first turn (no existing
+                # plan) so that user-approved or revised plans are not overwritten
+                # on subsequent turns.
                 if (
                     not _has_existing_plan
                     and _skip_mcp_for_method1
                     and _context_result is not None
                     and _context_result.condensed_steps
                 ):
+                    _override_source = (
+                        "GWP"
+                        if wf.workflow_type == WorkflowType.GENWIZARD_PROXY
+                        else "Method1"
+                    )
                     logger.info(
-                        "[PLANNING] Method1 code-side override: using %d condensed steps "
+                        "[PLANNING] %s code-side override: using %d condensed steps "
                         "(LLM extracted: %s steps)",
+                        _override_source,
                         len(_context_result.condensed_steps),
                         len(_plan_steps_current) if _plan_steps_current else 0,
                     )
