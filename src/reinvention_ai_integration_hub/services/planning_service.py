@@ -392,6 +392,122 @@ class PlanningService:
             "plan_version": new_version,
         }
 
+    def clear_step_agent(
+        self,
+        workflow_id: str,
+        step_number: str,
+        plan_version: int | None = None,
+    ) -> tuple[Workflow, dict]:
+        """Clear the primary agent for a step (Remove Mapping action).
+
+        Locates the match by stepNumber, moves the current primaryAgent into
+        secondaryAgents (preserving it for potential swap-back), sets primaryAgent
+        to None, and persists the updated payload as a new plan version.
+
+        The demoted agent appears in "Other Matching Agents" so the user can
+        restore it or swap it for another.
+
+        Returns the updated Workflow and a metadata dict with clearing details.
+
+        Raises:
+            WorkflowNotFoundError: workflow or execution_payload not found.
+            ValueError: with error-code prefix (STEP_NOT_FOUND, ALREADY_UNASSIGNED).
+        """
+        import copy
+
+        workflow = self.get_workflow(workflow_id)
+
+        # Resolve the payload to operate on.
+        payload: dict | None = None
+        if plan_version is not None:
+            payload = self.get_plan_version(workflow_id, plan_version)
+        if payload is None:
+            payload = workflow.execution_payload
+        if payload is None:
+            raise WorkflowNotFoundError(
+                f"No execution_payload found for workflow {workflow_id}"
+            )
+
+        payload = copy.deepcopy(payload)
+        matches: list = payload.get("matches", [])
+
+        # Locate the target step match.
+        target_idx: int | None = None
+        for i, match in enumerate(matches):
+            sn = (
+                match.get("stepNumber")
+                or match.get("step_number")
+                or match.get("StepNumber")
+                or ""
+            )
+            if sn == step_number:
+                target_idx = i
+                break
+
+        if target_idx is None:
+            raise ValueError(
+                f"STEP_NOT_FOUND: step '{step_number}' not found in execution_payload"
+            )
+
+        target_match = matches[target_idx]
+        current_primary: dict = target_match.get("primaryAgent") or {}
+
+        # Idempotent: already unassigned.
+        if not current_primary or not current_primary.get("agentId"):
+            current_version = len(workflow.plan_versions)
+            logger.info(
+                "[PLANNING_SERVICE] Clear agent no-op: step %r already has no primary agent "
+                "(workflow %s)",
+                step_number,
+                workflow_id,
+            )
+            return workflow, {
+                "already_unassigned": True,
+                "step_number": step_number,
+                "cleared_agent_id": None,
+                "plan_version": current_version,
+            }
+
+        # Move current primary to secondaryAgents.
+        secondary_agents: list = target_match.get("secondaryAgents") or []
+        cleared_agent_id = current_primary.get("agentId", "")
+        cleared_score = target_match.get("primaryScore")
+        cleared_justification = target_match.get("justification")
+
+        # Append the cleared agent to the secondary list.
+        new_secondaries = list(secondary_agents)
+        new_secondaries.append({
+            "agent": current_primary,
+            "score": cleared_score,
+            "justification": cleared_justification,
+        })
+
+        # Clear the primary agent.
+        target_match["primaryAgent"] = None
+        target_match["primaryScore"] = None
+        target_match["justification"] = None
+        target_match["secondaryAgents"] = new_secondaries
+        matches[target_idx] = target_match
+        payload["matches"] = matches
+
+        # Persist as a new plan version.
+        updated_workflow = self.store_execution_payload(workflow_id, payload)
+        new_version = len(updated_workflow.plan_versions)
+
+        logger.info(
+            "[PLANNING_SERVICE] Clear agent: step=%r, cleared %r (v%d) for workflow %s",
+            step_number,
+            cleared_agent_id,
+            new_version,
+            workflow_id,
+        )
+        return updated_workflow, {
+            "already_unassigned": False,
+            "step_number": step_number,
+            "cleared_agent_id": cleared_agent_id,
+            "plan_version": new_version,
+        }
+
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
