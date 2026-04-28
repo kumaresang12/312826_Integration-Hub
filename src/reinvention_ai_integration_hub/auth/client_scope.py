@@ -87,53 +87,50 @@ _BASE_SOURCES: list[str] = [
 ]
 
 # ---------------------------------------------------------------------------
-# Mock user → client → context source registry.
-# Keyed on JWT `sub` — immutable user identifier from Keycloak.
-# Add more users here as needed for demo purposes.
-# To give a client GenWizard access, add CONTEXT_SOURCE_GENWIZARD to their list.
+# Shared client list — every authenticated Keycloak user gets the same clients.
+# Keycloak is the auth gate; once a valid token is presented, this list applies.
+# Replace with a live org-DB lookup (keyed on sub) when per-user client
+# assignment is available.
 # ---------------------------------------------------------------------------
-_USER_CLIENT_REGISTRY: dict[str, dict] = {
-    "8c02f483-340f-4b1d-bf01-f30bda3ed120": {  # nitin.joseph@accenture.com
-        "clients": [
-            {
-                "client_id": "GSK",
-                "client_name": "GlaxoSmithKline",
-                "industry": "Pharma",
-                "allowed_context_sources": _BASE_SOURCES,
-                # Future: add CONTEXT_SOURCE_GENWIZARD here for code-gen access
-            },
-            {
-                "client_id": "NOVARTIS",
-                "client_name": "Novartis AG",
-                "industry": "Pharma",
-                "allowed_context_sources": _BASE_SOURCES,
-            },
-            {
-                "client_id": "JPMORGAN",
-                "client_name": "JPMorgan Chase",
-                "industry": "Financial Services",
-                "allowed_context_sources": _BASE_SOURCES,
-            },
-        ]
+_ALL_CLIENTS: list[dict] = [
+    {
+        "client_id": "GSK",
+        "client_name": "GlaxoSmithKline",
+        "industry": "Pharma",
+        "allowed_context_sources": _BASE_SOURCES,
+        # Future: add CONTEXT_SOURCE_GENWIZARD here for code-gen access
     },
-}
+    {
+        "client_id": "NOVARTIS",
+        "client_name": "Novartis AG",
+        "industry": "Pharma",
+        "allowed_context_sources": _BASE_SOURCES,
+    },
+    {
+        "client_id": "JPMORGAN",
+        "client_name": "JPMorgan Chase",
+        "industry": "Financial Services",
+        "allowed_context_sources": _BASE_SOURCES,
+    },
+]
 
 
 def get_clients_for_user(sub: str) -> list[dict]:
-    """Return the list of client objects assigned to this user sub.
+    """Return the list of clients available to any authenticated user.
 
-    Returns an empty list if the sub is not in the mock registry.
+    The sub parameter is accepted for API compatibility with the future org-DB
+    lookup (which will be keyed on sub), but is not used in this mock.
     """
-    user = _USER_CLIENT_REGISTRY.get(sub)
-    return user["clients"] if user else []
+    return _ALL_CLIENTS
 
 
 def get_allowed_context_sources(sub: str, client_id: str) -> list[str] | None:
     """Return allowed context source names for a (user, client) pair.
 
-    Returns None if client_id is not assigned to this user — caller should 403.
+    Returns None if client_id is not in the shared client list — caller should 403.
+    The sub parameter is accepted for future per-user lookup compatibility.
     """
-    for client in get_clients_for_user(sub):
+    for client in _ALL_CLIENTS:
         if client["client_id"].upper() == client_id.upper():
             return client["allowed_context_sources"]
     return None
