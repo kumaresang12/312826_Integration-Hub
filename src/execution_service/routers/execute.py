@@ -121,7 +121,7 @@ async def execute_journey_stream(
     plan_dict = plan.model_dump()
 
     # Start execution workflow
-    exec_workflow_id = await client.start_execution(
+    exec_workflow_id, exec_run_id = await client.start_execution(
         tenant_id=tenant_id,
         journey_id=journey_id,
         plan_dict=plan_dict,
@@ -139,19 +139,19 @@ async def execute_journey_stream(
             while True:
                 await asyncio.sleep(2)
 
-                events = await client.query_execution_events(exec_workflow_id)
+                events = await client.query_execution_events(exec_workflow_id, run_id=exec_run_id)
                 new_events = events[seen_events:]
                 for event in new_events:
                     sse_str = _format_event(event, tenant_id)
                     yield sse_str
                 seen_events = len(events)
 
-                status = await client.query_execution_status(exec_workflow_id)
+                status = await client.query_execution_status(exec_workflow_id, run_id=exec_run_id)
                 current_status = status.get("status", "running")
 
                 if current_status in terminal_states:
                     # Final poll to catch any remaining events
-                    final_events = await client.query_execution_events(exec_workflow_id)
+                    final_events = await client.query_execution_events(exec_workflow_id, run_id=exec_run_id)
                     for event in final_events[seen_events:]:
                         sse_str = _format_event(event, tenant_id)
                         yield sse_str
@@ -204,7 +204,7 @@ async def execute_journey_stream(
                     # Sync step results from execution workflow to store workflow
                     try:
                         step_results = await client.query_execution_step_results(
-                            exec_workflow_id
+                            exec_workflow_id, run_id=exec_run_id
                         )
                         if step_results:
                             await client.sync_step_results(

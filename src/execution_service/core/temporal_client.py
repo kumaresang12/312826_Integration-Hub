@@ -238,7 +238,7 @@ class ExecutionServiceTemporalClient(TemporalClientWrapper):
             f"task_queue={task_queue}, steps={len(plan_dict.get('steps', []))}"
         )
 
-        await client.start_workflow(
+        exec_handle = await client.start_workflow(
             JourneyExecutionWorkflow.run,
             args=[plan_dict, tenant_id, execution_id, step_selection, presigned_url],
             id=exec_workflow_id,
@@ -246,6 +246,7 @@ class ExecutionServiceTemporalClient(TemporalClientWrapper):
             id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE,
             id_conflict_policy=WorkflowIDConflictPolicy.TERMINATE_EXISTING,
         )
+        exec_run_id = exec_handle.run_id
 
         # Link execution to the store workflow
         store_workflow_id = self._journey_workflow_id(tenant_id, journey_id)
@@ -258,31 +259,31 @@ class ExecutionServiceTemporalClient(TemporalClientWrapper):
         except Exception as e:
             logger.warning(f"Failed to link execution to store: {e}")
 
-        logger.info(f"Execution workflow started: {exec_workflow_id}")
-        return exec_workflow_id
+        logger.info(f"Execution workflow started: {exec_workflow_id} run_id={exec_run_id}")
+        return exec_workflow_id, exec_run_id
 
-    async def query_execution_events(self, workflow_id: str) -> list[dict[str, Any]]:
+    async def query_execution_events(self, workflow_id: str, run_id: str | None = None) -> list[dict[str, Any]]:
         """Query execution workflow for accumulated step events."""
         from execution_service.executor.temporal.workflow import (
             JourneyExecutionWorkflow,
         )
 
         client = self._get_client()
-        handle = client.get_workflow_handle(workflow_id)
+        handle = client.get_workflow_handle(workflow_id, run_id=run_id)
         try:
             return await handle.query(JourneyExecutionWorkflow.get_events)
         except Exception as e:
             logger.warning(f"Failed to query events for {workflow_id}: {e}")
             return []
 
-    async def query_execution_status(self, workflow_id: str) -> dict[str, Any]:
+    async def query_execution_status(self, workflow_id: str, run_id: str | None = None) -> dict[str, Any]:
         """Query execution workflow for current status."""
         from execution_service.executor.temporal.workflow import (
             JourneyExecutionWorkflow,
         )
 
         client = self._get_client()
-        handle = client.get_workflow_handle(workflow_id)
+        handle = client.get_workflow_handle(workflow_id, run_id=run_id)
         try:
             return await handle.query(JourneyExecutionWorkflow.get_status)
         except Exception as e:
@@ -446,7 +447,7 @@ class ExecutionServiceTemporalClient(TemporalClientWrapper):
         logger.info(f"Synced execution state to store: {workflow_id} -> {state}")
 
     async def query_execution_step_results(
-        self, workflow_id: str
+        self, workflow_id: str, run_id: str | None = None
     ) -> dict[str, dict[str, Any]]:
         """Query execution workflow for all step result dicts."""
         from execution_service.executor.temporal.workflow import (
@@ -454,7 +455,7 @@ class ExecutionServiceTemporalClient(TemporalClientWrapper):
         )
 
         client = self._get_client()
-        handle = client.get_workflow_handle(workflow_id)
+        handle = client.get_workflow_handle(workflow_id, run_id=run_id)
         try:
             return await handle.query(JourneyExecutionWorkflow.get_step_results)
         except Exception as e:

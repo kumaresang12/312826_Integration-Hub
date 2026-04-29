@@ -10,6 +10,7 @@ import asyncio
 import importlib
 import logging
 import os
+from datetime import timedelta
 
 from temporalio.client import Client
 from temporalio.worker import Worker
@@ -110,6 +111,7 @@ class ExecutionServiceWorker:
                 activities=[],
                 max_concurrent_workflow_task_polls=self._max_concurrent_workflow_tasks,
                 workflow_runner=self._workflow_runner,
+                graceful_shutdown_timeout=timedelta(minutes=25),
             )
         else:
             worker = Worker(
@@ -120,6 +122,7 @@ class ExecutionServiceWorker:
                 max_concurrent_activities=self._max_concurrent_activities,
                 max_concurrent_workflow_task_polls=self._max_concurrent_workflow_tasks,
                 workflow_runner=self._workflow_runner,
+                graceful_shutdown_timeout=timedelta(minutes=25),
             )
 
         self._workers.append(worker)

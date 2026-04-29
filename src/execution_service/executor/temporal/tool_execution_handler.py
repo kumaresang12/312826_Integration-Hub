@@ -129,7 +129,7 @@ class ToolExecutionHandler:
                     activity_id=_sanitize_activity_id(_current_step_dict),
                     # Covers 3 attempts × (agent call ≤ ~5 min) + backoff headroom.
                     start_to_close_timeout=timedelta(minutes=20),
-                    heartbeat_timeout=timedelta(minutes=6),
+                    heartbeat_timeout=timedelta(minutes=15),  # > 620s agent HTTP timeout
                     retry_policy=RetryPolicy(
                         # 5s → 10s → 20s backoff — gives agent backend time to recover.
                         initial_interval=timedelta(seconds=5),
