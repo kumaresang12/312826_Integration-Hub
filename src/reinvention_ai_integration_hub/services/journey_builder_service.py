@@ -1761,11 +1761,18 @@ class JourneyBuilderService:
                     if _m.role == "user" and _m.content:
                         _last_user_text = _m.content.strip()
                         break
-                _is_new_goal = await ConversationIntentDetector.is_new_journey_goal(
-                    _last_user_text,
-                    tenant_config=tenant_config,
-                    messages=request.messages,
-                )
+                # Fast-path: no existing workflow means this is always a new journey.
+                # Skip the LLM call entirely — the result is only used to clear
+                # _guard_wf_id (already None) and to gate the fallback guard block
+                # (also gated by _fallback_wf_id which is None).
+                if _guard_wf_id is None:
+                    _is_new_goal = True
+                else:
+                    _is_new_goal = await ConversationIntentDetector.is_new_journey_goal(
+                        _last_user_text,
+                        tenant_config=tenant_config,
+                        messages=request.messages,
+                    )
 
                 # When a new journey is detected, clear stale workflow
                 # references so the LLM creates a fresh workflow downstream.

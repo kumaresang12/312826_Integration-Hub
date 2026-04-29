@@ -298,61 +298,61 @@ class MCPConnector:
 
             logger.info(f"Discovered {len(servers)} MCP server(s) in LiteLLM")
 
-            # Step 2 — for each server, list its tools
-            for server in servers:
-                server_id = server.get("server_id") or server.get("id")
-                server_name = server.get("server_name") or server.get("name", server_id)
-                if not server_id:
+            # Step 2 — fetch tools from all servers concurrently
+            def _fetch_single_server(server: dict) -> tuple[str, str, list]:
+                """Fetch tools for one server; returns (server_id, server_name, tools_list)."""
+                sid = server.get("server_id") or server.get("id")
+                sname = server.get("server_name") or server.get("name", sid)
+                if not sid:
                     logger.warning(f"Skipping server with no id: {server}")
-                    continue
-
-                server_info[server_id] = {"server_name": server_name}
-
+                    return ("", sname, [])
                 try:
                     tools_url = f"{self.proxy_url}/mcp-rest/tools/list"
                     tools_resp = _http_session.get(
                         tools_url,
-                        params={"server_id": server_id},
+                        params={"server_id": sid},
                         headers=headers,
                         timeout=15,
                     )
                     tools_resp.raise_for_status()
                     tools_data = tools_resp.json()
-
                     if isinstance(tools_data, list):
-                        tools_list = tools_data
+                        return (sid, sname, tools_data)
                     elif isinstance(tools_data, dict):
-                        tools_list = tools_data.get("tools", [])
-                    else:
-                        tools_list = []
-
-                    for tool in tools_list:
-                        tool_name = tool.get("name")
-                        if not tool_name:
-                            continue
-
-                        openai_tool = {
-                            "type": "function",
-                            "function": {
-                                "name": tool_name,
-                                "description": tool.get("description", ""),
-                                "parameters": tool.get(
-                                    "inputSchema",
-                                    {"type": "object", "properties": {}},
-                                ),
-                            },
-                        }
-                        openai_tools.append(openai_tool)
-                        server_map[tool_name] = server_id
-
-                    logger.info(
-                        f"  Server '{server_name}' ({server_id}): {len(tools_list)} tool(s)"
-                    )
-
+                        return (sid, sname, tools_data.get("tools", []))
+                    return (sid, sname, [])
                 except Exception as exc:
-                    logger.warning(
-                        f"Failed to fetch tools from server '{server_name}' ({server_id}): {exc}"
-                    )
+                    logger.warning(f"Failed to fetch tools from server '{sname}' ({sid}): {exc}")
+                    return (sid, sname, [])
+
+            import concurrent.futures
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(16, len(servers) or 1)) as executor:
+                server_results = list(executor.map(_fetch_single_server, servers))
+
+            for server_id, server_name, tools_list in server_results:
+                if not server_id:
+                    continue
+                server_info[server_id] = {"server_name": server_name}
+                for tool in tools_list:
+                    tool_name = tool.get("name")
+                    if not tool_name:
+                        continue
+                    openai_tool = {
+                        "type": "function",
+                        "function": {
+                            "name": tool_name,
+                            "description": tool.get("description", ""),
+                            "parameters": tool.get(
+                                "inputSchema",
+                                {"type": "object", "properties": {}},
+                            ),
+                        },
+                    }
+                    openai_tools.append(openai_tool)
+                    server_map[tool_name] = server_id
+                logger.info(
+                    f"  Server '{server_name}' ({server_id}): {len(tools_list)} tool(s)"
+                )
 
             # Update cache
             _mcp_tool_registry["tools"] = openai_tools

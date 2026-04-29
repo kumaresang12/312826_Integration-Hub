@@ -270,6 +270,16 @@ class ContextBuilderService:
         # Bounded to 128 entries — oldest evicted on overflow.
         self._project_doc_cache: OrderedDict[frozenset[str], str] = OrderedDict()
         self._project_doc_cache_max = 128
+        # Shared aiohttp session reused across synthesis LLM calls (avoids
+        # per-call TCP handshake overhead).
+        self._aiohttp_session: aiohttp.ClientSession | None = None
+
+    async def _get_aiohttp_session(self) -> aiohttp.ClientSession:
+        """Return the shared aiohttp session, creating it lazily if needed."""
+        if self._aiohttp_session is None or self._aiohttp_session.closed:
+            timeout = aiohttp.ClientTimeout(total=60)
+            self._aiohttp_session = aiohttp.ClientSession(timeout=timeout)
+        return self._aiohttp_session
 
     @property
     def config(self) -> ContextBuilderConfig:
@@ -363,19 +373,22 @@ class ContextBuilderService:
             for s in sources
             if s.enterprise_memory
         )
-        search_query = await self._resolve_search_query(messages, tenant_config)
-        if not search_query:
-            logger.warning("[CONTEXT_BUILDER] Empty search query — skipping retrieval")
-            return ContextBuildResult()
-
         if _has_method1_sources:
-            method1_query = await self._resolve_search_query(
-                messages, tenant_config, for_method1=True
+            # Both queries are independent — run them concurrently.
+            _queries = await asyncio.gather(
+                self._resolve_search_query(messages, tenant_config),
+                self._resolve_search_query(messages, tenant_config, for_method1=True),
             )
+            search_query, method1_query = _queries
             if not method1_query:
                 method1_query = search_query
         else:
+            search_query = await self._resolve_search_query(messages, tenant_config)
             method1_query = search_query
+
+        if not search_query:
+            logger.warning("[CONTEXT_BUILDER] Empty search query — skipping retrieval")
+            return ContextBuildResult()
 
         logger.info(
             "[CONTEXT_BUILDER] phase=%s, strategy=%s, sources=%s, query=%s",
@@ -1984,7 +1997,7 @@ class ContextBuilderService:
                 logger.warning("[SYNTHESIS] No litellm_api_key in tenant_config!")
 
             payload = {
-                "model": os.getenv("CHAT_MODEL", "bedrock-claude-sonnet-4-5"),
+                "model": os.getenv("SYNTHESIS_MODEL", os.getenv("CHAT_MODEL", "bedrock-claude-sonnet-4-5")),
                 "messages": [{"role": "user", "content": prompt}],
                 "temperature": 0.3,  # Lower temp for consistent output
                 "max_tokens": 2000,
@@ -1993,22 +2006,22 @@ class ContextBuilderService:
             logger.debug("[SYNTHESIS] Calling %s with model %s", url, payload["model"])
 
             timeout = aiohttp.ClientTimeout(total=60)
-            async with aiohttp.ClientSession(timeout=timeout) as session:
-                async with session.post(url, json=payload, headers=headers) as resp:
-                    if resp.status != 200:
-                        body = await resp.text()
-                        logger.error(
-                            "[SYNTHESIS] LLM call failed: %d - %s",
-                            resp.status,
-                            body[:200],
-                        )
-                        return ""
-                    data = await resp.json()
-                    return (
-                        data.get("choices", [{}])[0]
-                        .get("message", {})
-                        .get("content", "")
+            session = await self._get_aiohttp_session()
+            async with session.post(url, json=payload, headers=headers) as resp:
+                if resp.status != 200:
+                    body = await resp.text()
+                    logger.error(
+                        "[SYNTHESIS] LLM call failed: %d - %s",
+                        resp.status,
+                        body[:200],
                     )
+                    return ""
+                data = await resp.json()
+                return (
+                    data.get("choices", [{}])[0]
+                    .get("message", {})
+                    .get("content", "")
+                )
         except Exception as exc:
             logger.error("[SYNTHESIS] LLM call error: %s", exc)
             return ""
