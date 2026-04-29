@@ -440,6 +440,7 @@ Respond with ONLY one word: MATCH or NO_MATCH
         transaction_id: str | None = None,
         product_caller: str | None = None,
         skip_em_sources: bool = False,
+        allowed_context_sources: list[str] | None = None,
     ) -> ContextBuildResult:
         """Retrieve and format journey context from Enterprise Memory with metadata.
 
@@ -485,14 +486,24 @@ Respond with ONLY one word: MATCH or NO_MATCH
                         latest_message[:120],
                     )
                     return ContextBuildResult(retrieval_failed=True, retrieval_failure_reason="no_match")
+                # GWP capability confirmed — verify tenant is entitled to this source.
+                if allowed_context_sources is not None and "GenWizardProxy" not in allowed_context_sources:
+                    logger.warning(
+                        "[CONTEXT_BUILDER] GenWizardProxy capability matched but tenant is not entitled "
+                        "— returning not_entitled: %s",
+                        latest_message[:120] if latest_message else "",
+                    )
+                    return ContextBuildResult(retrieval_failed=True, retrieval_failure_reason="not_entitled")
                 if latest_message:
                     search_query = latest_message
             elif latest_message and not await self._is_technical_query(latest_message, tenant_config):
                 logger.info(
-                    "[CONTEXT_BUILDER] Generic query detected — skipping Method1 for indicative_journey: %s",
+                    "[CONTEXT_BUILDER] Generic query detected — skipping retrieval, letting LLM answer from client context: %s",
                     latest_message[:120],
                 )
-                return ContextBuildResult(retrieval_failed=True, retrieval_failure_reason="no_match")
+                # Use "generic_query" reason so journey_builder skips [EM_NO_MATCH] signal
+                # and lets the LLM respond freely from the injected client_context system message.
+                return ContextBuildResult(retrieval_failed=True, retrieval_failure_reason="generic_query")
             
             # Check if query matches Method1 capabilities before calling EM sources.
             # If it does NOT match, remove EM-backed sources from the list so the
@@ -519,6 +530,14 @@ Respond with ONLY one word: MATCH or NO_MATCH
                         latest_message[:120],
                     )
                     return ContextBuildResult(retrieval_failed=True, retrieval_failure_reason="no_match")
+                # GWP capability confirmed — verify tenant is entitled to this source.
+                if allowed_context_sources is not None and "GenWizardProxy" not in allowed_context_sources:
+                    logger.warning(
+                        "[CONTEXT_BUILDER] GenWizardProxy capability matched but tenant is not entitled "
+                        "— returning not_entitled: %s",
+                        latest_message[:120] if latest_message else "",
+                    )
+                    return ContextBuildResult(retrieval_failed=True, retrieval_failure_reason="not_entitled")
             
             if latest_message:
                 logger.info(
@@ -1401,16 +1420,18 @@ MANDATORY RULES:
    Sentence 1: what the step does (the action).
    Sentence 2: the key output or deliverable.
 
-4. Phase assignments (fixed):
-   Step 1 → "Phase 1: Analysis & Planning"
-   Steps 2 and 3 → "Phase 2: Code Generation & Build"
-   Step 4 → "Phase 3: Testing & Validation"
+4. Phase and SubPhase assignments (fixed):
+   Step 1 → Phase: "Phase 1: Analysis & Planning",  SubPhase: "Requirements Analysis"
+   Step 2 → Phase: "Phase 2: Code Generation & Build", SubPhase: "Code Generation"
+   Step 3 → Phase: "Phase 2: Code Generation & Build", SubPhase: "Build & Deployment"
+   Step 4 → Phase: "Phase 3: Testing & Validation",   SubPhase: "Testing & Validation"
 
 Return ONLY a valid JSON array — no markdown fences, no extra text:
 [
   {{
     "Step No.": "Step: 1",
     "Phase": "Phase 1: Analysis & Planning",
+    "SubPhase": "Requirements Analysis",
     "Step Name": "...",
     "Description": "...",
     "Pre-Requisite": null,
@@ -1421,6 +1442,7 @@ Return ONLY a valid JSON array — no markdown fences, no extra text:
   {{
     "Step No.": "Step: 2",
     "Phase": "Phase 2: Code Generation & Build",
+    "SubPhase": "Code Generation",
     "Step Name": "...",
     "Description": "...",
     "Pre-Requisite": "Step: 1",
@@ -1431,6 +1453,7 @@ Return ONLY a valid JSON array — no markdown fences, no extra text:
   {{
     "Step No.": "Step: 3",
     "Phase": "Phase 2: Code Generation & Build",
+    "SubPhase": "Build & Deployment",
     "Step Name": "...",
     "Description": "...",
     "Pre-Requisite": "Step: 2",
@@ -1441,6 +1464,7 @@ Return ONLY a valid JSON array — no markdown fences, no extra text:
   {{
     "Step No.": "Step: 4",
     "Phase": "Phase 3: Testing & Validation",
+    "SubPhase": "Testing & Validation",
     "Step Name": "...",
     "Description": "...",
     "Pre-Requisite": "Step: 3",

@@ -360,6 +360,11 @@ Environment Variables:
         action="store_true",
         help="Skip loading sample data from config files"
     )
+    parser.add_argument(
+        "--migrate-only",
+        action="store_true",
+        help="Run schema migrations only (no drop, no sample data). Use this to apply new columns to an existing database."
+    )
     args = parser.parse_args()
     
     # Load .env file
@@ -380,6 +385,14 @@ Environment Variables:
     if not create_database_if_not_exists(config):
         sys.exit(1)
     
+    # --migrate-only: apply schema changes to an existing DB without touching data
+    if args.migrate_only:
+        print("🔄 Running in migrate-only mode — no drops, no sample data reload")
+        if not run_schema(config, drop_existing=False):
+            sys.exit(1)
+        print("✅ Migration complete")
+        return
+
     # Run schema (drop existing by default unless --keep-existing is specified)
     drop_existing = not args.keep_existing
     if not run_schema(config, drop_existing=drop_existing):

@@ -6,6 +6,7 @@ import time
 import uuid
 
 from auth import TokenClaims, get_token_claims
+from auth.client_scope import get_allowed_context_sources, get_clients_for_user
 from fastapi import APIRouter, Depends, Header, HTTPException
 from fastapi.responses import StreamingResponse
 from models.chat_completion import (
@@ -39,6 +40,13 @@ async def chat_completions(
     x_transaction_id: str | None = Header(
         None, alias="x-transactionId", description="Transaction ID"
     ),
+    # TEMPORARY: client scope headers — remove when EM has client tagging
+    x_client_id: str | None = Header(
+        None, alias="X-Client-ID", description="Client identifier (e.g. GSK, NOVARTIS)"
+    ),
+    x_service_line_override: str | None = Header(
+        None, alias="X-Service-Line-Override", description="Bypass Haiku classifier — for curl testing"
+    ),
 ):
     """Create chat completion with MCP backend."""
     try:
@@ -46,6 +54,45 @@ async def chat_completions(
             f"Chat completion request - tenant: {tenant_id}, "
             f"product: {x_product_caller}, txn: {x_transaction_id}"
         )
+
+        # --- TEMPORARY: client scope gate (remove when EM has client tagging) ---
+        if x_client_id:
+            allowed = get_allowed_context_sources(token_claims.user_id, x_client_id)
+            if allowed is None:
+                raise HTTPException(
+                    status_code=403,
+                    detail=f"Client '{x_client_id}' is not assigned to your account.",
+                )
+            # Pass allowed sources to context_builder_service for entitlement checks.
+            # No pre-flight LLM classification — routing happens inside the service.
+            request.allowed_context_sources = allowed
+            logger.info("[CLIENT_SCOPE] Client: %s — allowed sources: %s", x_client_id, allowed)
+            # TEMPORARY: build full client context and inject as leading system message.
+            # inject_passthrough_prompt (journey) and ask_mode.md injection (ask) both
+            # handle this correctly — see journey_builder_service.py comments.
+            # Remove when real BFF layer handles tenant context injection.
+            consultant_name = token_claims.raw.get("name") or token_claims.raw.get("given_name") or "Consultant"
+            first_name = consultant_name.split()[0] if consultant_name else "Consultant"
+            client_name = next(
+                (c["client_name"] for c in get_clients_for_user(token_claims.user_id)
+                 if c["client_id"].upper() == x_client_id.upper()),
+                x_client_id,
+            )
+            client_context = (
+                f"You are assisting {consultant_name}, an Accenture consultant, "
+                f"on the {client_name} ({x_client_id}) engagement.\n"
+                f"Always address this consultant by their first name: {first_name}.\n"
+                f"Confine all context, examples, recommendations, and knowledge retrieval "
+                f"to this client engagement.\n"
+                f"Available context sources for this engagement: {', '.join(allowed)}."
+            )
+            request.client_context = client_context
+            request.messages.insert(0, ChatMessage(role="system", content=client_context))
+            logger.info(
+                "[CLIENT_CONTEXT] Injected for %s / %s — %d chars",
+                consultant_name, x_client_id, len(client_context),
+            )
+        # --- END TEMPORARY ---
 
         response = await _journey_builder_service.chat_completion(
             tenant_id=tenant_id,
@@ -75,6 +122,13 @@ async def chat_completions_stream(
     x_transaction_id: str | None = Header(
         None, alias="x-transactionId", description="Transaction ID"
     ),
+    # TEMPORARY: client scope headers — remove when EM has client tagging
+    x_client_id: str | None = Header(
+        None, alias="X-Client-ID", description="Client identifier (e.g. GSK, NOVARTIS)"
+    ),
+    x_service_line_override: str | None = Header(
+        None, alias="X-Service-Line-Override", description="Bypass Haiku classifier — for curl testing"
+    ),
 ):
     """Create streaming chat completion with MCP backend (Server-Sent Events)."""
     try:
@@ -82,6 +136,45 @@ async def chat_completions_stream(
             f"Streaming chat request - tenant: {tenant_id}, "
             f"product: {x_product_caller}, txn: {x_transaction_id}"
         )
+
+        # --- TEMPORARY: client scope gate (remove when EM has client tagging) ---
+        if x_client_id:
+            allowed = get_allowed_context_sources(token_claims.user_id, x_client_id)
+            if allowed is None:
+                raise HTTPException(
+                    status_code=403,
+                    detail=f"Client '{x_client_id}' is not assigned to your account.",
+                )
+            # Pass allowed sources to context_builder_service for entitlement checks.
+            # No pre-flight LLM classification — routing happens inside the service.
+            request.allowed_context_sources = allowed
+            logger.info("[CLIENT_SCOPE] Client: %s — allowed sources: %s", x_client_id, allowed)
+            # TEMPORARY: build full client context and inject as leading system message.
+            # For ask mode: ask_mode.md injection strips system messages and then
+            # appends client_context back — see journey_builder_service.py.
+            # Remove when real BFF layer handles tenant context injection.
+            consultant_name = token_claims.raw.get("name") or token_claims.raw.get("given_name") or "Consultant"
+            first_name = consultant_name.split()[0] if consultant_name else "Consultant"
+            client_name = next(
+                (c["client_name"] for c in get_clients_for_user(token_claims.user_id)
+                 if c["client_id"].upper() == x_client_id.upper()),
+                x_client_id,
+            )
+            client_context = (
+                f"You are assisting {consultant_name}, an Accenture consultant, "
+                f"on the {client_name} ({x_client_id}) engagement.\n"
+                f"Always address this consultant by their first name: {first_name}.\n"
+                f"Confine all context, examples, recommendations, and knowledge retrieval "
+                f"to this client engagement.\n"
+                f"Available context sources for this engagement: {', '.join(allowed)}."
+            )
+            request.client_context = client_context
+            request.messages.insert(0, ChatMessage(role="system", content=client_context))
+            logger.info(
+                "[CLIENT_CONTEXT] Injected for %s / %s — %d chars",
+                consultant_name, x_client_id, len(client_context),
+            )
+        # --- END TEMPORARY ---
 
         request.stream = True
 
