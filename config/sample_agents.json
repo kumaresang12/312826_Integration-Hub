@@ -1818,15 +1818,15 @@
     "agent_type": "specialist",
     "provider": "internal",
     "namespace": "gen_wizard_proxy",
-    "url": "http://127.0.0.1:9000/plan",
+    "url": "http://127.0.0.1:6001/plan",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "Planner",
       "description": "Planning specialist for GenWizardProxy tasks. Analyses the user prompt and — for migration/evolve tasks — the existing source code to produce a comprehensive set of specification documents (specs.md files) covering architecture decisions, dependency mapping, migration strategy, data model changes, API contracts, and acceptance criteria. Output is consumed by downstream GenWizardProxy agents.",
       "provider": "Internal",
-      "url": "http://127.0.0.1:9000/plan",
+      "url": "http://127.0.0.1:6001/plan",
       "version": "1.0.0",
-      "documentationUrl": "http://127.0.0.1:9000/health",
+      "documentationUrl": "http://127.0.0.1:6001/health",
       "model": {
         "name": "Claude 3.5 Sonnet",
         "version": "20241022",
@@ -1888,7 +1888,7 @@
       "type": "http",
       "protocol": "http",
       "http_config": {
-        "base_url": "http://127.0.0.1:9000",
+        "base_url": "http://127.0.0.1:6001",
         "endpoints": {
           "execute": {
             "path": "/plan"
@@ -1959,13 +1959,13 @@
     "agent_type": "specialist",
     "provider": "internal",
     "namespace": "gen_wizard_proxy",
-    "url": "http://127.0.0.1:7002/generate",
+    "url": "http://localhost:6001/code/mock",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "CodeGen",
       "description": "Code generation specialist for GenWizardProxy tasks. Consumes the specs.md artefacts produced by the Planner and — for migration/evolve tasks — the original source code, to produce fully generated, migrated, or evolved code committed to a local Git repository. Does not deploy; output is a clean repository ready for the Builder.",
       "provider": "Internal",
-      "url": "http://127.0.0.1:7002/generate",
+      "url": "http://localhost:6001/code/mock",
       "version": "1.0.0",
       "documentationUrl": "http://127.0.0.1:7002/docs",
       "model": {
@@ -2029,19 +2029,22 @@
       "type": "http",
       "protocol": "http",
       "http_config": {
-        "base_url": "http://127.0.0.1:7002",
+        "base_url": "http://localhost:6001",
         "endpoints": {
           "execute": {
-            "path": "/generate"
+            "path": "/code/mock"
           }
         },
         "http_method": "POST",
         "headers": {
-          "Content-Type": "application/json"
+          "Content-Type": "application/json",
+          "x-api-key": "secret123"
         },
         "timeout": 600,
         "auth": {
-          "type": "none"
+          "type": "api_key",
+          "header": "x-api-key",
+          "api_key": "secret123"
         }
       },
       "input_schema": {
@@ -2118,13 +2121,13 @@
     "agent_type": "specialist",
     "provider": "internal",
     "namespace": "gen_wizard_proxy",
-    "url": "http://127.0.0.1:7003/build",
+    "url": "http://localhost:6001/build/mock",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "Builder",
       "description": "Deployment specialist for GenWizardProxy tasks. Takes the Git repository produced by the CodeGen agent and a target environment descriptor, containerises the application, and deploys it to the specified environment — returning a live endpoint URL.",
       "provider": "Internal",
-      "url": "http://127.0.0.1:7003/build",
+      "url": "http://localhost:6001/build/mock",
       "version": "1.0.0",
       "documentationUrl": "http://127.0.0.1:7003/docs",
       "model": {
@@ -2187,19 +2190,22 @@
       "type": "http",
       "protocol": "http",
       "http_config": {
-        "base_url": "http://127.0.0.1:7003",
+        "base_url": "http://localhost:6001",
         "endpoints": {
           "execute": {
-            "path": "/build"
+            "path": "/build/mock"
           }
         },
         "http_method": "POST",
         "headers": {
-          "Content-Type": "application/json"
+          "Content-Type": "application/json",
+          "x-api-key": "secret123"
         },
         "timeout": 600,
         "auth": {
-          "type": "none"
+          "type": "api_key",
+          "header": "x-api-key",
+          "api_key": "secret123"
         }
       },
       "input_schema": {

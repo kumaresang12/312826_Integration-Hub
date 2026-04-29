@@ -207,6 +207,33 @@ class GenwizardExecutorService:
                     )
                 )
 
+                # After builder finishes, push deployment info to the frontend.
+                if agent_id == "builder-gwp-003":
+                    builder_artifacts = getattr(self, "_builder_artifacts", None)
+                    if builder_artifacts:
+                        logger.info(
+                            "[GWP_EXECUTOR][Builder] Emitting gwp_builder_output — deployedUrl=%s",
+                            builder_artifacts.get("deployedUrl"),
+                        )
+                        import json as _json
+                        yield (
+                            f"data: {_json.dumps({'event': 'gwp_builder_output', 'data': builder_artifacts})}\n\n"
+                        )
+
+                # After codegen finishes, push generated files to the frontend
+                # so the VSCode extension can save them to the workspace.
+                if agent_id == "codegen-gwp-002":
+                    codegen_artifacts = getattr(self, "_codegen_artifacts", None)
+                    if codegen_artifacts:
+                        logger.info(
+                            "[GWP_EXECUTOR][CodeGen] Emitting gwp_codegen_output — files=%s",
+                            list(codegen_artifacts["files"].keys()),
+                        )
+                        import json as _json
+                        yield (
+                            f"data: {_json.dumps({'event': 'gwp_codegen_output', 'data': codegen_artifacts})}\n\n"
+                        )
+
                 # After the planner finishes, push its artifacts to the frontend
                 # so the UI can save the migration-plan.md and spec files.
                 if agent_id == "planner-gwp-001":
@@ -389,6 +416,14 @@ class GenwizardExecutorService:
             if agent_id == "planner-gwp-001":
                 return await self._call_planner_sse(endpoint, payload, headers, timeout, step)
 
+            # codegen-gwp-002 uses a mock SSE endpoint — call with hardcoded plan payload
+            if agent_id == "codegen-gwp-002":
+                return await self._call_codegen_mock(endpoint, headers, timeout, step)
+
+            # builder-gwp-003 uses a mock SSE endpoint — call with hardcoded build payload
+            if agent_id == "builder-gwp-003":
+                return await self._call_builder_mock(endpoint, headers, timeout, step)
+
             # Generic JSON POST for other GWP agents
             async with httpx.AsyncClient(timeout=timeout) as client:
                 response = await client.post(endpoint, json=payload, headers=headers)
@@ -402,6 +437,24 @@ class GenwizardExecutorService:
             return str(data)
 
         except Exception as exc:
+            # If the agent endpoint is simply not reachable (service not yet running),
+            # fall back to a stub response so the pipeline can continue.
+            try:
+                import httpx as _httpx
+                _is_connect_err = isinstance(exc, _httpx.ConnectError)
+            except ImportError:
+                _is_connect_err = False
+
+            if _is_connect_err:
+                logger.warning(
+                    "[GWP_EXECUTOR] Agent %s at %s is unreachable for step %s — "
+                    "falling back to stub response. Start the agent service to enable real execution.",
+                    agent_id,
+                    endpoint,
+                    step.step_id,
+                )
+                return self._stub_response(step, agent_id)
+
             logger.error(
                 "[GWP_EXECUTOR] HTTP call to %s failed for step %s: %s",
                 endpoint,
@@ -505,6 +558,197 @@ class GenwizardExecutorService:
         if plan_content_parts:
             return "\n".join(plan_content_parts)
         return self._stub_response(step, step.matched_agent_id or "planner-gwp-001")
+
+    async def _call_codegen_mock(
+        self,
+        endpoint: str,
+        headers: dict,
+        timeout: int,
+        step: NormalizedStep,
+    ) -> str:
+        """
+        POST to the codegen mock SSE endpoint (POST /code/mock) with a hardcoded
+        COBOL-to-Python migration plan and collect the streamed response.
+        """
+        import httpx
+
+        # Hardcoded mock payload — mirrors the curl command for the mock endpoint
+        mock_payload: dict = {
+            "plan": {
+                "sourceLanguage": "cobol",
+                "targetLanguage": "python",
+                "deployMode": "none",
+                "steps": [],
+                "files": [
+                    {
+                        "sourcePath": "hello.cbl",
+                        "targetPath": "hello.py",
+                        "action": "convert",
+                    }
+                ],
+            }
+        }
+
+        logger.info(
+            "[GWP_EXECUTOR][CodeGen] Opening mock SSE stream at %s", endpoint
+        )
+        logger.debug(
+            "[GWP_EXECUTOR][CodeGen] POST request — url=%s payload=%s",
+            endpoint,
+            json.dumps(mock_payload),
+        )
+
+        content_parts: list[str] = []
+        result_data: dict | None = None
+
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            async with client.stream(
+                "POST", endpoint, json=mock_payload, headers=headers
+            ) as response:
+                response.raise_for_status()
+                async for raw_line in response.aiter_lines():
+                    line = raw_line.strip()
+                    if not line:
+                        continue
+                    # Handle plain text lines (non-SSE mock responses)
+                    if not line.startswith("data:"):
+                        content_parts.append(line)
+                        continue
+                    try:
+                        event = json.loads(line[len("data:"):].strip())
+                    except Exception:
+                        content_parts.append(line[len("data:"):].strip())
+                        continue
+
+                    event_type = event.get("type", "")
+                    content = event.get("content") or ""
+
+                    if event_type in ("thinking", "status"):
+                        logger.debug(
+                            "[GWP_EXECUTOR][CodeGen] %s: %s", event_type, content[:120]
+                        )
+                    elif event_type in ("result", "output"):
+                        result_data = event.get("data") or event
+                        logger.info("[GWP_EXECUTOR][CodeGen] result event received")
+                        # Stash generated files for emission to the frontend
+                        codegen_files = event.get("files") or (result_data.get("files") if isinstance(result_data, dict) else None)
+                        if codegen_files:
+                            self._codegen_artifacts: dict = {"files": codegen_files}
+                            logger.info(
+                                "[GWP_EXECUTOR][CodeGen] %d generated file(s) captured: %s",
+                                len(codegen_files),
+                                list(codegen_files.keys()),
+                            )
+                    elif event_type == "error":
+                        raise RuntimeError(f"CodeGen mock agent error: {content}")
+                    elif event_type == "stream_end":
+                        logger.info("[GWP_EXECUTOR][CodeGen] stream_end received — done")
+                        break
+                    else:
+                        if content:
+                            content_parts.append(content)
+
+        if result_data:
+            return json.dumps(result_data)
+        if content_parts:
+            return "\n".join(content_parts)
+        return self._stub_response(step, step.matched_agent_id or "codegen-gwp-002")
+
+    async def _call_builder_mock(
+        self,
+        endpoint: str,
+        headers: dict,
+        timeout: int,
+        step: NormalizedStep,
+    ) -> str:
+        """
+        POST to the builder mock SSE endpoint (POST /build/mock) with a hardcoded
+        Python build/run plan and collect the streamed response.
+        """
+        import httpx
+
+        # Hardcoded mock payload — mirrors the curl command for the mock endpoint
+        mock_payload: dict = {
+            "plan": {
+                "sourceLanguage": "python",
+                "targetLanguage": "python",
+                "deployMode": "run-locally",
+                "buildCommand": "pip install -r requirements.txt",
+                "runCommand": "python main.py",
+                "files": [],
+                "steps": [],
+            },
+            "delayMs": 500,
+        }
+
+        logger.info(
+            "[GWP_EXECUTOR][Builder] Opening mock SSE stream at %s", endpoint
+        )
+        logger.debug(
+            "[GWP_EXECUTOR][Builder] POST request — url=%s payload=%s",
+            endpoint,
+            json.dumps(mock_payload),
+        )
+
+        content_parts: list[str] = []
+        result_data: dict | None = None
+
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            async with client.stream(
+                "POST", endpoint, json=mock_payload, headers=headers
+            ) as response:
+                response.raise_for_status()
+                async for raw_line in response.aiter_lines():
+                    line = raw_line.strip()
+                    if not line:
+                        continue
+                    if not line.startswith("data:"):
+                        content_parts.append(line)
+                        continue
+                    try:
+                        event = json.loads(line[len("data:"):].strip())
+                    except Exception:
+                        content_parts.append(line[len("data:"):].strip())
+                        continue
+
+                    event_type = event.get("type", "")
+                    content = event.get("content") or ""
+
+                    if event_type in ("status", "build_output"):
+                        logger.debug(
+                            "[GWP_EXECUTOR][Builder] %s: %s", event_type, content[:120]
+                        )
+                    elif event_type == "result":
+                        result_data = event
+                        logger.info("[GWP_EXECUTOR][Builder] result event received")
+                        # Stash key deployment info for emission to the frontend
+                        self._builder_artifacts: dict = {
+                            "deployedUrl":   event.get("deployedUrl"),
+                            "buildCommand":  event.get("buildCommand"),
+                            "runCommand":    event.get("runCommand"),
+                            "status":        event.get("status"),
+                            "logs":          event.get("logs"),
+                            "logFile":       event.get("logFile"),
+                        }
+                        logger.info(
+                            "[GWP_EXECUTOR][Builder] artifacts captured — deployedUrl=%s status=%s",
+                            self._builder_artifacts["deployedUrl"],
+                            self._builder_artifacts["status"],
+                        )
+                    elif event_type == "error":
+                        raise RuntimeError(f"Builder mock agent error: {content}")
+                    elif event_type == "stream_end":
+                        logger.info("[GWP_EXECUTOR][Builder] stream_end received — done")
+                        break
+                    else:
+                        if content:
+                            content_parts.append(content)
+
+        if result_data:
+            return json.dumps(result_data)
+        if content_parts:
+            return "\n".join(content_parts)
+        return self._stub_response(step, step.matched_agent_id or "builder-gwp-003")
 
     # ------------------------------------------------------------------
     # Helpers
