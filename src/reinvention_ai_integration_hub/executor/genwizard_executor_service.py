@@ -11,9 +11,9 @@ Pipeline agents
 Each step in a GWP plan is matched to one of the four GWP pipeline agents:
 
     planner-gwp-001   →  POST  <base_url>/plan
-    codegen-gwp-002   →  POST  <base_url>/generate
-    builder-gwp-003   →  POST  <base_url>/build
-    tester-gwp-004    →  POST  <base_url>/test
+    codegen-gwp-002   →  POST  <base_url>/code/mock
+    builder-gwp-003   →  POST  <base_url>/build/mock
+    tester-gwp-004    →  POST  <base_url>/test/mock
 
 The ``base_url`` and endpoint ``path`` are read at runtime from the agent's
 ``runtime.http_config`` block that is embedded in the matching payload's
@@ -207,13 +207,36 @@ class GenwizardExecutorService:
                     )
                 )
 
+                # After tester finishes, push test results to the frontend.
+                if agent_id == "tester-gwp-004":
+                    tester_artifacts = getattr(self, "_tester_artifacts", None)
+                    if tester_artifacts:
+                        logger.info(
+                            "[GWP_EXECUTOR][Tester] Emitting gwp_tester_output — "
+                            "status=%s passed=%s summary=%s logFile=%s",
+                            tester_artifacts.get("status"),
+                            tester_artifacts.get("passed"),
+                            tester_artifacts.get("summary"),
+                            tester_artifacts.get("logFile", {}).get("path"),
+                        )
+                        import json as _json
+                        yield (
+                            f"data: {_json.dumps({'event': 'gwp_tester_output', 'data': tester_artifacts})}\n\n"
+                        )
+
                 # After builder finishes, push deployment info to the frontend.
                 if agent_id == "builder-gwp-003":
                     builder_artifacts = getattr(self, "_builder_artifacts", None)
                     if builder_artifacts:
                         logger.info(
-                            "[GWP_EXECUTOR][Builder] Emitting gwp_builder_output — deployedUrl=%s",
+                            "[GWP_EXECUTOR][Builder] Emitting gwp_builder_output — deployedUrl=%s "
+                            "buildCommand=%s runCommand=%s status=%s logs=%s logFile=%s",
                             builder_artifacts.get("deployedUrl"),
+                            builder_artifacts.get("buildCommand"),
+                            builder_artifacts.get("runCommand"),
+                            builder_artifacts.get("status"),
+                            (builder_artifacts.get("logs") or "")[:80],
+                            builder_artifacts.get("logFile", {}).get("path"),
                         )
                         import json as _json
                         yield (
@@ -423,6 +446,10 @@ class GenwizardExecutorService:
             # builder-gwp-003 uses a mock SSE endpoint — call with hardcoded build payload
             if agent_id == "builder-gwp-003":
                 return await self._call_builder_mock(endpoint, headers, timeout, step)
+
+            # tester-gwp-004 uses a mock SSE endpoint — call with hardcoded test payload
+            if agent_id == "tester-gwp-004":
+                return await self._call_tester_mock(endpoint, headers, timeout, step)
 
             # Generic JSON POST for other GWP agents
             async with httpx.AsyncClient(timeout=timeout) as client:
@@ -753,6 +780,112 @@ class GenwizardExecutorService:
     # ------------------------------------------------------------------
     # Helpers
     # ------------------------------------------------------------------
+
+    async def _call_tester_mock(
+        self,
+        endpoint: str,
+        headers: dict,
+        timeout: int,
+        step: NormalizedStep,
+    ) -> str:
+        """
+        POST to the tester mock SSE endpoint (POST /test/mock) with a hardcoded
+        Python test plan and collect the streamed response.
+        """
+        import httpx
+        from urllib.parse import urlparse, urlunparse
+
+        # Ensure the path is always /test/mock regardless of what was resolved
+        # from the agent registry (guards against stale DB records with /test).
+        _parsed = urlparse(endpoint)
+        if _parsed.path != "/test/mock":
+            logger.debug(
+                "[GWP_EXECUTOR][Tester] Correcting endpoint path from '%s' to '/test/mock'",
+                _parsed.path,
+            )
+            endpoint = urlunparse(_parsed._replace(path="/test/mock"))
+
+        # Hardcoded mock payload — mirrors the curl command for the mock endpoint
+        mock_payload: dict = {
+            "plan": {
+                "sourceLanguage": "python",
+                "targetLanguage": "python",
+                "deployMode": "run-locally",
+                "buildCommand": "pip install -r requirements.txt",
+                "runCommand": "python main.py",
+                "files": [],
+                "steps": [],
+            },
+            "delayMs": 500,
+        }
+
+        logger.info(
+            "[GWP_EXECUTOR][Tester] Opening mock SSE stream at %s", endpoint
+        )
+        logger.debug(
+            "[GWP_EXECUTOR][Tester] POST request — url=%s payload=%s",
+            endpoint,
+            json.dumps(mock_payload),
+        )
+
+        content_parts: list[str] = []
+        result_data: dict | None = None
+
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            async with client.stream(
+                "POST", endpoint, json=mock_payload, headers=headers
+            ) as response:
+                response.raise_for_status()
+                async for raw_line in response.aiter_lines():
+                    line = raw_line.strip()
+                    if not line:
+                        continue
+                    if not line.startswith("data:"):
+                        content_parts.append(line)
+                        continue
+                    try:
+                        event = json.loads(line[len("data:"):].strip())
+                    except Exception:
+                        content_parts.append(line[len("data:"):].strip())
+                        continue
+
+                    event_type = event.get("type", "")
+                    content = event.get("content") or ""
+
+                    if event_type in ("status", "test_result"):
+                        logger.debug(
+                            "[GWP_EXECUTOR][Tester] %s: %s", event_type, content[:120]
+                        )
+                    elif event_type == "result":
+                        result_data = event
+                        logger.info("[GWP_EXECUTOR][Tester] result event received")
+                        self._tester_artifacts: dict = {
+                            "status":   event.get("status"),
+                            "passed":   event.get("passed"),
+                            "summary":  event.get("summary"),
+                            "tests":    event.get("tests"),
+                            "logFile":  event.get("logFile"),
+                        }
+                        logger.info(
+                            "[GWP_EXECUTOR][Tester] artifacts captured — status=%s passed=%s",
+                            self._tester_artifacts["status"],
+                            self._tester_artifacts["passed"],
+                        )
+                    elif event_type == "error":
+                        raise RuntimeError(f"Tester mock agent error: {content}")
+                    elif event_type == "stream_end":
+                        logger.info("[GWP_EXECUTOR][Tester] stream_end received — done")
+                        break
+                    else:
+                        if content:
+                            content_parts.append(content)
+
+        if result_data:
+            return json.dumps(result_data)
+        if content_parts:
+            return "\n".join(content_parts)
+        return self._stub_response(step, step.matched_agent_id or "tester-gwp-004")
+
 
     @staticmethod
     def _infer_task_type(step: NormalizedStep) -> str:

@@ -2129,7 +2129,7 @@
       "provider": "Internal",
       "url": "http://localhost:6001/build/mock",
       "version": "1.0.0",
-      "documentationUrl": "http://127.0.0.1:7003/docs",
+      "documentationUrl": "http://localhost:6001/docs",
       "model": {
         "name": "Claude 3.5 Sonnet",
         "version": "20241022",
@@ -2276,15 +2276,15 @@
     "agent_type": "specialist",
     "provider": "internal",
     "namespace": "gen_wizard_proxy",
-    "url": "http://127.0.0.1:7004/test",
+    "url": "http://localhost:6001/test/mock",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "Tester",
       "description": "Automated testing specialist for GenWizardProxy tasks. Receives the deployed endpoint URL and the acceptance criteria spec produced by the Planner, then executes functional, integration, and smoke tests against the live service — returning a structured test report.",
       "provider": "Internal",
-      "url": "http://127.0.0.1:7004/test",
+      "url": "http://localhost:6001/test/mock",
       "version": "1.0.0",
-      "documentationUrl": "http://127.0.0.1:7004/docs",
+      "documentationUrl": "http://localhost:6001/docs",
       "model": {
         "name": "Claude 3.5 Sonnet",
         "version": "20241022",
@@ -2344,19 +2344,22 @@
       "type": "http",
       "protocol": "http",
       "http_config": {
-        "base_url": "http://127.0.0.1:7004",
+        "base_url": "http://localhost:6001",
         "endpoints": {
           "execute": {
-            "path": "/test"
+            "path": "/test/mock"
           }
         },
         "http_method": "POST",
         "headers": {
-          "Content-Type": "application/json"
+          "Content-Type": "application/json",
+          "x-api-key": "secret123"
         },
-        "timeout": 300,
+        "timeout": 600,
         "auth": {
-          "type": "none"
+          "type": "api_key",
+          "header": "x-api-key",
+          "api_key": "secret123"
         }
       },
       "input_schema": {
