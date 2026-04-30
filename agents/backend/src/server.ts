@@ -197,6 +197,7 @@ const TEXT_EXTS = new Set([
   '.java', '.kt', '.scala', '.go', '.rb', '.php', '.cs', '.cpp', '.c', '.h',
   '.html', '.css', '.scss', '.json', '.yaml', '.yml', '.toml', '.xml',
   '.md', '.txt', '.sh', '.bash', '.sql', '.graphql', '.proto',
+  '.cob', '.cbl', '.cpy', '.cobol',
 ]);
 
 function readDirToMap(dir: string): Record<string, string> {
