@@ -30,7 +30,6 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
-from auth.user_profile import router as user_profile_router  # TEMPORARY: remove when real org-DB profile API is wired in
 from routers.chat import router as chat_router
 from routers.evaluation import router as evaluation_router
 from routers.execute import router as execute_router
@@ -69,7 +68,6 @@ app.include_router(chat_router)
 app.include_router(evaluation_router)
 app.include_router(models_router)
 app.include_router(execute_router)
-app.include_router(user_profile_router)  # TEMPORARY: remove when real org-DB profile API is wired in
 
 
 # ---------------------------------------------------------------------------
