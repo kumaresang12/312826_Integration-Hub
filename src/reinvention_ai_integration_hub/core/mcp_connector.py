@@ -485,6 +485,39 @@ class MCPConnector:
         return filtered
 
     # ------------------------------------------------------------------
+    # Model config (config/model_config.json)
+    # ------------------------------------------------------------------
+    _model_config_cache: dict | None = None
+
+    @classmethod
+    def _load_model_config(cls) -> dict:
+        """Load and cache model_config.json from the config directory."""
+        if cls._model_config_cache is not None:
+            return cls._model_config_cache
+        config_path = os.path.join(
+            os.path.dirname(__file__), "..", "..", "..", "config", "model_config.json"
+        )
+        config_path = os.path.normpath(config_path)
+        try:
+            with open(config_path, "r") as f:
+                cls._model_config_cache = json.load(f)
+        except (FileNotFoundError, json.JSONDecodeError) as exc:
+            logger.warning("Could not load model_config.json (%s), using empty config", exc)
+            cls._model_config_cache = {}
+        return cls._model_config_cache
+
+    @classmethod
+    def _get_model_drop_params(cls, model_name: str) -> list[str]:
+        """Return list of parameters to drop for the given model based on config."""
+        config = cls._load_model_config()
+        model_groups = config.get("model_groups", {})
+        for _group_name, group_cfg in model_groups.items():
+            patterns = group_cfg.get("match_patterns", [])
+            if any(p in model_name for p in patterns):
+                return group_cfg.get("drop_params", [])
+        return config.get("default_drop_params", [])
+
+    # ------------------------------------------------------------------
     # Payload construction
     # ------------------------------------------------------------------
     @staticmethod
@@ -571,38 +604,19 @@ class MCPConnector:
         payload.pop("chat_id", None)
         payload.pop("ask_mode", None)
 
-        # Model-specific parameter filtering
-        # Claude/Anthropic models don't support several OpenAI-specific parameters.
-        # "auto" uses the complexity_router which routes to Anthropic models, so apply the same filtering.
+        # Model-specific parameter filtering (config-driven).
+        # Reads config/model_config.json to determine which params to drop per model group.
         model_name = payload.get("model", "").lower()
-        is_anthropic_model = any(
-            name in model_name
-            for name in ["claude", "sonnet", "opus", "haiku", "anthropic", "auto"]
-        )
-        if is_anthropic_model:
-            payload.pop("top_p", None)
-            payload.pop("presence_penalty", None)
-            payload.pop("frequency_penalty", None)
-            logger.debug(f"Removed top_p for Anthropic model: {model_name}")
-
-        if is_anthropic_model:
-            # These parameters are not supported by Claude/Anthropic models
-            unsupported_params = [
-                "top_p",
-                "presence_penalty",
-                "frequency_penalty",
-                "n",
-                "user",
-            ]
+        _drop_params = self._get_model_drop_params(model_name)
+        if _drop_params:
             removed_params = []
-            for param in unsupported_params:
+            for param in _drop_params:
                 if param in payload:
                     removed_params.append(f"{param}={payload[param]}")
                     payload.pop(param, None)
-
             if removed_params:
                 logger.info(
-                    f"Removed Claude-unsupported parameters from payload for {model_name}: "
+                    f"Removed unsupported parameters from payload for {model_name}: "
                     f"{', '.join(removed_params)}"
                 )
 
