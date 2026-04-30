@@ -35,6 +35,7 @@ with workflow.unsafe.imports_passed_through():
     from execution_service.executor.temporal.dag_utils import (
         build_execution_dag,
         detect_dag_cycle,
+        ensure_sequential_deps,
         expand_selection_with_deps,
     )
     from execution_service.executor.temporal.hitl_handler import HITLHandler
@@ -193,6 +194,12 @@ class JourneyExecutionWorkflow:
                     )
                 )
                 workflow.logger.info(f"Auto-expanded selection with deps: {auto_added}")
+
+        # ── Ensure sequential ordering for steps without explicit deps ────────
+        # Steps that have no depends_on declared would otherwise race for the
+        # semaphore and execute in non-deterministic order.  Inject implicit
+        # sequential deps so each undeclared step waits for the prior one.
+        steps = ensure_sequential_deps(steps)
 
         # ── DAG cycle detection ──────────────────────────────────────────────
         dag = build_execution_dag(steps)

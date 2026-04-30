@@ -26,6 +26,20 @@ from pathlib import Path
 from typing import Any
 
 import requests
+import threading
+
+# Thread-local HTTP sessions — each executor thread gets its own urllib3
+# connection pool.  This is safe for concurrent Temporal activity executions
+# (which run on a ThreadPoolExecutor via run_in_executor) while still keeping
+# TCP connections warm and reused within each thread.
+_thread_local = threading.local()
+
+
+def _get_session() -> requests.Session:
+    """Return the per-thread requests.Session, creating it on first use."""
+    if not hasattr(_thread_local, "session"):
+        _thread_local.session = requests.Session()
+    return _thread_local.session
 
 # Import executor domain models
 from .hitl_detector import HITLDetector, HITLScenario
@@ -1566,7 +1580,7 @@ class ExecuteStepActivity(Activity):
             f"[HTTP-AGENT] Request payload keys: {list(payload_data.keys()) if isinstance(payload_data, dict) else 'non-dict'}"
         )
         response = await loop.run_in_executor(
-            None, lambda: requests.post(**request_kwargs)
+            None, lambda: _get_session().post(**request_kwargs)
         )
 
         logger.info(
