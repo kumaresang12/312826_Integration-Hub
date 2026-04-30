@@ -361,6 +361,13 @@ async function handleUpload(req, res) {
     uploads.set(uploadId, { files, expiresAt: Date.now() + UPLOAD_TTL_MS });
     json(res, 200, { uploadId, fileCount: Object.keys(files).length });
 }
+// ── DELETE /upload/:id ────────────────────────────────────────────────────────
+function handleDeleteUpload(_req, res, uploadId) {
+    const existed = uploads.delete(uploadId);
+    cors(res);
+    res.writeHead(existed ? 204 : 404);
+    res.end();
+}
 // ── POST /jobs ────────────────────────────────────────────────────────────────
 async function handleCreateJob(req, res) {
     let body;
@@ -390,7 +397,8 @@ async function handleCreateJob(req, res) {
         const upload = uploads.get(src.zip_path);
         if (upload) {
             files = upload.files;
-            uploads.delete(src.zip_path); // consume upload
+            // Upload kept for the rest of its TTL so a single uploadId can drive /plan + /code.
+            // Callers can DELETE /upload/:id to evict early.
         }
         else if (fs.existsSync(src.zip_path)) {
             try {
@@ -593,7 +601,6 @@ async function handleMigrate(req, res) {
         const upload = uploads.get(src.zip_path);
         if (upload) {
             inputFiles = upload.files;
-            uploads.delete(src.zip_path);
         }
         else if (fs.existsSync(src.zip_path)) {
             try {
@@ -695,36 +702,445 @@ async function handleMigrate(req, res) {
     })}\n\n`);
     res.end();
 }
+async function resolveSourceFiles(body) {
+    const src = body.source_code;
+    if (src?.github_url) {
+        const dest = path.join(os.tmpdir(), `construct-clone-${crypto.randomUUID()}`);
+        try {
+            await execFileAsync('git', ['clone', '--depth', '1', src.github_url, dest]);
+        }
+        catch (err) {
+            return { ok: false, status: 422, error: `Failed to clone repository: ${String(err)}` };
+        }
+        const files = readDirToMap(dest);
+        try {
+            fs.rmSync(dest, { recursive: true, force: true });
+        }
+        catch { }
+        return { ok: true, files };
+    }
+    if (src?.zip_path) {
+        const upload = uploads.get(src.zip_path);
+        if (upload)
+            return { ok: true, files: upload.files };
+        if (fs.existsSync(src.zip_path)) {
+            try {
+                return { ok: true, files: extractZip(fs.readFileSync(src.zip_path)) };
+            }
+            catch (err) {
+                return { ok: false, status: 422, error: `Could not read zip: ${String(err)}` };
+            }
+        }
+        return { ok: false, status: 404, error: `zip_path not found: ${src.zip_path}` };
+    }
+    if (src?.workspace_path) {
+        try {
+            return { ok: true, files: readDirToMap(src.workspace_path) };
+        }
+        catch (err) {
+            return { ok: false, status: 422, error: `Could not read workspace: ${String(err)}` };
+        }
+    }
+    if (body.files)
+        return { ok: true, files: body.files };
+    return { ok: true, files: {} };
+}
 // ── POST /plan ────────────────────────────────────────────────────────────────
 async function handlePlan(req, res) {
     let body;
     try {
-        body = JSON.parse((await readBody(req)).toString('utf8'));
+        body = await readJsonBody(req);
     }
     catch (err) {
         json(res, 400, { error: String(err) });
         return;
     }
     if (!body.prompt) {
-        json(res, 400, { error: 'Missing: prompt' });
+        json(res, 400, { error: 'Missing required field: prompt' });
         return;
     }
-    const fileCount = body.files ? Object.keys(body.files).length : 0;
-    console.log(`[/plan] prompt="${body.prompt}" files=${fileCount} workspacePath=${body.workspacePath ?? '(cwd)'}`);
+    const mode = body.task_type === 'greenfield' ? 'greenfield' :
+        body.task_type === 'brownfield' ? 'brownfield' : 'migration';
+    let inputFiles = {};
+    if (mode !== 'greenfield') {
+        const resolved = await resolveSourceFiles(body);
+        if (!resolved.ok) {
+            json(res, resolved.status, { error: resolved.error });
+            return;
+        }
+        inputFiles = resolved.files;
+    }
+    const extraContext = await buildExtraContext(body.spec_doc, body.supporting_docs);
     const ac = startSse(res, req);
-    const onUpdate = (u) => {
-        console.log(`[/plan] event=${u.type}${u.content ? ` content="${u.content}"` : ''}`);
-        sseEvent(res, u.type, { type: u.type, content: u.content, ...(u.data ? { data: u.data } : {}) });
-    };
+    const onUpdate = (u) => sseEvent(res, u.type, { type: u.type, content: u.content, ...(u.data ? { data: u.data } : {}) });
     try {
-        const result = await (0, PlanningAgent_1.runPlanningAgent)(body.prompt, body.workspacePath ?? process.cwd(), onUpdate, ac.signal, body.files);
-        console.log(`[/plan] done — sourceLanguage=${result?.plan?.sourceLanguage} targetLanguage=${result?.plan?.targetLanguage} files=${result?.plan?.files?.length ?? 0}`);
-        sseEvent(res, 'result', { type: 'result', data: result });
+        const result = await (0, PlanningAgent_1.runPlanningAgent)(body.prompt, body.workspacePath ?? process.cwd(), onUpdate, ac.signal, inputFiles, extraContext, mode);
+        sseEvent(res, 'result', {
+            type: 'result',
+            status: 'success',
+            plan: result.plan,
+            markdown: result.markdown,
+            specFiles: result.specFiles ?? {},
+        });
     }
     catch (err) {
-        console.error(`[/plan] error:`, err);
-        sseEvent(res, 'error', { type: 'error', content: String(err) });
+        sseEvent(res, 'result', { type: 'result', status: 'failure', error: String(err) });
     }
+    sseEvent(res, 'stream_end', { type: 'stream_end' });
+    res.end();
+}
+// ── POST /code ────────────────────────────────────────────────────────────────
+async function handleCode(req, res) {
+    let body;
+    try {
+        body = await readJsonBody(req);
+    }
+    catch (err) {
+        json(res, 400, { error: String(err) });
+        return;
+    }
+    if (!body.plan) {
+        json(res, 400, { error: 'Missing required field: plan' });
+        return;
+    }
+    if (!Array.isArray(body.plan.files)) {
+        json(res, 400, { error: 'plan.files must be an array' });
+        return;
+    }
+    const resolved = await resolveSourceFiles(body);
+    if (!resolved.ok) {
+        json(res, resolved.status, { error: resolved.error });
+        return;
+    }
+    const sourceFiles = resolved.files;
+    const specFiles = body.specFiles ?? {};
+    const vfs = { ...sourceFiles, ...specFiles };
+    const concurrency = Math.max(1, Math.min(8, body.concurrency ?? 3));
+    const workspaceRoot = body.workspacePath ?? process.cwd();
+    const ac = startSse(res, req);
+    const onUpdate = (u) => sseEvent(res, u.type, { type: u.type, content: u.content, ...(u.data ? { data: u.data } : {}) });
+    const outputFiles = {};
+    const skipped = [];
+    const errors = [];
+    const queue = [...body.plan.files];
+    const workers = [];
+    for (let w = 0; w < concurrency; w++) {
+        workers.push((async () => {
+            while (queue.length > 0) {
+                if (ac.signal.aborted)
+                    return;
+                const file = queue.shift();
+                if (!file)
+                    return;
+                if (outputFiles[file.targetPath])
+                    continue;
+                if ((file.action ?? 'convert') === 'copy' && file.sourcePath) {
+                    const content = sourceFiles[file.sourcePath];
+                    if (content === undefined) {
+                        skipped.push(file.targetPath);
+                        continue;
+                    }
+                    outputFiles[file.targetPath] = content;
+                    sseEvent(res, 'file_generated', {
+                        type: 'file_generated',
+                        path: file.targetPath,
+                        size: Buffer.byteLength(content, 'utf8'),
+                    });
+                    continue;
+                }
+                try {
+                    const generated = await (0, CodingAgent_1.runCodingAgentForFile)(body.plan, file, workspaceRoot, onUpdate, undefined, ac.signal, vfs);
+                    for (const g of generated) {
+                        if (outputFiles[g.targetPath])
+                            continue;
+                        outputFiles[g.targetPath] = g.code;
+                        sseEvent(res, 'file_generated', {
+                            type: 'file_generated',
+                            path: g.targetPath,
+                            size: Buffer.byteLength(g.code, 'utf8'),
+                        });
+                    }
+                }
+                catch (err) {
+                    errors.push({ path: file.targetPath, error: String(err) });
+                    sseEvent(res, 'error', { type: 'error', content: String(err), path: file.targetPath });
+                }
+            }
+        })());
+    }
+    await Promise.all(workers);
+    const generatedCount = Object.keys(outputFiles).length;
+    const status = generatedCount > 0 ? 'success' : 'failure';
+    sseEvent(res, 'result', {
+        type: 'result',
+        status,
+        files: outputFiles,
+        skipped,
+        errors,
+        ...(status === 'failure' && errors.length > 0 ? { error: errors[0].error } : {}),
+    });
+    sseEvent(res, 'stream_end', { type: 'stream_end' });
+    res.end();
+}
+// ── POST /code/mock ───────────────────────────────────────────────────────────
+// Mirrors the SSE shape of /code but never calls the LLM and never touches the
+// filesystem. Lets curl/Postman exercise the pipeline without burning tokens
+// and without needing a workspacePath.
+const MOCK_PY_BANKING = `def check_balance(balance):
+    print(f"Current Balance: \${balance:.2f}")
+
+def deposit_amount(balance):
+    amount = float(input("Enter amount to deposit: "))
+    balance += amount
+    print("Deposit successful.")
+    return balance
+
+def withdraw_amount(balance):
+    amount = float(input("Enter amount to withdraw: "))
+    if amount > balance:
+        print("Insufficient funds!")
+    else:
+        balance -= amount
+        print("Withdrawal successful.")
+    return balance
+
+def main():
+    balance = 1000.00
+
+    while True:
+        print("-----------------------------")
+        print(" SIMPLE BANKING SYSTEM")
+        print("-----------------------------")
+        print("1. Check Balance")
+        print("2. Deposit")
+        print("3. Withdraw")
+        print("4. Exit")
+
+        choice = input("Enter your choice: ").strip()
+
+        if choice == "1":
+            check_balance(balance)
+        elif choice == "2":
+            balance = deposit_amount(balance)
+        elif choice == "3":
+            balance = withdraw_amount(balance)
+        elif choice == "4":
+            break
+        else:
+            print("Invalid choice!")
+
+    print("Thank you for using the system.")
+
+if __name__ == "__main__":
+    main()
+`;
+function mockCodeForFile(targetPath, sourcePath, description) {
+    const ext = (targetPath.split('.').pop() ?? '').toLowerCase();
+    const banner = `[mock] generated for ${targetPath}` + (sourcePath ? ` from ${sourcePath}` : '');
+    const desc = description ? ` — ${description}` : '';
+    switch (ext) {
+        case 'py':
+            return `# ${banner}${desc}\n${MOCK_PY_BANKING}`;
+        case 'ts':
+        case 'tsx':
+            return `// ${banner}${desc}\nexport function main(): void {\n  console.log("hello from ${targetPath}");\n}\n`;
+        case 'js':
+        case 'jsx':
+        case 'mjs':
+            return `// ${banner}${desc}\nexport function main() {\n  console.log("hello from ${targetPath}");\n}\n`;
+        case 'java':
+            return `// ${banner}${desc}\npublic class Main {\n    public static void main(String[] args) {\n        System.out.println("hello from ${targetPath}");\n    }\n}\n`;
+        case 'go':
+            return `// ${banner}${desc}\npackage main\n\nimport "fmt"\n\nfunc main() { fmt.Println("hello from ${targetPath}") }\n`;
+        case 'json':
+            return JSON.stringify({ mock: true, path: targetPath, source: sourcePath ?? null, description: description ?? null }, null, 2) + '\n';
+        case 'md':
+            return `# ${targetPath}\n\n_${banner}${desc}_\n`;
+        case 'yml':
+        case 'yaml':
+            return `# ${banner}${desc}\nmock: true\npath: ${targetPath}\n`;
+        case 'sh':
+        case 'bash':
+            return `#!/usr/bin/env bash\n# ${banner}${desc}\necho "hello from ${targetPath}"\n`;
+        default:
+            return `# ${banner}${desc}\n# (no template for .${ext} — add one in mockCodeForFile if needed)\n`;
+    }
+}
+async function handleCodeMock(req, res) {
+    let body;
+    try {
+        body = await readJsonBody(req);
+    }
+    catch (err) {
+        json(res, 400, { error: String(err) });
+        return;
+    }
+    if (!body.plan) {
+        json(res, 400, { error: 'Missing required field: plan' });
+        return;
+    }
+    if (!Array.isArray(body.plan.files)) {
+        json(res, 400, { error: 'plan.files must be an array' });
+        return;
+    }
+    const planFiles = body.plan.files;
+    const sourceFiles = body.files ?? {};
+    const perFileDelay = Math.min(Math.max(0, body.delayMs ?? 0), Math.floor(5000 / Math.max(1, planFiles.length)));
+    const failPaths = new Set(body.fail ? (body.failPaths ?? (planFiles[0] ? [planFiles[0].targetPath] : [])) : []);
+    const ac = startSse(res, req);
+    sseEvent(res, 'status', { type: 'status', content: `Generating ${planFiles.length} file(s)… (mock)` });
+    const outputFiles = {};
+    const skipped = [];
+    const errors = [];
+    for (const file of planFiles) {
+        if (ac.signal.aborted)
+            break;
+        if (perFileDelay > 0)
+            await new Promise(r => setTimeout(r, perFileDelay));
+        if (failPaths.has(file.targetPath)) {
+            const errMsg = '[mock] simulated failure for ' + file.targetPath;
+            errors.push({ path: file.targetPath, error: errMsg });
+            sseEvent(res, 'error', { type: 'error', content: errMsg, path: file.targetPath });
+            continue;
+        }
+        let code;
+        if ((file.action ?? 'convert') === 'copy' && file.sourcePath) {
+            const existing = sourceFiles[file.sourcePath];
+            code = existing !== undefined
+                ? existing
+                : `# [mock] copy of ${file.sourcePath} (source not provided in request body)\n`;
+        }
+        else {
+            code = mockCodeForFile(file.targetPath, file.sourcePath, file.description);
+        }
+        outputFiles[file.targetPath] = code;
+        sseEvent(res, 'file_generated', {
+            type: 'file_generated',
+            path: file.targetPath,
+            size: Buffer.byteLength(code, 'utf8'),
+        });
+    }
+    const generatedCount = Object.keys(outputFiles).length;
+    const status = (errors.length > 0 || generatedCount === 0) ? 'failure' : 'success';
+    sseEvent(res, 'result', {
+        type: 'result',
+        status,
+        mock: true,
+        files: outputFiles,
+        skipped,
+        errors,
+        ...(status === 'failure' && errors.length > 0 ? { error: errors[0].error } : {}),
+    });
+    sseEvent(res, 'stream_end', { type: 'stream_end' });
+    res.end();
+}
+// ── POST /build/mock ──────────────────────────────────────────────────────────
+async function handleBuildMock(req, res) {
+    let body;
+    try {
+        body = await readJsonBody(req);
+    }
+    catch (err) {
+        json(res, 400, { error: String(err) });
+        return;
+    }
+    if (!body.plan) {
+        json(res, 400, { error: 'Missing required field: plan' });
+        return;
+    }
+    const buildCommand = body.plan.buildCommand ?? '(no build command in plan)';
+    const runCommand = body.plan.runCommand ?? '(no run command in plan)';
+    const delay = Math.max(0, Math.min(10000, body.delayMs ?? 0));
+    startSse(res, req);
+    sseEvent(res, 'status', { type: 'status', content: 'Brewing with Docker… (mock)' });
+    if (delay > 0)
+        await new Promise(r => setTimeout(r, delay));
+    const output = `[mock] $ ${buildCommand}\n[mock] Build succeeded.\n`;
+    sseEvent(res, 'build_output', { type: 'build_output', content: output });
+    const logContent = `# Build Log (mock)\n\n` +
+        `- **Status:** success\n` +
+        `- **Build command:** \`${buildCommand}\`\n` +
+        `- **Run command:** \`${runCommand}\`\n` +
+        `- **Deployed URL:** http://localhost:8080\n` +
+        `- **Duration:** 0.0s\n\n` +
+        `## Output\n\n` +
+        '```\n' +
+        output +
+        '```\n';
+    sseEvent(res, 'result', {
+        type: 'result',
+        status: 'success',
+        succeeded: true,
+        mock: true,
+        deployedUrl: 'http://localhost:8080',
+        buildCommand,
+        runCommand,
+        logs: '[mock] Build succeeded in 0.0s\n',
+        logFile: { path: 'migrated/logs/build.md', content: logContent },
+    });
+    sseEvent(res, 'stream_end', { type: 'stream_end' });
+    res.end();
+}
+// ── POST /test/mock ───────────────────────────────────────────────────────────
+async function handleTestMock(req, res) {
+    let body;
+    try {
+        body = await readJsonBody(req);
+    }
+    catch (err) {
+        json(res, 400, { error: String(err) });
+        return;
+    }
+    if (!body.plan) {
+        json(res, 400, { error: 'Missing required field: plan' });
+        return;
+    }
+    const delay = Math.max(0, Math.min(10000, body.delayMs ?? 0));
+    const shouldFail = body.fail === true;
+    startSse(res, req);
+    sseEvent(res, 'status', { type: 'status', content: 'Deliberating on the deployed system… (mock)' });
+    if (delay > 0)
+        await new Promise(r => setTimeout(r, delay));
+    const tests = shouldFail
+        ? [
+            { name: 'GET /healthz returns 200', status: 'pass' },
+            { name: 'POST /items creates an item', status: 'fail', error: '[mock] expected 201, got 500' },
+            { name: 'GET /items lists items', status: 'pass' },
+        ]
+        : [
+            { name: 'GET /healthz returns 200', status: 'pass' },
+            { name: 'POST /items creates an item', status: 'pass' },
+            { name: 'GET /items lists items', status: 'pass' },
+        ];
+    const passedCount = tests.filter(t => t.status === 'pass').length;
+    const summary = shouldFail
+        ? `[mock] ${tests.length - passedCount}/${tests.length} tests failed.`
+        : `[mock] All ${tests.length} tests passed.`;
+    sseEvent(res, 'test_result', {
+        type: 'test_result',
+        content: shouldFail ? `[mock] ${passedCount}/${tests.length} tests passed` : `[mock] ${tests.length}/${tests.length} tests passed`,
+    });
+    const tableHeader = shouldFail
+        ? '| Test | Status | Error |\n|---|---|---|\n'
+        : '| Test | Status |\n|---|---|\n';
+    const tableRows = tests.map(t => shouldFail
+        ? `| ${t.name} | ${t.status} | ${t.error ?? '—'} |`
+        : `| ${t.name} | ${t.status} |`).join('\n');
+    const logContent = `# Test Log (mock)\n\n` +
+        `- **Status:** ${shouldFail ? 'failure' : 'success'}\n` +
+        `- **Passed:** ${passedCount}/${tests.length}\n` +
+        `- **Duration:** 0.0s\n\n` +
+        `## Results\n\n` +
+        tableHeader + tableRows + '\n';
+    sseEvent(res, 'result', {
+        type: 'result',
+        status: shouldFail ? 'failure' : 'success',
+        passed: !shouldFail,
+        mock: true,
+        summary,
+        tests,
+        logFile: { path: 'migrated/logs/test.md', content: logContent },
+    });
     sseEvent(res, 'stream_end', { type: 'stream_end' });
     res.end();
 }
@@ -751,35 +1167,9 @@ async function handleChat(req, res) {
             sseEvent(res, 'result', { type: 'result', data: { intent: 'migration' } });
         }
         else {
-            const reply = await (0, ConversationAgent_1.runConversationAgent)(body.prompt, body.workspacePath ?? process.cwd(), onUpdate, [], ac.signal);
+            const reply = await (0, ConversationAgent_1.runConversationAgent)(body.prompt, body.workspacePath, onUpdate, [], ac.signal);
             sseEvent(res, 'result', { type: 'result', data: { intent: 'conversation', reply } });
         }
-    }
-    catch (err) {
-        sseEvent(res, 'error', { type: 'error', content: String(err) });
-    }
-    sseEvent(res, 'stream_end', { type: 'stream_end' });
-    res.end();
-}
-// ── POST /convert ─────────────────────────────────────────────────────────────
-async function handleConvert(req, res) {
-    let body;
-    try {
-        body = JSON.parse((await readBody(req)).toString('utf8'));
-    }
-    catch (err) {
-        json(res, 400, { error: String(err) });
-        return;
-    }
-    if (!body.plan || !body.file) {
-        json(res, 400, { error: 'Missing: plan, file' });
-        return;
-    }
-    const ac = startSse(res, req);
-    const onUpdate = (u) => sseEvent(res, u.type, { type: u.type, content: u.content, ...(u.data ? { data: u.data } : {}) });
-    try {
-        const generated = await (0, CodingAgent_1.runCodingAgentForFile)(body.plan, body.file, body.workspacePath ?? process.cwd(), onUpdate, undefined, ac.signal, body.files);
-        sseEvent(res, 'result', { type: 'result', data: generated });
     }
     catch (err) {
         sseEvent(res, 'error', { type: 'error', content: String(err) });
@@ -857,10 +1247,16 @@ const server = http.createServer(async (req, res) => {
     // All other endpoints require auth
     if (!requireApiKey(req, res))
         return;
-    // POST /upload
-    if (req.method === 'POST' && segments[0] === 'upload') {
-        await handleUpload(req, res);
-        return;
+    // POST /upload, DELETE /upload/:id
+    if (segments[0] === 'upload') {
+        if (req.method === 'POST' && !segments[1]) {
+            await handleUpload(req, res);
+            return;
+        }
+        if (req.method === 'DELETE' && segments[1]) {
+            handleDeleteUpload(req, res, segments[1]);
+            return;
+        }
     }
     // /jobs/* routes
     if (segments[0] === 'jobs') {
@@ -897,7 +1293,7 @@ const server = http.createServer(async (req, res) => {
             }
         }
     }
-    // Legacy endpoints
+    // Stage endpoints — mock variants must precede their bare counterparts so the more-specific path wins.
     if (req.method === 'POST' && segments[0] === 'migrate') {
         await handleMigrate(req, res);
         return;
@@ -910,8 +1306,20 @@ const server = http.createServer(async (req, res) => {
         await handleChat(req, res);
         return;
     }
-    if (req.method === 'POST' && segments[0] === 'convert') {
-        await handleConvert(req, res);
+    if (req.method === 'POST' && segments[0] === 'code' && segments[1] === 'mock') {
+        await handleCodeMock(req, res);
+        return;
+    }
+    if (req.method === 'POST' && segments[0] === 'build' && segments[1] === 'mock') {
+        await handleBuildMock(req, res);
+        return;
+    }
+    if (req.method === 'POST' && segments[0] === 'test' && segments[1] === 'mock') {
+        await handleTestMock(req, res);
+        return;
+    }
+    if (req.method === 'POST' && segments[0] === 'code') {
+        await handleCode(req, res);
         return;
     }
     if (req.method === 'POST' && segments[0] === 'build') {

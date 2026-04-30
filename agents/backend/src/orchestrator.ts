@@ -386,6 +386,7 @@ export class Orchestrator {
       for (let i = 0; i < plan.files.length; i++) {
         if (signal?.aborted) { onUpdate({ type: 'status', content: 'Interrupted.' }); return; }
         const file = plan.files[i];
+        if (approvedFiles.some(af => af.targetPath === file.targetPath)) continue;
         const srcExt = path.extname(file.sourcePath ?? '').toLowerCase();
         const tgtExt = path.extname(file.targetPath ?? '').toLowerCase();
         const DATA_EXTS = new Set(['.json', '.csv', '.tsv', '.yaml', '.yml', '.xml', '.toml']);
@@ -436,9 +437,9 @@ export class Orchestrator {
         }
 
         const CODING_TIMEOUT_MS = 90_000;
-        let generatedFile: GeneratedFile;
+        let generated: GeneratedFile[];
         try {
-          generatedFile = await Promise.race([
+          generated = await Promise.race([
             runCodingAgentForFile(plan, file, workspaceRootPath, onUpdate, undefined, signal, codingFiles),
             new Promise<never>((_, reject) =>
               setTimeout(() => reject(new Error(`Timed out after 90s — skipping ${file.targetPath}`)), CODING_TIMEOUT_MS)
@@ -452,14 +453,17 @@ export class Orchestrator {
           continue;
         }
 
-        approvedFiles.push(generatedFile);
-        if (remoteMode) {
-          onUpdate({ type: 'file_content', content: '', data: { targetPath: generatedFile.targetPath, code: generatedFile.code } });
-        } else {
-          await writeGeneratedFiles([generatedFile], workspaceRootPath);
-          onUpdate({ type: 'file_written', content: generatedFile.targetPath });
+        for (const g of generated) {
+          if (approvedFiles.some(af => af.targetPath === g.targetPath)) continue;
+          approvedFiles.push(g);
+          if (remoteMode) {
+            onUpdate({ type: 'file_content', content: '', data: { targetPath: g.targetPath, code: g.code } });
+          } else {
+            await writeGeneratedFiles([g], workspaceRootPath);
+            onUpdate({ type: 'file_written', content: g.targetPath });
+          }
         }
-        await logger.logFileConverted(file.sourcePath, generatedFile.targetPath);
+        await logger.logFileConverted(file.sourcePath, file.targetPath);
       }
 
       if (approvedFiles.length === 0) {
@@ -498,9 +502,11 @@ export class Orchestrator {
           onUpdate({ type: 'thinking', content: `Fixing ${fileDef.targetPath}…` });
           try {
             const fixed = await runCodingAgentForFile(plan, fileDef, workspaceRootPath, onUpdate, errorContext, signal);
-            await writeGeneratedFiles([fixed], workspaceRootPath);
-            onUpdate({ type: 'file_written', content: fixed.targetPath });
-            await logger.logFileConverted(fileDef.sourcePath, fixed.targetPath);
+            await writeGeneratedFiles(fixed, workspaceRootPath);
+            for (const f of fixed) {
+              onUpdate({ type: 'file_written', content: f.targetPath });
+            }
+            await logger.logFileConverted(fileDef.sourcePath, fileDef.targetPath);
           } catch (e) {
             if (signal?.aborted) return;
             onUpdate({ type: 'status', content: `Could not fix ${fileDef.targetPath}: ${String(e)}` });

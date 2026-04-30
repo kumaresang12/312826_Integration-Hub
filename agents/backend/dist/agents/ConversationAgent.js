@@ -94,49 +94,56 @@ async function classifyIntent(userPrompt, history = []) {
 }
 async function runConversationAgent(userPrompt, workspaceRoot, onUpdate, history = [], signal, cloneInfo) {
     const client = (0, anthropicClient_1.createAnthropicClient)();
-    let fileTree = '';
-    try {
-        fileTree = await (0, tools_1.executeTool)({ id: 'conv-scan', name: 'list_directory', input: { path: '.' } }, workspaceRoot);
-    }
-    catch { }
-    const MIN_README_LENGTH = 100;
-    let readme = '';
-    for (const name of ['README.md', 'readme.md', 'Readme.md']) {
+    const hasWorkspace = !!workspaceRoot;
+    let projectContext = '';
+    if (hasWorkspace) {
+        let fileTree = '';
         try {
-            readme = await (0, tools_1.executeTool)({ id: 'conv-readme', name: 'read_file', input: { path: name } }, workspaceRoot);
-            if (readme.length >= MIN_README_LENGTH)
-                break;
+            fileTree = await (0, tools_1.executeTool)({ id: 'conv-scan', name: 'list_directory', input: { path: '.' } }, workspaceRoot);
         }
         catch { }
-    }
-    let packageJson = '';
-    if (readme.length < MIN_README_LENGTH) {
+        const MIN_README_LENGTH = 100;
+        let readme = '';
+        for (const name of ['README.md', 'readme.md', 'Readme.md']) {
+            try {
+                readme = await (0, tools_1.executeTool)({ id: 'conv-readme', name: 'read_file', input: { path: name } }, workspaceRoot);
+                if (readme.length >= MIN_README_LENGTH)
+                    break;
+            }
+            catch { }
+        }
+        let packageJson = '';
+        if (readme.length < MIN_README_LENGTH) {
+            try {
+                packageJson = await (0, tools_1.executeTool)({ id: 'conv-pkg', name: 'read_file', input: { path: 'package.json' } }, workspaceRoot);
+            }
+            catch { }
+        }
+        let migrationPlan = '';
         try {
-            packageJson = await (0, tools_1.executeTool)({ id: 'conv-pkg', name: 'read_file', input: { path: 'package.json' } }, workspaceRoot);
+            migrationPlan = await (0, tools_1.executeTool)({ id: 'conv-plan', name: 'read_file', input: { path: 'migrated/MIGRATION_PLAN.md' } }, workspaceRoot);
         }
         catch { }
+        let migrationLog = '';
+        try {
+            migrationLog = await (0, tools_1.executeTool)({ id: 'conv-log', name: 'read_file', input: { path: 'migrated/.construct-migration-log.md' } }, workspaceRoot);
+        }
+        catch { }
+        projectContext = [
+            readme && `README:\n${readme}`,
+            packageJson && `package.json:\n${packageJson}`,
+            fileTree && `File tree:\n${fileTree}`,
+            migrationPlan && `Migration plan:\n${migrationPlan}`,
+            migrationLog && `Migration log:\n${migrationLog}`,
+        ].filter(Boolean).join('\n\n');
     }
-    let migrationPlan = '';
-    try {
-        migrationPlan = await (0, tools_1.executeTool)({ id: 'conv-plan', name: 'read_file', input: { path: 'migrated/MIGRATION_PLAN.md' } }, workspaceRoot);
-    }
-    catch { }
-    let migrationLog = '';
-    try {
-        migrationLog = await (0, tools_1.executeTool)({ id: 'conv-log', name: 'read_file', input: { path: 'migrated/.construct-migration-log.md' } }, workspaceRoot);
-    }
-    catch { }
-    const projectContext = [
-        readme && `README:\n${readme}`,
-        packageJson && `package.json:\n${packageJson}`,
-        fileTree && `File tree:\n${fileTree}`,
-        migrationPlan && `Migration plan:\n${migrationPlan}`,
-        migrationLog && `Migration log:\n${migrationLog}`,
-    ].filter(Boolean).join('\n\n');
     const cloneNote = cloneInfo
         ? `[System note: The repository at ${cloneInfo.url} was already cloned to ${cloneInfo.clonedPath}. Do NOT tell the user to clone it manually.]`
         : '';
-    const userContent = [cloneNote, projectContext && `Project context:\n${projectContext}`, `User: ${userPrompt}`]
+    const noWorkspaceNote = hasWorkspace
+        ? ''
+        : `[System note: No project is open. You have no access to any files. Answer the user's question generically. Do not claim to see, read, or infer anything about a project — there is no project context available.]`;
+    const userContent = [cloneNote, noWorkspaceNote, projectContext && `Project context:\n${projectContext}`, `User: ${userPrompt}`]
         .filter(Boolean).join('\n\n');
     const messages = [
         ...history,
@@ -164,11 +171,16 @@ async function runConversationAgent(userPrompt, workspaceRoot, onUpdate, history
                             'Working…';
                 onUpdate({ type: 'thinking', content: label });
                 let result;
-                try {
-                    result = await (0, tools_1.executeTool)({ id: block.id, name: block.name, input }, workspaceRoot);
+                if (!hasWorkspace) {
+                    result = 'Error: no workspace is open. There are no project files to read. Answer the user generically.';
                 }
-                catch (err) {
-                    result = `Error: ${String(err)}`;
+                else {
+                    try {
+                        result = await (0, tools_1.executeTool)({ id: block.id, name: block.name, input }, workspaceRoot);
+                    }
+                    catch (err) {
+                        result = `Error: ${String(err)}`;
+                    }
                 }
                 toolResults.push({ type: 'tool_result', tool_use_id: block.id, content: result });
             }

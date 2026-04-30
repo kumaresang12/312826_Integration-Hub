@@ -86,7 +86,7 @@ export async function runCodingAgentForFile(
   priorErrors?: string,
   signal?: AbortSignal,
   files?: Record<string, string>,
-): Promise<GeneratedFile> {
+): Promise<GeneratedFile[]> {
   const client = createAnthropicClient();
   const vfs: VirtualFS | undefined = files ? createVirtualFS(files) : undefined;
 
@@ -140,11 +140,11 @@ export async function runCodingAgentForFile(
     { role: 'user', content: lines.join('\n') },
   ];
 
-  let capturedFile: GeneratedFile | null = null;
+  const capturedFiles: GeneratedFile[] = [];
 
   for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
     if (round === 0) onUpdate({ type: 'status', content: 'Analyzing dependencies...' });
-    if (round === 2 && !capturedFile) onUpdate({ type: 'status', content: 'Still working...' });
+    if (round === 2 && capturedFiles.length === 0) onUpdate({ type: 'status', content: 'Still working...' });
 
     cacheLastUserMessage(messages);
     const stream = client.messages.stream({
@@ -187,7 +187,11 @@ export async function runCodingAgentForFile(
               is_error: true,
             });
           } else {
-            capturedFile = { targetPath: input.path, code: input.content };
+            // Dedupe by path — last write of the same path wins (model retries shouldn't double-list)
+            const existing = capturedFiles.findIndex(f => f.targetPath === input.path);
+            const entry = { targetPath: input.path, code: input.content };
+            if (existing >= 0) capturedFiles[existing] = entry;
+            else capturedFiles.push(entry);
             onUpdate({ type: 'status', content: 'Generating converted code...' });
             toolResults.push({
               type: 'tool_result',
@@ -214,12 +218,12 @@ export async function runCodingAgentForFile(
       // Return immediately once write_file has been called — don't start another
       // round. Without this the model re-reads files, re-diagnoses the same issue,
       // and calls write_file again in a loop until MAX_TOOL_ROUNDS is exhausted.
-      if (capturedFile) return capturedFile;
+      if (capturedFiles.length > 0) return capturedFiles;
       continue;
     }
 
     if (response.stop_reason === 'end_turn') {
-      if (capturedFile) return capturedFile;
+      if (capturedFiles.length > 0) return capturedFiles;
       throw new Error('Coding agent finished without calling write_file for: ' + file.targetPath);
     }
 
@@ -230,6 +234,6 @@ export async function runCodingAgentForFile(
     }
   }
 
-  if (capturedFile) return capturedFile;
+  if (capturedFiles.length > 0) return capturedFiles;
   throw new Error(`Coding agent exceeded ${MAX_TOOL_ROUNDS} tool call rounds for: ${file.targetPath}`);
 }

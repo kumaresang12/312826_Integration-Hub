@@ -159,11 +159,11 @@ async function runCodingAgentForFile(plan, file, workspaceRoot, onUpdate, priorE
     const messages = [
         { role: 'user', content: lines.join('\n') },
     ];
-    let capturedFile = null;
+    const capturedFiles = [];
     for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
         if (round === 0)
             onUpdate({ type: 'status', content: 'Analyzing dependencies...' });
-        if (round === 2 && !capturedFile)
+        if (round === 2 && capturedFiles.length === 0)
             onUpdate({ type: 'status', content: 'Still working...' });
         cacheLastUserMessage(messages);
         const stream = client.messages.stream({
@@ -199,7 +199,13 @@ async function runCodingAgentForFile(plan, file, workspaceRoot, onUpdate, priorE
                         });
                     }
                     else {
-                        capturedFile = { targetPath: input.path, code: input.content };
+                        // Dedupe by path — last write of the same path wins (model retries shouldn't double-list)
+                        const existing = capturedFiles.findIndex(f => f.targetPath === input.path);
+                        const entry = { targetPath: input.path, code: input.content };
+                        if (existing >= 0)
+                            capturedFiles[existing] = entry;
+                        else
+                            capturedFiles.push(entry);
                         onUpdate({ type: 'status', content: 'Generating converted code...' });
                         toolResults.push({
                             type: 'tool_result',
@@ -221,13 +227,13 @@ async function runCodingAgentForFile(plan, file, workspaceRoot, onUpdate, priorE
             // Return immediately once write_file has been called — don't start another
             // round. Without this the model re-reads files, re-diagnoses the same issue,
             // and calls write_file again in a loop until MAX_TOOL_ROUNDS is exhausted.
-            if (capturedFile)
-                return capturedFile;
+            if (capturedFiles.length > 0)
+                return capturedFiles;
             continue;
         }
         if (response.stop_reason === 'end_turn') {
-            if (capturedFile)
-                return capturedFile;
+            if (capturedFiles.length > 0)
+                return capturedFiles;
             throw new Error('Coding agent finished without calling write_file for: ' + file.targetPath);
         }
         if (response.stop_reason === 'max_tokens') {
@@ -236,7 +242,7 @@ async function runCodingAgentForFile(plan, file, workspaceRoot, onUpdate, priorE
             continue;
         }
     }
-    if (capturedFile)
-        return capturedFile;
+    if (capturedFiles.length > 0)
+        return capturedFiles;
     throw new Error(`Coding agent exceeded ${MAX_TOOL_ROUNDS} tool call rounds for: ${file.targetPath}`);
 }
