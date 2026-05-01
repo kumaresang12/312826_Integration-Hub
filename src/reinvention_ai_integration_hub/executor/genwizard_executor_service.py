@@ -793,18 +793,6 @@ class GenwizardExecutorService:
         Python test plan and collect the streamed response.
         """
         import httpx
-        from urllib.parse import urlparse, urlunparse
-
-        # Ensure the path is always /test/mock regardless of what was resolved
-        # from the agent registry (guards against stale DB records with /test).
-        _parsed = urlparse(endpoint)
-        if _parsed.path != "/test/mock":
-            logger.debug(
-                "[GWP_EXECUTOR][Tester] Correcting endpoint path from '%s' to '/test/mock'",
-                _parsed.path,
-            )
-            endpoint = urlunparse(_parsed._replace(path="/test/mock"))
-
         # Hardcoded mock payload — mirrors the curl command for the mock endpoint
         mock_payload: dict = {
             "plan": {
