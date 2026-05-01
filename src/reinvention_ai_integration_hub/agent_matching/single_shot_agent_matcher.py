@@ -57,7 +57,6 @@ _LLM_RETRY_DELAY_SECONDS = 2  # Initial delay; doubles on each retry (2s, 4s, 8s
 
 from prompts.agent_ranking import AGENT_RANKING_PROMPT  # noqa: E402
 
-
 # ---------------------------------------------------------------------------
 # Error type
 # ---------------------------------------------------------------------------
@@ -139,6 +138,13 @@ class SingleShotAgentMatcher:
                     schema_fields.append(f"{field_name} ({req})")
                 if schema_fields:
                     lines.append(f"  Input Schema: {', '.join(schema_fields)}")
+            # Include dependencies so the LLM knows which agent must be assigned
+            # to a preceding step before this agent can be selected.
+            if agent.dependencies:
+                lines.append(
+                    f"  Requires    : {', '.join(agent.dependencies)} "
+                    f"(these agent IDs MUST be assigned to a preceding step before this agent can be used)"
+                )
             lines.append("")
         return "\n".join(lines)
 
