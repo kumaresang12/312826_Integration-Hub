@@ -1427,11 +1427,11 @@ MANDATORY RULES:
    Step 4 — Test/Validate: verify the deployed service, validate outputs, confirm correctness.
      inferredSkills: ["deployment-validation"]
 
-2. Step names must be technology-specific (e.g. "Python Codebase Analysis", "Python to C++ Migration").
+2. Step names must be technology-specific (e.g. "Python Codebase Analysis", "COBOL to Python FastAPI Migration").
 
 3. Descriptions: EXACTLY 2 short sentences each.
-   Sentence 1: what the step does (the action).
-   Sentence 2: the key output or deliverable.
+   Sentence 1: what the step does (the action) — include both source and target technology/language/framework where applicable (e.g. "Analyses the COBOL codebase and maps it to a Python FastAPI structure.").
+   Sentence 2: the key output or deliverable — mention specific artefacts or technologies produced (e.g. "Produces a migration spec covering FastAPI routes, data models, and dependency mappings.").
 
 4. Phase and SubPhase assignments (fixed):
    Step 1 → Phase: "Phase 1: Analysis & Planning",  SubPhase: "Requirements Analysis"
