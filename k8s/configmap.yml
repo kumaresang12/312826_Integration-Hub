@@ -20,6 +20,9 @@ data:
   SKILL_SET: "ump"
   STEP_WISE_AGENT_MATCHING: "false"
 
+  # Mock config for loading via json
+  MOCK_CONFIG: "true"
+
   # Model Configuration
   CHAT_MODEL: "sonnet-4-5"
   SUMMARIZATION_MODEL: "sonnet-4-5"
@@ -49,11 +52,11 @@ data:
 
   KEYCLOAK_URL: "https://devops11.riai-le.accenture.com/keycloak"
   KEYCLOAK_REALM: "riai-sec"
-  KEYCLOAK_TOKEN_AUDIENCE: "canvas-backend-core"
+  KEYCLOAK_TOKEN_AUDIENCE: "integration-hub-backend-core"
 
   # Hub service client — used for OBO token exchange only
 
-  KEYCLOAK_CLIENT_ID: "canvas-backend-core"
+  KEYCLOAK_CLIENT_ID: "integration-hub-backend-core"
   KEYCLOAK_VERIFY_SSL: "true"
   # Allowed downstream audiences for token exchange
 
@@ -95,3 +98,6 @@ data:
   ANTHROPIC_API_KEY: "sk-12345"
   X_API_KEYS: "demo-api-key-123,test-key-456,riai-dev-key-2026-c9d5a3f7"
   DOCUMENT_API_KEY: "APIkey"
+
+  # ASL URL
+  ASL_URL: "dev01.riai-le.accenture.com/riai/canvas-auxiliary-services"
