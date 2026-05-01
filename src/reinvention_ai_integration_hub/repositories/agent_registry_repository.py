@@ -57,6 +57,7 @@ def _record_to_agent(record) -> AgentRegistry:
         description=record.description,
         version=record.version or "1.0.0",
         tags=record.tags,
+        dependencies=getattr(record, "dependencies", None) or [],
         agent_metadata=record.agent_metadata or {},
         marketplace_info=record.marketplace_info or {},
         # Status & Lifecycle
@@ -371,6 +372,7 @@ class AgentRegistryRepository:
                 description=agent.description,
                 version=agent.version,
                 tags=agent.tags,
+                dependencies=agent.dependencies or [],
                 agent_metadata=agent.agent_metadata,
                 status=agent.status or "active",
                 is_active=agent.is_active,

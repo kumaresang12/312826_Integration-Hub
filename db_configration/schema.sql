@@ -82,6 +82,7 @@ CREATE TABLE IF NOT EXISTS agent_registry (
     description TEXT,                             -- Human-readable description of the agent
     version VARCHAR(50) DEFAULT '1.0.0',          -- Agent version
     tags TEXT[],                                  -- Tags for categorization and discovery
+    dependencies TEXT[],                          -- agent_ids that must be assigned to a preceding step before this agent can be used
     agent_metadata JSONB DEFAULT '{}',            -- Additional metadata as JSON (renamed to avoid SQLAlchemy conflict)
     marketplace_info JSONB,                       -- Marketplace metadata (optional)
     

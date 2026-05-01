@@ -219,7 +219,7 @@
     "registered_at": "2026-03-23T10:00:00.000000+00:00",
     "last_executed_at": null,
     "is_active": true,
-    "enabled": true
+    "enabled": false
   },
   {
     "agent_id": "architect-002",
@@ -367,7 +367,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "https://devops11.riai-le.accenture.com/riai/agent/architect",
+        "base_url": "https://dev01.riai-le.accenture.com/riai/agent/architect",
         "endpoints": {
           "execute": {
             "path": "/api/query"
@@ -596,7 +596,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "https://devops11.riai-le.accenture.com/riai/agent/business-analyst",
+        "base_url": "https://dev01.riai-le.accenture.com/riai/agent/business-analyst",
         "endpoints": {
           "execute": {
             "path": "/api/query"
@@ -824,7 +824,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "https://devops11.riai-le.accenture.com/riai/agent/developer",
+        "base_url": "https://dev01.riai-le.accenture.com/riai/agent/developer",
         "endpoints": {
           "execute": {
             "path": "/api/query"
@@ -1053,7 +1053,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "https://devops11.riai-le.accenture.com/riai/agent/scrum-master",
+        "base_url": "https://dev01.riai-le.accenture.com/riai/agent/scrum-master",
         "endpoints": {
           "execute": {
             "path": "/api/query"
@@ -1282,7 +1282,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "https://devops11.riai-le.accenture.com/riai/agent/tester",
+        "base_url": "https://dev01.riai-le.accenture.com/riai/agent/tester",
         "endpoints": {
           "execute": {
             "path": "/api/query"
@@ -1510,7 +1510,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "https://devops11.riai-le.accenture.com/riai/agent/ui-developer",
+        "base_url": "https://dev01.riai-le.accenture.com/riai/agent/ui-developer",
         "endpoints": {
           "execute": {
             "path": "/api/query"
@@ -1598,13 +1598,13 @@
     "display_name": "Design Architect",
     "agent_type": "framework",
     "provider": "aws_bedrock",
-    "url": "https://devops11.riai-le.accenture.com/riai/agent/ux-expert",
+    "url": "https://dev01.riai-le.accenture.com/riai/agent/ux-expert",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "Design Architect",
       "description": "Principal Design Architect specializing in comprehensive user experience strategy, design systems, interaction design, usability excellence, and digital product strategy.",
       "provider": "AWS Bedrock",
-      "url": "https://devops11.riai-le.accenture.com/riai/agent/ux-expert",
+      "url": "https://dev01.riai-le.accenture.com/riai/agent/ux-expert",
       "version": "1.0.0",
       "documentationUrl": "https://devops11.riai-le.accenture.com/riai/agent/ux-expert/docs",
       "model": {
@@ -1738,7 +1738,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "https://devops11.riai-le.accenture.com/riai/agent/ux-expert",
+        "base_url": "https://dev01.riai-le.accenture.com/riai/agent/ux-expert",
         "endpoints": {
           "execute": {
             "path": "/api/query"
@@ -1826,7 +1826,7 @@
     "display_name": "Code Builder",
     "agent_type": "framework",
     "provider": "aws_bedrock",
-    "url": "https://devops11.riai-le.accenture.com/riai/agent/build-deploy",
+    "url": "https://devops11.riai-le.accenture.com/riai/agent/builder",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "Code Builder",
@@ -1974,7 +1974,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "https://devops11.riai-le.accenture.com/riai/agent/build-deploy",
+        "base_url": "https://dev01.riai-le.accenture.com/riai/agent/builder",
         "endpoints": {
           "execute": {
             "path": "/api/build"
@@ -2140,13 +2140,13 @@
     "display_name": "Deployer",
     "agent_type": "framework",
     "provider": "aws_bedrock",
-    "url": "https://devops11.riai-le.accenture.com/riai/agent/build-deploy",
+    "url": "https://devops11.riai-le.accenture.com/riai/agent/deployer",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "Deployer",
       "description": "Deployment and go-live specialist that takes build artifacts, validates release readiness, and deploys to target cloud environments with configurable service settings.",
       "provider": "AWS Bedrock",
-      "url": "https://devops11.riai-le.accenture.com/riai/agent/build-deploy",
+      "url": "https://devops11.riai-le.accenture.com/riai/agent/deployer",
       "version": "1.0.0",
       "documentationUrl": "https://devops11.riai-le.accenture.com/riai/agent/build-deploy/docs",
       "model": {
@@ -2254,7 +2254,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "https://devops11.riai-le.accenture.com/riai/agent/build-deploy",
+        "base_url": "https://dev01.riai-le.accenture.com/riai/agent/deployer",
         "endpoints": {
           "execute": {
             "path": "/api/deploy"
@@ -2752,7 +2752,7 @@
     "registered_at": "2026-04-18T00:00:00.000000+00:00",
     "last_executed_at": null,
     "is_active": true,
-    "enabled": true
+    "enabled": false
   },
   {
     "agent_id": "reverseeng-013",

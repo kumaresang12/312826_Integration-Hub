@@ -54,7 +54,9 @@ class TenantConfigTable(Base):
     litellm_proxy_url = Column(String, nullable=False)
     litellm_api_key = Column(String, nullable=True)
     mcp_server_urls = Column(String, nullable=False)  # Comma-separated URLs
-    mcp_allowed_tools = Column(String, nullable=True)  # JSON array of allowed tool names (NULL = no restriction)
+    mcp_allowed_tools = Column(
+        String, nullable=True
+    )  # JSON array of allowed tool names (NULL = no restriction)
     enable_fallback_agent = Column(
         Boolean, default=True, nullable=False
     )  # Enable fallback agent
@@ -117,6 +119,9 @@ class AgentRegistryTable(Base):
     description = Column(Text, nullable=True)
     version = Column(String(50), default="1.0.0")
     tags = Column(ARRAY(Text), nullable=True)  # Tags for categorization
+    dependencies = Column(
+        ARRAY(Text), nullable=True, default=[]
+    )  # agent_ids that must be assigned to a preceding step before this agent can be used
     agent_metadata = Column(
         JSONB, default={}
     )  # Additional metadata (renamed from 'metadata' to avoid SQLAlchemy conflict)
