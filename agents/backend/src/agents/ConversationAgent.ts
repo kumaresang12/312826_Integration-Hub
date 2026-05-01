@@ -4,7 +4,7 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { SendUpdate } from '../types';
 import { TOOL_DEFINITIONS, executeTool } from './tools';
-import { createAnthropicClient } from './anthropicClient';
+import { createAnthropicClient, LITELLM_MODEL } from './anthropicClient';
 
 const execFileAsync = promisify(execFile);
 
@@ -48,7 +48,7 @@ export async function classifyIntent(
 ): Promise<{ intent: 'migration' | 'conversation'; confidence: number }> {
   const client = createAnthropicClient();
   const response = await client.messages.create({
-    model: 'claude-sonnet-4-6',
+    model: LITELLM_MODEL,
     max_tokens: 64,
     temperature: 0,
     system: CLASSIFIER_SYSTEM,
@@ -142,7 +142,7 @@ export async function runConversationAgent(
   for (let round = 0; round < MAX_CONV_ROUNDS; round++) {
     const response = await client.messages.create(
       {
-        model: 'claude-sonnet-4-6',
+        model: LITELLM_MODEL,
         max_tokens: 2048,
         temperature: 0,
         system: [{ type: 'text', text: SYSTEM_PROMPT, cache_control: { type: 'ephemeral' } }] as any,
