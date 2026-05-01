@@ -705,7 +705,7 @@ Respond with ONLY one word: MATCH or NO_MATCH
                 ).strip()
                 break
 
-        if _last_user and self.is_conversational_message(_last_user):
+        if _last_user and self._is_pure_conversational_message(_last_user):
             logger.info(
                 "[ASK_MODE] Conversational message detected ('%s') — skipping retrieval",
                 _last_user[:60],
@@ -1024,6 +1024,19 @@ Respond with ONLY one word: MATCH or NO_MATCH
         ):
             return True
         return bool(cls._CONVERSATIONAL_RE.match(normalized))
+
+    @classmethod
+    def _is_pure_conversational_message(cls, text: str) -> bool:
+        """Stricter check used in Ask Mode: only skips retrieval for pure
+        greetings, acknowledgements, and confirmations matched by the regex.
+
+        Unlike ``is_conversational_message``, this method does NOT apply the
+        3-word word-count heuristic.  Short but substantive questions such as
+        "Explain SAP migration", "Tell me more", or "Describe phase 2" would
+        be incorrectly silenced by that heuristic in Ask Mode, causing EM
+        retrieval to be skipped and the response to fall back to LLM-only.
+        """
+        return bool(cls._CONVERSATIONAL_RE.match(text.strip()))
 
     # -- search query --------------------------------------------------------
 
