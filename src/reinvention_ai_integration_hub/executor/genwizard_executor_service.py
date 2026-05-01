@@ -180,6 +180,12 @@ class GenwizardExecutorService:
                 )
             )
 
+            # Give the frontend a moment to render step_started before the mock
+            # agent responds instantly — planner drives its own pacing via SSE.
+            if agent_id in ("codegen-gwp-002", "builder-gwp-003", "tester-gwp-004"):
+                import asyncio as _asyncio
+                await _asyncio.sleep(3)
+
             step_start = time.time()
             try:
                 output = await self._call_gwp_agent(
@@ -187,6 +193,17 @@ class GenwizardExecutorService:
                     execution_id=execution_id,
                 )
                 duration_ms = int((time.time() - step_start) * 1000)
+
+                # Add a small artificial delay for mock agents so the frontend
+                # receives step_completed events at a human-readable pace.
+                if agent_id in ("codegen-gwp-002", "builder-gwp-003", "tester-gwp-004"):
+                    import asyncio as _asyncio
+                    logger.debug(
+                        "[GWP_EXECUTOR] Mock agent '%s' — sleeping 5 s before step_completed",
+                        agent_id,
+                    )
+                    await _asyncio.sleep(5)
+
                 result = StepResult(
                     step_id=step.step_id,
                     status=ExecutionStatus.SUCCESS,
