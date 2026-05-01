@@ -9,7 +9,7 @@
     "protocol_version": "1.0",
     "agent_card": {
       "name": "Polymorphic Agent",
-      "description": "A truly polymorphic AI agent that dynamically transforms its identity, capabilities, and behavior to become precisely what each client needs — whether a domain expert, strategic advisor, execution engine, or creative collaborator. It adapts its reasoning style, output format, and functional persona on demand, with no fixed role and no limitations.",
+      "description": "A truly polymorphic AI agent that dynamically transforms its identity, capabilities, and behavior to become precisely what each client needs \u2014 whether a domain expert, strategic advisor, execution engine, or creative collaborator. It adapts its reasoning style, output format, and functional persona on demand, with no fixed role and no limitations.",
       "provider": "AWS Bedrock",
       "url": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com",
       "version": "1.0.0",
@@ -66,7 +66,7 @@
         {
           "id": "workflow-orchestration",
           "name": "Dynamic Role Transformation",
-          "description": "Instantaneously transforms into any functional role or expert persona required by the client — architect, analyst, engineer, advisor, or any custom profile.",
+          "description": "Instantaneously transforms into any functional role or expert persona required by the client \u2014 architect, analyst, engineer, advisor, or any custom profile.",
           "inputModes": [
             "text"
           ],
@@ -176,7 +176,7 @@
       {
         "id": "workflow-orchestration",
         "name": "Dynamic Role Transformation",
-        "description": "Instantaneously transforms into any functional role or expert persona required by the client — architect, analyst, engineer, advisor, or any custom profile."
+        "description": "Instantaneously transforms into any functional role or expert persona required by the client \u2014 architect, analyst, engineer, advisor, or any custom profile."
       },
       {
         "id": "agent-coordination",
@@ -205,7 +205,7 @@
       "image",
       "file"
     ],
-    "description": "A polymorphic AI agent with no fixed identity or role — it becomes whatever the client needs. It dynamically transforms its persona, expertise, communication style, and output format on demand, adapting seamlessly to any domain, workflow, or business context.",
+    "description": "A polymorphic AI agent with no fixed identity or role \u2014 it becomes whatever the client needs. It dynamically transforms its persona, expertise, communication style, and output format on demand, adapting seamlessly to any domain, workflow, or business context.",
     "version": "1.0.0",
     "tags": [
       "polymorphic",
@@ -1818,22 +1818,24 @@
     "agent_type": "specialist",
     "provider": "internal",
     "namespace": "gen_wizard_proxy",
-    "url": "http://127.0.0.1:6001/plan",
+    "url": "https://dev01.riai-le.accenture.com/riai/agent/gwpagentbackend/plan",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "Planner",
-      "description": "Planning specialist for GenWizardProxy tasks. Analyses the user prompt and — for migration/evolve tasks — the existing source code to produce a comprehensive set of specification documents (specs.md files) covering architecture decisions, dependency mapping, migration strategy, data model changes, API contracts, and acceptance criteria. Output is consumed by downstream GenWizardProxy agents.",
+      "description": "Planning specialist for GenWizardProxy tasks. Analyses the user prompt and \u2014 for migration/evolve tasks \u2014 the existing source code to produce a comprehensive set of specification documents (specs.md files) covering architecture decisions, dependency mapping, migration strategy, data model changes, API contracts, and acceptance criteria. Output is consumed by downstream GenWizardProxy agents.",
       "provider": "Internal",
-      "url": "http://127.0.0.1:6001/plan",
+      "url": "https://dev01.riai-le.accenture.com/riai/agent/gwpagentbackend/plan",
       "version": "1.0.0",
-      "documentationUrl": "http://127.0.0.1:6001/health",
+      "documentationUrl": "https://dev01.riai-le.accenture.com/riai/agent/gwpagentbackend/health",
       "model": {
         "name": "Claude 3.5 Sonnet",
         "version": "20241022",
         "type": "large-language-model",
         "contextWindow": 200000,
         "maxOutputTokens": 8192,
-        "supportedLanguages": ["en"]
+        "supportedLanguages": [
+          "en"
+        ]
       },
       "capabilities": {
         "streaming": true,
@@ -1841,17 +1843,33 @@
         "stateTransitionHistory": true
       },
       "authentication": {
-        "schemes": ["Bearer"]
+        "schemes": [
+          "Bearer"
+        ]
       },
-      "industry": ["Technology", "Finance", "Healthcare", "Retail", "Manufacturing"],
-      "region": ["us-east-1", "eu-west-1"],
+      "industry": [
+        "Technology",
+        "Finance",
+        "Healthcare",
+        "Retail",
+        "Manufacturing"
+      ],
+      "region": [
+        "us-east-1",
+        "eu-west-1"
+      ],
       "skills": [
         {
           "id": "code-analysis",
           "name": "Code Analysis & Dependency Mapping",
           "description": "Analyses the existing codebase to produce a structured inventory of modules, dependencies, entry points, and risk areas that inform the migration or evolution plan.",
-          "inputModes": ["text", "file"],
-          "outputModes": ["file"],
+          "inputModes": [
+            "text",
+            "file"
+          ],
+          "outputModes": [
+            "file"
+          ],
           "examples": [
             "Analyse this Java Spring Boot repo and map all dependencies",
             "Identify high-risk modules for Python-to-Go migration",
@@ -1862,8 +1880,13 @@
           "id": "migration-planning",
           "name": "Migration & Evolution Planning",
           "description": "Produces a detailed migration or evolution strategy document covering phased approach, technology decisions, breaking changes, and rollback considerations.",
-          "inputModes": ["text", "file"],
-          "outputModes": ["file"],
+          "inputModes": [
+            "text",
+            "file"
+          ],
+          "outputModes": [
+            "file"
+          ],
           "examples": [
             "Plan a Java-to-Python migration with phased approach",
             "Design an evolution strategy for adding OAuth2 to this service",
@@ -1873,9 +1896,14 @@
         {
           "id": "spec-generation",
           "name": "Specification Document Generation",
-          "description": "Generates structured specs.md artefacts — architecture spec, API contract, data model spec, and test acceptance criteria — consumed by codegen, builder, and tester agents.",
-          "inputModes": ["text", "file"],
-          "outputModes": ["file"],
+          "description": "Generates structured specs.md artefacts \u2014 architecture spec, API contract, data model spec, and test acceptance criteria \u2014 consumed by codegen, builder, and tester agents.",
+          "inputModes": [
+            "text",
+            "file"
+          ],
+          "outputModes": [
+            "file"
+          ],
           "examples": [
             "Generate architecture spec for this greenfield Go service",
             "Produce API contract spec from this OpenAPI definition",
@@ -1888,7 +1916,7 @@
       "type": "http",
       "protocol": "http",
       "http_config": {
-        "base_url": "http://127.0.0.1:6001",
+        "base_url": "https://dev01.riai-le.accenture.com/riai/agent/gwpagentbackend",
         "endpoints": {
           "execute": {
             "path": "/plan"
@@ -1910,7 +1938,7 @@
         "prompt": {
           "type": "string",
           "required": true,
-          "description": "Natural language description of the task — what to build, migrate, or evolve."
+          "description": "Natural language description of the task \u2014 what to build, migrate, or evolve."
         },
         "files": {
           "type": "object",
@@ -1934,15 +1962,44 @@
       }
     },
     "skills": [
-      { "id": "code-analysis",      "name": "Code Analysis & Dependency Mapping", "description": "Analyses existing source code to map modules, dependencies, and risk areas.",                                     "category": "planning", "proficiency_level": "expert" },
-      { "id": "migration-planning", "name": "Migration & Evolution Planning",      "description": "Produces detailed migration or evolution strategy documents covering phased approach and technology decisions.", "category": "planning", "proficiency_level": "expert" },
-      { "id": "spec-generation",    "name": "Specification Document Generation",  "description": "Generates structured specs.md artefacts (architecture, API contract, data model, acceptance criteria).",      "category": "planning", "proficiency_level": "expert" }
+      {
+        "id": "code-analysis",
+        "name": "Code Analysis & Dependency Mapping",
+        "description": "Analyses existing source code to map modules, dependencies, and risk areas.",
+        "category": "planning",
+        "proficiency_level": "expert"
+      },
+      {
+        "id": "migration-planning",
+        "name": "Migration & Evolution Planning",
+        "description": "Produces detailed migration or evolution strategy documents covering phased approach and technology decisions.",
+        "category": "planning",
+        "proficiency_level": "expert"
+      },
+      {
+        "id": "spec-generation",
+        "name": "Specification Document Generation",
+        "description": "Generates structured specs.md artefacts (architecture, API contract, data model, acceptance criteria).",
+        "category": "planning",
+        "proficiency_level": "expert"
+      }
     ],
-    "supported_input_modes": ["text", "file"],
-    "supported_output_modes": ["file"],
-    "description": "GenWizardProxy planning specialist. Analyses the user prompt and optionally the existing codebase to produce a comprehensive set of specs.md artefacts — architecture, API contract, data model, and acceptance criteria — that drive all downstream GenWizardProxy agents.",
+    "supported_input_modes": [
+      "text",
+      "file"
+    ],
+    "supported_output_modes": [
+      "file"
+    ],
+    "description": "GenWizardProxy planning specialist. Analyses the user prompt and optionally the existing codebase to produce a comprehensive set of specs.md artefacts \u2014 architecture, API contract, data model, and acceptance criteria \u2014 that drive all downstream GenWizardProxy agents.",
     "version": "1.0.0",
-    "tags": ["planning", "code-analysis", "spec-generation", "migration-planning", "gen-wizard-proxy"],
+    "tags": [
+      "planning",
+      "code-analysis",
+      "spec-generation",
+      "migration-planning",
+      "gen-wizard-proxy"
+    ],
     "metadata": {
       "pipeline_group": "gen-wizard-proxy-pipeline",
       "pipeline_role": "planner"
@@ -1959,22 +2016,24 @@
     "agent_type": "specialist",
     "provider": "internal",
     "namespace": "gen_wizard_proxy",
-    "url": "http://localhost:6001/code/mock",
+    "url": "https://dev01.riai-le.accenture.com/riai/agent/gwpagentbackend/code/mock",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "CodeGen",
-      "description": "Code generation specialist for GenWizardProxy tasks. Consumes the specs.md artefacts produced by the Planner and — for migration/evolve tasks — the original source code, to produce fully generated, migrated, or evolved code committed to a local Git repository. Does not deploy; output is a clean repository ready for the Builder.",
+      "description": "Code generation specialist for GenWizardProxy tasks. Consumes the specs.md artefacts produced by the Planner and \u2014 for migration/evolve tasks \u2014 the original source code, to produce fully generated, migrated, or evolved code committed to a local Git repository. Does not deploy; output is a clean repository ready for the Builder.",
       "provider": "Internal",
-      "url": "http://localhost:6001/code/mock",
+      "url": "https://dev01.riai-le.accenture.com/riai/agent/gwpagentbackend/code/mock",
       "version": "1.0.0",
-      "documentationUrl": "http://127.0.0.1:7002/docs",
+      "documentationUrl": "https://dev01.riai-le.accenture.com/riai/agent/gwpagentbackend/docs",
       "model": {
         "name": "Claude 3.5 Sonnet",
         "version": "20241022",
         "type": "large-language-model",
         "contextWindow": 200000,
         "maxOutputTokens": 8192,
-        "supportedLanguages": ["en"]
+        "supportedLanguages": [
+          "en"
+        ]
       },
       "capabilities": {
         "streaming": true,
@@ -1982,17 +2041,33 @@
         "stateTransitionHistory": true
       },
       "authentication": {
-        "schemes": ["Bearer"]
+        "schemes": [
+          "Bearer"
+        ]
       },
-      "industry": ["Technology", "Finance", "Healthcare", "Retail", "Manufacturing"],
-      "region": ["us-east-1", "eu-west-1"],
+      "industry": [
+        "Technology",
+        "Finance",
+        "Healthcare",
+        "Retail",
+        "Manufacturing"
+      ],
+      "region": [
+        "us-east-1",
+        "eu-west-1"
+      ],
       "skills": [
         {
           "id": "code-generation",
           "name": "Code Generation",
           "description": "Generates a new codebase from scratch using the prompt and architecture/API spec documents as input. Commits output to a local Git repository.",
-          "inputModes": ["text", "file"],
-          "outputModes": ["file"],
+          "inputModes": [
+            "text",
+            "file"
+          ],
+          "outputModes": [
+            "file"
+          ],
           "examples": [
             "Generate a FastAPI service from the architecture and API contract specs",
             "Scaffold a React + TypeScript frontend from the UI spec",
@@ -2003,8 +2078,13 @@
           "id": "code-migration",
           "name": "Code Migration",
           "description": "Migrates an existing codebase to the target language or framework as defined in the migration spec, preserving business logic and applying the planned structural changes.",
-          "inputModes": ["text", "file"],
-          "outputModes": ["file"],
+          "inputModes": [
+            "text",
+            "file"
+          ],
+          "outputModes": [
+            "file"
+          ],
           "examples": [
             "Migrate this Java repo to Python FastAPI per the migration spec",
             "Convert this Node.js service to Go using the spec documents",
@@ -2015,8 +2095,13 @@
           "id": "enhancements-evolution",
           "name": "Enhancements & Evolution",
           "description": "Applies feature additions, refactors, or bug fixes to an existing codebase as specified in the evolution spec documents.",
-          "inputModes": ["text", "file"],
-          "outputModes": ["file"],
+          "inputModes": [
+            "text",
+            "file"
+          ],
+          "outputModes": [
+            "file"
+          ],
           "examples": [
             "Add OAuth2 authentication per the enhancement spec",
             "Refactor database layer as defined in the evolution plan",
@@ -2029,7 +2114,7 @@
       "type": "http",
       "protocol": "http",
       "http_config": {
-        "base_url": "http://localhost:6001",
+        "base_url": "https://dev01.riai-le.accenture.com/riai/agent/gwpagentbackend",
         "endpoints": {
           "execute": {
             "path": "/code/mock"
@@ -2056,7 +2141,11 @@
         "task_type": {
           "type": "string",
           "required": false,
-          "enum": ["migration", "greenfield", "evolve"],
+          "enum": [
+            "migration",
+            "greenfield",
+            "evolve"
+          ],
           "description": "Category of the task. If omitted the agent infers it from the prompt."
         },
         "specs_path": {
@@ -2069,16 +2158,28 @@
           "required": false,
           "description": "Existing codebase to migrate or evolve. Required for 'migration' and 'evolve' tasks. Provide exactly one sub-field.",
           "properties": {
-            "github_url": { "type": "string", "description": "Public or authenticated GitHub repository URL." },
-            "zip_path": { "type": "string", "description": "Path to a .zip archive of the codebase." },
-            "workspace_path": { "type": "string", "description": "Absolute path to a local workspace directory." }
+            "github_url": {
+              "type": "string",
+              "description": "Public or authenticated GitHub repository URL."
+            },
+            "zip_path": {
+              "type": "string",
+              "description": "Path to a .zip archive of the codebase."
+            },
+            "workspace_path": {
+              "type": "string",
+              "description": "Absolute path to a local workspace directory."
+            }
           }
         }
       },
       "output_schema": {
         "status": {
           "type": "string",
-          "enum": ["success", "failure"],
+          "enum": [
+            "success",
+            "failure"
+          ],
           "description": "Overall outcome of the code generation run."
         },
         "repository_path": {
@@ -2096,15 +2197,45 @@
       }
     },
     "skills": [
-      { "id": "code-generation",        "name": "Code Generation",           "description": "Generates a new codebase from prompt and spec documents, committed to a local Git repository.",          "category": "engineering", "proficiency_level": "expert" },
-      { "id": "code-migration",         "name": "Code Migration",            "description": "Migrates an existing codebase to the target language or framework per the migration spec.",              "category": "engineering", "proficiency_level": "expert" },
-      { "id": "enhancements-evolution", "name": "Enhancements & Evolution",  "description": "Applies feature additions, refactors, or bug fixes to an existing codebase per the evolution spec.",   "category": "engineering", "proficiency_level": "expert" }
+      {
+        "id": "code-generation",
+        "name": "Code Generation",
+        "description": "Generates a new codebase from prompt and spec documents, committed to a local Git repository.",
+        "category": "engineering",
+        "proficiency_level": "expert"
+      },
+      {
+        "id": "code-migration",
+        "name": "Code Migration",
+        "description": "Migrates an existing codebase to the target language or framework per the migration spec.",
+        "category": "engineering",
+        "proficiency_level": "expert"
+      },
+      {
+        "id": "enhancements-evolution",
+        "name": "Enhancements & Evolution",
+        "description": "Applies feature additions, refactors, or bug fixes to an existing codebase per the evolution spec.",
+        "category": "engineering",
+        "proficiency_level": "expert"
+      }
     ],
-    "supported_input_modes": ["text", "file"],
-    "supported_output_modes": ["file"],
+    "supported_input_modes": [
+      "text",
+      "file"
+    ],
+    "supported_output_modes": [
+      "file"
+    ],
     "description": "GenWizardProxy code generation specialist. Consumes specs.md artefacts from the Planner and optionally the original source code to produce a fully generated, migrated, or evolved codebase committed to a local Git repository. Output is a clean repository ready for the Builder.",
     "version": "1.0.0",
-    "tags": ["code-generation", "code-migration", "enhancements", "engineering", "git", "gen-wizard-proxy"],
+    "tags": [
+      "code-generation",
+      "code-migration",
+      "enhancements",
+      "engineering",
+      "git",
+      "gen-wizard-proxy"
+    ],
     "metadata": {
       "pipeline_group": "gen-wizard-proxy-pipeline",
       "pipeline_role": "codegen"
@@ -2121,22 +2252,24 @@
     "agent_type": "specialist",
     "provider": "internal",
     "namespace": "gen_wizard_proxy",
-    "url": "http://localhost:6001/build/mock",
+    "url": "https://dev01.riai-le.accenture.com/riai/agent/gwpagentbackend/build/mock",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "Builder",
-      "description": "Deployment specialist for GenWizardProxy tasks. Takes the Git repository produced by the CodeGen agent and a target environment descriptor, containerises the application, and deploys it to the specified environment — returning a live endpoint URL.",
+      "description": "Deployment specialist for GenWizardProxy tasks. Takes the Git repository produced by the CodeGen agent and a target environment descriptor, containerises the application, and deploys it to the specified environment \u2014 returning a live endpoint URL.",
       "provider": "Internal",
-      "url": "http://localhost:6001/build/mock",
+      "url": "https://dev01.riai-le.accenture.com/riai/agent/gwpagentbackend/build/mock",
       "version": "1.0.0",
-      "documentationUrl": "http://localhost:6001/docs",
+      "documentationUrl": "https://dev01.riai-le.accenture.com/riai/agent/gwpagentbackend/docs",
       "model": {
         "name": "Claude 3.5 Sonnet",
         "version": "20241022",
         "type": "large-language-model",
         "contextWindow": 200000,
         "maxOutputTokens": 8192,
-        "supportedLanguages": ["en"]
+        "supportedLanguages": [
+          "en"
+        ]
       },
       "capabilities": {
         "streaming": true,
@@ -2144,17 +2277,33 @@
         "stateTransitionHistory": true
       },
       "authentication": {
-        "schemes": ["Bearer"]
+        "schemes": [
+          "Bearer"
+        ]
       },
-      "industry": ["Technology", "Finance", "Healthcare", "Retail", "Manufacturing"],
-      "region": ["us-east-1", "eu-west-1"],
+      "industry": [
+        "Technology",
+        "Finance",
+        "Healthcare",
+        "Retail",
+        "Manufacturing"
+      ],
+      "region": [
+        "us-east-1",
+        "eu-west-1"
+      ],
       "skills": [
         {
           "id": "containerisation",
           "name": "Containerisation",
           "description": "Packages the generated codebase into a Docker container, writing Dockerfile and docker-compose configuration as required.",
-          "inputModes": ["text", "file"],
-          "outputModes": ["text"],
+          "inputModes": [
+            "text",
+            "file"
+          ],
+          "outputModes": [
+            "text"
+          ],
           "examples": [
             "Containerise this FastAPI repository",
             "Write a Dockerfile for this Go service",
@@ -2165,8 +2314,13 @@
           "id": "deployment",
           "name": "Environment Deployment",
           "description": "Deploys the containerised application to the target environment (local Docker, Kubernetes, or cloud). Returns the live endpoint URL.",
-          "inputModes": ["text", "file"],
-          "outputModes": ["text"],
+          "inputModes": [
+            "text",
+            "file"
+          ],
+          "outputModes": [
+            "text"
+          ],
           "examples": [
             "Deploy this container to local Docker and return the endpoint",
             "Deploy to the staging Kubernetes namespace",
@@ -2177,8 +2331,12 @@
           "id": "deployment-validation",
           "name": "Deployment Health Check",
           "description": "Verifies the deployed service is healthy and reachable before handing off to the Tester.",
-          "inputModes": ["text"],
-          "outputModes": ["text"],
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text"
+          ],
           "examples": [
             "Confirm the deployed service returns 200 on /health",
             "Validate the endpoint is accessible and responsive"
@@ -2190,7 +2348,7 @@
       "type": "http",
       "protocol": "http",
       "http_config": {
-        "base_url": "http://localhost:6001",
+        "base_url": "https://dev01.riai-le.accenture.com/riai/agent/gwpagentbackend",
         "endpoints": {
           "execute": {
             "path": "/build/mock"
@@ -2217,7 +2375,11 @@
         "target_environment": {
           "type": "string",
           "required": false,
-          "enum": ["local_docker", "kubernetes", "cloud"],
+          "enum": [
+            "local_docker",
+            "kubernetes",
+            "cloud"
+          ],
           "description": "Target deployment environment. Defaults to 'local_docker' if omitted."
         },
         "environment_config": {
@@ -2229,7 +2391,10 @@
       "output_schema": {
         "status": {
           "type": "string",
-          "enum": ["success", "failure"],
+          "enum": [
+            "success",
+            "failure"
+          ],
           "description": "Overall outcome of the build and deployment."
         },
         "deployed_url": {
@@ -2242,7 +2407,7 @@
         },
         "summary": {
           "type": "string",
-          "description": "Human-readable summary of the deployment — image built, environment targeted, and endpoint returned."
+          "description": "Human-readable summary of the deployment \u2014 image built, environment targeted, and endpoint returned."
         },
         "error": {
           "type": "string",
@@ -2251,15 +2416,44 @@
       }
     },
     "skills": [
-      { "id": "containerisation",      "name": "Containerisation",          "description": "Packages the generated codebase into a Docker container with Dockerfile and docker-compose.",    "category": "deployment", "proficiency_level": "expert" },
-      { "id": "deployment",            "name": "Environment Deployment",    "description": "Deploys the containerised application to the target environment, returning a live endpoint URL.", "category": "deployment", "proficiency_level": "expert" },
-      { "id": "deployment-validation", "name": "Deployment Health Check",   "description": "Verifies the deployed service is healthy and reachable before handoff to the Tester.",          "category": "deployment", "proficiency_level": "expert" }
+      {
+        "id": "containerisation",
+        "name": "Containerisation",
+        "description": "Packages the generated codebase into a Docker container with Dockerfile and docker-compose.",
+        "category": "deployment",
+        "proficiency_level": "expert"
+      },
+      {
+        "id": "deployment",
+        "name": "Environment Deployment",
+        "description": "Deploys the containerised application to the target environment, returning a live endpoint URL.",
+        "category": "deployment",
+        "proficiency_level": "expert"
+      },
+      {
+        "id": "deployment-validation",
+        "name": "Deployment Health Check",
+        "description": "Verifies the deployed service is healthy and reachable before handoff to the Tester.",
+        "category": "deployment",
+        "proficiency_level": "expert"
+      }
     ],
-    "supported_input_modes": ["text", "file"],
-    "supported_output_modes": ["text"],
-    "description": "GenWizardProxy deployment specialist. Consumes the Git repository from the CodeGen agent, containerises the application, and deploys it to the target environment — returning a live endpoint URL for the Tester.",
+    "supported_input_modes": [
+      "text",
+      "file"
+    ],
+    "supported_output_modes": [
+      "text"
+    ],
+    "description": "GenWizardProxy deployment specialist. Consumes the Git repository from the CodeGen agent, containerises the application, and deploys it to the target environment \u2014 returning a live endpoint URL for the Tester.",
     "version": "1.0.0",
-    "tags": ["deployment", "containerisation", "docker", "kubernetes", "gen-wizard-proxy"],
+    "tags": [
+      "deployment",
+      "containerisation",
+      "docker",
+      "kubernetes",
+      "gen-wizard-proxy"
+    ],
     "metadata": {
       "pipeline_group": "gen-wizard-proxy-pipeline",
       "pipeline_role": "builder"
@@ -2276,22 +2470,24 @@
     "agent_type": "specialist",
     "provider": "internal",
     "namespace": "gen_wizard_proxy",
-    "url": "http://localhost:6001/test/mock",
+    "url": "https://dev01.riai-le.accenture.com/riai/agent/gwpagentbackend/test/mock",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "Tester",
-      "description": "Automated testing specialist for GenWizardProxy tasks. Receives the deployed endpoint URL and the acceptance criteria spec produced by the Planner, then executes functional, integration, and smoke tests against the live service — returning a structured test report.",
+      "description": "Automated testing specialist for GenWizardProxy tasks. Receives the deployed endpoint URL and the acceptance criteria spec produced by the Planner, then executes functional, integration, and smoke tests against the live service \u2014 returning a structured test report.",
       "provider": "Internal",
-      "url": "http://localhost:6001/test/mock",
+      "url": "https://dev01.riai-le.accenture.com/riai/agent/gwpagentbackend/test/mock",
       "version": "1.0.0",
-      "documentationUrl": "http://localhost:6001/docs",
+      "documentationUrl": "https://dev01.riai-le.accenture.com/riai/agent/gwpagentbackend/docs",
       "model": {
         "name": "Claude 3.5 Sonnet",
         "version": "20241022",
         "type": "large-language-model",
         "contextWindow": 200000,
         "maxOutputTokens": 8192,
-        "supportedLanguages": ["en"]
+        "supportedLanguages": [
+          "en"
+        ]
       },
       "capabilities": {
         "streaming": true,
@@ -2299,17 +2495,32 @@
         "stateTransitionHistory": true
       },
       "authentication": {
-        "schemes": ["Bearer"]
+        "schemes": [
+          "Bearer"
+        ]
       },
-      "industry": ["Technology", "Finance", "Healthcare", "Retail", "Manufacturing"],
-      "region": ["us-east-1", "eu-west-1"],
+      "industry": [
+        "Technology",
+        "Finance",
+        "Healthcare",
+        "Retail",
+        "Manufacturing"
+      ],
+      "region": [
+        "us-east-1",
+        "eu-west-1"
+      ],
       "skills": [
         {
           "id": "smoke-testing",
           "name": "Smoke Testing",
           "description": "Runs basic smoke tests against the deployed endpoint to confirm the service is up and core paths are functional.",
-          "inputModes": ["text"],
-          "outputModes": ["text"],
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text"
+          ],
           "examples": [
             "Run smoke tests on the deployed FastAPI service",
             "Confirm all primary endpoints respond with expected status codes"
@@ -2319,8 +2530,14 @@
           "id": "functional-testing",
           "name": "Functional & Integration Testing",
           "description": "Executes functional test cases derived from the acceptance criteria spec, covering happy paths, edge cases, and integration points.",
-          "inputModes": ["text", "file"],
-          "outputModes": ["text", "file"],
+          "inputModes": [
+            "text",
+            "file"
+          ],
+          "outputModes": [
+            "text",
+            "file"
+          ],
           "examples": [
             "Run acceptance criteria tests for the migrated service",
             "Execute all integration tests defined in the spec",
@@ -2331,8 +2548,13 @@
           "id": "test-reporting",
           "name": "Test Reporting",
           "description": "Produces a structured test report summarising pass/fail counts, failing test details, coverage against acceptance criteria, and a go/no-go recommendation.",
-          "inputModes": ["text"],
-          "outputModes": ["text", "file"],
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text",
+            "file"
+          ],
           "examples": [
             "Generate a test report for this deployment",
             "Summarise test results with go/no-go recommendation"
@@ -2344,7 +2566,7 @@
       "type": "http",
       "protocol": "http",
       "http_config": {
-        "base_url": "http://localhost:6001",
+        "base_url": "https://dev01.riai-le.accenture.com/riai/agent/gwpagentbackend",
         "endpoints": {
           "execute": {
             "path": "/test/mock"
@@ -2382,15 +2604,25 @@
       "output_schema": {
         "status": {
           "type": "string",
-          "enum": ["passed", "failed", "partial"],
-          "description": "Overall test outcome — passed (all criteria met), failed (critical failures), or partial (some criteria unmet)."
+          "enum": [
+            "passed",
+            "failed",
+            "partial"
+          ],
+          "description": "Overall test outcome \u2014 passed (all criteria met), failed (critical failures), or partial (some criteria unmet)."
         },
         "report_path": {
           "type": "string",
           "description": "Absolute path to the generated test report file."
         },
-        "passed": { "type": "integer", "description": "Number of test cases that passed." },
-        "failed": { "type": "integer", "description": "Number of test cases that failed." },
+        "passed": {
+          "type": "integer",
+          "description": "Number of test cases that passed."
+        },
+        "failed": {
+          "type": "integer",
+          "description": "Number of test cases that failed."
+        },
         "summary": {
           "type": "string",
           "description": "Human-readable test summary including go/no-go recommendation and key findings."
@@ -2402,15 +2634,46 @@
       }
     },
     "skills": [
-      { "id": "smoke-testing",      "name": "Smoke Testing",                     "description": "Runs basic smoke tests to confirm the deployed service is up and core paths are functional.",                              "category": "testing", "proficiency_level": "expert" },
-      { "id": "functional-testing", "name": "Functional & Integration Testing",  "description": "Executes functional tests derived from acceptance criteria spec, covering happy paths, edge cases, and integrations.", "category": "testing", "proficiency_level": "expert" },
-      { "id": "test-reporting",     "name": "Test Reporting",                    "description": "Produces a structured test report with pass/fail counts and go/no-go recommendation.",                                    "category": "testing", "proficiency_level": "expert" }
+      {
+        "id": "smoke-testing",
+        "name": "Smoke Testing",
+        "description": "Runs basic smoke tests to confirm the deployed service is up and core paths are functional.",
+        "category": "testing",
+        "proficiency_level": "expert"
+      },
+      {
+        "id": "functional-testing",
+        "name": "Functional & Integration Testing",
+        "description": "Executes functional tests derived from acceptance criteria spec, covering happy paths, edge cases, and integrations.",
+        "category": "testing",
+        "proficiency_level": "expert"
+      },
+      {
+        "id": "test-reporting",
+        "name": "Test Reporting",
+        "description": "Produces a structured test report with pass/fail counts and go/no-go recommendation.",
+        "category": "testing",
+        "proficiency_level": "expert"
+      }
     ],
-    "supported_input_modes": ["text", "file"],
-    "supported_output_modes": ["text", "file"],
+    "supported_input_modes": [
+      "text",
+      "file"
+    ],
+    "supported_output_modes": [
+      "text",
+      "file"
+    ],
     "description": "GenWizardProxy automated testing specialist. Receives the deployed endpoint URL and acceptance criteria spec from the Planner, executes smoke, functional, and integration tests against the live service, and produces a structured test report with a go/no-go recommendation.",
     "version": "1.0.0",
-    "tags": ["testing", "smoke-testing", "functional-testing", "integration-testing", "test-reporting", "gen-wizard-proxy"],
+    "tags": [
+      "testing",
+      "smoke-testing",
+      "functional-testing",
+      "integration-testing",
+      "test-reporting",
+      "gen-wizard-proxy"
+    ],
     "metadata": {
       "pipeline_group": "gen-wizard-proxy-pipeline",
       "pipeline_role": "tester"
@@ -2419,5 +2682,681 @@
     "registered_at": "2026-04-27T10:00:00.000000+00:00",
     "last_executed_at": null,
     "is_active": true
+  },
+  {
+    "agent_id": "codebuilder-009",
+    "agent_name": "Code Builder",
+    "display_name": "Code Builder",
+    "agent_type": "framework",
+    "provider": "aws_bedrock",
+    "url": "https://devops11.riai-le.accenture.com/riai/agent/build-deploy",
+    "protocol_version": "1.0",
+    "agent_card": {
+      "name": "Code Builder",
+      "description": "Software implementation specialist that converts user requirements into implementation-ready code changes in the target repository, including API, backend, frontend, and refactoring work.",
+      "provider": "AWS Bedrock",
+      "url": "https://devops11.riai-le.accenture.com/riai/agent/build-deploy",
+      "version": "1.0.0",
+      "documentationUrl": "https://devops11.riai-le.accenture.com/riai/agent/build-deploy/docs",
+      "model": {
+        "name": "Claude 3.5 Sonnet",
+        "version": "20241022",
+        "type": "code-model",
+        "contextWindow": 200000,
+        "maxOutputTokens": 8192,
+        "supportedLanguages": [
+          "en"
+        ]
+      },
+      "capabilities": {
+        "streaming": true,
+        "pushNotifications": false,
+        "stateTransitionHistory": true
+      },
+      "authentication": {
+        "schemes": [
+          "Bearer"
+        ]
+      },
+      "pricing": {
+        "model": "pay-per-use",
+        "currency": "USD",
+        "ratePerRequest": 0.001,
+        "ratePerToken": 2e-05,
+        "freeTrialAvailable": true
+      },
+      "industry": [
+        "Technology",
+        "Finance",
+        "Healthcare",
+        "Retail",
+        "Enterprise"
+      ],
+      "region": [
+        "us-east-1",
+        "us-west-2",
+        "eu-west-1"
+      ],
+      "skills": [
+        {
+          "id": "requirements-to-code",
+          "name": "Requirements to Code",
+          "description": "Translate user requirements into concrete implementation tasks and working code changes.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text",
+            "file"
+          ],
+          "examples": [
+            "Implement requested user story",
+            "Create endpoint from requirements",
+            "Generate feature module in repo"
+          ]
+        },
+        {
+          "id": "repo-aware-implementation",
+          "name": "Repo-Aware Implementation",
+          "description": "Read existing project structure and conventions, then implement changes without breaking architecture.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text",
+            "file"
+          ],
+          "examples": [
+            "Add service in existing module",
+            "Update router and models consistently",
+            "Respect project coding standards"
+          ]
+        },
+        {
+          "id": "code-generation-refactor",
+          "name": "Code Generation and Refactoring",
+          "description": "Generate new code and refactor existing code for maintainability, performance, and readability.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text",
+            "file"
+          ],
+          "examples": [
+            "Create new class and wire dependencies",
+            "Refactor duplicated logic",
+            "Add reusable utilities"
+          ]
+        },
+        {
+          "id": "unit-test-coverage",
+          "name": "Unit Test Coverage",
+          "description": "Create and update unit tests within code modules to validate implementation correctness.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text",
+            "file"
+          ],
+          "examples": [
+            "Add unit tests for new feature",
+            "Fix failing regression test",
+            "Validate API contract behavior"
+          ]
+        },
+        {
+          "id": "repo-writeback",
+          "name": "Repository Writeback",
+          "description": "Apply approved code changes directly into repository files while preserving existing structure.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text",
+            "file"
+          ],
+          "examples": [
+            "Update files across modules",
+            "Create missing implementation files",
+            "Prepare patch-ready code output"
+          ]
+        }
+      ],
+      "defaultInputModes": [
+        "text",
+        "file"
+      ],
+      "defaultOutputModes": [
+        "text",
+        "file"
+      ]
+    },
+    "runtime": {
+      "type": "aws_bedrock",
+      "protocol": "http",
+      "http_config": {
+        "base_url": "https://devops11.riai-le.accenture.com/riai/agent/build-deploy",
+        "endpoints": {
+          "execute": {
+            "path": "/api/build"
+          }
+        },
+        "http_method": "POST",
+        "headers": {
+          "Content-Type": "multipart/form-data",
+          "Accept": "application/json",
+          "X-API-KEY": "ihagentkey123"
+        },
+        "timeout": 300,
+        "auth": {
+          "type": "api_key",
+          "api_key": "ihagentkey123"
+        }
+      },
+      "input_schema": {
+        "product_requirements": {
+          "type": "string",
+          "required": true,
+          "description": "Mandatory requirement text describing the application or feature to build"
+        },
+        "project_name": {
+          "type": "string",
+          "required": false,
+          "description": "Optional project/repository folder name, for example inventory-app"
+        },
+        "files": {
+          "type": "array",
+          "required": false,
+          "description": "Optional multipart file attachments such as architecture.pdf or requirements.docx"
+        }
+      },
+      "output_schema": {
+        "build_number": {
+          "type": "string",
+          "display": true,
+          "description": "Unique build identifier"
+        },
+        "project_name": {
+          "type": "string",
+          "display": true,
+          "description": "Project folder name used for the build"
+        },
+        "description": {
+          "type": "string",
+          "display": true,
+          "description": "Build description text"
+        },
+        "s3_path": {
+          "type": "string",
+          "display": true,
+          "description": "Full S3 URI to the build artifact"
+        },
+        "presigned_url": {
+          "type": "string",
+          "display": true,
+          "description": "Pre-signed download URL for the build artifact"
+        },
+        "files_count": {
+          "type": "integer",
+          "display": true,
+          "description": "Number of files in the build output"
+        },
+        "timestamp": {
+          "type": "string",
+          "display": true,
+          "description": "ISO-8601 timestamp of build completion"
+        },
+        "error": {
+          "type": "string",
+          "display": true,
+          "description": "Error message if the build failed, null on success"
+        },
+        "gitlab_enabled": {
+          "type": "boolean",
+          "display": true,
+          "description": "Whether GitLab integration was used"
+        },
+        "gitlab_repo_url": {
+          "type": "string",
+          "display": true,
+          "description": "GitLab repository URL"
+        },
+        "gitlab_branch": {
+          "type": "string",
+          "display": true,
+          "description": "GitLab branch name for this build"
+        },
+        "gitlab_namespace": {
+          "type": "string",
+          "display": true,
+          "description": "GitLab namespace or group"
+        },
+        "gitlab_project_url": {
+          "type": "string",
+          "display": true,
+          "description": "GitLab project tree URL for this branch"
+        }
+      }
+    },
+    "skills": [
+      {
+        "id": "requirements-to-code",
+        "name": "Requirements to Code",
+        "description": "Translate user requirements into concrete implementation tasks and working code changes."
+      },
+      {
+        "id": "repo-aware-implementation",
+        "name": "Repo-Aware Implementation",
+        "description": "Read existing project structure and conventions, then implement changes without breaking architecture."
+      },
+      {
+        "id": "code-generation-refactor",
+        "name": "Code Generation and Refactoring",
+        "description": "Generate new code and refactor existing code for maintainability, performance, and readability."
+      },
+      {
+        "id": "unit-test-coverage",
+        "name": "Unit Test Coverage",
+        "description": "Create and update unit tests within code modules to validate implementation correctness."
+      },
+      {
+        "id": "repo-writeback",
+        "name": "Repository Writeback",
+        "description": "Apply approved code changes directly into repository files while preserving existing structure."
+      }
+    ],
+    "supported_input_modes": [
+      "text",
+      "file"
+    ],
+    "supported_output_modes": [
+      "text",
+      "file"
+    ],
+    "description": "Repository-focused code generation agent that takes user requirements, implements code changes, updates existing modules, and adds unit tests for safe delivery.",
+    "version": "1.0.0",
+    "tags": [
+      "code-generation",
+      "repository-automation",
+      "requirements-to-code",
+      "refactoring",
+      "unit-test-authoring",
+      "developer-productivity"
+    ],
+    "metadata": {},
+    "status": "active",
+    "registered_at": "2026-03-23T10:00:00.000000+00:00",
+    "last_executed_at": null,
+    "is_active": true
+  },
+  {
+    "agent_id": "deployer-010",
+    "agent_name": "Deployer",
+    "display_name": "Deployer",
+    "agent_type": "framework",
+    "provider": "aws_bedrock",
+    "url": "https://devops11.riai-le.accenture.com/riai/agent/build-deploy",
+    "protocol_version": "1.0",
+    "agent_card": {
+      "name": "Deployer",
+      "description": "Deployment and go-live specialist that takes build artifacts, validates release readiness, and deploys to target cloud environments with configurable service settings.",
+      "provider": "AWS Bedrock",
+      "url": "https://devops11.riai-le.accenture.com/riai/agent/build-deploy",
+      "version": "1.0.0",
+      "documentationUrl": "https://devops11.riai-le.accenture.com/riai/agent/build-deploy/docs",
+      "model": {
+        "name": "Claude 3.5 Sonnet",
+        "version": "20241022",
+        "type": "deployment-model",
+        "contextWindow": 200000,
+        "maxOutputTokens": 8192,
+        "supportedLanguages": [
+          "en"
+        ]
+      },
+      "capabilities": {
+        "streaming": true,
+        "pushNotifications": false,
+        "stateTransitionHistory": true
+      },
+      "authentication": {
+        "schemes": [
+          "Bearer"
+        ]
+      },
+      "pricing": {
+        "model": "pay-per-use",
+        "currency": "USD",
+        "ratePerRequest": 0.001,
+        "ratePerToken": 2e-05,
+        "freeTrialAvailable": true
+      },
+      "industry": [
+        "Technology",
+        "Finance",
+        "Healthcare",
+        "Retail",
+        "Enterprise"
+      ],
+      "region": [
+        "us-east-1",
+        "us-west-2",
+        "eu-west-1"
+      ],
+      "skills": [
+        {
+          "id": "artifact-deployment",
+          "name": "Artifact Deployment",
+          "description": "Deploy build artifacts from object storage to target runtime environments and execute controlled production go-live activities.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text"
+          ],
+          "examples": [
+            "Deploy build from S3 path",
+            "Promote build to staging",
+            "Run deployment with desired count",
+            "Execute production go-live"
+          ]
+        },
+        {
+          "id": "environment-release-management",
+          "name": "Environment Release Management",
+          "description": "Handle environment-specific deployment configuration, release readiness validation, UAT sign-off coordination, and deployment documentation handover.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text"
+          ],
+          "examples": [
+            "Deploy to staging",
+            "Deploy to production",
+            "Apply environment settings",
+            "Coordinate UAT sign-off",
+            "Publish deployment runbook"
+          ]
+        },
+        {
+          "id": "cloud-rollout-control",
+          "name": "Cloud Rollout Control",
+          "description": "Execute controlled rollout and scaling on cloud providers with post-deployment smoke checks, monitoring setup, and performance validation gates.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text"
+          ],
+          "examples": [
+            "Set desired task count",
+            "Roll out service update",
+            "Validate deployment status",
+            "Enable monitoring dashboards",
+            "Run post-release performance validation"
+          ]
+        }
+      ],
+      "defaultInputModes": [
+        "text"
+      ],
+      "defaultOutputModes": [
+        "text"
+      ]
+    },
+    "runtime": {
+      "type": "aws_bedrock",
+      "protocol": "http",
+      "http_config": {
+        "base_url": "https://devops11.riai-le.accenture.com/riai/agent/build-deploy",
+        "endpoints": {
+          "execute": {
+            "path": "/api/deploy"
+          }
+        },
+        "http_method": "POST",
+        "headers": {
+          "Content-Type": "application/json",
+          "Accept": "application/json",
+          "X-API-KEY": "ihagentkey123"
+        },
+        "timeout": 300,
+        "auth": {
+          "type": "api_key",
+          "api_key": "ihagentkey123"
+        }
+      },
+      "input_schema": {
+        "build_s3_path": {
+          "type": "string",
+          "required": true,
+          "description": "S3 URI to the build artifact, for example s3://builder-agent-artefacts/builds/generated-app/build-20260415065758-62f3f5"
+        },
+        "build_number": {
+          "type": "string",
+          "required": true,
+          "description": "Unique build identifier, for example build-20260415065758-62f3f5"
+        },
+        "environment": {
+          "type": "string",
+          "required": false,
+          "description": "Target environment such as dev, staging, or production"
+        },
+        "cloud_provider": {
+          "type": "string",
+          "required": false,
+          "description": "Cloud provider such as aws, azure, or gcp"
+        },
+        "service_config": {
+          "type": "object",
+          "required": false,
+          "description": "Optional deployment service configuration",
+          "properties": {
+            "desired_count": {
+              "type": "integer",
+              "required": false,
+              "description": "Desired number of running service instances"
+            }
+          }
+        }
+      },
+      "output_schema": {
+        "deployment_id": {
+          "type": "string",
+          "display": true,
+          "description": "Unique deployment identifier"
+        },
+        "build_number": {
+          "type": "string",
+          "display": true,
+          "description": "Build identifier that was deployed"
+        },
+        "cloud_provider": {
+          "type": "string",
+          "display": true,
+          "description": "Cloud provider used for deployment"
+        },
+        "service_name": {
+          "type": "string",
+          "display": true,
+          "description": "Deployed service or application name"
+        },
+        "cluster_name": {
+          "type": "string",
+          "display": true,
+          "description": "Cluster name if applicable"
+        },
+        "task_definition": {
+          "type": "string",
+          "display": true,
+          "description": "Task definition ARN if ECS-based"
+        },
+        "image_uri": {
+          "type": "string",
+          "display": true,
+          "description": "Container image URI if applicable"
+        },
+        "app_url": {
+          "type": "string",
+          "display": true,
+          "description": "Live application URL after deployment"
+        },
+        "status": {
+          "type": "string",
+          "display": true,
+          "description": "Deployment status such as ACTIVE, FAILED"
+        },
+        "health_check": {
+          "type": "string",
+          "display": true,
+          "description": "Post-deployment health check result"
+        },
+        "message": {
+          "type": "string",
+          "display": true,
+          "description": "Deployment summary for display to the user"
+        },
+        "timestamp": {
+          "type": "string",
+          "display": true,
+          "description": "ISO-8601 timestamp of deployment completion"
+        },
+        "error": {
+          "type": "string",
+          "display": true,
+          "description": "Error message if deployment failed, null on success"
+        }
+      }
+    },
+    "skills": [
+      {
+        "id": "artifact-deployment",
+        "name": "Artifact Deployment",
+        "description": "Deploy build artifacts from object storage to target runtime environments and execute controlled production go-live activities."
+      },
+      {
+        "id": "environment-release-management",
+        "name": "Environment Release Management",
+        "description": "Handle environment-specific deployment configuration, release readiness validation, UAT sign-off coordination, and deployment documentation handover."
+      },
+      {
+        "id": "cloud-rollout-control",
+        "name": "Cloud Rollout Control",
+        "description": "Execute controlled rollout and scaling on cloud providers with post-deployment smoke checks, monitoring setup, and performance validation gates."
+      }
+    ],
+    "supported_input_modes": [
+      "text"
+    ],
+    "supported_output_modes": [
+      "text"
+    ],
+    "description": "Deployment automation agent for release validation and go-live execution, including UAT coordination, deployment documentation, monitoring enablement, and production rollout.",
+    "version": "1.0.0",
+    "tags": [
+      "deployment",
+      "release-management",
+      "build-artifact",
+      "cloud-rollout",
+      "staging",
+      "production",
+      "go-live",
+      "uat",
+      "release-validation",
+      "monitoring"
+    ],
+    "metadata": {},
+    "status": "active",
+    "registered_at": "2026-03-23T10:00:00.000000+00:00",
+    "last_executed_at": null,
+    "is_active": true
+  }
+  ,
+  {
+    "agent_id": "brdanalyzer-012",
+    "agent_name": "BRD Analyzer Agent",
+    "display_name": "BRD Analyzer Agent",
+    "agent_type": "a2a",
+    "provider": "universal_provider",
+    "url": "https://dev01.riai-le.accenture.com/riai/agent/brdanalyzer/",
+    "protocol_version": "2.0",
+    "agent_card": {
+      "name": "BRD Analyzer Agent",
+      "description": "A2A JSON-RPC agent that analyzes BRD documents and returns recommended technology stack and API recommendations.",
+      "provider": "Reinvention AI",
+      "url": "https://dev01.riai-le.accenture.com/riai/agent/brdanalyzer/",
+      "version": "1.0.0",
+      "documentationUrl": "https://dev01.riai-le.accenture.com/riai/agent/brdanalyzer/",
+      "skills": [
+        {
+          "id": "brd-analysis",
+          "name": "BRD Analysis",
+          "description": "Analyze BRD documents and extract implementation-ready requirements.",
+          "inputModes": ["text", "file"],
+          "outputModes": ["text", "file"]
+        },
+        {
+          "id": "api-recommendation",
+          "name": "API Recommendation",
+          "description": "Recommend API boundaries and contracts from BRD content.",
+          "inputModes": ["text", "file"],
+          "outputModes": ["text", "file"]
+        }
+      ]
+    },
+    "runtime": {
+      "type": "universal_provider",
+      "protocol": "a2a",
+      "a2a_method": "message/send",
+      "http_config": {
+        "base_url": "https://dev01.riai-le.accenture.com/riai/agent/brdanalyzer/",
+        "http_method": "POST",
+        "headers": {
+          "Accept": "application/json",
+          "Content-Type": "application/json"
+        },
+        "timeout": 620
+      },
+      "input_schema": {
+        "prompt": {"type": "string", "required": true, "description": "Instruction describing how the BRD should be analyzed"},
+        "filename": {"type": "string", "required": false, "description": "Original BRD filename"},
+        "mime_type": {"type": "string", "required": false, "description": "MIME type of the uploaded BRD document"},
+        "file_base64": {"type": "string", "required": true, "description": "Base64 encoded BRD document content"}
+      },
+      "output_schema": {
+        "output": {
+          "type": "object",
+          "properties": {
+            "recommended_apis": {"type": "array", "description": "List of recommended API endpoints"},
+            "recommended_stack": {"type": "object", "description": "Recommended technology stack"}
+          },
+          "description": "Structured BRD analysis containing recommended_stack and recommended_apis"
+        },
+        "status": {"type": "string", "description": "Result status (success or error)"}
+      }
+    },
+    "skills": [
+      {"id": "brd-analysis", "name": "BRD Analysis", "description": "Read business requirement documents and extract implementation-ready requirements."},
+      {"id": "api-recommendation", "name": "API Recommendation", "description": "Recommend API details that can be passed downstream to the API Generation Agent."}
+    ],
+    "supported_input_modes": ["text", "file"],
+    "supported_output_modes": ["text", "file"],
+    "description": "A2A JSON-RPC BRD analysis agent that reads uploaded BRD documents and returns recommended technology stack and API recommendations for downstream generation.",
+    "version": "1.0.0",
+    "tags": ["a2a","jsonrpc","brd-analysis","requirements","api-recommendation"],
+    "metadata": {},
+    "marketplace_info": {},
+    "status": "active",
+    "is_active": true,
+    "enabled": false,
+    "registered_at": "2026-04-18T00:00:00",
+    "last_executed_at": null,
+    "created_at": "2026-04-19T08:23:18.021151",
+    "updated_at": "2026-04-19T08:24:30.075597",
+    "dependencies": null,
+    "namespace": null
   }
 ]
