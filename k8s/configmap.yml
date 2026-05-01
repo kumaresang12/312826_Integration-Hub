@@ -100,4 +100,4 @@ data:
   DOCUMENT_API_KEY: "APIkey"
 
   # ASL URL
-  ASL_URL: "dev01.riai-le.accenture.com/riai/canvas-auxiliary-services"
+  ASL_URL: "https://dev01.riai-le.accenture.com/riai/canvas-auxiliary-services"
