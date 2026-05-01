@@ -1818,15 +1818,15 @@
     "agent_type": "specialist",
     "provider": "internal",
     "namespace": "gen_wizard_proxy",
-    "url": "http://localhost:6001/plan",
+    "url": "https://dev01.riai-le.accenture.com/riai/agent/gwpagentbackend/plan",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "Planner",
       "description": "Planning specialist for GenWizardProxy tasks. Analyses the user prompt and \u2014 for migration/evolve tasks \u2014 the existing source code to produce a comprehensive set of specification documents (specs.md files) covering architecture decisions, dependency mapping, migration strategy, data model changes, API contracts, and acceptance criteria. Output is consumed by downstream GenWizardProxy agents.",
       "provider": "Internal",
-      "url": "http://localhost:6001/plan",
+      "url": "https://dev01.riai-le.accenture.com/riai/agent/gwpagentbackend/plan",
       "version": "1.0.0",
-      "documentationUrl": "http://localhost:6001/health",
+      "documentationUrl": "https://dev01.riai-le.accenture.com/riai/agent/gwpagentbackend/health",
       "model": {
         "name": "Claude 3.5 Sonnet",
         "version": "20241022",
@@ -1916,7 +1916,7 @@
       "type": "http",
       "protocol": "http",
       "http_config": {
-        "base_url": "http://localhost:6001",
+        "base_url": "https://dev01.riai-le.accenture.com/riai/agent/gwpagentbackend",
         "endpoints": {
           "execute": {
             "path": "/plan"
@@ -2016,15 +2016,15 @@
     "agent_type": "specialist",
     "provider": "internal",
     "namespace": "gen_wizard_proxy",
-    "url": "http://localhost:6001/code/mock",
+    "url": "https://dev01.riai-le.accenture.com/riai/agent/gwpagentbackend/code/mock",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "CodeGen",
       "description": "Code generation specialist for GenWizardProxy tasks. Consumes the specs.md artefacts produced by the Planner and \u2014 for migration/evolve tasks \u2014 the original source code, to produce fully generated, migrated, or evolved code committed to a local Git repository. Does not deploy; output is a clean repository ready for the Builder.",
       "provider": "Internal",
-      "url": "http://localhost:6001/code/mock",
+      "url": "https://dev01.riai-le.accenture.com/riai/agent/gwpagentbackend/code/mock",
       "version": "1.0.0",
-      "documentationUrl": "http://127.0.0.1:7002/docs",
+      "documentationUrl": "https://dev01.riai-le.accenture.com/riai/agent/gwpagentbackend/docs",
       "model": {
         "name": "Claude 3.5 Sonnet",
         "version": "20241022",
@@ -2114,7 +2114,7 @@
       "type": "http",
       "protocol": "http",
       "http_config": {
-        "base_url": "http://localhost:6001",
+        "base_url": "https://dev01.riai-le.accenture.com/riai/agent/gwpagentbackend",
         "endpoints": {
           "execute": {
             "path": "/code/mock"
@@ -2252,15 +2252,15 @@
     "agent_type": "specialist",
     "provider": "internal",
     "namespace": "gen_wizard_proxy",
-    "url": "http://localhost:6001/build/mock",
+    "url": "https://dev01.riai-le.accenture.com/riai/agent/gwpagentbackend/build/mock",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "Builder",
       "description": "Deployment specialist for GenWizardProxy tasks. Takes the Git repository produced by the CodeGen agent and a target environment descriptor, containerises the application, and deploys it to the specified environment \u2014 returning a live endpoint URL.",
       "provider": "Internal",
-      "url": "http://localhost:6001/build/mock",
+      "url": "https://dev01.riai-le.accenture.com/riai/agent/gwpagentbackend/build/mock",
       "version": "1.0.0",
-      "documentationUrl": "http://localhost:6001/docs",
+      "documentationUrl": "https://dev01.riai-le.accenture.com/riai/agent/gwpagentbackend/docs",
       "model": {
         "name": "Claude 3.5 Sonnet",
         "version": "20241022",
@@ -2348,7 +2348,7 @@
       "type": "http",
       "protocol": "http",
       "http_config": {
-        "base_url": "http://localhost:6001",
+        "base_url": "https://dev01.riai-le.accenture.com/riai/agent/gwpagentbackend",
         "endpoints": {
           "execute": {
             "path": "/build/mock"
@@ -2470,15 +2470,15 @@
     "agent_type": "specialist",
     "provider": "internal",
     "namespace": "gen_wizard_proxy",
-    "url": "http://localhost:6001/test/mock",
+    "url": "https://dev01.riai-le.accenture.com/riai/agent/gwpagentbackend/test/mock",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "Tester",
       "description": "Automated testing specialist for GenWizardProxy tasks. Receives the deployed endpoint URL and the acceptance criteria spec produced by the Planner, then executes functional, integration, and smoke tests against the live service \u2014 returning a structured test report.",
       "provider": "Internal",
-      "url": "http://localhost:6001/test/mock",
+      "url": "https://dev01.riai-le.accenture.com/riai/agent/gwpagentbackend/test/mock",
       "version": "1.0.0",
-      "documentationUrl": "http://localhost:6001/docs",
+      "documentationUrl": "https://dev01.riai-le.accenture.com/riai/agent/gwpagentbackend/docs",
       "model": {
         "name": "Claude 3.5 Sonnet",
         "version": "20241022",
@@ -2566,7 +2566,7 @@
       "type": "http",
       "protocol": "http",
       "http_config": {
-        "base_url": "http://localhost:6001",
+        "base_url": "https://dev01.riai-le.accenture.com/riai/agent/gwpagentbackend",
         "endpoints": {
           "execute": {
             "path": "/test/mock"
