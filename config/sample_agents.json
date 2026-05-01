@@ -3274,4 +3274,89 @@
     "last_executed_at": null,
     "is_active": true
   }
+  ,
+  {
+    "agent_id": "brdanalyzer-012",
+    "agent_name": "BRD Analyzer Agent",
+    "display_name": "BRD Analyzer Agent",
+    "agent_type": "a2a",
+    "provider": "universal_provider",
+    "url": "https://dev01.riai-le.accenture.com/riai/agent/brdanalyzer/",
+    "protocol_version": "2.0",
+    "agent_card": {
+      "name": "BRD Analyzer Agent",
+      "description": "A2A JSON-RPC agent that analyzes BRD documents and returns recommended technology stack and API recommendations.",
+      "provider": "Reinvention AI",
+      "url": "https://dev01.riai-le.accenture.com/riai/agent/brdanalyzer/",
+      "version": "1.0.0",
+      "documentationUrl": "https://dev01.riai-le.accenture.com/riai/agent/brdanalyzer/",
+      "skills": [
+        {
+          "id": "brd-analysis",
+          "name": "BRD Analysis",
+          "description": "Analyze BRD documents and extract implementation-ready requirements.",
+          "inputModes": ["text", "file"],
+          "outputModes": ["text", "file"]
+        },
+        {
+          "id": "api-recommendation",
+          "name": "API Recommendation",
+          "description": "Recommend API boundaries and contracts from BRD content.",
+          "inputModes": ["text", "file"],
+          "outputModes": ["text", "file"]
+        }
+      ]
+    },
+    "runtime": {
+      "type": "universal_provider",
+      "protocol": "a2a",
+      "a2a_method": "message/send",
+      "http_config": {
+        "base_url": "https://dev01.riai-le.accenture.com/riai/agent/brdanalyzer/",
+        "http_method": "POST",
+        "headers": {
+          "Accept": "application/json",
+          "Content-Type": "application/json"
+        },
+        "timeout": 620
+      },
+      "input_schema": {
+        "prompt": {"type": "string", "required": true, "description": "Instruction describing how the BRD should be analyzed"},
+        "filename": {"type": "string", "required": false, "description": "Original BRD filename"},
+        "mime_type": {"type": "string", "required": false, "description": "MIME type of the uploaded BRD document"},
+        "file_base64": {"type": "string", "required": true, "description": "Base64 encoded BRD document content"}
+      },
+      "output_schema": {
+        "output": {
+          "type": "object",
+          "properties": {
+            "recommended_apis": {"type": "array", "description": "List of recommended API endpoints"},
+            "recommended_stack": {"type": "object", "description": "Recommended technology stack"}
+          },
+          "description": "Structured BRD analysis containing recommended_stack and recommended_apis"
+        },
+        "status": {"type": "string", "description": "Result status (success or error)"}
+      }
+    },
+    "skills": [
+      {"id": "brd-analysis", "name": "BRD Analysis", "description": "Read business requirement documents and extract implementation-ready requirements."},
+      {"id": "api-recommendation", "name": "API Recommendation", "description": "Recommend API details that can be passed downstream to the API Generation Agent."}
+    ],
+    "supported_input_modes": ["text", "file"],
+    "supported_output_modes": ["text", "file"],
+    "description": "A2A JSON-RPC BRD analysis agent that reads uploaded BRD documents and returns recommended technology stack and API recommendations for downstream generation.",
+    "version": "1.0.0",
+    "tags": ["a2a","jsonrpc","brd-analysis","requirements","api-recommendation"],
+    "metadata": {},
+    "marketplace_info": {},
+    "status": "active",
+    "is_active": true,
+    "enabled": false,
+    "registered_at": "2026-04-18T00:00:00",
+    "last_executed_at": null,
+    "created_at": "2026-04-19T08:23:18.021151",
+    "updated_at": "2026-04-19T08:24:30.075597",
+    "dependencies": null,
+    "namespace": null
+  }
 ]
