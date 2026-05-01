@@ -35,7 +35,7 @@ DECISION_API_URL          Base URL of the Decision API (optional; role-based whe
 
 import logging
 import os
-from functools import lru_cache
+import time
 from typing import cast
 
 import requests
@@ -84,13 +84,34 @@ _VALID_ISSUERS: tuple[str, str] = (ISSUER.rstrip("/"), ISSUER.rstrip("/") + "/")
 # ── FUNCTION 1: Token Validation ───────────────────────────────────────────────
 
 
-@lru_cache(maxsize=1)
+# Stale JWKS fallback — holds the last successfully fetched JWKS so transient
+# Keycloak 503s (e.g. rate-limiting from rapid retries) don't break auth.
+_jwks_cache: dict | None = None
+# Minimum seconds between re-fetch attempts when Keycloak is returning errors.
+_JWKS_RETRY_INTERVAL = 30
+_jwks_last_attempt: float = 0.0
+
+
 def _get_jwks() -> dict:
     """Fetch and cache the JWKS (public keys) from Keycloak.
 
-    The result is cached for the lifetime of the process.
-    Call ``_get_jwks.cache_clear()`` to force a refresh after a key rotation.
+    On transient errors (503, timeout, connection failure) returns the last
+    successfully fetched JWKS if one exists, preventing Keycloak rate-limit
+    escalation from rapid per-request retries.  A fresh fetch is only attempted
+    when the cache is absent or the retry interval has elapsed.
     """
+    global _jwks_cache, _jwks_last_attempt
+
+    # Return cached result immediately if present.
+    if _jwks_cache is not None:
+        return _jwks_cache
+
+    # Rate-limit re-fetch attempts so a flood of auth failures doesn't hammer Keycloak.
+    now = time.monotonic()
+    if now - _jwks_last_attempt < _JWKS_RETRY_INTERVAL and _jwks_last_attempt > 0:
+        raise requests.RequestException("Keycloak JWKS temporarily unavailable — retry later")
+
+    _jwks_last_attempt = now
     verify_ssl = os.getenv("KEYCLOAK_VERIFY_SSL", "true").lower() != "false"
     try:
         response = requests.get(JWKS_URL, timeout=10, verify=verify_ssl)
@@ -101,7 +122,8 @@ def _get_jwks() -> dict:
             raise requests.RequestException("Invalid JWKS response: missing keys")
 
         logger.info("Fetched JWKS from Keycloak: %d key(s)", len(jwks_data["keys"]))
-        return jwks_data
+        _jwks_cache = jwks_data
+        return _jwks_cache
 
     except requests.exceptions.Timeout:
         logger.error("Timeout fetching JWKS from %s", JWKS_URL)
