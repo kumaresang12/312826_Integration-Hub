@@ -4,7 +4,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { spawn } from 'child_process';
 import { MigrationPlan, TestResult, SendUpdate, ToolCall } from '../types';
 import { TOOL_DEFINITIONS, executeTool } from './tools';
-import { createAnthropicClient } from './anthropicClient';
+import { createAnthropicClient, LITELLM_MODEL } from './anthropicClient';
 
 const TESTER_TOOLS = TOOL_DEFINITIONS.filter((t) =>
   ['read_file', 'list_directory', 'write_file', 'run_command'].includes(t.name)
@@ -152,7 +152,7 @@ export async function runTestingAgent(
   try {
     for (let round = 0; round < MAX_ROUNDS; round++) {
       const response = await client.messages.create({
-        model: 'claude-sonnet-4-6',
+        model: LITELLM_MODEL,
         max_tokens: 4096,
         system: systemPrompt,
         tools: TESTER_TOOLS as Anthropic.Tool[],
