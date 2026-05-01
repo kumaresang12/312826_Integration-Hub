@@ -590,12 +590,9 @@ class JourneyBuilderService:
                     and _ask_result.avg_similarity < _ask_min_similarity
                 )
 
-                if _no_context or _low_confidence:
-                    _reason = (
-                        "no matching context"
-                        if _no_context
-                        else f"low confidence (avg similarity {_ask_result.avg_similarity:.1f}%)"
-                    )
+                if _no_context:
+                    # EM was called but found nothing at all — show knowledge gap form.
+                    _reason = "no matching context"
                     logger.info("[ASK_MODE] Knowledge gap detected — %s", _reason)
 
                     _gap_msg = (
@@ -648,13 +645,22 @@ class JourneyBuilderService:
                     DocumentProcessor.inject_journey_context(
                         request, _ask_result.formatted_context
                     )
-                    logger.info(
-                        "[ASK_MODE] Enterprise memory context injected — %d chars, "
-                        "avg_sim=%.1f%%, max_sim=%.1f%%",
-                        len(_ask_result.formatted_context),
-                        _ask_result.avg_similarity,
-                        _ask_result.max_similarity,
-                    )
+                    if _low_confidence:
+                        logger.info(
+                            "[ASK_MODE] Low-confidence EM context injected (avg_sim=%.1f%% < %.1f%%) "
+                            "— proceeding with EM answer rather than blocking: %d chars",
+                            _ask_result.avg_similarity,
+                            _ask_min_similarity,
+                            len(_ask_result.formatted_context),
+                        )
+                    else:
+                        logger.info(
+                            "[ASK_MODE] Enterprise memory context injected — %d chars, "
+                            "avg_sim=%.1f%%, max_sim=%.1f%%",
+                            len(_ask_result.formatted_context),
+                            _ask_result.avg_similarity,
+                            _ask_result.max_similarity,
+                        )
                     # ── Ask Session: inject step-specific detail when user
                     # references a known step/phase from a prior Ask turn ──
                     if _session_has_prior_turns and _ask_session is not None:
