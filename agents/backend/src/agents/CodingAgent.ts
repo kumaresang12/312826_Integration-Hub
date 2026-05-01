@@ -3,7 +3,7 @@ import * as path from 'path';
 import Anthropic from '@anthropic-ai/sdk';
 import { MigrationPlan, MigrationFile, GeneratedFile, SendUpdate } from '../types';
 import { TOOL_DEFINITIONS, executeTool, VirtualFS, createVirtualFS } from './tools';
-import { createAnthropicClient } from './anthropicClient';
+import { createAnthropicClient, LITELLM_MODEL } from './anthropicClient';
 
 // Coding agent can read, search, and write — write_file is intercepted to capture output
 const CODING_TOOL_NAMES = new Set(['read_file', 'search_files', 'write_file']);
@@ -148,7 +148,7 @@ export async function runCodingAgentForFile(
 
     cacheLastUserMessage(messages);
     const stream = client.messages.stream({
-      model: 'claude-sonnet-4-6',
+      model: LITELLM_MODEL,
       max_tokens: 16384,
       system: [{ type: 'text', text: systemPrompt, cache_control: { type: 'ephemeral' } }] as any,
       tools: CODING_TOOLS as Anthropic.Tool[],

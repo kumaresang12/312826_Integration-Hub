@@ -1212,6 +1212,9 @@ const server = http.createServer(async (req, res) => {
   const urlObj = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
   const segments = urlObj.pathname.split('/').filter(Boolean);
 
+  // Request log — printed to stdout so docker logs captures every incoming call.
+  console.log(`[${new Date().toISOString()}] ${req.method} ${urlObj.pathname}`);
+
   // Health — no auth required
   if (req.method === 'GET' && segments[0] === 'health') { handleHealth(res); return; }
 

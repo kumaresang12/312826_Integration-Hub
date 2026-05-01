@@ -20,10 +20,11 @@ from pathlib import Path
 src_path = Path(__file__).parent / "src"
 sys.path.insert(0, str(src_path))
 
-# Load environment variables
+# Load environment variables — override=True ensures .env always wins
+# over stale values that may be exported in the shell environment.
 from dotenv import load_dotenv
 
-load_dotenv()
+load_dotenv(override=True)
 
 # ---------------------------------------------------------------------------
 # Temporal reachability check (warn-only — we no longer manage the lifecycle)

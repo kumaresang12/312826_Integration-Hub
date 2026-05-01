@@ -590,30 +590,21 @@ class JourneyBuilderService:
                     and _ask_result.avg_similarity < _ask_min_similarity
                 )
 
-                if _no_context or _low_confidence:
-                    _reason = (
-                        "no matching context"
-                        if _no_context
-                        else f"low confidence (avg similarity {_ask_result.avg_similarity:.1f}%)"
-                    )
+                if _no_context:
+                    # EM was called but found nothing at all — show knowledge gap form.
+                    _reason = "no matching context"
                     logger.info("[ASK_MODE] Knowledge gap detected — %s", _reason)
 
+                    # We intentionally DO NOT offer an automatic AI-generated fallback here.
+                    # When no EM context is found, we surface a clear knowledge gap and
+                    # ask the user to rephrase or provide more details. This prevents
+                    # silent LLM-only answers that may hallucinate without grounding.
                     _gap_msg = (
-                        "Reinvention AI was not able to map your query to any existing knowledge base "
-                        "to give a very accurate, fine-tuned answer for your use case.\n\n"
-                        "We can still give you an answer that is AI-generated. "
-                        "Let us know if you would like to proceed.\n\n"
-                        "*We have logged the gap and our product engineers will be looking at "
-                        "fine-tuning as soon as possible.*\n\n"
-                        "```json\n"
-                        "{\n"
-                        '  "question": "Would you like to proceed with an AI-generated answer?",\n'
-                        '  "options": [\n'
-                        '    {"value": "0", "label": "Yes, proceed with AI-generated answer"},\n'
-                        '    {"value": "1", "label": "No, thank you"}\n'
-                        "  ]\n"
-                        "}\n"
-                        "```"
+                        "We could not find any matching information in the enterprise knowledge base "
+                        "for your query.\n\n"
+                        "To ensure accurate, trustworthy answers we will not produce an AI-only response. "
+                        "Please rephrase your question with more specific details or provide relevant context (documents, links, or keywords).\n\n"
+                        "We have logged this knowledge gap for product review. If you need immediate assistance, please contact support."
                     )
 
                     _gap_event = {
@@ -625,6 +616,7 @@ class JourneyBuilderService:
                             "max_similarity": _ask_result.max_similarity,
                             "total_chunks": _ask_result.total_chunks,
                             "sources": _ask_result.source_names,
+                            "fallback_allowed": False,
                         },
                     }
 
@@ -640,7 +632,7 @@ class JourneyBuilderService:
                     yield _response_builder.build_stream_start_event()
                     yield f"data: {json.dumps(_gap_event)}\n\n"
                     yield f"data: {json.dumps({'type': 'content', 'content': _gap_msg})}\n\n"
-                    yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='ask_mode', task_response='knowledge_gap', total_time_ms=_elapsed, total_chunks=0, total_characters=len(_gap_msg)))}\n\n"
+                    yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='ask_mode', task_response='knowledge_gap_no_fallback', total_time_ms=_elapsed, total_chunks=0, total_characters=len(_gap_msg)))}\n\n"
                     yield "data: [DONE]\n\n"
                     return
 
@@ -648,13 +640,22 @@ class JourneyBuilderService:
                     DocumentProcessor.inject_journey_context(
                         request, _ask_result.formatted_context
                     )
-                    logger.info(
-                        "[ASK_MODE] Enterprise memory context injected — %d chars, "
-                        "avg_sim=%.1f%%, max_sim=%.1f%%",
-                        len(_ask_result.formatted_context),
-                        _ask_result.avg_similarity,
-                        _ask_result.max_similarity,
-                    )
+                    if _low_confidence:
+                        logger.info(
+                            "[ASK_MODE] Low-confidence EM context injected (avg_sim=%.1f%% < %.1f%%) "
+                            "— proceeding with EM answer rather than blocking: %d chars",
+                            _ask_result.avg_similarity,
+                            _ask_min_similarity,
+                            len(_ask_result.formatted_context),
+                        )
+                    else:
+                        logger.info(
+                            "[ASK_MODE] Enterprise memory context injected — %d chars, "
+                            "avg_sim=%.1f%%, max_sim=%.1f%%",
+                            len(_ask_result.formatted_context),
+                            _ask_result.avg_similarity,
+                            _ask_result.max_similarity,
+                        )
                     # ── Ask Session: inject step-specific detail when user
                     # references a known step/phase from a prior Ask turn ──
                     if _session_has_prior_turns and _ask_session is not None:

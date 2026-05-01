@@ -3,7 +3,7 @@ import * as path from 'path';
 import Anthropic from '@anthropic-ai/sdk';
 import { MigrationPlan, SendUpdate } from '../types';
 import { TOOL_DEFINITIONS, executeTool, VirtualFS, createVirtualFS } from './tools';
-import { createAnthropicClient } from './anthropicClient';
+import { createAnthropicClient, LITELLM_MODEL } from './anthropicClient';
 
 // Planning agent only needs to analyze and write specs — not explore (full tree is pre-provided)
 const PLANNING_TOOL_NAMES = new Set(['read_file', 'analyze_file', 'write_file']);
@@ -250,7 +250,7 @@ export async function runPlanningAgent(
   for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
     cacheLastUserMessage(messages);
     const response = await client.messages.create({
-      model: 'claude-sonnet-4-6',
+      model: LITELLM_MODEL,
       max_tokens: 8192,
       temperature: 0,
       system: [{ type: 'text', text: systemPrompt, cache_control: { type: 'ephemeral' } }],
