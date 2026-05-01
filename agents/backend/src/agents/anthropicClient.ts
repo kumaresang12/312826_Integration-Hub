@@ -31,10 +31,10 @@ export const LITELLM_MODEL: string =
  * Integration Hub LiteLLM proxy instead of hitting the model provider directly.
  *
  * LiteLLM exposes an Anthropic-compatible Messages API at:
- *   {LITELLM_PROXY_URL}/anthropic/v1/messages
+ *   {LITELLM_PROXY_URL}/v1/messages
  *
  * The Anthropic SDK honours the `baseURL` constructor option, so setting it to
- * `{LITELLM_PROXY_URL}/anthropic` makes every `client.messages.create()` call
+ * `{LITELLM_PROXY_URL}` makes every `client.messages.create()` call
  * go through LiteLLM — keeping all tool-use, cache_control, and streaming
  * behaviour intact without any changes to the agent code.
  *
@@ -63,9 +63,9 @@ export function createAnthropicClient(): Anthropic {
   }
 
   // LiteLLM Anthropic-compatible endpoint:
-  //   POST {proxyUrl}/anthropic/v1/messages
+  //   POST {proxyUrl}/v1/messages
   // The Anthropic SDK appends "/v1/messages" to whatever baseURL is given.
-  const baseURL = `${proxyUrl.replace(/\/$/, '')}/anthropic`;
+  const baseURL = proxyUrl.replace(/\/$/, '');
 
   console.log(`[gwp-agents] Anthropic client → LiteLLM proxy at ${baseURL} (model: ${LITELLM_MODEL})`);
 

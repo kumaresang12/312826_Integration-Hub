@@ -1818,15 +1818,15 @@
     "agent_type": "specialist",
     "provider": "internal",
     "namespace": "gen_wizard_proxy",
-    "url": "http://127.0.0.1:6001/plan",
+    "url": "http://localhost:6001/plan",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "Planner",
       "description": "Planning specialist for GenWizardProxy tasks. Analyses the user prompt and \u2014 for migration/evolve tasks \u2014 the existing source code to produce a comprehensive set of specification documents (specs.md files) covering architecture decisions, dependency mapping, migration strategy, data model changes, API contracts, and acceptance criteria. Output is consumed by downstream GenWizardProxy agents.",
       "provider": "Internal",
-      "url": "http://127.0.0.1:6001/plan",
+      "url": "http://localhost:6001/plan",
       "version": "1.0.0",
-      "documentationUrl": "http://127.0.0.1:6001/health",
+      "documentationUrl": "http://localhost:6001/health",
       "model": {
         "name": "Claude 3.5 Sonnet",
         "version": "20241022",
@@ -1916,7 +1916,7 @@
       "type": "http",
       "protocol": "http",
       "http_config": {
-        "base_url": "http://127.0.0.1:6001",
+        "base_url": "http://localhost:6001",
         "endpoints": {
           "execute": {
             "path": "/plan"
