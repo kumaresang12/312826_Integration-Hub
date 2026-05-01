@@ -1430,8 +1430,8 @@ MANDATORY RULES:
 2. Step names must be technology-specific (e.g. "Python Codebase Analysis", "Python to C++ Migration").
 
 3. Descriptions: EXACTLY 2 short sentences each.
-   Sentence 1: what the step does (the action).
-   Sentence 2: the key output or deliverable.
+   Sentence 1: what the step does (the action) — if a target language/framework is mentioned in the user request, explicitly reference it (e.g. "Analyses the COBOL codebase to plan migration to a FastAPI Python application.").
+   Sentence 2: the key output or deliverable — mention the target technology where relevant (e.g. "Produces a migration roadmap and dependency map for the FastAPI Python target.").
 
 4. Phase and SubPhase assignments (fixed):
    Step 1 → Phase: "Phase 1: Analysis & Planning",  SubPhase: "Requirements Analysis"
