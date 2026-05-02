@@ -1967,26 +1967,40 @@ class JourneyBuilderService:
                 # skill + GWP static context. Agent matching runs with namespace_filter
                 # 'gen_wizard_proxy' so only the 4 GWP pipeline agents are candidates.
                 if wf.workflow_type != WorkflowType.GENWIZARD_PROXY:
-                    _is_cm = await self._intent_detector.is_genwizard_proxy_query(
-                        _last_user_msg, tenant_config
-                    )
-                    if _is_cm:
+                    # Entitlement check: only run intent detection (and stamp the
+                    # workflow) when the ASL scope token explicitly grants access to
+                    # GenWizardProxy.  This must be evaluated BEFORE is_genwizard_proxy_query
+                    # is called — the stamp is persisted immediately on detection and
+                    # cannot be rolled back.  Checking entitlement downstream (inside
+                    # the context builder) is too late because the DB record is already
+                    # written by then, corrupting all subsequent turns.
+                    if not self._is_source_allowed(request, "GenWizardProxy"):
                         logger.info(
-                            "[GENWIZARD_PROXY] GenWizardProxy intent detected for "
-                            "workflow %s — flagging as GENWIZARD_PROXY and continuing to LLM "
-                            "planning for an LLM-generated multi-phase plan.",
+                            "[GENWIZARD_PROXY] Tenant not entitled to GenWizardProxy "
+                            "— skipping intent detection for workflow %s",
                             wf.id,
                         )
-                        # Persist the GENWIZARD_PROXY flag on the workflow so subsequent
-                        # turns are routed via Gate 1 above.
-                        wf = wf.model_copy(
-                            update={
-                                "workflow_type": WorkflowType.GENWIZARD_PROXY,
-                                "updated_at": datetime.utcnow(),
-                            }
+                    else:
+                        _is_cm = await self._intent_detector.is_genwizard_proxy_query(
+                            _last_user_msg, tenant_config
                         )
-                        _planning_svc._save(wf)
-                        # Fall through — normal LLM planning runs from here.
+                        if _is_cm:
+                            logger.info(
+                                "[GENWIZARD_PROXY] GenWizardProxy intent detected for "
+                                "workflow %s — flagging as GENWIZARD_PROXY and continuing to LLM "
+                                "planning for an LLM-generated multi-phase plan.",
+                                wf.id,
+                            )
+                            # Persist the GENWIZARD_PROXY flag on the workflow so subsequent
+                            # turns are routed via Gate 1 above.
+                            wf = wf.model_copy(
+                                update={
+                                    "workflow_type": WorkflowType.GENWIZARD_PROXY,
+                                    "updated_at": datetime.utcnow(),
+                                }
+                            )
+                            _planning_svc._save(wf)
+                            # Fall through — normal LLM planning runs from here.
 
                 _emitter = AgentActivityEmitter(workflow_id=wf.id)
 
@@ -2441,9 +2455,14 @@ class JourneyBuilderService:
                         _context_result is not None
                         and getattr(_context_result, "source_name", None) == "GenWizardProxy"
                     )
+                    # Defense-in-depth: even if wf.workflow_type was stamped GENWIZARD_PROXY
+                    # via a data migration, direct DB write, or future regression, never
+                    # route a non-entitled tenant to the GWP agent namespace.
+                    _gwp_entitled = self._is_source_allowed(request, "GenWizardProxy")
                     _ns_filter = (
                         "gen_wizard_proxy"
-                        if wf.workflow_type == WorkflowType.GENWIZARD_PROXY or _gwp_context_used
+                        if (wf.workflow_type == WorkflowType.GENWIZARD_PROXY or _gwp_context_used)
+                        and _gwp_entitled
                         else None
                     )
                     return await self._plan_parser.run_agent_matching_and_embed(
@@ -3519,6 +3538,24 @@ class JourneyBuilderService:
     def _extract_goal_from_messages(messages: list) -> str:
         """Return the content of the last user message as the planning goal."""
         return FormMetadataExtractor.extract_goal_from_messages(messages)
+
+    @staticmethod
+    def _is_source_allowed(request: "ChatCompletionRequest", source_name: str) -> bool:
+        """Return True if the ASL scope token permits access to source_name.
+
+        When allowed_context_sources is None (no scope token present — dev/internal
+        tooling), all sources are permitted (permissive default).
+        When the list is present (populated by the router from the ASL-signed JWT),
+        only explicitly listed sources are allowed.
+
+        This is the single authoritative entitlement check for all namespaced
+        context sources and their corresponding agent namespaces.  Add new
+        source names here as new namespaced services are introduced.
+        """
+        sources = getattr(request, "allowed_context_sources", None)
+        if sources is None:
+            return True
+        return source_name in sources
 
     @staticmethod
     def _find_unmapped_steps(execution_payload: dict | None) -> list[str]:
