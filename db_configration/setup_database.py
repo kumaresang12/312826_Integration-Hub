@@ -50,17 +50,17 @@ def load_env_file():
 def get_db_config():
     """Get database configuration from DATABASE_URL environment variable."""
     from urllib.parse import urlparse
-    
+
     database_url = os.getenv("DATABASE_URL")
     if not database_url:
         print("❌ DATABASE_URL environment variable not set")
         sys.exit(1)
-    
+
     print(f"📋 Using DATABASE_URL: {database_url}")
-    
+
     # Parse the DATABASE_URL
     parsed = urlparse(database_url)
-    
+
     return {
         "host": parsed.hostname or "localhost",
         "port": parsed.port or 5432,
@@ -74,21 +74,24 @@ def check_dependencies():
     """Check if required dependencies are installed."""
     try:
         import psycopg2
+
         print("✅ psycopg2 is installed")
         return True
     except ImportError:
-        print("❌ psycopg2 is not installed. Install it with: pip install psycopg2-binary")
+        print(
+            "❌ psycopg2 is not installed. Install it with: pip install psycopg2-binary"
+        )
         return False
 
 
 def test_connection(config):
     """Test connection to PostgreSQL server."""
     import psycopg2
-    
+
     # First try to connect to the default 'postgres' database to check server connectivity
     test_config = config.copy()
     test_config["database"] = "postgres"
-    
+
     try:
         print("🧪 Testing PostgreSQL connection...")
         conn = psycopg2.connect(**test_config)
@@ -104,26 +107,25 @@ def create_database_if_not_exists(config):
     """Create the database if it doesn't exist."""
     import psycopg2
     from psycopg2.extensions import ISOLATION_LEVEL_AUTOCOMMIT
-    
+
     db_name = config["database"]
     admin_config = config.copy()
     admin_config["database"] = "postgres"
-    
+
     try:
         conn = psycopg2.connect(**admin_config)
         conn.set_isolation_level(ISOLATION_LEVEL_AUTOCOMMIT)
         cursor = conn.cursor()
-        
+
         # Check if database exists
         cursor.execute(
-            "SELECT 1 FROM pg_catalog.pg_database WHERE datname = %s",
-            (db_name,)
+            "SELECT 1 FROM pg_catalog.pg_database WHERE datname = %s", (db_name,)
         )
         exists = cursor.fetchone()
-        
+
         if not exists:
             cursor.execute(f'CREATE DATABASE "{db_name}"')
-        
+
         cursor.close()
         conn.close()
         return True
@@ -134,21 +136,21 @@ def create_database_if_not_exists(config):
 def run_schema(config, drop_existing=False):
     """Execute the schema.sql file to create tables."""
     import psycopg2
-    
+
     # schema.sql is in db_configration/ directory (same level as this script)
     schema_path = Path(__file__).parent / "schema.sql"
-    
+
     print(f"📍 Looking for schema at: {schema_path}")
-    
+
     if not schema_path.exists():
         print(f"❌ Schema file not found: {schema_path}")
         return False
-    
+
     try:
         print("🔗 Connecting to database...")
         conn = psycopg2.connect(**config)
         cursor = conn.cursor()
-        
+
         if drop_existing:
             print("🗑️  Dropping existing tables...")
             cursor.execute("""
@@ -156,16 +158,16 @@ def run_schema(config, drop_existing=False):
                 DROP TABLE IF EXISTS ih_tenant_configs CASCADE;
             """)
             conn.commit()
-        
+
         # Read and execute schema (WITHOUT sample data - only table definitions)
         print("📄 Reading schema file...")
         with open(schema_path) as f:
             schema_sql = f.read()
-        
+
         print("🔨 Creating tables...")
         cursor.execute(schema_sql)
         conn.commit()
-        
+
         # Verify tables were created
         cursor.execute("""
             SELECT table_name 
@@ -176,11 +178,11 @@ def run_schema(config, drop_existing=False):
         """)
         tables = [row[0] for row in cursor.fetchall()]
         print(f"✅ Created tables: {', '.join(tables)}")
-        
+
         cursor.close()
         conn.close()
         return True
-        
+
     except psycopg2.Error as e:
         print(f"❌ Database error: {e}")
         return False
@@ -194,29 +196,30 @@ def load_sample_data(config, load_samples=True):
     if not load_samples:
         print("⏭️  Skipping sample data loading (--no-samples flag set)")
         return True
-    
+
     import psycopg2
     import psycopg2.extras
-    
+
     # Config files are in config/ directory (2 levels up: db_configration/ -> integration-hub/ -> config/)
     config_dir = Path(__file__).parent.parent / "config"
     tenant_config_file = config_dir / "sample_tenant_configs.json"
     agents_config_file = config_dir / "sample_agents.json"
-    
+
     print(f"📂 Looking for config files in: {config_dir}")
-    
+
     try:
         conn = psycopg2.connect(**config)
         cursor = conn.cursor()
-        
+
         # Load tenant configs
         if tenant_config_file.exists():
             print(f"📋 Loading tenant configurations from {tenant_config_file.name}...")
             with open(tenant_config_file) as f:
                 tenant_configs = json.load(f)
-            
+
             for tenant in tenant_configs:
-                cursor.execute("""
+                cursor.execute(
+                    """
                     INSERT INTO ih_tenant_configs 
                     (tenant_id, tenant_name, litellm_proxy_url, litellm_api_key, mcp_server_urls, enable_fallback_agent, fallback_agent_id, enable_secondary_agents, max_secondary_agents, allowed_models)
                     VALUES (%(tenant_id)s, %(tenant_name)s, %(litellm_proxy_url)s, %(litellm_api_key)s, %(mcp_server_urls)s, %(enable_fallback_agent)s, %(fallback_agent_id)s, %(enable_secondary_agents)s, %(max_secondary_agents)s, %(allowed_models)s)
@@ -230,60 +233,70 @@ def load_sample_data(config, load_samples=True):
                         enable_secondary_agents = EXCLUDED.enable_secondary_agents,
                         max_secondary_agents = EXCLUDED.max_secondary_agents,
                         allowed_models = EXCLUDED.allowed_models
-                """, {
-                    **tenant,
-                    'mcp_server_urls': json.dumps(tenant['mcp_server_urls']),
-                    'enable_secondary_agents': tenant.get('enable_secondary_agents', True),
-                    'max_secondary_agents': tenant.get('max_secondary_agents', 3),
-                    'allowed_models': json.dumps(tenant['allowed_models']) if tenant.get('allowed_models') is not None else None,
-                })
+                """,
+                    {
+                        **tenant,
+                        "mcp_server_urls": json.dumps(tenant["mcp_server_urls"]),
+                        "enable_secondary_agents": tenant.get(
+                            "enable_secondary_agents", True
+                        ),
+                        "max_secondary_agents": tenant.get("max_secondary_agents", 3),
+                        "allowed_models": (
+                            json.dumps(tenant["allowed_models"])
+                            if tenant.get("allowed_models") is not None
+                            else None
+                        ),
+                    },
+                )
             conn.commit()
             print(f"✅ Loaded {len(tenant_configs)} tenant configuration(s)")
         else:
             print(f"⚠️  Tenant config file not found: {tenant_config_file}")
-        
+
         # Load agent registry
         if agents_config_file.exists():
             print(f"🤖 Loading agents from {agents_config_file.name}...")
             with open(agents_config_file) as f:
                 agents = json.load(f)
-            
+
             for agent in agents:
                 # Prepare agent data
                 agent_data = {
-                    'agent_id': agent.get('agent_id'),
-                    'agent_name': agent.get('agent_name'),
-                    'display_name': agent.get('display_name'),
-                    'agent_type': agent.get('agent_type'),
-                    'provider': agent.get('provider'),
-                    'url': agent.get('url'),
-                    'protocol_version': agent.get('protocol_version'),
-                    'agent_card': json.dumps(agent.get('agent_card')),
-                    'runtime': json.dumps(agent.get('runtime')),
-                    'skills': json.dumps(agent.get('skills')),
-                    'supported_input_modes': agent.get('supported_input_modes'),
-                    'supported_output_modes': agent.get('supported_output_modes'),
-                    'description': agent.get('description'),
-                    'version': agent.get('version', '1.0.0'),
-                    'tags': agent.get('tags'),
-                    'agent_metadata': json.dumps(agent.get('metadata', {})),
-                    'status': agent.get('status', 'active'),
-                    'registered_at': agent.get('registered_at'),
-                    'is_active': agent.get('is_active', True)
+                    "agent_id": agent.get("agent_id"),
+                    "agent_name": agent.get("agent_name"),
+                    "display_name": agent.get("display_name"),
+                    "agent_type": agent.get("agent_type"),
+                    "provider": agent.get("provider"),
+                    "url": agent.get("url"),
+                    "protocol_version": agent.get("protocol_version"),
+                    "agent_card": json.dumps(agent.get("agent_card")),
+                    "runtime": json.dumps(agent.get("runtime")),
+                    "skills": json.dumps(agent.get("skills")),
+                    "supported_input_modes": agent.get("supported_input_modes"),
+                    "supported_output_modes": agent.get("supported_output_modes"),
+                    "description": agent.get("description"),
+                    "version": agent.get("version", "1.0.0"),
+                    "tags": agent.get("tags"),
+                    "dependencies": agent.get("dependencies"),
+                    "agent_metadata": json.dumps(agent.get("metadata", {})),
+                    "status": agent.get("status", "active"),
+                    "registered_at": agent.get("registered_at"),
+                    "is_active": agent.get("is_active", True),
                 }
-                
+
                 # Convert Python lists/dicts to PostgreSQL compatible formats
-                cursor.execute("""
+                cursor.execute(
+                    """
                     INSERT INTO agent_registry 
                     (agent_id, agent_name, display_name, agent_type, provider, url, protocol_version,
                      agent_card, runtime, skills, supported_input_modes, supported_output_modes, 
-                     description, version, tags, agent_metadata, status, registered_at, is_active)
+                     description, version, tags, dependencies, agent_metadata, status, registered_at, is_active)
                     VALUES (
                         %(agent_id)s, %(agent_name)s, %(display_name)s, %(agent_type)s, 
                         %(provider)s, %(url)s, %(protocol_version)s, %(agent_card)s, 
                         %(runtime)s, %(skills)s, %(supported_input_modes)s,
                         %(supported_output_modes)s, %(description)s, %(version)s, %(tags)s,
-                        %(agent_metadata)s, %(status)s, %(registered_at)s, %(is_active)s
+                        %(dependencies)s, %(agent_metadata)s, %(status)s, %(registered_at)s, %(is_active)s
                     )
                     ON CONFLICT (agent_id) DO UPDATE SET
                         agent_name = EXCLUDED.agent_name,
@@ -300,20 +313,23 @@ def load_sample_data(config, load_samples=True):
                         description = EXCLUDED.description,
                         version = EXCLUDED.version,
                         tags = EXCLUDED.tags,
+                        dependencies = EXCLUDED.dependencies,
                         agent_metadata = EXCLUDED.agent_metadata,
                         status = EXCLUDED.status,
                         registered_at = EXCLUDED.registered_at,
                         is_active = EXCLUDED.is_active
-                """, agent_data)
+                """,
+                    agent_data,
+                )
             conn.commit()
             print(f"✅ Loaded {len(agents)} agent(s)")
         else:
             print(f"⚠️  Agent config file not found: {agents_config_file}")
-        
+
         cursor.close()
         conn.close()
         return True
-        
+
     except (psycopg2.Error, json.JSONDecodeError, FileNotFoundError) as e:
         print(f"❌ Error loading sample data: {e}")
         return False
@@ -346,43 +362,43 @@ Environment Variables:
     DB_NAME          Database name (default: integration_hub)
     DB_USER          Database user (default: postgres)
     DB_PASSWORD      Database password (required)
-        """
+        """,
     )
     parser.add_argument(
         "--keep-existing",
         action="store_true",
-        help="Keep existing tables and data (don't drop). Only create tables if they don't exist."
+        help="Keep existing tables and data (don't drop). Only create tables if they don't exist.",
     )
     parser.add_argument(
         "--no-samples",
         action="store_true",
-        help="Skip loading sample data from config files"
+        help="Skip loading sample data from config files",
     )
     args = parser.parse_args()
-    
+
     # Load .env file
     load_env_file()
-    
+
     # Check dependencies
     if not check_dependencies():
         sys.exit(1)
-    
+
     # Get configuration
     config = get_db_config()
-    
+
     # Test connection
     if not test_connection(config):
         sys.exit(1)
-    
+
     # Create database
     if not create_database_if_not_exists(config):
         sys.exit(1)
-    
+
     # Run schema (drop existing by default unless --keep-existing is specified)
     drop_existing = not args.keep_existing
     if not run_schema(config, drop_existing=drop_existing):
         sys.exit(1)
-    
+
     # Load sample data from config files
     if not load_sample_data(config, load_samples=not args.no_samples):
         sys.exit(1)

@@ -28,18 +28,28 @@ from typing import Any
 import requests
 import threading
 
-# Thread-local HTTP sessions — each executor thread gets its own urllib3
-# connection pool.  This is safe for concurrent Temporal activity executions
-# (which run on a ThreadPoolExecutor via run_in_executor) while still keeping
-# TCP connections warm and reused within each thread.
+# Thread-local HTTP sessions — each executor thread gets its own Session.
+# Connection: close is set on the session so urllib3 never pools/reuses TCP
+# connections.  This eliminates the stale-connection RST (errno 104) that
+# occurs when an ALB closes an idle keep-alive socket while urllib3 still
+# considers it open.  The trade-off is one TCP handshake per agent call,
+# which is acceptable given the long per-step timeouts (up to 620 s).
 _thread_local = threading.local()
 
 
 def _get_session() -> requests.Session:
-    """Return the per-thread requests.Session, creating it on first use."""
+    """Return the per-thread requests.Session, creating it on first use.
+
+    ``Connection: close`` instructs both urllib3 and the remote ALB to
+    close the socket after each response, preventing stale-connection
+    errors on subsequent requests.
+    """
     if not hasattr(_thread_local, "session"):
-        _thread_local.session = requests.Session()
+        session = requests.Session()
+        session.headers.update({"Connection": "close"})
+        _thread_local.session = session
     return _thread_local.session
+
 
 # Import executor domain models
 from .hitl_detector import HITLDetector, HITLScenario

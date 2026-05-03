@@ -37,6 +37,9 @@ _HTTP_RETRY_BACKOFF_FACTOR = float(os.getenv("IH_HTTP_RETRY_BACKOFF", "0.5"))
 _http_session = requests.Session()
 retry_strategy = Retry(
     total=_HTTP_RETRY_TOTAL,
+    connect=_HTTP_RETRY_TOTAL,  # retry on connection errors (stale sockets, refused)
+    read=0,  # do NOT retry on read/response timeout — LLM work may
+    # already be in flight; retrying duplicates the request
     status_forcelist=(429, 500, 502, 503, 504),
     allowed_methods=("HEAD", "GET", "OPTIONS", "POST"),
     backoff_factor=_HTTP_RETRY_BACKOFF_FACTOR,
@@ -322,11 +325,16 @@ class MCPConnector:
                         return (sid, sname, tools_data.get("tools", []))
                     return (sid, sname, [])
                 except Exception as exc:
-                    logger.warning(f"Failed to fetch tools from server '{sname}' ({sid}): {exc}")
+                    logger.warning(
+                        f"Failed to fetch tools from server '{sname}' ({sid}): {exc}"
+                    )
                     return (sid, sname, [])
 
             import concurrent.futures
-            with concurrent.futures.ThreadPoolExecutor(max_workers=min(16, len(servers) or 1)) as executor:
+
+            with concurrent.futures.ThreadPoolExecutor(
+                max_workers=min(16, len(servers) or 1)
+            ) as executor:
                 server_results = list(executor.map(_fetch_single_server, servers))
 
             for server_id, server_name, tools_list in server_results:
@@ -502,7 +510,9 @@ class MCPConnector:
             with open(config_path, "r") as f:
                 cls._model_config_cache = json.load(f)
         except (FileNotFoundError, json.JSONDecodeError) as exc:
-            logger.warning("Could not load model_config.json (%s), using empty config", exc)
+            logger.warning(
+                "Could not load model_config.json (%s), using empty config", exc
+            )
             cls._model_config_cache = {}
         return cls._model_config_cache
 
