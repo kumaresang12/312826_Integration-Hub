@@ -3551,9 +3551,18 @@ class JourneyBuilderService:
         This is the single authoritative entitlement check for all namespaced
         context sources and their corresponding agent namespaces.  Add new
         source names here as new namespaced services are introduced.
+
+        Note: ASL being unreachable produces HTTP 403 at the router before this
+        method is ever called — None here exclusively means no X-Scope-Token header
+        was sent (direct API access from dev tooling or internal services).
         """
         sources = getattr(request, "allowed_context_sources", None)
         if sources is None:
+            logger.debug(
+                "[ENTITLEMENT] No scope token present — permitting access to '%s' "
+                "(direct API caller, not routed through Canvas/ASL)",
+                source_name,
+            )
             return True
         return source_name in sources
 
