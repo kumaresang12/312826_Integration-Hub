@@ -2067,6 +2067,7 @@ class JourneyBuilderService:
                 # Non-Method1 context-gathering flow has been removed.
                 _em_signal: str | None = None
                 _not_entitled: bool = False
+                _generic_query: bool = False
                 if _journey_phase == JourneyPhase.INDICATIVE_JOURNEY and _context_result is not None:
                     if _context_result.retrieval_failed:
                         reason = _context_result.retrieval_failure_reason
@@ -2077,7 +2078,8 @@ class JourneyBuilderService:
                             _not_entitled = True
                         elif reason == "generic_query":
                             # GENERIC query — LLM should answer from the injected client_context
-                            # system message. Skip signal injection entirely.
+                            # system message. Skip journey-builder prompt injection entirely.
+                            _generic_query = True
                             logger.info(
                                 "[CONTEXT_BUILDER] Generic query — skipping EM signal, LLM answers from client context"
                             )
@@ -2113,6 +2115,53 @@ class JourneyBuilderService:
                         "Please contact your engagement lead to request access, or try a different type of request."
                     )
                     yield f"data: {json.dumps({'type': 'content', 'content': _entitlement_msg})}\n\n"
+                    yield "data: [DONE]\n\n"
+                    return
+
+                if _generic_query:
+                    # GENERIC query — stream a plain LLM response without injecting the
+                    # journey-builder skill prompt. The client_context system message
+                    # (already in request.messages) provides sufficient grounding.
+                    # Do NOT call _inject_passthrough_prompt — that would load the
+                    # journey_builder.md skill and cause the LLM to generate a journey.
+                    logger.info(
+                        "[CONTEXT_BUILDER] Generic query path — streaming plain LLM response without journey prompt"
+                    )
+                    _connector = MCPConnector(
+                        tenant_config=tenant_config,
+                        transaction_id=transaction_id,
+                        product_caller=product_caller,
+                        include_mcp_tools=False,
+                    )
+                    _response_builder = StreamResponseBuilder(
+                        tenant_id=tenant_id,
+                        transaction_id=transaction_id,
+                        product_caller=product_caller,
+                        model=request.model,
+                        chat_id=request.chat_id,
+                        enable_journey_context_tracking=False,
+                        conversation_messages=request.messages,
+                    )
+                    yield _emitter.thinking_completed()
+                    yield _response_builder.build_stream_start_event()
+                    _raw_stream = _connector.chat_completion_stream(request)
+                    async for _chunk in _raw_stream:
+                        if not _chunk or _chunk.strip() == "":
+                            continue
+                        if _chunk.startswith("data: "):
+                            _data_str = _chunk[6:].strip()
+                            if _data_str == "[DONE]":
+                                continue
+                            try:
+                                _data = json.loads(_data_str)
+                                _formatted = _response_builder.format_for_client(_data)
+                                if _formatted:
+                                    for _sse_event in _response_builder.buffer_content_event(_formatted):
+                                        yield _sse_event
+                            except json.JSONDecodeError:
+                                continue
+                    for _flush_event in _response_builder.flush_content_buffer():
+                        yield _flush_event
                     yield "data: [DONE]\n\n"
                     return
 
