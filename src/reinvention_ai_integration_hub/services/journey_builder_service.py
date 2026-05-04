@@ -2067,7 +2067,6 @@ class JourneyBuilderService:
                 # Non-Method1 context-gathering flow has been removed.
                 _em_signal: str | None = None
                 _not_entitled: bool = False
-                _generic_query: bool = False
                 if _journey_phase == JourneyPhase.INDICATIVE_JOURNEY and _context_result is not None:
                     if _context_result.retrieval_failed:
                         reason = _context_result.retrieval_failure_reason
@@ -2077,11 +2076,12 @@ class JourneyBuilderService:
                             # HTTP 200 + text/event-stream headers are already committed.)
                             _not_entitled = True
                         elif reason == "generic_query":
-                            # GENERIC query — LLM should answer from the injected client_context
-                            # system message. Skip journey-builder prompt injection entirely.
-                            _generic_query = True
+                            # GENERIC query — out of scope for Reinvention AI.
+                            # Inject [GENERIC] signal so the skill instructs the LLM
+                            # to tell the user to ask within the scope of the platform.
+                            _em_signal = "[GENERIC]"
                             logger.info(
-                                "[CONTEXT_BUILDER] Generic query — skipping EM signal, LLM answers from client context"
+                                "[CONTEXT_BUILDER] Generic query — injecting [GENERIC] signal"
                             )
                         else:
                             _em_signal = (
@@ -2118,68 +2118,25 @@ class JourneyBuilderService:
                     yield "data: [DONE]\n\n"
                     return
 
-                if _generic_query:
-                    # GENERIC query — stream a plain LLM response without injecting the
-                    # journey-builder skill prompt. The client_context system message
-                    # (already in request.messages) provides sufficient grounding.
-                    # Do NOT call _inject_passthrough_prompt — that would load the
-                    # journey_builder.md skill and cause the LLM to generate a journey.
-                    logger.info(
-                        "[CONTEXT_BUILDER] Generic query path — streaming plain LLM response without journey prompt"
-                    )
-                    _connector = MCPConnector(
-                        tenant_config=tenant_config,
-                        transaction_id=transaction_id,
-                        product_caller=product_caller,
-                        include_mcp_tools=False,
-                    )
-                    _response_builder = StreamResponseBuilder(
-                        tenant_id=tenant_id,
-                        transaction_id=transaction_id,
-                        product_caller=product_caller,
-                        model=request.model,
-                        chat_id=request.chat_id,
-                        enable_journey_context_tracking=False,
-                        conversation_messages=request.messages,
-                    )
-                    yield _emitter.thinking_completed()
-                    yield _response_builder.build_stream_start_event()
-                    _raw_stream = _connector.chat_completion_stream(request)
-                    async for _chunk in _raw_stream:
-                        if not _chunk or _chunk.strip() == "":
-                            continue
-                        if _chunk.startswith("data: "):
-                            _data_str = _chunk[6:].strip()
-                            if _data_str == "[DONE]":
-                                continue
-                            try:
-                                _data = json.loads(_data_str)
-                                _formatted = _response_builder.format_for_client(_data)
-                                if _formatted:
-                                    for _sse_event in _response_builder.buffer_content_event(_formatted):
-                                        yield _sse_event
-                            except json.JSONDecodeError:
-                                continue
-                    for _flush_event in _response_builder.flush_content_buffer():
-                        yield _flush_event
-                    yield "data: [DONE]\n\n"
-                    return
-
                 if _em_signal is not None:
                     # Load skill first, THEN inject signal so it appears AFTER the 56K skill content
                     # (LLMs attend better to context near the end of the system prompt)
                     await self._process_documents(request, tenant_config, subject_token)
                     self._inject_passthrough_prompt(request)
                     DocumentProcessor.inject_journey_context(request, _em_signal)
-                    # Keep MCP tools enabled so the LLM can still use the Method1 MCP tool
-                    # directly as a fallback, or generate a plan from its own knowledge.
-                    # Disabling them here forced the LLM into context-gathering with no
-                    # way out when EM was unreachable.
+                    # [GENERIC]: hard stop — no plan, no tools, just the scoped decline message.
+                    # [EM_NO_MATCH] / [EM_UNAVAILABLE]: keep MCP tools enabled so the LLM can
+                    # still use the Method1 MCP tool as a fallback or generate from its own
+                    # knowledge. Disabling tools here forced the LLM into context-gathering
+                    # with no way out when EM was unreachable.
+                    _include_tools_for_signal = (
+                        not _replan_mode and _em_signal != "[GENERIC]"
+                    )
                     _connector = MCPConnector(
                         tenant_config=tenant_config,
                         transaction_id=transaction_id,
                         product_caller=product_caller,
-                        include_mcp_tools=not _replan_mode,
+                        include_mcp_tools=_include_tools_for_signal,
                     )
                     _response_builder = StreamResponseBuilder(
                         tenant_id=tenant_id,
