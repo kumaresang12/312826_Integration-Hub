@@ -1566,7 +1566,7 @@ Return ONLY a valid JSON array — no markdown fences, no extra text:
                         .get("content", "")
                     )
         except Exception as exc:
-            logger.error("[SYNTHESIS] LLM call error: %s", exc)
+            logger.error("[SYNTHESIS] LLM call error: %s", exc, exc_info=True)
             return ""
 
     async def _synthesize_phase_with_llm(
@@ -1908,9 +1908,17 @@ INSTRUCTIONS: Present this plan to the user.
                         "[CONTEXT_BUILDER][GenWizardProxy] Synthesising GenWizardProxy plan for query: %s",
                         result.search_query[:120],
                     )
-                    gen_wizard_proxy_steps = await self._synthesize_gen_wizard_proxy_plan(
-                        result.search_query, tenant_config
-                    )
+                    try:
+                        gen_wizard_proxy_steps = await self._synthesize_gen_wizard_proxy_plan(
+                            result.search_query, tenant_config
+                        )
+                    except Exception as _gwp_exc:
+                        logger.error(
+                            "[CONTEXT_BUILDER][GenWizardProxy] _synthesize_gen_wizard_proxy_plan raised unexpectedly: %s",
+                            _gwp_exc,
+                            exc_info=True,
+                        )
+                        gen_wizard_proxy_steps = []
                     if gen_wizard_proxy_steps:
                         import json as _json
 

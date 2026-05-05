@@ -78,6 +78,19 @@ from reinvention_ai_integration_hub.core.workflow_state_machine import (
 if TYPE_CHECKING:
     from models.tenant_config import TenantConfig
 
+# ---------------------------------------------------------------------------
+# GitHub URL helpers
+# ---------------------------------------------------------------------------
+_GITHUB_URL_RE = re.compile(r"https?://github\.com/[^\s'\"<>]+")
+
+
+def _extract_github_url(text: str) -> str | None:
+    """Return the first GitHub URL found in *text*, stripping a trailing .git suffix."""
+    match = _GITHUB_URL_RE.search(text)
+    if not match:
+        return None
+    return re.sub(r"\.git$", "", match.group(0))
+
 logger = logging.getLogger(__name__)
 
 MCP_PASSTHROUGH_PROMPT = load_journey_builder_skill(mode="conversational")
@@ -1038,7 +1051,11 @@ class JourneyBuilderService:
                     if isinstance(_approval_wf_state, WorkflowState)
                     else _approval_wf_state
                 )
-                if _approval_wf_state_val == WorkflowState.THINKING.value:
+                # Only classify intent when there is already a plan to approve/modify.
+                # If no plan exists yet (e.g. GWP first turn halted by workspace_action),
+                # skip classification so the request falls through to Gate 3 and the
+                # workspace resolution logic runs correctly on the re-sent turn.
+                if _approval_wf_state_val == WorkflowState.THINKING.value and _approval_wf_has_plan:
                     _unified = await self._classify_intent(
                         request,
                         tenant_config,
@@ -2001,6 +2018,86 @@ class JourneyBuilderService:
                             )
                             _planning_svc._save(wf)
                             # Fall through — normal LLM planning runs from here.
+
+                # ── Gate 3: Workspace / repo resolution (GWP only, first planning turn) ──
+                # Before generating a plan we must confirm WHERE the codebase lives.
+                #
+                # Case 1 — GitHub URL in the user's message:
+                #   Emit workspace_action:clone_repo so the FE can clone the repo into
+                #   the workspace in the background.  Planning continues immediately in
+                #   the backend; the FE attaches the cloned files on the next request.
+                #
+                # Case 2 — No GitHub URL AND no files already attached to this request:
+                #   Emit workspace_action:scan_workspace and HALT this turn.
+                #   The FE must:
+                #     a) Scan vscode.workspace.workspaceFolders and ask the user to
+                #        confirm whether the detected folder is the one they mean, OR
+                #     b) Prompt the user to select / specify the folder if the workspace
+                #        is empty or the user declines the detected folder.
+                #   Once confirmed, the FE re-sends the original message with the files
+                #   attached so planning can proceed on the next turn.
+                #
+                # Case 3 — Files already attached (FE confirmed / re-sent):
+                #   Fall through to LLM planning immediately.
+                if (
+                    wf.workflow_type == WorkflowType.GENWIZARD_PROXY
+                    and wf.plan is None
+                ):
+                    _github_url = _extract_github_url(_last_user_msg)
+                    _files_attached = bool(getattr(request, "source_code", None))
+
+                    if _files_attached:
+                        # Case 3: Files already attached (Turn 2 after clone/scan) — proceed.
+                        # MUST be checked first: the original message may still contain a
+                        # GitHub URL, so checking _github_url first would re-trigger an
+                        # infinite clone_repo loop.
+                        logger.info(
+                            "[GENWIZARD_PROXY] Files attached for workflow %s "
+                            "— proceeding to LLM planning.",
+                            wf.id,
+                        )
+
+                    elif _github_url:
+                        # Case 1: GitHub URL present, no files yet — notify FE to clone,
+                        # then halt. The FE re-sends with source_code; that hits Case 3.
+                        logger.info(
+                            "[GENWIZARD_PROXY] GitHub URL detected for workflow %s "
+                            "— emitting workspace_action:clone_repo and halting turn.",
+                            wf.id,
+                        )
+                        _clone_event = json.dumps({
+                            "type": "event",
+                            "eventName": "workspace_action",
+                            "data": {"action": "clone_repo", "workflow_id": wf.id, "url": _github_url},
+                        })
+                        logger.info(
+                            "[SSE_EMIT] workspace_action:clone_repo — workflow=%s url=%s",
+                            wf.id,
+                            _github_url,
+                        )
+                        yield f"data: {_clone_event}\n\n"
+                        yield "data: [DONE]\n\n"
+                        return
+
+                    else:
+                        # Case 2: No URL, no files — ask FE to resolve the workspace first.
+                        logger.info(
+                            "[GENWIZARD_PROXY] No files attached for workflow %s "
+                            "— emitting workspace_action:scan_workspace and halting turn.",
+                            wf.id,
+                        )
+                        _scan_event = json.dumps({
+                            "type": "event",
+                            "eventName": "workspace_action",
+                            "data": {"action": "scan_workspace", "workflow_id": wf.id},
+                        })
+                        logger.info(
+                            "[SSE_EMIT] workspace_action:scan_workspace — workflow=%s",
+                            wf.id,
+                        )
+                        yield f"data: {_scan_event}\n\n"
+                        yield "data: [DONE]\n\n"
+                        return
 
                 _emitter = AgentActivityEmitter(workflow_id=wf.id)
 
