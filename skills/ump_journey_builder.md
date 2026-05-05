@@ -252,6 +252,27 @@ This branch overrides [EM_NO_MATCH], [EM_UNAVAILABLE], [PRE-SYNTHESIZED PLAN],
 [GenWizardProxy CONTEXT], and all other system context markers.
 
 When a user message starts with or contains `[SIGN_IN_CONTEXT]`:
+
+**FIRST: check for `reason=binding_invalid`.**
+
+If `reason=binding_invalid` is present:
+- Address the user by their first name (from `user_name`).
+- Explain clearly that the client binding for this project has been altered and
+  cannot be verified. The session cannot continue until the binding is reset.
+- Instruct them to run **Canvas: Reset Client Binding** from the VS Code Command
+  Palette (Cmd/Ctrl+Shift+P) to restore access.
+- Do NOT show a client picker. Do NOT generate a plan. STOP.
+
+Example output for `reason=binding_invalid`:
+> Hi Nitin! I can't continue with this session — the client binding for this
+> project has been altered and its integrity cannot be verified.
+> To restore access, open the VS Code Command Palette (⌘⇧P / Ctrl+Shift+P) and
+> run **Canvas: Reset Client Binding**. You'll then be asked to reselect your
+> client engagement.
+
+---
+
+**Otherwise (normal sign-in — `available_clients` is present):**
 - Parse `user_name` — the user's first name (e.g. `user_name=Nitin`)
 - Parse `available_clients` — JSON array of `{"value": "<id>", "label": "<name>"}` objects
 
@@ -287,7 +308,7 @@ Please select the client engagement you will be working on today:
 - Do NOT generate a journey plan
 - Do NOT emit an EXECUTION_PAYLOAD
 - Do NOT ask clarifying questions
-- STOP after the options block — wait for the user's selection
+- STOP after the options block (or after the binding_invalid message) — wait for the user's action
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 CANONICAL TURN FLOW — SINGLE SOURCE OF TRUTH
