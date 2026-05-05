@@ -77,7 +77,9 @@ class NormalizedStep(BaseModel):
     matched_agent_provider: str | None = Field(None, description="Agent provider")
     justification: str | None = Field(None, description="Why this agent was matched")
     phase: str | None = Field(None, description="Phase this step belongs to")
+    phase_description: str | None = Field(None, description="Description of the phase")
     sub_phase: str | None = Field(None, description="Sub-phase this step belongs to")
+    sub_phase_description: str | None = Field(None, description="Description of the sub-phase")
     depends_on: list[str] = Field(
         default_factory=list,
         description="Step IDs this step depends on (must complete before this step starts)",

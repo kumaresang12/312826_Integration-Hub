@@ -213,10 +213,12 @@ class WorkflowMatchingService:
             "matches": [
                 {
                     "phase": match.step.phase,
-                    "SubPhase": match.step.sub_phase,
+                    "phase_description": match.step.phase_description or "",
+                    "sub_phase": match.step.sub_phase,
+                    "sub_phase_description": match.step.sub_phase_description or "",
                     "stepNumber": match.step.step_number,
-                    "stepName": match.step.name,
-                    "stepDescription": match.step.description,
+                    "step_name": match.step.name,
+                    "step_description": match.step.description,
                     "skills": match.skills,
                     "justification": match.justification,
                     "dependsOn": match.step.depends_on or [],
@@ -266,10 +268,12 @@ class WorkflowMatchingService:
             "matches": [
                 {
                     "phase": match.step.phase,
-                    "SubPhase": match.step.sub_phase,
+                    "phase_description": match.step.phase_description or "",
+                    "sub_phase": match.step.sub_phase,
+                    "sub_phase_description": match.step.sub_phase_description or "",
                     "stepNumber": match.step.step_number,
-                    "stepName": match.step.name,
-                    "stepDescription": match.step.description,
+                    "step_name": match.step.name,
+                    "step_description": match.step.description,
                     "inferredSkills": match.skills,
                     "justification": match.justification,
                     # Slim payload: only carry agentId; full details hydrated from

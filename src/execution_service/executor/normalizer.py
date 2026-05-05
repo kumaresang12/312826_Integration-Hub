@@ -226,7 +226,9 @@ class PlanNormalizer:
             matched_agent_provider=agent_meta.get("provider"),
             justification=match.get("justification"),
             phase=match.get("phase"),
+            phase_description=match.get("phase_description") or match.get("PhaseDescription"),
             sub_phase=match.get("sub_phase") or match.get("SubPhase"),
+            sub_phase_description=match.get("sub_phase_description") or match.get("SubPhaseDescription"),
             depends_on=_coerce_depends_on(
                 match.get("dependsOn") or match.get("Pre-Requisite")
             ),
@@ -290,7 +292,9 @@ class PlanNormalizer:
                 "justification", "Agent assigned by matching service"
             ),
             phase=unassigned.get("phase"),
+            phase_description=unassigned.get("phase_description") or unassigned.get("PhaseDescription"),
             sub_phase=unassigned.get("sub_phase") or unassigned.get("SubPhase"),
+            sub_phase_description=unassigned.get("sub_phase_description") or unassigned.get("SubPhaseDescription"),
             depends_on=_coerce_depends_on(
                 unassigned.get("dependsOn") or unassigned.get("Pre-Requisite")
             ),
@@ -339,7 +343,9 @@ class PlanNormalizer:
                     "primaryAgent": primary_agent,
                     "justification": step.get("justification", ""),
                     "phase": step.get("phase", ""),
+                    "phase_description": step.get("phase_description") or step.get("PhaseDescription", ""),
                     "sub_phase": step.get("sub_phase") or step.get("SubPhase", ""),
+                    "sub_phase_description": step.get("sub_phase_description") or step.get("SubPhaseDescription", ""),
                     "dependsOn": _coerce_depends_on(
                         step.get("dependsOn") or step.get("Pre-Requisite")
                     ),

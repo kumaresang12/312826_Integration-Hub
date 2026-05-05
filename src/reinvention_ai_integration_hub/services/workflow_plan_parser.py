@@ -284,19 +284,44 @@ class WorkflowPlanParser:
         subphase_order: dict[str, list[str]] = (
             {}
         )  # phase_name -> ordered subphase names
+        
+        # Store phase and sub-phase descriptions
+        phase_descriptions: dict[str, str] = {}  # phase_name -> phase_description
+        subphase_descriptions: dict[str, dict[str, str]] = {}  # phase_name -> { sub_phase_name -> sub_phase_description }
 
         for index, item in enumerate(steps_array, start=1):
             phase_name = str(item.get("Phase") or "Planning Steps").strip()
             sub_phase_name = str(item.get("SubPhase") or "").strip()
+            
+            # Extract phase and sub-phase descriptions
+            phase_desc = str(
+                item.get("PhaseDescription")
+                or item.get("phase_description")
+                or ""
+            ).strip() or None
+            sub_phase_desc = str(
+                item.get("SubPhaseDescription")
+                or item.get("sub_phase_description")
+                or ""
+            ).strip() or None
 
             if phase_name not in phases:
                 phases[phase_name] = {}
                 phase_order.append(phase_name)
                 subphase_order[phase_name] = []
+                subphase_descriptions[phase_name] = {}
+            
+            # Store phase description (first non-empty wins)
+            if phase_desc and phase_name not in phase_descriptions:
+                phase_descriptions[phase_name] = phase_desc
 
             if sub_phase_name not in phases[phase_name]:
                 phases[phase_name][sub_phase_name] = []
                 subphase_order[phase_name].append(sub_phase_name)
+            
+            # Store sub-phase description (first non-empty wins)
+            if sub_phase_desc and sub_phase_name not in subphase_descriptions[phase_name]:
+                subphase_descriptions[phase_name][sub_phase_name] = sub_phase_desc
 
             step_number = item.get("Step No.") or item.get("step_number")
             if step_number is not None:
@@ -375,10 +400,18 @@ class WorkflowPlanParser:
                         sn, phase_name, first_step_name
                     )
                     sub_phases.append(
-                        PlanSubPhase(sub_phase_name=resolved_sn, steps=sp_steps)
+                        PlanSubPhase(
+                            sub_phase_name=resolved_sn,
+                            sub_phase_description=subphase_descriptions.get(phase_name, {}).get(sn),
+                            steps=sp_steps,
+                        )
                     )
                 plan_phases.append(
-                    PlanPhase(phase_name=phase_name, sub_phases=sub_phases)
+                    PlanPhase(
+                        phase_name=phase_name,
+                        phase_description=phase_descriptions.get(phase_name),
+                        sub_phases=sub_phases,
+                    )
                 )
             else:
                 # No named sub-phases — use first step name as SubPhase
@@ -387,11 +420,13 @@ class WorkflowPlanParser:
                 plan_phases.append(
                     PlanPhase(
                         phase_name=phase_name,
+                        phase_description=phase_descriptions.get(phase_name),
                         sub_phases=[
                             PlanSubPhase(
                                 sub_phase_name=_resolve_subphase_name(
                                     "", phase_name, first_step_name
                                 ),
+                                sub_phase_description=subphase_descriptions.get(phase_name, {}).get(""),
                                 steps=flat_steps,
                             )
                         ],
@@ -510,11 +545,13 @@ class WorkflowPlanParser:
                             steps_array.append(
                                 {
                                     "Phase": phase.phase_name,
+                                    "PhaseDescription": phase.phase_description or "",
                                     "SubPhase": _resolve_subphase_name(
                                         sub_phase.sub_phase_name,
                                         phase.phase_name,
                                         task.step_name,
                                     ),
+                                    "SubPhaseDescription": sub_phase.sub_phase_description or "",
                                     "Step No.": task.step_number
                                     or f"Step: {step_counter}",
                                     "Step Name": task.step_name,
@@ -531,9 +568,11 @@ class WorkflowPlanParser:
                         steps_array.append(
                             {
                                 "Phase": phase.phase_name,
+                                "PhaseDescription": phase.phase_description or "",
                                 "SubPhase": _resolve_subphase_name(
                                     "", phase.phase_name, task.step_name
                                 ),
+                                "SubPhaseDescription": "",
                                 "Step No.": task.step_number or f"Step: {step_counter}",
                                 "Step Name": task.step_name,
                                 "Description": task.step_description or task.step_name,
@@ -595,9 +634,17 @@ class WorkflowPlanParser:
                             steps.append(
                                 {
                                     "Phase": item.get("Phase", "Planning Steps"),
+                                    "PhaseDescription": item.get(
+                                        "PhaseDescription",
+                                        item.get("phase_description"),
+                                    ),
                                     "SubPhase": item.get(
                                         "SubPhase",
                                         item.get("sub_phase", ""),
+                                    ),
+                                    "SubPhaseDescription": item.get(
+                                        "SubPhaseDescription",
+                                        item.get("sub_phase_description"),
                                     ),
                                     "Step No.": item.get(
                                         "Step No.",
@@ -659,6 +706,9 @@ class WorkflowPlanParser:
                         steps.append(
                             {
                                 "Phase": current_phase,
+                                "PhaseDescription": "",
+                                "SubPhase": "",
+                                "SubPhaseDescription": "",
                                 "Step No.": f"Step: {step_num}",
                                 "Step Name": name,
                                 "Description": name,
@@ -1072,6 +1122,9 @@ class WorkflowPlanParser:
             step_data = {
                 "Step No.": step_no,
                 "Phase": original_step.get("Phase", match.get("phase", "")),
+                "PhaseDescription": original_step.get("PhaseDescription", match.get("phase_description", "")),
+                "SubPhase": original_step.get("SubPhase", match.get("sub_phase", "")),
+                "SubPhaseDescription": original_step.get("SubPhaseDescription", match.get("sub_phase_description", "")),
                 "Step Name": match.get("stepName", original_step.get("Step Name", "")),
                 "Description": match.get(
                     "stepDescription", original_step.get("Description", "")
@@ -1324,7 +1377,10 @@ class WorkflowPlanParser:
             return context_event
 
         workflow_step = {
-            "Phase": "execution",
+            "Phase": context_event.get("phase", "execution"),
+            "PhaseDescription": context_event.get("phase_description", ""),
+            "SubPhase": context_event.get("sub_phase", ""),
+            "SubPhaseDescription": context_event.get("sub_phase_description", ""),
             "Step No.": f"Step: {step_num}",
             "Step Name": context_event.get("step_name", ""),
             "Description": context_event.get("step_description", ""),

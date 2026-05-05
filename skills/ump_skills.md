@@ -152,6 +152,9 @@ Known tool capabilities (resolved by name at runtime):
 {
   "Step No.": "Step: 1",
   "Phase": "Phase 1: Research & Discovery",
+  "PhaseDescription": "Brief description of this phase's objectives and scope.",
+  "SubPhase": "Market Analysis",
+  "SubPhaseDescription": "Brief description of this sub-phase's activities.",
   "Step Name": "Film Market Research",
   "Description": "Two sentences. Each max 15-20 words.",
   "Pre-Requisite": null,
@@ -163,6 +166,10 @@ Known tool capabilities (resolved by name at runtime):
 > `Tool_Chain` is populated at runtime by backend tool matching. Do NOT hardcode
 > tool names — leave as an empty array in the plan. The backend resolves and
 > fills the correct tool names during execution.
+>
+> `PhaseDescription` and `SubPhaseDescription` provide context about each phase
+> and sub-phase. Include a concise description (1-2 sentences) explaining the
+> purpose and scope of the phase/sub-phase.
 ### MCP FALLBACK RULE
 
 If a tool call fails, fall back to Model knowledge SILENTLY. Continue to next

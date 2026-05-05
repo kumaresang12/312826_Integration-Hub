@@ -2187,6 +2187,47 @@ Return ONLY a JSON array, no other text:
             for s in steps[:min_steps]
         ]
 
+    def _generate_phase_description(self, phase_name: str) -> str:
+        """Generate a meaningful description for a phase based on its name."""
+        name = (phase_name or "").strip()
+        if not name:
+            return "Execute this phase to advance the journey toward the target outcome."
+
+        lower = name.lower()
+        if "discover" in lower or "assessment" in lower or "envision" in lower:
+            return "Understand current state, constraints, and opportunities to define direction and priorities."
+        if "strategy" in lower or "design" in lower:
+            return "Define the target approach, architecture, and delivery strategy for execution."
+        if "implement" in lower or "build" in lower or "transition" in lower:
+            return "Execute the planned work, configure solutions, and transition capabilities into operation."
+        if "run" in lower or "evolve" in lower or "optimi" in lower:
+            return "Operate, monitor, and continuously improve outcomes for sustained value."
+        return f"Deliver the objectives of {name} through coordinated activities and measurable outcomes."
+
+    def _generate_subphase_description(self, subphase_name: str, phase_name: str = "") -> str:
+        """Generate a meaningful description for a sub-phase based on its name and parent phase."""
+        sub = (subphase_name or "").strip()
+        phase = (phase_name or "").strip()
+        if not sub:
+            if phase:
+                return f"Carry out focused activities within {phase} to progress the journey."
+            return "Carry out focused activities to progress the journey."
+
+        lower = sub.lower()
+        if "discovery" in lower or "analysis" in lower or "assessment" in lower:
+            return "Assess requirements, baseline conditions, and key constraints to inform planning."
+        if "design" in lower or "blueprint" in lower or "architecture" in lower:
+            return "Define solution patterns, structures, and decisions needed for delivery."
+        if "quality" in lower or "test" in lower:
+            return "Validate quality, performance, and readiness against expected standards."
+        if "service" in lower or "operations" in lower or "support" in lower:
+            return "Establish and run operational processes to ensure stable, reliable service outcomes."
+        if "engagement" in lower or "governance" in lower or "management" in lower:
+            return "Coordinate stakeholders, governance, and execution to keep delivery aligned."
+        if phase:
+            return f"Execute {sub} activities within {phase} to advance this part of the journey."
+        return f"Execute {sub} activities to advance this part of the journey."
+
     async def _synthesize_sa_plan_phasewise(
         self,
         sa_plan: list[dict],
@@ -2579,11 +2620,18 @@ Return ONLY a JSON array, no other text:
 
                 seen_step_names_per_subphase[subphase_key].add(step_name.lower())
                 seen_step_names_global.add(step_name.lower())
+                
+                # Generate phase and subphase descriptions since Method1 sa_plan doesn't include them
+                phase_description = self._generate_phase_description(phase_name)
+                subphase_description = self._generate_subphase_description(resolved_subphase, phase_name)
+                
                 condensed_journey.append(
                     {
                         "Step No.": f"Step: {step_num}",
                         "Phase": phase_name,
+                        "PhaseDescription": phase_description,
                         "SubPhase": resolved_subphase,
+                        "SubPhaseDescription": subphase_description,
                         "Step Name": step_name,
                         "Description": step.get("description", ""),
                         "Pre-Requisite": (
@@ -2702,7 +2750,9 @@ Return ONLY a JSON array, no other text:
                                     {
                                         "Step No.": f"Step: {step_num}",
                                         "Phase": _fb_pname,
+                                        "PhaseDescription": self._generate_phase_description(_fb_pname),
                                         "SubPhase": _fb_mg_name,
+                                        "SubPhaseDescription": self._generate_subphase_description(_fb_mg_name, _fb_pname),
                                         "Step Name": step.get("stepName", ""),
                                         "Description": step.get("stepDescription", "")[
                                             :200
