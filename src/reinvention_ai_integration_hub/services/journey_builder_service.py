@@ -23,7 +23,15 @@ from typing import TYPE_CHECKING, Optional
 from core.agentic_orchestrator import AgenticOrchestrator
 from core.mcp_connector import MCPConnector
 from core.mcp_executor import MCPExecutor
-from core.planning_orchestrator import AgentActivityEmitter
+from core.planning_orchestrator import (
+    AgentActivityEmitter,
+    EVENT_STATUS_THINKING,
+    MSG_CLONING_REPO,
+    MSG_RESOLVING_WORKSPACE,
+    STATUS_STARTED,
+    build_agent_activity_event,
+    format_sse,
+)
 from core.workflow_state_machine import InvalidTransitionError
 
 # Import executor components
@@ -2065,17 +2073,25 @@ class JourneyBuilderService:
                             "— emitting workspace_action:clone_repo and halting turn.",
                             wf.id,
                         )
-                        _clone_event = json.dumps({
-                            "type": "event",
-                            "eventName": "workspace_action",
-                            "data": {"action": "clone_repo", "workflow_id": wf.id, "url": _github_url},
-                        })
+                        _clone_event = build_agent_activity_event(
+                            event_status=EVENT_STATUS_THINKING,
+                            event_message=MSG_CLONING_REPO,
+                            status=STATUS_STARTED,
+                            workflow_id=wf.id,
+                            extra_data={
+                                "workspace_action": {
+                                    "action": "clone_repo",
+                                    "workflow_id": wf.id,
+                                    "url": _github_url,
+                                }
+                            },
+                        )
                         logger.info(
-                            "[SSE_EMIT] workspace_action:clone_repo — workflow=%s url=%s",
+                            "[SSE_EMIT] workspace_action:clone_repo (via agent_activity/Thinking) — workflow=%s url=%s",
                             wf.id,
                             _github_url,
                         )
-                        yield f"data: {_clone_event}\n\n"
+                        yield format_sse(_clone_event)
                         yield "data: [DONE]\n\n"
                         return
 
@@ -2086,16 +2102,23 @@ class JourneyBuilderService:
                             "— emitting workspace_action:scan_workspace and halting turn.",
                             wf.id,
                         )
-                        _scan_event = json.dumps({
-                            "type": "event",
-                            "eventName": "workspace_action",
-                            "data": {"action": "scan_workspace", "workflow_id": wf.id},
-                        })
+                        _scan_event = build_agent_activity_event(
+                            event_status=EVENT_STATUS_THINKING,
+                            event_message=MSG_RESOLVING_WORKSPACE,
+                            status=STATUS_STARTED,
+                            workflow_id=wf.id,
+                            extra_data={
+                                "workspace_action": {
+                                    "action": "scan_workspace",
+                                    "workflow_id": wf.id,
+                                }
+                            },
+                        )
                         logger.info(
-                            "[SSE_EMIT] workspace_action:scan_workspace — workflow=%s",
+                            "[SSE_EMIT] workspace_action:scan_workspace (via agent_activity/Thinking) — workflow=%s",
                             wf.id,
                         )
-                        yield f"data: {_scan_event}\n\n"
+                        yield format_sse(_scan_event)
                         yield "data: [DONE]\n\n"
                         return
 
