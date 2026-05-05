@@ -1509,10 +1509,37 @@ class ExecuteStepActivity(Activity):
         if not base_data:
             base_data = {"query": step.description}
 
-        # ── Decode base64-encoded values ──
+        # ── Deterministic extraction of sensitive values from step description ──
+        # The LLM may mangle sensitive values (e.g. tokens) when
+        # reconstructing them character-by-character.  Extract raw/base64-
+        # encoded values directly from the step description using regex
+        # and override whatever the LLM produced for those fields.
+        # Supports both "base64:<encoded>" and "rawtoken:<plaintext>" formats.
+        if step.description and input_schema:
+            import re as _re
+            # Match "Label: rawtoken:<value>" or "Label: base64:<value>"
+            _token_pattern = _re.compile(
+                r"(?:^|[|\n])\s*(\w+)\s*:\s*((?:base64|rawtoken):[^\s|]+)",
+                _re.MULTILINE,
+            )
+            for _match in _token_pattern.finditer(step.description):
+                _label = _match.group(1).lower()
+                _raw_val = _match.group(2)
+                # Map common label variants to schema field names
+                for _fname in input_schema:
+                    if _fname.lower() == _label or _label in _fname.lower():
+                        base_data[_fname] = _raw_val
+                        logger.info(
+                            f"[PAYLOAD] Deterministic override for '{_fname}' "
+                            f"from step description (prefix: {_raw_val[:8]}...)"
+                        )
+                        break
+
+        # ── Decode base64/rawtoken prefixed values ──
         # The planning phase may encode sensitive values (e.g. tokens)
-        # as "base64:<encoded>" to avoid plaintext exposure in plan
-        # reviews.  Decode them before sending to the agent.
+        # as "base64:<encoded>" or "rawtoken:<plaintext>" to avoid
+        # plaintext exposure in plan reviews.  Decode them before sending
+        # to the agent.
         for _field, _val in list(base_data.items()):
             if isinstance(_val, str) and _val.startswith("base64:"):
                 try:
@@ -1525,6 +1552,9 @@ class ExecuteStepActivity(Activity):
                         f"[PAYLOAD] Failed to decode base64 value for "
                         f"field '{_field}', passing as-is"
                     )
+            elif isinstance(_val, str) and _val.startswith("rawtoken:"):
+                base_data[_field] = _val[len("rawtoken:"):]
+                logger.info(f"[PAYLOAD] Extracted rawtoken value for field '{_field}'")
 
         # Normalize content type (remove charset and other parameters)
         content_type_normalized = content_type.lower().split(";")[0].strip()
@@ -2008,10 +2038,32 @@ class ExecuteStepActivity(Activity):
                         f"Continuing with deterministic values only."
                     )
 
-        # ── Decode base64-encoded values in data_part ──
+        # ── Deterministic extraction of sensitive values from step description ──
+        # (A2A path) Same logic as HTTP path — extract rawtoken/base64
+        # values from step description to override LLM-mangled values.
+        if step.description and input_schema and data_part is not None:
+            import re as _re_a2a
+            _tok_pattern_a2a = _re_a2a.compile(
+                r"(?:^|[|\n])\s*(\w+)\s*:\s*((?:base64|rawtoken):[^\s|]+)",
+                _re_a2a.MULTILINE,
+            )
+            for _match_a2a in _tok_pattern_a2a.finditer(step.description):
+                _label_a2a = _match_a2a.group(1).lower()
+                _raw_val_a2a = _match_a2a.group(2)
+                for _fname_a2a in input_schema:
+                    if _fname_a2a.lower() == _label_a2a or _label_a2a in _fname_a2a.lower():
+                        data_part[_fname_a2a] = _raw_val_a2a
+                        logger.info(
+                            f"[A2A] Deterministic override for '{_fname_a2a}' "
+                            f"from step description"
+                        )
+                        break
+
+        # ── Decode base64/rawtoken prefixed values in data_part ──
         # The planning phase may encode sensitive values (e.g. tokens)
-        # as "base64:<encoded>" to avoid plaintext exposure in plan
-        # reviews.  Decode them before sending to the agent.
+        # as "base64:<encoded>" or "rawtoken:<plaintext>" to avoid
+        # plaintext exposure in plan reviews.  Decode them before sending
+        # to the agent.
         if data_part:
             for _field, _val in list(data_part.items()):
                 if isinstance(_val, str) and _val.startswith("base64:"):
@@ -2025,6 +2077,9 @@ class ExecuteStepActivity(Activity):
                             f"[A2A] Failed to decode base64 value for "
                             f"field '{_field}', passing as-is"
                         )
+                elif isinstance(_val, str) and _val.startswith("rawtoken:"):
+                    data_part[_field] = _val[len("rawtoken:"):]
+                    logger.info(f"[A2A] Extracted rawtoken value for field '{_field}'")
 
         # ── Inject file data for structured A2A agents ──
         # BRD-style agents expect base64 file content and metadata in the

@@ -573,10 +573,12 @@ class SingleShotAgentMatcher:
         if model_override:
             self.model_name = model_override
 
-        # Load active agents
-        agents = self._agent_service.get_all_agents(active_only=True)
+        # Load active agents for this tenant
+        agents = self._agent_service.get_agents_by_tenant(tenant_id, active_only=True)
         if not agents:
-            raise SingleShotAgentMatcherError("No active agents available for matching")
+            raise SingleShotAgentMatcherError(
+                f"No active agents available for tenant: {tenant_id}"
+            )
 
         agents_by_id: dict[str, AgentRegistry] = {a.agent_id: a for a in agents}
 

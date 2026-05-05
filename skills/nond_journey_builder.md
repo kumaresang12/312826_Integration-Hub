@@ -586,18 +586,27 @@ details so the backend can extract them for the agent:
 `"Reverse engineer and document the codebase at [repoUrl] (branch: [branch]).
 Produce comprehensive documentation including functional specs, architecture
 diagrams, and technical appendices. Repository: [repoUrl] | Branch: [branch]
-| Token: base64:<base64-encoded-token> | Intent: [userIntent]"`
+| Token: rawtoken:<exact-token-as-user-provided> | Intent: [userIntent]"`
 
 CRITICAL: The `Repository:`, `Branch:`, `Token:`, and `Intent:` fields at the
 end of the description are parsed by the backend to populate agent input
 parameters. ALWAYS include them in the refined description.
 
-**TOKEN ENCODING:** Never include the raw token as plain text. Always
-base64-encode the token value and prefix it with `base64:`. For example, if
-the user provides `my-token-abc123`, encode it to base64 and emit
-`Token: base64:bXktdG9rZW4tYWJjMTIz`. The backend will decode it before passing
-to the agent. This prevents accidental exposure of credentials in plan
-reviews and logs.
+**TOKEN ENCODING:** Never include the raw token as plain text in a way that
+could be displayed to the user in plan reviews. Use the `rawtoken:` prefix
+to mark the token value. The backend will handle masking for display.
+
+Format: `Token: rawtoken:<exact-token-value-as-provided-by-user>`
+
+For example, if the user provides `glpat-ABC123xyz`, emit exactly:
+`Token: rawtoken:glpat-ABC123xyz`
+
+Do NOT attempt to base64-encode the token yourself — LLMs cannot reliably
+perform base64 encoding. Simply copy the token EXACTLY as the user provided
+it, character for character, and prefix it with `rawtoken:`.
+
+The backend will decode/mask it before passing to the agent. This prevents
+accidental exposure of credentials in plan reviews and logs.
 
 **REVIEW GATE:** The Review Gate still applies (1 step to review). After the
 user approves, proceed to execution as normal.

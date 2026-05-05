@@ -263,6 +263,7 @@ def load_sample_data(config, load_samples=True):
                 # Prepare agent data
                 agent_data = {
                     "agent_id": agent.get("agent_id"),
+                    "tenant_id": agent.get("tenant_id"),
                     "agent_name": agent.get("agent_name"),
                     "display_name": agent.get("display_name"),
                     "agent_type": agent.get("agent_type"),
@@ -288,17 +289,18 @@ def load_sample_data(config, load_samples=True):
                 cursor.execute(
                     """
                     INSERT INTO agent_registry 
-                    (agent_id, agent_name, display_name, agent_type, provider, url, protocol_version,
+                    (agent_id, tenant_id, agent_name, display_name, agent_type, provider, url, protocol_version,
                      agent_card, runtime, skills, supported_input_modes, supported_output_modes, 
                      description, version, tags, dependencies, agent_metadata, status, registered_at, is_active)
                     VALUES (
-                        %(agent_id)s, %(agent_name)s, %(display_name)s, %(agent_type)s, 
+                        %(agent_id)s, %(tenant_id)s, %(agent_name)s, %(display_name)s, %(agent_type)s, 
                         %(provider)s, %(url)s, %(protocol_version)s, %(agent_card)s, 
                         %(runtime)s, %(skills)s, %(supported_input_modes)s,
                         %(supported_output_modes)s, %(description)s, %(version)s, %(tags)s,
                         %(dependencies)s, %(agent_metadata)s, %(status)s, %(registered_at)s, %(is_active)s
                     )
                     ON CONFLICT (agent_id) DO UPDATE SET
+                        tenant_id = EXCLUDED.tenant_id,
                         agent_name = EXCLUDED.agent_name,
                         display_name = EXCLUDED.display_name,
                         agent_type = EXCLUDED.agent_type,

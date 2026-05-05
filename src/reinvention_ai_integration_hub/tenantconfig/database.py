@@ -89,6 +89,7 @@ class AgentRegistryTable(Base):
 
     # Core Identity
     agent_id = Column(String(100), primary_key=True)
+    tenant_id = Column(String(100), nullable=False)  # Tenant scoping for multi-tenancy
     agent_name = Column(String(255), nullable=False)
     display_name = Column(String(255), nullable=True)  # NEW: Display name for UI
     agent_type = Column(String(50), nullable=False)  # 'hyperscalar', 'framework', 'a2a'

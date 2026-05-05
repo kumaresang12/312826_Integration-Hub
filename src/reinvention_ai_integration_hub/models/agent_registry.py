@@ -104,6 +104,7 @@ class AgentRegistry(BaseModel):
 
     # Core Identity
     agent_id: str = Field(..., description="Unique agent identifier")
+    tenant_id: Optional[str] = Field(None, description="Tenant identifier for multi-tenancy")
     agent_name: str = Field(..., description="Agent name")
     display_name: Optional[str] = Field(None, description="Display name for UI")
     agent_type: AgentType = Field(
@@ -186,6 +187,7 @@ class AgentRegistryCreate(BaseModel):
 
     # Core Identity
     agent_id: str = Field(..., description="Unique agent identifier")
+    tenant_id: str = Field(..., description="Tenant identifier for multi-tenancy")
     agent_name: str = Field(..., description="Agent name")
     display_name: Optional[str] = Field(None, description="Display name for UI")
     agent_type: AgentType = Field(..., description="Type of agent")
@@ -238,6 +240,7 @@ class AgentRegistryUpdate(BaseModel):
     """Model for updating an existing agent in the registry"""
 
     # Core Identity (optional updates)
+    tenant_id: Optional[str] = Field(None, description="Tenant identifier for multi-tenancy")
     agent_name: Optional[str] = Field(None, description="Agent name")
     display_name: Optional[str] = Field(None, description="Display name for UI")
     agent_type: Optional[AgentType] = Field(None, description="Type of agent")
