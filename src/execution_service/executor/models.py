@@ -212,7 +212,7 @@ class StepResult(BaseModel):
         description="Structured key-value data parsed from agent output. "
         "Used by downstream dependent steps to populate their input_schema fields.",
     )
-    duration_ms: int = Field(..., description="Execution duration in milliseconds")
+    duration_ms: int = Field(0, description="Execution duration in milliseconds")
     agent_used: str | None = Field(None, description="Agent ID that executed this step")
     metadata: dict[str, Any] = Field(
         default_factory=dict, description="Additional result metadata"

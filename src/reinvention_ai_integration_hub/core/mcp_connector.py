@@ -601,7 +601,9 @@ class MCPConnector:
         payload = request.model_dump(exclude_none=True, exclude={"documents"})
         payload["stream"] = stream
 
-        payload["max_tokens"] = 8192
+        # Use the request's max_tokens if explicitly provided; otherwise default to 8192.
+        if not payload.get("max_tokens"):
+            payload["max_tokens"] = 8192
 
         # Sanitize messages to remove token-heavy display-only fields (e.g., marketplaceInfo)
         # This reduces token usage without affecting LLM reasoning quality

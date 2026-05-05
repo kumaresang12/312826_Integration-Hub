@@ -1403,20 +1403,77 @@ class ExecuteStepActivity(Activity):
                     if prev.status == ExecutionStatus.SUCCESS and prev.output_data:
                         dep_data.update(prev.output_data)
 
+            def _fuzzy_dep_match(field: str, data: dict) -> tuple[bool, Any]:
+                """
+                Try to resolve *field* from *data* using naming-convention
+                matching when an exact key is absent.
+
+                Matching order (first wins):
+                1. Exact key match.
+                2. The field name stripped of common prefixes/suffixes
+                   (e.g. ``build_s3_path`` → ``s3_path``).
+                3. Any data key that is a suffix of the field name or vice-
+                   versa (e.g. ``s3_path`` matches ``build_s3_path``).
+                4. snake_case ↔ camelCase normalisation.
+                """
+                # 1. Exact
+                if field in data:
+                    return True, data[field]
+
+                # Normalise to lowercase-underscore for comparisons
+                def _normalise(s: str) -> str:
+                    import re as _re
+
+                    # camelCase → snake_case
+                    s = _re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", s).lower()
+                    return s
+
+                norm_field = _normalise(field)
+                norm_data = {_normalise(k): v for k, v in data.items()}
+
+                # 2. Exact after normalisation
+                if norm_field in norm_data:
+                    return True, norm_data[norm_field]
+
+                # 3. Suffix / prefix containment (snake-token level)
+                field_tokens = norm_field.split("_")
+                for norm_key, val in norm_data.items():
+                    key_tokens = norm_key.split("_")
+                    # key is a suffix of field: build_s3_path ← s3_path
+                    if field_tokens[-len(key_tokens) :] == key_tokens:
+                        return True, val
+                    # field is a suffix of key
+                    if key_tokens[-len(field_tokens) :] == field_tokens:
+                        return True, val
+
+                return False, None
+
+            # Fields whose purpose is free-text input — safe to fill from
+            # step description when no dependency data is found.
+            _TEXT_FIELDS = {"task", "description", "instructions", "prompt", "query"}
+
             primary_field: str | None = None
             for field_name, field_spec in input_schema.items():
                 field_type = field_spec.get("type", "string")
                 is_required = field_spec.get("required", False)
 
-                if field_name in dep_data:
-                    base_data[field_name] = dep_data[field_name]
+                matched, value = _fuzzy_dep_match(field_name, dep_data)
+                if matched:
+                    base_data[field_name] = value
                     logger.info(
                         f"[DEP-INJECT] '{field_name}' populated from dependency "
                         f"output for {agent.agent_id}"
                     )
                     continue
 
-                if is_required and field_type == "string" and primary_field is None:
+                # Only consider free-text fields as candidates for the
+                # "primary field filled from step description" pattern.
+                if (
+                    is_required
+                    and field_type == "string"
+                    and primary_field is None
+                    and field_name.lower() in _TEXT_FIELDS
+                ):
                     primary_field = field_name
 
             if primary_field and primary_field not in base_data:
@@ -1430,12 +1487,23 @@ class ExecuteStepActivity(Activity):
                 if field_name in base_data:
                     continue
                 if field_spec.get("required") and field_spec.get("type") == "string":
-                    base_data[field_name] = step.description
-                    logger.warning(
-                        f"[PAYLOAD] Required field '{field_name}' for "
-                        f"{agent.agent_id} not in dependency data; "
-                        f"using step description as fallback"
-                    )
+                    # Only use step description for known free-text fields.
+                    # URL, path, ID, and other structured fields must NOT be
+                    # filled with narrative text — leave them absent so a
+                    # downstream error surfaces the real problem.
+                    if field_name.lower() in _TEXT_FIELDS:
+                        base_data[field_name] = step.description
+                        logger.warning(
+                            f"[PAYLOAD] Required field '{field_name}' for "
+                            f"{agent.agent_id} not in dependency data; "
+                            f"using step description as fallback"
+                        )
+                    else:
+                        logger.warning(
+                            f"[PAYLOAD] Required field '{field_name}' for "
+                            f"{agent.agent_id} not in dependency data and is not "
+                            f"a text field — leaving absent"
+                        )
 
         # No input_schema at all — legacy agents
         if not base_data:
@@ -3379,11 +3447,24 @@ class ExecuteStepActivity(Activity):
                 "",
                 '1. "arguments": An object with all fields you CAN confidently fill '
                 "from the context provided above.",
-                "   - Extract exact values (IDs, names, URLs, etc.) from the raw tool "
-                "outputs when available.",
-                "   - Use the step description and each field's schema description to "
-                "determine appropriate values when raw data is not available.",
-                "   - Do NOT include fields where you would have to guess or invent values.",
+                "   - Extract exact values (IDs, names, URLs, paths, etc.) from the "
+                "raw tool outputs when available.",
+                "   - When matching schema field names to raw output keys, use "
+                "naming-convention matching: snake_case, camelCase, and prefix/suffix "
+                "matches all apply. Examples: 'build_s3_path' matches 's3_path' in "
+                "output; 'variantId' matches 'id' inside a variants object; "
+                "'workbenchId' matches 'workbench.id'. Inspect ALL nesting levels.",
+                "   - Use each field's schema 'description' as a semantic hint to "
+                "locate the right value in the raw output when the name alone is "
+                "ambiguous.",
+                "   - ONLY use the step description as the value for fields whose "
+                "purpose is explicitly to receive a task description, instruction, or "
+                "narrative text (e.g. a field named 'task', 'description', "
+                "'instructions', 'prompt', or 'query' that accepts free-form text). "
+                "Do NOT use the step description as a value for URL, path, ID, or "
+                "structured-data fields.",
+                "   - Do NOT include fields where you would have to guess or invent "
+                "values.",
                 "",
                 '2. "missing_fields": An array of objects for REQUIRED fields (listed in '
                 'the schema\'s "required" array) that you CANNOT fill because the '
@@ -3396,6 +3477,9 @@ class ExecuteStepActivity(Activity):
                 "",
                 "Rules:",
                 "- NEVER invent, guess, or hallucinate values for required fields.",
+                "- NEVER claim a value is missing if it appears ANYWHERE in the raw "
+                "JSON — even under a different key name that matches via naming "
+                "convention (e.g. 's3_path' satisfies 'build_s3_path').",
                 "- If a required field's value is clearly available in the context, "
                 "put it in arguments.",
                 "- If a required field's value is NOT available in the context, "
@@ -3442,7 +3526,7 @@ class ExecuteStepActivity(Activity):
                     ChatMessage(role="system", content=system_content),
                     ChatMessage(role="user", content="\n".join(user_parts)),
                 ],
-                max_tokens=1024,
+                max_tokens=4096,
                 temperature=0.0,
                 stream=False,
             )
