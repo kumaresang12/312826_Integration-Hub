@@ -1337,7 +1337,7 @@ class JourneyBuilderService:
                 if _approval_wf_id:
                     try:
                         _exec_guard_wf = _planning_svc.get_workflow(_approval_wf_id)
-                        if _exec_guard_wf.state == WorkflowState.APPROVED:
+                        if _exec_guard_wf.state in (WorkflowState.APPROVED, WorkflowState.COMPLETE):
                             # Re-use unified result if already classified above;
                             # otherwise make a single classify_intent call.
                             _exec_unified = (
@@ -1651,9 +1651,20 @@ class JourneyBuilderService:
                                     # ── End pre-execution reasoning ───────────────────────
 
                                     try:
+                                        # For the Temporal backend use the Canvas workflow ID as
+                                        # the stable execution_id.  This makes the Temporal
+                                        # workflow ID deterministic per approval so that if the
+                                        # SSE connection drops and the user re-approves, the
+                                        # stream helper can reconnect to the already-running
+                                        # workflow instead of spawning a duplicate execution.
+                                        _stable_exec_id = (
+                                            _approval_wf_id
+                                            if executor_backend == "temporal" and _approval_wf_id
+                                            else transaction_id
+                                        )
                                         _exec_kwargs: dict = dict(
                                             matching_payload=matching_payload,
-                                            execution_id=transaction_id,
+                                            execution_id=_stable_exec_id,
                                             step_selection=_inline_selection,
                                             presigned_url=getattr(
                                                 request, "presigned_url", None
@@ -3309,7 +3320,11 @@ class JourneyBuilderService:
             try:
                 async for event_str in helper.execute_and_stream(
                     matching_payload=matching_payload,
-                    execution_id=transaction_id,
+                    # Use the Canvas workflow_id as the stable execution_id so that
+                    # if the SSE connection drops and the client retries, the stream
+                    # helper reconnects to the already-running Temporal workflow
+                    # instead of spawning a duplicate execution.
+                    execution_id=workflow_id,
                     step_selection=step_selection,
                     presigned_url=None,
                 ):

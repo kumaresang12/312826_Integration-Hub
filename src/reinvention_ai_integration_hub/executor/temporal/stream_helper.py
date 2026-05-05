@@ -186,24 +186,103 @@ class TemporalExecutionStreamHelper:
                     "and Temporal server is running."
                 )
 
-            # 4. Start the workflow
-            workflow_id = await self.temporal_client.start_execution(
-                plan_dict=plan_dict,
-                tenant_id=self.tenant_id,
-                execution_id=execution_id,
-                step_selection=step_selection,
-            )
-            # Expose for HITL signal routing in the service layer
-            self.last_workflow_id = workflow_id
+            # 4. Check if a Temporal workflow already exists for this execution_id
+            # (SSE-reconnect path: SSE dropped but the Temporal workflow kept running)
+            is_reconnect = False
+            existing = None
+            if execution_id:
+                existing = await self.temporal_client.check_existing_execution(
+                    tenant_id=self.tenant_id,
+                    execution_id=execution_id,
+                )
 
-            logger.info(f"Temporal workflow started: {workflow_id}, polling for events...")
+            if existing:
+                # A workflow is already running (or recently completed) with this ID.
+                # Reconnect: skip start_execution() entirely; expose the known workflow ID
+                # for HITL routing and jump straight to the polling / replay loop.
+                workflow_id = existing["workflow_id"]
+                is_reconnect = True
+                self.last_workflow_id = workflow_id
+                logger.info(
+                    f"SSE reconnect: attaching to existing Temporal workflow {workflow_id} "
+                    f"(status={existing.get('status')})"
+                )
+            else:
+                # 4a. Fresh execution — start a new Temporal workflow
+                workflow_id = await self.temporal_client.start_execution(
+                    plan_dict=plan_dict,
+                    tenant_id=self.tenant_id,
+                    execution_id=execution_id,
+                    step_selection=step_selection,
+                )
+                # Expose for HITL signal routing in the service layer
+                self.last_workflow_id = workflow_id
+                logger.info(f"Temporal workflow started: {workflow_id}, polling for events...")
 
-            # 5. Poll for events and stream as SSE
+            # 5. Poll for events and stream as SSE.
+            # On fresh start: begin at index 0.
+            # On reconnect: use a two-pass reconciliation strategy:
+            #
+            # Pass 1 — reconciliation burst:
+            #   Replay every terminal event (step_completed / step_failed /
+            #   step_skipped) that is already in the store.  This catches steps
+            #   that completed in the gap between the SSE drop and this reconnect
+            #   that the frontend never received a completion event for.
+            #   step_started events for already-completed steps are intentionally
+            #   omitted so the frontend never sees a "downgrade" from completed →
+            #   in_progress.
+            #
+            # Pass 2 — live resume:
+            #   Continue polling from just after the last stored event so new
+            #   events (currently in-progress step + future steps) arrive normally.
+            _STEP_TERMINAL_TYPES = {"step_completed", "step_failed", "step_skipped"}
             last_event_index = 0
+
+            if is_reconnect:
+                _stored = await self.temporal_client.query_events(workflow_id)
+
+                # Identify which steps have reached a terminal state in the store
+                _terminal_step_ids: set[str] = set()
+                for _ev in _stored:
+                    if _ev.get("type") in _STEP_TERMINAL_TYPES:
+                        _sid = (
+                            _ev.get("step_id")
+                            or (_ev.get("step") or {}).get("step_id")
+                        )
+                        if _sid:
+                            _terminal_step_ids.add(_sid)
+
+                # Pass 1: emit terminal events for all completed steps (reconcile
+                # any that the frontend missed during the gap).
+                _reconciled = 0
+                for _ev in _stored:
+                    if _ev.get("type") in _STEP_TERMINAL_TYPES:
+                        sse_str = self._format_event_as_sse(_ev)
+                        if sse_str:
+                            yield sse_str
+                            _reconciled += 1
+
+                # Pass 2: set last_event_index to just after the last stored event
+                # so live polling continues from there without re-sending anything.
+                if _stored:
+                    last_event_index = _stored[-1].get("event_index", 0) + 1
+
+                logger.info(
+                    f"SSE reconnect: reconciled {_reconciled} terminal events for "
+                    f"{len(_terminal_step_ids)} completed steps; "
+                    f"live polling resumes from event_index={last_event_index}"
+                )
+
             terminal_states = {"success", "failed"}
 
+            # For reconnects, skip the first sleep so the live poll fires immediately.
+            first_iteration = is_reconnect
+
             while True:
-                await asyncio.sleep(self._poll_interval_s)
+                if first_iteration:
+                    first_iteration = False
+                else:
+                    await asyncio.sleep(self._poll_interval_s)
 
                 # Query for new events
                 events = await self.temporal_client.query_events(workflow_id)

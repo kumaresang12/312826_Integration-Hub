@@ -562,6 +562,15 @@ class FormMetadataExtractor:
         lookup to a specific conversation, preventing cross-session workflow bleed
         within a shared service instance.
         """
+        # Strategy 0: Explicit workflow_id field on the request (highest priority).
+        # The frontend can inject this directly (e.g. for resume/restart turns).
+        explicit_wf_id = getattr(request, "workflow_id", None)
+        if explicit_wf_id:
+            logger.info(
+                f"[WF_EXTRACTION] Using explicit workflow_id from request: {explicit_wf_id}"
+            )
+            return explicit_wf_id
+
         # Strategy 1: Check in-memory active_planning_workflows mapping.
         # This is the MOST RELIABLE source during active planning sessions.
         # If (tenant, conversation) has an active workflow, return it immediately.
@@ -577,20 +586,20 @@ class FormMetadataExtractor:
         # Strategy 2: Scan conversation history for workflow_id patterns (FALLBACK).
         # This handles edge cases where active_planning_workflows might not be populated
         # (e.g., server restart mid-conversation, cross-request scenarios).
-        # Restrict match to the current (tenant, conversation) key only.
-        tenant_wf_id = active_planning_workflows.get(key) if tenant_id else None
-        if tenant_wf_id:
+        # Always attempt the history scan regardless of in-memory state.
+        if request and request.messages:
             pattern = re.compile(r"`?(wf-[0-9a-f]{12})`?", re.IGNORECASE)
             for msg in reversed(request.messages):
                 _txt = msg.text_content if hasattr(msg, "text_content") else (msg.content or "")
                 if msg.role == "assistant" and _txt:
                     m = pattern.search(_txt)
-                    if m and m.group(1) == tenant_wf_id:
+                    if m:
                         logger.info(
-                            f"[WF_EXTRACTION] Found workflow {m.group(1)} in conversation history"
+                            f"[WF_EXTRACTION] Found workflow {m.group(1)} in conversation history "
+                            f"(fallback scan — in-memory mapping was empty)"
                         )
                         return m.group(1)
-        
+
         logger.warning(
             f"[WF_EXTRACTION] No workflow found for tenant {tenant_id} / conversation {conversation_id} "
             "in memory or conversation history"
