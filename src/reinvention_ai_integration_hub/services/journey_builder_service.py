@@ -2057,7 +2057,17 @@ class JourneyBuilderService:
                     wf.workflow_type == WorkflowType.GENWIZARD_PROXY
                     and wf.plan is None
                 ):
-                    _github_url = _extract_github_url(_last_user_msg)
+                    # Check current message first; if no URL, scan full conversation
+                    # history so a GitHub URL shared in a prior turn is not lost
+                    # (e.g. Turn 1: "clone this repo <url>", Turn 2: "migrate it to Swift").
+                    _github_url = _extract_github_url(_last_user_msg) or next(
+                        (
+                            _extract_github_url(m.content)
+                            for m in reversed(request.messages)
+                            if m.role == "user" and _extract_github_url(m.content or "")
+                        ),
+                        None,
+                    )
                     _files_attached = bool(getattr(request, "source_code", None))
 
                     if _files_attached:

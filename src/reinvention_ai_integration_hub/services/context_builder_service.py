@@ -404,19 +404,26 @@ Respond with ONLY one word: MATCH or NO_MATCH
 
         capabilities_str = "\n".join([f"- {cap}" for cap in capability_list])
 
+        # Mask URLs so the LLM judges intent from what the user asks, not from
+        # words embedded in a URL (e.g. "modernize-legacy-cobol-app").
+        import re as _re
+        query_for_check = _re.sub(r"https?://\S+", "<url>", query)
+
         prompt = f"""You are a capability matcher for a code generation and transformation service.
 
 Below is a list of topics GenWizardProxy can handle:
 
 {capabilities_str}
 
-User query: "{query}"
+User query: "{query_for_check}"
 
 Determine if the user's query is related to ANY of the capabilities above.
+Judge only what the user is ASKING TO DO — ignore any URLs or repository names in the query.
 
 Respond with ONLY one word: MATCH or NO_MATCH
 - MATCH: Query is related to one or more listed capabilities
-- NO_MATCH: Query is outside the scope of listed capabilities"""
+- NO_MATCH: Query is outside the scope of listed capabilities
+- NO_MATCH: User is only asking to clone, share, or view a repository without requesting code generation or migration"""
 
         response = await self._call_llm_for_synthesis(prompt, tenant_config)
 

@@ -504,6 +504,11 @@ class ConversationIntentDetector:
         if not user_message or not user_message.strip():
             return False
 
+        # Replace any URLs with a neutral placeholder before classification so
+        # the LLM judges intent from what the user is *asking to do*, not from
+        # words embedded in a URL (e.g. "modernize-legacy-cobol-app").
+        _msg_for_classifier = re.sub(r"https?://\S+", "<url>", user_message)
+
         if tenant_config:
             try:
                 _classifier_req = ChatCompletionRequest(
@@ -525,6 +530,9 @@ class ConversationIntentDetector:
                                 "- Capability questions: 'Can you help me with migration?', 'What can you build?'\n"
                                 "- Vague interest: 'I need help with some code', 'I want to migrate something'\n"
                                 "- Greetings or small talk\n"
+                                "- Repo actions without a build task: cloning, sharing, or pointing to a repository URL WITHOUT stating a migration/build target\n"
+                                "  IMPORTANT: If the message states a target language or framework ('to Swift', 'to Python', 'to React') it is YES regardless of whether a URL is also present.\n"
+                                "  IMPORTANT: A URL replacing rule — a URL may appear as <url> after masking. Judge ONLY the verb and target: 'migrate ... to [lang]' = YES, 'clone/share/view <url>' = NO.\n"
                                 "- Cloud infrastructure migration: moving servers, VMs, workloads, or infrastructure to the cloud\n"
                                 "- Data platform migration: migrating data warehouses, databases, or analytics platforms to the cloud\n"
                                 "- ERP / CRM / SaaS implementations: SAP, Salesforce, Oracle, Dynamics\n"
@@ -538,6 +546,12 @@ class ConversationIntentDetector:
                                 "  'Containerise this Node.js app with Docker and deploy it' → YES\n"
                                 "  'Add OAuth2 support to our existing Python service' → YES\n"
                                 "  'I want to migrate my React workspace to Python' → YES\n"
+                                "  'Please migrate this to Swift based application: <url>' → YES\n"
+                                "  'Migrate this to a Python microservice: <url>' → YES\n"
+                                "  'Convert this codebase to Go: <url>' → YES\n"
+                                "  'Hi can you clone this repo? https://github.com/org/modernize-legacy-typescript-app' → NO\n"
+                                "  'Can you clone this repo for me?' → NO\n"
+                                "  'Clone https://github.com/org/some-app' → NO\n"
                                 "  'Can you help me with code migration?' → NO\n"
                                 "  'I want to migrate something' → NO\n"
                                 "  'I need to do some code work' → NO\n"
@@ -549,7 +563,7 @@ class ConversationIntentDetector:
                                 "Reply with one word: yes or no."
                             ),
                         ),
-                        ChatMessage(role="user", content=user_message),
+                        ChatMessage(role="user", content=_msg_for_classifier),
                     ],
                     temperature=0.0,
                     max_tokens=5,
@@ -576,7 +590,7 @@ class ConversationIntentDetector:
                 )
 
         # ── Slim safety-net fallback (LLM unavailable) ──────────────────────
-        _tokens = set(re.findall(r"[a-z0-9_']+", user_message.lower()))
+        _tokens = set(re.findall(r"[a-z0-9_']+", _msg_for_classifier.lower()))
         _MIGRATE_TOKENS = {
             "migrate", "migration", "migrating", "port", "porting",
             "convert", "converting", "conversion", "refactor", "rewrite",
