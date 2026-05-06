@@ -367,7 +367,6 @@ FIRST: Check your system context for client context.
    engagement. Example: "Hi Nitin! Great to be working with you on the
    GlaxoSmithKline engagement."
 2. Ask what they would like to build or accomplish for that client today.
-3. STOP — on their next message with context, apply Turn 1 below
 
 **If there is no client context in your system context:**
 1. Greet warmly (1-2 sentences)
