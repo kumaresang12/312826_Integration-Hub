@@ -1685,9 +1685,15 @@ class JourneyBuilderService:
                                             ),
                                         )
                                         if isinstance(helper, GenwizardExecutorService):
-                                            _exec_kwargs["source_code"] = getattr(
-                                                request, "source_code", None
-                                            )
+                                            _req_source_code = getattr(request, "source_code", None)
+                                            _wf_source_code = getattr(_exec_guard_wf, "source_code", None)
+                                            _exec_kwargs["source_code"] = _req_source_code or _wf_source_code
+                                            if not _req_source_code and _wf_source_code:
+                                                logger.info(
+                                                    "[GWP_EXECUTOR] Using workflow-stored source_code (%d files) for %s",
+                                                    len(_wf_source_code),
+                                                    _approval_wf_id,
+                                                )
                                         async for (
                                             event_str
                                         ) in helper.execute_and_stream(**_exec_kwargs):
@@ -2062,6 +2068,15 @@ class JourneyBuilderService:
                         logger.info(
                             "[GENWIZARD_PROXY] Files attached for workflow %s "
                             "— proceeding to LLM planning.",
+                            wf.id,
+                        )
+                        # Persist source_code in the workflow so Turn 3 (execute) can
+                        # forward it to the planner agent even when request.source_code is None.
+                        wf.source_code = getattr(request, "source_code", None)
+                        _planning_svc._save(wf)
+                        logger.info(
+                            "[GENWIZARD_PROXY] Stored %d source file(s) in workflow %s for executor use.",
+                            len(wf.source_code) if wf.source_code else 0,
                             wf.id,
                         )
 
