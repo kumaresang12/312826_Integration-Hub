@@ -148,6 +148,22 @@ class DocumentReference(BaseModel):
     )
 
 
+class FileAttachment(BaseModel):
+    """Small in-memory file attached directly to a chat request.
+
+    Only plain-text content is accepted (text/plain, text/markdown, text/yaml,
+    application/json, etc.).  Binary files must be pre-processed client-side.
+    Maximum recommended size: 4 KB of decoded text.
+    """
+
+    filename: str = Field(..., description="Original file name (e.g. 'instructions.txt')")
+    content_type: str = Field(
+        default="text/plain",
+        description="MIME type of the file (e.g. 'text/plain', 'text/markdown')",
+    )
+    content: str = Field(..., description="Raw text content of the file (UTF-8, max ~4 KB)")
+
+
 class ChatCompletionRequest(BaseModel):
     """Chat completion request"""
 
@@ -239,6 +255,15 @@ class ChatCompletionRequest(BaseModel):
     source_code: dict[str, str] | None = Field(
         None,
         description="Map of relative file paths to file contents for the existing codebase. Used by the GWP planner agent as the 'files' input.",
+    )
+
+    # Small in-memory file attachment sent directly via the chat payload.
+    # When present, the journey builder injects the file content as a system
+    # message so the model can use it as authoritative context.
+    # No external storage involved — content lives only for this request.
+    file_attachment: FileAttachment | None = Field(
+        default=None,
+        description="Optional small text file (<4 KB) attached to the chat request for the model to use as context.",
     )
 
 

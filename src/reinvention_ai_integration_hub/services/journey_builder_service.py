@@ -212,6 +212,57 @@ class JourneyBuilderService:
         """Inject document content into the conversation context"""
         self._doc_processor._inject_document_context(request, document_context)
 
+    def _inject_file_attachment(self, request: ChatCompletionRequest) -> None:
+        """Inject a small in-memory file attachment as a leading system message.
+
+        When ``request.file_attachment`` is present the decoded text is prepended
+        as a system message so the model treats it as authoritative context.
+        Silently skips when no attachment is provided.
+        """
+        fa = getattr(request, "file_attachment", None)
+        if not fa or not fa.content:
+            return
+
+        # Hard safety gate — reject oversized payloads before they reach the model.
+        MAX_BYTES = 8_192  # 8 KB upper-bound; nominal target is ≤4 KB
+        if len(fa.content.encode("utf-8")) > MAX_BYTES:
+            logger.warning(
+                "[FILE_ATTACHMENT] Attachment '%s' exceeds %d-byte limit (%d bytes) — skipping injection.",
+                fa.filename,
+                MAX_BYTES,
+                len(fa.content.encode("utf-8")),
+            )
+            return
+
+        system_content = (
+            f"The user has attached a file named '{fa.filename}' "
+            f"(type: {fa.content_type}). "
+            f"Treat its content as authoritative context for this request. "
+            f"Content:\n\n{fa.content}"
+        )
+        # Insert as the very first message so it leads all other context.
+        request.messages.insert(0, ChatMessage(role="system", content=system_content))
+
+        # Also append the file content to the last user message so the context
+        # classifier (which reads only the last user message) can see the
+        # substantive intent and trigger EM retrieval when appropriate.
+        for i in range(len(request.messages) - 1, -1, -1):
+            msg = request.messages[i]
+            if msg.role == "user" and isinstance(msg.content, str):
+                request.messages[i] = ChatMessage(
+                    role="user",
+                    content=f"{msg.content}\n\n{fa.content}",
+                )
+                break
+        # Clear the field so it is NOT forwarded to LiteLLM/Bedrock — those
+        # providers reject unknown extra fields with a 400 Bad Request.
+        request.file_attachment = None
+        logger.info(
+            "[FILE_ATTACHMENT] Injected '%s' (%d chars) as system message.",
+            fa.filename,
+            len(fa.content),
+        )
+
     async def _retrieve_and_inject_journey_context(
         self,
         request: ChatCompletionRequest,
@@ -334,6 +385,9 @@ class JourneyBuilderService:
             )
             if documents_processed:
                 logger.info(f"Documents processed and injected for tenant: {tenant_id}")
+
+            # Inject in-memory file attachment (if provided) as a system message.
+            self._inject_file_attachment(request)
 
             # Inject MCP passthrough prompt for Journey Builder.
             # NOTE: if request.client_context is set by the router, it was already
@@ -463,6 +517,11 @@ class JourneyBuilderService:
                             return
                     except Exception as _hitl_err:
                         logger.warning(f"HITL: approval signal failed: {_hitl_err}")
+
+            # Inject in-memory file attachment (if provided) as a system message.
+            # Runs before all pipeline branches so the model has file context regardless
+            # of whether this is ask_mode, planning_mode, or direct streaming.
+            self._inject_file_attachment(request)
 
             # ── Ask Mode: simple Q&A from enterprise memory ──────────────────
             # When ask_mode=True the journey planning pipeline is bypassed.
