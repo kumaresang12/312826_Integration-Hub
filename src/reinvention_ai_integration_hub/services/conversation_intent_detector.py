@@ -608,6 +608,78 @@ class ConversationIntentDetector:
         )
         return result
 
+    async def detect_gwp_task_type(
+        self, user_message: str, tenant_config=None
+    ) -> str:
+        """Classify a confirmed GWP query into migration | greenfield | enhancement.
+
+        Returns one of: "migration", "greenfield", "enhancement".
+        Falls back to "migration" on any error so Gate 3 workspace resolution
+        still fires as a safe default.
+        """
+        if not user_message or not user_message.strip():
+            return "migration"
+
+        _msg = re.sub(r"https?://\S+", "<url>", user_message)
+
+        if tenant_config:
+            try:
+                _req = ChatCompletionRequest(
+                    model=os.getenv("CHAT_MODEL", "bedrock-claude-3-5-sonnet"),
+                    messages=[
+                        ChatMessage(
+                            role="system",
+                            content=(
+                                "Classify the user's software engineering request into exactly one category.\n\n"
+                                "MIGRATION — porting or rewriting an existing codebase to a new language or framework.\n"
+                                "  Examples: 'Migrate this Java app to Python', 'Convert our COBOL to Go', 'Rewrite in Rust'.\n"
+                                "  Also use MIGRATION when a GitHub URL (<url>) is provided alongside a migration intent.\n\n"
+                                "GREENFIELD — building a new application, service, API, or website from scratch with no existing codebase.\n"
+                                "  Examples: 'Build a task manager web app', 'Create a new FastAPI service', 'Generate a React dashboard'.\n\n"
+                                "ENHANCEMENT — adding features, fixing bugs, refactoring, or improving an existing codebase in-place.\n"
+                                "  Examples: 'Add OAuth2 to our existing service', 'Refactor this module for performance'.\n\n"
+                                "Reply with ONE word only: MIGRATION, GREENFIELD, or ENHANCEMENT."
+                            ),
+                        ),
+                        ChatMessage(role="user", content=_msg),
+                    ],
+                    temperature=0.0,
+                    max_tokens=5,
+                    stream=False,
+                )
+                _connector = MCPConnector(
+                    tenant_config=tenant_config,
+                    include_mcp_tools=False,
+                )
+                _resp = await _connector.chat_completion(_req)
+                if _resp and _resp.choices:
+                    word = (_resp.choices[0].message.content or "").strip().upper()
+                    if "GREENFIELD" in word:
+                        task_type = "greenfield"
+                    elif "ENHANCEMENT" in word:
+                        task_type = "enhancement"
+                    else:
+                        task_type = "migration"
+                    logger.info(
+                        "[GWP_TASK_TYPE] Classified as %s (raw=%r)",
+                        task_type,
+                        word,
+                    )
+                    return task_type
+            except Exception as _e:
+                logger.warning(
+                    "[GWP_TASK_TYPE] LLM classification failed — defaulting to migration: %s", _e
+                )
+
+        # Safety-net: keyword heuristic
+        _tokens = set(re.findall(r"[a-z0-9]+", _msg.lower()))
+        if _tokens & {"build", "create", "generate", "scaffold", "new", "greenfield", "from", "scratch"}:
+            if not (_tokens & {"migrate", "migration", "port", "convert", "rewrite", "existing"}):
+                return "greenfield"
+        if _tokens & {"add", "enhance", "refactor", "improve", "fix", "extend", "update", "feature"}:
+            return "enhancement"
+        return "migration"
+
     def is_journey_approach_selection(self, request: ChatCompletionRequest) -> bool:
         """
         Detect if the latest message is a Journey Approach form submission.

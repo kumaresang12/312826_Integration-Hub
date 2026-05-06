@@ -1694,6 +1694,7 @@ class JourneyBuilderService:
                                                     len(_wf_source_code),
                                                     _approval_wf_id,
                                                 )
+                                            _exec_kwargs["task_type"] = getattr(_exec_guard_wf, "gwp_task_type", None)
                                         async for (
                                             event_str
                                         ) in helper.execute_and_stream(**_exec_kwargs):
@@ -2022,11 +2023,21 @@ class JourneyBuilderService:
                                 "planning for an LLM-generated multi-phase plan.",
                                 wf.id,
                             )
-                            # Persist the GENWIZARD_PROXY flag on the workflow so subsequent
-                            # turns are routed via Gate 1 above.
+                            # Detect GWP sub-type: migration | greenfield | enhancement
+                            _gwp_task_type = await self._intent_detector.detect_gwp_task_type(
+                                _last_user_msg, tenant_config
+                            )
+                            logger.info(
+                                "[GWP_TASK_TYPE] Workflow %s classified as %s",
+                                wf.id,
+                                _gwp_task_type,
+                            )
+                            # Persist the GENWIZARD_PROXY flag and task type on the workflow so
+                            # subsequent turns are routed via Gate 1 above.
                             wf = wf.model_copy(
                                 update={
                                     "workflow_type": WorkflowType.GENWIZARD_PROXY,
+                                    "gwp_task_type": _gwp_task_type,
                                     "updated_at": datetime.utcnow(),
                                 }
                             )
@@ -2035,6 +2046,9 @@ class JourneyBuilderService:
 
                 # ── Gate 3: Workspace / repo resolution (GWP only, first planning turn) ──
                 # Before generating a plan we must confirm WHERE the codebase lives.
+                #
+                # GREENFIELD tasks skip Gate 3 entirely — there is no existing codebase.
+                # Planning proceeds immediately with the user's requirements as the sole input.
                 #
                 # Case 1 — GitHub URL in the user's message:
                 #   Emit workspace_action:clone_repo so the FE can clone the repo into
@@ -2056,6 +2070,7 @@ class JourneyBuilderService:
                 if (
                     wf.workflow_type == WorkflowType.GENWIZARD_PROXY
                     and wf.plan is None
+                    and wf.gwp_task_type != "greenfield"
                 ):
                     # Check current message first; if no URL, scan full conversation
                     # history so a GitHub URL shared in a prior turn is not lost

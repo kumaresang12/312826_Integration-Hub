@@ -1414,11 +1414,20 @@ Respond with ONLY one word: MATCH or NO_MATCH
         step dicts matching the EXECUTION_PAYLOAD schema.
         """
         import json as _json
+        import re as _re
+
+        # Mask GitHub/any URLs so the LLM cannot infer technology from repo names
+        # (e.g. "modernize-legacy-cobol-app" → "<github-repo>").
+        # The LLM must derive tech only from what the user explicitly stated.
+        masked_query = _re.sub(
+            r"https?://github\.com/\S+", "<github-repo>", search_query
+        )
+        masked_query = _re.sub(r"https?://\S+", "<url>", masked_query)
 
         prompt = f"""You are a journey planning engine for enterprise code transformation tasks.
 Generate a concise execution plan for the following user request.
 
-USER REQUEST: {search_query[:400]}
+USER REQUEST: {masked_query[:400]}
 
 MANDATORY RULES:
 1. The plan MUST have EXACTLY 4 steps in this order:
@@ -1434,11 +1443,19 @@ MANDATORY RULES:
    Step 4 — Test/Validate: verify the deployed service, validate outputs, confirm correctness.
      inferredSkills: ["deployment-validation"]
 
-2. Step names must be technology-specific (e.g. "Python Codebase Analysis", "COBOL to Python FastAPI Migration").
+2. Step names must be technology-specific and derived from the USER REQUEST only.
+   - If the user mentions a target technology/language/framework → use it (e.g. "Java to Go Migration").
+   - If the user only provides a <github-repo> or <url> placeholder without naming a technology → use generic terms like "Codebase Analysis", "Feature Implementation", "Application Enhancement" — do NOT guess or invent a technology name.
+   - For migrations: mention both source and target only if both are explicitly stated.
+   - For enhancements: mention the feature being added (e.g. "User Registration Feature Enhancement").
+   - For greenfield: mention the target tech only if explicitly stated (e.g. "React Task Manager App Generation").
+   - NEVER assume or infer a technology from a URL, repo name, or any placeholder.
 
-3. Descriptions: EXACTLY 2 short sentences each.
-   Sentence 1: what the step does (the action) — include both source and target technology/language/framework where applicable (e.g. "Analyses the COBOL codebase and maps it to a Python FastAPI structure.").
-   Sentence 2: the key output or deliverable — mention specific artefacts or technologies produced (e.g. "Produces a migration spec covering FastAPI routes, data models, and dependency mappings.").
+3. Descriptions: EXACTLY 2 short sentences each. What to emphasise depends on the task type:
+   - MIGRATION: Sentence 1 must name both source AND target language/framework explicitly (e.g. "Analyses the COBOL codebase and maps all modules to their Python equivalents."). Sentence 2 must mention the migration artefact (e.g. "Produces a migration spec covering Python routes, data models, and dependency mappings.").
+   - ENHANCEMENT: Sentence 1 must name the feature being added and the existing codebase (e.g. "Analyses the existing application to identify integration points for the user registration feature."). Sentence 2 must mention the enhancement spec or deliverable (e.g. "Produces a spec covering new endpoints, authentication models, and database schema changes.").
+   - GREENFIELD: Sentence 1 must describe what is being built and for whom, including target language/framework if stated (e.g. "Analyses requirements to define the architecture for a React task manager application."). Sentence 2 must name the key output (e.g. "Produces a greenfield spec covering component structure, data models, and API contracts.").
+   - If a detail (source tech, target tech, feature name) is NOT mentioned in the user request → omit it or use a generic term. Never invent specifics.
 
 4. Phase and SubPhase assignments (fixed):
    Step 1 → Phase: "Phase 1: Analysis & Planning",  SubPhase: "Requirements Analysis"

@@ -1927,7 +1927,7 @@
           "Content-Type": "application/json",
           "X-API-Key": "secret123"
         },
-        "timeout": 300,
+        "timeout": 700,
         "auth": {
           "type": "api_key",
           "header": "X-API-Key",
