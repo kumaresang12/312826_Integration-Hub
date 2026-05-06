@@ -449,7 +449,12 @@ class MCPConnector:
         self, request: ChatCompletionRequest, stream: bool = False
     ) -> dict:
         """Build request payload, injecting dynamically discovered MCP tools."""
-        payload = request.model_dump(exclude_none=True, exclude={"documents"})
+        # Exclude IH-internal fields that must not be forwarded to the LLM provider.
+        # source_code / github_url are consumed by journey_builder_service before
+        # the LLM call — leaking them causes Bedrock's additionalModelRequestFields
+        # validation to reject the request (HTTP 400) and produce 0 output tokens.
+        _IH_INTERNAL_FIELDS = {"documents", "source_code", "github_url"}
+        payload = request.model_dump(exclude_none=True, exclude=_IH_INTERNAL_FIELDS)
         payload["stream"] = stream
 
         # Sanitize messages to remove token-heavy display-only fields (e.g., marketplaceInfo)

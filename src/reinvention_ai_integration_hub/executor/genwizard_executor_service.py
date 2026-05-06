@@ -98,6 +98,7 @@ class GenwizardExecutorService:
         step_selection: dict[str, Any] | None = None,
         presigned_url: str | None = None,
         source_code: dict[str, str] | None = None,
+        task_type: str | None = None,
     ) -> AsyncIterator[str]:
         """
         Execute a GWP plan and stream SSE events.
@@ -114,11 +115,15 @@ class GenwizardExecutorService:
             source_code:       Optional map of relative file paths → file contents
                                sent by the frontend.  Forwarded to the planner
                                agent as the ``files`` field.
+            task_type:         GWP sub-type ("migration", "greenfield", "enhancement").
+                               Forwarded to the planner agent so it can skip
+                               source-code scanning for greenfield builds.
 
         Yields:
             SSE-formatted strings (``data: {...}\\n\\n``).
         """
         self._request_source_code = source_code  # stash for _call_gwp_agent
+        self._task_type = task_type  # stash for _call_gwp_agent
         execution_id = execution_id or f"gwp-exec-{uuid.uuid4().hex[:12]}"
         start_time = time.time()
 
