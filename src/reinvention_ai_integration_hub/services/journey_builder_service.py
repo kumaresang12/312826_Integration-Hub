@@ -251,7 +251,7 @@ class JourneyBuilderService:
             if msg.role == "user" and isinstance(msg.content, str):
                 request.messages[i] = ChatMessage(
                     role="user",
-                    content=f"{msg.content}\n\n{fa.content}",
+                    content=f"{fa.content}\n\n{msg.content}",
                 )
                 break
         # Clear the field so it is NOT forwarded to LiteLLM/Bedrock — those
