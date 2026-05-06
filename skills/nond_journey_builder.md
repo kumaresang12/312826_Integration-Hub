@@ -543,9 +543,29 @@ context questions (one per turn) if the user has NOT already provided them:
 | Input | Required | Context Question Turn | How to collect |
 |-------|----------|----------------------|----------------|
 | `repoUrl` | YES | Turn 1 (Context Q1) | Ask as JSON form with free text |
-| `branch` | NO (default: main) | Turn 2 (Context Q2) | Ask as JSON form with options |
-| `token` | YES | Turn 3 (Context Q3) | Ask as JSON form with free text only |
+| `branch` | YES | Turn 2 (Context Q2) | Ask as JSON form with free text only (no options). Include note: "Please provide an unprotected branch" |
+| `token` | YES (MANDATORY) | Turn 3 (Context Q3) | Ask as JSON form with free text only. Token is mandatory — do NOT proceed without it. MUST validate format (see TOKEN VALIDATION below) |
 | `userIntent` | YES | Derived automatically | Extract from user's original message — do NOT ask separately |
+
+**TOKEN VALIDATION (CRITICAL):**
+
+The PAT token MUST be a valid personal access token. Apply these rules:
+
+- GitHub tokens MUST start with `github_pat_` or `ghp_`
+- GitLab tokens MUST start with `glpat-`
+- Values like `public`, `none`, `N/A`, `skip`, or any plaintext word that is
+  NOT a valid token pattern MUST be REJECTED
+- Even for PUBLIC repositories, a valid PAT is MANDATORY — do NOT accept
+  "public" or skip token collection
+- If the user provides an invalid token, respond with:
+  "The token provided does not appear to be a valid personal access token.
+  GitHub tokens typically start with `github_pat_` or `ghp_`, and GitLab
+  tokens start with `glpat-`. Could you please provide a valid PAT?"
+  Then re-ask the token question.
+- If the user says the repo is public and tries to skip, respond:
+  "Even for public repositories, a valid personal access token is required
+  for the analysis pipeline to clone and process the codebase. Could you
+  please provide a valid PAT?"
 
 **CONTEXT EXTRACTION:** If the user provides the repository URL, branch, or
 token in their FIRST message, extract them and skip the corresponding question.
@@ -553,9 +573,12 @@ For example: "Reverse engineer https://github.com/org/repo" — extract repoUrl,
 skip Context Q1, ask Context Q2 (branch) instead.
 
 **ALL DETAILS UPFRONT:** If the user provides ALL required details (repoUrl,
-branch, token, and intent) in their FIRST message, skip ALL context questions
-and go DIRECTLY to the refined plan on Turn 1 itself. The Turn 1 response
-should contain:
+branch, token, and intent) in their FIRST message, FIRST validate the token
+format (must start with `github_pat_`, `ghp_`, or `glpat-`). If the token is
+invalid, present the indicative plan but ask the token question with a
+validation error message instead of skipping to refined plan. If ALL details
+are valid, skip ALL context questions and go DIRECTLY to the refined plan on
+Turn 1 itself. The Turn 1 response should contain:
 1. Welcome greeting
 2. The refined plan (NOT the indicative plan) with the structured description
    that embeds all extracted values in the `Repository: | Branch: | Token:
@@ -1518,14 +1541,9 @@ codebase at GitLab.
 
 ```json
 {
-  "question": "Which branch should we analyse?",
-  "options": [
-    { "value": "0", "label": "main" },
-    { "value": "1", "label": "master" },
-    { "value": "2", "label": "develop" },
-    { "value": "3", "label": "Other" }
-  ],
-  "freeTextLabel": "Branch name if not listed above"
+  "question": "Which branch should we analyse? Please provide an unprotected branch.",
+  "options": [],
+  "freeTextLabel": "Branch name (e.g. main, develop) - must be an unprotected branch"
 }
 ```
 </assistant>
@@ -1538,9 +1556,9 @@ Perfect — we'll analyse the main branch.
 
 ```json
 {
-  "question": "To access the repository, could you provide a personal access token for GitLab? This is required for cloning and analysis.",
+  "question": "To access the repository, could you provide a personal access token (PAT)? This is mandatory for cloning and analysis — even for public repos. GitHub tokens start with github_pat_ or ghp_, GitLab tokens start with glpat-.",
   "options": [],
-  "freeTextLabel": "Personal access token"
+  "freeTextLabel": "Personal access token (e.g. github_pat_... or glpat-...)"
 }
 ```
 </assistant>

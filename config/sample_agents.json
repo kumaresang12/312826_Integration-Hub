@@ -219,7 +219,8 @@
     "registered_at": "2026-03-23T10:00:00.000000+00:00",
     "last_executed_at": null,
     "is_active": true,
-    "enabled": false
+    "enabled": false,
+    "tenant_id": "ihtenant1"
   },
   {
     "agent_id": "architect-002",
@@ -447,7 +448,8 @@
     "registered_at": "2026-03-23T10:00:00.000000+00:00",
     "last_executed_at": null,
     "is_active": true,
-    "enabled": false
+    "enabled": false,
+    "tenant_id": "ihtenant1"
   },
   {
     "agent_id": "analyst-003",
@@ -676,7 +678,8 @@
     "registered_at": "2026-03-23T10:00:00.000000+00:00",
     "last_executed_at": null,
     "is_active": true,
-    "enabled": false
+    "enabled": false,
+    "tenant_id": "ihtenant1"
   },
   {
     "agent_id": "engineer-004",
@@ -904,7 +907,8 @@
     "registered_at": "2026-03-23T10:00:00.000000+00:00",
     "last_executed_at": null,
     "is_active": true,
-    "enabled": true
+    "enabled": true,
+    "tenant_id": "ihtenant1"
   },
   {
     "agent_id": "master-005",
@@ -979,7 +983,7 @@
         {
           "id": "story-epic-management",
           "name": "Story & Epic Management",
-          "description": "Convert analyzed requirements and BRD Analyzer outputs into user stories and epics with clear acceptance criteria and definition of done. Not for raw BRD document analysis — use BRD Analyzer Agent for that.",
+          "description": "Convert analyzed requirements and BRD Analyzer outputs into user stories and epics with clear acceptance criteria and definition of done. Not for raw BRD document analysis \u00e2\u20ac\u201d use BRD Analyzer Agent for that.",
           "inputModes": [
             "text"
           ],
@@ -1134,7 +1138,8 @@
     "registered_at": "2026-03-23T10:00:00.000000+00:00",
     "last_executed_at": null,
     "is_active": true,
-    "enabled": true
+    "enabled": true,
+    "tenant_id": "ihtenant1"
   },
   {
     "agent_id": "engineer-006",
@@ -1362,7 +1367,8 @@
     "registered_at": "2026-03-23T10:00:00.000000+00:00",
     "last_executed_at": null,
     "is_active": true,
-    "enabled": true
+    "enabled": true,
+    "tenant_id": "ihtenant1"
   },
   {
     "agent_id": "specialist-007",
@@ -1590,7 +1596,8 @@
     "registered_at": "2026-03-23T10:00:00.000000+00:00",
     "last_executed_at": null,
     "is_active": true,
-    "enabled": true
+    "enabled": true,
+    "tenant_id": "ihtenant1"
   },
   {
     "agent_id": "designer-008",
@@ -1818,7 +1825,8 @@
     "registered_at": "2026-03-23T10:00:00.000000+00:00",
     "last_executed_at": null,
     "is_active": true,
-    "enabled": true
+    "enabled": true,
+    "tenant_id": "ihtenant1"
   },
   {
     "agent_id": "codebuilder-009",
@@ -1830,7 +1838,7 @@
     "protocol_version": "1.0",
     "agent_card": {
       "name": "Code Builder",
-      "description": "Full-stack application scaffolding and repository-level code implementation specialist. Converts user requirements into complete project builds with backend, frontend, database, and infrastructure code. Use this agent when the task requires building or modifying an entire application or multiple interconnected modules — NOT for standalone API design, endpoint generation, or OpenAPI specification tasks (use API Generation Agent for those).",
+      "description": "Full-stack application scaffolding and repository-level code implementation specialist. Converts user requirements into complete project builds with backend, frontend, database, and infrastructure code. Use this agent when the task requires building or modifying an entire application or multiple interconnected modules \u00e2\u20ac\u201d NOT for standalone API design, endpoint generation, or OpenAPI specification tasks (use API Generation Agent for those).",
       "provider": "AWS Bedrock",
       "url": "https://devops11.riai-le.accenture.com/riai/agent/build-deploy",
       "version": "1.0.0",
@@ -1974,7 +1982,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "https://dev01.riai-le.accenture.com/riai/agent/builder",
+        "base_url": "http://ih-agents-alb-1654114122.us-east-1.elb.amazonaws.com/riai/agent/builder",
         "endpoints": {
           "execute": {
             "path": "/api/build"
@@ -2132,7 +2140,8 @@
     "registered_at": "2026-03-23T10:00:00.000000+00:00",
     "last_executed_at": null,
     "is_active": true,
-    "enabled": true
+    "enabled": true,
+    "tenant_id": "ihtenant1"
   },
   {
     "agent_id": "deployer-010",
@@ -2254,7 +2263,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "https://dev01.riai-le.accenture.com/riai/agent/deployer",
+        "base_url": "http://ih-agents-alb-1654114122.us-east-1.elb.amazonaws.com/riai/agent/deployer/",
         "endpoints": {
           "execute": {
             "path": "/api/deploy"
@@ -2419,7 +2428,8 @@
     "registered_at": "2026-03-23T10:00:00.000000+00:00",
     "last_executed_at": null,
     "is_active": true,
-    "enabled": true
+    "enabled": true,
+    "tenant_id": "ihtenant1"
   },
   {
     "agent_id": "apigen-011",
@@ -2431,7 +2441,7 @@
     "protocol_version": "2.0",
     "agent_card": {
       "name": "API Generation Agent",
-      "description": "Dedicated API generation specialist — the primary agent for any task involving REST API design, endpoint generation, OpenAPI specifications, request/response contract definition, or API implementation guidance. Handles both direct user requirements and upstream BRD analysis outputs. Always prefer this agent over Code Builder when the task is focused on API creation or API contract design.",
+      "description": "Dedicated API generation specialist \u00e2\u20ac\u201d the primary agent for any task involving REST API design, endpoint generation, OpenAPI specifications, request/response contract definition, or API implementation guidance. Handles both direct user requirements and upstream BRD analysis outputs. Always prefer this agent over Code Builder when the task is focused on API creation or API contract design.",
       "provider": "Reinvention AI",
       "url": "https://dev01.riai-le.accenture.com/riai/agent/apigenagent/",
       "version": "1.0.0",
@@ -2577,7 +2587,7 @@
       "text",
       "file"
     ],
-    "description": "Dedicated API generation specialist — the primary agent for REST API design, endpoint generation, OpenAPI specs, and API contract definition. Always prefer over Code Builder for API-only tasks.",
+    "description": "Dedicated API generation specialist \u00e2\u20ac\u201d the primary agent for REST API design, endpoint generation, OpenAPI specs, and API contract definition. Always prefer over Code Builder for API-only tasks.",
     "version": "1.0.0",
     "tags": [
       "a2a",
@@ -2595,7 +2605,8 @@
     "registered_at": "2026-04-18T00:00:00.000000+00:00",
     "last_executed_at": null,
     "is_active": true,
-    "enabled": false
+    "enabled": false,
+    "tenant_id": "ihtenant1"
   },
   {
     "agent_id": "brdanalyzer-012",
@@ -2752,7 +2763,8 @@
     "registered_at": "2026-04-18T00:00:00.000000+00:00",
     "last_executed_at": null,
     "is_active": true,
-    "enabled": false
+    "enabled": false,
+    "tenant_id": "ihtenant1"
   },
   {
     "agent_id": "reverseeng-013",
@@ -3039,6 +3051,7 @@
     "registered_at": "2026-04-24T00:00:00.000000+00:00",
     "last_executed_at": null,
     "is_active": true,
-    "enabled": false
+    "enabled": true,
+    "tenant_id": "ihtenant1"
   }
 ]
