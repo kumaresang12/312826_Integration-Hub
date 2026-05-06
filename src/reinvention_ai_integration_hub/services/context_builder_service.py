@@ -1221,9 +1221,12 @@ class ContextBuilderService:
                     data = json.loads(match.group(1))
                     ctx = ProjectContext(**data)
                     logger.info(
-                        "[PROJECT_CONTEXT] Parsed — project=%s, client=%s, docs=%d",
+                        "[PROJECT_CONTEXT] Parsed — project=%s, client=%s, "
+                        "description=%s, industry=%s, docs=%d",
                         ctx.project_name,
                         ctx.client,
+                        ctx.project_description or "(none)",
+                        ", ".join(ctx.industry) if ctx.industry else "(none)",
                         len(ctx.documents),
                     )
                     return ctx
@@ -1469,57 +1472,58 @@ class ContextBuilderService:
         search_query = await self._resolve_search_query(messages, tenant_config)
         em_token = self._exchange_token(subject_token, [source])
 
-        results: list[RetrievedContext] = []
-        for doc in chat_context.documents:
-            result = await self._retrieve_from_source(
-                source,
-                search_query,
-                em_token,
-                transaction_id,
-                product_caller,
-                ingestion_id=doc.ingestion_id,
-            )
-            if result and (result.llm_response or result.chunks):
-                results.append(result)
-                logger.info(
-                    "[CHAT_CONTEXT] Retrieved doc ingestion_id=%s — "
-                    "llm_response=%d chars, chunks=%d",
-                    doc.ingestion_id,
-                    len(result.llm_response) if result.llm_response else 0,
-                    len(result.chunks),
-                )
+        ingestion_ids = [doc.ingestion_id for doc in chat_context.documents]
+        logger.info(
+            "[CHAT_CONTEXT] Retrieving %d doc(s) in a single EM call — ingestion_id=%s",
+            len(ingestion_ids),
+            ingestion_ids,
+        )
 
-        if not results:
+        result = await self._retrieve_from_source(
+            source,
+            search_query,
+            em_token,
+            transaction_id,
+            product_caller,
+            ingestion_id=ingestion_ids,
+        )
+
+        if not result or (not result.llm_response and not result.chunks):
             logger.info("[CHAT_CONTEXT] No document content retrieved from EM")
             return ""
 
+        logger.info(
+            "[CHAT_CONTEXT] Retrieved — llm_response=%d chars, chunks=%d",
+            len(result.llm_response) if result.llm_response else 0,
+            len(result.chunks),
+        )
+
         parts: list[str] = ["[CHAT DOCUMENTS CONTEXT START]"]
-        for result in results:
-            # Always use raw chunks for chat documents — llm_response is EM's
-            # attempt to answer the search query using the document, which fails
-            # when the query is vague.  The raw chunks contain the actual document
-            # content the LLM needs.
-            chunk_texts = []
-            for chunk in result.chunks:
-                text = (
-                    chunk.get("chunk_text")
-                    or chunk.get("text")
-                    or chunk.get("content")
-                    or ""
-                )
-                if text:
-                    chunk_texts.append(text.strip())
-            if chunk_texts:
-                parts.extend(chunk_texts)
-            elif result.llm_response:
-                # Fallback: no chunks but llm_response present
-                parts.append(result.llm_response)
+        # Always use raw chunks for chat documents — llm_response is EM's
+        # attempt to answer the search query using the document, which fails
+        # when the query is vague.  The raw chunks contain the actual document
+        # content the LLM needs.
+        chunk_texts = []
+        for chunk in result.chunks:
+            text = (
+                chunk.get("chunk_text")
+                or chunk.get("text")
+                or chunk.get("content")
+                or ""
+            )
+            if text:
+                chunk_texts.append(text.strip())
+        if chunk_texts:
+            parts.extend(chunk_texts)
+        elif result.llm_response:
+            # Fallback: no chunks but llm_response present
+            parts.append(result.llm_response)
         parts.append("[CHAT DOCUMENTS CONTEXT END]")
 
         formatted = "\n\n".join(parts)
         logger.info(
             "[CHAT_CONTEXT] Document context ready — %d doc(s), %d chars",
-            len(results),
+            len(ingestion_ids),
             len(formatted),
         )
 
@@ -1589,58 +1593,59 @@ class ContextBuilderService:
         # over the user's conversational message (which may be a generic greeting
         # or save confirmation like "The project has been successfully saved.").
         search_query = (
-            project_context.description
+            project_context.project_description
             or project_context.project_name
             or await self._resolve_search_query(messages)
         )
 
         em_token = self._exchange_token(subject_token, [source])
 
-        results: list[RetrievedContext] = []
-        for doc in project_context.documents:
-            result = await self._retrieve_from_source(
-                source,
-                search_query,
-                em_token,
-                transaction_id,
-                product_caller,
-                ingestion_id=doc.ingestion_id,
-                source_id=project_context.project_id or None,
-            )
-            if result and (result.llm_response or result.chunks):
-                results.append(result)
-                logger.info(
-                    "[PROJECT_CONTEXT] Retrieved doc ingestion_id=%s — "
-                    "llm_response=%d chars, chunks=%d",
-                    doc.ingestion_id,
-                    len(result.llm_response) if result.llm_response else 0,
-                    len(result.chunks),
-                )
+        ingestion_ids = [doc.ingestion_id for doc in project_context.documents]
+        logger.info(
+            "[PROJECT_CONTEXT] Retrieving %d doc(s) in a single EM call — ingestion_id=%s",
+            len(ingestion_ids),
+            ingestion_ids,
+        )
 
-        if not results:
+        result = await self._retrieve_from_source(
+            source,
+            search_query,
+            em_token,
+            transaction_id,
+            product_caller,
+            ingestion_id=ingestion_ids,
+            source_id=project_context.project_id or None,
+        )
+
+        if not result or (not result.llm_response and not result.chunks):
             logger.info("[PROJECT_CONTEXT] No document content retrieved from EM")
             return ""
 
+        logger.info(
+            "[PROJECT_CONTEXT] Retrieved — llm_response=%d chars, chunks=%d",
+            len(result.llm_response) if result.llm_response else 0,
+            len(result.chunks),
+        )
+
         parts: list[str] = ["[PROJECT DOCUMENTS CONTEXT START]"]
-        for result in results:
-            if result.llm_response:
-                parts.append(result.llm_response)
-            elif result.chunks:
-                for chunk in result.chunks:
-                    text = (
-                        chunk.get("chunk_text")
-                        or chunk.get("text")
-                        or chunk.get("content")
-                        or ""
-                    )
-                    if text:
-                        parts.append(text.strip())
+        if result.llm_response:
+            parts.append(result.llm_response)
+        elif result.chunks:
+            for chunk in result.chunks:
+                text = (
+                    chunk.get("chunk_text")
+                    or chunk.get("text")
+                    or chunk.get("content")
+                    or ""
+                )
+                if text:
+                    parts.append(text.strip())
         parts.append("[PROJECT DOCUMENTS CONTEXT END]")
 
         formatted = "\n\n".join(parts)
         logger.info(
-            "[PROJECT_CONTEXT] Document context ready — %d source(s), %d chars",
-            len(results),
+            "[PROJECT_CONTEXT] Document context ready — %d doc(s), %d chars",
+            len(ingestion_ids),
             len(formatted),
         )
 
@@ -1755,14 +1760,15 @@ class ContextBuilderService:
         token: str | None,
         transaction_id: str | None,
         product_caller: str | None,
-        ingestion_id: str | None = None,
+        ingestion_id: str | list[str] | None = None,
         source_id: str | None = None,
     ) -> RetrievedContext | None:
         """Call Enterprise Memory ``POST /v1/retrieval`` for a single source.
 
-        When *ingestion_id* is provided it is included in the payload so the
-        retrieval is scoped to a specific ingested document.  When *source_id*
-        is provided (mapped from project_id) it is also included.
+        When *ingestion_id* is a string it scopes retrieval to that single document.
+        When *ingestion_id* is a list, EM searches across all listed documents in a
+        single call (the EM API accepts ingestion_id as either a string or a list).
+        When *source_id* is provided (mapped from project_id) it is also included.
         """
         em = source.enterprise_memory
         url = f"{em.base_url.rstrip('/')}/v1/retrieval"
@@ -1917,9 +1923,10 @@ class ContextBuilderService:
                                 or ""
                             )
                             logger.info(
-                                "[CONTEXT_BUILDER][CHUNK] '%s'[%d] score=%s text=%s",
+                                "[CONTEXT_BUILDER][CHUNK] '%s'[%d] ingestion_id=%s score=%s text=%s",
                                 source.name,
                                 _i,
+                                _chunk.get("ingestion_id", "unknown"),
                                 _chunk.get(
                                     "similarity_score", _chunk.get("score", "n/a")
                                 ),

@@ -403,7 +403,7 @@ class DocumentProcessor:
         ]
         if project_context.project_id:
             parts.append(f"Project ID: {project_context.project_id}")
-        parts.append(f"Description: {project_context.description}")
+        parts.append(f"Description: {project_context.project_description}")
         if project_context.client:
             parts.append(f"Client: {project_context.client}")
         if project_context.industry:
