@@ -10,6 +10,8 @@ import logging
 import uuid
 from typing import Any
 
+from temporalio.common import WorkflowIDConflictPolicy
+
 from services.temporal_service.client import TemporalClientWrapper
 
 from .workflow import JourneyExecutionWorkflow
@@ -56,6 +58,45 @@ class ExecutorTemporalClient(TemporalClientWrapper):
         """
         return f"journey-{tenant_id}-{execution_id}"
 
+    def get_workflow_id(self, tenant_id: str, execution_id: str) -> str:
+        """Public accessor for the deterministic workflow ID."""
+        return self._get_workflow_id(tenant_id, execution_id)
+
+    async def check_existing_execution(self, tenant_id: str, execution_id: str) -> dict[str, Any] | None:
+        """
+        Check whether a Temporal workflow already exists for this execution.
+
+        Used by TemporalExecutionStreamHelper to detect SSE-reconnect scenarios:
+        if the workflow is already running (or recently completed), the helper
+        can skip start_execution() and replay events instead of spawning a
+        duplicate run.
+
+        Args:
+            tenant_id: Tenant identifier
+            execution_id: Stable execution identifier (e.g. derived from Canvas wf_id)
+
+        Returns:
+            Status dict (including ``workflow_id`` key) if the workflow exists,
+            or ``None`` if it has never been started.
+        """
+        workflow_id = self._get_workflow_id(tenant_id, execution_id)
+        try:
+            status = await self.query_status(workflow_id)
+            # Only reconnect to workflows that are still actively RUNNING.
+            # Completed (success) or failed workflows should not block a fresh
+            # re-run — in those cases we return None so start_execution() spawns
+            # a new run (Temporal's ALLOW_DUPLICATE reuse policy handles it).
+            if status.get("status") == "running":
+                logger.info(
+                    f"check_existing_execution: found RUNNING workflow {workflow_id}"
+                )
+                return {"workflow_id": workflow_id, **status}
+        except Exception as exc:
+            logger.debug(
+                f"check_existing_execution: no existing workflow {workflow_id}: {exc}"
+            )
+        return None
+
     async def start_execution(
         self,
         plan_dict: dict[str, Any],
@@ -88,12 +129,16 @@ class ExecutorTemporalClient(TemporalClientWrapper):
             f"step_selection={step_selection}"
         )
 
-        # Start the workflow (non-blocking)
+        # Start the workflow (non-blocking).
+        # USE_EXISTING: if this workflow ID is already RUNNING, return a handle
+        # to the existing run instead of raising WorkflowAlreadyStartedError.
+        # This is the safe reconnect path — no duplicate execution is spawned.
         handle = await client.start_workflow(
             JourneyExecutionWorkflow.run,
             args=[plan_dict, tenant_id, execution_id, step_selection],
             id=workflow_id,
             task_queue=task_queue,
+            id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
             # Note: search_attributes require pre-registration in Temporal namespace
             # To enable: tctl search-attribute create --name tenant_id --type Keyword
             # search_attributes={"tenant_id": [tenant_id]},
