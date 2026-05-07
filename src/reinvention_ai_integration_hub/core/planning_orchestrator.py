@@ -58,6 +58,9 @@ MSG_APPROVED = "Approved"
 MSG_EXECUTING = "Executing"
 MSG_EXECUTED = "Executed"
 MSG_COMPLETE = "Complete"
+# GWP workspace resolution sub-phases (embedded in Thinking stage)
+MSG_CLONING_REPO = "Cloning Repository"
+MSG_RESOLVING_WORKSPACE = "Resolving Workspace"
 
 
 # ---------------------------------------------------------------------------
