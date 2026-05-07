@@ -61,3 +61,12 @@ class SendJourneyInputRequest(BaseModel):
         None,
         description="Additional payload (scenario-specific data)",
     )
+
+
+class UpdateStepOutputRequest(BaseModel):
+    """PUT /v1/journeys/{journey_id}/steps/{step_id}/output — Edit step output."""
+
+    output: str = Field(
+        ...,
+        description="Updated output text for the step",
+    )

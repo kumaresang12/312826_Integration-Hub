@@ -310,6 +310,34 @@ class JourneyStoreWorkflow:
             self._step_results[step_id] = result
             self._updated_at = workflow.now().isoformat()
 
+    @workflow.signal
+    async def update_step_output(self, payload: dict[str, Any]) -> None:
+        """Update a completed step's output text.
+
+        Allows users to edit step output between manual executions so
+        subsequent steps receive the modified content as previous_results.
+
+        Payload: {"step_id": "...", "output": "..."}
+        """
+        step_id = payload.get("step_id")
+        output = payload.get("output")
+        if not step_id or output is None:
+            workflow.logger.warning(
+                "update_step_output signal received without step_id/output — ignoring"
+            )
+            return
+        if step_id not in self._step_results:
+            workflow.logger.warning(
+                f"update_step_output: step_id={step_id} not found in results"
+            )
+            return
+        self._step_results[step_id]["output"] = output
+        self._updated_at = workflow.now().isoformat()
+        workflow.logger.info(
+            f"Step output updated in store: step_id={step_id}, "
+            f"new_length={len(output)}"
+        )
+
     # ── Queries ───────────────────────────────────────────────────────
 
     @workflow.query
