@@ -6,6 +6,26 @@ from pydantic import BaseModel, Field
 from typing import Any, Optional, List
 
 
+class AskModeConfig(BaseModel):
+    """Per-tenant configuration for Ask Mode source routing."""
+
+    enabled: bool = Field(default=True, description="Enable Ask Mode for this tenant")
+    general_source: str = Field(
+        default="LLM",
+        description=(
+            "Source label for general questions. "
+            "Emitted as journey_source eventSource for non-workflow ask-mode answers."
+        ),
+    )
+    workflow_source: str = Field(
+        default="temporal",
+        description=(
+            "Source for workflow-execution questions. "
+            "Used as journey_source eventSource and workflow ask-mode data backend."
+        ),
+    )
+
+
 class WorkflowAskModeConfig(BaseModel):
     """
     Per-tenant configuration for Workflow Ask Mode.
@@ -96,6 +116,12 @@ class TenantConfig(BaseModel):
     workflow_ask_mode_config: Optional[WorkflowAskModeConfig] = Field(
         default=None,
         description="Configuration for Workflow Ask Mode (source type, model, limits)",
+    )
+
+    # Ask Mode — configurable source routing for general vs workflow questions
+    ask_mode_config: Optional[AskModeConfig] = Field(
+        default=None,
+        description="Configuration for Ask Mode source routing (general_source, workflow_source)",
     )
 
     class Config:
