@@ -910,7 +910,7 @@ class JourneyBuilderService:
                 # ask_mode.md skill (no EM context injected).  The response
                 # will be emitted with journey_source "LLM" so the UI can
                 # badge it accordingly.
-                _ask_min_similarity = float(os.getenv("ASK_MODE_MIN_SIMILARITY", "50"))
+                _ask_min_similarity = float(os.getenv("ASK_MODE_MIN_SIMILARITY", "65"))
                 _search_tried = _ask_result.search_attempted
                 _no_context = _search_tried and not _ask_result.has_context
                 _low_confidence = (
@@ -1036,33 +1036,6 @@ class JourneyBuilderService:
                     model=request.model,
                     chat_id=request.chat_id,
                 )
-
-                # ── ask_mode_context event (built here; emitted after refusal check) ──
-                # Emitted once before content starts so Canvas knows:
-                #   answer_source == "enterprise_memory"  → render markdown
-                #                                           + show source badge
-                #   answer_source == "conversational"     → render markdown
-                #                                           (no badge — greeting/filler)
-                # ``entities`` carries typed components (link/video/contact/
-                # client_story/description) so Canvas can render structured UI
-                # cards without parsing the LLM text.
-                _ask_context_event = {
-                    "type": "event",
-                    "eventName": "ask_mode_context",
-                    "data": {
-                        "answer_source": (
-                            "enterprise_memory"
-                            if _ask_result.has_context
-                            else "conversational"
-                        ),
-                        "search_attempted": _search_tried,
-                        "sources": _ask_result.source_names,
-                        "avg_similarity": round(_ask_result.avg_similarity, 1),
-                        "max_similarity": round(_ask_result.max_similarity, 1),
-                        "total_chunks": _ask_result.total_chunks,
-                        "entities": _ask_result.entities,
-                    },
-                }
 
                 # ── Stream LLM response ────────────────────────────────────
                 _buffered_formatted: list[dict] = []
