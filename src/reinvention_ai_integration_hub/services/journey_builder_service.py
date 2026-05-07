@@ -234,32 +234,47 @@ class JourneyBuilderService:
         self._doc_processor._inject_document_context(request, document_context)
 
     def _inject_file_attachment(self, request: ChatCompletionRequest) -> None:
-        """Inject a small in-memory file attachment as a leading system message.
+        """Inject a file attachment as a leading system message.
 
-        When ``request.file_attachment`` is present the decoded text is prepended
-        as a system message so the model treats it as authoritative context.
+        Requires ``fa.s3_key`` and ``fa.s3_bucket`` — content is always fetched
+        from S3 via boto3 (IAM role). Inline content is no longer accepted.
         Silently skips when no attachment is provided.
         """
         fa = getattr(request, "file_attachment", None)
-        if not fa or not fa.content:
+        if not fa:
             return
 
-        # Hard safety gate — reject oversized payloads before they reach the model.
-        MAX_BYTES = 8_192  # 8 KB upper-bound; nominal target is ≤4 KB
-        if len(fa.content.encode("utf-8")) > MAX_BYTES:
+        if not (fa.s3_key and fa.s3_bucket):
             logger.warning(
-                "[FILE_ATTACHMENT] Attachment '%s' exceeds %d-byte limit (%d bytes) — skipping injection.",
+                "[FILE_ATTACHMENT] Attachment '%s' has no s3_key — skipping injection.",
                 fa.filename,
-                MAX_BYTES,
-                len(fa.content.encode("utf-8")),
             )
+            request.file_attachment = None
+            return
+
+        # ── Fetch content from S3 ─────────────────────────────────────────────
+        import boto3  # noqa: PLC0415 — lazy import to avoid startup cost when S3 unused
+        try:
+            s3 = boto3.client("s3")
+            obj = s3.get_object(Bucket=fa.s3_bucket, Key=fa.s3_key)
+            file_content: str = obj["Body"].read().decode("utf-8")
+            logger.info(
+                "[FILE_ATTACHMENT] Fetched '%s' from s3://%s/%s (%d chars).",
+                fa.filename, fa.s3_bucket, fa.s3_key, len(file_content),
+            )
+        except Exception as exc:
+            logger.error(
+                "[FILE_ATTACHMENT] Failed to fetch '%s' from S3: %s — skipping injection.",
+                fa.s3_key, exc,
+            )
+            request.file_attachment = None
             return
 
         system_content = (
             f"The user has attached a file named '{fa.filename}' "
             f"(type: {fa.content_type}). "
             f"Treat its content as authoritative context for this request. "
-            f"Content:\n\n{fa.content}"
+            f"Content:\n\n{file_content}"
         )
         # Insert as the very first message so it leads all other context.
         request.messages.insert(0, ChatMessage(role="system", content=system_content))
@@ -272,7 +287,7 @@ class JourneyBuilderService:
             if msg.role == "user" and isinstance(msg.content, str):
                 request.messages[i] = ChatMessage(
                     role="user",
-                    content=f"{fa.content}\n\n{msg.content}",
+                    content=f"{file_content}\n\n{msg.content}",
                 )
                 break
         # Clear the field so it is NOT forwarded to LiteLLM/Bedrock — those
@@ -281,7 +296,7 @@ class JourneyBuilderService:
         logger.info(
             "[FILE_ATTACHMENT] Injected '%s' (%d chars) as system message.",
             fa.filename,
-            len(fa.content),
+            len(file_content),
         )
 
     async def _retrieve_and_inject_journey_context(

@@ -149,11 +149,10 @@ class DocumentReference(BaseModel):
 
 
 class FileAttachment(BaseModel):
-    """Small in-memory file attached directly to a chat request.
+    """Small file attached directly to a chat request.
 
-    Only plain-text content is accepted (text/plain, text/markdown, text/yaml,
-    application/json, etc.).  Binary files must be pre-processed client-side.
-    Maximum recommended size: 4 KB of decoded text.
+    Either ``content`` (inline text, Phase 1 fallback) or ``s3_key`` + ``s3_bucket``
+    (Phase 2, fetched from S3 by IH) must be present.
     """
 
     filename: str = Field(..., description="Original file name (e.g. 'instructions.txt')")
@@ -161,7 +160,9 @@ class FileAttachment(BaseModel):
         default="text/plain",
         description="MIME type of the file (e.g. 'text/plain', 'text/markdown')",
     )
-    content: str = Field(..., description="Raw text content of the file (UTF-8, max ~4 KB)")
+    content: str | None = Field(default=None, description="Raw text content (Phase 1 fallback)")
+    s3_key: str | None = Field(default=None, description="S3 object key (Phase 2)")
+    s3_bucket: str | None = Field(default=None, description="S3 bucket name (Phase 2)")
 
 
 class ChatCompletionRequest(BaseModel):
