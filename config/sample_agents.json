@@ -2928,12 +2928,6 @@
           "required": true,
           "default": true,
           "description": "Whether to push generated documentation back to the repository"
-        },
-        "outputDocsBranch": {
-          "type": "string",
-          "required": true,
-          "default": "main",
-          "description": "Branch to push the generated documentation to"
         }
       },
       "output_schema": {
@@ -2991,6 +2985,11 @@
           "type": "object",
           "display": true,
           "description": "Full documentation output including sections, technical appendix, and raw markdown"
+        },
+        "source": {
+          "type": "object",
+          "display": true,
+          "description": "repo source details"
         },
         "critic": {
           "type": "object",

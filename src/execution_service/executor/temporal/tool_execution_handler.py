@@ -102,6 +102,13 @@ class ToolExecutionHandler:
             if sid not in depends_on:
                 previous_results_for_step.append(sdict)
 
+        workflow.logger.info(
+            f"[EXEC] Step {step_id} ({step_name}): "
+            f"previous_results={len(previous_results_for_step)} steps available "
+            f"(from _step_result_dicts={list(wf._step_result_dicts.keys())}), "
+            f"depends_on={depends_on}"
+        )
+
         # Emit step started event
         wf._emit_event(
             StepEvent(
