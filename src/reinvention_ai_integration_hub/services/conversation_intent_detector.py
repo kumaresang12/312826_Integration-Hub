@@ -506,6 +506,11 @@ class ConversationIntentDetector:
         if not user_message or not user_message.strip():
             return False
 
+        # Replace any URLs with a neutral placeholder before classification so
+        # the LLM judges intent from what the user is *asking to do*, not from
+        # words embedded in a URL (e.g. "modernize-legacy-cobol-app").
+        _msg_for_classifier = re.sub(r"https?://\S+", "<url>", user_message)
+
         if tenant_config:
             try:
                 _classifier_req = ChatCompletionRequest(
@@ -527,6 +532,9 @@ class ConversationIntentDetector:
                                 "- Capability questions: 'Can you help me with migration?', 'What can you build?'\n"
                                 "- Vague interest: 'I need help with some code', 'I want to migrate something'\n"
                                 "- Greetings or small talk\n"
+                                "- Repo actions without a build task: cloning, sharing, or pointing to a repository URL WITHOUT stating a migration/build target\n"
+                                "  IMPORTANT: If the message states a target language or framework ('to Swift', 'to Python', 'to React') it is YES regardless of whether a URL is also present.\n"
+                                "  IMPORTANT: A URL replacing rule — a URL may appear as <url> after masking. Judge ONLY the verb and target: 'migrate ... to [lang]' = YES, 'clone/share/view <url>' = NO.\n"
                                 "- Cloud infrastructure migration: moving servers, VMs, workloads, or infrastructure to the cloud\n"
                                 "- Data platform migration: migrating data warehouses, databases, or analytics platforms to the cloud\n"
                                 "- ERP / CRM / SaaS implementations: SAP, Salesforce, Oracle, Dynamics\n"
@@ -540,6 +548,12 @@ class ConversationIntentDetector:
                                 "  'Containerise this Node.js app with Docker and deploy it' → YES\n"
                                 "  'Add OAuth2 support to our existing Python service' → YES\n"
                                 "  'I want to migrate my React workspace to Python' → YES\n"
+                                "  'Please migrate this to Swift based application: <url>' → YES\n"
+                                "  'Migrate this to a Python microservice: <url>' → YES\n"
+                                "  'Convert this codebase to Go: <url>' → YES\n"
+                                "  'Hi can you clone this repo? https://github.com/org/modernize-legacy-typescript-app' → NO\n"
+                                "  'Can you clone this repo for me?' → NO\n"
+                                "  'Clone https://github.com/org/some-app' → NO\n"
                                 "  'Can you help me with code migration?' → NO\n"
                                 "  'I want to migrate something' → NO\n"
                                 "  'I need to do some code work' → NO\n"
@@ -551,7 +565,7 @@ class ConversationIntentDetector:
                                 "Reply with one word: yes or no."
                             ),
                         ),
-                        ChatMessage(role="user", content=user_message),
+                        ChatMessage(role="user", content=_msg_for_classifier),
                     ],
                     temperature=0.0,
                     max_tokens=5,
@@ -578,7 +592,7 @@ class ConversationIntentDetector:
                 )
 
         # ── Slim safety-net fallback (LLM unavailable) ──────────────────────
-        _tokens = set(re.findall(r"[a-z0-9_']+", user_message.lower()))
+        _tokens = set(re.findall(r"[a-z0-9_']+", _msg_for_classifier.lower()))
         _MIGRATE_TOKENS = {
             "migrate", "migration", "migrating", "port", "porting",
             "convert", "converting", "conversion", "refactor", "rewrite",
@@ -595,6 +609,78 @@ class ConversationIntentDetector:
             _tokens & _MIGRATE_TOKENS,
         )
         return result
+
+    async def detect_gwp_task_type(
+        self, user_message: str, tenant_config=None
+    ) -> str:
+        """Classify a confirmed GWP query into migration | greenfield | enhancement.
+
+        Returns one of: "migration", "greenfield", "enhancement".
+        Falls back to "migration" on any error so Gate 3 workspace resolution
+        still fires as a safe default.
+        """
+        if not user_message or not user_message.strip():
+            return "migration"
+
+        _msg = re.sub(r"https?://\S+", "<url>", user_message)
+
+        if tenant_config:
+            try:
+                _req = ChatCompletionRequest(
+                    model=os.getenv("CHAT_MODEL", "bedrock-claude-3-5-sonnet"),
+                    messages=[
+                        ChatMessage(
+                            role="system",
+                            content=(
+                                "Classify the user's software engineering request into exactly one category.\n\n"
+                                "MIGRATION — porting or rewriting an existing codebase to a new language or framework.\n"
+                                "  Examples: 'Migrate this Java app to Python', 'Convert our COBOL to Go', 'Rewrite in Rust'.\n"
+                                "  Also use MIGRATION when a GitHub URL (<url>) is provided alongside a migration intent.\n\n"
+                                "GREENFIELD — building a new application, service, API, or website from scratch with no existing codebase.\n"
+                                "  Examples: 'Build a task manager web app', 'Create a new FastAPI service', 'Generate a React dashboard'.\n\n"
+                                "ENHANCEMENT — adding features, fixing bugs, refactoring, or improving an existing codebase in-place.\n"
+                                "  Examples: 'Add OAuth2 to our existing service', 'Refactor this module for performance'.\n\n"
+                                "Reply with ONE word only: MIGRATION, GREENFIELD, or ENHANCEMENT."
+                            ),
+                        ),
+                        ChatMessage(role="user", content=_msg),
+                    ],
+                    temperature=0.0,
+                    max_tokens=5,
+                    stream=False,
+                )
+                _connector = MCPConnector(
+                    tenant_config=tenant_config,
+                    include_mcp_tools=False,
+                )
+                _resp = await _connector.chat_completion(_req)
+                if _resp and _resp.choices:
+                    word = (_resp.choices[0].message.content or "").strip().upper()
+                    if "GREENFIELD" in word:
+                        task_type = "greenfield"
+                    elif "ENHANCEMENT" in word:
+                        task_type = "enhancement"
+                    else:
+                        task_type = "migration"
+                    logger.info(
+                        "[GWP_TASK_TYPE] Classified as %s (raw=%r)",
+                        task_type,
+                        word,
+                    )
+                    return task_type
+            except Exception as _e:
+                logger.warning(
+                    "[GWP_TASK_TYPE] LLM classification failed — defaulting to migration: %s", _e
+                )
+
+        # Safety-net: keyword heuristic
+        _tokens = set(re.findall(r"[a-z0-9]+", _msg.lower()))
+        if _tokens & {"build", "create", "generate", "scaffold", "new", "greenfield", "from", "scratch"}:
+            if not (_tokens & {"migrate", "migration", "port", "convert", "rewrite", "existing"}):
+                return "greenfield"
+        if _tokens & {"add", "enhance", "refactor", "improve", "fix", "extend", "update", "feature"}:
+            return "enhancement"
+        return "migration"
 
     def is_journey_approach_selection(self, request: ChatCompletionRequest) -> bool:
         """
