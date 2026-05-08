@@ -1407,18 +1407,16 @@ Respond with ONLY one word: MATCH or NO_MATCH
         search_query: str,
         tenant_config: "TenantConfig",
     ) -> list[dict]:
-        """Pre-synthesise a 4-step execution plan for a construct (code/greenfield) query.
+        """Pre-synthesise a 3-step execution plan for a construct (code/greenfield) query.
 
-        Calls the LLM with a structured prompt that forces the mandatory 4-step
-        structure (Plan → Generate → Build/Deploy → Test) and returns a list of
-        step dicts matching the EXECUTION_PAYLOAD schema.
+        The plan merges the old separate Planning and Code Generation steps into a
+        single unified step handled by codegen-unified-001, followed by Build/Deploy
+        and Test steps.
         """
         import json as _json
         import re as _re
 
         # Mask GitHub/any URLs so the LLM cannot infer technology from repo names
-        # (e.g. "modernize-legacy-cobol-app" → "<github-repo>").
-        # The LLM must derive tech only from what the user explicitly stated.
         masked_query = _re.sub(
             r"https?://github\.com/\S+", "<github-repo>", search_query
         )
@@ -1430,81 +1428,72 @@ Generate a concise execution plan for the following user request.
 USER REQUEST: {masked_query[:400]}
 
 MANDATORY RULES:
-1. The plan MUST have EXACTLY 4 steps in this order:
-   Step 1 — Planning/Analysis: analyse the codebase or requirements, map dependencies, identify risks.
-     inferredSkills: ["code-analysis"]
-   Step 2 — Code Generation: migrate or generate the full codebase.
-     inferredSkills: include "code-generation" PLUS one of:
+1. The plan MUST have EXACTLY 3 steps in this order:
+   Step 1 — Analysis, Planning & Code Generation: analyse the codebase or requirements,
+     produce a migration/implementation plan, await user approval, then autonomously
+     generate the full migrated or greenfield codebase.
+     This is a unified step handled by a single agent — do NOT split into separate planning and coding steps.
+     inferredSkills: include "code-analysis", "spec-generation" PLUS one of:
        "code-migration" for migration tasks,
        "green-field-implementation" for greenfield builds,
        "enhancements-evolution" for enhancements/refactoring.
-   Step 3 — Build/Deploy: containerise the output, build a Docker image, deploy to target environment.
+   Step 2 — Build/Deploy: containerise the generated output, build a Docker image, deploy to target environment.
      inferredSkills: ["docker-deploy", "containerisation"]
-   Step 4 — Test/Validate: verify the deployed service, validate outputs, confirm correctness.
+   Step 3 — Test/Validate: verify the deployed service, validate outputs, confirm correctness.
      inferredSkills: ["deployment-validation"]
 
 2. Step names must be technology-specific and derived from the USER REQUEST only.
-   - If the user mentions a target technology/language/framework → use it (e.g. "Java to Go Migration").
-   - If the user only provides a <github-repo> or <url> placeholder without naming a technology → use generic terms like "Codebase Analysis", "Feature Implementation", "Application Enhancement" — do NOT guess or invent a technology name.
+   - If the user mentions a target technology/language/framework → use it (e.g. "Java to Go Migration & Generation").
+   - If the user only provides a <github-repo> or <url> placeholder without naming a technology → use generic terms like "Codebase Analysis & Generation", "Feature Implementation" — do NOT guess or invent a technology name.
    - For migrations: mention both source and target only if both are explicitly stated.
-   - For enhancements: mention the feature being added (e.g. "User Registration Feature Enhancement").
-   - For greenfield: mention the target tech only if explicitly stated (e.g. "React Task Manager App Generation").
+   - For enhancements: mention the feature being added.
+   - For greenfield: mention the target tech only if explicitly stated.
    - NEVER assume or infer a technology from a URL, repo name, or any placeholder.
 
-3. Descriptions: EXACTLY 2 short sentences each. What to emphasise depends on the task type:
-   - MIGRATION: Sentence 1 must name both source AND target language/framework explicitly (e.g. "Analyses the COBOL codebase and maps all modules to their Python equivalents."). Sentence 2 must mention the migration artefact (e.g. "Produces a migration spec covering Python routes, data models, and dependency mappings.").
-   - ENHANCEMENT: Sentence 1 must name the feature being added and the existing codebase (e.g. "Analyses the existing application to identify integration points for the user registration feature."). Sentence 2 must mention the enhancement spec or deliverable (e.g. "Produces a spec covering new endpoints, authentication models, and database schema changes.").
-   - GREENFIELD: Sentence 1 must describe what is being built and for whom, including target language/framework if stated (e.g. "Analyses requirements to define the architecture for a React task manager application."). Sentence 2 must name the key output (e.g. "Produces a greenfield spec covering component structure, data models, and API contracts.").
+3. Descriptions: EXACTLY 2 short sentences each.
+   - MIGRATION Step 1: Sentence 1 describes analysis of the source codebase and planning of the migration to the target language/framework. Sentence 2 states that the agent then generates the complete migrated codebase after plan approval.
+   - ENHANCEMENT Step 1: Sentence 1 describes analysis of the existing codebase and planning of the enhancement. Sentence 2 states that the agent then generates the enhanced codebase after plan approval.
+   - GREENFIELD Step 1: Sentence 1 describes requirements analysis and architecture planning for the new application. Sentence 2 states that the agent then generates the complete codebase after plan approval.
+   - Step 2: Sentence 1 containerises the generated output. Sentence 2 deploys and returns the endpoint.
+   - Step 3: Sentence 1 verifies the deployed service. Sentence 2 confirms functional correctness.
    - If a detail (source tech, target tech, feature name) is NOT mentioned in the user request → omit it or use a generic term. Never invent specifics.
 
 4. Phase and SubPhase assignments (fixed):
-   Step 1 → Phase: "Phase 1: Analysis & Planning",  SubPhase: "Requirements Analysis"
-   Step 2 → Phase: "Phase 2: Code Generation & Build", SubPhase: "Code Generation"
-   Step 3 → Phase: "Phase 2: Code Generation & Build", SubPhase: "Build & Deployment"
-   Step 4 → Phase: "Phase 3: Testing & Validation",   SubPhase: "Testing & Validation"
+   Step 1 → Phase: "Phase 1: Analysis, Planning & Code Generation", SubPhase: "Analysis, Planning & Code Generation"
+   Step 2 → Phase: "Phase 2: Build & Deployment",                   SubPhase: "Build & Deployment"
+   Step 3 → Phase: "Phase 3: Testing & Validation",                 SubPhase: "Testing & Validation"
 
 Return ONLY a valid JSON array — no markdown fences, no extra text:
 [
   {{
     "Step No.": "Step: 1",
-    "Phase": "Phase 1: Analysis & Planning",
-    "SubPhase": "Requirements Analysis",
+    "Phase": "Phase 1: Analysis, Planning & Code Generation",
+    "SubPhase": "Analysis, Planning & Code Generation",
     "Step Name": "...",
     "Description": "...",
     "Pre-Requisite": null,
     "Execution_Mode": "agent",
     "Tool_Chain": [],
-    "inferredSkills": ["..."]
+    "inferredSkills": ["code-analysis", "spec-generation", "..."]
   }},
   {{
     "Step No.": "Step: 2",
-    "Phase": "Phase 2: Code Generation & Build",
-    "SubPhase": "Code Generation",
+    "Phase": "Phase 2: Build & Deployment",
+    "SubPhase": "Build & Deployment",
     "Step Name": "...",
     "Description": "...",
     "Pre-Requisite": "Step: 1",
     "Execution_Mode": "agent",
     "Tool_Chain": [],
-    "inferredSkills": ["...", "..."]
-  }},
-  {{
-    "Step No.": "Step: 3",
-    "Phase": "Phase 2: Code Generation & Build",
-    "SubPhase": "Build & Deployment",
-    "Step Name": "...",
-    "Description": "...",
-    "Pre-Requisite": "Step: 2",
-    "Execution_Mode": "agent",
-    "Tool_Chain": [],
     "inferredSkills": ["docker-deploy", "containerisation"]
   }},
   {{
-    "Step No.": "Step: 4",
+    "Step No.": "Step: 3",
     "Phase": "Phase 3: Testing & Validation",
     "SubPhase": "Testing & Validation",
     "Step Name": "...",
     "Description": "...",
-    "Pre-Requisite": "Step: 3",
+    "Pre-Requisite": "Step: 2",
     "Execution_Mode": "agent",
     "Tool_Chain": [],
     "inferredSkills": ["deployment-validation"]

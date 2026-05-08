@@ -437,6 +437,41 @@ class JourneyBuilderService:
                     status_code=404, detail=f"Tenant not found: {tenant_id}"
                 )
 
+            # ── Codegen session routing ──────────────────────────────────────
+            # If an active codegen-unified-001 session exists for this
+            # conversation_id, this POST is a tool-response or approval signal
+            # from the extension.  Route the payload into the session Queue to
+            # unblock the suspended _call_codegen_endpoint coroutine, then return
+            # immediately without running the planning pipeline.
+            _conv_id = getattr(request, "conversation_id", None)
+            _gwp_tool_result = getattr(request, "gwp_tool_result", None)
+            if _conv_id and _gwp_tool_result:
+                from executor.genwizard_executor_service import _codegen_sessions
+                _session = _codegen_sessions.get(_conv_id)
+                if _session:
+                    _queue: asyncio.Queue = _session["queue"]
+                    _result_payload = _gwp_tool_result.get("result")
+                    _queue.put_nowait(_result_payload)
+                    logger.info(
+                        "[CODEGEN_SESSION] Routed gwp_tool_result for conversation_id=%s "
+                        "tool_call_id=%s pending=%s",
+                        _conv_id,
+                        _gwp_tool_result.get("tool_call_id"),
+                        _session.get("pending"),
+                    )
+                    # Yield a minimal acknowledgement so the extension's POST gets
+                    # a valid SSE response and the stream terminates cleanly.
+                    ack = {"type": "content", "content": ""}
+                    yield f"data: {json.dumps(ack)}\n\n"
+                    yield "data: [DONE]\n\n"
+                    return
+                else:
+                    logger.warning(
+                        "[CODEGEN_SESSION] gwp_tool_result received but no active session "
+                        "for conversation_id=%s — falling through to normal pipeline.",
+                        _conv_id,
+                    )
+
             # HITL: if there is an active Temporal workflow paused waiting for a step
             # approval signal, intercept this message and route it as a signal.
             # (Step selection is now handled inline at execution time via NLP, not via
@@ -1695,6 +1730,7 @@ class JourneyBuilderService:
                                                     _approval_wf_id,
                                                 )
                                             _exec_kwargs["task_type"] = getattr(_exec_guard_wf, "gwp_task_type", None)
+                                            _exec_kwargs["conversation_id"] = getattr(request, "conversation_id", None)
                                         async for (
                                             event_str
                                         ) in helper.execute_and_stream(**_exec_kwargs):

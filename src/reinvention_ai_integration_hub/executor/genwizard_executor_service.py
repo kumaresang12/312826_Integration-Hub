@@ -8,22 +8,33 @@ between the two without any structural changes.
 
 Pipeline agents
 ---------------
-Each step in a GWP plan is matched to one of the four GWP pipeline agents:
-
-    planner-gwp-001   →  POST  <base_url>/plan
-    codegen-gwp-002   →  POST  <base_url>/code/mock
-    builder-gwp-003   →  POST  <base_url>/build/mock
-    tester-gwp-004    →  POST  <base_url>/test/mock
+    codegen-unified-001  →  POST  <base_url>/codegen   (SSE — planning + codegen)
+    builder-gwp-003      →  POST  <base_url>/build/mock
+    tester-gwp-004       →  POST  <base_url>/test/mock
 
 The ``base_url`` and endpoint ``path`` are read at runtime from the agent's
-``runtime.http_config`` block that is embedded in the matching payload's
-``agentMetadata`` field.  When the real agent services are ready, simply
-populate the ``url`` / ``runtime.http_config.base_url`` fields on the four GWP
-agents in the agent registry — no code changes required.
+``runtime.http_config`` block embedded in the matching payload's
+``agentMetadata`` field.
 
-Until the real endpoints are live, ``_call_gwp_agent`` returns a structured
-stub response so the rest of the SSE streaming pipeline (step events, journey
-tracking, frontend rendering) can be exercised end-to-end.
+codegen-unified-001 session lifecycle
+--------------------------------------
+1. IH calls  POST /codegen  → agent opens a long-lived SSE session.
+2. Agent emits ``codegen_init`` / ``session`` → IH stores sessionId + asyncio.Queue
+   in the module-level ``_codegen_sessions`` registry keyed by conversation_id.
+3. Agent emits ``tool_request`` (e.g. get_file_tree, read_file) →
+     IH yields ``gwp_tool_request`` SSE downstream (stream stays open).
+     IH awaits the Queue.
+     Extension performs the action and sends a new POST /v1/chat/completions
+     with ``gwp_tool_result`` in the body.
+     JourneyBuilderService detects the active session, puts result into Queue.
+     IH resumes, POSTs result to  POST /sessions/{sessionId}/tool-response.
+4. Agent emits ``plan`` + ``awaitApproval`` →
+     IH yields ``gwp_plan`` + ``gwp_await_approval`` SSE downstream.
+     Same Queue mechanism for user approval via ``gwp_tool_result``.
+     IH POSTs to  POST /codegen/{sessionId}/approve  on resume.
+5. Agent emits ``file_generated`` → IH yields ``gwp_file_generated`` per file.
+6. Agent emits ``result`` / ``stream_end`` → IH yields ``gwp_codegen_output``,
+   removes the session from the registry.
 """
 
 from __future__ import annotations
@@ -62,11 +73,22 @@ logger = logging.getLogger(__name__)
 # Agent-ID → human-friendly role label (used in log / stub messages)
 # ---------------------------------------------------------------------------
 _GWP_AGENT_ROLES: dict[str, str] = {
-    "planner-gwp-001": "Planner",
-    "codegen-gwp-002": "CodeGen",
+    "codegen-gwp-unified-001": "CodegenUnified",
     "builder-gwp-003": "Builder",
     "tester-gwp-004": "Tester",
+    # Retired — kept for backwards-compat log messages if old payloads arrive
+    "planner-gwp-001": "Planner (retired)",
+    "codegen-gwp-002": "CodeGen (retired)",
 }
+
+# ---------------------------------------------------------------------------
+# Module-level codegen session registry
+# Primary index: conversation_id → session dict
+# Secondary index: codegen_id → conversation_id  (for direct approve endpoint)
+# Entries live until stream_end or error.
+# ---------------------------------------------------------------------------
+_codegen_sessions: dict[str, dict[str, Any]] = {}
+_codegen_id_to_conv: dict[str, str] = {}  # codegen_id → conversation_id
 
 
 class GenwizardExecutorService:
@@ -99,6 +121,7 @@ class GenwizardExecutorService:
         presigned_url: str | None = None,
         source_code: dict[str, str] | None = None,
         task_type: str | None = None,
+        conversation_id: str | None = None,
     ) -> AsyncIterator[str]:
         """
         Execute a GWP plan and stream SSE events.
@@ -124,6 +147,7 @@ class GenwizardExecutorService:
         """
         self._request_source_code = source_code  # stash for _call_gwp_agent
         self._task_type = task_type  # stash for _call_gwp_agent
+        self._conversation_id = conversation_id  # stash for _call_codegen_endpoint
         execution_id = execution_id or f"gwp-exec-{uuid.uuid4().hex[:12]}"
         start_time = time.time()
 
@@ -187,10 +211,29 @@ class GenwizardExecutorService:
 
             step_start = time.time()
             try:
-                output = await self._call_gwp_agent(
-                    step=step,
-                    execution_id=execution_id,
-                )
+                # codegen-gwp-unified-001 is a streaming async generator — yield its
+                # SSE events inline so gwp_plan / gwp_await_approval reach the
+                # extension *before* the coroutine suspends for approval.
+                agent_id_for_step = step.matched_agent_id or "unknown"
+                if agent_id_for_step == "codegen-gwp-unified-001":
+                    output = ""
+                    async for sse_chunk in self._call_codegen_stream(
+                        step=step,
+                        execution_id=execution_id,
+                    ):
+                        if isinstance(sse_chunk, str) and sse_chunk.startswith("data:"):
+                            yield sse_chunk
+                        else:
+                            output = sse_chunk  # final return value sentinel
+                else:
+                    self._pending_sse_events: list[str] = []
+                    output = await self._call_gwp_agent(
+                        step=step,
+                        execution_id=execution_id,
+                    )
+                    for pending_event in getattr(self, "_pending_sse_events", []):
+                        yield pending_event
+                    self._pending_sse_events = []
                 duration_ms = int((time.time() - step_start) * 1000)
                 result = StepResult(
                     step_id=step.step_id,
@@ -246,37 +289,6 @@ class GenwizardExecutorService:
                         import json as _json
                         yield (
                             f"data: {_json.dumps({'event': 'gwp_builder_output', 'data': builder_artifacts})}\n\n"
-                        )
-
-                # After codegen finishes, push generated files to the frontend
-                # so the VSCode extension can save them to the workspace.
-                if agent_id == "codegen-gwp-002":
-                    codegen_artifacts = getattr(self, "_codegen_artifacts", None)
-                    if codegen_artifacts:
-                        logger.info(
-                            "[GWP_EXECUTOR][CodeGen] Emitting gwp_codegen_output — files=%s",
-                            list(codegen_artifacts["files"].keys()),
-                        )
-                        import json as _json
-                        yield (
-                            f"data: {_json.dumps({'event': 'gwp_codegen_output', 'data': codegen_artifacts})}\n\n"
-                        )
-
-                # After the planner finishes, push its artifacts to the frontend
-                # so the UI can save the migration-plan.md and spec files.
-                if agent_id == "planner-gwp-001":
-                    artifacts = getattr(self, "_planner_artifacts", None)
-                    if artifacts:
-                        spec_file_names = list(artifacts["specFiles"].keys())
-                        logger.info(
-                            "[GWP_EXECUTOR][Planner] Emitting gwp_planner_output — "
-                            "markdown=%d chars, specFiles=%s",
-                            len(artifacts["markdown"]),
-                            spec_file_names,
-                        )
-                        import json as _json
-                        yield (
-                            f"data: {_json.dumps({'event': 'gwp_planner_output', 'data': artifacts})}\n\n"
                         )
             except Exception as exc:
                 duration_ms = int((time.time() - step_start) * 1000)
@@ -361,20 +373,9 @@ class GenwizardExecutorService:
           2. ``step.agent_metadata["url"]`` (top-level agent URL fallback)
           3. Stub — returns a placeholder when neither is configured.
 
-        Request body varies by agent role:
-
-        **planner-gwp-001** (POST /plan):
-            { "prompt": "<step description>", "files": <optional dict> }
-            Headers: Content-Type: application/json, X-API-Key: <key>
-            Response: SSE stream — collects all events; returns final 'result'
-                      event data as a JSON string, or accumulated 'plan' content.
-
-        **codegen-gwp-002, builder-gwp-003, tester-gwp-004**:
-            Same shape; endpoints and fields differ per agent — extend here once
-            those backends are live.
-
-        TODO: Plumb step output (e.g. MigrationPlan from planner) as input to the
-        next step once the full pipeline is wired.
+        codegen-unified-001  →  _call_codegen_endpoint  (bidirectional SSE session)
+        builder-gwp-003      →  _call_builder_mock
+        tester-gwp-004       →  _call_tester_mock
         """
         agent_id = step.matched_agent_id or "unknown"
         agent_meta = step.agent_metadata or {}
@@ -382,9 +383,6 @@ class GenwizardExecutorService:
         http_cfg = runtime.get("http_config") or {}
 
         base_url: str | None = http_cfg.get("base_url") or agent_meta.get("url")
-        exec_path: str = (
-            (http_cfg.get("endpoints") or {}).get("execute", {}).get("path") or "/execute"
-        )
 
         # Build headers — merge config headers, always set Content-Type
         headers: dict = {
@@ -393,44 +391,18 @@ class GenwizardExecutorService:
                if k.lower() != "content-type"},
         }
 
-        # Build request body per agent contract
-        prompt = step.description or step.name
-        payload: dict = {"prompt": prompt}
-
-        # planner-gwp-001: include files map — priority order:
-        #   1. source_code from the incoming chat request (sent by frontend)
-        #   2. source_files carried in agent/step metadata
-        if agent_id == "planner-gwp-001":
-            source_files = (
-                getattr(self, "_request_source_code", None)
-                or agent_meta.get("source_files")
-                or (step.metadata.get("source_files") if hasattr(step, "metadata") else None)
-            )
-            if source_files:
-                payload["files"] = source_files
-                logger.info(
-                    "[GWP_EXECUTOR][Planner] Attaching %d source file(s) to /plan request: %s",
-                    len(source_files),
-                    list(source_files.keys()),
-                )
-
         if not base_url:
-            # ── STUB: real endpoint not yet configured ───────────────────────
             logger.info(
                 "[GWP_EXECUTOR] No endpoint configured for agent %s (step %s) — "
-                "returning stub response. Register the agent's runtime.http_config "
-                "to enable real execution.",
+                "returning stub response.",
                 agent_id,
                 step.step_id,
             )
             return self._stub_response(step, agent_id)
 
-        # ── REAL HTTP CALL ───────────────────────────────────────────────────
-        endpoint = base_url.rstrip("/") + exec_path
         logger.info(
-            "[GWP_EXECUTOR] Calling agent %s at %s for step %s",
+            "[GWP_EXECUTOR] Calling agent %s for step %s",
             agent_id,
-            endpoint,
             step.step_id,
         )
 
@@ -439,26 +411,61 @@ class GenwizardExecutorService:
 
             timeout = http_cfg.get("timeout", 300)
 
-            # The planner backend streams SSE — collect all events and return the
-            # final result or accumulated plan content.
-            if agent_id == "planner-gwp-001":
-                return await self._call_planner_sse(endpoint, payload, headers, timeout, step)
+            # ── codegen-gwp-unified-001: bidirectional SSE session ───────────────
+            if agent_id == "codegen-gwp-unified-001":
+                exec_path = (
+                    (http_cfg.get("endpoints") or {}).get("execute", {}).get("path")
+                    or "/codegen"
+                )
+                endpoint = base_url.rstrip("/") + exec_path
+                logger.info(
+                    "[GWP_EXECUTOR][CodegenUnified] Opening SSE session at %s", endpoint
+                )
+                # Drain the generator and return the final output string.
+                # (The streaming path in execute_and_stream yields chunks inline.)
+                output = ""
+                async for chunk in self._call_codegen_stream(
+                    step=step,
+                    execution_id=execution_id,
+                    endpoint=endpoint,
+                    base_url=base_url,
+                    http_cfg=http_cfg,
+                    headers=headers,
+                    timeout=timeout,
+                ):
+                    if not chunk.startswith("data:"):
+                        output = chunk
+                return output
 
-            # codegen-gwp-002 uses a mock SSE endpoint — call with hardcoded plan payload
-            if agent_id == "codegen-gwp-002":
-                return await self._call_codegen_mock(endpoint, headers, timeout, step)
+            exec_path: str = (
+                (http_cfg.get("endpoints") or {}).get("execute", {}).get("path") or "/execute"
+            )
+            endpoint = base_url.rstrip("/") + exec_path
 
-            # builder-gwp-003 uses a mock SSE endpoint — call with hardcoded build payload
+            # builder-gwp-003 uses a mock SSE endpoint
             if agent_id == "builder-gwp-003":
                 return await self._call_builder_mock(endpoint, headers, timeout, step)
 
-            # tester-gwp-004 uses a mock SSE endpoint — call with hardcoded test payload
+            # tester-gwp-004 uses a mock SSE endpoint
             if agent_id == "tester-gwp-004":
                 return await self._call_tester_mock(endpoint, headers, timeout, step)
 
+            # Retired agents — should not be matched anymore but guard defensively
+            if agent_id in ("planner-gwp-001", "codegen-gwp-002"):
+                logger.warning(
+                    "[GWP_EXECUTOR] Retired agent %s matched for step %s — "
+                    "returning stub. Update agent registry to use codegen-unified-001.",
+                    agent_id,
+                    step.step_id,
+                )
+                return self._stub_response(step, agent_id)
+
             # Generic JSON POST for other GWP agents
             async with httpx.AsyncClient(timeout=timeout) as client:
-                response = await client.post(endpoint, json=payload, headers=headers)
+                prompt = step.description or step.name
+                response = await client.post(
+                    endpoint, json={"prompt": prompt}, headers=headers
+                )
                 response.raise_for_status()
                 data = response.json()
 
@@ -469,8 +476,6 @@ class GenwizardExecutorService:
             return str(data)
 
         except Exception as exc:
-            # If the agent endpoint is simply not reachable (service not yet running),
-            # fall back to a stub response so the pipeline can continue.
             try:
                 import httpx as _httpx
                 _is_connect_err = isinstance(exc, _httpx.ConnectError)
@@ -479,212 +484,421 @@ class GenwizardExecutorService:
 
             if _is_connect_err:
                 logger.warning(
-                    "[GWP_EXECUTOR] Agent %s at %s is unreachable for step %s — "
-                    "falling back to stub response. Start the agent service to enable real execution.",
+                    "[GWP_EXECUTOR] Agent %s is unreachable for step %s — "
+                    "falling back to stub response.",
                     agent_id,
-                    endpoint,
                     step.step_id,
                 )
                 return self._stub_response(step, agent_id)
 
             logger.error(
-                "[GWP_EXECUTOR] HTTP call to %s failed for step %s: %s",
-                endpoint,
+                "[GWP_EXECUTOR] HTTP call failed for step %s (agent=%s): %s",
                 step.step_id,
+                agent_id,
                 exc,
             )
             raise
 
-    async def _call_planner_sse(
+    async def _call_codegen_stream(
         self,
-        endpoint: str,
-        payload: dict,
-        headers: dict,
-        timeout: int,
         step: NormalizedStep,
-    ) -> str:
+        execution_id: str,
+        endpoint: str | None = None,
+        base_url: str | None = None,
+        http_cfg: dict | None = None,
+        headers: dict | None = None,
+        timeout: int = 600,
+    ) -> AsyncIterator[str]:
         """
-        POST to the planner's SSE endpoint (POST /plan) and collect the stream.
+        Async generator for the unified /codegen SSE endpoint.
 
-        The planner backend emits newline-delimited ``data: {...}`` SSE events:
-        - ``thinking`` / ``status`` / ``plan``  — progress / intermediate content
-        - ``result``  — final structured payload: { type, data: MigrationPlan }
-        - ``stream_end`` — terminal event; loop exits
+        Yields SSE strings (``data: {...}\\n\\n``) immediately as they are
+        produced — including gwp_plan and gwp_await_approval — so
+        execute_and_stream can relay them to the extension before suspending
+        on the approval queue.
 
-        Returns the MigrationPlan JSON string from the ``result`` event, or falls
-        back to concatenated ``plan`` content if no result event was received.
+        Yields a final non-SSE string as the return value sentinel
+        (the JSON result from the agent).
+
+        The agent emits a sequence of SSE events that IH relays downstream via
+        the still-open /v1/chat/completions/stream response:
+
+        codegen_init / session  → store sessionId in _codegen_sessions
+        tool_request            → yield gwp_tool_request SSE, await Queue for
+                                  extension response, POST tool-response to agent
+        plan + awaitApproval    → yield gwp_plan + gwp_await_approval SSE,
+                                  await Queue for user approval, POST approve to agent
+        file_generated          → yield gwp_file_generated SSE per file
+        result / stream_end     → yield gwp_codegen_output, clean up session
+
+        The Queue is populated by JourneyBuilderService when the extension sends
+        a new POST /v1/chat/completions with gwp_tool_result in the body.
         """
         import httpx
 
-        plan_content_parts: list[str] = []
-        result_data: dict | None = None
-
-        logger.info("[GWP_EXECUTOR][Planner] Opening SSE stream at %s", endpoint)
-        logger.debug(
-            "[GWP_EXECUTOR][Planner] POST request — url=%s headers=%s payload=%s",
-            endpoint,
-            json.dumps({k: ("***" if k.lower() in ("x-api-key", "authorization") else v) for k, v in headers.items()}),
-            json.dumps(payload),
-        )
-
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            async with client.stream("POST", endpoint, json=payload, headers=headers) as response:
-                response.raise_for_status()
-                async for raw_line in response.aiter_lines():
-                    line = raw_line.strip()
-                    if not line or not line.startswith("data:"):
-                        continue
-                    try:
-                        event = json.loads(line[len("data:"):].strip())
-                    except Exception:
-                        continue
-
-                    event_type = event.get("type", "")
-                    content = event.get("content") or ""
-
-                    if event_type in ("thinking", "status"):
-                        logger.debug("[GWP_EXECUTOR][Planner] %s: %s", event_type, content[:120])
-
-                    elif event_type == "plan":
-                        logger.info("[GWP_EXECUTOR][Planner] plan event received (%d chars)", len(content))
-                        plan_content_parts.append(content)
-
-                    elif event_type == "result":
-                        result_data = event.get("data") or event
-                        logger.info("[GWP_EXECUTOR][Planner] result event received")
-
-                        # Extract artifacts to send to the frontend after step completion
-                        _d = result_data if isinstance(result_data, dict) else {}
-                        _plan = _d.get("plan") or {}
-                        self._planner_artifacts: dict = {
-                            "markdown":   _d.get("markdown") or "",
-                            "specFiles":  _d.get("specFiles") or {},
-                            "plan": {
-                                "sourceLanguage": _plan.get("sourceLanguage"),
-                                "targetLanguage": _plan.get("targetLanguage"),
-                                "framework":      _plan.get("framework"),
-                                "deployMode":     _plan.get("deployMode"),
-                                "buildCommand":   _plan.get("buildCommand"),
-                                "runCommand":     _plan.get("runCommand"),
-                                "files":          _plan.get("files") or [],
-                                "steps":          _plan.get("steps") or [],
-                            },
-                        }
-                        logger.info(
-                            "[GWP_EXECUTOR][Planner] artifacts extracted — "
-                            "markdown=%d chars, specFiles=%d, plan.files=%d",
-                            len(self._planner_artifacts["markdown"]),
-                            len(self._planner_artifacts["specFiles"]),
-                            len(self._planner_artifacts["plan"]["files"]),
-                        )
-
-                    elif event_type == "error":
-                        raise RuntimeError(f"Planner agent error: {content}")
-
-                    elif event_type == "stream_end":
-                        logger.info("[GWP_EXECUTOR][Planner] stream_end received — done")
-                        break
-
-        if result_data:
-            return json.dumps(result_data)
-        if plan_content_parts:
-            return "\n".join(plan_content_parts)
-        return self._stub_response(step, step.matched_agent_id or "planner-gwp-001")
-
-    async def _call_codegen_mock(
-        self,
-        endpoint: str,
-        headers: dict,
-        timeout: int,
-        step: NormalizedStep,
-    ) -> str:
-        """
-        POST to the codegen mock SSE endpoint (POST /code/mock) with a hardcoded
-        COBOL-to-Python migration plan and collect the streamed response.
-        """
-        import httpx
-
-        # Hardcoded mock payload — mirrors the curl command for the mock endpoint
-        mock_payload: dict = {
-            "plan": {
-                "sourceLanguage": "cobol",
-                "targetLanguage": "python",
-                "deployMode": "none",
-                "steps": [],
-                "files": [
-                    {
-                        "sourcePath": "hello.cbl",
-                        "targetPath": "hello.py",
-                        "action": "convert",
-                    }
-                ],
+        # Resolve connection params from step metadata if not passed directly
+        if base_url is None or http_cfg is None or headers is None:
+            agent_meta = step.agent_metadata or {}
+            runtime = agent_meta.get("runtime") or {}
+            _http_cfg = runtime.get("http_config") or {}
+            _base_url = _http_cfg.get("base_url") or agent_meta.get("url") or "http://localhost:6001"
+            _headers: dict = {
+                "Content-Type": "application/json",
+                **{k: v for k, v in (_http_cfg.get("headers") or {}).items()
+                   if k.lower() != "content-type"},
             }
-        }
+            _timeout = _http_cfg.get("timeout", 600)
+            _exec_path = (
+                (_http_cfg.get("endpoints") or {}).get("execute", {}).get("path") or "/codegen"
+            )
+            _endpoint = _base_url.rstrip("/") + _exec_path
+            base_url = base_url or _base_url
+            http_cfg = http_cfg or _http_cfg
+            headers = headers or _headers
+            timeout = _timeout
+            endpoint = endpoint or _endpoint
+
+        conversation_id = getattr(self, "_conversation_id", None)
+        codegen_id: str | None = None          # from codegen_init event
+        agent_session_id: str | None = None    # from session event
+        session_token: str | None = None       # from session event (X-Session-Token)
+        tool_response_url_path: str | None = None  # from session event
+        result_data: dict | None = None
+        all_generated_files: dict[str, str] = {}
+
+        # /codegen accepts: prompt, task_type, concurrency, allowRunCommand
+        # It does NOT use a `files` field — file access happens via RemoteSession tool RPCs
+        prompt = step.description or step.name
+        source_files: dict[str, str] = getattr(self, "_request_source_code", None) or {}
+        task_type = getattr(self, "_task_type", None)
+        payload: dict = {"prompt": prompt, "concurrency": 2}
+        if task_type:
+            payload["task_type"] = task_type
 
         logger.info(
-            "[GWP_EXECUTOR][CodeGen] Opening mock SSE stream at %s", endpoint
-        )
-        logger.debug(
-            "[GWP_EXECUTOR][CodeGen] POST request — url=%s payload=%s",
-            endpoint,
-            json.dumps(mock_payload),
+            "[GWP_EXECUTOR][CodegenUnified] Attaching %d source file(s): %s",
+            len(source_files), list(source_files.keys()),
         )
 
-        content_parts: list[str] = []
-        result_data: dict | None = None
-
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            async with client.stream(
-                "POST", endpoint, json=mock_payload, headers=headers
-            ) as response:
-                response.raise_for_status()
-                async for raw_line in response.aiter_lines():
-                    line = raw_line.strip()
-                    if not line:
+        # ── Helper: serve tool requests from source_files ──────────────────────
+        def serve_tool_locally(name: str, args: dict) -> tuple[bool, str]:
+            """Answer RemoteSession tool RPCs from the in-memory source_files map."""
+            if name == "get_file_tree":
+                tree = "\n".join(sorted(source_files.keys())) if source_files else "(empty)"
+                return True, tree
+            elif name == "read_file":
+                fpath = args.get("path", "")
+                content = source_files.get(fpath)
+                if content is None:
+                    return False, f"File not found in source: {fpath}"
+                return True, content
+            elif name == "analyze_file":
+                fpath = args.get("path", "")
+                content = source_files.get(fpath)
+                if content is None:
+                    return False, f"File not found: {fpath}"
+                return True, content  # agent has its own parser server-side
+            elif name == "list_directory":
+                dir_req = args.get("path", ".").rstrip("/")
+                prefix = "" if dir_req == "." else dir_req + "/"
+                seen: set = set()
+                lines = []
+                for fp in source_files:
+                    if prefix and not fp.startswith(prefix):
                         continue
-                    # Handle plain text lines (non-SSE mock responses)
-                    if not line.startswith("data:"):
-                        content_parts.append(line)
+                    rest = fp[len(prefix):]
+                    if not rest:
                         continue
-                    try:
-                        event = json.loads(line[len("data:"):].strip())
-                    except Exception:
-                        content_parts.append(line[len("data:"):].strip())
-                        continue
+                    slash = rest.find("/")
+                    part = rest if slash == -1 else rest[:slash]
+                    if part and part not in seen:
+                        seen.add(part)
+                        lines.append(f"[file] {part}" if slash == -1 else f"[dir]  {part}")
+                return True, "\n".join(lines) if lines else "(empty directory)"
+            elif name == "search_files":
+                pattern = args.get("pattern", "").lower()
+                matches = [p for p in source_files if pattern in p.lower()]
+                return True, "\n".join(matches) if matches else "No matching files found."
+            else:
+                return False, f"Tool '{name}' not supported by IH remote session"
 
-                    event_type = event.get("type", "")
-                    content = event.get("content") or ""
+        # Register a Queue for approval responses from the extension
+        approval_queue: asyncio.Queue = asyncio.Queue()
+        if conversation_id:
+            _codegen_sessions[conversation_id] = {
+                "agent_session_id": None,
+                "base_url": base_url,
+                "headers": headers,
+                "queue": approval_queue,
+                "pending": None,
+            }
+            logger.info(
+                "[GWP_EXECUTOR][CodegenUnified] Session registered for conversation_id=%s",
+                conversation_id,
+            )
 
-                    if event_type in ("thinking", "status"):
-                        logger.debug(
-                            "[GWP_EXECUTOR][CodeGen] %s: %s", event_type, content[:120]
-                        )
-                    elif event_type in ("result", "output"):
-                        result_data = event.get("data") or event
-                        logger.info("[GWP_EXECUTOR][CodeGen] result event received")
-                        # Stash generated files for emission to the frontend
-                        codegen_files = event.get("files") or (result_data.get("files") if isinstance(result_data, dict) else None)
-                        if codegen_files:
-                            self._codegen_artifacts: dict = {"files": codegen_files}
+        logger.info("[GWP_EXECUTOR][CodegenUnified] Opening SSE stream at %s", endpoint)
+        logger.debug("[GWP_EXECUTOR][CodegenUnified] POST payload: %s", payload)
+
+        try:
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                async with client.stream(
+                    "POST", endpoint, json=payload, headers=headers
+                ) as response:
+                    response.raise_for_status()
+
+                    # Track the SSE `event:` line type separately from data JSON
+                    current_sse_type: str = ""
+
+                    async for raw_line in response.aiter_lines():
+                        line = raw_line.strip()
+
+                        if not line:
+                            # Blank line = end of SSE event block
+                            current_sse_type = ""
+                            continue
+
+                        if line.startswith("event:"):
+                            current_sse_type = line[len("event:"):].strip()
+                            continue
+
+                        if not line.startswith("data:"):
+                            continue
+
+                        try:
+                            event = json.loads(line[len("data:"):].strip())
+                        except Exception:
+                            continue
+
+                        # Prefer SSE `event:` line type; fall back to data["type"]
+                        event_type = current_sse_type or event.get("type") or ""
+
+                        # ── codegen_init ─────────────────────────────────────────
+                        if event_type == "codegen_init":
+                            codegen_id = event.get("codegenId") or event.get("codegen_id")
                             logger.info(
-                                "[GWP_EXECUTOR][CodeGen] %d generated file(s) captured: %s",
-                                len(codegen_files),
-                                list(codegen_files.keys()),
+                                "[GWP_EXECUTOR][CodegenUnified] codegen_init: codegenId=%s",
+                                codegen_id,
                             )
-                    elif event_type == "error":
-                        raise RuntimeError(f"CodeGen mock agent error: {content}")
-                    elif event_type == "stream_end":
-                        logger.info("[GWP_EXECUTOR][CodeGen] stream_end received — done")
-                        break
-                    else:
-                        if content:
-                            content_parts.append(content)
+                            # Register secondary index so the approve endpoint can
+                            # find the session by codegen_id without needing conv id.
+                            if codegen_id and conversation_id:
+                                _codegen_id_to_conv[codegen_id] = conversation_id
+                            import json as _json
+                            yield f"data: {_json.dumps({'event': 'gwp_codegen_init', 'data': {'codegen_id': codegen_id}})}\n\n"
 
+                        # ── session ───────────────────────────────────────────────
+                        elif event_type == "session":
+                            agent_session_id = event.get("sessionId") or event.get("session_id")
+                            session_token = event.get("sessionToken") or event.get("session_token")
+                            tool_response_url_path = event.get("toolResponseUrl") or event.get("tool_response_url")
+                            if conversation_id and agent_session_id:
+                                _codegen_sessions[conversation_id]["agent_session_id"] = agent_session_id
+                            logger.info(
+                                "[GWP_EXECUTOR][CodegenUnified] session established: sessionId=%s",
+                                agent_session_id,
+                            )
+
+                        # ── tool_request ──────────────────────────────────────────
+                        # SSE data: { requestId, name, args }  (no "type" field)
+                        elif event_type == "tool_request":
+                            request_id = event.get("requestId") or event.get("request_id") or ""
+                            tool_name = event.get("name") or event.get("tool_name") or ""
+                            args = event.get("args") or {}
+
+                            logger.info(
+                                "[GWP_EXECUTOR][CodegenUnified] tool_request: tool=%s requestId=%s",
+                                tool_name, request_id,
+                            )
+
+                            ok, result_str = serve_tool_locally(tool_name, args)
+
+                            if agent_session_id and session_token:
+                                tool_resp_path = (
+                                    tool_response_url_path
+                                    or f"/sessions/{agent_session_id}/tool-response"
+                                )
+                                tool_resp_url = base_url.rstrip("/") + tool_resp_path
+                                tool_resp_headers = {**headers, "X-Session-Token": session_token}
+                                try:
+                                    async with httpx.AsyncClient(timeout=30) as relay:
+                                        tr = await relay.post(
+                                            tool_resp_url,
+                                            json={"requestId": request_id, "ok": ok, "result": result_str},
+                                            headers=tool_resp_headers,
+                                        )
+                                        tr.raise_for_status()
+                                    logger.info(
+                                        "[GWP_EXECUTOR][CodegenUnified] Tool response sent: tool=%s ok=%s",
+                                        tool_name, ok,
+                                    )
+                                except Exception as _tr_err:
+                                    logger.warning(
+                                        "[GWP_EXECUTOR][CodegenUnified] Failed to send tool response: %s",
+                                        _tr_err,
+                                    )
+                            else:
+                                logger.warning(
+                                    "[GWP_EXECUTOR][CodegenUnified] Cannot send tool response — "
+                                    "session not established yet (requestId=%s)", request_id,
+                                )
+
+                        # ── plan ──────────────────────────────────────────────────
+                        elif event_type == "plan":
+                            plan_data = event.get("data") or {}
+                            markdown = plan_data.get("markdown") if isinstance(plan_data, dict) else ""
+                            plan_obj = plan_data.get("plan") if isinstance(plan_data, dict) else {}
+                            spec_files = plan_data.get("specFiles") if isinstance(plan_data, dict) else {}
+                            if not isinstance(spec_files, dict):
+                                spec_files = {}
+                            logger.info(
+                                "[GWP_EXECUTOR][CodegenUnified] plan event (%d chars markdown, %d spec files)",
+                                len(markdown or ""), len(spec_files),
+                            )
+                            import json as _json
+                            yield f"data: {_json.dumps({'event': 'gwp_plan', 'data': {'markdown': markdown, 'plan': plan_obj, 'specFiles': spec_files}})}\n\n"
+
+                        # ── awaitApproval ─────────────────────────────────────────
+                        elif event_type == "awaitApproval":
+                            approve_url_path = (
+                                event.get("approveUrl")
+                                or (f"/codegen/{codegen_id}/approve" if codegen_id else None)
+                            )
+                            logger.info(
+                                "[GWP_EXECUTOR][CodegenUnified] awaitApproval (approveUrl=%s)",
+                                approve_url_path,
+                            )
+
+                            if conversation_id and conversation_id in _codegen_sessions:
+                                _codegen_sessions[conversation_id]["pending"] = "approval"
+
+                            import json as _json
+                            # Yield IMMEDIATELY so the extension sees it before we block
+                            yield f"data: {_json.dumps({'event': 'gwp_await_approval', 'data': {'codegen_id': codegen_id}})}\n\n"
+
+                            # Suspend until extension sends approval via gwp_tool_result POST.
+                            # Send SSE keep-alive pings every 20 seconds so load-balancers /
+                            # proxies do not drop the idle connection before the user clicks
+                            # Approve (which may take several minutes).
+                            logger.info("[GWP_EXECUTOR][CodegenUnified] Awaiting user approval...")
+                            _KEEPALIVE_INTERVAL = 20  # seconds
+                            while True:
+                                try:
+                                    _ = await asyncio.wait_for(
+                                        approval_queue.get(),
+                                        timeout=_KEEPALIVE_INTERVAL,
+                                    )
+                                    break  # approval received
+                                except asyncio.TimeoutError:
+                                    # Send an SSE comment — clients ignore it but it
+                                    # prevents the TCP connection from being torn down.
+                                    yield ": keepalive\n\n"
+                                    logger.debug(
+                                        "[GWP_EXECUTOR][CodegenUnified] Sent keepalive ping (still awaiting approval)"
+                                    )
+                            logger.info("[GWP_EXECUTOR][CodegenUnified] Approval received — forwarding")
+
+                            if conversation_id and conversation_id in _codegen_sessions:
+                                _codegen_sessions[conversation_id]["pending"] = None
+
+                            if approve_url_path:
+                                approve_url = base_url.rstrip("/") + approve_url_path
+                                try:
+                                    async with httpx.AsyncClient(timeout=30) as relay:
+                                        ar = await relay.post(
+                                            approve_url,
+                                            json={"approved": True},
+                                            headers=headers,
+                                        )
+                                        ar.raise_for_status()
+                                    logger.info(
+                                        "[GWP_EXECUTOR][CodegenUnified] Approval forwarded to %s",
+                                        approve_url,
+                                    )
+                                except Exception as _ap_err:
+                                    logger.warning(
+                                        "[GWP_EXECUTOR][CodegenUnified] Failed to forward approval: %s",
+                                        _ap_err,
+                                    )
+
+                        # ── file_generated ────────────────────────────────────────
+                        # Note: file contents are NOT in this event (only path+size)
+                        # Full contents arrive in the final `result` event's `files` map
+                        elif event_type == "file_generated":
+                            file_path = event.get("path") or ""
+                            file_size = event.get("size")
+                            if file_path:
+                                all_generated_files.setdefault(file_path, "")
+                            logger.info(
+                                "[GWP_EXECUTOR][CodegenUnified] file_generated: %s (%s bytes)",
+                                file_path, file_size,
+                            )
+                            import json as _json
+                            yield f"data: {_json.dumps({'event': 'gwp_file_generated', 'data': {'path': file_path, 'size': file_size}})}\n\n"
+
+                        # ── result ────────────────────────────────────────────────
+                        elif event_type == "result":
+                            result_data = event if isinstance(event, dict) else {}
+                            status = result_data.get("status", "unknown")
+                            files_map = result_data.get("files") or {}
+                            logger.info(
+                                "[GWP_EXECUTOR][CodegenUnified] result: status=%s files=%d",
+                                status, len(files_map),
+                            )
+                            # Merge full file contents from result payload
+                            for fp, fc in files_map.items():
+                                all_generated_files[fp] = fc if isinstance(fc, str) else ""
+
+                        # ── stream_end ────────────────────────────────────────────
+                        elif event_type == "stream_end":
+                            logger.info("[GWP_EXECUTOR][CodegenUnified] stream_end — done")
+                            break
+
+                        # ── error ─────────────────────────────────────────────────
+                        elif event_type == "error":
+                            err_msg = event.get("content") or event.get("error") or "unknown error"
+                            raise RuntimeError(f"Codegen agent error: {err_msg}")
+
+        finally:
+            if all_generated_files:
+                self._codegen_artifacts: dict = {"files": all_generated_files}
+                logger.info(
+                    "[GWP_EXECUTOR][CodegenUnified] %d generated file(s): %s",
+                    len(all_generated_files), list(all_generated_files.keys()),
+                )
+                import json as _json
+                # Send full path→content map so the extension can write files to disk.
+                yield f"data: {_json.dumps({'event': 'gwp_codegen_output', 'data': {'files': all_generated_files}})}\n\n"
+
+            if conversation_id and conversation_id in _codegen_sessions:
+                del _codegen_sessions[conversation_id]
+                # Clean up secondary codegen_id index
+                stale_keys = [k for k, v in _codegen_id_to_conv.items() if v == conversation_id]
+                for k in stale_keys:
+                    del _codegen_id_to_conv[k]
+                logger.info(
+                    "[GWP_EXECUTOR][CodegenUnified] Session removed for conversation_id=%s",
+                    conversation_id,
+                )
+
+        # Final sentinel yield (non-SSE string) — consumed by execute_and_stream
+        # and _call_gwp_agent as the "return value"
         if result_data:
-            return json.dumps(result_data)
-        if content_parts:
-            return "\n".join(content_parts)
-        return self._stub_response(step, step.matched_agent_id or "codegen-gwp-002")
+            yield json.dumps(result_data)
+        elif all_generated_files:
+            yield json.dumps({"files": list(all_generated_files.keys())})
+        else:
+            yield self._stub_response(step, "codegen-unified-001")
+
+    async def _call_planner_sse(self, *args, **kwargs) -> str:
+        """Retired — superseded by _call_codegen_stream via codegen-unified-001."""
+        logger.warning("[GWP_EXECUTOR] _call_planner_sse called — this path is retired.")
+        return "[RETIRED] planner-gwp-001 has been replaced by codegen-unified-001."
+
+    async def _call_codegen_mock(self, *args, **kwargs) -> str:
+        """Retired — superseded by _call_codegen_stream via codegen-unified-001."""
+        logger.warning("[GWP_EXECUTOR] _call_codegen_mock called — this path is retired.")
+        return "[RETIRED] codegen-gwp-002 has been replaced by codegen-unified-001."
 
     async def _call_builder_mock(
         self,

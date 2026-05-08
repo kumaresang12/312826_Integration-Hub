@@ -2004,10 +2004,10 @@
       "pipeline_group": "gen-wizard-proxy-pipeline",
       "pipeline_role": "planner"
     },
-    "status": "active",
+    "status": "inactive",
     "registered_at": "2026-04-27T10:00:00.000000+00:00",
     "last_executed_at": null,
-    "is_active": true
+    "is_active": false
   },
   {
     "agent_id": "codegen-gwp-002",
@@ -2240,8 +2240,146 @@
       "pipeline_group": "gen-wizard-proxy-pipeline",
       "pipeline_role": "codegen"
     },
-    "status": "active",
+    "status": "inactive",
     "registered_at": "2026-04-27T10:00:00.000000+00:00",
+    "last_executed_at": null,
+    "is_active": false
+  },
+  {
+    "agent_id": "codegen-gwp-unified-001",
+    "agent_name": "CodegenUnified",
+    "display_name": "Codegen",
+    "agent_type": "specialist",
+    "provider": "internal",
+    "namespace": "gen_wizard_proxy",
+    "url": "http://localhost:6001/codegen",
+    "protocol_version": "1.0",
+    "agent_card": {
+      "name": "Codegen",
+      "description": "Unified GenWizardProxy agent that combines planning and code generation in a single long-lived SSE session. Analyses the source codebase, produces a migration/generation plan, requests user approval, then generates all output files. Replaces the separate planner-gwp-001 and codegen-gwp-002 agents.",
+      "provider": "Internal",
+      "url": "http://localhost:6001/codegen",
+      "version": "1.0.0",
+      "documentationUrl": "http://localhost:6001/docs",
+      "capabilities": {
+        "streaming": true,
+        "pushNotifications": false,
+        "stateTransitionHistory": true
+      },
+      "authentication": {
+        "schemes": ["Bearer"]
+      },
+      "skills": [
+        {
+          "id": "code-analysis",
+          "name": "Code Analysis & Dependency Mapping",
+          "description": "Analyses the existing codebase to produce a structured inventory of modules, dependencies, and risk areas.",
+          "inputModes": ["text", "file"],
+          "outputModes": ["file"]
+        },
+        {
+          "id": "migration-planning",
+          "name": "Migration & Evolution Planning",
+          "description": "Produces a detailed migration or evolution strategy with phased approach and technology decisions.",
+          "inputModes": ["text", "file"],
+          "outputModes": ["file"]
+        },
+        {
+          "id": "code-generation",
+          "name": "Code Generation",
+          "description": "Generates the full migrated or greenfield codebase after plan approval.",
+          "inputModes": ["text", "file"],
+          "outputModes": ["file"]
+        }
+      ]
+    },
+    "runtime": {
+      "type": "http",
+      "protocol": "http",
+      "http_config": {
+        "base_url": "http://localhost:6001",
+        "endpoints": {
+          "execute": {
+            "path": "/codegen"
+          },
+          "tool_response": {
+            "path": "/sessions/{session_id}/tool-response"
+          },
+          "approve": {
+            "path": "/codegen/{session_id}/approve"
+          }
+        },
+        "http_method": "POST",
+        "headers": {
+          "Content-Type": "application/json",
+          "Accept": "text/event-stream",
+          "X-API-Key": "secret123"
+        },
+        "timeout": 600
+      },
+      "input_schema": {
+        "prompt": { "type": "string", "required": true },
+        "files": { "type": "object", "required": false },
+        "task_type": { "type": "string", "required": false }
+      },
+      "output_schema": {
+        "sse_events": [
+          "codegen_init", "session", "tool_request", "plan",
+          "awaitApproval", "file_generated", "result", "stream_end"
+        ]
+      }
+    },
+    "skills": [
+      {
+        "id": "code-analysis",
+        "name": "Code Analysis & Dependency Mapping",
+        "description": "Analyses existing source code to map modules, dependencies, and risk areas.",
+        "category": "planning",
+        "proficiency_level": "expert"
+      },
+      {
+        "id": "migration-planning",
+        "name": "Migration & Evolution Planning",
+        "description": "Produces detailed migration or evolution strategy documents.",
+        "category": "planning",
+        "proficiency_level": "expert"
+      },
+      {
+        "id": "spec-generation",
+        "name": "Specification Document Generation",
+        "description": "Generates structured specs.md artefacts for architecture, API contract, and data model.",
+        "category": "planning",
+        "proficiency_level": "expert"
+      },
+      {
+        "id": "code-generation",
+        "name": "Code Generation",
+        "description": "Generates a new or migrated codebase after plan approval.",
+        "category": "engineering",
+        "proficiency_level": "expert"
+      },
+      {
+        "id": "code-migration",
+        "name": "Code Migration",
+        "description": "Migrates an existing codebase to the target language or framework.",
+        "category": "engineering",
+        "proficiency_level": "expert"
+      }
+    ],
+    "supported_input_modes": ["text", "file"],
+    "supported_output_modes": ["file"],
+    "description": "Unified GenWizardProxy agent covering planning, user approval, and code generation in a single SSE session. Replaces planner-gwp-001 and codegen-gwp-002.",
+    "version": "1.0.0",
+    "tags": [
+      "planning", "code-analysis", "spec-generation", "migration-planning",
+      "code-generation", "code-migration", "gen-wizard-proxy"
+    ],
+    "metadata": {
+      "pipeline_group": "gen-wizard-proxy-pipeline",
+      "pipeline_role": "codegen-unified"
+    },
+    "status": "active",
+    "registered_at": "2026-05-07T10:00:00.000000+00:00",
     "last_executed_at": null,
     "is_active": true
   },

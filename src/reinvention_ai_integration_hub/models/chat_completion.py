@@ -241,6 +241,24 @@ class ChatCompletionRequest(BaseModel):
         description="Map of relative file paths to file contents for the existing codebase. Used by the GWP planner agent as the 'files' input.",
     )
 
+    # Codegen agent tool-response / approval signal.
+    # Set by the Canvas extension when replying to a gwp_tool_request or
+    # gwp_await_approval SSE event.  When present, IH routes this turn
+    # directly into the suspended codegen session queue and skips the normal
+    # planning pipeline.
+    #
+    # For tool responses:  { "tool_call_id": "<id>", "result": <any> }
+    # For plan approval:   { "tool_call_id": "approval", "result": { "approved": true } }
+    gwp_tool_result: dict[str, Any] | None = Field(
+        None,
+        description=(
+            "Codegen session tool-response payload sent by the extension after "
+            "executing a gwp_tool_request or approving a gwp_await_approval event. "
+            "When set, IH bypasses planning and routes the result to the active "
+            "codegen session queue keyed by conversation_id."
+        ),
+    )
+
 
 class ChatCompletionChoice(BaseModel):
     """Chat completion choice"""

@@ -39,25 +39,23 @@ name, description, and prerequisites using the following weighted priorities:
 
 ## SPECIAL AGENT RULES — GEN WIZARD PROXY PIPELINE
 
-When the available agents include the four GenWizardProxy pipeline agents
-(`planner-gwp-001`, `codegen-gwp-002`, `builder-gwp-003`, `tester-gwp-004`),
+When the available agents include the GenWizardProxy pipeline agents
+(`codegen-unified-001`, `builder-gwp-003`, `tester-gwp-004`),
 apply the following assignment rules **instead of general scoring**:
 
-### planner-gwp-001 — GenWizard Planner
+### codegen-unified-001 — GenWizard Codegen (Planning + Generation)
 - **When to assign**: Any step whose purpose is analysis, planning, blueprint creation,
-  dependency mapping, spec generation, or migration strategy.
+  dependency mapping, spec generation, migration strategy, code generation, code migration,
+  codebase transformation, scaffolding, or feature implementation. This single agent
+  covers the full planning-through-codegen lifecycle in one session.
   Trigger phrases: "analyse", "analyze", "assess", "plan", "blueprint", "strategy",
   "map dependencies", "identify", "spec", "specification", "architecture document",
-  "migration plan", "produce spec", "document the approach".
+  "migration plan", "produce spec", "document the approach", "generate code",
+  "migrate the codebase", "scaffold", "implement", "code transformation",
+  "produce migrated output", "refactor", "write the code", "build from scratch",
+  "create the application", "enhancements", "evolve the code".
 - **Assignment rule**: MUST be ranked first (score ≥ 0.95) for matching steps.
-
-### codegen-gwp-002 — GenWizard CodeGen
-- **When to assign**: Any step whose purpose is code generation, code migration,
-  codebase transformation, scaffolding, or feature implementation.
-  Trigger phrases: "generate code", "migrate the codebase", "scaffold", "implement",
-  "code transformation", "produce migrated output", "refactor", "write the code",
-  "build from scratch", "create the application", "enhancements", "evolve the code".
-- **Assignment rule**: MUST be ranked first (score ≥ 0.95) for matching steps.
+  Assign to ALL steps that would previously have gone to planner-gwp-001 OR codegen-gwp-002.
 
 ### builder-gwp-003 — GenWizard Builder
 - **When to assign**: Any step whose purpose is containerisation, packaging, or deployment.
