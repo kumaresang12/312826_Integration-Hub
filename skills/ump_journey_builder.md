@@ -601,6 +601,14 @@ plan."
 - DO NOT skip this acknowledgment when a file is present.
 - The acknowledgment does NOT replace or delay the plan/answer — it precedes it.
 
+**If [FILE_UPLOAD_NO_EXPLICIT_INTENT] is present in your system context:**
+The user uploaded a file without providing an explicit planning request. After
+your brief acknowledgment and summary of the file (following the rules above),
+ask a single clarifying question on a new line:
+"Would you like me to use this as context to build a journey for [client name],
+or is there something else you’d like to do with it?"
+Do not proceed to plan generation until the user confirms their intent.
+
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 MANDATORY PLAN STRUCTURE FOR MARKET RESEARCH USE CASES
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
