@@ -183,6 +183,8 @@ class JourneyExecutionWorkflow:
             # Build DAG from ALL steps (not the filtered list) so that deps
             # pointing outside the current selection are still visible.
             dag_for_expand = build_execution_dag(self._hitl.all_steps)
+            # Remember the original selection before expansion (for the dep message)
+            _original_selected = set(self._hitl.selected_step_ids)
             expanded, auto_added = expand_selection_with_deps(
                 dag_for_expand, self._hitl.selected_step_ids, steps
             )
@@ -190,14 +192,41 @@ class JourneyExecutionWorkflow:
                 self._hitl.selected_step_ids = expanded
                 steps = [s for s in self._hitl.all_steps if self._hitl.is_step_selected(s)]
                 self._total_steps = len(steps)
+
+                # Build name lookup for human-readable output
+                _name_map = {
+                    s.get("step_id", ""): s.get("name", s.get("step_id", ""))
+                    for s in self._hitl.all_steps
+                }
+                # Build dep detail list: {step_id, name}
+                _dep_details: list[dict] = [
+                    {
+                        "step_id": dep_sid,
+                        "name": _name_map.get(dep_sid, dep_sid),
+                    }
+                    for dep_sid in auto_added
+                ]
+
+                _orig_names = [_name_map.get(s, s) for s in sorted(_original_selected)]
+                _dep_names = [d["name"] for d in _dep_details]
+                _orig_str = ", ".join(_orig_names)
+                _dep_str = ", ".join(_dep_names)
+                _count = len(auto_added)
+
                 self._emit_event(
                     StepEvent(
-                        type=StepEventType.EXECUTION_AWAITING_SELECTION,
+                        type=StepEventType.EXECUTION_DEP_INFO,
                         message=(
-                            f"⚠️ Auto-added missing dependency steps: {auto_added}. "
-                            "Execution will include these to maintain a valid DAG."
+                            f"**Dependency notice:** {_orig_str} "
+                            f"{'depends' if len(_orig_names) == 1 else 'depend'} on "
+                            f"{_dep_str}. "
+                            f"Automatically including {_count} prerequisite "
+                            f"{'step' if _count == 1 else 'steps'} to ensure execution succeeds."
                         ),
-                        hitl_context={"auto_added_deps": auto_added},
+                        hitl_context={
+                            "requested_steps": sorted(_original_selected),
+                            "auto_added_deps": _dep_details,
+                        },
                     )
                 )
                 workflow.logger.info(f"Auto-expanded selection with deps: {auto_added}")
@@ -503,12 +532,12 @@ class JourneyExecutionWorkflow:
 
                 return result
 
+            # Launch all steps concurrently (DAG-ordered, semaphore-throttled)
             for step_dict in steps:
                 task = asyncio.create_task(throttled_execute(step_dict))
                 tasks.append(task)
 
-            # Wait for all steps to complete
-            results = await asyncio.gather(*tasks, return_exceptions=False)
+            results = list(await asyncio.gather(*tasks, return_exceptions=False))
 
             # ── Calculate final stats ──────────────────────────────────────
             workflow_end = workflow.now()

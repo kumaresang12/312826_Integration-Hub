@@ -218,6 +218,15 @@ class ConversationIntentDetector:
                                 'Populate "phases" and "step_ids" ONLY when intent involves execution '
                                 "and the user specified particular phases or steps. Otherwise leave "
                                 "both as empty arrays.\n"
+                                '"phases": list of phase names or numbers the user wants to run.\n'
+                                '    Examples: "execute phase 1" → phases=["1"], '
+                                '"run phase 2 and 3" → phases=["2","3"], '
+                                '"only phase Discovery" → phases=["Discovery"].\n'
+                                '"step_ids": list of step numbers (just the number) the user wants to run.\n'
+                                '    Examples: "execute step 18" → step_ids=["18"], '
+                                '"run steps 3 and 7" → step_ids=["3","7"], '
+                                '"just step 5" → step_ids=["5"].\n'
+                                "    Use plain numbers only (e.g. \"18\", not \"Step: 18\" or \"step 18\").\n"
                                 'Populate "version_number" (integer) ONLY when intent is "use_version".\n\n'
                                 "IMPORTANT: If the user expresses positive agreement or an instruction "
                                 "to proceed — even casually — choose approve_and_execute over approve."

@@ -235,7 +235,11 @@ class TemporalExecutionStreamHelper:
             # Pass 2 — live resume:
             #   Continue polling from just after the last stored event so new
             #   events (currently in-progress step + future steps) arrive normally.
-            _STEP_TERMINAL_TYPES = {"step_completed", "step_failed", "step_skipped"}
+            _STEP_TERMINAL_TYPES = {
+                "step_completed",
+                "step_failed",
+                "step_skipped",
+            }
             last_event_index = 0
 
             if is_reconnect:
@@ -339,8 +343,29 @@ class TemporalExecutionStreamHelper:
         step_by_id = {s.step_id: s for s in steps}
         all_step_ids = {s.step_id for s in steps}
 
-        # Resolve selected step_ids (mirrors JourneyExecutionWorkflow._resolve_selection)
-        selected_ids: set[str] = set(step_selection.get("step_ids") or [])
+        # Build numeric lookup: "22" → "Step: 22" (mirrors hitl_handler.resolve_selection)
+        import re as _re
+
+        def _extract_num(s: str) -> str | None:
+            m = _re.search(r"(\d+)", str(s))
+            return m.group(1) if m else None
+
+        num_to_step_id: dict[str, str] = {}
+        for step in steps:
+            n = _extract_num(step.step_id)
+            if n:
+                num_to_step_id[n] = step.step_id
+
+        # Resolve selected step_ids with fuzzy numeric matching
+        selected_ids: set[str] = set()
+        for raw in (step_selection.get("step_ids") or []):
+            raw_str = str(raw).strip()
+            if raw_str in step_by_id:
+                selected_ids.add(raw_str)
+            else:
+                n = _extract_num(raw_str)
+                if n and n in num_to_step_id:
+                    selected_ids.add(num_to_step_id[n])
         phases = [str(p) for p in (step_selection.get("phases") or [])]
         if phases:
             for s in steps:
@@ -364,11 +389,7 @@ class TemporalExecutionStreamHelper:
         def _num(sid: str) -> str:
             return sid.replace("Step:", "").replace("Step", "").strip()
 
-        # Also treat as not_found when step_ids were given but none match a real step ID
-        matched_ids = {sid for sid in selected_ids if sid in step_by_id}
-        if selected_ids and not matched_ids:
-            selected_ids = set()  # force into the not_found branch below
-
+        # not_found: step_ids were specified but none resolved to a real step
         if not selected_ids:
             raw_phases = step_selection.get("phases") or []
             raw_step_ids = step_selection.get("step_ids") or []
