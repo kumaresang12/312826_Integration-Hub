@@ -2426,6 +2426,77 @@ class JourneyBuilderService:
                 await self._process_documents(request, tenant_config, subject_token)
                 self._inject_passthrough_prompt(request)
 
+                # ── Plan anchor: inject M1 seed (Turn 1) or current plan (Turn 2+) ──────
+                # Turn 1 with M1 sa_plan: inject condensed steps as a seed skeleton.
+                #   LLM enriches step names/descriptions using user prompt + uploaded docs.
+                #   It must NOT restructure phases or reorder steps.
+                # Turn 2+: inject the stored plan as a locked anchor.
+                #   LLM applies only the specific change requested; nothing else moves.
+                # This replaces the post-stream overwrite that previously forced
+                # condensed_steps onto whatever the LLM produced.
+                if (
+                    wf.plan is None
+                    and _context_result is not None
+                    and _context_result.condensed_steps
+                ):
+                    # Turn 1 — seed anchor from M1 condensed steps
+                    _anchor_block = (
+                        "[METHOD1 PLAN — ENRICH ONLY]\n"
+                        "The following plan structure comes from our enterprise knowledge base "
+                        "and is the canonical source of truth. Use the user's message and any "
+                        "uploaded documents to enrich step names and descriptions where "
+                        "directly supported. Do not restructure phases, reorder steps, or "
+                        "rename anything that is not explicitly supported by the provided "
+                        "context. Return the full plan in the same JSON array format.\n\n"
+                        "```json\n"
+                        + json.dumps(_context_result.condensed_steps, indent=2)
+                        + "\n```"
+                    )
+                    DocumentProcessor.inject_journey_context(request, _anchor_block)
+                    logger.info(
+                        "[PLANNING] M1 seed anchor injected (%d steps) for Turn 1 — wf=%s",
+                        len(_context_result.condensed_steps),
+                        wf.id,
+                    )
+                elif wf.plan is not None:
+                    # Turn 2+ — edit anchor from stored plan
+                    _plan_steps_for_anchor: list[dict] = []
+                    _step_counter = 0
+                    for _ph in wf.plan.phases:
+                        _steps_src: list = []
+                        if _ph.sub_phases:
+                            for _sp in _ph.sub_phases:
+                                _steps_src.extend(_sp.steps)
+                        else:
+                            _steps_src.extend(_ph.steps)
+                        for _step in _steps_src:
+                            _step_counter += 1
+                            _prereq = ", ".join(_step.depends_on) if _step.depends_on else None
+                            _plan_steps_for_anchor.append({
+                                "Step No.": _step.step_number or f"Step: {_step_counter}",
+                                "Phase": _ph.phase_name,
+                                "Step Name": _step.step_name,
+                                "Description": _step.step_description or _step.step_name,
+                                "Pre-Requisite": _prereq,
+                            })
+                    if _plan_steps_for_anchor:
+                        _anchor_block = (
+                            "[CURRENT PLAN — EDIT MODE]\n"
+                            "The following plan already exists. Apply ONLY the specific change "
+                            "requested by the user. Do not rephrase, reorder, or rename any "
+                            "steps that are not part of the requested change. Return the full "
+                            "updated plan in the same JSON array format.\n\n"
+                            "```json\n"
+                            + json.dumps(_plan_steps_for_anchor, indent=2)
+                            + "\n```"
+                        )
+                        DocumentProcessor.inject_journey_context(request, _anchor_block)
+                        logger.info(
+                            "[PLANNING] Edit anchor injected (%d steps) for refinement turn — wf=%s",
+                            len(_plan_steps_for_anchor),
+                            wf.id,
+                        )
+
                 # ── Ask→Planning handoff: if the user explored via Ask Mode ─
                 # in this chat before starting a planning journey, inject a  ─
                 # compact summary of what was already refined.               ─
@@ -2655,33 +2726,6 @@ class JourneyBuilderService:
                     logger.info(
                         f"[PLANNING] Workflow {wf.id} — no plan steps extracted from LLM response"
                     )
-
-                # When Method1 or GWP returned a pre-synthesised plan, the
-                # condensed_steps are already available in code — no need to rely
-                # on the LLM to reproduce the JSON block.  Override whatever the
-                # LLM extracted (or failed to extract) with the authoritative
-                # code-side steps.  Only applies on the first turn (no existing
-                # plan) so that user-approved or revised plans are not overwritten
-                # on subsequent turns.
-                if (
-                    not _has_existing_plan
-                    and _skip_mcp_for_method1
-                    and _context_result is not None
-                    and _context_result.condensed_steps
-                ):
-                    _override_source = (
-                        "GWP"
-                        if wf.workflow_type == WorkflowType.GENWIZARD_PROXY
-                        else "Method1"
-                    )
-                    logger.info(
-                        "[PLANNING] %s code-side override: using %d condensed steps "
-                        "(LLM extracted: %s steps)",
-                        _override_source,
-                        len(_context_result.condensed_steps),
-                        len(_plan_steps_current) if _plan_steps_current else 0,
-                    )
-                    _plan_steps_current = _context_result.condensed_steps
 
                 async def _run_agent_matching_and_embed(plan_steps):
                     """Run agent matching and return (payload_dict, hidden_comment_str)."""
