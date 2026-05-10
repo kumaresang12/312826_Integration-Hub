@@ -209,6 +209,21 @@ class ChatCompletionRequest(BaseModel):
         ),
     )
 
+    # Active skill name (set by the document_processor when it routes the
+    # request to a domain-specific skill such as ``itsm_engineering``).
+    # Downstream services (workflow plan parser / matcher) read this to
+    # apply skill-specific behaviour like pinning every step's primary
+    # agent to a known orchestrator (e.g. ``itsm-orchestrator-001``)
+    # instead of letting the single-shot LLM matcher pick generic agents.
+    active_skill: str | None = Field(
+        default=None,
+        description=(
+            "Internal — name of the domain skill that was loaded for this "
+            "request (e.g. 'itsm_engineering'). Set automatically by the "
+            "skill loader; not intended to be supplied by external callers."
+        ),
+    )
+
 
 class ChatCompletionChoice(BaseModel):
     """Chat completion choice"""

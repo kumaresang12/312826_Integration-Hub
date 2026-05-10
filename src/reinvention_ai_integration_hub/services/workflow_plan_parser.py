@@ -194,6 +194,7 @@ class WorkflowPlanParser:
         if json_block_match:
             try:
                 steps_array = json.loads(json_block_match.group(1))
+                self._sanitize_steps_array(steps_array)
                 return steps_array, "json_block"
             except json.JSONDecodeError:
                 pass
@@ -203,11 +204,76 @@ class WorkflowPlanParser:
         if bracket_match:
             try:
                 steps_array = json.loads(bracket_match.group(1))
+                self._sanitize_steps_array(steps_array)
                 return steps_array, "bare_json"
             except json.JSONDecodeError:
                 pass
 
         return None, None
+
+    # ── Field-value sanitization ────────────────────────────────────────
+    # LLMs occasionally leak markdown formatting (e.g. "**Phase 1: ...**",
+    # "** — Collect Ticket Details") from the human-readable plan into JSON
+    # field values. This produces broken matches like
+    #   { "phase": "**Phase 1: Ticket Discovery**",
+    #     "sub_phase": "** — Collect Ticket Details" }
+    # downstream. Strip these artifacts defensively before the payload is
+    # consumed by the matcher / plan builder.
+    _STRING_FIELDS_TO_SANITIZE = (
+        "Phase",
+        "PhaseDescription",
+        "SubPhase",
+        "SubPhaseDescription",
+        "Step Name",
+        "Description",
+        "phase",
+        "phase_description",
+        "sub_phase",
+        "sub_phase_description",
+        "step_name",
+        "stepName",
+        "step_description",
+        "stepDescription",
+    )
+
+    @staticmethod
+    def _sanitize_field_value(value: Any) -> Any:
+        """Strip stray markdown artifacts from a single string value."""
+        if not isinstance(value, str):
+            return value
+
+        cleaned = value
+        # Remove all bold markers anywhere in the string
+        cleaned = cleaned.replace("**", "")
+        # Trim whitespace before checking leading separator artifacts
+        cleaned = cleaned.strip()
+        # Strip leading separator artifacts like "— Foo", "– Foo", "- Foo",
+        # ": Foo" that are left over when an LLM splits a markdown bullet
+        cleaned = re.sub(r"^[\u2014\u2013\-:]+\s*", "", cleaned).strip()
+        # Trim trailing separator artifacts as well
+        cleaned = re.sub(r"\s*[\u2014\u2013\-:]+$", "", cleaned).strip()
+        return cleaned
+
+    @classmethod
+    def _sanitize_steps_array(cls, steps_array: Any) -> None:
+        """Mutate steps_array in-place, scrubbing markdown artifacts from string fields."""
+        if not isinstance(steps_array, list):
+            return
+        for step in steps_array:
+            if not isinstance(step, dict):
+                continue
+            for key in cls._STRING_FIELDS_TO_SANITIZE:
+                if key in step:
+                    original = step[key]
+                    cleaned = cls._sanitize_field_value(original)
+                    if cleaned != original:
+                        step[key] = cleaned
+                        logger.debug(
+                            "[PLAN_PARSER] Sanitized field '%s': %r -> %r",
+                            key,
+                            original,
+                            cleaned,
+                        )
 
     @staticmethod
     def _split_dependency_references(value: Any) -> list[str]:
@@ -670,6 +736,7 @@ class WorkflowPlanParser:
                                 }
                             )
                         if steps:
+                            self._sanitize_steps_array(steps)
                             logger.info(
                                 f"[PLAN_DETECT] Extracted {len(steps)} steps from JSON block"
                             )
@@ -717,6 +784,7 @@ class WorkflowPlanParser:
                             }
                         )
             if steps:
+                self._sanitize_steps_array(steps)
                 logger.info(f"[PLAN_DETECT] Extracted {len(steps)} steps from markdown")
                 return steps
 
@@ -727,17 +795,15 @@ class WorkflowPlanParser:
         content: str,
         tenant_id: str,
         on_parsing_event: Callable[[str, dict], Awaitable[None]] | None = None,
+        active_skill: str | None = None,
     ) -> dict | None:
         """
         Parse the LLM's text content to detect a workflow plan and use WorkflowMatchingService
         to assign agents based on hybrid LLM+A2A capability matching.
 
-        This method:
-        1. Extracts the workflow steps JSON from LLM content
-        2. (Optional) Emits event "workflow_parsed" after extraction
-        3. Passes them to WorkflowMatchingService for real agent matching
-        4. (Optional) Emits event "agents_matched" after matching
-        5. Returns proper agent assignments from agent_registry
+        ``active_skill`` (when supplied — e.g. ``"itsm_engineering"``) is
+        forwarded to the matching service so it can apply skill-specific
+        overrides such as pinning every step to the ITSM A2A orchestrator.
         """
         if not content:
             return None
@@ -970,6 +1036,7 @@ class WorkflowPlanParser:
                 workflow_payload=steps_array,
                 tenant_id=tenant_id,
                 model_name=os.getenv("CHAT_MODEL", "gpt-5-mini"),
+                active_skill=active_skill,
             )
 
             matches = execution_payload.get("matches", [])

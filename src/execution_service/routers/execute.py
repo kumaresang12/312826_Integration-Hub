@@ -8,6 +8,7 @@ Supports full journey, phase-filtered, or step-filtered execution.
 import asyncio
 import json
 import logging
+import re
 from typing import Any
 
 from auth import TokenClaims, get_token_claims
@@ -42,6 +43,115 @@ def _get_execution_client() -> ExecutionServiceTemporalClient:
     return _execution_client
 
 
+# ── Generic ticket/reference ID extraction ────────────────────────────────────
+# Matches common ITSM, JIRA, Salesforce, and generic reference patterns.
+_TICKET_ID_PATTERNS = [
+    re.compile(r"\b(INC\d{5,})\b", re.IGNORECASE),           # ServiceNow: INC0010001
+    re.compile(r"\b(CHG\d{5,})\b", re.IGNORECASE),           # ServiceNow change
+    re.compile(r"\b(PRB\d{5,})\b", re.IGNORECASE),           # ServiceNow problem
+    re.compile(r"\b(RITM\d{5,})\b", re.IGNORECASE),          # ServiceNow request item
+    re.compile(r"\b([A-Z]{2,10}-\d{1,8})\b"),                # JIRA: PROJ-123
+    re.compile(r"\b(CASE\d{5,})\b", re.IGNORECASE),          # Salesforce case
+    re.compile(r"\b(CS-?\d{5,})\b", re.IGNORECASE),          # Salesforce alt
+    re.compile(r"\b(#\d{4,})\b"),                             # Generic: #12345
+]
+
+# Exclude example/placeholder patterns
+_PLACEHOLDER_HINTS = ("e.g.", "example", "for instance", "such as", "like ", "e.g ")
+
+_CONTEXT_LINE_RE = re.compile(
+    r"Context:\s*(\w+)\s*=\s*(.+?)\.?\s*$", re.MULTILINE
+)
+
+
+def _extract_ticket_ids_from_text(text: str) -> dict[str, str]:
+    """
+    Extract ticket/reference IDs from free text.
+
+    Returns a dict of {id_type: id_value}, e.g. {"incident": "INC0010001"}.
+    Skips example/placeholder mentions.
+    """
+    if not text:
+        return {}
+
+    results: dict[str, str] = {}
+
+    # First try structured Context: lines (highest priority)
+    for m in _CONTEXT_LINE_RE.finditer(text):
+        key = m.group(1).strip().lower()
+        value = m.group(2).strip()
+        if value and not any(h in text[max(0, m.start() - 40):m.start()].lower() for h in _PLACEHOLDER_HINTS):
+            results[key] = value
+
+    if results:
+        return results
+
+    # Fall back to regex patterns
+    type_map = {
+        0: "incident", 1: "change", 2: "problem", 3: "request_item",
+        4: "ticket", 5: "case", 6: "case", 7: "ticket",
+    }
+    for idx, pattern in enumerate(_TICKET_ID_PATTERNS):
+        for m in pattern.finditer(text):
+            prefix = text[max(0, m.start() - 40):m.start()].lower()
+            if any(h in prefix for h in _PLACEHOLDER_HINTS):
+                continue
+            id_type = type_map.get(idx, "ticket")
+            results[id_type] = m.group(1)
+            return results  # Return first match to avoid noise
+
+    return results
+
+
+def _inject_user_context_into_steps(
+    plan_dict: dict[str, Any],
+    state: dict[str, Any],
+) -> None:
+    """
+    Extract user-provided identifiers from journey state and inject
+    them into step descriptions as `Context:` lines.
+
+    This ensures agents can always recover user-supplied IDs (ticket
+    numbers, case IDs, etc.) regardless of whether the planning LLM
+    followed the context injection rule.
+    """
+    # Sources to scan for ticket IDs (in priority order)
+    sources: list[str] = []
+    if state.get("clarification_answers"):
+        sources.append(str(state["clarification_answers"]))
+    if state.get("plan"):
+        # The plan markdown usually mentions the ticket in its narrative
+        plan_text = state["plan"] if isinstance(state["plan"], str) else json.dumps(state["plan"])
+        sources.append(plan_text[:3000])  # First 3k chars is enough
+
+    extracted: dict[str, str] = {}
+    for src in sources:
+        extracted = _extract_ticket_ids_from_text(src)
+        if extracted:
+            break
+
+    if not extracted:
+        return
+
+    # Build context suffix
+    context_parts = [f"{k}={v}" for k, v in extracted.items()]
+    context_line = f" Context: {', '.join(context_parts)}."
+
+    # Inject into steps that don't already have a Context: line
+    steps = plan_dict.get("steps", [])
+    for step in steps:
+        desc = step.get("description") or ""
+        if "Context:" not in desc:
+            step["description"] = (desc.rstrip() + context_line) if desc else context_line.strip()
+
+    if extracted:
+        logger.info(
+            "[EXECUTE] Injected user context into %d step descriptions: %s",
+            len(steps),
+            extracted,
+        )
+
+
 @router.post("/{journey_id}/execute/stream")
 async def execute_journey_stream(
     journey_id: str,
@@ -61,6 +171,7 @@ async def execute_journey_stream(
     client = _get_execution_client()
 
     # Verify journey state allows execution
+    state: dict[str, Any] = {}
     try:
         state = await store.get_journey_state(tenant_id, journey_id)
         current_status = state.get("status", "")
@@ -120,6 +231,15 @@ async def execute_journey_stream(
     plan = normalizer.normalize(payload)
     plan_dict = plan.model_dump()
 
+    # ── Inject user-provided identifiers into step descriptions ──────────
+    # The planning LLM is instructed to append `Context: incident=XXXX.` to
+    # step descriptions, but it doesn't always follow the rule.  As a safety
+    # net, extract ticket/reference IDs from the journey state (plan markdown,
+    # clarification answers) and inject them into steps that lack a Context line.
+    # This is generic: supports INC (ServiceNow), PROJ-123 (JIRA), CASE/CS
+    # (Salesforce), and arbitrary identifiers from the Context: line.
+    _inject_user_context_into_steps(plan_dict, state if isinstance(state, dict) else {})
+
     # Start execution workflow
     exec_workflow_id, exec_run_id = await client.start_execution(
         tenant_id=tenant_id,
@@ -132,6 +252,22 @@ async def execute_journey_stream(
     # Stream events via SSE polling with proper formatting
     async def event_stream():
         """Poll execution workflow for events, format as canonical SSE, and emit."""
+        # Emit a synthetic lifecycle event up-front so clients can correlate
+        # the execution workflow ID back to the journey_id (needed for HITL
+        # signals routed via /v1/journeys/{journey_id}/input).
+        bootstrap_event = {
+            "type": "event",
+            "eventName": "journey_lifecycle",
+            "eventStatus": "journey_run_started",
+            "eventMessage": "Journey Run Started",
+            "data": {
+                "journey_id": journey_id,
+                "workflow_id": exec_workflow_id,
+                "tenant_id": tenant_id,
+            },
+        }
+        yield f"data: {json.dumps(bootstrap_event)}\n\n"
+
         seen_events = 0
         terminal_states = {"success", "failed", "cancelled"}
 

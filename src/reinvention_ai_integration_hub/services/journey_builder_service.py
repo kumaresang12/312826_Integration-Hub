@@ -52,6 +52,10 @@ from services.context_builder_service import (
     detect_journey_phase,
     get_context_builder_service,
 )
+from services.conversation_builder_service import (
+    ConversationBuilderService,
+    get_conversation_builder_service,
+)
 from services.document_processor import DocumentProcessor
 from services.form_metadata_extractor import FormMetadataExtractor
 from services.planning_service import PlanningService, WorkflowNotFoundError
@@ -143,6 +147,7 @@ class JourneyBuilderService:
         self._form_extractor = FormMetadataExtractor()
         self._doc_processor = DocumentProcessor()
         self._context_builder = get_context_builder_service()
+        self._conversation_builder = get_conversation_builder_service()
 
         # Cache for proactive proven_journey_preview results keyed by conversation_id
         # Allows MethodOne selection to reuse the pre-fetched MCP result
@@ -617,6 +622,79 @@ class JourneyBuilderService:
                         yield f"data: {json.dumps({'type': 'content', 'content': err_msg})}\n\n"
                         yield "data: [DONE]\n\n"
                         return
+
+            # ── Conversation Builder: non-deterministic conversational flows ─
+            # Intercepts ticket-browsing requests (e.g. "show me assigned tickets")
+            # and routes them through the ConversationBuilderService. When the
+            # user selects a ticket to resolve, the conversation builder emits
+            # a handoff marker and control returns here on the next turn — the
+            # ITSM journey skill picks up the selected ticket automatically.
+            _conv_builder = self._conversation_builder
+            _is_ticket_browse = _conv_builder.detect_ticket_browse_intent(request)
+            _is_in_conv_flow = _conv_builder.is_in_conversation_flow(request.messages)
+
+            if _is_ticket_browse or _is_in_conv_flow:
+                # Check for handoff — user selected a ticket to resolve
+                _handoff_ticket = _conv_builder.detect_handoff_in_history(request.messages)
+                _ticket_selection = _conv_builder.detect_ticket_selection_intent(request.messages) if _is_in_conv_flow else None
+
+                if _handoff_ticket and not _is_ticket_browse:
+                    # A previous turn handed off to ITSM journey. Inject
+                    # the incident number into the latest user message so
+                    # the ITSM skill picks it up and skips its own prompt.
+                    logger.info(
+                        "[CONVERSATION_BUILDER] Handoff detected — injecting "
+                        "ticket %s into ITSM journey flow",
+                        _handoff_ticket,
+                    )
+                    # Let the normal journey flow proceed — the skill will
+                    # find the incident number in the conversation context.
+                elif _ticket_selection and _is_in_conv_flow:
+                    # User is selecting a ticket to resolve RIGHT NOW
+                    # (e.g. "resolve INC0010001"). Instead of routing back to
+                    # conversation builder, inject the ticket into the message
+                    # context and let the normal ITSM journey flow pick it up.
+                    logger.info(
+                        "[CONVERSATION_BUILDER] Ticket selection detected — "
+                        "injecting %s into ITSM journey flow",
+                        _ticket_selection,
+                    )
+                    # Rewrite the last user message so the ITSM skill sees it
+                    # as a standard "resolve INC..." request.
+                    for msg in reversed(request.messages):
+                        if msg.role == "user":
+                            msg.content = (
+                                f"Resolve incident {_ticket_selection}. "
+                                f"Please investigate and fix this ServiceNow incident."
+                            )
+                            break
+                    # Fall through to normal journey flow
+                elif _is_ticket_browse or (_is_in_conv_flow and not _handoff_ticket):
+                    # Route to the conversation builder
+                    logger.info(
+                        "[CONVERSATION_BUILDER] Routing to conversation flow — "
+                        "ticket_browse=%s, in_flow=%s",
+                        _is_ticket_browse, _is_in_conv_flow,
+                    )
+                    tenant_config = self.tenant_repo.get_tenant_config(tenant_id)
+                    if not tenant_config:
+                        raise HTTPException(
+                            status_code=404, detail=f"Tenant not found: {tenant_id}"
+                        )
+                    # Set model
+                    model_from_env = os.getenv("CHAT_MODEL", "auto")
+                    request.model = request.model or model_from_env
+
+                    async for event in _conv_builder.handle_conversation_turn(
+                        tenant_id=tenant_id,
+                        request=request,
+                        tenant_config=tenant_config,
+                        transaction_id=transaction_id,
+                        product_caller=product_caller,
+                        subject_token=subject_token,
+                    ):
+                        yield event
+                    return
 
             # ── Ask Mode: simple Q&A from enterprise memory ──────────────────
             # When ask_mode=True the entire journey planning pipeline is bypassed.
@@ -2861,7 +2939,15 @@ class JourneyBuilderService:
                         )
 
                 _has_context_form = (
-                    self._extract_context_gathering(_full_content) is not None
+                    self._extract_context_gathering(
+                        _full_content,
+                        suppress_repo_questions=getattr(
+                            request, "active_skill", None
+                        ) == "itsm_engineering",
+                        suppress_system_questions=getattr(
+                            request, "active_skill", None
+                        ) == "itsm_engineering",
+                    ) is not None
                 )
                 # For pre-synthesized plan rescue (LLM stream failure), treat
                 # the rescued plan as a valid draft even without a context form.
@@ -3421,7 +3507,10 @@ class JourneyBuilderService:
                     async def run_parsing():
                         try:
                             result = await self._parse_workflow_plan_from_content(
-                                content, tenant_id, on_parsing_event=on_parsing_event
+                                content,
+                                tenant_id,
+                                on_parsing_event=on_parsing_event,
+                                active_skill=getattr(request, "active_skill", None),
                             )
                             await parsing_event_queue.put({"_DONE_": True})  # Sentinel
                             return result
@@ -3528,6 +3617,7 @@ class JourneyBuilderService:
                     request.model,
                     chat_id=request.chat_id,
                     conversation_messages=request.messages,  # ✅ Pass conversation for stateless step tracking
+                    active_skill=getattr(request, "active_skill", None),
                 ):
                     yield chunk
 
@@ -3913,9 +4003,15 @@ class JourneyBuilderService:
         """Detect if the LLM output looks like a structured plan with phases/steps."""
         return self._plan_parser.try_extract_plan_steps(content)
 
-    def _extract_context_gathering(self, content: str) -> dict | None:
+    def _extract_context_gathering(
+        self, content: str, *, suppress_repo_questions: bool = False,
+        suppress_system_questions: bool = False,
+    ) -> dict | None:
         """Extract CONTEXT_GATHERING form metadata from LLM response content."""
-        return self._form_extractor.extract_context_gathering(content)
+        return self._form_extractor.extract_context_gathering(
+            content, suppress_repo_questions=suppress_repo_questions,
+            suppress_system_questions=suppress_system_questions,
+        )
 
     def _extract_step_refining(self, content: str) -> dict | None:
         """Extract STEP_REFINING form metadata from LLM response content."""
@@ -4078,10 +4174,11 @@ class JourneyBuilderService:
         content: str,
         tenant_id: str,
         on_parsing_event: Callable[[str, dict], Awaitable[None]] | None = None,
+        active_skill: str | None = None,
     ) -> dict | None:
         """Parse LLM text to detect a workflow plan and assign agents."""
         return await self._plan_parser.parse_workflow_plan_from_content(
-            content, tenant_id, on_parsing_event
+            content, tenant_id, on_parsing_event, active_skill=active_skill
         )
 
     def _construct_narrative_with_real_agents(
@@ -4115,6 +4212,7 @@ class JourneyBuilderService:
         model: str,
         chat_id: str | None = None,
         conversation_messages: list | None = None,
+        active_skill: str | None = None,
     ) -> AsyncIterator[str]:
         """
         Convert a ChatCompletionResponse to SSE stream chunks
@@ -4464,7 +4562,12 @@ class JourneyBuilderService:
 
         # ── Step 4: Check for CONTEXT_GATHERING form metadata and emit as separate event ──
         if content:
-            context_gathering_event = self._extract_context_gathering(content)
+            _suppress_repo = active_skill == "itsm_engineering"
+            _suppress_system = active_skill == "itsm_engineering"
+            context_gathering_event = self._extract_context_gathering(
+                content, suppress_repo_questions=_suppress_repo,
+                suppress_system_questions=_suppress_system,
+            )
             if context_gathering_event:
                 yield f"data: {json.dumps(context_gathering_event)}\n\n"
                 logger.info("Emitted context_gathering event with form fields")

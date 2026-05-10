@@ -6133,6 +6133,10 @@
                   window.currentExecutionJobId = evData.workflow_id;
                   log(`⚡ Execution job ID captured: ${evData.workflow_id}`, 'event');
                 }
+                if (evData.journey_id) {
+                  window.currentJourneyId = evData.journey_id;
+                  log(`🔗 Journey ID captured: ${evData.journey_id}`, 'event');
+                }
                 const totalSteps = evData.total_steps || 0;
                 fullContent += `\n\n---\n### 🚀 Journey Execution Started\n📋 **${totalSteps} steps** to execute\n\n`;
                 updateAssistantContent(fullContent);
@@ -6329,26 +6333,22 @@
      *                               plus scenario-specific fields.
      */
     async function sendHITLToolResponse(workflowId, payload) {
-      // Resolve the execution workflow ID.
-      // currentExecutionJobId  = Temporal execution workflow (journey-tenant-exec-xxx)
-      //                          captured from the journey_run_started SSE event.
-      // currentExecutionWorkflowId = planning/approval workflow ID (fallback).
-      const resolvedId = workflowId
-        || window.currentExecutionJobId
-        || window.currentExecutionWorkflowId;
-
-      if (!resolvedId) {
-        alert('No active execution workflow ID found. Cannot submit HITL response.\n\nMake sure the workflow is still running.');
-        log('❌ sendHITLToolResponse: no workflowId available (currentExecutionJobId and currentExecutionWorkflowId are both unset)', 'error');
+      // HITL tool responses are routed through /v1/journeys/{journey_id}/input,
+      // which looks up the running execution workflow from the journey store
+      // and sends a hitl_tool_response_signal.
+      const journeyId = window.currentJourneyId;
+      if (!journeyId) {
+        alert('No active journey ID found. Cannot submit HITL response.\n\nMake sure execution has started.');
+        log('❌ sendHITLToolResponse: window.currentJourneyId is unset', 'error');
         return;
       }
       const endpoint = document.getElementById('endpoint').value;
       const tenantId = document.getElementById('tenant-id').value;
       const token = document.getElementById('keycloak-token').value;
       const baseUrl = endpoint.replace(/\/v1\/.+$/, '');
-      const url = `${baseUrl}/v1/execute/${encodeURIComponent(resolvedId)}/hitl-tool-response`;
+      const url = `${baseUrl}/v1/journeys/${encodeURIComponent(journeyId)}/input`;
 
-      log(`🎯 HITL tool response → ${payload.scenario} for '${payload.tool_name}' (workflow: ${resolvedId})`, 'event');
+      log(`🎯 HITL tool response → ${payload.scenario} for '${payload.tool_name}' (journey: ${journeyId})`, 'event');
 
       try {
         const resp = await fetch(url, {
@@ -6358,7 +6358,11 @@
             'tenant-id': tenantId,
             ...(token ? { Authorization: `Bearer ${token}` } : {}),
           },
-          body: JSON.stringify(payload),
+          body: JSON.stringify({
+            signal: 'resume',
+            step_id: payload.step_id,
+            payload: payload,
+          }),
         });
         if (!resp.ok) {
           const err = await resp.text();
@@ -6580,37 +6584,106 @@
         const uid = `${stepId.replace(/[^a-zA-Z0-9]/g, '_')}-${toolName.replace(/[^a-zA-Z0-9]/g, '_')}`;
         const missingList = json.missing_params || [];
         log(`📋 HITL missing-input: ${toolName} — ${missingList.length} param(s) needed`, 'event');
-        const inputsHtml = missingList.map((p, i) => {
-          const type = p.type === 'number' || p.type === 'integer' ? 'number' : 'text';
-          return `<div style="margin-bottom:0.9rem;">
-            <label style="display:block;margin-bottom:0.3rem;font-size:0.85rem;font-weight:600;color:#555;">${p.description || p.name}${p.type ? ` <span style="opacity:0.6;font-size:0.75rem;">(${p.type})</span>` : ''}</label>
-            ${p.enum && p.enum.length
-              ? `<select id="hitl-mi-${i}-${uid}" style="width:100%;padding:0.6rem;border:1px solid #d97706;border-radius:6px;font-size:0.88rem;"><option value="">-- select --</option>${p.enum.map(v => `<option value="${v}">${v}</option>`).join('')}</select>`
-              : `<input id="hitl-mi-${i}-${uid}" type="${type}" placeholder="Enter ${p.name}…" style="width:100%;padding:0.6rem;border:1px solid #d97706;border-radius:6px;font-size:0.88rem;">`}
-          </div>`;
-        }).join('');
+
+        // Detect "approval-style" missing-input: a single field named "approval"
+        // (or whose description mentions approve/yes/no) — these come from
+        // agent flows that want the user to review a longer markdown summary
+        // (e.g. fix-plan confirmation) and reply yes / no.
+        const isApprovalStyle =
+          missingList.length === 1 &&
+          /approv|confirm|yes\s*\/\s*no/i.test(
+            (missingList[0]?.name || '') + ' ' + (missingList[0]?.description || '')
+          );
+
+        const inputsHtml = isApprovalStyle
+          ? `
+            <div style="display:flex;gap:0.6rem;flex-wrap:wrap;margin-top:0.5rem;">
+              <button data-decision="approve" id="hitl-mi-approve-${uid}"
+                style="background:#16a34a;color:#fff;border:none;border-radius:8px;
+                       padding:0.6rem 1.4rem;font-size:0.95rem;cursor:pointer;font-weight:600;">
+                ✔ Approve
+              </button>
+              <button data-decision="reject" id="hitl-mi-reject-${uid}"
+                style="background:#dc2626;color:#fff;border:none;border-radius:8px;
+                       padding:0.6rem 1.4rem;font-size:0.95rem;cursor:pointer;font-weight:600;">
+                ✗ Reject
+              </button>
+            </div>`
+          : missingList.map((p, i) => {
+              const type = p.type === 'number' || p.type === 'integer' ? 'number' : 'text';
+              return `<div style="margin-bottom:0.9rem;">
+                <label style="display:block;margin-bottom:0.3rem;font-size:0.85rem;font-weight:600;color:#555;">${p.description || p.name}${p.type ? ` <span style="opacity:0.6;font-size:0.75rem;">(${p.type})</span>` : ''}</label>
+                ${p.enum && p.enum.length
+                  ? `<select id="hitl-mi-${i}-${uid}" style="width:100%;padding:0.6rem;border:1px solid #d97706;border-radius:6px;font-size:0.88rem;"><option value="">-- select --</option>${p.enum.map(v => `<option value="${v}">${v}</option>`).join('')}</select>`
+                  : `<input id="hitl-mi-${i}-${uid}" type="${type}" placeholder="Enter ${p.name}…" style="width:100%;padding:0.6rem;border:1px solid #d97706;border-radius:6px;font-size:0.88rem;">`}
+              </div>`;
+            }).join('');
+
         const card = document.createElement('div');
         card.id = `hitl-missing-${uid}`;
-        card.style.cssText = 'background:#fff8f0;border:2px solid #d97706;border-radius:12px;padding:1.25rem 1.5rem;margin:1rem 0;font-family:inherit;';
+        // Wider/taller card for approval-style prompts so the markdown plan
+        // summary isn't squished into a tiny box.
+        const cardStyle = isApprovalStyle
+          ? 'background:#fff;border:2px solid #d97706;border-radius:12px;padding:1.25rem 1.5rem;margin:1rem 0;font-family:inherit;max-width:100%;'
+          : 'background:#fff8f0;border:2px solid #d97706;border-radius:12px;padding:1.25rem 1.5rem;margin:1rem 0;font-family:inherit;';
+        card.style.cssText = cardStyle;
+
+        // Render the agent's message body as markdown (fix plan summary,
+        // approval prompts, etc. are written in markdown by the orchestrator).
+        let messageHtml;
+        try {
+          messageHtml = renderMarkdown(json.message || 'Please provide the required parameters.');
+        } catch (_) {
+          messageHtml = (json.message || 'Please provide the required parameters.')
+            .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        }
+
+        const headerHtml = isApprovalStyle
+          ? `<div style="font-weight:700;font-size:1rem;color:#92400e;margin-bottom:0.75rem;">⚠️ ${toolName} — Awaiting Your Approval</div>`
+          : `<div style="font-weight:700;font-size:1rem;color:#92400e;margin-bottom:0.5rem;">⚠️ ${toolName} — Provide Missing Values</div>`;
+
+        const bodyClass = isApprovalStyle
+          ? 'style="font-size:0.9rem;color:#222;margin-bottom:1rem;max-height:520px;overflow-y:auto;padding:0.5rem 0.75rem;background:#fafaf9;border-radius:6px;border:1px solid #eee;"'
+          : 'style="font-size:0.9rem;color:#555;margin-bottom:1rem;"';
+
         card.innerHTML = `
-          <div style="font-weight:700;font-size:1rem;color:#92400e;margin-bottom:0.5rem;">⚠️ ${toolName} — Provide Missing Values</div>
-          <div style="font-size:0.9rem;color:#555;margin-bottom:1rem;">${json.message || 'Please provide the required parameters.'}</div>
+          ${headerHtml}
+          <div ${bodyClass}>${messageHtml}</div>
           ${inputsHtml}
+          ${isApprovalStyle ? '' : `
           <div style="display:flex;gap:0.75rem;margin-top:0.5rem;">
             <button id="hitl-mi-submit-${uid}" style="background:#d97706;color:#fff;border:none;border-radius:8px;padding:0.55rem 1.25rem;font-size:0.9rem;cursor:pointer;font-weight:600;">✔ Submit</button>
             <button id="hitl-mi-skip-${uid}" style="background:#fff;color:#666;border:1px solid #ccc;border-radius:8px;padding:0.55rem 1.25rem;font-size:0.9rem;cursor:pointer;">⊗ Skip</button>
-          </div>`;
+          </div>`}`;
+
         if (currentAssistantMessage) { currentAssistantMessage.appendChild(card); chatContainer.scrollTop = chatContainer.scrollHeight; }
-        card.querySelector(`#hitl-mi-submit-${uid}`).addEventListener('click', async () => {
-          const values = {};
-          missingList.forEach((p, i) => { const el = card.querySelector(`#hitl-mi-${i}-${uid}`); if (el) values[p.name] = el.value; });
-          card.style.opacity = '0.5'; card.style.pointerEvents = 'none';
-          await sendHITLToolResponse(null, { step_id: stepId, tool_name: toolName, scenario: 'missing_input', provided_inputs: values });
-        });
-        card.querySelector(`#hitl-mi-skip-${uid}`).addEventListener('click', async () => {
-          card.style.opacity = '0.5'; card.style.pointerEvents = 'none';
-          await sendHITLToolResponse(null, { step_id: stepId, tool_name: toolName, scenario: 'missing_input', decision: 'skip' });
-        });
+
+        if (isApprovalStyle) {
+          const submitDecision = async (decision) => {
+            card.style.opacity = '0.5';
+            card.style.pointerEvents = 'none';
+            const fieldName = missingList[0]?.name || 'approval';
+            await sendHITLToolResponse(null, {
+              step_id: stepId,
+              tool_name: toolName,
+              scenario: 'missing_input',
+              provided_inputs: { [fieldName]: decision === 'approve' ? 'yes' : 'no' },
+            });
+          };
+          card.querySelector(`#hitl-mi-approve-${uid}`).addEventListener('click', () => submitDecision('approve'));
+          card.querySelector(`#hitl-mi-reject-${uid}`).addEventListener('click', () => submitDecision('reject'));
+        } else {
+          card.querySelector(`#hitl-mi-submit-${uid}`).addEventListener('click', async () => {
+            const values = {};
+            missingList.forEach((p, i) => { const el = card.querySelector(`#hitl-mi-${i}-${uid}`); if (el) values[p.name] = el.value; });
+            card.style.opacity = '0.5'; card.style.pointerEvents = 'none';
+            await sendHITLToolResponse(null, { step_id: stepId, tool_name: toolName, scenario: 'missing_input', provided_inputs: values });
+          });
+          card.querySelector(`#hitl-mi-skip-${uid}`).addEventListener('click', async () => {
+            card.style.opacity = '0.5'; card.style.pointerEvents = 'none';
+            await sendHITLToolResponse(null, { step_id: stepId, tool_name: toolName, scenario: 'missing_input', decision: 'skip' });
+          });
+        }
         return;
       }
 
@@ -6998,11 +7071,26 @@ ${toolOutput}
 
       // ✅ Add user message to conversation history (always — intent detection needs it)
       // Include chatMode metadata when in ask mode so IH receives the mode signal.
+      // On the very first message, inject a test CHAT_CONTEXT block so the backend
+      // treats it as if the user uploaded a document (for local testing only).
+      // 0adc410c-f267-4ac0-83bf-7f929a40c94b - HDFC
+      // 234640f0-f41a-42c0-a218-15ed3d34be3d - AIG
+      const INJECT_TEST_CHAT_CONTEXT = true; // set false to disable
+      const TEST_CHAT_CONTEXT_BLOCK =
+        '<!-- CHAT_CONTEXT -->\n' +
+        JSON.stringify({ documents: [{ ingestion_id: '234640f0-f41a-42c0-a218-15ed3d34be3d' }] }) +
+        '\n<!-- CHAT_CONTEXT_END -->';
+      const isFirstMessage = conversationHistory.length === 0;
       const askMode = (currentChatMode === 'ask');
+      let contentToSend = message;
+      if (INJECT_TEST_CHAT_CONTEXT && isFirstMessage) {
+        contentToSend = TEST_CHAT_CONTEXT_BLOCK + '\n' + message;
+        log('🧪 [TEST] Injected CHAT_CONTEXT block into first message', 'event');
+      }
       if (askMode) {
-        conversationHistory.push({ role: 'user', content: message, chatMode: 'ask' });
+        conversationHistory.push({ role: 'user', content: contentToSend, chatMode: 'ask' });
       } else {
-        conversationHistory.push({ role: 'user', content: message });
+        conversationHistory.push({ role: 'user', content: contentToSend });
       }
 
       isStreaming = true;
@@ -7714,6 +7802,10 @@ ${toolOutput}
                       window.currentExecutionJobId = json.workflow_id;
                       log(`⚡ Execution job ID captured: ${json.workflow_id}`, 'event');
                     }
+                    if (json.journey_id) {
+                      window.currentJourneyId = json.journey_id;
+                      log(`🔗 Journey ID captured: ${json.journey_id}`, 'event');
+                    }
                     log(
                       `🚀 Journey execution started: ${totalSteps} steps (${journeyId})`,
                       'event'
@@ -8128,23 +8220,34 @@ ${toolOutput}
                       try {
                         const endpoint = document.getElementById('endpoint').value;
                         const tenantId = document.getElementById('tenant-id').value;
-                        const executionId = document.getElementById('execution-id')?.value || 'current';
+                        const journeyId = window.currentJourneyId;
+                        if (!journeyId) {
+                          alert('No active journey ID found. Cannot submit tool input.');
+                          inputCard.style.opacity = '1';
+                          inputCard.style.pointerEvents = 'auto';
+                          return;
+                        }
 
-                        // Build request body
+                        // Build request body for /v1/journeys/{journey_id}/input.
+                        // The HITL payload (with tool_name) routes this through
+                        // hitl_tool_response_signal in the execution workflow.
                         const requestBody = {
+                          signal: 'resume',
                           step_id: stepId,
-                          input_data: inputValue,
-                          input_type: inputType,
-                          messages: [
-                            {
-                              role: 'user',
-                              content: inputValue,
-                            },
-                          ],
+                          payload: {
+                            step_id: stepId,
+                            tool_name: toolName,
+                            scenario: 'awaiting_input',
+                            input_data: inputValue,
+                            input_type: inputType,
+                            messages: [
+                              { role: 'user', content: inputValue },
+                            ],
+                          },
                         };
 
                         const resp = await fetch(
-                          `${endpoint.replace('/v1/chat/completion', '')}/v1/execute/${executionId}/tool-input`,
+                          `${endpoint.replace(/\/v1\/.+$/, '')}/v1/journeys/${encodeURIComponent(journeyId)}/input`,
                           {
                             method: 'POST',
                             headers: {
@@ -8311,10 +8414,16 @@ ${toolOutput}
                       try {
                         const endpoint = document.getElementById('endpoint').value;
                         const tenantId = document.getElementById('tenant-id').value;
-                        const executionId = document.getElementById('execution-id')?.value || 'current';
+                        const journeyId = window.currentJourneyId;
+                        if (!journeyId) {
+                          alert('No active journey ID found. Cannot submit parameters.');
+                          paramsCard.style.opacity = '1';
+                          paramsCard.style.pointerEvents = 'auto';
+                          return;
+                        }
 
                         const resp = await fetch(
-                          `${endpoint.replace('/v1/chat/completion', '')}/v1/execute/${executionId}/tool-parameters`,
+                          `${endpoint.replace(/\/v1\/.+$/, '')}/v1/journeys/${encodeURIComponent(journeyId)}/input`,
                           {
                             method: 'POST',
                             headers: {
@@ -8322,9 +8431,14 @@ ${toolOutput}
                               'tenant-id': tenantId,
                             },
                             body: JSON.stringify({
+                              signal: 'resume',
                               step_id: stepId,
-                              tool_name: toolName,
-                              parameters: parameters,
+                              payload: {
+                                step_id: stepId,
+                                tool_name: toolName,
+                                scenario: 'awaiting_parameters',
+                                parameters: parameters,
+                              },
                             }),
                           }
                         );
@@ -8591,6 +8705,10 @@ ${toolOutput}
                         if (evData.workflow_id) {
                           window.currentExecutionJobId = evData.workflow_id;
                           log(`⚡ Execution job ID captured: ${evData.workflow_id}`, 'event');
+                        }
+                        if (evData.journey_id) {
+                          window.currentJourneyId = evData.journey_id;
+                          log(`🔗 Journey ID captured: ${evData.journey_id}`, 'event');
                         }
                         log(
                           `🚀 Journey execution started: ${totalSteps} steps (${journeyId})`,
