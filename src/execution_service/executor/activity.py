@@ -2248,27 +2248,97 @@ class ExecuteStepActivity(Activity):
             method=rpc_method,
         )
 
-        try:
-            if data_part:
-                # Structured data agent (API Gen, BRD Analyzer, etc.)
-                result = await caller.send_message(
-                    agent_base_url=agent_url,
-                    data=data_part,
-                    agent_card=registry_card,
+        # Retry loop — if the agent replies with state="input-required"
+        # (A2A spec) or our orchestrator-style structured payload that
+        # includes `needs_user_input: true`, pause via HITL using the
+        # MISSING_INPUT scenario so the UI shows the proper input form
+        # (just like the planning-phase context-gathering questions),
+        # then re-invoke the agent with the user-supplied values merged
+        # into the data part.
+        max_input_required_retries = 3
+        for _attempt in range(max_input_required_retries):
+            try:
+                if data_part:
+                    result = await caller.send_message(
+                        agent_base_url=agent_url,
+                        data=data_part,
+                        agent_card=registry_card,
+                    )
+                else:
+                    result = await caller.send_message(
+                        agent_base_url=agent_url,
+                        user_input=prompt,
+                        agent_card=registry_card,
+                    )
+            except A2ACallerError:
+                raise
+            except Exception as exc:
+                raise RuntimeError(
+                    f"A2A call failed for agent {agent.agent_id} "
+                    f"at {agent_url}: {exc}"
+                ) from exc
+
+            ir_payload = self._detect_a2a_input_required(result)
+            if not ir_payload:
+                break  # Normal response — exit retry loop and process below
+
+            # Pause the workflow with a structured form prompt
+            logger.info(
+                "[A2A][input-required] Agent '%s' requested user input: "
+                "fields=%s",
+                agent.agent_id,
+                [
+                    f.get("name") if isinstance(f, dict) else f
+                    for f in ir_payload.get("required_fields", [])
+                ],
+            )
+            hitl_ctx_ir = {
+                "scenario": HITLScenario.MISSING_INPUT,
+                "message": ir_payload.get(
+                    "message",
+                    f"Agent '{agent.agent_id}' requires additional input "
+                    "to continue.",
+                ),
+                "tool_name": agent.agent_id,
+                "tool_index": 0,
+                "missing_params": ir_payload.get("required_fields", []),
+                "step_name": step.name,
+                "step_id": step.step_id,
+            }
+            ir_resp = await self._hitl_pause(context, hitl_ctx_ir)
+            if not ir_resp or _hitl_response_decision(ir_resp) == "skip":
+                # User opted to skip — surface the agent's textual message
+                # as the step output and stop retrying.
+                logger.warning(
+                    "[A2A][input-required] User skipped HITL for agent '%s'",
+                    agent.agent_id,
                 )
-            else:
-                # Plain text agent
-                result = await caller.send_message(
-                    agent_base_url=agent_url,
-                    user_input=prompt,
-                    agent_card=registry_card,
+                break
+
+            provided = getattr(ir_resp, "provided_inputs", None) or {}
+            if not isinstance(provided, dict) or not provided:
+                logger.warning(
+                    "[A2A][input-required] HITL response had no "
+                    "provided_inputs — stopping retries"
                 )
-        except A2ACallerError:
-            raise
-        except Exception as exc:
-            raise RuntimeError(
-                f"A2A call failed for agent {agent.agent_id} " f"at {agent_url}: {exc}"
-            ) from exc
+                break
+
+            # Merge provided values into data_part so the next invocation
+            # of the agent receives them as direct fields (the orchestrator
+            # already reads repo_url/branch/github_token from `context`,
+            # which is built from these data-part fields).
+            if data_part is None:
+                data_part = {}
+            for _k, _v in provided.items():
+                data_part[_k] = _v
+            logger.info(
+                "[A2A][input-required] User provided %s — retrying agent "
+                "'%s' (attempt %d/%d)",
+                list(provided.keys()),
+                agent.agent_id,
+                _attempt + 2,
+                max_input_required_retries,
+            )
 
         # ── Extract output from A2A result ──
         output_data, display_output = self._extract_a2a_output(result, agent)
@@ -2280,6 +2350,54 @@ class ExecuteStepActivity(Activity):
         )
 
         return display_output, output_data
+
+    @staticmethod
+    def _detect_a2a_input_required(result: Any) -> dict[str, Any] | None:
+        """Detect an A2A "input-required" task state and return its payload.
+
+        Returns a dict ``{"required_fields": [...], "message": "..."}``
+        when the agent is asking for more input, else None.
+
+        Recognised signals (any one is sufficient):
+        - ``status.state == "input-required"``  (A2A spec)
+        - ``status.state == "input_required"``  (snake_case variant)
+        - Any artifact data part with ``needs_user_input: true`` AND a
+          non-empty ``required_fields`` list (orchestrator-style).
+
+        Note: ``status.state == "failed"`` alone is NOT treated as
+        input-required — only combine with ``needs_user_input`` or the
+        explicit ``input-required`` state.
+        """
+        if not isinstance(result, dict):
+            return None
+
+        status = result.get("status") if isinstance(result.get("status"), dict) else {}
+        state = (status or {}).get("state")
+        message = (status or {}).get("message") or ""
+
+        # ── Aggregate data parts across artifacts and messages ──
+        data_blob: dict[str, Any] = {}
+        text_blob = ""
+        for artifact in result.get("artifacts") or []:
+            for part in artifact.get("parts") or []:
+                kind = part.get("kind") or part.get("type") or ""
+                if kind == "data" and isinstance(part.get("data"), dict):
+                    data_blob.update(part["data"])
+                elif kind == "text":
+                    text_blob += part.get("text", "")
+
+        is_input_required_state = state in ("input-required", "input_required")
+        has_needs_user_input = bool(data_blob.get("needs_user_input"))
+        required_fields = data_blob.get("required_fields") or []
+
+        if not (is_input_required_state or (has_needs_user_input and required_fields)):
+            return None
+
+        return {
+            "message": text_blob or message or "Additional input required.",
+            "required_fields": required_fields,
+            "raw_data": data_blob,
+        }
 
     @staticmethod
     def _extract_a2a_output(result: Any, agent: Any) -> tuple[dict[str, Any], str]:

@@ -118,12 +118,21 @@ class WorkflowMatchingService:
             )
         return self._hybrid_matcher
 
+    # Map of skill name → primary agent id to pin for every step matched
+    # under that skill. Domain skills with a dedicated A2A orchestrator
+    # should be listed here so the single-shot LLM matcher cannot drift
+    # to a generic agent that lacks the right tooling/endpoints.
+    _SKILL_TO_PINNED_PRIMARY_AGENT: Dict[str, str] = {
+        "itsm_engineering": "itsm-orchestrator-001",
+    }
+
     async def get_serialised_matches_from_json_hybrid(
         self,
         workflow_payload: Sequence[Dict[str, Any]],
         *,
         tenant_id: str,
         model_name: Optional[str] = None,
+        active_skill: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Return serialisable matches using single-shot LLM agent matching.
@@ -134,6 +143,12 @@ class WorkflowMatchingService:
 
         When AGENT_MATCHING_STRATEGY=hybrid, uses HybridAgentMatcher instead
         (two-stage: LLM skill inference + A2A capability scoring).
+
+        ``active_skill`` is the name of the domain skill the request was
+        routed to (set by ``DocumentProcessor`` — e.g. ``"itsm_engineering"``).
+        When the skill maps to a pinned primary agent in
+        ``_SKILL_TO_PINNED_PRIMARY_AGENT``, every step's ``primaryAgent``
+        is overridden to that agent id.
         """
         # Route to hybrid matcher if configured
         if AGENT_MATCHING_STRATEGY == "hybrid":
@@ -207,6 +222,28 @@ class WorkflowMatchingService:
 
             return secondary
 
+        # ── Skill-based primary agent pin ──────────────────────────────
+        # When the active skill (e.g. ``itsm_engineering``) maps to a
+        # known orchestrator agent, override every step's primaryAgent
+        # so the single-shot LLM matcher cannot drift to a generic agent.
+        pinned_primary_id = (
+            self._SKILL_TO_PINNED_PRIMARY_AGENT.get(active_skill)
+            if active_skill
+            else None
+        )
+        if pinned_primary_id:
+            logger.info(
+                "[WorkflowMatcher] active_skill='%s' → pinning primaryAgent to '%s' for all %d steps",
+                active_skill,
+                pinned_primary_id,
+                len(result.matches),
+            )
+
+        def primary_agent_id_for(match) -> Optional[str]:
+            if pinned_primary_id:
+                return pinned_primary_id
+            return match.agent.agent_id if match.agent else None
+
         return {
             "strategy": "single-shot-llm-matching",
             "model": matcher.model_name,
@@ -226,7 +263,7 @@ class WorkflowMatchingService:
                     # Slim payload: only carry agentId; full details hydrated from
                     # registry at execution time or via GET /v1/agents/{agent_id}
                     "primaryAgent": {
-                        "agentId": match.agent.agent_id if match.agent else None
+                        "agentId": primary_agent_id_for(match)
                     },
                     "primaryScore": (
                         match.agent_match.match_score if match.agent_match else None

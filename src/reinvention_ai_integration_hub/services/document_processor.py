@@ -11,7 +11,7 @@ import os
 from typing import TYPE_CHECKING, Optional
 
 from fastapi import HTTPException
-from helpers.claude_skill_loader import load_journey_builder_skill
+from helpers.claude_skill_loader import ClaudeSkillLoader, load_journey_builder_skill
 from models.chat_completion import ChatCompletionRequest, ChatMessage
 from models.context_builder import ProjectContext
 from services.document_retrieval_service import get_document_retrieval_service
@@ -116,6 +116,101 @@ class DocumentProcessor:
 
         return blocks
 
+    # ─── ITSM Skill Trigger Keywords ─────────────────────────────────────────
+    # When the user's first message contains any of these keywords, the system
+    # dynamically loads the ITSM Engineering skill instead of the default
+    # journey builder skill.
+    _ITSM_TRIGGER_KEYWORDS = [
+        # ITSM / ServiceNow specific
+        "itsm",
+        "servicenow",
+        "service-now",
+        "snow ticket",
+        "incident",
+        "inc0",
+        "inc00",
+        # Ticket / issue tracking generic
+        "fix ticket",
+        "fix issue",
+        "fix bug",
+        "fix the ticket",
+        "fix the incident",
+        "fix the issue",
+        "resolve ticket",
+        "ticket resolution",
+        "ticket fix",
+        "production issue",
+        "production bug",
+        "prod issue",
+        "hotfix",
+        "hot fix",
+        # Jira / ADO / other trackers
+        "jira ticket",
+        "jira issue",
+        "jira bug",
+        "ado ticket",
+        "azure devops ticket",
+        "bug fix",
+        "bugfix",
+        "defect fix",
+        "defect resolution",
+        # Incident management
+        "incident resolution",
+        "incident remediation",
+        "incident fix",
+        "resolve incident",
+        "fix incident",
+        "p1 issue",
+        "p2 issue",
+        "sev1",
+        "sev2",
+        "severity 1",
+        "severity 2",
+        "critical issue",
+        "outage fix",
+        # Change management
+        "change request",
+        "cr fix",
+        "code fix for ticket",
+    ]
+
+    def _detect_itsm_skill_override(self, request: ChatCompletionRequest) -> str | None:
+        """Check if the user's message triggers the ITSM Engineering skill.
+
+        Inspects the last user message for ITSM-related keywords. If a match
+        is found, returns the ITSM skill file name to load instead of the
+        default journey builder skill.
+
+        Returns:
+            Skill file name (without .md) if ITSM detected, else None.
+        """
+        user_messages = [m for m in request.messages if m.role == "user"]
+        if not user_messages:
+            return None
+
+        # Check the last user message (handles both str and list content)
+        last_msg = user_messages[-1]
+        if isinstance(last_msg.content, str):
+            text = last_msg.content.lower()
+        elif isinstance(last_msg.content, list):
+            # Structured content blocks — extract text parts
+            text = " ".join(
+                block.get("text", "") for block in last_msg.content
+                if isinstance(block, dict) and block.get("type") == "text"
+            ).lower()
+        else:
+            return None
+
+        for keyword in self._ITSM_TRIGGER_KEYWORDS:
+            if keyword in text:
+                logger.info(
+                    "[ITSM_ROUTING] Detected ITSM keyword '%s' — loading itsm_engineering skill",
+                    keyword,
+                )
+                return "itsm_engineering"
+
+        return None
+
     def inject_passthrough_prompt(self, request: ChatCompletionRequest) -> None:
         """
         Inject Journey Builder system prompt into the request messages.
@@ -125,6 +220,9 @@ class DocumentProcessor:
         85% latency reduction on cached hits).
 
         For GPT and other models, uses plain string content.
+
+        Dynamically routes to ITSM Engineering skill when user intent matches
+        ITSM-related keywords (ServiceNow, Jira, incident, ticket fix, etc.).
         """
         if not request.messages:
             return
@@ -137,12 +235,29 @@ class DocumentProcessor:
             )
             journey_mode = "conversational"
 
-        prompt_content = load_journey_builder_skill(mode=journey_mode)
-        logger.info(
-            "Loaded Journey Builder skill in '%s' mode - %d characters",
-            journey_mode,
-            len(prompt_content),
-        )
+        # ─── Dynamic ITSM skill routing ───────────────────────────────────
+        itsm_skill = self._detect_itsm_skill_override(request)
+        if itsm_skill:
+            prompt_content = ClaudeSkillLoader.load_skill(itsm_skill)
+            logger.info(
+                "[ITSM_ROUTING] Loaded ITSM skill '%s' - %d characters",
+                itsm_skill,
+                len(prompt_content),
+            )
+            # Record the active skill on the request so downstream services
+            # (workflow matcher / plan parser) can apply skill-specific
+            # behaviour without re-running the keyword detection.
+            try:
+                request.active_skill = itsm_skill
+            except Exception:  # pragma: no cover - defensive only
+                logger.debug("Could not set active_skill on request", exc_info=True)
+        else:
+            prompt_content = load_journey_builder_skill(mode=journey_mode)
+            logger.info(
+                "Loaded Journey Builder skill in '%s' mode - %d characters",
+                journey_mode,
+                len(prompt_content),
+            )
 
         # Detect Turn 1 (first user message) to append a focused reminder.
         # The reminder is kept separate from the skill text so the skill's

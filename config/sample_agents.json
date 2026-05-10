@@ -3050,7 +3050,184 @@
     "registered_at": "2026-04-24T00:00:00.000000+00:00",
     "last_executed_at": null,
     "is_active": true,
-    "enabled": true,
-    "tenant_id": "ihtenant1"
+    "enabled": true
+  },
+  {
+    "tenant_id": "ihtenant1",
+    "agent_id": "itsm-orchestrator-001",
+    "agent_name": "ITSM Orchestrator Agent",
+    "display_name": "ITSM Orchestrator Agent",
+    "agent_type": "a2a",
+    "provider": "universal_provider",
+    "url": "http://localhost:8082",
+    "protocol_version": "1.0",
+    "agent_card": {
+      "name": "ITSM Orchestrator Agent",
+      "description": "A2A orchestrator agent for ITSM incident resolution. Analyzes ServiceNow tickets, finds similar past resolutions from enterprise knowledge, identifies code fixes, and applies them via GitHub with user approval.",
+      "provider": "Integration Hub",
+      "url": "http://localhost:8082",
+      "version": "1.0.0",
+      "documentationUrl": "http://localhost:8082/docs",
+      "model": {
+        "name": "Claude 3.5 Sonnet",
+        "version": "20241022",
+        "type": "orchestrator",
+        "contextWindow": 200000,
+        "maxOutputTokens": 8192,
+        "supportedLanguages": ["en"]
+      },
+      "capabilities": {
+        "streaming": false,
+        "pushNotifications": false,
+        "stateTransitionHistory": true,
+        "humanInTheLoop": true
+      },
+      "authentication": {
+        "schemes": ["Bearer"]
+      },
+      "skills": [
+        {
+          "id": "itsm-ticket-analysis",
+          "name": "ITSM Ticket Analysis",
+          "description": "Analyze ITSM tickets from ServiceNow and search enterprise knowledge base for similar past incidents and their resolutions.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": [
+            "Find similar tickets to INC0012345",
+            "Analyze incident resolution patterns",
+            "Search enterprise knowledge for fix approaches"
+          ]
+        },
+        {
+          "id": "code-fix-planning",
+          "name": "Code Fix Planning",
+          "description": "Generate detailed fix plans by analyzing similar ticket resolutions and repository code structure. Identifies specific files and changes needed.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": [
+            "Generate fix plan for authentication bug",
+            "Identify code changes from similar resolutions",
+            "Create rollback strategy for code fix"
+          ]
+        },
+        {
+          "id": "code-fix-execution",
+          "name": "Code Fix Execution",
+          "description": "Apply approved code fixes by creating branches, making changes, committing, and creating pull requests on GitHub.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": [
+            "Apply fix and create PR",
+            "Commit code changes with ticket reference",
+            "Create feature branch for incident fix"
+          ]
+        },
+        {
+          "id": "github-integration",
+          "name": "GitHub Integration",
+          "description": "Full GitHub workflow integration: read repository files, create branches, commit changes, and open pull requests.",
+          "inputModes": ["text"],
+          "outputModes": ["text"],
+          "examples": [
+            "Read repository file structure",
+            "Create branch and push changes",
+            "Open pull request with description"
+          ]
+        }
+      ],
+      "defaultInputModes": ["text"],
+      "defaultOutputModes": ["text"]
+    },
+    "runtime": {
+      "type": "custom",
+      "protocol": "a2a",
+      "a2a_method": "message/send",
+      "http_config": {
+        "base_url": "http://localhost:8082",
+        "endpoints": {
+          "execute": {
+            "path": "/a2a"
+          },
+          "agent_card": {
+            "path": "/.well-known/agent.json"
+          }
+        },
+        "http_method": "POST",
+        "headers": {
+          "Content-Type": "application/json",
+          "Accept": "application/json"
+        },
+        "timeout": 300
+      },
+      "input_schema": {
+        "input": {
+          "type": "string",
+          "required": true,
+          "description": "Step instruction / synthesized prompt for the ITSM orchestrator. The agent infers the ITSM step (Collect Ticket Details, Search Enterprise Knowledge, Apply Code Fix, etc.) from this text and extracts the incident number, repository URL, branch and other parameters from the prompt and upstream step output."
+        },
+        "session_id": {
+          "type": "string",
+          "required": false,
+          "description": "Conversation session identifier (journey execution id) reused across all ITSM orchestration steps."
+        },
+        "reset_session": {
+          "type": "boolean",
+          "required": false,
+          "default": false,
+          "description": "Whether to reset agent-side session state before processing."
+        }
+      },
+      "output_schema": {
+        "status": {
+          "type": "object",
+          "description": "Task status with state (completed/failed/input-required)"
+        },
+        "artifacts": {
+          "type": "array",
+          "description": "Result artifacts with text and data parts"
+        }
+      }
+    },
+    "skills": [
+      {
+        "id": "itsm-ticket-analysis",
+        "name": "ITSM Ticket Analysis",
+        "description": "Analyze ITSM tickets and find similar resolutions from enterprise knowledge."
+      },
+      {
+        "id": "code-fix-planning",
+        "name": "Code Fix Planning",
+        "description": "Generate fix plans from ticket analysis and code structure."
+      },
+      {
+        "id": "code-fix-execution",
+        "name": "Code Fix Execution",
+        "description": "Apply code fixes, commit to GitHub, and create pull requests."
+      },
+      {
+        "id": "github-integration",
+        "name": "GitHub Integration",
+        "description": "Full GitHub workflow: read files, create branches, commit, push, open PRs."
+      }
+    ],
+    "supported_input_modes": ["text"],
+    "supported_output_modes": ["text"],
+    "description": "A2A orchestrator agent for ITSM incident resolution. Coordinates ticket analysis, similar resolution search, fix identification, code analysis, and automated PR creation with human-in-the-loop approval gates.",
+    "version": "1.0.0",
+    "tags": [
+      "itsm",
+      "incident-resolution",
+      "code-fix",
+      "github",
+      "a2a",
+      "orchestrator",
+      "servicenow"
+    ],
+    "metadata": {},
+    "status": "active",
+    "registered_at": "2026-05-05T00:00:00.000000+00:00",
+    "last_executed_at": null,
+    "is_active": true,
+    "enabled": true
   }
 ]

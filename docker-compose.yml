@@ -70,5 +70,30 @@ services:
       timeout: 5s
       retries: 5
 
+  itsm-orchestrator-agent:
+    build:
+      context: ./itsm-orchestrator-agent
+      dockerfile: Dockerfile
+    image: itsm-orchestrator-agent:latest
+    container_name: itsm-orchestrator-agent
+    ports:
+      - "8082:8082"
+    environment:
+      - AGENT_PORT=8082
+      - ENTERPRISE_MEMORY_BASE_URL=${ENTERPRISE_MEMORY_BASE_URL:-http://localhost:8080}
+      - GITHUB_TOKEN=${GITHUB_TOKEN}
+      - LLM_API_URL=${LLM_API_URL:-http://litellm:4000}
+      - LLM_API_KEY=${LLM_API_KEY}
+      - LLM_MODEL=${LLM_MODEL:-bedrock-claude-sonnet-4-5}
+      - SERVICENOW_INSTANCE_URL=${SERVICENOW_INSTANCE_URL}
+      - SERVICENOW_USERNAME=${SERVICENOW_USERNAME}
+      - SERVICENOW_PASSWORD=${SERVICENOW_PASSWORD}
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8082/health', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
 volumes:
   postgres_data:

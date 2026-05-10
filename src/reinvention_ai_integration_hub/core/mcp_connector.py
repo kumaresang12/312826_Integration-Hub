@@ -615,6 +615,8 @@ class MCPConnector:
         payload.pop("planning_mode", None)
         payload.pop("chat_id", None)
         payload.pop("ask_mode", None)
+        # Internal-only routing fields — must never reach LiteLLM/Bedrock
+        payload.pop("active_skill", None)
 
         # Model-specific parameter filtering (config-driven).
         # Reads config/model_config.json to determine which params to drop per model group.
