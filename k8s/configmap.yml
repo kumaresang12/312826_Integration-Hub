@@ -25,6 +25,10 @@ data:
   SUMMARIZATION_MODEL: "bedrock-claude-haiku-4-5"
   AGENT_MATCHING_MODEL: "bedrock-claude-sonnet-4-5"
   SYNTHESIS_MODEL: "bedrock-claude-haiku-4-5"
+  CLASSIFIER_MODEL: "bedrock-claude-haiku-4-5"
+
+  # ITSM Orchestrator Agent
+  ITSM_AGENT_URL: "${ITSM_AGENT_URL}"
 
   # Authentication
   ENABLE_API_KEY_AUTH: "true"

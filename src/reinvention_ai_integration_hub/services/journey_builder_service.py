@@ -559,71 +559,79 @@ class JourneyBuilderService:
             # a handoff marker and control returns here on the next turn — the
             # ITSM journey skill picks up the selected ticket automatically.
             _conv_builder = self._conversation_builder
-            _is_ticket_browse = _conv_builder.detect_ticket_browse_intent(request)
             _is_in_conv_flow = _conv_builder.is_in_conversation_flow(request.messages)
 
-            if _is_ticket_browse or _is_in_conv_flow:
-                # Check for handoff — user selected a ticket to resolve
-                _handoff_ticket = _conv_builder.detect_handoff_in_history(request.messages)
-                _ticket_selection = _conv_builder.detect_ticket_selection_intent(request.messages) if _is_in_conv_flow else None
+            # Check if there's already a workflow_id — don't intercept
+            _has_workflow = any(
+                "<!-- workflow_id:" in (msg.content or "")
+                for msg in request.messages
+            )
 
-                if _handoff_ticket and not _is_ticket_browse:
-                    # A previous turn handed off to ITSM journey. Inject
-                    # the incident number into the latest user message so
-                    # the ITSM skill picks it up and skips its own prompt.
-                    logger.info(
-                        "[CONVERSATION_BUILDER] Handoff detected — injecting "
-                        "ticket %s into ITSM journey flow",
-                        _handoff_ticket,
+            if not _has_workflow:
+                # Classify intent using LLM (only if no workflow in progress)
+                tenant_config = self.tenant_repo.get_tenant_config(tenant_id)
+                if tenant_config:
+                    _intent_result = await _conv_builder.classify_user_intent(
+                        request, tenant_config
                     )
-                    # Let the normal journey flow proceed — the skill will
-                    # find the incident number in the conversation context.
-                elif _ticket_selection and _is_in_conv_flow:
-                    # User is selecting a ticket to resolve RIGHT NOW
-                    # (e.g. "resolve INC0010001"). Instead of routing back to
-                    # conversation builder, inject the ticket into the message
-                    # context and let the normal ITSM journey flow pick it up.
-                    logger.info(
-                        "[CONVERSATION_BUILDER] Ticket selection detected — "
-                        "injecting %s into ITSM journey flow",
-                        _ticket_selection,
-                    )
-                    # Rewrite the last user message so the ITSM skill sees it
-                    # as a standard "resolve INC..." request.
-                    for msg in reversed(request.messages):
-                        if msg.role == "user":
-                            msg.content = (
-                                f"Resolve incident {_ticket_selection}. "
-                                f"Please investigate and fix this ServiceNow incident."
-                            )
-                            break
-                    # Fall through to normal journey flow
-                elif _is_ticket_browse or (_is_in_conv_flow and not _handoff_ticket):
-                    # Route to the conversation builder
-                    logger.info(
-                        "[CONVERSATION_BUILDER] Routing to conversation flow — "
-                        "ticket_browse=%s, in_flow=%s",
-                        _is_ticket_browse, _is_in_conv_flow,
-                    )
-                    tenant_config = self.tenant_repo.get_tenant_config(tenant_id)
-                    if not tenant_config:
-                        raise HTTPException(
-                            status_code=404, detail=f"Tenant not found: {tenant_id}"
+                else:
+                    _intent_result = {"intent": "other", "confidence": 0.0}
+
+                _intent = _intent_result.get("intent", "other")
+                _is_ticket_related = _conv_builder.is_ticket_related_intent(_intent_result)
+
+                if _is_ticket_related or _is_in_conv_flow:
+                    # Check for handoff — previous turn handed off
+                    _handoff_ticket = _conv_builder.detect_handoff_in_history(request.messages)
+
+                    if _handoff_ticket and not _is_ticket_related:
+                        # A previous turn handed off to ITSM journey
+                        logger.info(
+                            "[CONVERSATION_BUILDER] Handoff detected — injecting "
+                            "ticket %s into ITSM journey flow",
+                            _handoff_ticket,
                         )
-                    # Set model
-                    model_from_env = os.getenv("CHAT_MODEL", "auto")
-                    request.model = request.model or model_from_env
+                        # Let the normal journey flow proceed
+                    elif _intent == "ticket_resolve":
+                        # User wants to resolve a specific ticket — inject into
+                        # ITSM journey flow directly
+                        _ticket_number = _intent_result.get("incident_number", "")
+                        if _ticket_number:
+                            logger.info(
+                                "[CONVERSATION_BUILDER] Ticket resolve detected — "
+                                "injecting %s into ITSM journey flow",
+                                _ticket_number,
+                            )
+                            for msg in reversed(request.messages):
+                                if msg.role == "user":
+                                    msg.content = (
+                                        f"Resolve incident {_ticket_number}. "
+                                        f"Please investigate and fix this ServiceNow incident."
+                                    )
+                                    break
+                            # Fall through to normal journey flow
+                    else:
+                        # Route to the conversation builder for browsing
+                        logger.info(
+                            "[CONVERSATION_BUILDER] Routing to conversation flow — "
+                            "intent=%s, in_flow=%s",
+                            _intent, _is_in_conv_flow,
+                        )
+                        # Set model
+                        model_from_env = os.getenv("CHAT_MODEL", "auto")
+                        request.model = request.model or model_from_env
 
-                    async for event in _conv_builder.handle_conversation_turn(
-                        tenant_id=tenant_id,
-                        request=request,
-                        tenant_config=tenant_config,
-                        transaction_id=transaction_id,
-                        product_caller=product_caller,
-                        subject_token=subject_token,
-                    ):
-                        yield event
-                    return
+                        async for event in _conv_builder.handle_conversation_turn(
+                            tenant_id=tenant_id,
+                            request=request,
+                            tenant_config=tenant_config,
+                            intent_result=_intent_result,
+                            transaction_id=transaction_id,
+                            product_caller=product_caller,
+                            subject_token=subject_token,
+                        ):
+                            yield event
+                        return
 
             # ── Ask Mode: simple Q&A from enterprise memory ──────────────────
             # When ask_mode=True the entire journey planning pipeline is bypassed.
