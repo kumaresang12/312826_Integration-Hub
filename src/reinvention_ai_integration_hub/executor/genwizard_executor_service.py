@@ -751,12 +751,19 @@ class GenwizardExecutorService:
                             spec_files = plan_data.get("specFiles") if isinstance(plan_data, dict) else {}
                             if not isinstance(spec_files, dict):
                                 spec_files = {}
+                            # Derive the plan file name from task_type
+                            _tt = getattr(self, "_task_type", None) or ""
+                            plan_file_name = (
+                                "ENHANCEMENT_PLAN.md" if _tt.lower() == "enhancement"
+                                else "GREENFIELD_PLAN.md" if _tt.lower() == "greenfield"
+                                else "MIGRATION_PLAN.md"
+                            )
                             logger.info(
-                                "[GWP_EXECUTOR][CodegenUnified] plan event (%d chars markdown, %d spec files)",
-                                len(markdown or ""), len(spec_files),
+                                "[GWP_EXECUTOR][CodegenUnified] plan event (%d chars markdown, %d spec files, planFileName=%s)",
+                                len(markdown or ""), len(spec_files), plan_file_name,
                             )
                             import json as _json
-                            yield f"data: {_json.dumps({'event': 'gwp_plan', 'data': {'markdown': markdown, 'plan': plan_obj, 'specFiles': spec_files}})}\n\n"
+                            yield f"data: {_json.dumps({'event': 'gwp_plan', 'data': {'markdown': markdown, 'plan': plan_obj, 'specFiles': spec_files, 'planFileName': plan_file_name}})}\n\n"
 
                         # ── awaitApproval ─────────────────────────────────────────
                         elif event_type == "awaitApproval":

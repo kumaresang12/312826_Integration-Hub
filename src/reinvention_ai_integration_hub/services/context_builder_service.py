@@ -646,12 +646,12 @@ Respond with ONLY one word: MATCH or NO_MATCH
                 source_name = result.source_name
 
         # Derive a conversation title for GenWizardProxy flows from the synthesised
-        # step names. Step 2 (code-gen/migration) is the most descriptive.
-        # Falls back to Step 1 name, then None if no condensed steps.
+        # step names. Step 1 is the primary execution step and most descriptive.
+        # Falls back to the first available step if Step 1 is not found.
         gwp_title: str | None = None
         if skip_em_sources and condensed_steps:
             _title_step = next(
-                (s for s in condensed_steps if s.get("Step No.") == "Step: 2"),
+                (s for s in condensed_steps if s.get("Step No.") == "Step: 1"),
                 condensed_steps[0] if condensed_steps else None,
             )
             if _title_step:
