@@ -6,9 +6,11 @@ Also handles Enterprise Memory journey context injection (from Context Builder).
 Extracted from JourneyBuilderService for single responsibility.
 """
 
+import json
 import logging
 import os
-from typing import TYPE_CHECKING, Optional
+import re
+from typing import TYPE_CHECKING, Any, Optional
 
 from fastapi import HTTPException
 from helpers.claude_skill_loader import ClaudeSkillLoader, load_journey_builder_skill
@@ -116,100 +118,183 @@ class DocumentProcessor:
 
         return blocks
 
-    # ─── ITSM Skill Trigger Keywords ─────────────────────────────────────────
-    # When the user's first message contains any of these keywords, the system
-    # dynamically loads the ITSM Engineering skill instead of the default
-    # journey builder skill.
-    _ITSM_TRIGGER_KEYWORDS = [
-        # ITSM / ServiceNow specific
-        "itsm",
-        "servicenow",
-        "service-now",
-        "snow ticket",
-        "incident",
-        "inc0",
-        "inc00",
-        # Ticket / issue tracking generic
-        "fix ticket",
-        "fix issue",
-        "fix bug",
-        "fix the ticket",
-        "fix the incident",
-        "fix the issue",
-        "resolve ticket",
-        "ticket resolution",
-        "ticket fix",
-        "production issue",
-        "production bug",
-        "prod issue",
-        "hotfix",
-        "hot fix",
-        # Jira / ADO / other trackers
-        "jira ticket",
-        "jira issue",
-        "jira bug",
-        "ado ticket",
-        "azure devops ticket",
-        "bug fix",
-        "bugfix",
-        "defect fix",
-        "defect resolution",
-        # Incident management
-        "incident resolution",
-        "incident remediation",
-        "incident fix",
-        "resolve incident",
-        "fix incident",
-        "p1 issue",
-        "p2 issue",
-        "sev1",
-        "sev2",
-        "severity 1",
-        "severity 2",
-        "critical issue",
-        "outage fix",
-        # Change management
-        "change request",
-        "cr fix",
-        "code fix for ticket",
+    # ─── Skill Registry ────────────────────────────────────────────────────
+    # Each entry defines a specialized skill that can override the default
+    # journey builder. To add a new skill, just add an entry here.
+    # Fields:
+    #   name          — skill file name (without .md) in the skills/ directory
+    #   description   — concise description for the LLM classifier
+    #   pinned_agent  — agent id to pin for every step (used by WorkflowMatcher)
+    _SKILL_REGISTRY: list[dict[str, str]] = [
+        {
+            "name": "itsm_engineering",
+            "description": (
+                "ITSM / Incident Management skill. Use when the user wants to "
+                "resolve, fix, investigate, or remediate a ServiceNow incident, "
+                "ITSM ticket, production bug, outage, Jira issue, or any "
+                "IT service management task. Also covers change requests, "
+                "hotfixes, severity/priority-based issues, and code fixes for tickets."
+            ),
+            "pinned_agent": "itsm-orchestrator-001",
+        },
+        # ── Add future skills below ──────────────────────────────────────
+        # {
+        #     "name": "brd_engineering",
+        #     "description": "Business Requirements Document skill. Use when ...",
+        #     "pinned_agent": "brd-agent-001",
+        # },
     ]
 
-    def _detect_itsm_skill_override(self, request: ChatCompletionRequest) -> str | None:
-        """Check if the user's message triggers the ITSM Engineering skill.
+    @classmethod
+    def get_skill_registry(cls) -> list[dict[str, str]]:
+        """Return the skill registry for use by other services."""
+        return cls._SKILL_REGISTRY
 
-        Inspects the last user message for ITSM-related keywords. If a match
-        is found, returns the ITSM skill file name to load instead of the
-        default journey builder skill.
+    @classmethod
+    def get_pinned_agent_map(cls) -> dict[str, str]:
+        """Build skill→pinned_agent map from the registry."""
+        return {
+            s["name"]: s["pinned_agent"]
+            for s in cls._SKILL_REGISTRY
+            if s.get("pinned_agent")
+        }
+
+    async def detect_skill_for_request(
+        self,
+        request: ChatCompletionRequest,
+        tenant_config: "TenantConfig",
+    ) -> str | None:
+        """Use LLM to detect which specialized skill should handle this request.
+
+        Checks ``request.active_skill`` first (set by conversation builder
+        for ticket_resolve). If not pre-set, calls the classifier LLM with
+        the skill registry descriptions.
 
         Returns:
-            Skill file name (without .md) if ITSM detected, else None.
+            Skill name (e.g. ``"itsm_engineering"``) or ``None`` for default.
         """
+        # If already set (e.g. by conversation builder), skip LLM call
+        pre_set = getattr(request, "active_skill", None)
+        if pre_set:
+            logger.info("[SKILL_ROUTING] Skill already set: %s — skipping LLM detection", pre_set)
+            return pre_set
+
+        if not self._SKILL_REGISTRY:
+            return None
+
+        # Extract last user message text
         user_messages = [m for m in request.messages if m.role == "user"]
         if not user_messages:
             return None
 
-        # Check the last user message (handles both str and list content)
         last_msg = user_messages[-1]
         if isinstance(last_msg.content, str):
-            text = last_msg.content.lower()
+            text = last_msg.content
         elif isinstance(last_msg.content, list):
-            # Structured content blocks — extract text parts
             text = " ".join(
                 block.get("text", "") for block in last_msg.content
                 if isinstance(block, dict) and block.get("type") == "text"
-            ).lower()
+            )
         else:
             return None
 
-        for keyword in self._ITSM_TRIGGER_KEYWORDS:
-            if keyword in text:
-                logger.info(
-                    "[ITSM_ROUTING] Detected ITSM keyword '%s' — loading itsm_engineering skill",
-                    keyword,
-                )
-                return "itsm_engineering"
+        if not text.strip():
+            return None
 
-        return None
+        # Build skills list for classifier prompt
+        skills_list = "\n".join(
+            f'- "{s["name"]}": {s["description"]}'
+            for s in self._SKILL_REGISTRY
+        )
+
+        system_prompt = (
+            "You are a skill classifier. Given a user message, determine which "
+            "specialized skill should handle it.\n\n"
+            f"AVAILABLE SKILLS:\n{skills_list}\n\n"
+            "DEFAULT: If the message does not clearly match any specialized skill, "
+            'return "default". Be conservative — only route to a specialized skill '
+            "when clearly relevant.\n\n"
+            "RULES:\n"
+            "- Return ONLY valid JSON, no markdown fences, no extra text.\n"
+            "- If uncertain, return default.\n\n"
+            "OUTPUT FORMAT:\n"
+            '{"skill": "itsm_engineering", "confidence": 0.95}\n'
+            '{"skill": "default", "confidence": 0.9}\n'
+        )
+
+        from core.mcp_connector import MCPConnector
+
+        classifier_model = os.getenv("CLASSIFIER_MODEL") or os.getenv("CHAT_MODEL", "auto")
+
+        classifier_req = ChatCompletionRequest(
+            messages=[
+                ChatMessage(role="system", content=system_prompt),
+                ChatMessage(role="user", content=text[:500]),
+            ],
+            model=classifier_model,
+            temperature=0.0,
+            max_tokens=100,
+            stream=False,
+        )
+
+        connector = MCPConnector(
+            tenant_config=tenant_config,
+            include_mcp_tools=False,
+        )
+
+        try:
+            resp = await connector.chat_completion(classifier_req)
+            if not (resp and resp.choices):
+                logger.warning("[SKILL_ROUTING] Skill classification returned empty response")
+                return None
+
+            raw = (resp.choices[0].message.content or "").strip()
+            # Strip markdown fences
+            if raw.startswith("```"):
+                raw = re.sub(r"^```[a-z]*\n?", "", raw)
+                fence_pos = raw.find("```")
+                if fence_pos != -1:
+                    raw = raw[:fence_pos].strip()
+                else:
+                    raw = raw.rstrip("`").strip()
+
+            # Extract first JSON object
+            brace_start = raw.find("{")
+            if brace_start == -1:
+                return None
+            depth, end = 0, brace_start
+            for i, ch in enumerate(raw[brace_start:], brace_start):
+                if ch == "{":
+                    depth += 1
+                elif ch == "}":
+                    depth -= 1
+                    if depth == 0:
+                        end = i + 1
+                        break
+            raw = raw[brace_start:end]
+
+            parsed = json.loads(raw)
+            skill = parsed.get("skill", "default")
+
+            # Validate against registry
+            valid_skills = {s["name"] for s in self._SKILL_REGISTRY}
+            if skill != "default" and skill not in valid_skills:
+                logger.warning("[SKILL_ROUTING] LLM returned unknown skill: %s", skill)
+                return None
+
+            if skill == "default":
+                logger.info("[SKILL_ROUTING] LLM classified as default (no specialized skill)")
+                return None
+
+            logger.info(
+                "[SKILL_ROUTING] LLM classified skill: %s (confidence=%.2f)",
+                skill, parsed.get("confidence", 0.0),
+            )
+            return skill
+
+        except Exception as e:
+            logger.warning("[SKILL_ROUTING] Skill classification failed: %s", e)
+            return None
 
     def inject_passthrough_prompt(self, request: ChatCompletionRequest) -> None:
         """
@@ -221,8 +306,9 @@ class DocumentProcessor:
 
         For GPT and other models, uses plain string content.
 
-        Dynamically routes to ITSM Engineering skill when user intent matches
-        ITSM-related keywords (ServiceNow, Jira, incident, ticket fix, etc.).
+        Loads the specialized skill from ``request.active_skill`` if set
+        (pre-detected via LLM by ``detect_skill_for_request``), otherwise
+        falls back to the default journey builder skill.
         """
         if not request.messages:
             return
@@ -235,22 +321,15 @@ class DocumentProcessor:
             )
             journey_mode = "conversational"
 
-        # ─── Dynamic ITSM skill routing ───────────────────────────────────
-        itsm_skill = self._detect_itsm_skill_override(request)
-        if itsm_skill:
-            prompt_content = ClaudeSkillLoader.load_skill(itsm_skill)
+        # ─── Skill routing (LLM-driven) ──────────────────────────────────
+        active_skill = getattr(request, "active_skill", None)
+        if active_skill:
+            prompt_content = ClaudeSkillLoader.load_skill(active_skill)
             logger.info(
-                "[ITSM_ROUTING] Loaded ITSM skill '%s' - %d characters",
-                itsm_skill,
+                "[SKILL_ROUTING] Loaded specialized skill '%s' - %d characters",
+                active_skill,
                 len(prompt_content),
             )
-            # Record the active skill on the request so downstream services
-            # (workflow matcher / plan parser) can apply skill-specific
-            # behaviour without re-running the keyword detection.
-            try:
-                request.active_skill = itsm_skill
-            except Exception:  # pragma: no cover - defensive only
-                logger.debug("Could not set active_skill on request", exc_info=True)
         else:
             prompt_content = load_journey_builder_skill(mode=journey_mode)
             logger.info(

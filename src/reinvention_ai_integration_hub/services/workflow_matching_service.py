@@ -119,12 +119,12 @@ class WorkflowMatchingService:
         return self._hybrid_matcher
 
     # Map of skill name → primary agent id to pin for every step matched
-    # under that skill. Domain skills with a dedicated A2A orchestrator
-    # should be listed here so the single-shot LLM matcher cannot drift
-    # to a generic agent that lacks the right tooling/endpoints.
-    _SKILL_TO_PINNED_PRIMARY_AGENT: Dict[str, str] = {
-        "itsm_engineering": "itsm-orchestrator-001",
-    }
+    # under that skill. Built from DocumentProcessor._SKILL_REGISTRY so
+    # adding a new skill with a pinned_agent is a single-place change.
+    @staticmethod
+    def _get_pinned_agent_map() -> Dict[str, str]:
+        from services.document_processor import DocumentProcessor
+        return DocumentProcessor.get_pinned_agent_map()
 
     async def get_serialised_matches_from_json_hybrid(
         self,
@@ -227,7 +227,7 @@ class WorkflowMatchingService:
         # known orchestrator agent, override every step's primaryAgent
         # so the single-shot LLM matcher cannot drift to a generic agent.
         pinned_primary_id = (
-            self._SKILL_TO_PINNED_PRIMARY_AGENT.get(active_skill)
+            self._get_pinned_agent_map().get(active_skill)
             if active_skill
             else None
         )
