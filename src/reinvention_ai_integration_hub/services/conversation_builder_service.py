@@ -43,76 +43,123 @@ logger = logging.getLogger(__name__)
 # ── Constants ────────────────────────────────────────────────────────────────
 
 _ITSM_AGENT_URL = os.getenv("ITSM_AGENT_URL", "http://localhost:8082")
+_CLASSIFIER_MODEL = os.getenv("CLASSIFIER_MODEL") or os.getenv("CHAT_MODEL", "auto")
+_MAX_CONTEXT_MESSAGES = 8
 
-# Keywords that trigger ticket-browsing conversational flow.
-# Instead of a brittle phrase list, we use two vocabulary sets:
-# any *browse verb* + any *ticket noun* (or "my/mine" + noun) triggers the flow.
-_TICKET_NOUNS: list[str] = [
-    "ticket", "tickets",
-    "incident", "incidents",
-    "issue", "issues",
-    "bug", "bugs",
-    "problem", "problems",
-    "case", "cases",
-    "request", "requests",
-    "alert", "alerts",
-    "error", "errors",
-    "task", "tasks",
-    "item", "items",
-]
+# ── Intent classification prompt ─────────────────────────────────────────────
 
-_BROWSE_VERBS: list[str] = [
-    "show", "list", "find", "search", "browse", "get",
-    "display", "view", "fetch", "check", "pull", "look",
-    "see", "give", "tell", "what", "which", "any",
-]
+_INTENT_CLASSIFIER_PROMPT = """\
+You are an ITSM intent classifier. Analyze the user's latest message and classify it into exactly ONE intent.
 
-_PERSONAL_WORDS: list[str] = [
-    "my", "mine", "myself", "i have", "i own",
-    "assigned to me", "in my name", "under my name",
-    "of mine", "of myself", "for me", "to mine",
-    "belonging to me",
-    "i raised", "i created", "i opened",
-    "i reported", "i submitted", "i logged",
-]
+INTENTS:
+1. "ticket_browse" — The user wants to LIST, SEARCH, VIEW, or BROWSE tickets/incidents/issues/bugs/problems/cases/alerts/errors/requests/tasks. Examples: "show my tickets", "list all bugs", "what issues are open", "find incidents assigned to john", "any P1 alerts?"
+2. "ticket_browse_personal" — Same as ticket_browse BUT the user specifically wants THEIR OWN items (uses words like "my", "mine", "myself", "assigned to me", "in my name", "i raised", "i created", "i opened", etc.) WITHOUT specifying a concrete username/display name.
+3. "ticket_browse_personal_named" — Same as ticket_browse_personal BUT the user also provided a specific name. Extract the name. Examples: "show tickets assigned to Beth Anglin", "list bugs for john.doe"
+4. "ticket_resolve" — The user wants to RESOLVE, FIX, ADDRESS, INVESTIGATE, REMEDIATE, HANDLE, or WORK ON a specific incident. Must reference a specific ticket number (e.g. INC0012345). Examples: "resolve INC0010001", "fix INC0012345", "let's investigate INC0099999"
+5. "ticket_status" — The user wants to CHECK STATUS, VIEW DETAILS, or GET INFO about a specific incident WITHOUT resolving it. Must reference a specific ticket number. Examples: "status of INC0010001", "what's the status of INC0012345", "details of INC0099999", "show INC0010001", "INC0010001 status", "tell me about INC0010001"
+6. "other" — Anything else: general questions, greetings, non-ticket queries, etc. Examples: "what is ServiceNow?", "hello", "thanks", "how do I reset my password?"
 
+RULES:
+- Return ONLY valid JSON, no markdown fences, no explanation text.
+- For "ticket_browse_personal_named", extract the name into "assignee" field.
+- For "ticket_resolve", extract the incident number into "incident_number" field.
+- For "ticket_status", extract the incident number into "incident_number" field.
+- If uncertain between ticket_browse and other, lean toward "other" to avoid false positives.
+- IMPORTANT: "status of INC..." or "details of INC..." is ALWAYS "ticket_status", NEVER "ticket_resolve".
+- IMPORTANT: Consider the FULL conversation context. If the assistant previously asked for a username/name and the user responds with a name, classify as "ticket_browse_personal_named" (extract the name into "assignee").
+- If the user provides a single word or name after the assistant asked for a username, that IS a ticket_browse_personal_named intent.
+- If the user says something like "Critical", "High priority", "P1", "open tickets", "new tickets" in the context of browsing tickets, classify as "ticket_browse" (the search criteria will be extracted separately).
 
-def _text_has_ticket_noun(text_lower: str) -> bool:
-    """Return True if text contains any ticket-like noun."""
-    return any(noun in text_lower for noun in _TICKET_NOUNS)
+OUTPUT FORMAT:
+{"intent": "ticket_browse", "confidence": 0.95}
+{"intent": "ticket_browse_personal", "confidence": 0.9}
+{"intent": "ticket_browse_personal_named", "confidence": 0.92, "assignee": "Beth Anglin"}
+{"intent": "ticket_resolve", "confidence": 0.95, "incident_number": "INC0010001"}
+{"intent": "ticket_status", "confidence": 0.95, "incident_number": "INC0010001"}
+{"intent": "other", "confidence": 0.85}
+"""
 
 
-def _is_ticket_browse_request(text_lower: str) -> bool:
-    """Return True if text looks like a ticket-browsing request.
+# ── Module-level helpers (defined before class so Pylance sees them) ─────────
 
-    Matches:
-      - browse verb + ticket noun  ("show me tickets", "list bugs")
-      - personal word + ticket noun ("my issues", "bugs of mine")
-      - ticket noun + "assigned"    ("tickets assigned to me")
-      - standalone patterns         ("open incidents", "pending cases")
+def _get_last_user_text(messages: list) -> str:
+    """Return the text content of the last user message."""
+    for msg in reversed(messages):
+        if msg.role == "user" and msg.content:
+            if isinstance(msg.content, str):
+                return msg.content.strip()
+            if isinstance(msg.content, list):
+                return " ".join(
+                    block.get("text", "")
+                    for block in msg.content
+                    if isinstance(block, dict) and block.get("type") == "text"
+                ).strip()
+    return ""
+
+
+def _assistant_asked_for_username(messages: list) -> bool:
+    """Return True if the last assistant message was explicitly asking for the user's name/username.
+
+    Only matches when the assistant asked a direct question about the user's
+    identity — NOT when "username" appears incidentally in a list or table.
     """
-    if not _text_has_ticket_noun(text_lower):
-        return False
-
-    # Any browse verb present → match
-    if any(verb in text_lower for verb in _BROWSE_VERBS):
-        return True
-
-    # Any personal reference → match
-    if any(pw in text_lower for pw in _PERSONAL_WORDS):
-        return True
-
-    # Status-qualified nouns ("open tickets", "pending bugs", "assigned issues")
-    _status_words = [
-        "open", "pending", "assigned", "active", "unresolved",
-        "new", "closed", "resolved", "critical", "high", "urgent",
-    ]
-    if any(sw in text_lower for sw in _status_words):
-        return True
-
+    for msg in reversed(messages):
+        if msg.role == "assistant" and msg.content:
+            content = msg.content if isinstance(msg.content, str) else ""
+            content_lower = content.lower()
+            if "<!-- conversation_flow: ticket_browse -->" not in content_lower:
+                return False
+            # Must contain a direct question asking for the username
+            _asking_patterns = [
+                "share your username",
+                "share your display name",
+                "what is your username",
+                "what's your username",
+                "provide your username",
+                "provide your name",
+                "could you share your",
+                "what is your name",
+                "who are you",
+            ]
+            return any(p in content_lower for p in _asking_patterns)
+        if msg.role == "user":
+            continue
     return False
 
-_MAX_CONTEXT_MESSAGES = 8
+
+# Patterns to strip from a username answer to extract just the name
+_NAME_STRIP_PATTERNS = re.compile(
+    r"^(?:my\s+)?(?:username|name|display\s*name)\s+(?:is|:)\s*",
+    re.IGNORECASE,
+)
+
+
+def _extract_name_from_answer(text: str) -> str:
+    """Extract a clean name from user's answer to the username question.
+
+    Handles patterns like:
+      "Username is Mathew Taylor" → "Mathew Taylor"
+      "My name is John Doe" → "John Doe"
+      "Mathew Taylor" → "Mathew Taylor"
+      "it's Beth Anglin" → "Beth Anglin"
+    """
+    cleaned = text.strip()
+    cleaned = _NAME_STRIP_PATTERNS.sub("", cleaned).strip()
+    cleaned = re.sub(r"^(?:it'?s|that'?s)\s+", "", cleaned, flags=re.IGNORECASE).strip()
+    cleaned = cleaned.rstrip(".,;!?")
+    return cleaned
+
+
+def _extract_last_n_messages(
+    messages: list, n: int = _MAX_CONTEXT_MESSAGES
+) -> list[dict]:
+    """Return the last *n* messages as a list of {role, content} dicts."""
+    recent = messages[-n:] if len(messages) > n else messages
+    return [
+        {"role": m.role, "content": (m.content or "")[:600]}
+        for m in recent
+        if m.content
+    ]
 
 
 @dataclass
@@ -133,47 +180,141 @@ class ConversationBuilderService:
 
     # ── Public API ────────────────────────────────────────────────────────
 
-    @staticmethod
-    def detect_ticket_browse_intent(request: ChatCompletionRequest) -> bool:
-        """Check if the user's latest message is a ticket-browsing request.
+    async def classify_user_intent(
+        self,
+        request: ChatCompletionRequest,
+        tenant_config: "TenantConfig",
+    ) -> dict[str, Any]:
+        """Classify the user's latest message intent using the LLM.
 
-        Only triggers on the *first* user message or when no journey workflow
-        exists yet (detected by absence of ``<!-- workflow_id:`` markers in
-        conversation history). Once a journey is in progress, ticket browsing
-        is not re-triggered to avoid hijacking the planning flow.
+        Returns a dict with at minimum ``{"intent": "<type>"}`` where type is
+        one of: ``ticket_browse``, ``ticket_browse_personal``,
+        ``ticket_browse_personal_named``, ``ticket_resolve``, ``other``.
+
+        Additional fields depending on intent:
+        - ``assignee``: for ``ticket_browse_personal_named``
+        - ``incident_number``: for ``ticket_resolve``
         """
-        # If there's already a workflow_id in the conversation, don't intercept
-        for msg in request.messages:
-            content = msg.content or ""
-            if "<!-- workflow_id:" in content:
-                return False
-
-        last_user_text = _get_last_user_text(request.messages).lower()
+        last_user_text = _get_last_user_text(request.messages)
         if not last_user_text:
-            return False
+            return {"intent": "other", "confidence": 1.0}
 
-        return _is_ticket_browse_request(last_user_text)
+        # Include recent conversation context so the LLM understands follow-ups
+        # (e.g. user answering "Mathew Taylor" after bot asked "What's your username?")
+        recent_context = _extract_last_n_messages(request.messages, n=6)
+
+        messages_for_llm = [
+            {"role": "system", "content": _INTENT_CLASSIFIER_PROMPT},
+            *recent_context,
+        ]
+        # Ensure the last message is from the user
+        if messages_for_llm[-1].get("role") != "user":
+            messages_for_llm.append({"role": "user", "content": last_user_text})
+
+        classifier_req = ChatCompletionRequest(
+            messages=[ChatMessage(**m) for m in messages_for_llm],
+            model=_CLASSIFIER_MODEL,
+            temperature=0.0,
+            max_tokens=150,
+            stream=False,
+        )
+
+        connector = MCPConnector(
+            tenant_config=tenant_config,
+            include_mcp_tools=False,
+        )
+
+        try:
+            resp = await connector.chat_completion(classifier_req)
+            if not (resp and resp.choices):
+                logger.warning("[CONVERSATION_BUILDER] Intent classification returned empty response")
+                return {"intent": "other", "confidence": 0.0}
+
+            raw = (resp.choices[0].message.content or "").strip()
+            # Strip markdown fences and any trailing commentary
+            if raw.startswith("```"):
+                raw = re.sub(r"^```[a-z]*\n?", "", raw)
+                # Take only the content before the closing fence
+                fence_pos = raw.find("```")
+                if fence_pos != -1:
+                    raw = raw[:fence_pos].strip()
+                else:
+                    raw = raw.rstrip("`").strip()
+
+            # Extract the first JSON object even if LLM appended commentary
+            json_match = re.search(r"\{[^}]+\}", raw)
+            if json_match:
+                raw = json_match.group(0)
+
+            parsed = json.loads(raw)
+            intent = parsed.get("intent", "other")
+
+            # Validate intent value
+            valid_intents = {
+                "ticket_browse", "ticket_browse_personal",
+                "ticket_browse_personal_named", "ticket_resolve",
+                "ticket_status", "other",
+            }
+            if intent not in valid_intents:
+                logger.warning("[CONVERSATION_BUILDER] LLM returned unknown intent: %s", intent)
+                return {"intent": "other", "confidence": 0.0}
+
+            logger.info(
+                "[CONVERSATION_BUILDER] Intent classified via %s: %s (confidence=%.2f)",
+                _CLASSIFIER_MODEL, intent, parsed.get("confidence", 0.0),
+            )
+            return parsed
+
+        except (json.JSONDecodeError, Exception) as e:
+            logger.warning("[CONVERSATION_BUILDER] Intent classification failed: %s", e)
+            # Regex fallback so obvious patterns still route when the LLM is unreachable
+            fallback = self._regex_fallback_intent(last_user_text)
+            if fallback:
+                logger.info(
+                    "[CONVERSATION_BUILDER] Using regex fallback intent: %s",
+                    fallback.get("intent"),
+                )
+                return fallback
+            return {"intent": "other", "confidence": 0.0}
+
+    # ── Regex patterns for fallback when LLM classifier is unavailable ────
+    _RE_TICKET_STATUS = re.compile(
+        r"(?:status|detail|info)\b.*\b(INC\d{5,})", re.IGNORECASE,
+    )
+    _RE_TICKET_STATUS_REV = re.compile(
+        r"\b(INC\d{5,})\b.*\b(?:status|detail|info)", re.IGNORECASE,
+    )
+    _RE_TICKET_RESOLVE = re.compile(
+        r"(?:resolve|fix|remediate|investigate)\b.*\b(INC\d{5,})", re.IGNORECASE,
+    )
+    _RE_TICKET_BROWSE = re.compile(
+        r"\b(?:show|list|view|browse|find|get|display|search)\b.*\b(?:ticket|incident|issue|bug)",
+        re.IGNORECASE,
+    )
 
     @staticmethod
-    def detect_ticket_selection_intent(
-        messages: list[ChatMessage],
-    ) -> str | None:
-        """Check if the user selected a specific ticket to resolve.
+    def _regex_fallback_intent(text: str) -> dict[str, Any] | None:
+        """Lightweight regex fallback for when the LLM classifier is unavailable."""
+        m = (
+            ConversationBuilderService._RE_TICKET_STATUS.search(text)
+            or ConversationBuilderService._RE_TICKET_STATUS_REV.search(text)
+        )
+        if m:
+            return {"intent": "ticket_status", "confidence": 0.7, "incident_number": m.group(1).upper()}
 
-        Returns the incident number (e.g. 'INC0012345') if found, else None.
-        """
-        last_user_text = _get_last_user_text(messages)
-        if not last_user_text:
-            return None
+        m = ConversationBuilderService._RE_TICKET_RESOLVE.search(text)
+        if m:
+            return {"intent": "ticket_resolve", "confidence": 0.7, "incident_number": m.group(1).upper()}
 
-        text_lower = last_user_text.lower()
-
-        # Extract incident number from text
-        inc_match = re.search(r"\b(INC\d{5,})\b", last_user_text, re.IGNORECASE)
-        if inc_match:
-            return inc_match.group(1).upper()
+        if ConversationBuilderService._RE_TICKET_BROWSE.search(text):
+            return {"intent": "ticket_browse", "confidence": 0.6}
 
         return None
+
+    @staticmethod
+    def is_ticket_related_intent(intent_result: dict[str, Any]) -> bool:
+        """Return True if the classified intent is any ticket-related flow."""
+        return intent_result.get("intent", "other").startswith("ticket_")
 
     def is_in_conversation_flow(self, messages: list[ChatMessage]) -> bool:
         """Determine if we are mid-conversation in a ticket browsing flow.
@@ -194,14 +335,18 @@ class ConversationBuilderService:
         tenant_id: str,
         request: ChatCompletionRequest,
         tenant_config: "TenantConfig",
+        intent_result: dict[str, Any] | None = None,
         transaction_id: str | None = None,
         product_caller: str | None = None,
         subject_token: str | None = None,
     ) -> AsyncIterator[str]:
         """Handle a single turn in the ticket-browsing conversation flow.
 
-        This is an async generator that yields SSE event strings, just like
-        ``JourneyBuilderService.chat_completion_stream``.
+        Args:
+            intent_result: Pre-classified intent from ``classify_user_intent``.
+                           If None, the method classifies internally.
+
+        This is an async generator that yields SSE event strings.
         """
         import time as _time
         _start = _time.time()
@@ -222,64 +367,54 @@ class ConversationBuilderService:
 
         last_user_text = _get_last_user_text(request.messages)
 
-        # ── Check if user is selecting a ticket to resolve ──────────────
-        if self.is_in_conversation_flow(request.messages):
-            ticket_selection = self.detect_ticket_selection_intent(request.messages)
-            if ticket_selection:
-                    # Hand off to journey flow — yield a special event
-                    handoff_content = (
-                        f"Great choice! I'll now set up an ITSM resolution journey for "
-                        f"**{ticket_selection}**. Let me pull up the details and create "
-                        f"a plan to resolve this incident.\n\n"
-                        f"<!-- CONVERSATION_HANDOFF: itsm_journey -->\n"
-                        f"<!-- SELECTED_TICKET: {ticket_selection} -->"
-                    )
-                    yield response_builder.format_sse_event({"type": "content", "content": handoff_content})
+        # Classify intent if not provided
+        if intent_result is None:
+            intent_result = await self.classify_user_intent(request, tenant_config)
 
-                    # Emit a handoff event so the journey builder knows to
-                    # start an ITSM journey with this ticket
-                    handoff_event = {
-                        "type": "event",
-                        "eventName": "conversation_handoff",
-                        "eventStatus": "itsm_journey",
-                        "data": {
-                            "incident_number": ticket_selection,
-                            "source": "ticket_browse",
-                        },
-                    }
-                    yield f"data: {json.dumps(handoff_event)}\n\n"
+        intent = intent_result.get("intent", "other")
 
-                    yield response_builder.build_stream_end_event()
-                    yield "data: [DONE]\n\n"
-                    return
+        # ── ticket_resolve — hand off to ITSM journey ───────────────────
+        if intent == "ticket_resolve":
+            ticket_number = intent_result.get("incident_number", "")
+            if ticket_number:
+                handoff_content = (
+                    f"Great choice! I'll now set up an ITSM resolution journey for "
+                    f"**{ticket_number}**. Let me pull up the details and create "
+                    f"a plan to resolve this incident.\n\n"
+                    f"<!-- CONVERSATION_HANDOFF: itsm_journey -->\n"
+                    f"<!-- SELECTED_TICKET: {ticket_number} -->"
+                )
+                yield response_builder.format_sse_event({"type": "content", "content": handoff_content})
 
-        # ── Deterministic gate: personal-ticket requests MUST have a name ─
-        # "my tickets", "in my name", "assigned to me" — we need the user's
-        # identity before searching.  Check FIRST, before any LLM call, and
-        # also try to extract a name the user may have embedded inline
-        # (e.g. "show tickets assigned to beth anglin").
-        is_personal = _user_implies_personal_tickets(last_user_text)
-        inline_name = _extract_inline_assignee(last_user_text)
+                handoff_event = {
+                    "type": "event",
+                    "eventName": "conversation_handoff",
+                    "eventStatus": "itsm_journey",
+                    "data": {
+                        "incident_number": ticket_number,
+                        "source": "ticket_browse",
+                    },
+                }
+                yield f"data: {json.dumps(handoff_event)}\n\n"
 
-        # ── Mid-flow: user answering our username question ──────────────
-        # If the conversation flow is active and the previous assistant
-        # message was asking for username/display name, treat the current
-        # user message as the assigned_to value and search directly.
-        if self.is_in_conversation_flow(request.messages) and not is_personal:
-            if _assistant_asked_for_username(request.messages):
-                username = last_user_text.strip()
-                if username:
-                    criteria = {"assigned_to": username, "active": True}
-                    async for event in self._search_and_present_tickets(
-                        criteria, response_builder, tenant_config,
-                    ):
-                        yield event
-                    yield response_builder.build_stream_end_event()
-                    yield "data: [DONE]\n\n"
-                    return
+                yield response_builder.build_stream_end_event()
+                yield "data: [DONE]\n\n"
+                return
 
-        if is_personal and not inline_name:
-            # User wants their own tickets but didn't say who they are — ask.
+        # ── ticket_status — show ticket details without starting a journey
+        if intent == "ticket_status":
+            ticket_number = intent_result.get("incident_number", "")
+            if ticket_number:
+                async for event in self._fetch_and_present_ticket_status(
+                    ticket_number, response_builder, tenant_config,
+                ):
+                    yield event
+                yield response_builder.build_stream_end_event()
+                yield "data: [DONE]\n\n"
+                return
+
+        # ── ticket_browse_personal — user wants their own tickets, ask name
+        if intent == "ticket_browse_personal":
             question = (
                 "I'd be happy to look up your tickets! "
                 "Could you share your **username** or **display name** "
@@ -294,45 +429,71 @@ class ConversationBuilderService:
             yield "data: [DONE]\n\n"
             return
 
-        if is_personal and inline_name:
-            # User said something like "show tickets assigned to beth anglin"
-            # — we have enough to search directly, no LLM needed.
-            criteria = {"assigned_to": inline_name, "active": True}
+        # ── ticket_browse_personal_named — search by extracted assignee ──
+        if intent == "ticket_browse_personal_named":
+            assignee = intent_result.get("assignee", "")
+            if assignee:
+                criteria = {"assigned_to": assignee, "active": True}
+                async for event in self._search_and_present_tickets(
+                    criteria, response_builder, tenant_config,
+                ):
+                    yield event
+                yield response_builder.build_stream_end_event()
+                yield "data: [DONE]\n\n"
+                return
+
+        # ── Mid-flow: user answering our username question ──────────────
+        if self.is_in_conversation_flow(request.messages):
+            if _assistant_asked_for_username(request.messages):
+                # Extract just the name from user text like "Username is Mathew Taylor"
+                username = _extract_name_from_answer(last_user_text)
+                if username:
+                    criteria = {"assigned_to": username, "active": True}
+                    async for event in self._search_and_present_tickets(
+                        criteria, response_builder, tenant_config,
+                    ):
+                        yield event
+                    yield response_builder.build_stream_end_event()
+                    yield "data: [DONE]\n\n"
+                    return
+
+        # ── ticket_browse — general browse, use LLM to extract criteria ──
+        if intent == "ticket_browse" or self.is_in_conversation_flow(request.messages):
+            search_criteria = await self._extract_search_criteria_via_llm(
+                request, tenant_config
+            )
+
+            if search_criteria and search_criteria.get("_needs_more_info"):
+                question = search_criteria.get("_question", "")
+                content = (
+                    f"{question}\n\n"
+                    f"<!-- CONVERSATION_FLOW: ticket_browse -->"
+                )
+                yield response_builder.format_sse_event({"type": "content", "content": content})
+                yield response_builder.build_stream_end_event()
+                yield "data: [DONE]\n\n"
+                return
+
+            final_criteria = search_criteria if search_criteria else {"active": True}
+
             async for event in self._search_and_present_tickets(
-                criteria, response_builder, tenant_config,
+                final_criteria, response_builder, tenant_config,
             ):
                 yield event
+
             yield response_builder.build_stream_end_event()
             yield "data: [DONE]\n\n"
             return
 
-        # ── Fresh browse OR mid-flow answer ─────────────────────────────
-        # For non-personal requests ("show all open tickets", "P1 incidents")
-        # or mid-flow answers (user replying with their name after we asked),
-        # use the LLM to extract criteria.
-        search_criteria = await self._extract_search_criteria_via_llm(
-            request, tenant_config
+        # ── Fallback — shouldn't normally reach here ────────────────────
+        content = (
+            "I'm not sure what you'd like to do. You can:\n"
+            "- Ask me to **list tickets** (e.g. 'show my tickets')\n"
+            "- Ask me to **resolve a ticket** (e.g. 'resolve INC0012345')\n"
+            "- Ask about **ticket status** or any other question\n\n"
+            "<!-- CONVERSATION_FLOW: ticket_browse -->"
         )
-
-        if search_criteria and search_criteria.get("_needs_more_info"):
-            question = search_criteria.get("_question", "")
-            content = (
-                f"{question}\n\n"
-                f"<!-- CONVERSATION_FLOW: ticket_browse -->"
-            )
-            yield response_builder.format_sse_event({"type": "content", "content": content})
-            yield response_builder.build_stream_end_event()
-            yield "data: [DONE]\n\n"
-            return
-
-        # Use extracted criteria or fall back to active tickets
-        final_criteria = search_criteria if search_criteria else {"active": True}
-
-        async for event in self._search_and_present_tickets(
-            final_criteria, response_builder, tenant_config,
-        ):
-            yield event
-
+        yield response_builder.format_sse_event({"type": "content", "content": content})
         yield response_builder.build_stream_end_event()
         yield "data: [DONE]\n\n"
 
@@ -351,33 +512,29 @@ class ConversationBuilderService:
         recent_messages = _extract_last_n_messages(request.messages)
 
         system_prompt = (
-            "You are an ITSM assistant helping a user search ServiceNow tickets. "
-            "Analyze the conversation to extract search criteria for looking up "
-            "ServiceNow incidents.\n\n"
-            "SUPPORTED CRITERIA:\n"
-            "- assigned_to: Username or display name of the person tickets are assigned to\n"
-            "- assignment_group: Team or group name\n"
-            "- priority: 1=Critical, 2=High, 3=Moderate, 4=Low\n"
-            "- state: new, in_progress, on_hold, resolved, closed (or comma-separated)\n"
-            "- category: Incident category\n"
+            "You are an ITSM assistant extracting ServiceNow search criteria from a conversation.\n\n"
+            "SUPPORTED CRITERIA KEYS (use ONLY these):\n"
+            "- assigned_to: A real person's name or username (e.g. 'John Doe'). NEVER put descriptions or sentences here.\n"
+            "- priority: MUST be a number: 1=Critical, 2=High, 3=Moderate, 4=Low\n"
+            "- state: MUST be one of: new, in_progress, on_hold, resolved, closed\n"
+            "- active: true to exclude resolved/closed tickets. Use for 'open tickets', 'active tickets', etc.\n"
             "- keywords: Keywords to search in ticket descriptions\n"
-            "- active: true to exclude resolved/closed tickets\n\n"
+            "- assignment_group: Team or group name\n"
+            "- category: Incident category\n\n"
+            "EXAMPLES:\n"
+            '  User: "show open tickets" → {"criteria": {"active": true}}\n'
+            '  User: "critical tickets" → {"criteria": {"priority": "1", "active": true}}\n'
+            '  User: "high priority" → {"criteria": {"priority": "2", "active": true}}\n'
+            '  User: "tickets assigned to Beth Anglin" → {"criteria": {"assigned_to": "Beth Anglin", "active": true}}\n'
+            '  User: "in progress tickets" → {"criteria": {"state": "in_progress", "active": true}}\n'
+            '  User: "show me tickets" (vague) → {"needs_more_info": true, "question": "What criteria would you like to search by? For example: a username, priority level (Critical/High/Moderate/Low), or ticket state (New/In Progress/On Hold)."}\n\n'
             "RULES:\n"
-            "1. If the user provides enough info to search (at least one meaningful "
-            "criterion like a username, group, or priority filter), return the criteria.\n"
-            "2. If the user's request is vague (e.g. just 'show me tickets' with no "
-            "specifics), ask ONE concise follow-up question to narrow the search. "
-            "Common question: 'Whose tickets would you like to see? Please share "
-            "the username or assignee name.'\n"
-            "3. Do NOT ask for ServiceNow credentials or instance URL.\n"
-            "4. Do NOT ask more than ONE question at a time.\n"
-            "5. If the user says 'my tickets' or 'assigned to me', set assigned_to "
-            "to the user's name if visible in the conversation, otherwise ask.\n\n"
-            "OUTPUT FORMAT (strict JSON, no markdown fences):\n"
-            "If criteria are available:\n"
-            '  {"criteria": {"assigned_to": "john.doe", "active": true}}\n'
-            "If more info needed:\n"
-            '  {"needs_more_info": true, "question": "Your follow-up question here"}\n'
+            "- Return ONLY valid JSON, no markdown fences, no extra text.\n"
+            "- NEVER put the user's raw sentence into a criteria field.\n"
+            "- If the user says a priority word like 'critical', 'high', 'moderate', 'low', map it to the number.\n"
+            "- If the user says 'open', 'active', or similar, use {\"active\": true}.\n"
+            "- If the user gives a state name, use the state field.\n"
+            "- If the request is too vague to search, ask a follow-up question.\n"
         )
 
         messages_for_llm = [
@@ -394,6 +551,7 @@ class ConversationBuilderService:
 
         classifier_req = ChatCompletionRequest(
             messages=[ChatMessage(**m) for m in messages_for_llm],
+            model=_CLASSIFIER_MODEL,
             temperature=0.0,
             max_tokens=300,
             stream=False,
@@ -410,12 +568,35 @@ class ConversationBuilderService:
                 return None
 
             raw = (resp.choices[0].message.content or "").strip()
-            # Strip markdown fences
+            # Strip markdown fences and any trailing commentary
             if raw.startswith("```"):
                 raw = re.sub(r"^```[a-z]*\n?", "", raw)
-                raw = raw.rstrip("`").strip()
+                fence_pos = raw.find("```")
+                if fence_pos != -1:
+                    raw = raw[:fence_pos].strip()
+                else:
+                    raw = raw.rstrip("`").strip()
+
+            # Extract first JSON object if LLM added trailing commentary
+            brace_start = raw.find("{")
+            if brace_start == -1:
+                return None
+            depth, end = 0, brace_start
+            for i, ch in enumerate(raw[brace_start:], brace_start):
+                if ch == "{":
+                    depth += 1
+                elif ch == "}":
+                    depth -= 1
+                    if depth == 0:
+                        end = i + 1
+                        break
+            raw = raw[brace_start:end]
 
             parsed = json.loads(raw)
+
+            logger.info(
+                "[CONVERSATION_BUILDER] LLM extracted search criteria: %s", parsed,
+            )
 
             if parsed.get("needs_more_info"):
                 return {
@@ -423,7 +604,18 @@ class ConversationBuilderService:
                     "_question": parsed.get("question", "Could you provide more details about which tickets you'd like to see?"),
                 }
 
-            return parsed.get("criteria", {})
+            criteria = parsed.get("criteria", {})
+
+            # Sanity check: reject if assigned_to looks like a sentence, not a name
+            assigned = criteria.get("assigned_to", "")
+            if assigned and len(assigned.split()) > 4:
+                logger.warning(
+                    "[CONVERSATION_BUILDER] Rejected suspicious assigned_to value: %s",
+                    assigned,
+                )
+                criteria.pop("assigned_to", None)
+
+            return criteria
 
         except (json.JSONDecodeError, Exception) as e:
             logger.warning(
@@ -449,6 +641,86 @@ class ConversationBuilderService:
             resp = await client.post(url, json={"criteria": criteria, "limit": 20})
             resp.raise_for_status()
             return resp.json()
+
+    async def _fetch_ticket_status(self, incident_number: str) -> dict[str, Any]:
+        """Fetch a single incident's details from the ITSM agent."""
+        url = f"{self._itsm_agent_url}/api/tickets/{incident_number}"
+        logger.info(
+            "[CONVERSATION_BUILDER] Fetching ticket status: url=%s", url,
+        )
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            resp = await client.get(url)
+            resp.raise_for_status()
+            return resp.json()
+
+    async def _fetch_and_present_ticket_status(
+        self,
+        incident_number: str,
+        response_builder: StreamResponseBuilder,
+        tenant_config: "TenantConfig",
+    ) -> AsyncIterator[str]:
+        """Fetch a single ticket and present its status as formatted content."""
+        try:
+            ticket = await self._fetch_ticket_status(incident_number)
+        except Exception as e:
+            logger.error(
+                "[CONVERSATION_BUILDER] Ticket status fetch failed: %s", e, exc_info=True,
+            )
+            err_content = (
+                f"I couldn't retrieve details for **{incident_number}**. "
+                f"Error: {e}\n\n"
+                "Please check that the ITSM orchestrator agent is running."
+            )
+            yield response_builder.format_sse_event({"type": "content", "content": err_content})
+            return
+
+        if ticket.get("error"):
+            yield response_builder.format_sse_event({
+                "type": "content",
+                "content": f"Incident **{incident_number}** was not found in ServiceNow.",
+            })
+            return
+
+        # Format ticket details
+        number = ticket.get("number", incident_number)
+        state = ticket.get("state", "Unknown")
+        priority = ticket.get("priority", "Unknown")
+        assigned_to = ticket.get("assigned_to", "Unassigned") or "Unassigned"
+        assignment_group = ticket.get("assignment_group", "—") or "—"
+        category = ticket.get("category", "—") or "—"
+        short_desc = ticket.get("short_description", "No description") or "No description"
+        description = (ticket.get("description", "") or "")[:500]
+        opened_at = ticket.get("opened_at", "—") or "—"
+        updated_on = ticket.get("sys_updated_on", "—") or "—"
+        urgency = ticket.get("urgency", "—") or "—"
+        impact = ticket.get("impact", "—") or "—"
+
+        lines = [
+            f"## Incident {number}\n",
+            f"| Field | Value |",
+            f"|-------|-------|",
+            f"| **State** | {state} |",
+            f"| **Priority** | {priority} |",
+            f"| **Urgency** | {urgency} |",
+            f"| **Impact** | {impact} |",
+            f"| **Assigned To** | {assigned_to} |",
+            f"| **Assignment Group** | {assignment_group} |",
+            f"| **Category** | {category} |",
+            f"| **Opened** | {opened_at} |",
+            f"| **Last Updated** | {updated_on} |",
+            f"\n**Short Description:** {short_desc}",
+        ]
+        if description:
+            lines.append(f"\n**Description:**\n> {description}")
+
+        lines.append(
+            f"\n\nWould you like to **resolve** this incident? "
+            f"Just say *resolve {number}*."
+        )
+        lines.append(f"\n<!-- CONVERSATION_FLOW: ticket_browse -->")
+
+        content = "\n".join(lines)
+        yield response_builder.format_sse_event({"type": "content", "content": content})
 
     async def _search_and_present_tickets(
         self,
@@ -480,10 +752,9 @@ class ConversationBuilderService:
                 "No incidents found matching your criteria. "
                 "Would you like to try different search criteria?\n\n"
                 "You can search by:\n"
-                "- **Username** (assigned to)\n"
-                "- **Priority** (Critical, High, Moderate, Low)\n"
-                "- **State** (New, In Progress, On Hold)\n"
-                "- **Keywords** in ticket description\n\n"
+                "- **Username** — e.g. \"show tickets assigned to Beth Anglin\"\n"
+                "- **Priority** — e.g. \"critical tickets\" or \"high priority\"\n"
+                "- **State** — e.g. \"in progress tickets\" or \"new incidents\"\n\n"
                 "<!-- CONVERSATION_FLOW: ticket_browse -->"
             )
             yield response_builder.format_sse_event({"type": "content", "content": no_results})
@@ -558,114 +829,6 @@ class ConversationBuilderService:
             if match:
                 return match.group(1).upper()
         return None
-
-
-# ── Module-level helpers ─────────────────────────────────────────────────────
-
-def _get_last_user_text(messages: list[ChatMessage]) -> str:
-    """Return the text content of the last user message."""
-    for msg in reversed(messages):
-        if msg.role == "user" and msg.content:
-            if isinstance(msg.content, str):
-                return msg.content.strip()
-            if isinstance(msg.content, list):
-                return " ".join(
-                    block.get("text", "")
-                    for block in msg.content
-                    if isinstance(block, dict) and block.get("type") == "text"
-                ).strip()
-    return ""
-
-
-def _user_implies_personal_tickets(text: str) -> bool:
-    """Return True when the user's message implies they want their OWN tickets.
-
-    Uses two checks:
-      1. Direct personal phrases ("my tickets", "assigned to me")
-      2. Any ticket noun + personal word ("bugs of mine", "issues assigned to me")
-    """
-    text_lower = text.lower()
-
-    # Direct personal phrases (don't need a ticket noun nearby)
-    _direct_personal = [
-        "assigned to me", "in my name", "under my name",
-        "belonging to me", "of mine", "of myself", "to mine",
-        "i raised", "i created", "i opened",
-        "i reported", "i submitted", "i logged",
-        "i'm working on", "im working on",
-        "show me mine", "show mine", "list mine", "get mine",
-    ]
-    if any(p in text_lower for p in _direct_personal):
-        return True
-
-    # "my" + ticket noun ("my tickets", "my bugs", "my issues", "my cases")
-    if _text_has_ticket_noun(text_lower) and re.search(r"\bmy\b", text_lower):
-        return True
-
-    # "for me" only with ticket noun context
-    if "for me" in text_lower and _text_has_ticket_noun(text_lower):
-        return True
-
-    return False
-
-
-def _extract_inline_assignee(text: str) -> str | None:
-    """Extract an assignee name embedded in the user's message.
-
-    Handles patterns like:
-      - "show tickets assigned to beth anglin"
-      - "tickets for john.doe"
-      - "issues for admin"
-      - "bugs assigned to fred luddy"
-
-    Returns the extracted name/username, or None if not found.
-    """
-    _self_refs = {"me", "my", "mine", "myself", "us", "our", "the team", "i"}
-    patterns = [
-        r"assigned\s+to\s+(.+?)(?:\s*$|\s*[,.])",
-        r"(?:tickets?|incidents?|issues?|bugs?|problems?|cases?|requests?|items?|tasks?|alerts?|errors?)\s+(?:for|of|by)\s+(.+?)(?:\s*$|\s*[,.])",
-    ]
-    for pat in patterns:
-        m = re.search(pat, text, re.IGNORECASE)
-        if m:
-            # Use the last captured group (different patterns have the name in different groups)
-            name = m.group(m.lastindex).strip()
-            if name.lower() not in _self_refs:
-                return name
-    return None
-
-
-def _assistant_asked_for_username(messages: list) -> bool:
-    """Return True if the last assistant message was asking for the user's name/username.
-
-    This detects the follow-up turn where the user is answering our
-    "Could you share your username?" question.
-    """
-    for msg in reversed(messages):
-        if msg.role == "assistant" and msg.content:
-            content = msg.content if isinstance(msg.content, str) else ""
-            content_lower = content.lower()
-            if "<!-- conversation_flow: ticket_browse -->" in content_lower and any(
-                phrase in content_lower
-                for phrase in ("username", "display name", "your name", "who you are")
-            ):
-                return True
-            return False
-        if msg.role == "user":
-            continue
-    return False
-
-
-def _extract_last_n_messages(
-    messages: list[ChatMessage], n: int = _MAX_CONTEXT_MESSAGES
-) -> list[dict]:
-    """Return the last *n* messages as a list of {role, content} dicts."""
-    recent = messages[-n:] if len(messages) > n else messages
-    return [
-        {"role": m.role, "content": (m.content or "")[:600]}
-        for m in recent
-        if m.content
-    ]
 
 
 # ── Singleton accessor ──────────────────────────────────────────────────────
