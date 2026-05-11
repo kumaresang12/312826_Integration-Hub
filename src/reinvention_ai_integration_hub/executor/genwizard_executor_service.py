@@ -187,10 +187,12 @@ class GenwizardExecutorService:
 
             step_start = time.time()
             try:
-                output = await self._call_gwp_agent(
+                async for _sub in self._call_gwp_agent(
                     step=step,
                     execution_id=execution_id,
-                )
+                ):
+                    yield _sub
+                output = getattr(self, "_current_agent_result", "")
                 duration_ms = int((time.time() - step_start) * 1000)
                 result = StepResult(
                     step_id=step.step_id,
@@ -423,7 +425,8 @@ class GenwizardExecutorService:
                 agent_id,
                 step.step_id,
             )
-            return self._stub_response(step, agent_id)
+            self._current_agent_result = self._stub_response(step, agent_id)
+            return
 
         # ── REAL HTTP CALL ───────────────────────────────────────────────────
         endpoint = base_url.rstrip("/") + exec_path
@@ -439,22 +442,30 @@ class GenwizardExecutorService:
 
             timeout = http_cfg.get("timeout", 300)
 
-            # The planner backend streams SSE — collect all events and return the
-            # final result or accumulated plan content.
+            # The planner backend streams SSE — collect all events and forward
+            # thinking/status sub-messages, then store the final result.
             if agent_id == "planner-gwp-001":
-                return await self._call_planner_sse(endpoint, payload, headers, timeout, step)
+                async for _sub in self._call_planner_sse(endpoint, payload, headers, timeout, step):
+                    yield _sub
+                return
 
             # codegen-gwp-002 uses a mock SSE endpoint — call with hardcoded plan payload
             if agent_id == "codegen-gwp-002":
-                return await self._call_codegen_mock(endpoint, headers, timeout, step)
+                async for _sub in self._call_codegen_mock(endpoint, headers, timeout, step):
+                    yield _sub
+                return
 
             # builder-gwp-003 uses a mock SSE endpoint — call with hardcoded build payload
             if agent_id == "builder-gwp-003":
-                return await self._call_builder_mock(endpoint, headers, timeout, step)
+                async for _sub in self._call_builder_mock(endpoint, headers, timeout, step):
+                    yield _sub
+                return
 
             # tester-gwp-004 uses a mock SSE endpoint — call with hardcoded test payload
             if agent_id == "tester-gwp-004":
-                return await self._call_tester_mock(endpoint, headers, timeout, step)
+                async for _sub in self._call_tester_mock(endpoint, headers, timeout, step):
+                    yield _sub
+                return
 
             # Generic JSON POST for other GWP agents
             async with httpx.AsyncClient(timeout=timeout) as client:
@@ -463,10 +474,11 @@ class GenwizardExecutorService:
                 data = response.json()
 
             if isinstance(data, str):
-                return data
-            if isinstance(data, dict):
-                return data.get("summary") or data.get("output") or json.dumps(data)
-            return str(data)
+                self._current_agent_result = data
+            elif isinstance(data, dict):
+                self._current_agent_result = data.get("summary") or data.get("output") or json.dumps(data)
+            else:
+                self._current_agent_result = str(data)
 
         except Exception as exc:
             # If the agent endpoint is simply not reachable (service not yet running),
@@ -485,7 +497,8 @@ class GenwizardExecutorService:
                     endpoint,
                     step.step_id,
                 )
-                return self._stub_response(step, agent_id)
+                self._current_agent_result = self._stub_response(step, agent_id)
+                return
 
             logger.error(
                 "[GWP_EXECUTOR] HTTP call to %s failed for step %s: %s",
@@ -544,6 +557,7 @@ class GenwizardExecutorService:
 
                     if event_type in ("thinking", "status"):
                         logger.debug("[GWP_EXECUTOR][Planner] %s: %s", event_type, content[:120])
+                        yield line + "\n\n"
 
                     elif event_type == "plan":
                         logger.info("[GWP_EXECUTOR][Planner] plan event received (%d chars)", len(content))
@@ -586,10 +600,11 @@ class GenwizardExecutorService:
                         break
 
         if result_data:
-            return json.dumps(result_data)
-        if plan_content_parts:
-            return "\n".join(plan_content_parts)
-        return self._stub_response(step, step.matched_agent_id or "planner-gwp-001")
+            self._current_agent_result = json.dumps(result_data)
+        elif plan_content_parts:
+            self._current_agent_result = "\n".join(plan_content_parts)
+        else:
+            self._current_agent_result = self._stub_response(step, step.matched_agent_id or "planner-gwp-001")
 
     async def _call_codegen_mock(
         self,
@@ -659,6 +674,7 @@ class GenwizardExecutorService:
                         logger.debug(
                             "[GWP_EXECUTOR][CodeGen] %s: %s", event_type, content[:120]
                         )
+                        yield line + "\n\n"
                     elif event_type in ("result", "output"):
                         result_data = event.get("data") or event
                         logger.info("[GWP_EXECUTOR][CodeGen] result event received")
@@ -681,10 +697,11 @@ class GenwizardExecutorService:
                             content_parts.append(content)
 
         if result_data:
-            return json.dumps(result_data)
-        if content_parts:
-            return "\n".join(content_parts)
-        return self._stub_response(step, step.matched_agent_id or "codegen-gwp-002")
+            self._current_agent_result = json.dumps(result_data)
+        elif content_parts:
+            self._current_agent_result = "\n".join(content_parts)
+        else:
+            self._current_agent_result = self._stub_response(step, step.matched_agent_id or "codegen-gwp-002")
 
     async def _call_builder_mock(
         self,
@@ -750,6 +767,7 @@ class GenwizardExecutorService:
                         logger.debug(
                             "[GWP_EXECUTOR][Builder] %s: %s", event_type, content[:120]
                         )
+                        yield line + "\n\n"
                     elif event_type == "result":
                         result_data = event
                         logger.info("[GWP_EXECUTOR][Builder] result event received")
@@ -777,10 +795,11 @@ class GenwizardExecutorService:
                             content_parts.append(content)
 
         if result_data:
-            return json.dumps(result_data)
-        if content_parts:
-            return "\n".join(content_parts)
-        return self._stub_response(step, step.matched_agent_id or "builder-gwp-003")
+            self._current_agent_result = json.dumps(result_data)
+        elif content_parts:
+            self._current_agent_result = "\n".join(content_parts)
+        else:
+            self._current_agent_result = self._stub_response(step, step.matched_agent_id or "builder-gwp-003")
 
     # ------------------------------------------------------------------
     # Helpers
@@ -849,6 +868,7 @@ class GenwizardExecutorService:
                         logger.debug(
                             "[GWP_EXECUTOR][Tester] %s: %s", event_type, content[:120]
                         )
+                        yield line + "\n\n"
                     elif event_type == "result":
                         result_data = event
                         logger.info("[GWP_EXECUTOR][Tester] result event received")
@@ -874,10 +894,11 @@ class GenwizardExecutorService:
                             content_parts.append(content)
 
         if result_data:
-            return json.dumps(result_data)
-        if content_parts:
-            return "\n".join(content_parts)
-        return self._stub_response(step, step.matched_agent_id or "tester-gwp-004")
+            self._current_agent_result = json.dumps(result_data)
+        elif content_parts:
+            self._current_agent_result = "\n".join(content_parts)
+        else:
+            self._current_agent_result = self._stub_response(step, step.matched_agent_id or "tester-gwp-004")
 
 
     @staticmethod
