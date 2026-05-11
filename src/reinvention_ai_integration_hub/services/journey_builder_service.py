@@ -196,6 +196,29 @@ class JourneyBuilderService:
         """Inject MCP passthrough system prompt into the request messages"""
         self._doc_processor.inject_passthrough_prompt(request)
 
+    async def _detect_and_inject_prompt(
+        self,
+        request: ChatCompletionRequest,
+        tenant_config: "TenantConfig",
+    ) -> None:
+        """Detect the appropriate skill via LLM, then inject the system prompt.
+
+        Calls ``detect_skill_for_request`` to classify which specialized skill
+        (if any) should handle this request. The result is stored on
+        ``request.active_skill`` and used by ``inject_passthrough_prompt`` to
+        load the correct skill file.
+        """
+        if not getattr(request, "active_skill", None):
+            detected = await self._doc_processor.detect_skill_for_request(
+                request, tenant_config
+            )
+            if detected:
+                try:
+                    request.active_skill = detected
+                except Exception:
+                    pass
+        self._doc_processor.inject_passthrough_prompt(request)
+
     @staticmethod
     def _session_key(tenant_id: str, conversation_id: str | None) -> str:
         """Build a composite key that isolates per-conversation state.
@@ -400,8 +423,8 @@ class JourneyBuilderService:
                             )
                         DocumentProcessor.inject_journey_context(request, _chat_doc_ctx)
 
-            # Inject MCP passthrough prompt for Journey Builder
-            self._inject_passthrough_prompt(request)
+            # Detect skill via LLM and inject system prompt
+            await self._detect_and_inject_prompt(request, tenant_config)
 
             logger.info(
                 f"Chat completion for tenant: {tenant_id}, model: {request.model}, "
@@ -609,6 +632,11 @@ class JourneyBuilderService:
                                         f"Please investigate and fix this ServiceNow incident."
                                     )
                                     break
+                            # Pre-set active_skill so LLM skill detection is skipped
+                            try:
+                                request.active_skill = "itsm_engineering"
+                            except Exception:
+                                pass
                             # Fall through to normal journey flow
                     else:
                         # Route to the conversation builder for browsing
@@ -2330,7 +2358,7 @@ class JourneyBuilderService:
                         request.model,
                     )
 
-                self._inject_passthrough_prompt(request)
+                await self._detect_and_inject_prompt(request, tenant_config)
 
                 # Stream LLM response through StreamResponseBuilder.
                 # Re-planning (inline plan modification) disables MCP tools: the LLM
@@ -3163,8 +3191,8 @@ class JourneyBuilderService:
                 )
             request.model = chosen_model
 
-            # Inject MCP passthrough prompt for Journey Builder
-            self._inject_passthrough_prompt(request)
+            # Detect skill via LLM and inject system prompt
+            await self._detect_and_inject_prompt(request, tenant_config)
 
             logger.info(
                 f"Streaming chat for tenant: {tenant_id}, model: {request.model}, "
