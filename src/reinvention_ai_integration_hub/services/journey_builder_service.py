@@ -197,6 +197,12 @@ class JourneyBuilderService:
         # on the same tenant from each other.
         self._active_planning_workflows: dict[tuple[str, str | None], str] = {}
 
+        # In-memory store for uploaded document content, keyed by workflow_id.
+        # Accumulated across turns (up to 8k chars) and injected alongside M1/edit
+        # anchors to enrich step descriptions with client-specific context.
+        # Lives for the duration of the server process — acceptable for current phase.
+        self._workflow_doc_context: dict[str, str] = {}
+
         # Ask Mode session store — per-chat refinement context persisted across
         # up to 3 Ask turns.  Read by Planning Mode for handoff enrichment.
         self._ask_sessions = get_ask_session_store()
@@ -233,16 +239,19 @@ class JourneyBuilderService:
         """Inject document content into the conversation context"""
         self._doc_processor._inject_document_context(request, document_context)
 
-    def _inject_file_attachment(self, request: ChatCompletionRequest) -> None:
+    def _inject_file_attachment(self, request: ChatCompletionRequest) -> str | None:
         """Inject a file attachment as a leading system message.
 
         Requires ``fa.s3_key`` and ``fa.s3_bucket`` — content is always fetched
         from S3 via boto3 (IAM role). Inline content is no longer accepted.
         Silently skips when no attachment is provided.
+
+        Returns the resolved file content string so the caller can store it
+        in ``self._workflow_doc_context`` for cross-turn enrichment.
         """
         fa = getattr(request, "file_attachment", None)
         if not fa:
-            return
+            return None
 
         if not (fa.s3_key and fa.s3_bucket):
             # No S3 key — check for inline content fallback (used when S3 upload failed
@@ -259,7 +268,7 @@ class JourneyBuilderService:
                     fa.filename,
                 )
                 request.file_attachment = None
-                return
+                return None
         else:
             # ── Fetch content from S3 ────────────────────────────────────────────
             import boto3  # noqa: PLC0415 — lazy import to avoid startup cost when S3 unused
@@ -277,7 +286,7 @@ class JourneyBuilderService:
                     fa.s3_key, exc,
                 )
                 request.file_attachment = None
-                return
+                return None
 
         system_content = (
             f"The user has attached a file named '{fa.filename}' "
@@ -308,18 +317,21 @@ class JourneyBuilderService:
                 "[FILE_ATTACHMENT] No explicit user intent detected — "
                 "injecting [FILE_UPLOAD_NO_EXPLICIT_INTENT] sentinel."
             )
+            # Bedrock rejects empty user messages. If the user sent no text,
+            # replace the empty user message with a neutral placeholder so the
+            # request is valid. This does not affect classifier behaviour —
+            # the classifier will see a short non-technical string → GENERIC.
+            for _i in range(len(request.messages) - 1, -1, -1):
+                _msg = request.messages[_i]
+                if _msg.role == "user" and isinstance(_msg.content, str) and not _msg.content.strip():
+                    request.messages[_i] = ChatMessage(role="user", content="[FILE_UPLOAD]")
+                    break
 
-        # Also append the file content to the last user message so the context
-        # classifier (which reads only the last user message) can see the
-        # substantive intent and trigger EM retrieval when appropriate.
-        for i in range(len(request.messages) - 1, -1, -1):
-            msg = request.messages[i]
-            if msg.role == "user" and isinstance(msg.content, str):
-                request.messages[i] = ChatMessage(
-                    role="user",
-                    content=f"{file_content}\n\n{msg.content}",
-                )
-                break
+        # File content is already injected as a system message at position 0 above.
+        # We do NOT append it to the user message — the classifier (_get_latest_user_message)
+        # reads only the user message to determine intent, and file content is not intent.
+        # Mixing them caused document prose to be classified as TECHNICAL, triggering M1
+        # retrieval and plan generation on file-only uploads with no user query.
         # Clear the field so it is NOT forwarded to LiteLLM/Bedrock — those
         # providers reject unknown extra fields with a 400 Bad Request.
         request.file_attachment = None
@@ -328,6 +340,7 @@ class JourneyBuilderService:
             fa.filename,
             len(file_content),
         )
+        return file_content
 
     async def _retrieve_and_inject_journey_context(
         self,
@@ -587,7 +600,8 @@ class JourneyBuilderService:
             # Inject in-memory file attachment (if provided) as a system message.
             # Runs before all pipeline branches so the model has file context regardless
             # of whether this is ask_mode, planning_mode, or direct streaming.
-            self._inject_file_attachment(request)
+            # Returns resolved content for workflow-level persistence.
+            _resolved_file_content = self._inject_file_attachment(request)
 
             # ── Ask Mode: simple Q&A from enterprise memory ──────────────────
             # When ask_mode=True the journey planning pipeline is bypassed.
@@ -2062,6 +2076,23 @@ class JourneyBuilderService:
                 # Register this workflow as the active one for this (tenant, conversation)
                 self._active_planning_workflows[self._wf_key(tenant_id, request)] = wf.id
 
+                # Store uploaded file content in-memory for cross-turn enrichment.
+                # Runs unconditionally (sentinel or not) so any attached file is
+                # available when M1 context is retrieved on a later turn.
+                if _resolved_file_content:
+                    _MAX_DOC_CHARS = 8000
+                    _existing_doc = self._workflow_doc_context.get(wf.id, "")
+                    if _existing_doc:
+                        _combined = _existing_doc + "\n\n---\n\n" + _resolved_file_content
+                        _new_doc_ctx = _combined[-_MAX_DOC_CHARS:]
+                    else:
+                        _new_doc_ctx = _resolved_file_content[:_MAX_DOC_CHARS]
+                    self._workflow_doc_context[wf.id] = _new_doc_ctx
+                    logger.info(
+                        "[FILE_ATTACHMENT] Stored %d chars in-memory for cross-turn enrichment — wf=%s",
+                        len(_new_doc_ctx), wf.id,
+                    )
+
                 # ── Gate 1: Code Migration — subsequent-turn bypass ────────────────
                 # All turns that fall through to here on a GENWIZARD_PROXY workflow
                 # (i.e. post-execution follow-ups — approval and execution turns are
@@ -2477,11 +2508,34 @@ class JourneyBuilderService:
                         "uploaded documents to enrich step names and descriptions where "
                         "directly supported. Do not restructure phases, reorder steps, or "
                         "rename anything that is not explicitly supported by the provided "
-                        "context. Return the full plan in the same JSON array format.\n\n"
+                        "context. Return the full plan in the same JSON array format.\n"
+                        "CRITICAL: Your enrichment MUST be written inside the \"Description\" "
+                        "field of each JSON step object. The Description field is what gets "
+                        "rendered in the final plan output — any client-specific detail "
+                        "(regulatory requirements, threat actors, technology names, constraints) "
+                        "that appears only in your narrative text will NOT appear in the plan. "
+                        "Put it in the JSON Description field or it will be lost.\n\n"
                         "```json\n"
                         + json.dumps(_context_result.condensed_steps, indent=2)
                         + "\n```"
                     )
+                    _doc_ctx_m1 = self._workflow_doc_context.get(wf.id)
+                    if _doc_ctx_m1:
+                        _anchor_block += (
+                            "\n\n[CLIENT DOCUMENT CONTEXT]\n"
+                            "The following content was uploaded by the user as client context. "
+                            "Use it to enrich the step descriptions above with client-specific "
+                            "detail (regulatory requirements, threat actors, environments, "
+                            "constraints, technology names) where directly relevant to each step. "
+                            "Do not restructure phases, reorder steps, or invent new steps from "
+                            "this content.\n"
+                            "---\n"
+                            + _doc_ctx_m1
+                        )
+                        logger.info(
+                            "[PLANNING] Client doc context appended to M1 anchor (%d chars) — wf=%s",
+                            len(_doc_ctx_m1), wf.id,
+                        )
                     DocumentProcessor.inject_journey_context(request, _anchor_block)
                     logger.info(
                         "[PLANNING] M1 seed anchor injected (%d steps) for Turn 1 — wf=%s",
@@ -2515,11 +2569,34 @@ class JourneyBuilderService:
                             "The following plan already exists. Apply ONLY the specific change "
                             "requested by the user. Do not rephrase, reorder, or rename any "
                             "steps that are not part of the requested change. Return the full "
-                            "updated plan in the same JSON array format.\n\n"
+                            "updated plan in the same JSON array format.\n"
+                            "CRITICAL: Your enrichment MUST be written inside the \"Description\" "
+                            "field of each JSON step object. The Description field is what gets "
+                            "rendered in the final plan output — any client-specific detail "
+                            "(regulatory requirements, threat actors, technology names, constraints) "
+                            "that appears only in your narrative text will NOT appear in the plan. "
+                            "Put it in the JSON Description field or it will be lost.\n\n"
                             "```json\n"
                             + json.dumps(_plan_steps_for_anchor, indent=2)
                             + "\n```"
                         )
+                        _doc_ctx_edit = self._workflow_doc_context.get(wf.id)
+                        if _doc_ctx_edit:
+                            _anchor_block += (
+                                "\n\n[CLIENT DOCUMENT CONTEXT]\n"
+                                "The following content was uploaded by the user as client context. "
+                                "Use it to enrich the step descriptions above with client-specific "
+                                "detail (regulatory requirements, threat actors, environments, "
+                                "constraints, technology names) where directly relevant to each step. "
+                                "Do not restructure phases, reorder steps, or invent new steps from "
+                                "this content.\n"
+                                "---\n"
+                                + _doc_ctx_edit
+                            )
+                            logger.info(
+                                "[PLANNING] Client doc context appended to edit anchor (%d chars) — wf=%s",
+                                len(_doc_ctx_edit), wf.id,
+                            )
                         DocumentProcessor.inject_journey_context(request, _anchor_block)
                         logger.info(
                             "[PLANNING] Edit anchor injected (%d steps) for refinement turn — wf=%s",
