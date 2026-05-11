@@ -6119,6 +6119,7 @@
 
             // HITL events — render interactive card
             if (eventName === 'HITL_request') {
+              log(`🛑 HITL_request received: ${json.eventMessage || json.data?.step_name || 'awaiting input'}`, 'warn');
               renderHITLToolCard(json);
               continue;
             }
