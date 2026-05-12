@@ -165,9 +165,36 @@ For each route:
 
 ---
 
-## Phase 3 — Output the summary as your final text response
+## Phase 3 — Write the plan file and output the summary
 
-After writing the four spec files, output the following as your response text:
+After writing the four spec files, write a fifth file using write_file:
+
+**File 5: `migrated/PLAN.json`**
+
+Write the migration plan as a JSON file — this is machine-read by the next agent, so it must be valid JSON with no trailing commas or comments:
+
+```json
+{
+  "targetLanguage": "...",
+  "framework": "optional — omit if none",
+  "deployMode": "none | build-only | run-locally | deploy",
+  "buildCommand": "optional — omit if none",
+  "runCommand": "optional — omit if none",
+  "files": [
+    {
+      "sourcePath": "",
+      "targetPath": "migrated/<relative output path>",
+      "description": "what this file does",
+      "action": "convert"
+    }
+  ],
+  "steps": ["Human-readable step description"]
+}
+```
+
+All files must have `"sourcePath": ""` and `"action": "convert"` — there is no source code to copy.
+
+After calling write_file for PLAN.json, output the following as your final text response:
 
 ```
 # Build Plan
@@ -188,29 +215,14 @@ Numbered list of every action in order. Each step starts with an imperative verb
 - [Test Spec](specs/test-spec.md) — exact test cases, inputs, expected outputs, smoke test routes
 ```
 
-Then output the internal JSON in a fenced code block — this must come last, after all sections:
+---
 
-```json
-{
-  "sourceLanguage": "greenfield",
-  "targetLanguage": "...",
-  "framework": "optional",
-  "deployMode": "none | build-only | run-locally | deploy",
-  "buildCommand": "optional",
-  "runCommand": "optional",
-  "files": [
-    {
-      "sourcePath": "",
-      "targetPath": "migrated/<relative output path>",
-      "description": "what this file does",
-      "action": "convert"
-    }
-  ],
-  "steps": ["Human-readable step description"]
-}
-```
+## STOP — Do not write any implementation files
 
-All files must have `"sourcePath": ""` and `"action": "convert"` — there is no source code to copy.
+Your job ends after writing the five files above. Do NOT write any source code files
+(`.py`, `.ts`, `.js`, `.java`, `.go`, `.html`, `.css`, `requirements.txt`, etc.).
+A separate coding agent will create all implementation files from your specs.
+Writing any file beyond the five spec/plan files is an error.
 
 ---
 

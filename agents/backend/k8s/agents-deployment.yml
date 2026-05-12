@@ -1,0 +1,44 @@
+---              
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agent-gwpagentbackend
+  namespace: ih-agent
+  labels:
+    app: agent-gwpagentbackend
+    agent-type: gwp
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: agent-gwpagentbackend
+      agent-type: gwp
+  template:
+    metadata:
+      labels:
+        app: agent-gwpagentbackend
+        agent-type: gwp
+    spec:
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+      containers:
+        - name: agent
+          image: reinvention-ai/ih-agents-gwpagents:latest
+          imagePullPolicy: Always
+          ports:
+            - containerPort: 6001
+          envFrom:
+            - secretRef:
+                name: agent-gwpagentbackend
+            - configMapRef:
+                name: agent-gwpagentbackend
+          resources:
+            requests:
+              cpu: "250m"
+              memory: 512Mi   # guaranteed RAM
+            limits:
+              cpu: "2"        # max CPU
+              memory: "4Gi"
+      restartPolicy: Always

@@ -3,8 +3,9 @@ import * as path from 'path';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { SendUpdate } from '../types';
-import { TOOL_DEFINITIONS, executeTool } from './tools';
+import { TOOL_DEFINITIONS, executeToolRemote } from './tools';
 import { createAnthropicClient, LITELLM_MODEL } from './anthropicClient';
+import { RemoteSession } from './remoteSession';
 
 const execFileAsync = promisify(execFile);
 
@@ -70,58 +71,60 @@ export async function classifyIntent(
   }
 }
 
+// Best-effort prelude: ask the client for a few project context files. Each
+// fetch is allowed to fail silently — the agent will just have less context.
+async function fetchProjectContext(session: RemoteSession): Promise<string> {
+  const MIN_README_LENGTH = 100;
+
+  const tryRead = async (p: string): Promise<string> => {
+    try {
+      const content = await session.requestTool('read_file', { path: p });
+      if (content.startsWith('Error:') || content.includes('not found')) return '';
+      return content;
+    } catch { return ''; }
+  };
+
+  const tryList = async (): Promise<string> => {
+    try { return await session.requestTool('list_directory', { path: '.' }); }
+    catch { return ''; }
+  };
+
+  let readme = '';
+  for (const name of ['README.md', 'readme.md', 'Readme.md']) {
+    readme = await tryRead(name);
+    if (readme.length >= MIN_README_LENGTH) break;
+  }
+
+  let packageJson = '';
+  if (readme.length < MIN_README_LENGTH) packageJson = await tryRead('package.json');
+
+  const [fileTree, migrationPlan, migrationLog] = await Promise.all([
+    tryList(),
+    tryRead('migrated/MIGRATION_PLAN.md'),
+    tryRead('migrated/.construct-migration-log.md'),
+  ]);
+
+  return [
+    readme && `README:\n${readme}`,
+    packageJson && `package.json:\n${packageJson}`,
+    fileTree && `File tree:\n${fileTree}`,
+    migrationPlan && `Migration plan:\n${migrationPlan}`,
+    migrationLog && `Migration log:\n${migrationLog}`,
+  ].filter(Boolean).join('\n\n');
+}
+
 export async function runConversationAgent(
   userPrompt: string,
-  workspaceRoot: string | undefined,
+  session: RemoteSession | undefined,
   onUpdate: SendUpdate,
   history: Anthropic.MessageParam[] = [],
   signal?: AbortSignal,
   cloneInfo?: { url: string; clonedPath: string }
 ): Promise<string> {
   const client = createAnthropicClient();
-  const hasWorkspace = !!workspaceRoot;
+  const hasWorkspace = !!session;
 
-  let projectContext = '';
-  if (hasWorkspace) {
-    let fileTree = '';
-    try {
-      fileTree = await executeTool({ id: 'conv-scan', name: 'list_directory', input: { path: '.' } }, workspaceRoot!);
-    } catch { }
-
-    const MIN_README_LENGTH = 100;
-    let readme = '';
-    for (const name of ['README.md', 'readme.md', 'Readme.md']) {
-      try {
-        readme = await executeTool({ id: 'conv-readme', name: 'read_file', input: { path: name } }, workspaceRoot!);
-        if (readme.length >= MIN_README_LENGTH) break;
-      } catch { }
-    }
-
-    let packageJson = '';
-    if (readme.length < MIN_README_LENGTH) {
-      try {
-        packageJson = await executeTool({ id: 'conv-pkg', name: 'read_file', input: { path: 'package.json' } }, workspaceRoot!);
-      } catch { }
-    }
-
-    let migrationPlan = '';
-    try {
-      migrationPlan = await executeTool({ id: 'conv-plan', name: 'read_file', input: { path: 'migrated/MIGRATION_PLAN.md' } }, workspaceRoot!);
-    } catch { }
-
-    let migrationLog = '';
-    try {
-      migrationLog = await executeTool({ id: 'conv-log', name: 'read_file', input: { path: 'migrated/.construct-migration-log.md' } }, workspaceRoot!);
-    } catch { }
-
-    projectContext = [
-      readme && `README:\n${readme}`,
-      packageJson && `package.json:\n${packageJson}`,
-      fileTree && `File tree:\n${fileTree}`,
-      migrationPlan && `Migration plan:\n${migrationPlan}`,
-      migrationLog && `Migration log:\n${migrationLog}`,
-    ].filter(Boolean).join('\n\n');
-  }
+  const projectContext = session ? await fetchProjectContext(session) : '';
 
   const cloneNote = cloneInfo
     ? `[System note: The repository at ${cloneInfo.url} was already cloned to ${cloneInfo.clonedPath}. Do NOT tell the user to clone it manually.]`
@@ -165,10 +168,10 @@ export async function runConversationAgent(
           'Working…';
         onUpdate({ type: 'thinking', content: label });
         let result: string;
-        if (!hasWorkspace) {
+        if (!session) {
           result = 'Error: no workspace is open. There are no project files to read. Answer the user generically.';
         } else {
-          try { result = await executeTool({ id: block.id, name: block.name, input }, workspaceRoot!); }
+          try { result = await executeToolRemote({ id: block.id, name: block.name, input }, session); }
           catch (err) { result = `Error: ${String(err)}`; }
         }
         toolResults.push({ type: 'tool_result', tool_use_id: block.id, content: result });

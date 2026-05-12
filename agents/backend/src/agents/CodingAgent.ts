@@ -101,7 +101,7 @@ export async function runCodingAgentForFile(
     try { codeSpec = fs.readFileSync(codeSpecPath, 'utf8'); } catch { /* spec not yet written */ }
   }
 
-  const taskLine = plan.sourceLanguage === 'greenfield'
+  const taskLine = !plan.sourceLanguage
     ? `Build a new ${plan.targetLanguage}${plan.framework ? ' + ' + plan.framework : ''} project.`
     : plan.sourceLanguage === plan.targetLanguage
       ? `Modify the existing ${plan.targetLanguage}${plan.framework ? ' + ' + plan.framework : ''} codebase.`

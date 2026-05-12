@@ -10,11 +10,11 @@ import * as dotenv from 'dotenv';
 const execFileAsync = promisify(execFile);
 import { Orchestrator } from './orchestrator';
 import { SendUpdate, MigrationPlan, StoredJob, JobResult } from './types';
-import { runPlanningAgent } from './agents/PlanningAgent';
-import { runCodingAgentForFile } from './agents/CodingAgent';
+import { runCodegenAgent, CodeResult } from './agents/CodegenAgent';
 import { runBuilderAgent } from './agents/BuilderAgent';
 import { runTestingAgent } from './agents/TestingAgent';
 import { runConversationAgent, classifyIntent } from './agents/ConversationAgent';
+import { RemoteSession, registerSession, getSession, unregisterSession } from './agents/remoteSession';
 
 for (const candidate of [
   path.join(__dirname, '..', '.env'),
@@ -197,7 +197,6 @@ const TEXT_EXTS = new Set([
   '.java', '.kt', '.scala', '.go', '.rb', '.php', '.cs', '.cpp', '.c', '.h',
   '.html', '.css', '.scss', '.json', '.yaml', '.yml', '.toml', '.xml',
   '.md', '.txt', '.sh', '.bash', '.sql', '.graphql', '.proto',
-  '.cob', '.cbl', '.cpy', '.cobol',
 ]);
 
 function readDirToMap(dir: string): Record<string, string> {
@@ -218,23 +217,38 @@ function readDirToMap(dir: string): Record<string, string> {
 }
 
 // ── Fetch external doc (spec_doc / supporting_docs) ───────────────────────────
+// Two sources are supported:
+//   • HTTP(S) URL — fetched directly by the backend
+//   • Anything else — treated as a workspace-relative path on the REMOTE CLIENT
+//     and read via the active session's read_file RPC
+// Server-disk reads are intentionally not supported: when the backend is hosted,
+// "local" paths from the caller don't exist on the server.
 
-async function fetchDoc(urlOrPath: string): Promise<string> {
+async function fetchDoc(urlOrPath: string, session?: RemoteSession): Promise<string> {
   if (urlOrPath.startsWith('http://') || urlOrPath.startsWith('https://')) {
     const res = await fetch(urlOrPath);
     if (!res.ok) throw new Error(`HTTP ${res.status} fetching ${urlOrPath}`);
     return await res.text();
   }
-  return fs.readFileSync(urlOrPath, 'utf8');
+  if (!session) {
+    throw new Error(`spec_doc/supporting_docs must be an HTTP(S) URL when no remote session is open (got: ${urlOrPath}).`);
+  }
+  return await session.requestTool('read_file', { path: urlOrPath });
 }
 
-async function buildExtraContext(specDoc?: string, supportingDocs?: string[]): Promise<string | undefined> {
+async function buildExtraContext(
+  specDoc?: string,
+  supportingDocs?: string[],
+  session?: RemoteSession,
+): Promise<string | undefined> {
   const parts: string[] = [];
   if (specDoc) {
-    try { parts.push(`### Specification document\n${await fetchDoc(specDoc)}`); } catch { /* skip */ }
+    try { parts.push(`### Specification document\n${await fetchDoc(specDoc, session)}`); }
+    catch (err) { console.warn(`[Construct] skipping spec_doc=${specDoc}: ${String(err)}`); }
   }
   for (const doc of supportingDocs ?? []) {
-    try { parts.push(`### Supporting document: ${doc}\n${await fetchDoc(doc)}`); } catch { /* skip */ }
+    try { parts.push(`### Supporting document: ${doc}\n${await fetchDoc(doc, session)}`); }
+    catch (err) { console.warn(`[Construct] skipping supporting_doc=${doc}: ${String(err)}`); }
   }
   return parts.length > 0 ? parts.join('\n\n') : undefined;
 }
@@ -268,7 +282,11 @@ async function readJsonBody<T>(req: http.IncomingMessage): Promise<T> {
 }
 
 function sseEvent(res: http.ServerResponse, type: string, payload: object): void {
-  res.write(`event: ${type}\ndata: ${JSON.stringify(payload)}\n\n`);
+  const data = JSON.stringify(payload);
+  // Truncate long payloads (e.g. file contents) in the log
+  const preview = data.length > 300 ? data.slice(0, 300) + '…' : data;
+  console.log(`[SSE →] event: ${type}  data: ${preview}`);
+  res.write(`event: ${type}\ndata: ${data}\n\n`);
 }
 
 function startSse(res: http.ServerResponse, req: http.IncomingMessage): AbortController {
@@ -330,15 +348,6 @@ async function handleUpload(req: http.IncomingMessage, res: http.ServerResponse)
   json(res, 200, { uploadId, fileCount: Object.keys(files).length });
 }
 
-// ── DELETE /upload/:id ────────────────────────────────────────────────────────
-
-function handleDeleteUpload(_req: http.IncomingMessage, res: http.ServerResponse, uploadId: string): void {
-  const existed = uploads.delete(uploadId);
-  cors(res);
-  res.writeHead(existed ? 204 : 404);
-  res.end();
-}
-
 // ── POST /jobs ────────────────────────────────────────────────────────────────
 
 async function handleCreateJob(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
@@ -379,8 +388,7 @@ async function handleCreateJob(req: http.IncomingMessage, res: http.ServerRespon
     const upload = uploads.get(src.zip_path);
     if (upload) {
       files = upload.files;
-      // Upload kept for the rest of its TTL so a single uploadId can drive /plan + /code.
-      // Callers can DELETE /upload/:id to evict early.
+      uploads.delete(src.zip_path); // consume upload
     } else if (fs.existsSync(src.zip_path)) {
       try { files = extractZip(fs.readFileSync(src.zip_path)); }
       catch (err) { json(res, 422, { error: `Could not read zip: ${String(err)}` }); return; }
@@ -581,6 +589,7 @@ async function handleMigrate(req: http.IncomingMessage, res: http.ServerResponse
     const upload = uploads.get(src.zip_path);
     if (upload) {
       inputFiles = upload.files;
+      uploads.delete(src.zip_path);
     } else if (fs.existsSync(src.zip_path)) {
       try { inputFiles = extractZip(fs.readFileSync(src.zip_path)); }
       catch (err) { json(res, 422, { error: `Could not read zip: ${String(err)}` }); return; }
@@ -666,52 +675,21 @@ async function handleMigrate(req: http.IncomingMessage, res: http.ServerResponse
   res.end();
 }
 
-// ── Source-input resolution shared by /plan, /code, /migrate ─────────────────
+// ── POST /codegen ─────────────────────────────────────────────────────────────
+// Unified plan + approval + code (+ optional build/test) endpoint. SSE stream
+// holds the connection; the client signals plan approval via a paired
+// POST /codegen/:codegenId/approve request.
 
-type SourceBody = {
-  source_code?: { github_url?: string; zip_path?: string; workspace_path?: string };
-  files?: Record<string, string>;
-};
+const codegenApprovals = new Map<string, (approved: boolean) => void>();
 
-async function resolveSourceFiles(body: SourceBody): Promise<
-  { ok: true; files: Record<string, string> } |
-  { ok: false; status: number; error: string }
-> {
-  const src = body.source_code;
-  if (src?.github_url) {
-    const dest = path.join(os.tmpdir(), `construct-clone-${crypto.randomUUID()}`);
-    try { await execFileAsync('git', ['clone', '--depth', '1', src.github_url, dest]); }
-    catch (err) { return { ok: false, status: 422, error: `Failed to clone repository: ${String(err)}` }; }
-    const files = readDirToMap(dest);
-    try { fs.rmSync(dest, { recursive: true, force: true }); } catch { }
-    return { ok: true, files };
-  }
-  if (src?.zip_path) {
-    const upload = uploads.get(src.zip_path);
-    if (upload) return { ok: true, files: upload.files };
-    if (fs.existsSync(src.zip_path)) {
-      try { return { ok: true, files: extractZip(fs.readFileSync(src.zip_path)) }; }
-      catch (err) { return { ok: false, status: 422, error: `Could not read zip: ${String(err)}` }; }
-    }
-    return { ok: false, status: 404, error: `zip_path not found: ${src.zip_path}` };
-  }
-  if (src?.workspace_path) {
-    try { return { ok: true, files: readDirToMap(src.workspace_path) }; }
-    catch (err) { return { ok: false, status: 422, error: `Could not read workspace: ${String(err)}` }; }
-  }
-  if (body.files) return { ok: true, files: body.files };
-  return { ok: true, files: {} };
-}
-
-// ── POST /plan ────────────────────────────────────────────────────────────────
-
-async function handlePlan(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
-  type Body = SourceBody & {
+async function handleCodegen(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+  type Body = {
     prompt?: string;
     task_type?: string;
     spec_doc?: string;
     supporting_docs?: string[];
-    workspacePath?: string;
+    concurrency?: number;
+    allowRunCommand?: boolean;
   };
 
   let body: Body;
@@ -719,303 +697,192 @@ async function handlePlan(req: http.IncomingMessage, res: http.ServerResponse): 
   catch (err) { json(res, 400, { error: String(err) }); return; }
   if (!body.prompt) { json(res, 400, { error: 'Missing required field: prompt' }); return; }
 
-  const mode: 'migration' | 'greenfield' | 'brownfield' =
+  const taskMode: 'migration' | 'greenfield' | 'brownfield' =
     body.task_type === 'greenfield' ? 'greenfield' :
     body.task_type === 'brownfield' ? 'brownfield' : 'migration';
-
-  let inputFiles: Record<string, string> = {};
-  if (mode !== 'greenfield') {
-    const resolved = await resolveSourceFiles(body);
-    if (!resolved.ok) { json(res, resolved.status, { error: resolved.error }); return; }
-    inputFiles = resolved.files;
-  }
-
-  const extraContext = await buildExtraContext(body.spec_doc, body.supporting_docs);
+  const concurrency = Math.max(1, Math.min(8, body.concurrency ?? 3));
 
   const ac = startSse(res, req);
+  // Always open a RemoteSession — even for greenfield. The session is used to
+  // buffer write_file calls (spec files + generated files) server-side so they
+  // are delivered to the client via the result event, with no local disk writes.
+  const session = new RemoteSession(res);
+  session.allowRunCommand = body.allowRunCommand === true;
+  registerSession(session);
+  // Greenfield has no client workspace — skip emitting event:session since no
+  // tool_request RPCs will be issued and the client has nothing to serve.
+  if (taskMode !== 'greenfield') {
+    session.emitSessionEvent(`/sessions/${session.id}/tool-response`);
+  }
+
+  const codegenId = crypto.randomUUID();
+
+  req.on('close', () => {
+    ac.abort();
+    if (session) { session.abort('client disconnected'); unregisterSession(session.id); }
+    const resolver = codegenApprovals.get(codegenId);
+    if (resolver) { resolver(false); codegenApprovals.delete(codegenId); }
+  });
+
   const onUpdate: SendUpdate = (u: any) =>
     sseEvent(res, u.type, { type: u.type, content: u.content, ...(u.data ? { data: u.data } : {}) });
 
+  // Announce the codegen id so the client knows where to POST approval
+  sseEvent(res, 'codegen_init', {
+    type: 'codegen_init',
+    codegenId,
+    approveUrl: `/codegen/${codegenId}/approve`,
+  });
+
+  const outputFiles: Record<string, string> = {};
+  const skipped: string[] = [];
+  const errors: Array<{ path: string; error: string }> = [];
+
   try {
-    const result = await runPlanningAgent(
-      body.prompt,
-      body.workspacePath ?? process.cwd(),
+    // spec_doc / supporting_docs are fetched after the session is open so that
+    // non-URL paths can be resolved by the remote client via read_file RPC.
+    const extraContext = await buildExtraContext(body.spec_doc, body.supporting_docs, session);
+
+    // ── 1. Plan ───────────────────────────────────────────────────────────
+    const planResult = await runCodegenAgent({
+      mode: 'plan',
+      userPrompt: body.prompt,
+      planMode: taskMode,
+      workspaceRoot: process.cwd(),
       onUpdate,
-      ac.signal,
-      inputFiles,
+      signal: ac.signal,
       extraContext,
-      mode,
-    );
+      session,
+    });
+    if (planResult.mode !== 'plan') throw new Error('Internal: plan mode returned non-plan result');
+    const { plan, markdown, specFiles: writtenSpecs } = planResult;
+    const specFiles = writtenSpecs ?? {};
+
+    sseEvent(res, 'plan', {
+      type: 'plan',
+      data: { plan, markdown, specFiles },
+    });
+
+    // ── 2. Wait for user approval ─────────────────────────────────────────
+    sseEvent(res, 'awaitApproval', {
+      type: 'awaitApproval',
+      codegenId,
+      approveUrl: `/codegen/${codegenId}/approve`,
+    });
+    const approved = await new Promise<boolean>((resolve) => {
+      codegenApprovals.set(codegenId, resolve);
+      // If client disconnects mid-wait, the req.on('close') handler resolves false.
+    });
+    codegenApprovals.delete(codegenId);
+
+    if (!approved || ac.signal.aborted) {
+      sseEvent(res, 'result', { type: 'result', status: 'cancelled' });
+      sseEvent(res, 'stream_end', { type: 'stream_end' });
+      res.end();
+      return;
+    }
+
+    // Pre-seed the read cache with the planner-generated spec files so the
+    // coding agent can read them via read_file without a remote round-trip.
+    if (session) {
+      for (const [p, content] of Object.entries(specFiles)) session.readCache.set(p, content);
+    }
+
+    // ── 3. Code (parallel per-file generation) ────────────────────────────
+    const queue = [...plan.files];
+    const workers: Promise<void>[] = [];
+    for (let w = 0; w < concurrency; w++) {
+      workers.push((async () => {
+        while (queue.length > 0) {
+          if (ac.signal.aborted) return;
+          const file = queue.shift();
+          if (!file) return;
+          if (outputFiles[file.targetPath]) continue;
+
+          if ((file.action ?? 'convert') === 'copy' && file.sourcePath && session) {
+            let content: string;
+            try { content = await session.requestTool('read_file', { path: file.sourcePath }); }
+            catch { skipped.push(file.targetPath); continue; }
+            outputFiles[file.targetPath] = content;
+            sseEvent(res, 'file_generated', {
+              type: 'file_generated',
+              path: file.targetPath,
+              size: Buffer.byteLength(content, 'utf8'),
+            });
+            continue;
+          }
+
+          try {
+            const codeRes = await runCodegenAgent({
+              mode: 'code',
+              plan,
+              file,
+              workspaceRoot: process.cwd(),
+              onUpdate,
+              signal: ac.signal,
+              session,
+              specFiles,
+            }) as CodeResult;
+            for (const g of codeRes.files) {
+              if (outputFiles[g.targetPath]) continue;
+              outputFiles[g.targetPath] = g.code;
+              // Mirror into session.writes so parallel workers can read this
+              // file via read_file without an RPC to the client (critical for
+              // greenfield where no client is listening for tool_request events).
+              if (session) session.writes[g.targetPath] = g.code;
+              sseEvent(res, 'file_generated', {
+                type: 'file_generated',
+                path: g.targetPath,
+                size: Buffer.byteLength(g.code, 'utf8'),
+              });
+            }
+          } catch (err) {
+            errors.push({ path: file.targetPath, error: String(err) });
+            sseEvent(res, 'error', { type: 'error', content: String(err), path: file.targetPath });
+          }
+        }
+      })());
+    }
+    await Promise.all(workers);
+
+    const generatedCount = Object.keys(outputFiles).length;
+    const status = generatedCount > 0 ? 'success' : 'failure';
     sseEvent(res, 'result', {
       type: 'result',
-      status: 'success',
-      plan: result.plan,
-      markdown: result.markdown,
-      specFiles: result.specFiles ?? {},
+      status,
+      files: outputFiles,
+      skipped,
+      errors,
+      ...(status === 'failure' && errors.length > 0 ? { error: errors[0].error } : {}),
     });
   } catch (err) {
     sseEvent(res, 'result', { type: 'result', status: 'failure', error: String(err) });
+  } finally {
+    if (session) { session.abort('codegen complete'); unregisterSession(session.id); }
   }
   sseEvent(res, 'stream_end', { type: 'stream_end' });
   res.end();
 }
 
-// ── POST /code ────────────────────────────────────────────────────────────────
+// ── POST /codegen/:id/approve ─────────────────────────────────────────────────
 
-async function handleCode(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
-  type Body = SourceBody & {
-    plan?: MigrationPlan;
-    specFiles?: Record<string, string>;
-    workspacePath?: string;
-    concurrency?: number;
-  };
-
-  let body: Body;
-  try { body = await readJsonBody<Body>(req); }
+async function handleCodegenApprove(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  codegenId: string,
+): Promise<void> {
+  let body: { approved?: boolean };
+  try { body = await readJsonBody(req); }
   catch (err) { json(res, 400, { error: String(err) }); return; }
-  if (!body.plan) { json(res, 400, { error: 'Missing required field: plan' }); return; }
-  if (!Array.isArray(body.plan.files)) { json(res, 400, { error: 'plan.files must be an array' }); return; }
 
-  const resolved = await resolveSourceFiles(body);
-  if (!resolved.ok) { json(res, resolved.status, { error: resolved.error }); return; }
-  const sourceFiles = resolved.files;
-  const specFiles = body.specFiles ?? {};
-  const vfs: Record<string, string> = { ...sourceFiles, ...specFiles };
+  const resolver = codegenApprovals.get(codegenId);
+  if (!resolver) { json(res, 404, { error: 'Codegen not found or already resolved' }); return; }
 
-  const concurrency = Math.max(1, Math.min(8, body.concurrency ?? 3));
-  const workspaceRoot = body.workspacePath ?? process.cwd();
+  resolver(body.approved === true);
+  codegenApprovals.delete(codegenId);
 
-  const ac = startSse(res, req);
-  const onUpdate: SendUpdate = (u: any) =>
-    sseEvent(res, u.type, { type: u.type, content: u.content, ...(u.data ? { data: u.data } : {}) });
-
-  const outputFiles: Record<string, string> = {};
-  const skipped: string[] = [];
-  const errors: Array<{ path: string; error: string }> = [];
-
-  const queue = [...body.plan.files];
-  const workers: Promise<void>[] = [];
-  for (let w = 0; w < concurrency; w++) {
-    workers.push((async () => {
-      while (queue.length > 0) {
-        if (ac.signal.aborted) return;
-        const file = queue.shift();
-        if (!file) return;
-        if (outputFiles[file.targetPath]) continue;
-        if ((file.action ?? 'convert') === 'copy' && file.sourcePath) {
-          const content = sourceFiles[file.sourcePath];
-          if (content === undefined) { skipped.push(file.targetPath); continue; }
-          outputFiles[file.targetPath] = content;
-          sseEvent(res, 'file_generated', {
-            type: 'file_generated',
-            path: file.targetPath,
-            size: Buffer.byteLength(content, 'utf8'),
-          });
-          continue;
-        }
-        try {
-          const generated = await runCodingAgentForFile(
-            body.plan!,
-            file,
-            workspaceRoot,
-            onUpdate,
-            undefined,
-            ac.signal,
-            vfs,
-          );
-          for (const g of generated) {
-            if (outputFiles[g.targetPath]) continue;
-            outputFiles[g.targetPath] = g.code;
-            sseEvent(res, 'file_generated', {
-              type: 'file_generated',
-              path: g.targetPath,
-              size: Buffer.byteLength(g.code, 'utf8'),
-            });
-          }
-        } catch (err) {
-          errors.push({ path: file.targetPath, error: String(err) });
-          sseEvent(res, 'error', { type: 'error', content: String(err), path: file.targetPath });
-        }
-      }
-    })());
-  }
-
-  await Promise.all(workers);
-
-  const generatedCount = Object.keys(outputFiles).length;
-  const status = generatedCount > 0 ? 'success' : 'failure';
-  sseEvent(res, 'result', {
-    type: 'result',
-    status,
-    files: outputFiles,
-    skipped,
-    errors,
-    ...(status === 'failure' && errors.length > 0 ? { error: errors[0].error } : {}),
-  });
-  sseEvent(res, 'stream_end', { type: 'stream_end' });
-  res.end();
-}
-
-// ── POST /code/mock ───────────────────────────────────────────────────────────
-// Mirrors the SSE shape of /code but never calls the LLM and never touches the
-// filesystem. Lets curl/Postman exercise the pipeline without burning tokens
-// and without needing a workspacePath.
-
-const MOCK_PY_BANKING = `def check_balance(balance):
-    print(f"Current Balance: \${balance:.2f}")
-
-def deposit_amount(balance):
-    amount = float(input("Enter amount to deposit: "))
-    balance += amount
-    print("Deposit successful.")
-    return balance
-
-def withdraw_amount(balance):
-    amount = float(input("Enter amount to withdraw: "))
-    if amount > balance:
-        print("Insufficient funds!")
-    else:
-        balance -= amount
-        print("Withdrawal successful.")
-    return balance
-
-def main():
-    balance = 1000.00
-
-    while True:
-        print("-----------------------------")
-        print(" SIMPLE BANKING SYSTEM")
-        print("-----------------------------")
-        print("1. Check Balance")
-        print("2. Deposit")
-        print("3. Withdraw")
-        print("4. Exit")
-
-        choice = input("Enter your choice: ").strip()
-
-        if choice == "1":
-            check_balance(balance)
-        elif choice == "2":
-            balance = deposit_amount(balance)
-        elif choice == "3":
-            balance = withdraw_amount(balance)
-        elif choice == "4":
-            break
-        else:
-            print("Invalid choice!")
-
-    print("Thank you for using the system.")
-
-if __name__ == "__main__":
-    main()
-`;
-
-function mockCodeForFile(targetPath: string, sourcePath?: string, description?: string): string {
-  const ext = (targetPath.split('.').pop() ?? '').toLowerCase();
-  const banner = `[mock] generated for ${targetPath}` + (sourcePath ? ` from ${sourcePath}` : '');
-  const desc = description ? ` — ${description}` : '';
-
-  switch (ext) {
-    case 'py':
-      return `# ${banner}${desc}\n${MOCK_PY_BANKING}`;
-    case 'ts':
-    case 'tsx':
-      return `// ${banner}${desc}\nexport function main(): void {\n  console.log("hello from ${targetPath}");\n}\n`;
-    case 'js':
-    case 'jsx':
-    case 'mjs':
-      return `// ${banner}${desc}\nexport function main() {\n  console.log("hello from ${targetPath}");\n}\n`;
-    case 'java':
-      return `// ${banner}${desc}\npublic class Main {\n    public static void main(String[] args) {\n        System.out.println("hello from ${targetPath}");\n    }\n}\n`;
-    case 'go':
-      return `// ${banner}${desc}\npackage main\n\nimport "fmt"\n\nfunc main() { fmt.Println("hello from ${targetPath}") }\n`;
-    case 'json':
-      return JSON.stringify({ mock: true, path: targetPath, source: sourcePath ?? null, description: description ?? null }, null, 2) + '\n';
-    case 'md':
-      return `# ${targetPath}\n\n_${banner}${desc}_\n`;
-    case 'yml':
-    case 'yaml':
-      return `# ${banner}${desc}\nmock: true\npath: ${targetPath}\n`;
-    case 'sh':
-    case 'bash':
-      return `#!/usr/bin/env bash\n# ${banner}${desc}\necho "hello from ${targetPath}"\n`;
-    default:
-      return `# ${banner}${desc}\n# (no template for .${ext} — add one in mockCodeForFile if needed)\n`;
-  }
-}
-
-async function handleCodeMock(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
-  type Body = {
-    plan?: MigrationPlan;
-    files?: Record<string, string>;
-    delayMs?: number;
-    fail?: boolean;
-    failPaths?: string[];
-  };
-
-  let body: Body;
-  try { body = await readJsonBody<Body>(req); }
-  catch (err) { json(res, 400, { error: String(err) }); return; }
-  if (!body.plan) { json(res, 400, { error: 'Missing required field: plan' }); return; }
-  if (!Array.isArray(body.plan.files)) { json(res, 400, { error: 'plan.files must be an array' }); return; }
-
-  const planFiles = body.plan.files;
-  const sourceFiles = body.files ?? {};
-  const perFileDelay = Math.min(
-    Math.max(0, body.delayMs ?? 0),
-    Math.floor(5_000 / Math.max(1, planFiles.length)),
-  );
-  const failPaths = new Set(body.fail ? (body.failPaths ?? (planFiles[0] ? [planFiles[0].targetPath] : [])) : []);
-
-  const ac = startSse(res, req);
-  sseEvent(res, 'status', { type: 'status', content: `Generating ${planFiles.length} file(s)… (mock)` });
-
-  const outputFiles: Record<string, string> = {};
-  const skipped: string[] = [];
-  const errors: Array<{ path: string; error: string }> = [];
-
-  for (const file of planFiles) {
-    if (ac.signal.aborted) break;
-    if (perFileDelay > 0) await new Promise(r => setTimeout(r, perFileDelay));
-
-    if (failPaths.has(file.targetPath)) {
-      const errMsg = '[mock] simulated failure for ' + file.targetPath;
-      errors.push({ path: file.targetPath, error: errMsg });
-      sseEvent(res, 'error', { type: 'error', content: errMsg, path: file.targetPath });
-      continue;
-    }
-
-    let code: string;
-    if ((file.action ?? 'convert') === 'copy' && file.sourcePath) {
-      const existing = sourceFiles[file.sourcePath];
-      code = existing !== undefined
-        ? existing
-        : `# [mock] copy of ${file.sourcePath} (source not provided in request body)\n`;
-    } else {
-      code = mockCodeForFile(file.targetPath, file.sourcePath, file.description);
-    }
-
-    outputFiles[file.targetPath] = code;
-    sseEvent(res, 'file_generated', {
-      type: 'file_generated',
-      path: file.targetPath,
-      size: Buffer.byteLength(code, 'utf8'),
-    });
-  }
-
-  const generatedCount = Object.keys(outputFiles).length;
-  const status = (errors.length > 0 || generatedCount === 0) ? 'failure' : 'success';
-
-  sseEvent(res, 'result', {
-    type: 'result',
-    status,
-    mock: true,
-    files: outputFiles,
-    skipped,
-    errors,
-    ...(status === 'failure' && errors.length > 0 ? { error: errors[0].error } : {}),
-  });
-  sseEvent(res, 'stream_end', { type: 'stream_end' });
+  cors(res);
+  res.writeHead(204);
   res.end();
 }
 
@@ -1135,12 +1002,26 @@ async function handleTestMock(req: http.IncomingMessage, res: http.ServerRespons
 // ── POST /chat ─────────────────────────────────────────────────────────────────
 
 async function handleChat(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
-  let body: { prompt?: string; workspacePath?: string };
+  // `hasWorkspace: false` skips the remote session — used for greenfield chats
+  // where there's no codebase to inspect. Default true: open a session so the
+  // conversation agent can read project context from the remote client.
+  let body: { prompt?: string; hasWorkspace?: boolean };
   try { body = JSON.parse((await readBody(req)).toString('utf8')); }
   catch (err) { json(res, 400, { error: String(err) }); return; }
   if (!body.prompt) { json(res, 400, { error: 'Missing: prompt' }); return; }
 
   const ac = startSse(res, req);
+  const useWorkspace = body.hasWorkspace !== false;
+  const session = useWorkspace ? new RemoteSession(res) : undefined;
+  if (session) {
+    registerSession(session);
+    session.emitSessionEvent(`/sessions/${session.id}/tool-response`);
+  }
+  req.on('close', () => {
+    ac.abort();
+    if (session) { session.abort('client disconnected'); unregisterSession(session.id); }
+  });
+
   const onUpdate: SendUpdate = (u: any) =>
     sseEvent(res, u.type, { type: u.type, content: u.content, ...(u.data ? { data: u.data } : {}) });
 
@@ -1150,11 +1031,13 @@ async function handleChat(req: http.IncomingMessage, res: http.ServerResponse): 
     if (intent === 'migration' && confidence >= 0.8) {
       sseEvent(res, 'result', { type: 'result', data: { intent: 'migration' } });
     } else {
-      const reply = await runConversationAgent(body.prompt, body.workspacePath, onUpdate, [], ac.signal);
+      const reply = await runConversationAgent(body.prompt, session, onUpdate, [], ac.signal);
       sseEvent(res, 'result', { type: 'result', data: { intent: 'conversation', reply } });
     }
   } catch (err) {
     sseEvent(res, 'error', { type: 'error', content: String(err) });
+  } finally {
+    if (session) { session.abort('chat complete'); unregisterSession(session.id); }
   }
   sseEvent(res, 'stream_end', { type: 'stream_end' });
   res.end();
@@ -1204,6 +1087,44 @@ async function handleTest(req: http.IncomingMessage, res: http.ServerResponse): 
   res.end();
 }
 
+// ── POST /sessions/:id/tool-response ──────────────────────────────────────────
+// Companion endpoint to the SSE-based RPC: the remote client POSTs the result
+// of a tool_request event back here so the server-side agent can resume.
+
+async function handleToolResponse(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  sessionId: string,
+): Promise<void> {
+  const session = getSession(sessionId);
+  if (!session) { json(res, 404, { error: 'Session not found or expired' }); return; }
+
+  const headerToken = req.headers['x-session-token'];
+  const providedToken = Array.isArray(headerToken) ? headerToken[0] : headerToken;
+  if (!providedToken || providedToken !== session.token) {
+    json(res, 401, { error: 'Invalid X-Session-Token' });
+    return;
+  }
+
+  let body: { requestId?: string; ok?: boolean; result?: string; error?: string };
+  try { body = await readJsonBody(req); }
+  catch (err) { json(res, 400, { error: String(err) }); return; }
+  if (!body.requestId || typeof body.ok !== 'boolean') {
+    json(res, 400, { error: 'Missing required fields: requestId, ok' });
+    return;
+  }
+
+  const preview = body.ok
+    ? (body.result ?? '').slice(0, 200) + ((body.result ?? '').length > 200 ? '…' : '')
+    : `ERROR: ${body.error}`;
+  console.log(`[TOOL ←] session=${sessionId} requestId=${body.requestId} ok=${body.ok}  result: ${preview}`);
+  const resolved = session.resolveTool(body.requestId, body.ok, body.result, body.error);
+  if (!resolved) { json(res, 410, { error: 'Unknown or expired requestId' }); return; }
+  cors(res);
+  res.writeHead(204);
+  res.end();
+}
+
 // ── Router ────────────────────────────────────────────────────────────────────
 
 const server = http.createServer(async (req, res) => {
@@ -1212,8 +1133,7 @@ const server = http.createServer(async (req, res) => {
   const urlObj = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
   const segments = urlObj.pathname.split('/').filter(Boolean);
 
-  // Request log — printed to stdout so docker logs captures every incoming call.
-  console.log(`[${new Date().toISOString()}] ${req.method} ${urlObj.pathname}`);
+  console.log(`[REQ  →] ${req.method} ${urlObj.pathname}`);
 
   // Health — no auth required
   if (req.method === 'GET' && segments[0] === 'health') { handleHealth(res); return; }
@@ -1221,11 +1141,8 @@ const server = http.createServer(async (req, res) => {
   // All other endpoints require auth
   if (!requireApiKey(req, res)) return;
 
-  // POST /upload, DELETE /upload/:id
-  if (segments[0] === 'upload') {
-    if (req.method === 'POST' && !segments[1]) { await handleUpload(req, res); return; }
-    if (req.method === 'DELETE' && segments[1]) { handleDeleteUpload(req, res, segments[1]); return; }
-  }
+  // POST /upload
+  if (req.method === 'POST' && segments[0] === 'upload') { await handleUpload(req, res); return; }
 
   // /jobs/* routes
   if (segments[0] === 'jobs') {
@@ -1246,14 +1163,21 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
-  // Stage endpoints — mock variants must precede their bare counterparts so the more-specific path wins.
+  // Stage endpoints
   if (req.method === 'POST' && segments[0] === 'migrate') { await handleMigrate(req, res); return; }
-  if (req.method === 'POST' && segments[0] === 'plan')    { await handlePlan(req, res); return; }
+  if (segments[0] === 'codegen') {
+    if (!segments[1]) {
+      if (req.method === 'POST') { await handleCodegen(req, res); return; }
+    } else if (segments[2] === 'approve' && req.method === 'POST') {
+      await handleCodegenApprove(req, res, segments[1]); return;
+    }
+  }
   if (req.method === 'POST' && segments[0] === 'chat')    { await handleChat(req, res); return; }
-  if (req.method === 'POST' && segments[0] === 'code'  && segments[1] === 'mock') { await handleCodeMock(req, res); return; }
+  if (req.method === 'POST' && segments[0] === 'sessions' && segments[1] && segments[2] === 'tool-response') {
+    await handleToolResponse(req, res, segments[1]); return;
+  }
   if (req.method === 'POST' && segments[0] === 'build' && segments[1] === 'mock') { await handleBuildMock(req, res); return; }
   if (req.method === 'POST' && segments[0] === 'test'  && segments[1] === 'mock') { await handleTestMock(req, res); return; }
-  if (req.method === 'POST' && segments[0] === 'code')    { await handleCode(req, res); return; }
   if (req.method === 'POST' && segments[0] === 'build')   { await handleBuild(req, res); return; }
   if (req.method === 'POST' && segments[0] === 'test')    { await handleTest(req, res); return; }
 

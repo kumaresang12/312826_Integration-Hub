@@ -5,7 +5,7 @@ WORKDIR /app
 
 # Install dependencies (including devDependencies needed for tsc)
 COPY package.json package-lock.json* ./
-RUN npm ci
+RUN npm install
 
 # Copy source and compile TypeScript
 COPY tsconfig.json ./
@@ -19,7 +19,7 @@ WORKDIR /app
 
 # Install only production dependencies
 COPY package.json package-lock.json* ./
-RUN npm ci --omit=dev
+RUN npm install --omit=dev
 
 # Copy compiled JS from builder stage
 COPY --from=builder /app/dist ./dist

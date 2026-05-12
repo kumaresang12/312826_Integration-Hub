@@ -4,8 +4,7 @@ import * as fs from 'fs/promises';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { MigrationPlan, MigrationFile, GeneratedFile, SendUpdate } from './types';
-import { runPlanningAgent } from './agents/PlanningAgent';
-import { runCodingAgentForFile } from './agents/CodingAgent';
+import { runCodegenAgent, PlanResult, CodeResult } from './agents/CodegenAgent';
 import { runBuilderAgent } from './agents/BuilderAgent';
 import { runTestingAgent } from './agents/TestingAgent';
 import { classifyIntent, runConversationAgent, extractGitHubUrl, cloneGitHubRepo } from './agents/ConversationAgent';
@@ -310,7 +309,11 @@ export class Orchestrator {
         console.log(`[Construct] router: intent=${intent} confidence=${confidence}`);
 
         if (intent === 'conversation' || confidence < 0.8) {
-          const reply = await runConversationAgent(userPrompt, workspaceRootPath, onUpdate, this._history, signal, cloneInfo);
+          // Orchestrator path is disk-based; ConversationAgent now requires a
+          // RemoteSession for workspace context, so the chat fallback runs without
+          // workspace context here. The orchestrator's main job is migrations,
+          // not chat — see /chat for the workspace-aware path.
+          const reply = await runConversationAgent(userPrompt, undefined, onUpdate, this._history, signal, cloneInfo);
           this._appendHistory(userPrompt, reply);
           return;
         }
@@ -324,8 +327,16 @@ export class Orchestrator {
       let codingFiles: Record<string, string> | undefined;
       try {
         const result = await Promise.race([
-          runPlanningAgent(userPrompt, workspaceRootPath, onUpdate, signal, files, extraContext,
-            isGreenfield ? 'greenfield' : isBrownfield ? 'brownfield' : 'migration'),
+          runCodegenAgent({
+            mode: 'plan',
+            userPrompt,
+            workspaceRoot: workspaceRootPath,
+            onUpdate,
+            signal,
+            files,
+            extraContext,
+            planMode: isGreenfield ? 'greenfield' : isBrownfield ? 'brownfield' : 'migration',
+          }) as Promise<PlanResult>,
           new Promise<never>((_, reject) =>
             setTimeout(
               () => reject(new Error(
@@ -375,8 +386,17 @@ export class Orchestrator {
       onUpdate({ type: 'plan', content: '', data: plan });
       await logger.logPlan(plan);
 
-      // ── 2. Auto-approve plan (headless) ──────────────────────────────────
-      onUpdate({ type: 'awaitApproval', content: '', autoApproved: true } as any);
+      // ── 2. Plan approval gate ────────────────────────────────────────────
+      // Consumers must call update.resolve(approved). /migrate and /jobs auto-
+      // resolve true (headless); /codegen waits for a paired POST .../approve.
+      const approved = await new Promise<boolean>((resolve) => {
+        onUpdate({ type: 'awaitApproval', content: '', resolve } as any);
+      });
+      if (!approved) {
+        onUpdate({ type: 'status', content: 'Migration cancelled by user.' });
+        await logger.logDone();
+        return;
+      }
 
       if (signal?.aborted) { onUpdate({ type: 'status', content: 'Interrupted.' }); return; }
 
@@ -439,12 +459,21 @@ export class Orchestrator {
         const CODING_TIMEOUT_MS = 90_000;
         let generated: GeneratedFile[];
         try {
-          generated = await Promise.race([
-            runCodingAgentForFile(plan, file, workspaceRootPath, onUpdate, undefined, signal, codingFiles),
+          const result = await Promise.race([
+            runCodegenAgent({
+              mode: 'code',
+              plan,
+              file,
+              workspaceRoot: workspaceRootPath,
+              onUpdate,
+              signal,
+              files: codingFiles,
+            }) as Promise<CodeResult>,
             new Promise<never>((_, reject) =>
               setTimeout(() => reject(new Error(`Timed out after 90s — skipping ${file.targetPath}`)), CODING_TIMEOUT_MS)
             ),
           ]);
+          generated = result.files;
         } catch (err) {
           if (signal?.aborted) return;
           const msg = `Failed to convert ${file.targetPath}: ${String(err)}`;
@@ -501,7 +530,16 @@ export class Orchestrator {
         for (const fileDef of targets) {
           onUpdate({ type: 'thinking', content: `Fixing ${fileDef.targetPath}…` });
           try {
-            const fixed = await runCodingAgentForFile(plan, fileDef, workspaceRootPath, onUpdate, errorContext, signal);
+            const fixResult = await runCodegenAgent({
+              mode: 'code',
+              plan,
+              file: fileDef,
+              workspaceRoot: workspaceRootPath,
+              onUpdate,
+              signal,
+              priorErrors: errorContext,
+            }) as CodeResult;
+            const fixed = fixResult.files;
             await writeGeneratedFiles(fixed, workspaceRootPath);
             for (const f of fixed) {
               onUpdate({ type: 'file_written', content: f.targetPath });

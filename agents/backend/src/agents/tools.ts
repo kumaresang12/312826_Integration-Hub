@@ -2,6 +2,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { spawn } from 'child_process';
 import { ToolDefinition, ToolCall } from '../types';
+import { SCAN_IGNORE } from './sharedFilters';
+import { RemoteSession } from './remoteSession';
 
 // ── Tool Definitions ─────────────────────────────────────────────────────────
 // These are handed to Claude so it knows what tools it can call and when.
@@ -278,7 +280,7 @@ function analyzeJavaScript(content: string): object {
   return { language: 'javascript', imports, classes, functions, exports };
 }
 
-function analyzeFile(filePath: string, content: string): string {
+export function analyzeFile(filePath: string, content: string): string {
   const ext = path.extname(filePath).toLowerCase();
   let result: object;
 
@@ -296,13 +298,6 @@ function analyzeFile(filePath: string, content: string): string {
 
   return JSON.stringify(result, null, 2);
 }
-
-const SCAN_IGNORE = new Set([
-  'node_modules', '.git', '__pycache__', '.pytest_cache',
-  'migrated', 'dist', 'build', 'out', '.next', 'coverage',
-  '.vscode', '.idea', 'venv', '.venv', 'env',
-  'target', '.mvn', '.gradle', 'bin', 'obj',
-]);
 
 // ── Virtual filesystem ────────────────────────────────────────────────────────
 // When a remote caller sends file contents in the request body, we operate
@@ -439,6 +434,95 @@ export async function executeTool(call: ToolCall, workspaceRoot: string, vfs?: V
 
       walk(workspaceRoot, '');
       return results.length > 0 ? results.join('\n') : 'No matching files found.';
+    }
+
+    default:
+      return `Unknown tool: ${call.name}`;
+  }
+}
+
+// ── Remote tool executor ──────────────────────────────────────────────────────
+// Used by /plan, /code, /chat where the codebase lives on a remote client.
+// Every read/list/search round-trips to the client over the SSE/POST RPC
+// channel. write_file is buffered server-side in `session.writes` and surfaces
+// to the client via the existing `file_generated` SSE event.
+
+export interface RemoteExecuteOptions {
+  // When false, run_command tool calls are rejected without ever reaching
+  // the client. Default: false. Per-request override via the request body.
+  allowRunCommand?: boolean;
+}
+
+export async function executeToolRemote(
+  call: ToolCall,
+  session: RemoteSession,
+  opts: RemoteExecuteOptions = {},
+): Promise<string> {
+  switch (call.name) {
+
+    case 'read_file': {
+      const relPath = String(call.input['path'] ?? '');
+      const cached = session.readCache.get(relPath);
+      if (cached !== undefined) return cached;
+      const buffered = session.writes[relPath];
+      if (buffered !== undefined) return buffered;
+      try {
+        const result = await session.requestTool('read_file', { path: relPath });
+        session.readCache.set(relPath, result);
+        return result;
+      } catch (err) {
+        return `Error: could not read "${relPath}". ${String(err)}`;
+      }
+    }
+
+    case 'list_directory': {
+      const dirReq = String(call.input['path'] ?? '.');
+      try { return await session.requestTool('list_directory', { path: dirReq }); }
+      catch (err) { return `Error: could not list "${dirReq}". ${String(err)}`; }
+    }
+
+    case 'search_files': {
+      const pattern = String(call.input['pattern'] ?? '');
+      try { return await session.requestTool('search_files', { pattern }); }
+      catch (err) { return `Error: search failed. ${String(err)}`; }
+    }
+
+    case 'analyze_file': {
+      // Server-side parser — fetch content via remote read then parse here.
+      const relPath = String(call.input['path'] ?? '');
+      try {
+        const cached = session.readCache.get(relPath) ?? session.writes[relPath];
+        const content = cached ?? await (async () => {
+          const c = await session.requestTool('read_file', { path: relPath });
+          session.readCache.set(relPath, c);
+          return c;
+        })();
+        return analyzeFile(relPath, content);
+      } catch (err) {
+        return `Error: could not analyze "${relPath}". ${String(err)}`;
+      }
+    }
+
+    case 'write_file': {
+      const relPath = String(call.input['path'] ?? '');
+      const content = call.input['content'];
+      if (typeof content !== 'string') {
+        return 'Error: write_file requires a non-empty "content" parameter with the complete file content.';
+      }
+      session.writes[relPath] = content;
+      // Invalidate any stale cached read for this path so subsequent reads see
+      // the just-written content.
+      session.readCache.delete(relPath);
+      return `Written: ${relPath}`;
+    }
+
+    case 'run_command': {
+      if (!opts.allowRunCommand && !session.allowRunCommand) {
+        return 'Error: run_command is disabled for this session. Set `allowRunCommand: true` in the request body to enable client-side shell execution.';
+      }
+      const command = String(call.input['command'] ?? '');
+      try { return await session.requestTool('run_command', { command }); }
+      catch (err) { return `Error: ${String(err)}`; }
     }
 
     default:
