@@ -866,6 +866,16 @@ class GenwizardExecutorService:
                             err_msg = event.get("content") or event.get("error") or "unknown error"
                             raise RuntimeError(f"Codegen agent error: {err_msg}")
 
+                        # ── thinking / streaming content chunks ────────────────
+                        elif event_type in ("thinking"):
+                            content = event.get("content")
+                            logger.debug(
+                                "[GWP_EXECUTOR][CodegenUnified] %s chunk : %s",
+                                event_type, content,
+                            )
+                            import json as _json
+                            yield f"data: {_json.dumps({'event': 'gwp_agent_thinking', 'data': {'type': event_type, 'content': content}})}\n\n"
+
         finally:
             if all_generated_files:
                 self._codegen_artifacts: dict = {"files": all_generated_files}
