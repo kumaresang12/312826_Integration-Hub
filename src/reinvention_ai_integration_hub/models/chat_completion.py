@@ -148,6 +148,23 @@ class DocumentReference(BaseModel):
     )
 
 
+class FileAttachment(BaseModel):
+    """Small file attached directly to a chat request.
+
+    Either ``content`` (inline text, Phase 1 fallback) or ``s3_key`` + ``s3_bucket``
+    (Phase 2, fetched from S3 by IH) must be present.
+    """
+
+    filename: str = Field(..., description="Original file name (e.g. 'instructions.txt')")
+    content_type: str = Field(
+        default="text/plain",
+        description="MIME type of the file (e.g. 'text/plain', 'text/markdown')",
+    )
+    content: str | None = Field(default=None, description="Raw text content (Phase 1 fallback)")
+    s3_key: str | None = Field(default=None, description="S3 object key (Phase 2)")
+    s3_bucket: str | None = Field(default=None, description="S3 bucket name (Phase 2)")
+
+
 class ChatCompletionRequest(BaseModel):
     """Chat completion request"""
 
@@ -239,6 +256,15 @@ class ChatCompletionRequest(BaseModel):
     source_code: dict[str, str] | None = Field(
         None,
         description="Map of relative file paths to file contents for the existing codebase. Used by the GWP planner agent as the 'files' input.",
+    )
+
+    # Small in-memory file attachment sent directly via the chat payload.
+    # When present, the journey builder injects the file content as a system
+    # message so the model can use it as authoritative context.
+    # No external storage involved — content lives only for this request.
+    file_attachment: FileAttachment | None = Field(
+        default=None,
+        description="Optional small text file (<4 KB) attached to the chat request for the model to use as context.",
     )
 
     # Codegen agent tool-response / approval signal.
