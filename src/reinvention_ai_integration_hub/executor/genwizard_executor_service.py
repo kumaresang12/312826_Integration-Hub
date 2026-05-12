@@ -758,6 +758,27 @@ class GenwizardExecutorService:
                                 else "GREENFIELD_PLAN.md" if _tt.lower() == "greenfield"
                                 else "MIGRATION_PLAN.md"
                             )
+                            # For greenfield (and any case where markdown is absent),
+                            # fall back to PLAN.json from specFiles so the frontend
+                            # has something meaningful to show for approval.
+                            logger.debug(
+                                "[GWP_EXECUTOR][CodegenUnified] specFiles keys: %s",
+                                list(spec_files.keys()),
+                            )
+                            if not markdown and spec_files:
+                                # Key may be prefixed (e.g. "migrated/PLAN.json") — match by suffix
+                                plan_json_key = next(
+                                    (k for k in spec_files if k.lower().endswith("plan.json")), None
+                                )
+                                plan_json_content = spec_files.get(plan_json_key) if plan_json_key else None
+                                if plan_json_content:
+                                    # Pretty-print JSON inside a fenced block for readability
+                                    try:
+                                        import json as _json2
+                                        parsed = _json2.loads(plan_json_content) if isinstance(plan_json_content, str) else plan_json_content
+                                        markdown = f"```json\n{_json2.dumps(parsed, indent=2)}\n```"
+                                    except Exception:
+                                        markdown = f"```json\n{plan_json_content}\n```"
                             logger.info(
                                 "[GWP_EXECUTOR][CodegenUnified] plan event (%d chars markdown, %d spec files, planFileName=%s)",
                                 len(markdown or ""), len(spec_files), plan_file_name,
@@ -867,8 +888,8 @@ class GenwizardExecutorService:
                             raise RuntimeError(f"Codegen agent error: {err_msg}")
 
                         # ── thinking / streaming content chunks ────────────────
-                        elif event_type in ("thinking"):
-                            content = event.get("content")
+                        elif event_type in ("thinking", "token", "content", "text_delta", "message_delta", "text"):
+                            content = event.get("content") or event.get("text") or event.get("delta") or ""
                             logger.debug(
                                 "[GWP_EXECUTOR][CodegenUnified] %s chunk : %s",
                                 event_type, content,
