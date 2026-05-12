@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 from dataclasses import dataclass, field
 from typing import Any
@@ -99,7 +100,7 @@ class VideoSearchService:
         return is_learning_video_query(query)
 
     async def search_videos(
-        self, query: str, *, limit: int = 3, timeout_seconds: int = 8
+        self, query: str, *, limit: int = 3, timeout_seconds: int = 15
     ) -> VideoSearchResult:
         """Search for learning videos and return a structured result.
 
@@ -117,7 +118,7 @@ class VideoSearchService:
             return VideoSearchResult(videos=[], query=query, error=str(exc))
 
     async def search_learning_videos(
-        self, query: str, *, limit: int = 3, timeout_seconds: int = 8
+        self, query: str, *, limit: int = 3, timeout_seconds: int = 15
     ) -> list[dict[str, Any]]:
         """Return 2-3 specific video components for a learning query.
 
@@ -131,7 +132,9 @@ class VideoSearchService:
 
         search_query = quote_plus(f"{clean_query}")
         url = YOUTUBE_SEARCH_URL.format(query=search_query)
-        timeout = aiohttp.ClientTimeout(total=timeout_seconds)
+        configured_timeout = int(os.getenv("VIDEO_SEARCH_TIMEOUT_SECONDS", str(timeout_seconds)))
+        max_retries = max(1, int(os.getenv("VIDEO_SEARCH_MAX_RETRIES", "2")))
+        timeout = aiohttp.ClientTimeout(total=configured_timeout)
         headers = {
             "Accept-Language": "en-US,en;q=0.9",
             "User-Agent": (
@@ -141,18 +144,36 @@ class VideoSearchService:
             ),
         }
 
-        try:
-            async with aiohttp.ClientSession(timeout=timeout, headers=headers) as session:
-                async with session.get(url) as response:
-                    if response.status >= 400:
-                        logger.warning(
-                            "[VIDEO_SEARCH] YouTube search failed status=%s",
-                            response.status,
-                        )
-                        return []
-                    html = await response.text()
-        except Exception as exc:
-            logger.warning("[VIDEO_SEARCH] YouTube search failed: %s", exc)
+        html = ""
+        for attempt in range(1, max_retries + 1):
+            try:
+                async with aiohttp.ClientSession(timeout=timeout, headers=headers) as session:
+                    async with session.get(url) as response:
+                        if response.status >= 400:
+                            logger.warning(
+                                "[VIDEO_SEARCH] YouTube search failed status=%s attempt=%s/%s",
+                                response.status,
+                                attempt,
+                                max_retries,
+                            )
+                            # Retry only for likely transient cases.
+                            if response.status in {429, 500, 502, 503, 504} and attempt < max_retries:
+                                continue
+                            return []
+                        html = await response.text()
+                        break
+            except Exception as exc:
+                logger.warning(
+                    "[VIDEO_SEARCH] YouTube search failed attempt=%s/%s error=%s: %s",
+                    attempt,
+                    max_retries,
+                    type(exc).__name__,
+                    exc,
+                )
+                if attempt >= max_retries:
+                    return []
+
+        if not html:
             return []
 
         return self._extract_youtube_videos(html, limit=limit)
