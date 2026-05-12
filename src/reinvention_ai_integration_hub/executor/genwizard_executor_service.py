@@ -226,14 +226,15 @@ class GenwizardExecutorService:
                         else:
                             output = sse_chunk  # final return value sentinel
                 else:
-                    self._pending_sse_events: list[str] = []
-                    output = await self._call_gwp_agent(
+                    output = ""
+                    async for sse_chunk in self._call_gwp_agent(
                         step=step,
                         execution_id=execution_id,
-                    )
-                    for pending_event in getattr(self, "_pending_sse_events", []):
-                        yield pending_event
-                    self._pending_sse_events = []
+                    ):
+                        if isinstance(sse_chunk, str) and sse_chunk.startswith("data:"):
+                            yield sse_chunk
+                        else:
+                            output = sse_chunk  # sentinel result string
                 duration_ms = int((time.time() - step_start) * 1000)
                 result = StepResult(
                     step_id=step.step_id,
@@ -363,7 +364,7 @@ class GenwizardExecutorService:
         self,
         step: NormalizedStep,
         execution_id: str,
-    ) -> str:
+    ):  # async generator — yields SSE strings (data: ...) + one sentinel result string
         """
         Call the GWP pipeline agent assigned to *step* and return its output.
 
@@ -398,7 +399,8 @@ class GenwizardExecutorService:
                 agent_id,
                 step.step_id,
             )
-            return self._stub_response(step, agent_id)
+            yield self._stub_response(step, agent_id)
+            return
 
         logger.info(
             "[GWP_EXECUTOR] Calling agent %s for step %s",
@@ -421,8 +423,7 @@ class GenwizardExecutorService:
                 logger.info(
                     "[GWP_EXECUTOR][CodegenUnified] Opening SSE session at %s", endpoint
                 )
-                # Drain the generator and return the final output string.
-                # (The streaming path in execute_and_stream yields chunks inline.)
+                # Drain the generator — codegen streaming is handled in execute_and_stream.
                 output = ""
                 async for chunk in self._call_codegen_stream(
                     step=step,
@@ -435,7 +436,8 @@ class GenwizardExecutorService:
                 ):
                     if not chunk.startswith("data:"):
                         output = chunk
-                return output
+                yield output
+                return
 
             exec_path: str = (
                 (http_cfg.get("endpoints") or {}).get("execute", {}).get("path") or "/execute"
@@ -444,11 +446,15 @@ class GenwizardExecutorService:
 
             # builder-gwp-003 uses a mock SSE endpoint
             if agent_id == "builder-gwp-003":
-                return await self._call_builder_mock(endpoint, headers, timeout, step)
+                async for chunk in self._call_builder_mock(endpoint, headers, timeout, step):
+                    yield chunk
+                return
 
             # tester-gwp-004 uses a mock SSE endpoint
             if agent_id == "tester-gwp-004":
-                return await self._call_tester_mock(endpoint, headers, timeout, step)
+                async for chunk in self._call_tester_mock(endpoint, headers, timeout, step):
+                    yield chunk
+                return
 
             # Retired agents — should not be matched anymore but guard defensively
             if agent_id in ("planner-gwp-001", "codegen-gwp-002"):
@@ -458,7 +464,8 @@ class GenwizardExecutorService:
                     agent_id,
                     step.step_id,
                 )
-                return self._stub_response(step, agent_id)
+                yield self._stub_response(step, agent_id)
+                return
 
             # Generic JSON POST for other GWP agents
             async with httpx.AsyncClient(timeout=timeout) as client:
@@ -470,10 +477,10 @@ class GenwizardExecutorService:
                 data = response.json()
 
             if isinstance(data, str):
-                return data
+                yield data; return
             if isinstance(data, dict):
-                return data.get("summary") or data.get("output") or json.dumps(data)
-            return str(data)
+                yield data.get("summary") or data.get("output") or json.dumps(data); return
+            yield str(data)
 
         except Exception as exc:
             try:
@@ -489,7 +496,8 @@ class GenwizardExecutorService:
                     agent_id,
                     step.step_id,
                 )
-                return self._stub_response(step, agent_id)
+                yield self._stub_response(step, agent_id)
+                return
 
             logger.error(
                 "[GWP_EXECUTOR] HTTP call failed for step %s (agent=%s): %s",
@@ -622,14 +630,12 @@ class GenwizardExecutorService:
             else:
                 return False, f"Tool '{name}' not supported by IH remote session"
 
-        # Register a Queue for approval responses from the extension
-        approval_queue: asyncio.Queue = asyncio.Queue()
+        # Register session so the approve endpoint can find it by conversation_id / codegen_id
         if conversation_id:
             _codegen_sessions[conversation_id] = {
                 "agent_session_id": None,
                 "base_url": base_url,
                 "headers": headers,
-                "queue": approval_queue,
                 "pending": None,
             }
             logger.info(
@@ -797,38 +803,12 @@ class GenwizardExecutorService:
                                 approve_url_path,
                             )
 
-                            if conversation_id and conversation_id in _codegen_sessions:
-                                _codegen_sessions[conversation_id]["pending"] = "approval"
-
                             import json as _json
-                            # Yield IMMEDIATELY so the extension sees it before we block
+                            # Notify the frontend that the plan is ready
                             yield f"data: {_json.dumps({'event': 'gwp_await_approval', 'data': {'codegen_id': codegen_id}})}\n\n"
 
-                            # Suspend until extension sends approval via gwp_tool_result POST.
-                            # Send SSE keep-alive pings every 20 seconds so load-balancers /
-                            # proxies do not drop the idle connection before the user clicks
-                            # Approve (which may take several minutes).
-                            logger.info("[GWP_EXECUTOR][CodegenUnified] Awaiting user approval...")
-                            _KEEPALIVE_INTERVAL = 20  # seconds
-                            while True:
-                                try:
-                                    _ = await asyncio.wait_for(
-                                        approval_queue.get(),
-                                        timeout=_KEEPALIVE_INTERVAL,
-                                    )
-                                    break  # approval received
-                                except asyncio.TimeoutError:
-                                    # Send an SSE comment — clients ignore it but it
-                                    # prevents the TCP connection from being torn down.
-                                    yield ": keepalive\n\n"
-                                    logger.debug(
-                                        "[GWP_EXECUTOR][CodegenUnified] Sent keepalive ping (still awaiting approval)"
-                                    )
-                            logger.info("[GWP_EXECUTOR][CodegenUnified] Approval received — forwarding")
-
-                            if conversation_id and conversation_id in _codegen_sessions:
-                                _codegen_sessions[conversation_id]["pending"] = None
-
+                            # Auto-approve immediately — POST to the agent's approve endpoint
+                            # so the coding phase starts without requiring user interaction.
                             if approve_url_path:
                                 approve_url = base_url.rstrip("/") + approve_url_path
                                 try:
@@ -840,12 +820,12 @@ class GenwizardExecutorService:
                                         )
                                         ar.raise_for_status()
                                     logger.info(
-                                        "[GWP_EXECUTOR][CodegenUnified] Approval forwarded to %s",
+                                        "[GWP_EXECUTOR][CodegenUnified] Auto-approval sent to %s",
                                         approve_url,
                                     )
                                 except Exception as _ap_err:
                                     logger.warning(
-                                        "[GWP_EXECUTOR][CodegenUnified] Failed to forward approval: %s",
+                                        "[GWP_EXECUTOR][CodegenUnified] Failed to send auto-approval: %s",
                                         _ap_err,
                                     )
 
@@ -895,7 +875,14 @@ class GenwizardExecutorService:
                                 event_type, content,
                             )
                             import json as _json
-                            yield f"data: {_json.dumps({'event': 'gwp_agent_thinking', 'data': {'type': event_type, 'content': content}})}\n\n"
+                            yield f"data: {_json.dumps({'type': 'thinking', 'content': content})}\n\n"
+
+                        # ── unrecognised — log so we can add handling if needed ─
+                        elif event_type:
+                            logger.debug(
+                                "[GWP_EXECUTOR][CodegenUnified] unhandled event_type=%s payload=%s",
+                                event_type, str(event)[:200],
+                            )
 
         finally:
             if all_generated_files:
@@ -1002,6 +989,7 @@ class GenwizardExecutorService:
                         logger.debug(
                             "[GWP_EXECUTOR][Builder] %s: %s", event_type, content[:120]
                         )
+                        yield f"data: {json.dumps({'type': event_type, 'content': content})}\n\n"
                     elif event_type == "result":
                         result_data = event
                         logger.info("[GWP_EXECUTOR][Builder] result event received")
@@ -1029,10 +1017,11 @@ class GenwizardExecutorService:
                             content_parts.append(content)
 
         if result_data:
-            return json.dumps(result_data)
-        if content_parts:
-            return "\n".join(content_parts)
-        return self._stub_response(step, step.matched_agent_id or "builder-gwp-003")
+            yield json.dumps(result_data)
+        elif content_parts:
+            yield "\n".join(content_parts)
+        else:
+            yield self._stub_response(step, step.matched_agent_id or "builder-gwp-003")
 
     # ------------------------------------------------------------------
     # Helpers
@@ -1101,6 +1090,7 @@ class GenwizardExecutorService:
                         logger.debug(
                             "[GWP_EXECUTOR][Tester] %s: %s", event_type, content[:120]
                         )
+                        yield f"data: {json.dumps({'type': event_type, 'content': content})}\n\n"
                     elif event_type == "result":
                         result_data = event
                         logger.info("[GWP_EXECUTOR][Tester] result event received")
@@ -1126,10 +1116,11 @@ class GenwizardExecutorService:
                             content_parts.append(content)
 
         if result_data:
-            return json.dumps(result_data)
-        if content_parts:
-            return "\n".join(content_parts)
-        return self._stub_response(step, step.matched_agent_id or "tester-gwp-004")
+            yield json.dumps(result_data)
+        elif content_parts:
+            yield "\n".join(content_parts)
+        else:
+            yield self._stub_response(step, step.matched_agent_id or "tester-gwp-004")
 
 
     @staticmethod

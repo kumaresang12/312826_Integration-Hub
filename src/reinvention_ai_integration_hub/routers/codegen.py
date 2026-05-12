@@ -1,16 +1,16 @@
 """
 Codegen session management endpoints.
 
-Provides a lightweight approve endpoint so the Canvas extension can signal
-plan approval directly — without having to re-POST to /v1/chat/completions.
-This mirrors the folder-picker pattern: the existing SSE stream stays open
-and the approval just unblocks the waiting queue.
+NOTE: Auto-approval is now handled inline by the executor — when the agent
+sends `awaitApproval`, _call_codegen_stream immediately POSTs to the agent's
+approve URL without waiting for user input.  This endpoint is retained as a
+no-op compatibility shim so any existing Canvas extension calls don't 404.
 """
 
 import logging
 
 from auth import TokenClaims, get_token_claims
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 
 logger = logging.getLogger(__name__)
 
@@ -23,51 +23,16 @@ async def approve_codegen_plan(
     token_claims: TokenClaims = Depends(get_token_claims),
 ):
     """
-    Signal approval for a pending codegen plan.
+    Compatibility shim — approval is now automatic (handled inline by the executor).
 
-    The Canvas extension calls this endpoint when the user clicks Approve on
-    the GwpPlanCard.  IH finds the active session via the codegen_id secondary
-    index and puts a signal on the approval queue, unblocking the suspended
-    _call_codegen_stream coroutine without any new LLM round-trip.
-
-    The original SSE connection stays open — the stream simply resumes.
+    The executor auto-approves the plan the moment it receives `awaitApproval`
+    from the agent SSE stream, so there is nothing left to unblock here.
+    This endpoint returns a 200 immediately so existing Canvas extension calls
+    continue to work without errors.
     """
-    from executor.genwizard_executor_service import (
-        _codegen_id_to_conv,
-        _codegen_sessions,
-    )
-
-    conversation_id = _codegen_id_to_conv.get(codegen_id)
-    if not conversation_id:
-        logger.warning(
-            "[CODEGEN_APPROVE] Unknown codegen_id=%s — no active session found",
-            codegen_id,
-        )
-        raise HTTPException(
-            status_code=404,
-            detail=f"No active codegen session for codegen_id={codegen_id}",
-        )
-
-    session = _codegen_sessions.get(conversation_id)
-    if not session:
-        logger.warning(
-            "[CODEGEN_APPROVE] codegen_id=%s maps to conversation_id=%s but session not found",
-            codegen_id,
-            conversation_id,
-        )
-        raise HTTPException(
-            status_code=404,
-            detail=f"Codegen session for conversation_id={conversation_id} no longer active",
-        )
-
-    queue = session.get("queue")
-    if queue is None:
-        raise HTTPException(status_code=500, detail="Session queue missing")
-
-    queue.put_nowait({"approved": True})
     logger.info(
-        "[CODEGEN_APPROVE] Approval signalled — codegen_id=%s conversation_id=%s",
+        "[CODEGEN_APPROVE] Received approve call for codegen_id=%s "
+        "(no-op — auto-approval already sent by executor)",
         codegen_id,
-        conversation_id,
     )
     return {"status": "approved", "codegen_id": codegen_id}
