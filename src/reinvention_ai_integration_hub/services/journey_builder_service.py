@@ -833,7 +833,7 @@ class JourneyBuilderService:
                 # ask_mode.md skill (no EM context injected).  The response
                 # will be emitted with journey_source "LLM" so the UI can
                 # badge it accordingly.
-                _ask_min_similarity = float(os.getenv("ASK_MODE_MIN_SIMILARITY", "65"))
+                _ask_min_similarity = float(os.getenv("ASK_MODE_MIN_SIMILARITY", "50"))
                 _search_tried = _ask_result.search_attempted
                 _no_context = _search_tried and not _ask_result.has_context
                 _low_confidence = (
