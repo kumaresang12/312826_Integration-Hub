@@ -799,14 +799,15 @@ class JourneyBuilderService:
                         "software engineering. "
                         "If the user asks a learning or training question, answer "
                         "with practical steps and include a short 'Relevant resources' "
-                        "section with official documentation and video learning links "
-                        "when useful."
+                        "section that includes official documentation links when "
+                        "available and ALWAYS includes 3 relevant YouTube video "
+                        "learning links for that topic. "
                         "If the user asks a personal, off-topic, or non-business question "
                         "(e.g. cooking, weather, entertainment, personal advice, geography "
                         "trivia, or general knowledge unrelated to professional work), respond: "
-                        '"I can only assist with business and enterprise-related questions. '
+                        '"I can only assist with business, enterprise and learning-related questions. '
                         "Please ask a question related to enterprise solutions, products, "
-                        'or services." '
+                        'services or learning resources." '
                         "Be clear, concise, and professionally toned. "
                         "Do not mention that enterprise memory was unavailable. "
                         "Do not use emojis or decorative characters."
