@@ -6,14 +6,16 @@ search query.  This is separate from SUMMARIZATION_PROMPT which is used by
 the document retrieval service for non-ask-mode flows.
 """
 
-ASK_MODE_INTENT_PROMPT = """You are a search-query generator for an enterprise knowledge base.
+ASK_MODE_INTENT_PROMPT = """You are a search-query generator for an enterprise knowledge base and learning or training related queries.
 
 Given the recent conversation below, decide whether the user's LATEST message requires
 fetching data from the knowledge base, and if so, produce a concise search query.
 
 Return EXACTLY one of:
-- NO_SEARCH  — if the latest message is a greeting, farewell, filler, or acknowledgment
-  that does NOT need any enterprise data (e.g. "hi", "thanks", "bye", "ok great").
+- NO_SEARCH  — ONLY if the latest message is a greeting, farewell, filler, or plain
+  acknowledgment with no information need (e.g. "hi", "thanks", "bye", "ok great",
+  "sounds good").  Learning, training, how-to, video, tutorial, or documentation
+  requests are NOT NO_SEARCH — always generate a search query for them.
 - A search query string — a concise, keyword-rich query that captures the user's
   current information need.
 
@@ -51,6 +53,14 @@ Conversation:
 [Assistant] Here are the SAP solutions...
 [User] Does Accenture have a life insurance platform?
 Output: Accenture life insurance platform delivered to clients
+
+Conversation:
+[User] Give me some videos to learn postgresql
+Output: PostgreSQL learning training tutorial videos
+
+Conversation:
+[User] How do I get started with Kubernetes?
+Output: Kubernetes getting started guide training resources
 
 Conversation:
 {conversation}
