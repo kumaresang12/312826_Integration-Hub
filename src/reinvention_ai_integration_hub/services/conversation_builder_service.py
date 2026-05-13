@@ -42,7 +42,7 @@ logger = logging.getLogger(__name__)
 
 # ── Constants ────────────────────────────────────────────────────────────────
 
-_ITSM_AGENT_URL = os.getenv("ITSM_AGENT_URL", "http://localhost:8082")
+_ITSM_AGENT_URL = os.getenv("ITSM_AGENT_URL")
 _CLASSIFIER_MODEL = os.getenv("CLASSIFIER_MODEL") or os.getenv("CHAT_MODEL", "auto")
 _MAX_CONTEXT_MESSAGES = 8
 
@@ -713,10 +713,19 @@ class ConversationBuilderService:
         if description:
             lines.append(f"\n**Description:**\n> {description}")
 
-        lines.append(
-            f"\n\nWould you like to **resolve** this incident? "
-            f"Just say *resolve {number}*."
-        )
+        # Only offer to resolve if the ticket is not already resolved/closed
+        _state_lower = (state or "").lower()
+        if _state_lower in ("resolved", "closed"):
+            lines.append(
+                f"\n\nThis incident is already **{state}**. "
+                f"Would you like to **resolve** any other tickets? "
+                f"Just tell me the incident number (e.g. *resolve INC0012345*)."
+            )
+        else:
+            lines.append(
+                f"\n\nWould you like to **resolve** this incident? "
+                f"Just say *resolve {number}*."
+            )
         lines.append(f"\n<!-- CONVERSATION_FLOW: ticket_browse -->")
 
         content = "\n".join(lines)
@@ -777,7 +786,7 @@ class ConversationBuilderService:
 
         lines.append("")
         lines.append(
-            "Would you like to **resolve** any of these tickets? "
+            "Would you like to **resolve** any tickets? "
             "Just tell me the incident number (e.g. *resolve INC0012345*)."
         )
 

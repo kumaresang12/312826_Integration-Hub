@@ -1947,6 +1947,17 @@ class JourneyBuilderService:
                         )
                         _last_intent = _classify_result.intent
                     # If the last intent is 'review', do not block LLM
+                    # Also allow through when the assistant's last message
+                    # asked a question — the user is likely providing
+                    # requested information (e.g. ticket number, details).
+                    _assistant_asked_question = False
+                    if _last_intent == "neither":
+                        for _msg in reversed(request.messages):
+                            if getattr(_msg, "role", None) == "assistant" and getattr(
+                                _msg, "content", None
+                            ):
+                                _assistant_asked_question = "?" in _msg.content
+                                break
                     if (
                         _fallback_guard_state
                         in (
@@ -1954,6 +1965,7 @@ class JourneyBuilderService:
                             WorkflowState.PLAN_READY,
                         )
                         and _last_intent != "review"
+                        and not _assistant_asked_question
                     ):
                         logger.warning(
                             "\n############################################# FALLBACK GUARD BLOCKED ###################################\n"
@@ -2285,7 +2297,35 @@ class JourneyBuilderService:
                     WorkflowState.APPROVED,
                     WorkflowState.PLAN_READY,
                 )
-                if _skip_retrieval_for_llm_source:
+                # ── ITSM skill guard ─────────────────────────────────────
+                # The ITSM Engineering skill defines its own fixed 10-step
+                # plan. Method One / Enterprise Memory retrieval must be
+                # skipped entirely to prevent pre-synthesized plan phases
+                # (e.g. "Discover & Envision") from conflicting with the
+                # ITSM-specific phases.
+                #
+                # Run skill detection BEFORE retrieval so we know early
+                # whether this is an ITSM request. This avoids the expensive
+                # Method One retrieval + synthesis (~10s, 9 LLM calls) when
+                # the request is ITSM.
+                if not getattr(request, "active_skill", None):
+                    _detected_skill = await self._doc_processor.detect_skill_for_request(
+                        request, tenant_config
+                    )
+                    if _detected_skill:
+                        try:
+                            request.active_skill = _detected_skill
+                        except Exception:
+                            pass
+                _skip_retrieval_itsm_skill = (
+                    getattr(request, "active_skill", None) == "itsm_engineering"
+                )
+                if _skip_retrieval_itsm_skill:
+                    logger.info(
+                        "[CONTEXT_BUILDER_FLOW] SKIPPING retrieval — active_skill "
+                        "is itsm_engineering. ITSM skill has its own fixed plan."
+                    )
+                elif _skip_retrieval_for_llm_source:
                     logger.info(
                         "[CONTEXT_BUILDER_FLOW] SKIPPING retrieval — journey_source "
                         "is LLM for wf_id=%s, phase=%s. LLM will refine its own draft.",
