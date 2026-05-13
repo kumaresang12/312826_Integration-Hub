@@ -41,6 +41,8 @@ from models.context_builder import (
     RetrievedContext,
 )
 
+from models.planning import WorkflowState
+
 if TYPE_CHECKING:
     from models.chat_completion import ChatMessage
     from models.planning import Workflow
@@ -172,7 +174,21 @@ def detect_journey_phase(
     # No plan produced yet → still in the indicative-journey phase.
     # This covers: (a) actual first turn, (b) follow-up after a greeting-only
     # turn where no plan was generated.
+    # Exception: APPROVED / PLAN_READY workflows already have a plan even if
+    # workflow.plan is None (the Temporal query doesn't return the plan body).
+    # Treat these as REFINED_JOURNEY to avoid redundant Method One retrieval.
     if workflow is None or workflow.plan is None:
+        if workflow is not None and workflow.state in (
+            WorkflowState.APPROVED,
+            WorkflowState.PLAN_READY,
+        ):
+            logger.info(
+                "[PHASE_DETECT] → REFINED_JOURNEY (workflow=%s, state=%s — "
+                "plan already exists even though plan field is None)",
+                workflow.id,
+                workflow.state.value,
+            )
+            return JourneyPhase.REFINED_JOURNEY
         logger.info(
             "[PHASE_DETECT] → INDICATIVE_JOURNEY (workflow=%s, plan=%s)",
             "None" if workflow is None else workflow.id,
@@ -254,6 +270,16 @@ class ContextBuilderService:
         # Bounded to 128 entries — oldest evicted on overflow.
         self._project_doc_cache: OrderedDict[frozenset[str], str] = OrderedDict()
         self._project_doc_cache_max = 128
+        # Shared aiohttp session reused across synthesis LLM calls (avoids
+        # per-call TCP handshake overhead).
+        self._aiohttp_session: aiohttp.ClientSession | None = None
+
+    async def _get_aiohttp_session(self) -> aiohttp.ClientSession:
+        """Return the shared aiohttp session, creating it lazily if needed."""
+        if self._aiohttp_session is None or self._aiohttp_session.closed:
+            timeout = aiohttp.ClientTimeout(total=60)
+            self._aiohttp_session = aiohttp.ClientSession(timeout=timeout)
+        return self._aiohttp_session
 
     @property
     def config(self) -> ContextBuilderConfig:
@@ -340,7 +366,26 @@ class ContextBuilderService:
             )
             return ContextBuildResult()
 
-        search_query = await self._resolve_search_query(messages, tenant_config)
+        # Resolve queries — Method1 sources need a client-name-free generic query
+        # because they contain general templates, not client-specific content.
+        _has_method1_sources = any(
+            getattr(s.enterprise_memory, "method_one_retrieval", False)
+            for s in sources
+            if s.enterprise_memory
+        )
+        if _has_method1_sources:
+            # Both queries are independent — run them concurrently.
+            _queries = await asyncio.gather(
+                self._resolve_search_query(messages, tenant_config),
+                self._resolve_search_query(messages, tenant_config, for_method1=True),
+            )
+            search_query, method1_query = _queries
+            if not method1_query:
+                method1_query = search_query
+        else:
+            search_query = await self._resolve_search_query(messages, tenant_config)
+            method1_query = search_query
+
         if not search_query:
             logger.warning("[CONTEXT_BUILDER] Empty search query — skipping retrieval")
             return ContextBuildResult()
@@ -352,29 +397,96 @@ class ContextBuilderService:
             [s.name for s in sources],
             search_query[:120],
         )
+        if _has_method1_sources and method1_query != search_query:
+            logger.info(
+                "[CONTEXT_BUILDER] Method1 generic query: %s", method1_query[:120]
+            )
 
         em_token = self._exchange_token(subject_token, sources)
 
+        # Split Method1 and non-Method1 sources so each gets the right query
+        method1_sources = (
+            [
+                s
+                for s in sources
+                if getattr(s.enterprise_memory, "method_one_retrieval", False)
+            ]
+            if _has_method1_sources
+            else []
+        )
+        other_sources = (
+            [
+                s
+                for s in sources
+                if not getattr(s.enterprise_memory, "method_one_retrieval", False)
+            ]
+            if _has_method1_sources
+            else sources
+        )
+
         strategy = self._config.retrieval_strategy
-        if strategy == RetrievalStrategy.UNION:
-            results = await self._retrieve_union(
-                sources, search_query, em_token, transaction_id, product_caller
-            )
-        elif strategy == RetrievalStrategy.SEQUENTIAL_FALLBACK:
-            results = await self._retrieve_sequential(
-                sources, search_query, em_token, transaction_id, product_caller
-            )
-        else:
-            results = await self._retrieve_priority(
-                sources, search_query, em_token, transaction_id, product_caller
-            )
+        results: list = []
+
+        # Retrieve from non-Method1 sources with the full (client-aware) query
+        if other_sources:
+            if strategy == RetrievalStrategy.UNION:
+                results += await self._retrieve_union(
+                    other_sources,
+                    search_query,
+                    em_token,
+                    transaction_id,
+                    product_caller,
+                )
+            elif strategy == RetrievalStrategy.SEQUENTIAL_FALLBACK:
+                results += await self._retrieve_sequential(
+                    other_sources,
+                    search_query,
+                    em_token,
+                    transaction_id,
+                    product_caller,
+                )
+            else:
+                results += await self._retrieve_priority(
+                    other_sources,
+                    search_query,
+                    em_token,
+                    transaction_id,
+                    product_caller,
+                )
+
+        # Retrieve from Method1 sources with the generic (client-free) query
+        if method1_sources:
+            if strategy == RetrievalStrategy.UNION:
+                results += await self._retrieve_union(
+                    method1_sources,
+                    method1_query,
+                    em_token,
+                    transaction_id,
+                    product_caller,
+                )
+            elif strategy == RetrievalStrategy.SEQUENTIAL_FALLBACK:
+                results += await self._retrieve_sequential(
+                    method1_sources,
+                    method1_query,
+                    em_token,
+                    transaction_id,
+                    product_caller,
+                )
+            else:
+                results += await self._retrieve_priority(
+                    method1_sources,
+                    method1_query,
+                    em_token,
+                    transaction_id,
+                    product_caller,
+                )
 
         if not results:
             logger.info("[CONTEXT_BUILDER] No context retrieved from any source")
             return ContextBuildResult()
 
         formatted, _condensed = await self._format_context(
-            results, tenant_config, phase=phase
+            results, tenant_config, phase=phase, messages=messages
         )
         logger.info(
             "[CONTEXT_BUILDER] Context ready — %d source(s), %d chars",
@@ -914,7 +1026,9 @@ class ContextBuilderService:
                 # Strip embedded context blocks — they contain document content
                 # and filenames that may trigger EM's SQL-injection validator.
                 content = ContextBuilderService.clean_chat_context_from_content(content)
-                content = ContextBuilderService.clean_project_context_from_content(content)
+                content = ContextBuilderService.clean_project_context_from_content(
+                    content
+                )
                 content = content.strip()
                 if len(content) > 5:
                     user_texts.append(content[:500])
@@ -928,8 +1042,15 @@ class ContextBuilderService:
         self,
         messages: list[ChatMessage],
         tenant_config: Optional["TenantConfig"] = None,
+        for_method1: bool = False,
     ) -> str:
         """Build a clean EM search query by summarising the full conversation.
+
+        When *for_method1* is True the query is stripped of client/company names
+        because Method1 contains general transformation templates, not client-
+        specific content.  A query with 'AIG' or 'HDFC Bank' will miss the
+        right template; a generic 'insurance claims modernization cloud-native'
+        query will match it correctly.
 
         Resolution order:
           1. Build a full conversation transcript (user + assistant turns),
@@ -956,7 +1077,8 @@ class ContextBuilderService:
             if not msg.content:
                 continue
             content = (
-                msg.content if isinstance(msg.content, str)
+                msg.content
+                if isinstance(msg.content, str)
                 else " ".join(
                     b.get("text", "") for b in msg.content if isinstance(b, dict)
                 )
@@ -984,15 +1106,68 @@ class ContextBuilderService:
 
         conversation_text = "\n".join(turns[-20:])  # last 20 turns, ~8000 chars max
 
-        prompt = (
-            "You are helping identify the primary enterprise transformation objective "
-            "from a conversation between a user and an AI assistant.\n\n"
-            "Based on the full conversation below, extract the user's core enterprise "
-            "transformation goal as a concise semantic search query of 10-20 words. "
-            "Focus on the business domain, technology, and transformation type. "
-            "Return ONLY the search query — no explanation, no punctuation, no quotes.\n\n"
-            f"Conversation:\n{conversation_text}"
+        # If the user uploaded a document (via CHAT_CONTEXT or PROJECT_CONTEXT), extract
+        # its injected content and include it in the prompt so the LLM can derive a
+        # meaningful domain-specific search query even when the user's message is vague
+        # (e.g. "Create solution plan journey").  Without this, the system message holding
+        # doc content is skipped above (the [CHAT/PROJECT DOCUMENTS CONTEXT START] guard),
+        # leaving the LLM with no domain signal → fabricated generic query → wrong Method1
+        # document matched → no sa_plan → no context-based journey.
+        _chat_doc_hint = self._extract_chat_doc_text(messages) if messages else ""
+        _project_doc_hint = self._extract_project_doc_text(messages) if messages else ""
+        # Combine both sources — both may be present simultaneously
+        _doc_parts: list[str] = []
+        if _chat_doc_hint:
+            _doc_parts.append(f"[Chat-uploaded document]\n{_chat_doc_hint}")
+        if _project_doc_hint:
+            _doc_parts.append(f"[Project document]\n{_project_doc_hint}")
+        _doc_hint = "\n\n".join(_doc_parts)[:1500]
+        _client_name_rule = (
+            "IMPORTANT: Do NOT include any client names, company names, or organisation "
+            "names (e.g. AIG, HDFC Bank, Accenture) in the query. The query must be "
+            "fully generic — domain, technology, and transformation type only. "
+            "For example: 'insurance claims modernization cloud-native AI decisioning' "
+            "instead of 'AIG insurance claims modernization'.\n"
+            if for_method1
+            else ""
         )
+
+        if _doc_hint:
+            _doc_sources = " + ".join(
+                (["chat-uploaded"] if _chat_doc_hint else [])
+                + (["project"] if _project_doc_hint else [])
+            )
+            logger.info(
+                "[CONTEXT_BUILDER] Including %d chars of %s document content "
+                "in search query resolution prompt (for_method1=%s)",
+                len(_doc_hint),
+                _doc_sources,
+                for_method1,
+            )
+            prompt = (
+                "You are helping identify the primary enterprise transformation objective "
+                "from a conversation between a user and an AI assistant.\n\n"
+                f"{_client_name_rule}"
+                "The user has provided document(s). Use the document excerpt(s) below PLUS "
+                "the conversation to extract the user's core enterprise transformation "
+                "goal as a concise semantic search query of 10-20 words. "
+                "Focus on the industry, business domain, technology, and transformation "
+                "type described in the documents. "
+                "Return ONLY the search query — no explanation, no punctuation, no quotes.\n\n"
+                f"Document Excerpt(s):\n{_doc_hint}\n\n"
+                f"Conversation:\n{conversation_text}"
+            )
+        else:
+            prompt = (
+                "You are helping identify the primary enterprise transformation objective "
+                "from a conversation between a user and an AI assistant.\n\n"
+                f"{_client_name_rule}"
+                "Based on the full conversation below, extract the user's core enterprise "
+                "transformation goal as a concise semantic search query of 10-20 words. "
+                "Focus on the business domain, technology, and transformation type. "
+                "Return ONLY the search query — no explanation, no punctuation, no quotes.\n\n"
+                f"Conversation:\n{conversation_text}"
+            )
 
         result = await self._call_llm_for_synthesis(prompt, tenant_config)
         result = (result or "").strip()
@@ -1046,9 +1221,12 @@ class ContextBuilderService:
                     data = json.loads(match.group(1))
                     ctx = ProjectContext(**data)
                     logger.info(
-                        "[PROJECT_CONTEXT] Parsed — project=%s, client=%s, docs=%d",
+                        "[PROJECT_CONTEXT] Parsed — project=%s, client=%s, "
+                        "description=%s, industry=%s, docs=%d",
                         ctx.project_name,
                         ctx.client,
+                        ctx.project_description or "(none)",
+                        ", ".join(ctx.industry) if ctx.industry else "(none)",
                         len(ctx.documents),
                     )
                     return ctx
@@ -1118,6 +1296,131 @@ class ContextBuilderService:
         cleaned = ContextBuilderService._CHAT_CONTEXT_RE.sub("", content)
         return cleaned.strip()
 
+    @staticmethod
+    def _extract_chat_doc_text(messages: list) -> str:
+        """Extract uploaded document text from [CHAT DOCUMENTS CONTEXT START/END] blocks in messages."""
+        _CHAT_DOC_RE = re.compile(
+            r"\[CHAT DOCUMENTS CONTEXT START\](.*?)\[CHAT DOCUMENTS CONTEXT END\]",
+            re.DOTALL,
+        )
+        parts: list[str] = []
+        for msg in messages:
+            content = msg.content if isinstance(msg.content, str) else ""
+            if not content and hasattr(msg, "text_content"):
+                content = msg.text_content or ""
+            for m in _CHAT_DOC_RE.finditer(content):
+                text = m.group(1).strip()
+                if text:
+                    parts.append(text)
+        return "\n\n".join(parts)
+
+    @staticmethod
+    def _extract_project_doc_text(messages: list) -> str:
+        """Extract project document text from [PROJECT DOCUMENTS CONTEXT START/END] blocks in messages."""
+        _PROJECT_DOC_RE = re.compile(
+            r"\[PROJECT DOCUMENTS CONTEXT START\](.*?)\[PROJECT DOCUMENTS CONTEXT END\]",
+            re.DOTALL,
+        )
+        parts: list[str] = []
+        for msg in messages:
+            content = msg.content if isinstance(msg.content, str) else ""
+            if not content and hasattr(msg, "text_content"):
+                content = msg.text_content or ""
+            for m in _PROJECT_DOC_RE.finditer(content):
+                text = m.group(1).strip()
+                if text:
+                    parts.append(text)
+        return "\n\n".join(parts)
+
+    @staticmethod
+    def build_doc_domain_hint(chat_doc_ctx: str, messages: list) -> str:
+        """Build a short, prominent planning hint injected into the system message.
+
+        This appears BEFORE the skill file so the LLM sees it immediately and
+        generates domain-specific step names instead of generic ones.
+        """
+        if not chat_doc_ctx:
+            return ""
+
+        # Extract key signals from the document block
+        _STEP_RE = re.compile(
+            r"\b(\d+)[- ]step(?:s)?\b|\b(\d+)\s+steps?\b", re.IGNORECASE
+        )
+        step_count: int | None = None
+        for msg in reversed(messages):
+            if msg.role != "user":
+                continue
+            content = msg.content if isinstance(msg.content, str) else ""
+            if not content and hasattr(msg, "text_content"):
+                content = msg.text_content or ""
+            # Strip CHAT_CONTEXT block before scanning
+            content = ContextBuilderService.clean_chat_context_from_content(content)
+            m = _STEP_RE.search(content)
+            if m:
+                count = int(m.group(1) or m.group(2))
+                if 1 <= count <= 50:
+                    step_count = count
+                    break
+
+        step_line = (
+            f"\nSTEP COUNT: The user explicitly requested {step_count} steps. "
+            "The EXECUTION_PAYLOAD MUST contain EXACTLY this many steps — no more, no less."
+            if step_count
+            else ""
+        )
+
+        # Extract up to 1200 chars of raw document text for the hint
+        _START = "[CHAT DOCUMENTS CONTEXT START]"
+        _END = "[CHAT DOCUMENTS CONTEXT END]"
+        doc_text = ""
+        s = chat_doc_ctx.find(_START)
+        e = chat_doc_ctx.find(_END)
+        if s != -1 and e != -1:
+            doc_text = chat_doc_ctx[s + len(_START) : e].strip()[:1200]
+        elif chat_doc_ctx.strip():
+            doc_text = chat_doc_ctx.strip()[:1200]
+
+        if not doc_text:
+            return ""
+
+        return (
+            "[PLANNING INSTRUCTIONS — READ BEFORE GENERATING ANY PLAN]\n"
+            "The user has uploaded a document. The full content is in "
+            "[CHAT DOCUMENTS CONTEXT START/END] below.\n"
+            "You MUST:\n"
+            "1. Read the document content and identify the CLIENT NAME, INDUSTRY, "
+            "and PRIMARY OBJECTIVE before writing any step.\n"
+            "2. Generate journey step names that are SPECIFIC to this document's "
+            "domain — insurance claims, mainframe, cloud migration, etc. "
+            "Generic step names such as 'Requirements Gathering & Analysis', "
+            "'Solution Architecture Design', or 'Implementation & Validation' are "
+            "FORBIDDEN when document context is present.\n"
+            "3. If the document reveals the client name (e.g. 'AIG | Claims "
+            "Processing Modernization'), emit ConversationTitle with that name "
+            "and do NOT ask for client/organisation name in freeTextLabel."
+            f"{step_line}\n"
+            "[END PLANNING INSTRUCTIONS]\n"
+        )
+
+    @staticmethod
+    def _extract_requested_step_count(messages: list) -> int | None:
+        """Parse user messages for an explicit step count request (e.g. '3 steps', '5-step plan')."""
+        _STEP_RE = re.compile(
+            r"\b(\d+)[- ]step(?:s)?\b|\b(\d+)\s+steps?\b", re.IGNORECASE
+        )
+        for msg in reversed(messages):
+            if msg.role != "user":
+                continue
+            content = msg.content if isinstance(msg.content, str) else ""
+            if not content and hasattr(msg, "text_content"):
+                content = msg.text_content or ""
+            m = _STEP_RE.search(content)
+            if m:
+                count = int(m.group(1) or m.group(2))
+                if 1 <= count <= 50:
+                    return count
+        return None
+
     # -- chat document retrieval ---------------------------------------------
 
     async def retrieve_chat_documents(
@@ -1169,57 +1472,58 @@ class ContextBuilderService:
         search_query = await self._resolve_search_query(messages, tenant_config)
         em_token = self._exchange_token(subject_token, [source])
 
-        results: list[RetrievedContext] = []
-        for doc in chat_context.documents:
-            result = await self._retrieve_from_source(
-                source,
-                search_query,
-                em_token,
-                transaction_id,
-                product_caller,
-                ingestion_id=doc.ingestion_id,
-            )
-            if result and (result.llm_response or result.chunks):
-                results.append(result)
-                logger.info(
-                    "[CHAT_CONTEXT] Retrieved doc ingestion_id=%s — "
-                    "llm_response=%d chars, chunks=%d",
-                    doc.ingestion_id,
-                    len(result.llm_response) if result.llm_response else 0,
-                    len(result.chunks),
-                )
+        ingestion_ids = [doc.ingestion_id for doc in chat_context.documents]
+        logger.info(
+            "[CHAT_CONTEXT] Retrieving %d doc(s) in a single EM call — ingestion_id=%s",
+            len(ingestion_ids),
+            ingestion_ids,
+        )
 
-        if not results:
+        result = await self._retrieve_from_source(
+            source,
+            search_query,
+            em_token,
+            transaction_id,
+            product_caller,
+            ingestion_id=ingestion_ids,
+        )
+
+        if not result or (not result.llm_response and not result.chunks):
             logger.info("[CHAT_CONTEXT] No document content retrieved from EM")
             return ""
 
+        logger.info(
+            "[CHAT_CONTEXT] Retrieved — llm_response=%d chars, chunks=%d",
+            len(result.llm_response) if result.llm_response else 0,
+            len(result.chunks),
+        )
+
         parts: list[str] = ["[CHAT DOCUMENTS CONTEXT START]"]
-        for result in results:
-            # Always use raw chunks for chat documents — llm_response is EM's
-            # attempt to answer the search query using the document, which fails
-            # when the query is vague.  The raw chunks contain the actual document
-            # content the LLM needs.
-            chunk_texts = []
-            for chunk in result.chunks:
-                text = (
-                    chunk.get("chunk_text")
-                    or chunk.get("text")
-                    or chunk.get("content")
-                    or ""
-                )
-                if text:
-                    chunk_texts.append(text.strip())
-            if chunk_texts:
-                parts.extend(chunk_texts)
-            elif result.llm_response:
-                # Fallback: no chunks but llm_response present
-                parts.append(result.llm_response)
+        # Always use raw chunks for chat documents — llm_response is EM's
+        # attempt to answer the search query using the document, which fails
+        # when the query is vague.  The raw chunks contain the actual document
+        # content the LLM needs.
+        chunk_texts = []
+        for chunk in result.chunks:
+            text = (
+                chunk.get("chunk_text")
+                or chunk.get("text")
+                or chunk.get("content")
+                or ""
+            )
+            if text:
+                chunk_texts.append(text.strip())
+        if chunk_texts:
+            parts.extend(chunk_texts)
+        elif result.llm_response:
+            # Fallback: no chunks but llm_response present
+            parts.append(result.llm_response)
         parts.append("[CHAT DOCUMENTS CONTEXT END]")
 
         formatted = "\n\n".join(parts)
         logger.info(
             "[CHAT_CONTEXT] Document context ready — %d doc(s), %d chars",
-            len(results),
+            len(ingestion_ids),
             len(formatted),
         )
 
@@ -1289,58 +1593,59 @@ class ContextBuilderService:
         # over the user's conversational message (which may be a generic greeting
         # or save confirmation like "The project has been successfully saved.").
         search_query = (
-            project_context.description
+            project_context.project_description
             or project_context.project_name
             or await self._resolve_search_query(messages)
         )
 
         em_token = self._exchange_token(subject_token, [source])
 
-        results: list[RetrievedContext] = []
-        for doc in project_context.documents:
-            result = await self._retrieve_from_source(
-                source,
-                search_query,
-                em_token,
-                transaction_id,
-                product_caller,
-                ingestion_id=doc.ingestion_id,
-                source_id=project_context.project_id or None,
-            )
-            if result and (result.llm_response or result.chunks):
-                results.append(result)
-                logger.info(
-                    "[PROJECT_CONTEXT] Retrieved doc ingestion_id=%s — "
-                    "llm_response=%d chars, chunks=%d",
-                    doc.ingestion_id,
-                    len(result.llm_response) if result.llm_response else 0,
-                    len(result.chunks),
-                )
+        ingestion_ids = [doc.ingestion_id for doc in project_context.documents]
+        logger.info(
+            "[PROJECT_CONTEXT] Retrieving %d doc(s) in a single EM call — ingestion_id=%s",
+            len(ingestion_ids),
+            ingestion_ids,
+        )
 
-        if not results:
+        result = await self._retrieve_from_source(
+            source,
+            search_query,
+            em_token,
+            transaction_id,
+            product_caller,
+            ingestion_id=ingestion_ids,
+            source_id=project_context.project_id or None,
+        )
+
+        if not result or (not result.llm_response and not result.chunks):
             logger.info("[PROJECT_CONTEXT] No document content retrieved from EM")
             return ""
 
+        logger.info(
+            "[PROJECT_CONTEXT] Retrieved — llm_response=%d chars, chunks=%d",
+            len(result.llm_response) if result.llm_response else 0,
+            len(result.chunks),
+        )
+
         parts: list[str] = ["[PROJECT DOCUMENTS CONTEXT START]"]
-        for result in results:
-            if result.llm_response:
-                parts.append(result.llm_response)
-            elif result.chunks:
-                for chunk in result.chunks:
-                    text = (
-                        chunk.get("chunk_text")
-                        or chunk.get("text")
-                        or chunk.get("content")
-                        or ""
-                    )
-                    if text:
-                        parts.append(text.strip())
+        if result.llm_response:
+            parts.append(result.llm_response)
+        elif result.chunks:
+            for chunk in result.chunks:
+                text = (
+                    chunk.get("chunk_text")
+                    or chunk.get("text")
+                    or chunk.get("content")
+                    or ""
+                )
+                if text:
+                    parts.append(text.strip())
         parts.append("[PROJECT DOCUMENTS CONTEXT END]")
 
         formatted = "\n\n".join(parts)
         logger.info(
-            "[PROJECT_CONTEXT] Document context ready — %d source(s), %d chars",
-            len(results),
+            "[PROJECT_CONTEXT] Document context ready — %d doc(s), %d chars",
+            len(ingestion_ids),
             len(formatted),
         )
 
@@ -1455,14 +1760,15 @@ class ContextBuilderService:
         token: str | None,
         transaction_id: str | None,
         product_caller: str | None,
-        ingestion_id: str | None = None,
+        ingestion_id: str | list[str] | None = None,
         source_id: str | None = None,
     ) -> RetrievedContext | None:
         """Call Enterprise Memory ``POST /v1/retrieval`` for a single source.
 
-        When *ingestion_id* is provided it is included in the payload so the
-        retrieval is scoped to a specific ingested document.  When *source_id*
-        is provided (mapped from project_id) it is also included.
+        When *ingestion_id* is a string it scopes retrieval to that single document.
+        When *ingestion_id* is a list, EM searches across all listed documents in a
+        single call (the EM API accepts ingestion_id as either a string or a list).
+        When *source_id* is provided (mapped from project_id) it is also included.
         """
         em = source.enterprise_memory
         url = f"{em.base_url.rstrip('/')}/v1/retrieval"
@@ -1595,7 +1901,9 @@ class ContextBuilderService:
                                 "[CONTEXT_BUILDER] '%s' chunk[%d] score=%s id=%s text=%s",
                                 source.name,
                                 _i,
-                                _chunk.get("similarity_score", _chunk.get("score", "n/a")),
+                                _chunk.get(
+                                    "similarity_score", _chunk.get("score", "n/a")
+                                ),
                                 _chunk.get("chunk_id", _chunk.get("id", "n/a")),
                                 _text[:500],
                             )
@@ -1615,10 +1923,13 @@ class ContextBuilderService:
                                 or ""
                             )
                             logger.info(
-                                "[CONTEXT_BUILDER][CHUNK] '%s'[%d] score=%s text=%s",
+                                "[CONTEXT_BUILDER][CHUNK] '%s'[%d] ingestion_id=%s score=%s text=%s",
                                 source.name,
                                 _i,
-                                _chunk.get("similarity_score", _chunk.get("score", "n/a")),
+                                _chunk.get("ingestion_id", "unknown"),
+                                _chunk.get(
+                                    "similarity_score", _chunk.get("score", "n/a")
+                                ),
                                 _text[:300],
                             )
 
@@ -1693,7 +2004,7 @@ class ContextBuilderService:
                 logger.warning("[SYNTHESIS] No litellm_api_key in tenant_config!")
 
             payload = {
-                "model": os.getenv("CHAT_MODEL", "bedrock-claude-sonnet-4-5"),
+                "model": os.getenv("SYNTHESIS_MODEL", os.getenv("CHAT_MODEL", "bedrock-claude-sonnet-4-5")),
                 "messages": [{"role": "user", "content": prompt}],
                 "temperature": 0.3,  # Lower temp for consistent output
                 "max_tokens": 2000,
@@ -1702,22 +2013,22 @@ class ContextBuilderService:
             logger.debug("[SYNTHESIS] Calling %s with model %s", url, payload["model"])
 
             timeout = aiohttp.ClientTimeout(total=60)
-            async with aiohttp.ClientSession(timeout=timeout) as session:
-                async with session.post(url, json=payload, headers=headers) as resp:
-                    if resp.status != 200:
-                        body = await resp.text()
-                        logger.error(
-                            "[SYNTHESIS] LLM call failed: %d - %s",
-                            resp.status,
-                            body[:200],
-                        )
-                        return ""
-                    data = await resp.json()
-                    return (
-                        data.get("choices", [{}])[0]
-                        .get("message", {})
-                        .get("content", "")
+            session = await self._get_aiohttp_session()
+            async with session.post(url, json=payload, headers=headers) as resp:
+                if resp.status != 200:
+                    body = await resp.text()
+                    logger.error(
+                        "[SYNTHESIS] LLM call failed: %d - %s",
+                        resp.status,
+                        body[:200],
                     )
+                    return ""
+                data = await resp.json()
+                return (
+                    data.get("choices", [{}])[0]
+                    .get("message", {})
+                    .get("content", "")
+                )
         except Exception as exc:
             logger.error("[SYNTHESIS] LLM call error: %s", exc)
             return ""
@@ -1729,12 +2040,19 @@ class ContextBuilderService:
         min_steps: int,
         max_steps: int,
         tenant_config: "TenantConfig",
+        chat_context_text: str | None = None,
+        user_goal: str | None = None,
     ) -> list[dict]:
-        """Use LLM to intelligently condense one phase's steps."""
+        """Use LLM to intelligently condense one phase's steps.
 
-        # Hard cap: never exceed 2 steps per sub-phase (max 20 total steps target)
-        max_steps = min(max_steps, 2)
-        min_steps = min(min_steps, max_steps)
+        When *user_goal* is provided the LLM adapts step names and descriptions
+        to be specific to the user's transformation goal while preserving the
+        Method1 phase/sub-phase structure (no wholesale replacement).
+        When *chat_context_text* is also provided it is combined with the goal.
+        """
+
+        # Honour the caller-controlled cap (already sized for user's step request).
+        min_steps = max(1, min_steps)
 
         # Build step list for this phase
         steps_text = "\n".join(
@@ -1744,7 +2062,79 @@ class ContextBuilderService:
             ]
         )
 
-        prompt = f"""You are condensing a project phase into {min_steps}–{max_steps} high-level steps following the 5-5-5 rule.
+        if user_goal and chat_context_text:
+            prompt = f"""You are condensing a project phase into {min_steps}–{max_steps} high-level steps.
+
+User's transformation goal: {user_goal}
+
+Phase: {phase_name}
+Original steps ({len(steps)} total):
+{steps_text}
+
+Uploaded Document Context (also consider this when adapting descriptions):
+{chat_context_text[:1000]}
+
+Instructions:
+1. Group related steps into {min_steps}–{max_steps} high-level steps (NEVER exceed {max_steps})
+2. PRESERVE the phase/sub-phase structure — do NOT invent new phases
+3. Adapt step NAMES and DESCRIPTIONS to be specific and relevant to the user's goal above
+   - Step names must reflect the actual technology/domain in the user's goal
+   - Descriptions must explain how this phase activity applies to their specific transformation
+4. Use clear, action-oriented step names (3-5 words)
+5. Keep descriptions to 2 sentences max
+
+Return ONLY a JSON array, no other text:
+[
+  {{"stepName": "Goal-specific Step Name", "description": "Two sentence description specific to the user's goal."}},
+  ...
+]"""
+        elif user_goal:
+            prompt = f"""You are condensing a project phase into {min_steps}–{max_steps} high-level steps.
+
+User's transformation goal: {user_goal}
+
+Phase: {phase_name}
+Original steps ({len(steps)} total):
+{steps_text}
+
+Instructions:
+1. Group related steps into {min_steps}–{max_steps} high-level steps (NEVER exceed {max_steps})
+2. PRESERVE the phase/sub-phase structure — do NOT invent new phases
+3. Adapt step NAMES and DESCRIPTIONS to be specific and relevant to the user's goal above
+   - Step names must reflect the actual technology/domain in the user's goal
+   - Descriptions must explain how this phase activity applies to their specific transformation
+   - Example: if goal is "migrate angular to react", a Discovery step becomes "Angular Codebase Assessment"
+4. Use clear, action-oriented step names (3-5 words)
+5. Keep descriptions to 2 sentences max
+
+Return ONLY a JSON array, no other text:
+[
+  {{"stepName": "Goal-specific Step Name", "description": "Two sentence description specific to the user's goal."}},
+  ...
+]"""
+        elif chat_context_text:
+            prompt = f"""You are condensing a project phase into {min_steps}–{max_steps} high-level steps, applying incremental changes based on an uploaded document.
+
+Phase: {phase_name}
+Original steps ({len(steps)} total):
+{steps_text}
+
+Uploaded Document Context (adapt step descriptions to reflect this — do NOT replace the plan wholesale):
+{chat_context_text[:1500]}
+
+Instructions:
+1. Group related steps into {min_steps}–{max_steps} high-level steps (NEVER exceed {max_steps})
+2. PRESERVE the overall step intent — apply INCREMENTAL changes only (enrich descriptions using the document)
+3. Use clear, action-oriented step names (3-5 words)
+4. Keep descriptions to 2 sentences max
+
+Return ONLY a JSON array, no other text:
+[
+  {{"stepName": "Step Name Here", "description": "Two sentence description adapted from document."}},
+  ...
+]"""
+        else:
+            prompt = f"""You are condensing a project phase into {min_steps}–{max_steps} high-level steps following the 5-5-5 rule.
 
 Phase: {phase_name}
 Original steps ({len(steps)} total):
@@ -1761,7 +2151,6 @@ Return ONLY a JSON array, no other text:
   {{"stepName": "Step Name Here", "description": "Two sentence description."}},
   ...
 ]"""
-
         response = await self._call_llm_for_synthesis(prompt, tenant_config)
 
         if not response:
@@ -1805,20 +2194,109 @@ Return ONLY a JSON array, no other text:
             for s in steps[:min_steps]
         ]
 
+    def _generate_phase_description(self, phase_name: str) -> str:
+        """Generate a meaningful description for a phase based on its name."""
+        name = (phase_name or "").strip()
+        if not name:
+            return "Execute this phase to advance the journey toward the target outcome."
+
+        lower = name.lower()
+        if "discover" in lower or "assessment" in lower or "envision" in lower:
+            return "Understand current state, constraints, and opportunities to define direction and priorities."
+        if "strategy" in lower or "design" in lower:
+            return "Define the target approach, architecture, and delivery strategy for execution."
+        if "implement" in lower or "build" in lower or "transition" in lower:
+            return "Execute the planned work, configure solutions, and transition capabilities into operation."
+        if "run" in lower or "evolve" in lower or "optimi" in lower:
+            return "Operate, monitor, and continuously improve outcomes for sustained value."
+        return f"Deliver the objectives of {name} through coordinated activities and measurable outcomes."
+
+    def _generate_subphase_description(self, subphase_name: str, phase_name: str = "") -> str:
+        """Generate a meaningful description for a sub-phase based on its name and parent phase."""
+        sub = (subphase_name or "").strip()
+        phase = (phase_name or "").strip()
+        if not sub:
+            if phase:
+                return f"Carry out focused activities within {phase} to progress the journey."
+            return "Carry out focused activities to progress the journey."
+
+        lower = sub.lower()
+        if "discovery" in lower or "analysis" in lower or "assessment" in lower:
+            return "Assess requirements, baseline conditions, and key constraints to inform planning."
+        if "design" in lower or "blueprint" in lower or "architecture" in lower:
+            return "Define solution patterns, structures, and decisions needed for delivery."
+        if "quality" in lower or "test" in lower:
+            return "Validate quality, performance, and readiness against expected standards."
+        if "service" in lower or "operations" in lower or "support" in lower:
+            return "Establish and run operational processes to ensure stable, reliable service outcomes."
+        if "engagement" in lower or "governance" in lower or "management" in lower:
+            return "Coordinate stakeholders, governance, and execution to keep delivery aligned."
+        if phase:
+            return f"Execute {sub} activities within {phase} to advance this part of the journey."
+        return f"Execute {sub} activities to advance this part of the journey."
+
     async def _synthesize_sa_plan_phasewise(
         self,
         sa_plan: list[dict],
         selected_sa: str,
         tenant_config: "TenantConfig",
+        messages: list | None = None,
     ) -> list[dict]:
-        """Synthesize full journey by processing each phase → methodGroup (subphase) with LLM."""
+        """Synthesize full journey by processing each phase → methodGroup (subphase) with LLM.
+
+        When *messages* is provided two extra signals are extracted:
+        1. Uploaded document text from [CHAT DOCUMENTS CONTEXT] blocks — step descriptions
+           are enriched incrementally rather than copied verbatim.
+        2. An explicit step count from the user's message (e.g. "3 steps") — the
+           per-subphase cap is adjusted so the total honours the user's request.
+        """
+
+        # ── Extract user intent from conversation ─────────────────────────────────
+        _chat_doc_text: str = self._extract_chat_doc_text(messages) if messages else ""
+        _requested_step_count: int | None = (
+            self._extract_requested_step_count(messages) if messages else None
+        )
+        # Extract the user's primary goal from the latest user message so the
+        # synthesis LLM can adapt step names/descriptions to be specific to it
+        # while preserving the Method1 phase/sub-phase structure.
+        _user_goal: str = ""
+        if messages:
+            for _msg in reversed(messages):
+                if _msg.role != "user":
+                    continue
+                _raw = _msg.content if isinstance(_msg.content, str) else ""
+                if not _raw and hasattr(_msg, "text_content"):
+                    _raw = _msg.text_content or ""
+                _raw = self.clean_chat_context_from_content(_raw)
+                _raw = self.clean_project_context_from_content(_raw)
+                _raw = _raw.strip()
+                if _raw:
+                    _user_goal = _raw[:500]
+                    break
+        if _chat_doc_text:
+            logger.info(
+                "[SYNTHESIS] Uploaded document detected (%d chars) — will apply incremental changes",
+                len(_chat_doc_text),
+            )
+        if _requested_step_count:
+            logger.info(
+                "[SYNTHESIS] User requested %d total steps — will target this count",
+                _requested_step_count,
+            )
+        if _user_goal:
+            logger.info(
+                "[SYNTHESIS] User goal extracted for context-aware synthesis: %s",
+                _user_goal[:120],
+            )
 
         # ── Journey size limits: max 20 total steps ───────────────────────────────
         # 5 phases × 3 subphases × 2 steps = 30 theoretical max
         # Typical 3-phase journey: 3 × 3 × 2 = 18 steps
         MAX_PHASES = 5
         MAX_SUBPHASES_PER_PHASE = 3
-        MAX_STEPS_PER_SUBPHASE = 2  # hard cap per sub-phase
+        MAX_STEPS_PER_SUBPHASE = (
+            2  # default cap per sub-phase (may be overridden below)
+        )
 
         # Group by phase, then by methodGroup within each phase
         phase_groups: dict[str, dict[str, list[dict]]] = {}
@@ -1896,6 +2374,20 @@ Return ONLY a JSON array, no other text:
                     (phase_name, method_group, steps, min_steps, max_steps)
                 )
 
+        # ── If user requested a specific step count, recompute per-subphase cap ──
+        if _requested_step_count and work_items:
+            _steps_per_subphase = max(1, _requested_step_count // len(work_items))
+            work_items = [
+                (pn, mg, steps, 1, _steps_per_subphase)
+                for pn, mg, steps, _min, _max in work_items
+            ]
+            logger.info(
+                "[SYNTHESIS] Adjusted per-subphase cap=%d to target %d steps across %d subphases",
+                _steps_per_subphase,
+                _requested_step_count,
+                len(work_items),
+            )
+
         # --- Decide which subphases need LLM and which can be passed through ---
         # Skip LLM when the subphase already has ≤ min_steps (no condensation possible/needed).
         llm_indices: list[int] = []
@@ -1942,6 +2434,8 @@ Return ONLY a JSON array, no other text:
                     work_items[i][3],
                     work_items[i][4],
                     tenant_config,
+                    chat_context_text=_chat_doc_text or None,
+                    user_goal=_user_goal or None,
                 )
                 for i in llm_indices
             ]
@@ -1953,6 +2447,14 @@ Return ONLY a JSON array, no other text:
         # --- Reassemble in original order, assign sequential step numbers ---
         condensed_journey: list[dict] = []
         step_num = 0
+        # Track subphase names already used across ALL phases so that the same
+        # subphase label cannot appear under two different phases.
+        seen_subphases: set[str] = set()
+        # Track all step names ever used globally to ensure no cross-phase duplicate step names
+        seen_step_names_global: set[str] = set()
+        # Track step names already used within each (phase, subphase) bucket to
+        # ensure step names are unique within a subphase.
+        seen_step_names_per_subphase: dict[str, set[str]] = {}
         for idx, (phase_name, method_group, _steps, _min, _max) in enumerate(
             work_items
         ):
@@ -1971,25 +2473,172 @@ Return ONLY a JSON array, no other text:
             _mg_core = re.sub(
                 r"^phase\s*\d+[:\-–]?\s*", "", method_group, flags=re.IGNORECASE
             ).strip()
-            subphase_is_duplicate = (
+            subphase_is_dup_of_phase = (
                 _mg_core.lower() == _phase_core.lower()
                 or method_group.strip().lower() == _phase_bare.lower()
             )
-            if subphase_is_duplicate:
+            # Also treat as duplicate when the same subphase name was already
+            # used under a different phase (subphase names must be unique across phases).
+            _mg_norm = method_group.strip().lower()
+            subphase_already_used = (
+                not subphase_is_dup_of_phase and _mg_norm in seen_subphases
+            )
+
+            resolved_method_group = method_group
+
+            if subphase_is_dup_of_phase or subphase_already_used:
+                # Instead of using step names as the subphase (which shatters groups),
+                # generate a unique semantic subphase name!
+                _phase_label = _phase_core or _phase_bare
+                alternatives = [
+                    f"{_phase_label} Execution",
+                    f"{_phase_label} Operations",
+                    f"{_phase_label} Activities",
+                    f"Manage {_phase_label}",
+                    f"Execute {_phase_label}",
+                ]
+                resolved = False
+                for alt in alternatives:
+                    if alt.lower() not in seen_subphases:
+                        resolved_method_group = alt
+                        resolved = True
+                        break
+
+                if not resolved:
+                    _fallback_suffixes = [
+                        "Processes",
+                        "Procedures",
+                        "Initiatives",
+                        "Actions",
+                        "Workflows",
+                    ]
+                    _fallback_idx = 0
+                    while True:
+                        suffix = _fallback_suffixes[
+                            _fallback_idx % len(_fallback_suffixes)
+                        ]
+                        alt = f"{_phase_label} {suffix}"
+                        if _fallback_idx >= len(_fallback_suffixes):
+                            alt = f"{alt} {_fallback_idx}"
+                        if alt.lower() not in seen_subphases:
+                            resolved_method_group = alt
+                            break
+                        _fallback_idx += 1
+
                 logger.info(
-                    "[SYNTHESIS] SubPhase '%s' matches Phase '%s' — will use step names as SubPhase",
+                    "[SYNTHESIS] SubPhase '%s' replaced with '%s' to avoid duplication",
                     method_group,
-                    phase_name,
+                    resolved_method_group,
                 )
+                seen_subphases.add(resolved_method_group.lower())
+            else:
+                seen_subphases.add(_mg_norm)
+
             for step in subphase_condensed:
                 step_num += 1
                 step_name = step.get("stepName", f"Step {step_num}")
-                resolved_subphase = step_name if subphase_is_duplicate else method_group
+                # Strip trailing standalone numbers from the step name to identify pseudo-duplicates
+                step_name = re.sub(r"\s+\d+$", "", str(step_name).strip())
+
+                resolved_subphase = resolved_method_group
+
+                # Deduplicate step names globally and within the same bucket
+                subphase_key = f"{phase_name}::{resolved_subphase}"
+                if subphase_key not in seen_step_names_per_subphase:
+                    seen_step_names_per_subphase[subphase_key] = set()
+
+                base_name = step_name
+                is_duplicate = (
+                    step_name.lower() in seen_step_names_global
+                    or step_name.lower() in seen_step_names_per_subphase[subphase_key]
+                )
+
+                if is_duplicate:
+                    _sp_label = (
+                        re.sub(
+                            r"^phase\s*\d+[:\-\u2013]?\s*",
+                            "",
+                            resolved_subphase,
+                            flags=re.IGNORECASE,
+                        ).strip()
+                        or resolved_subphase.strip()
+                    )
+
+                    alternatives = [
+                        f"Execute {_sp_label}",
+                        f"Perform {_sp_label}",
+                        f"Complete {_sp_label}",
+                        f"Manage {_sp_label}",
+                        f"Review {_sp_label}",
+                        f"Finalize {_sp_label}",
+                        f"Implement {_sp_label}",
+                        f"Validate {_sp_label}",
+                        f"Prepare {_sp_label}",
+                        f"Assess {_sp_label}",
+                    ]
+
+                    resolved_step = False
+                    for alt in alternatives:
+                        first_word = alt.split(" ")[0].lower()
+                        if first_word in _sp_label.lower():
+                            continue
+
+                        if (
+                            alt.lower() not in seen_step_names_global
+                            and alt.lower()
+                            not in seen_step_names_per_subphase[subphase_key]
+                        ):
+                            step_name = alt
+                            resolved_step = True
+                            break
+
+                    if not resolved_step:
+                        _fallback_suffixes = [
+                            "Process",
+                            "Procedure",
+                            "Action",
+                            "Routine",
+                            "Operation",
+                            "Initiative",
+                        ]
+                        _fallback_idx = 0
+                        while True:
+                            suffix = _fallback_suffixes[
+                                _fallback_idx % len(_fallback_suffixes)
+                            ]
+                            alt = f"{_sp_label} {suffix}"
+                            if _fallback_idx >= len(_fallback_suffixes):
+                                alt = f"{alt} {_fallback_idx}"
+                            if (
+                                alt.lower() not in seen_step_names_global
+                                and alt.lower()
+                                not in seen_step_names_per_subphase[subphase_key]
+                            ):
+                                step_name = alt
+                                break
+                            _fallback_idx += 1
+
+                    logger.info(
+                        "[SYNTHESIS] Duplicate step name '%s' in SubPhase '%s' — renamed to '%s'",
+                        base_name,
+                        resolved_subphase,
+                        step_name,
+                    )
+
+                seen_step_names_per_subphase[subphase_key].add(step_name.lower())
+                seen_step_names_global.add(step_name.lower())
+                
+                # Generate phase and subphase descriptions since Method1 sa_plan doesn't include them
+                phase_description = self._generate_phase_description(phase_name)
+                subphase_description = self._generate_subphase_description(resolved_subphase, phase_name)
+                
                 condensed_journey.append(
                     {
                         "Step No.": f"Step: {step_num}",
                         "Phase": phase_name,
+                        "PhaseDescription": phase_description,
                         "SubPhase": resolved_subphase,
+                        "SubPhaseDescription": subphase_description,
                         "Step Name": step_name,
                         "Description": step.get("description", ""),
                         "Pre-Requisite": (
@@ -1997,6 +2646,20 @@ Return ONLY a JSON array, no other text:
                         ),
                     }
                 )
+
+        # ── Trim to user-requested total when specified ─────────────────────────
+        # The per-subphase distribution may still yield more steps than the user
+        # asked for (e.g. 3 subphases × 1 step when user asked for 2).  Trim from
+        # the tail so the most important phases appear first, then re-sequence.
+        if _requested_step_count and len(condensed_journey) > _requested_step_count:
+            condensed_journey = condensed_journey[:_requested_step_count]
+            for i, s in enumerate(condensed_journey, 1):
+                s["Step No."] = f"Step: {i}"
+                s["Pre-Requisite"] = f"Step: {i - 1}" if i > 1 else None
+            logger.info(
+                "[SYNTHESIS] Trimmed condensed journey to %d steps per user request",
+                _requested_step_count,
+            )
 
         logger.info(
             "[SYNTHESIS] Completed: %d total condensed steps from %d phases (%d LLM calls, %d passthrough)",
@@ -2015,6 +2678,7 @@ Return ONLY a JSON array, no other text:
         results: list[RetrievedContext],
         tenant_config: "TenantConfig" = None,
         phase: JourneyPhase | None = None,
+        messages: list | None = None,
     ) -> tuple[str, list[dict]]:
         """Format retrieved chunks into a context block for LLM injection.
 
@@ -2056,6 +2720,7 @@ Return ONLY a JSON array, no other text:
                         result.sa_plan,
                         result.selected_sa or "Standard Approach",
                         tenant_config,
+                        messages=messages,
                     )
                 else:
                     # Fallback: simple extraction without LLM
@@ -2092,7 +2757,9 @@ Return ONLY a JSON array, no other text:
                                     {
                                         "Step No.": f"Step: {step_num}",
                                         "Phase": _fb_pname,
+                                        "PhaseDescription": self._generate_phase_description(_fb_pname),
                                         "SubPhase": _fb_mg_name,
+                                        "SubPhaseDescription": self._generate_subphase_description(_fb_mg_name, _fb_pname),
                                         "Step Name": step.get("stepName", ""),
                                         "Description": step.get("stepDescription", "")[
                                             :200
@@ -2111,6 +2778,25 @@ Return ONLY a JSON array, no other text:
                 sa_name = result.selected_sa or "Standard Approach"
 
                 _is_refinement = phase == JourneyPhase.REFINED_JOURNEY
+                _chat_doc_text_fmt = (
+                    self._extract_chat_doc_text(messages) if messages else ""
+                )
+                # Extract user goal so the ADAPTED branch fires whenever the user
+                # has a specific intent (not just when a document was uploaded).
+                _user_goal_fmt: str = ""
+                if messages:
+                    for _gm in reversed(messages):
+                        if _gm.role != "user":
+                            continue
+                        _gr = _gm.content if isinstance(_gm.content, str) else ""
+                        if not _gr and hasattr(_gm, "text_content"):
+                            _gr = _gm.text_content or ""
+                        _gr = self.clean_chat_context_from_content(_gr)
+                        _gr = self.clean_project_context_from_content(_gr)
+                        _gr = _gr.strip()
+                        if _gr:
+                            _user_goal_fmt = _gr[:300]
+                            break
 
                 if _is_refinement:
                     pre_made_plan = f"""
@@ -2131,6 +2817,36 @@ INSTRUCTIONS FOR REFINEMENT:
   enriched descriptions and any new steps.
 
 **Reference Plan (preserve existing structure, enrich descriptions, add steps if needed):**
+
+"""
+                elif _chat_doc_text_fmt or _user_goal_fmt:
+                    _goal_section = (
+                        f"\nUser's transformation goal: {_user_goal_fmt}\n"
+                        if _user_goal_fmt
+                        else ""
+                    )
+                    _doc_note = (
+                        "\n(An uploaded document is also available in context — use it to further enrich step descriptions.)\n"
+                        if _chat_doc_text_fmt
+                        else ""
+                    )
+                    pre_made_plan = f"""
+[PRE-SYNTHESIZED PLAN - USE THIS EXACTLY]
+
+Standard Approach: {sa_name}
+{_goal_section}
+⛔ MANDATORY INSTRUCTION — DO NOT IGNORE:
+This plan has ALREADY been adapted to the user's goal and context by the backend.
+You MUST copy this plan exactly into your Turn 1 response.
+Do NOT generate your own plan. Do NOT rename, summarise, condense, or rewrite it.
+Do NOT call any MCP tools. The plan is already complete and domain-specific.{_doc_note}
+Steps to follow:
+1. Write your welcome greeting (1-2 sentences)
+2. Copy the Markdown Plan below WORD-FOR-WORD (preserve Phase → Sub-Phase → Steps hierarchy)
+3. Copy the JSON Block below EXACTLY as shown
+4. Ask Context Question 1
+
+**Markdown Plan to Output (copy exactly — Phase → Sub-Phase → Steps):**
 
 """
                 else:
@@ -2180,6 +2896,17 @@ Steps to follow:
 ```
 
 [END METHOD ONE REFERENCE PLAN]
+"""
+                elif _chat_doc_text_fmt or _user_goal_fmt:
+                    pre_made_plan += f"""
+
+**JSON Block to Output (copy exactly):**
+
+```json
+{_json.dumps(condensed_steps, indent=2)}
+```
+
+[END PRE-SYNTHESIZED PLAN]
 """
                 else:
                     pre_made_plan += f"""

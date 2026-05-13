@@ -199,7 +199,12 @@ class ExecutionServiceClient:
                 try:
                     async for line in resp.aiter_lines():
                         if line:
-                            yield line + "\n"
+                            if "HITL" in line or "step_lifecycle" in line:
+                                logger.info(
+                                    "[EXEC_CLIENT] SSE event: %s",
+                                    line[:200],
+                                )
+                            yield line + "\n\n"
                 except (httpx.RemoteProtocolError, httpx.ReadError) as stream_err:
                     logger.error(
                         "[EXEC_CLIENT] Stream interrupted for journey %s: %s",
@@ -247,7 +252,7 @@ class ExecutionServiceClient:
                 try:
                     async for line in resp.aiter_lines():
                         if line:
-                            yield line + "\n"
+                            yield line + "\n\n"
                 except (httpx.RemoteProtocolError, httpx.ReadError) as stream_err:
                     logger.error(
                         "[EXEC_CLIENT] Stream interrupted for journey %s: %s",

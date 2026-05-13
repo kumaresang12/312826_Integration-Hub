@@ -52,6 +52,10 @@ from services.context_builder_service import (
     detect_journey_phase,
     get_context_builder_service,
 )
+from services.conversation_builder_service import (
+    ConversationBuilderService,
+    get_conversation_builder_service,
+)
 from services.document_processor import DocumentProcessor
 from services.form_metadata_extractor import FormMetadataExtractor
 from services.planning_service import PlanningService, WorkflowNotFoundError
@@ -265,6 +269,7 @@ class JourneyBuilderService:
         self._form_extractor = FormMetadataExtractor()
         self._doc_processor = DocumentProcessor()
         self._context_builder = get_context_builder_service()
+        self._conversation_builder = get_conversation_builder_service()
 
         # Cache for proactive proven_journey_preview results keyed by conversation_id
         # Allows MethodOne selection to reuse the pre-fetched MCP result
@@ -313,6 +318,29 @@ class JourneyBuilderService:
 
     def _inject_passthrough_prompt(self, request: ChatCompletionRequest) -> None:
         """Inject MCP passthrough system prompt into the request messages"""
+        self._doc_processor.inject_passthrough_prompt(request)
+
+    async def _detect_and_inject_prompt(
+        self,
+        request: ChatCompletionRequest,
+        tenant_config: "TenantConfig",
+    ) -> None:
+        """Detect the appropriate skill via LLM, then inject the system prompt.
+
+        Calls ``detect_skill_for_request`` to classify which specialized skill
+        (if any) should handle this request. The result is stored on
+        ``request.active_skill`` and used by ``inject_passthrough_prompt`` to
+        load the correct skill file.
+        """
+        if not getattr(request, "active_skill", None):
+            detected = await self._doc_processor.detect_skill_for_request(
+                request, tenant_config
+            )
+            if detected:
+                try:
+                    request.active_skill = detected
+                except Exception:
+                    pass
         self._doc_processor.inject_passthrough_prompt(request)
 
     @staticmethod
@@ -588,8 +616,8 @@ class JourneyBuilderService:
                             )
                         DocumentProcessor.inject_journey_context(request, _chat_doc_ctx)
 
-            # Inject MCP passthrough prompt for Journey Builder
-            self._inject_passthrough_prompt(request)
+            # Detect skill via LLM and inject system prompt
+            await self._detect_and_inject_prompt(request, tenant_config)
 
             logger.info(
                 f"Chat completion for tenant: {tenant_id}, model: {request.model}, "
@@ -809,6 +837,92 @@ class JourneyBuilderService:
                                 "[ASK_MODE] LLM classified as general question — staying in Ask Mode",
                             )
 
+            # ── Conversation Builder: non-deterministic conversational flows ─
+            # Intercepts ticket-browsing requests (e.g. "show me assigned tickets")
+            # and routes them through the ConversationBuilderService. When the
+            # user selects a ticket to resolve, the conversation builder emits
+            # a handoff marker and control returns here on the next turn — the
+            # ITSM journey skill picks up the selected ticket automatically.
+            _conv_builder = self._conversation_builder
+            _is_in_conv_flow = _conv_builder.is_in_conversation_flow(request.messages)
+
+            # Check if there's already a workflow_id — don't intercept
+            _has_workflow = any(
+                "<!-- workflow_id:" in (msg.content or "")
+                for msg in request.messages
+            )
+
+            if not _has_workflow:
+                # Classify intent using LLM (only if no workflow in progress)
+                tenant_config = self.tenant_repo.get_tenant_config(tenant_id)
+                if tenant_config:
+                    _intent_result = await _conv_builder.classify_user_intent(
+                        request, tenant_config
+                    )
+                else:
+                    _intent_result = {"intent": "other", "confidence": 0.0}
+
+                _intent = _intent_result.get("intent", "other")
+                _is_ticket_related = _conv_builder.is_ticket_related_intent(_intent_result)
+
+                if _is_ticket_related or _is_in_conv_flow:
+                    # Check for handoff — previous turn handed off
+                    _handoff_ticket = _conv_builder.detect_handoff_in_history(request.messages)
+
+                    if _handoff_ticket and not _is_ticket_related:
+                        # A previous turn handed off to ITSM journey
+                        logger.info(
+                            "[CONVERSATION_BUILDER] Handoff detected — injecting "
+                            "ticket %s into ITSM journey flow",
+                            _handoff_ticket,
+                        )
+                        # Let the normal journey flow proceed
+                    elif _intent == "ticket_resolve":
+                        # User wants to resolve a specific ticket — inject into
+                        # ITSM journey flow directly
+                        _ticket_number = _intent_result.get("incident_number", "")
+                        if _ticket_number:
+                            logger.info(
+                                "[CONVERSATION_BUILDER] Ticket resolve detected — "
+                                "injecting %s into ITSM journey flow",
+                                _ticket_number,
+                            )
+                            for msg in reversed(request.messages):
+                                if msg.role == "user":
+                                    msg.content = (
+                                        f"Resolve incident {_ticket_number}. "
+                                        f"Please investigate and fix this ServiceNow incident."
+                                    )
+                                    break
+                            # Pre-set active_skill so LLM skill detection is skipped
+                            try:
+                                request.active_skill = "itsm_engineering"
+                            except Exception:
+                                pass
+                            # Fall through to normal journey flow
+                    else:
+                        # Route to the conversation builder for browsing
+                        logger.info(
+                            "[CONVERSATION_BUILDER] Routing to conversation flow — "
+                            "intent=%s, in_flow=%s",
+                            _intent, _is_in_conv_flow,
+                        )
+                        # Set model
+                        model_from_env = os.getenv("CHAT_MODEL", "auto")
+                        request.model = request.model or model_from_env
+
+                        async for event in _conv_builder.handle_conversation_turn(
+                            tenant_id=tenant_id,
+                            request=request,
+                            tenant_config=tenant_config,
+                            intent_result=_intent_result,
+                            transaction_id=transaction_id,
+                            product_caller=product_caller,
+                            subject_token=subject_token,
+                        ):
+                            yield event
+                        return
+
             # ── Ask Mode: simple Q&A from enterprise memory ──────────────────
             # When ask_mode=True the entire journey planning pipeline is bypassed.
             # We retrieve context from ask-mode sources (sorted by priority),
@@ -1004,6 +1118,7 @@ class JourneyBuilderService:
                         _ask_result.avg_similarity,
                         _ask_result.max_similarity,
                     )
+
                 elif not _search_tried:
                     logger.info(
                         "[ASK_MODE] No search attempted (greeting/short message) — "
@@ -1036,6 +1151,33 @@ class JourneyBuilderService:
                     model=request.model,
                     chat_id=request.chat_id,
                 )
+ 
+                # ── ask_mode_context event (built here; emitted after refusal check) ──
+                # Emitted once before content starts so Canvas knows:
+                #   answer_source == "enterprise_memory"  → render markdown
+                #                                           + show source badge
+                #   answer_source == "conversational"     → render markdown
+                #                                           (no badge — greeting/filler)
+                # ``entities`` carries typed components (link/video/contact/
+                # client_story/description) so Canvas can render structured UI
+                # cards without parsing the LLM text.
+                _ask_context_event = {
+                    "type": "event",
+                    "eventName": "ask_mode_context",
+                    "data": {
+                        "answer_source": (
+                            "enterprise_memory"
+                            if _ask_result.has_context
+                            else "conversational"
+                        ),
+                        "search_attempted": _search_tried,
+                        "sources": _ask_result.source_names,
+                        "avg_similarity": round(_ask_result.avg_similarity, 1),
+                        "max_similarity": round(_ask_result.max_similarity, 1),
+                        "total_chunks": _ask_result.total_chunks,
+                        "entities": _ask_result.entities,
+                    },
+                }
 
                 # ── Stream LLM response ────────────────────────────────────
                 _buffered_formatted: list[dict] = []
@@ -1655,9 +1797,13 @@ class JourneyBuilderService:
                     "#############################################################################################################",
                     _approval_wf_id,
                     _approval_wf_state.value if _approval_wf_state else None,
-                    _approval_wf_state == WorkflowState.PLAN_READY,
+                    _approval_wf_state
+                    in (WorkflowState.PLAN_READY, WorkflowState.APPROVED),
                 )
-                if _approval_wf_state == WorkflowState.PLAN_READY:
+                if _approval_wf_state in (
+                    WorkflowState.PLAN_READY,
+                    WorkflowState.APPROVED,
+                ):
                     _unified = await self._classify_intent(
                         request,
                         tenant_config,
@@ -1668,15 +1814,27 @@ class JourneyBuilderService:
 
                 approval_intent: str | None = None
                 _approve_and_execute = False
+                _review_requested = False
                 if _unified is not None:
-                    if _unified.intent == "approve_and_execute":
-                        # Approve now, then fall through to execution guard
-                        approval_intent = "approve"
-                        _approve_and_execute = True
-                    elif _unified.is_approve:
-                        approval_intent = "approve"
-                    elif _unified.is_modify:
+                    if (
+                        _approval_wf_state == WorkflowState.APPROVED
+                        and _unified.is_modify
+                    ):
+                        # APPROVED workflows only enter the approval handler for
+                        # modify/replan — execute and review are handled by the
+                        # EXEC GUARD and LLM fallback respectively.
                         approval_intent = "request_changes"
+                    elif _approval_wf_state == WorkflowState.PLAN_READY:
+                        if _unified.intent == "approve_and_execute":
+                            # Approve now, then fall through to execution guard
+                            approval_intent = "approve"
+                            _approve_and_execute = True
+                        elif _unified.is_approve:
+                            approval_intent = "approve"
+                        elif _unified.is_modify:
+                            approval_intent = "request_changes"
+                        # review intent: do NOT set approval_intent — let it
+                        # fall through to the LLM which handles the review flow.
                 logger.info(
                     "\n############################################# APPROVAL DECISION ##########################################\n"
                     "  unified_intent=%s  |  approval_intent=%s  |  approve_and_execute=%s\n"
@@ -1797,11 +1955,17 @@ class JourneyBuilderService:
                                         payload_json = json.dumps(execution_payload)
                                         payload_comment = f"\n\n<!-- EXECUTION_PAYLOAD ```json\n{payload_json}\n``` -->"
 
+                                    # Embed workflow_id marker so future turns can
+                                    # recover it even if older messages are truncated.
+                                    wf_id_marker = (
+                                        f"\n<!-- workflow_id: `{workflow_id}` -->"
+                                    )
+
                                     reply_text = (
                                         f"Your plan has been approved! "
                                         f"Would you like to review step by step, execute the plan, "
                                         f"or do you have any final amendments? "
-                                        f"{payload_comment}"
+                                        f"{payload_comment}{wf_id_marker}"
                                     )
                             else:  # request_changes
                                 wf = _state_dict_to_workflow(
@@ -1812,7 +1976,10 @@ class JourneyBuilderService:
                                     ),
                                     journey_id=workflow_id,
                                 )
-                                if wf.state == WorkflowState.PLAN_READY:
+                                if wf.state in (
+                                    WorkflowState.PLAN_READY,
+                                    WorkflowState.APPROVED,
+                                ):
                                     await _planning_svc.reject_plan(
                                         tenant_id=_planning_tenant_id,
                                         journey_id=workflow_id,
@@ -1984,9 +2151,13 @@ class JourneyBuilderService:
                                 "→ EXECUTOR (will execute)"
                                 if _exec_unified.is_execute
                                 else (
-                                    "→ NEW JOURNEY (clearing stale workflow, falling through to LLM)"
-                                    if _exec_unified.intent == "new_journey"
-                                    else "→ SKIP (not execution intent)"
+                                    "→ REVIEW (step-by-step review)"
+                                    if _exec_unified.intent == "review"
+                                    else (
+                                        "→ NEW JOURNEY (clearing stale workflow, falling through to LLM)"
+                                        if _exec_unified.intent == "new_journey"
+                                        else "→ SKIP (not execution intent)"
+                                    )
                                 )
                             ),
                         )
@@ -2006,6 +2177,7 @@ class JourneyBuilderService:
                             _guard_wf_state = None
                             _prefetch_wf_id = None
                             _prefetch_wf_state = None
+                        # For 'review' intent, do NOT intercept—let it fall through to LLM (journey_builder.md will handle review flow)
                         elif _exec_unified.is_execute:
                             # Auto-approve PLAN_READY workflows when user
                             # expresses execution intent directly (e.g.
@@ -2348,11 +2520,18 @@ class JourneyBuilderService:
                     if _m.role == "user" and _m.content:
                         _last_user_text = _m.content.strip()
                         break
-                _is_new_goal = await ConversationIntentDetector.is_new_journey_goal(
-                    _last_user_text,
-                    tenant_config=tenant_config,
-                    messages=request.messages,
-                )
+                # Fast-path: no existing workflow means this is always a new journey.
+                # Skip the LLM call entirely — the result is only used to clear
+                # _guard_wf_id (already None) and to gate the fallback guard block
+                # (also gated by _fallback_wf_id which is None).
+                if _guard_wf_id is None:
+                    _is_new_goal = True
+                else:
+                    _is_new_goal = await ConversationIntentDetector.is_new_journey_goal(
+                        _last_user_text,
+                        tenant_config=tenant_config,
+                        messages=request.messages,
+                    )
 
                 # When a new journey is detected, clear stale workflow
                 # references so the LLM creates a fresh workflow downstream.
@@ -2369,7 +2548,7 @@ class JourneyBuilderService:
                         _guard_wf_state = None
 
                 _fallback_wf_id = _guard_wf_id
-                if _fallback_wf_id and not _is_new_goal:
+                if _fallback_wf_id and not _is_new_goal and not _replan_mode:
                     _fallback_guard_state = _guard_wf_state
                     if _fallback_guard_state is None:
                         try:
@@ -2387,9 +2566,30 @@ class JourneyBuilderService:
                                 _fallback_wf_id,
                                 _fb_fetch_err,
                             )
-                    if _fallback_guard_state in (
-                        WorkflowState.APPROVED,
-                        WorkflowState.PLAN_READY,
+                    # Always classify intent if not already done
+                    _last_intent = None
+                    if _unified is not None:
+                        _last_intent = _unified.intent
+                    else:
+                        # Call classify_intent if not already called
+                        _classify_result = await self._classify_intent(
+                            request,
+                            tenant_config,
+                            workflow_state=(
+                                _fallback_guard_state.value
+                                if _fallback_guard_state
+                                else None
+                            ),
+                        )
+                        _last_intent = _classify_result.intent
+                    # If the last intent is 'review', do not block LLM
+                    if (
+                        _fallback_guard_state
+                        in (
+                            WorkflowState.APPROVED,
+                            WorkflowState.PLAN_READY,
+                        )
+                        and _last_intent != "review"
                     ):
                         logger.warning(
                             "\n############################################# FALLBACK GUARD BLOCKED ###################################\n"
@@ -2402,14 +2602,24 @@ class JourneyBuilderService:
                             _is_new_goal,
                             _fallback_wf_id,
                         )
-                        clarify_msg = (
-                            "Your plan is approved and ready. "
-                            "Please let me know what you'd like to do:\n\n"
-                            "1. **Execute the plan** — start running all steps\n"
-                            "2. **Review step by step** — walk through each step before execution\n"
-                            "3. **Make amendments** — modify or adjust the plan\n\n"
-                            "Just say 'execute', 'review', or describe your changes."
-                        )
+                        if _fallback_guard_state == WorkflowState.PLAN_READY:
+                            clarify_msg = (
+                                "Your plan is ready for approval. "
+                                "Please let me know what you'd like to do:\n\n"
+                                "1. **Execute the plan** — start running all steps\n"
+                                "2. **Review step by step** — walk through each step before execution\n"
+                                "3. **Make amendments** — modify or adjust the plan\n\n"
+                                "Just say 'execute', 'review', or describe your changes."
+                            )
+                        else:  # APPROVED
+                            clarify_msg = (
+                                "Your plan is approved and ready. "
+                                "Please let me know what you'd like to do:\n\n"
+                                "1. **Execute the plan** — start running all steps\n"
+                                "2. **Review step by step** — walk through each step before execution\n\n"
+                                "3. **Make amendments** — modify or adjust the plan\n\n"
+                                "Just say 'execute' or 'review'."
+                            )
                         yield f"data: {json.dumps({'type': 'content', 'content': clarify_msg})}\n\n"
                         yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=False, task_name='planning', task_response='awaiting_clarification', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(clarify_msg)))}\n\n"
                         yield "data: [DONE]\n\n"
@@ -2702,12 +2912,28 @@ class JourneyBuilderService:
                     _journey_phase == JourneyPhase.REFINED_JOURNEY
                     and _locked_source == "LLM"
                 )
+                # ── Plan-already-exists guard ─────────────────────────────
+                # When workflow state is APPROVED or PLAN_READY the plan has
+                # already been generated.  Retrieval (especially Method1) adds
+                # ~10 s of latency and is unnecessary for review / approval
+                # interactions that don't modify the plan.
+                _skip_retrieval_plan_exists = wf is not None and wf.state in (
+                    WorkflowState.APPROVED,
+                    WorkflowState.PLAN_READY,
+                )
                 if _skip_retrieval_for_llm_source:
                     logger.info(
                         "[CONTEXT_BUILDER_FLOW] SKIPPING retrieval — journey_source "
                         "is LLM for wf_id=%s, phase=%s. LLM will refine its own draft.",
                         wf.id,
                         _journey_phase.value,
+                    )
+                elif _skip_retrieval_plan_exists:
+                    logger.info(
+                        "[CONTEXT_BUILDER_FLOW] SKIPPING retrieval — wf_state=%s "
+                        "for wf_id=%s, plan already exists. No Method1 needed.",
+                        wf.state.value,
+                        wf.id,
                     )
                 else:
                     _context_result = await self._retrieve_and_inject_journey_context(
@@ -2777,7 +3003,7 @@ class JourneyBuilderService:
                         request.model,
                     )
 
-                self._inject_passthrough_prompt(request)
+                await self._detect_and_inject_prompt(request, tenant_config)
 
                 # Stream LLM response through StreamResponseBuilder.
                 # Re-planning (inline plan modification) disables MCP tools: the LLM
@@ -3249,23 +3475,36 @@ class JourneyBuilderService:
                     and _context_result.has_sa_plan
                     and _context_result.condensed_sa_plan
                 ):
-                    if _plan_steps_current is not None:
-                        logger.info(
-                            "[PLANNING] Pre-synthesized plan override: "
-                            "replacing LLM's %d steps with %d condensed steps",
-                            len(_plan_steps_current),
-                            len(_context_result.condensed_sa_plan),
-                        )
-                    else:
+                    if _plan_steps_current is None:
+                        # LLM produced no plan (stream failure) — rescue with condensed plan.
                         logger.info(
                             "[PLANNING] Pre-synthesized plan rescue: "
                             "LLM produced no plan, using %d condensed steps",
                             len(_context_result.condensed_sa_plan),
                         )
-                    _plan_steps_current = list(_context_result.condensed_sa_plan)
+                        _plan_steps_current = list(_context_result.condensed_sa_plan)
+                    else:
+                        # LLM produced a plan that was already validated/corrected by
+                        # the buffer step above — use those steps so the execution
+                        # payload matches exactly what the user sees in the stream.
+                        logger.info(
+                            "[PLANNING] Pre-synthesized plan: using LLM's %d buffered "
+                            "steps for payload (condensed plan had %d) — stream and "
+                            "payload will be consistent",
+                            len(_plan_steps_current),
+                            len(_context_result.condensed_sa_plan),
+                        )
 
                 _has_context_form = (
-                    self._extract_context_gathering(_full_content) is not None
+                    self._extract_context_gathering(
+                        _full_content,
+                        suppress_repo_questions=getattr(
+                            request, "active_skill", None
+                        ) == "itsm_engineering",
+                        suppress_system_questions=getattr(
+                            request, "active_skill", None
+                        ) == "itsm_engineering",
+                    ) is not None
                 )
                 # For pre-synthesized plan rescue (LLM stream failure), treat
                 # the rescued plan as a valid draft even without a context form.
@@ -3287,7 +3526,11 @@ class JourneyBuilderService:
                         content=_full_content,
                     )
 
-                if wf.state == WorkflowState.THINKING:
+                if (
+                    wf.state == WorkflowState.THINKING
+                    or _replan_mode
+                    or _plan_steps_current
+                ):
                     if _plan_steps_current and (
                         _has_context_form or _is_presynth_rescue
                     ):
@@ -3593,8 +3836,8 @@ class JourneyBuilderService:
                 )
             request.model = chosen_model
 
-            # Inject MCP passthrough prompt for Journey Builder
-            self._inject_passthrough_prompt(request)
+            # Detect skill via LLM and inject system prompt
+            await self._detect_and_inject_prompt(request, tenant_config)
 
             logger.info(
                 f"Streaming chat for tenant: {tenant_id}, model: {request.model}, "
@@ -3821,7 +4064,10 @@ class JourneyBuilderService:
                     async def run_parsing():
                         try:
                             result = await self._parse_workflow_plan_from_content(
-                                content, tenant_id, on_parsing_event=on_parsing_event
+                                content,
+                                tenant_id,
+                                on_parsing_event=on_parsing_event,
+                                active_skill=getattr(request, "active_skill", None),
                             )
                             await parsing_event_queue.put({"_DONE_": True})  # Sentinel
                             return result
@@ -3928,6 +4174,7 @@ class JourneyBuilderService:
                     request.model,
                     chat_id=request.chat_id,
                     conversation_messages=request.messages,  # ✅ Pass conversation for stateless step tracking
+                    active_skill=getattr(request, "active_skill", None),
                 ):
                     yield chunk
 
@@ -4313,9 +4560,15 @@ class JourneyBuilderService:
         """Detect if the LLM output looks like a structured plan with phases/steps."""
         return self._plan_parser.try_extract_plan_steps(content)
 
-    def _extract_context_gathering(self, content: str) -> dict | None:
+    def _extract_context_gathering(
+        self, content: str, *, suppress_repo_questions: bool = False,
+        suppress_system_questions: bool = False,
+    ) -> dict | None:
         """Extract CONTEXT_GATHERING form metadata from LLM response content."""
-        return self._form_extractor.extract_context_gathering(content)
+        return self._form_extractor.extract_context_gathering(
+            content, suppress_repo_questions=suppress_repo_questions,
+            suppress_system_questions=suppress_system_questions,
+        )
 
     def _extract_step_refining(self, content: str) -> dict | None:
         """Extract STEP_REFINING form metadata from LLM response content."""
@@ -4478,10 +4731,11 @@ class JourneyBuilderService:
         content: str,
         tenant_id: str,
         on_parsing_event: Callable[[str, dict], Awaitable[None]] | None = None,
+        active_skill: str | None = None,
     ) -> dict | None:
         """Parse LLM text to detect a workflow plan and assign agents."""
         return await self._plan_parser.parse_workflow_plan_from_content(
-            content, tenant_id, on_parsing_event
+            content, tenant_id, on_parsing_event, active_skill=active_skill
         )
 
     def _construct_narrative_with_real_agents(
@@ -4515,6 +4769,7 @@ class JourneyBuilderService:
         model: str,
         chat_id: str | None = None,
         conversation_messages: list | None = None,
+        active_skill: str | None = None,
     ) -> AsyncIterator[str]:
         """
         Convert a ChatCompletionResponse to SSE stream chunks
@@ -4864,7 +5119,12 @@ class JourneyBuilderService:
 
         # ── Step 4: Check for CONTEXT_GATHERING form metadata and emit as separate event ──
         if content:
-            context_gathering_event = self._extract_context_gathering(content)
+            _suppress_repo = active_skill == "itsm_engineering"
+            _suppress_system = active_skill == "itsm_engineering"
+            context_gathering_event = self._extract_context_gathering(
+                content, suppress_repo_questions=_suppress_repo,
+                suppress_system_questions=_suppress_system,
+            )
             if context_gathering_event:
                 yield f"data: {json.dumps(context_gathering_event)}\n\n"
                 logger.info("Emitted context_gathering event with form fields")

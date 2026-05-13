@@ -108,3 +108,18 @@ class JourneyStoreService:
             journey_id=journey_id,
             step_id=step_id,
         )
+
+    async def update_step_output(
+        self,
+        tenant_id: str,
+        journey_id: str,
+        step_id: str,
+        output: str,
+    ) -> None:
+        """Update a completed step's output text in Temporal workflows."""
+        await self._client.update_step_output(
+            tenant_id=tenant_id,
+            journey_id=journey_id,
+            step_id=step_id,
+            output=output,
+        )

@@ -39,6 +39,7 @@ def _record_to_agent(record) -> AgentRegistry:
     return AgentRegistry(
         # Core Identity
         agent_id=record.agent_id,
+        tenant_id=record.tenant_id,
         agent_name=record.agent_name,
         display_name=record.display_name,
         agent_type=record.agent_type,
@@ -162,6 +163,71 @@ class AgentRegistryRepository:
                     return None
         logger.warning(f"Agent not found in mock data: {agent_id}")
         return None
+
+    def get_agents_by_tenant(
+        self, tenant_id: str, active_only: bool = True
+    ) -> List[AgentRegistry]:
+        """
+        Get all agents for a specific tenant
+
+        Args:
+            tenant_id: Tenant identifier
+            active_only: If True, return only active agents
+
+        Returns:
+            List of AgentRegistry objects for the tenant
+        """
+        if self._mock_mode:
+            return self._mock_get_agents_by_tenant(tenant_id, active_only)
+        db = self._get_session()
+        try:
+            from tenantconfig.database import AgentRegistryTable
+
+            query = db.query(AgentRegistryTable).filter(
+                AgentRegistryTable.tenant_id == tenant_id
+            )
+
+            if active_only:
+                query = query.filter(AgentRegistryTable.is_active == True)
+
+            query = query.filter(AgentRegistryTable.enabled == True)
+
+            agent_records = query.all()
+            agents = [_record_to_agent(record) for record in agent_records]
+
+            logger.info(
+                f"Retrieved {len(agents)} agents for tenant {tenant_id}"
+            )
+            return agents
+
+        except Exception as e:
+            logger.error(
+                f"Error reading agents by tenant: {str(e)}", exc_info=True
+            )
+            return []
+        finally:
+            db.close()
+
+    def _mock_get_agents_by_tenant(
+        self, tenant_id: str, active_only: bool = True
+    ) -> List[AgentRegistry]:
+        agents_data = self._load_agents_from_file()
+        agents = []
+        for data in agents_data:
+            if data.get("tenant_id") != tenant_id:
+                continue
+            if active_only and not data.get("is_active", True):
+                continue
+            if not data.get("enabled", True):
+                continue
+            try:
+                agents.append(_dict_to_agent(data))
+            except Exception as e:
+                logger.error(f"Error parsing mock agent: {e}")
+        logger.info(
+            f"Retrieved {len(agents)} agents for tenant {tenant_id} from mock file"
+        )
+        return agents
 
     def get_all_agents(self, active_only: bool = True) -> List[AgentRegistry]:
         """
@@ -357,6 +423,7 @@ class AgentRegistryRepository:
 
             agent_record = AgentRegistryTable(
                 agent_id=agent.agent_id,
+                tenant_id=agent.tenant_id,
                 agent_name=agent.agent_name,
                 display_name=agent.display_name,
                 agent_type=agent.agent_type,

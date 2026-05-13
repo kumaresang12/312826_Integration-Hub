@@ -171,37 +171,45 @@ class ExecutionServiceTemporalClient(TemporalClientWrapper):
         journey_id: str,
         step_id: str,
     ) -> dict[str, Any] | None:
-        """Query step results — tries execution workflow first, falls back to store."""
+        """Query step results — tries store workflow first, falls back to execution.
+
+        The store workflow is queried first because user edits (via
+        update_step_output) are persisted there.  Completed execution
+        workflows still serve queries with stale state and cannot receive
+        update signals.  During live execution the store won't have the
+        step yet, so we fall back to the execution workflow.
+        """
         from execution_service.executor.temporal.workflow import (
             JourneyExecutionWorkflow,
         )
 
         client = self._get_client()
 
-        # Try execution workflow first (has live results during/after execution)
-        exec_workflow_id = self._execution_workflow_id(tenant_id, journey_id)
+        # Try store workflow first (has user-edited outputs + synced results)
+        store_workflow_id = self._journey_workflow_id(tenant_id, journey_id)
         try:
-            handle = client.get_workflow_handle(exec_workflow_id)
-            all_results = await handle.query(JourneyExecutionWorkflow.get_step_results)
+            handle = client.get_workflow_handle(store_workflow_id)
+            all_results = await handle.query(JourneyStoreWorkflow.get_step_result)
             result = all_results.get(step_id)
             if result is not None:
                 return result
         except Exception as e:
             logger.debug(
+                f"Store workflow query failed for {store_workflow_id}/{step_id}: {e}"
+            )
+
+        # Fall back to execution workflow (has live results during active execution)
+        exec_workflow_id = self._execution_workflow_id(tenant_id, journey_id)
+        try:
+            handle = client.get_workflow_handle(exec_workflow_id)
+            all_results = await handle.query(JourneyExecutionWorkflow.get_step_results)
+            return all_results.get(step_id)
+        except Exception as e:
+            logger.debug(
                 f"Execution workflow query failed for {exec_workflow_id}/{step_id}: {e}"
             )
 
-        # Fall back to store workflow (has synced results after completion)
-        store_workflow_id = self._journey_workflow_id(tenant_id, journey_id)
-        try:
-            handle = client.get_workflow_handle(store_workflow_id)
-            all_results = await handle.query(JourneyStoreWorkflow.get_step_result)
-            return all_results.get(step_id)
-        except Exception as e:
-            logger.warning(
-                f"Failed to query step result for {store_workflow_id}/{step_id}: {e}"
-            )
-            raise
+        return None
 
     async def get_all_step_results(
         self,
@@ -267,17 +275,43 @@ class ExecutionServiceTemporalClient(TemporalClientWrapper):
             f"task_queue={task_queue}, steps={len(plan_dict.get('steps', []))}"
         )
 
-        await client.start_workflow(
+        # Fetch prior step results from the store workflow so the new
+        # execution workflow can use them as previous_results context.
+        # This enables manual step-by-step execution where each step runs
+        # in a fresh workflow but needs outputs from previously completed steps.
+        prior_step_results: dict[str, dict[str, Any]] = {}
+        store_workflow_id = self._journey_workflow_id(tenant_id, journey_id)
+        try:
+            store_handle = client.get_workflow_handle(store_workflow_id)
+            prior_step_results = await store_handle.query(
+                JourneyStoreWorkflow.get_step_result
+            )
+        except Exception as e:
+            logger.debug(f"Could not load prior step results from store: {e}")
+
+        logger.info(
+            f"[EXEC] Prior step results loaded from store: "
+            f"{len(prior_step_results)} steps ({list(prior_step_results.keys())})"
+        )
+
+        exec_handle = await client.start_workflow(
             JourneyExecutionWorkflow.run,
-            args=[plan_dict, tenant_id, execution_id, step_selection, presigned_url],
+            args=[
+                plan_dict,
+                tenant_id,
+                execution_id,
+                step_selection,
+                presigned_url,
+                prior_step_results,
+            ],
             id=exec_workflow_id,
             task_queue=task_queue,
             id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE,
             id_conflict_policy=WorkflowIDConflictPolicy.TERMINATE_EXISTING,
         )
+        exec_run_id = exec_handle.run_id
 
         # Link execution to the store workflow
-        store_workflow_id = self._journey_workflow_id(tenant_id, journey_id)
         try:
             store_handle = client.get_workflow_handle(store_workflow_id)
             await store_handle.signal(
@@ -287,31 +321,37 @@ class ExecutionServiceTemporalClient(TemporalClientWrapper):
         except Exception as e:
             logger.warning(f"Failed to link execution to store: {e}")
 
-        logger.info(f"Execution workflow started: {exec_workflow_id}")
-        return exec_workflow_id
+        logger.info(
+            f"Execution workflow started: {exec_workflow_id} run_id={exec_run_id}"
+        )
+        return exec_workflow_id, exec_run_id
 
-    async def query_execution_events(self, workflow_id: str) -> list[dict[str, Any]]:
+    async def query_execution_events(
+        self, workflow_id: str, run_id: str | None = None
+    ) -> list[dict[str, Any]]:
         """Query execution workflow for accumulated step events."""
         from execution_service.executor.temporal.workflow import (
             JourneyExecutionWorkflow,
         )
 
         client = self._get_client()
-        handle = client.get_workflow_handle(workflow_id)
+        handle = client.get_workflow_handle(workflow_id, run_id=run_id)
         try:
             return await handle.query(JourneyExecutionWorkflow.get_events)
         except Exception as e:
             logger.warning(f"Failed to query events for {workflow_id}: {e}")
             return []
 
-    async def query_execution_status(self, workflow_id: str) -> dict[str, Any]:
+    async def query_execution_status(
+        self, workflow_id: str, run_id: str | None = None
+    ) -> dict[str, Any]:
         """Query execution workflow for current status."""
         from execution_service.executor.temporal.workflow import (
             JourneyExecutionWorkflow,
         )
 
         client = self._get_client()
-        handle = client.get_workflow_handle(workflow_id)
+        handle = client.get_workflow_handle(workflow_id, run_id=run_id)
         try:
             return await handle.query(JourneyExecutionWorkflow.get_status)
         except Exception as e:
@@ -394,7 +434,9 @@ class ExecutionServiceTemporalClient(TemporalClientWrapper):
                         "step_description", m.get("description", "")
                     ),
                     "phase": m.get("phase", ""),
+                    "phase_description": m.get("phase_description", ""),
                     "sub_phase": m.get("SubPhase") or m.get("sub_phase", ""),
+                    "sub_phase_description": m.get("sub_phase_description", ""),
                     "primaryAgent": m.get("primaryAgent")
                     or m.get("agentMetadata")
                     or {},
@@ -475,7 +517,7 @@ class ExecutionServiceTemporalClient(TemporalClientWrapper):
         logger.info(f"Synced execution state to store: {workflow_id} -> {state}")
 
     async def query_execution_step_results(
-        self, workflow_id: str
+        self, workflow_id: str, run_id: str | None = None
     ) -> dict[str, dict[str, Any]]:
         """Query execution workflow for all step result dicts."""
         from execution_service.executor.temporal.workflow import (
@@ -483,7 +525,7 @@ class ExecutionServiceTemporalClient(TemporalClientWrapper):
         )
 
         client = self._get_client()
-        handle = client.get_workflow_handle(workflow_id)
+        handle = client.get_workflow_handle(workflow_id, run_id=run_id)
         try:
             return await handle.query(JourneyExecutionWorkflow.get_step_results)
         except Exception as e:
@@ -504,6 +546,53 @@ class ExecutionServiceTemporalClient(TemporalClientWrapper):
             result_with_id = {"step_id": step_id, **result}
             await handle.signal(JourneyStoreWorkflow.report_step_result, result_with_id)
         logger.info(f"Synced {len(step_results)} step results to store: {workflow_id}")
+
+    async def update_step_output(
+        self,
+        tenant_id: str,
+        journey_id: str,
+        step_id: str,
+        output: str,
+    ) -> None:
+        """Update a completed step's output in both execution and store workflows.
+
+        Signals the execution workflow first (for live downstream context),
+        then the store workflow (for durable persistence). The execution
+        workflow signal may fail if the workflow already completed — that is
+        acceptable since the store workflow is the source of truth for future
+        re-executions.
+        """
+        payload = {"step_id": step_id, "output": output}
+
+        # Signal execution workflow (best-effort — may already be closed)
+        exec_workflow_id = self._execution_workflow_id(tenant_id, journey_id)
+        try:
+            from execution_service.executor.temporal.workflow import (
+                JourneyExecutionWorkflow,
+            )
+
+            client = self._get_client()
+            handle = client.get_workflow_handle(exec_workflow_id)
+            await handle.signal(
+                JourneyExecutionWorkflow.update_step_output_signal, payload
+            )
+            logger.info(
+                f"Step output updated in execution workflow: {exec_workflow_id}/{step_id}"
+            )
+        except Exception as e:
+            logger.debug(
+                f"Could not signal execution workflow {exec_workflow_id} "
+                f"(may be completed): {e}"
+            )
+
+        # Signal store workflow (durable persistence)
+        store_workflow_id = self._journey_workflow_id(tenant_id, journey_id)
+        client = self._get_client()
+        handle = client.get_workflow_handle(store_workflow_id)
+        await handle.signal(JourneyStoreWorkflow.update_step_output, payload)
+        logger.info(
+            f"Step output updated in store workflow: {store_workflow_id}/{step_id}"
+        )
 
     async def complete_planning(
         self,

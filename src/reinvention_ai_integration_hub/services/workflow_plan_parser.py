@@ -194,6 +194,7 @@ class WorkflowPlanParser:
         if json_block_match:
             try:
                 steps_array = json.loads(json_block_match.group(1))
+                self._sanitize_steps_array(steps_array)
                 return steps_array, "json_block"
             except json.JSONDecodeError:
                 pass
@@ -203,11 +204,76 @@ class WorkflowPlanParser:
         if bracket_match:
             try:
                 steps_array = json.loads(bracket_match.group(1))
+                self._sanitize_steps_array(steps_array)
                 return steps_array, "bare_json"
             except json.JSONDecodeError:
                 pass
 
         return None, None
+
+    # ── Field-value sanitization ────────────────────────────────────────
+    # LLMs occasionally leak markdown formatting (e.g. "**Phase 1: ...**",
+    # "** — Collect Ticket Details") from the human-readable plan into JSON
+    # field values. This produces broken matches like
+    #   { "phase": "**Phase 1: Ticket Discovery**",
+    #     "sub_phase": "** — Collect Ticket Details" }
+    # downstream. Strip these artifacts defensively before the payload is
+    # consumed by the matcher / plan builder.
+    _STRING_FIELDS_TO_SANITIZE = (
+        "Phase",
+        "PhaseDescription",
+        "SubPhase",
+        "SubPhaseDescription",
+        "Step Name",
+        "Description",
+        "phase",
+        "phase_description",
+        "sub_phase",
+        "sub_phase_description",
+        "step_name",
+        "stepName",
+        "step_description",
+        "stepDescription",
+    )
+
+    @staticmethod
+    def _sanitize_field_value(value: Any) -> Any:
+        """Strip stray markdown artifacts from a single string value."""
+        if not isinstance(value, str):
+            return value
+
+        cleaned = value
+        # Remove all bold markers anywhere in the string
+        cleaned = cleaned.replace("**", "")
+        # Trim whitespace before checking leading separator artifacts
+        cleaned = cleaned.strip()
+        # Strip leading separator artifacts like "— Foo", "– Foo", "- Foo",
+        # ": Foo" that are left over when an LLM splits a markdown bullet
+        cleaned = re.sub(r"^[\u2014\u2013\-:]+\s*", "", cleaned).strip()
+        # Trim trailing separator artifacts as well
+        cleaned = re.sub(r"\s*[\u2014\u2013\-:]+$", "", cleaned).strip()
+        return cleaned
+
+    @classmethod
+    def _sanitize_steps_array(cls, steps_array: Any) -> None:
+        """Mutate steps_array in-place, scrubbing markdown artifacts from string fields."""
+        if not isinstance(steps_array, list):
+            return
+        for step in steps_array:
+            if not isinstance(step, dict):
+                continue
+            for key in cls._STRING_FIELDS_TO_SANITIZE:
+                if key in step:
+                    original = step[key]
+                    cleaned = cls._sanitize_field_value(original)
+                    if cleaned != original:
+                        step[key] = cleaned
+                        logger.debug(
+                            "[PLAN_PARSER] Sanitized field '%s': %r -> %r",
+                            key,
+                            original,
+                            cleaned,
+                        )
 
     @staticmethod
     def _split_dependency_references(value: Any) -> list[str]:
@@ -284,19 +350,44 @@ class WorkflowPlanParser:
         subphase_order: dict[str, list[str]] = (
             {}
         )  # phase_name -> ordered subphase names
+        
+        # Store phase and sub-phase descriptions
+        phase_descriptions: dict[str, str] = {}  # phase_name -> phase_description
+        subphase_descriptions: dict[str, dict[str, str]] = {}  # phase_name -> { sub_phase_name -> sub_phase_description }
 
         for index, item in enumerate(steps_array, start=1):
             phase_name = str(item.get("Phase") or "Planning Steps").strip()
             sub_phase_name = str(item.get("SubPhase") or "").strip()
+            
+            # Extract phase and sub-phase descriptions
+            phase_desc = str(
+                item.get("PhaseDescription")
+                or item.get("phase_description")
+                or ""
+            ).strip() or None
+            sub_phase_desc = str(
+                item.get("SubPhaseDescription")
+                or item.get("sub_phase_description")
+                or ""
+            ).strip() or None
 
             if phase_name not in phases:
                 phases[phase_name] = {}
                 phase_order.append(phase_name)
                 subphase_order[phase_name] = []
+                subphase_descriptions[phase_name] = {}
+            
+            # Store phase description (first non-empty wins)
+            if phase_desc and phase_name not in phase_descriptions:
+                phase_descriptions[phase_name] = phase_desc
 
             if sub_phase_name not in phases[phase_name]:
                 phases[phase_name][sub_phase_name] = []
                 subphase_order[phase_name].append(sub_phase_name)
+            
+            # Store sub-phase description (first non-empty wins)
+            if sub_phase_desc and sub_phase_name not in subphase_descriptions[phase_name]:
+                subphase_descriptions[phase_name][sub_phase_name] = sub_phase_desc
 
             step_number = item.get("Step No.") or item.get("step_number")
             if step_number is not None:
@@ -375,10 +466,18 @@ class WorkflowPlanParser:
                         sn, phase_name, first_step_name
                     )
                     sub_phases.append(
-                        PlanSubPhase(sub_phase_name=resolved_sn, steps=sp_steps)
+                        PlanSubPhase(
+                            sub_phase_name=resolved_sn,
+                            sub_phase_description=subphase_descriptions.get(phase_name, {}).get(sn),
+                            steps=sp_steps,
+                        )
                     )
                 plan_phases.append(
-                    PlanPhase(phase_name=phase_name, sub_phases=sub_phases)
+                    PlanPhase(
+                        phase_name=phase_name,
+                        phase_description=phase_descriptions.get(phase_name),
+                        sub_phases=sub_phases,
+                    )
                 )
             else:
                 # No named sub-phases — use first step name as SubPhase
@@ -387,11 +486,13 @@ class WorkflowPlanParser:
                 plan_phases.append(
                     PlanPhase(
                         phase_name=phase_name,
+                        phase_description=phase_descriptions.get(phase_name),
                         sub_phases=[
                             PlanSubPhase(
                                 sub_phase_name=_resolve_subphase_name(
                                     "", phase_name, first_step_name
                                 ),
+                                sub_phase_description=subphase_descriptions.get(phase_name, {}).get(""),
                                 steps=flat_steps,
                             )
                         ],
@@ -510,11 +611,13 @@ class WorkflowPlanParser:
                             steps_array.append(
                                 {
                                     "Phase": phase.phase_name,
+                                    "PhaseDescription": phase.phase_description or "",
                                     "SubPhase": _resolve_subphase_name(
                                         sub_phase.sub_phase_name,
                                         phase.phase_name,
                                         task.step_name,
                                     ),
+                                    "SubPhaseDescription": sub_phase.sub_phase_description or "",
                                     "Step No.": task.step_number
                                     or f"Step: {step_counter}",
                                     "Step Name": task.step_name,
@@ -531,9 +634,11 @@ class WorkflowPlanParser:
                         steps_array.append(
                             {
                                 "Phase": phase.phase_name,
+                                "PhaseDescription": phase.phase_description or "",
                                 "SubPhase": _resolve_subphase_name(
                                     "", phase.phase_name, task.step_name
                                 ),
+                                "SubPhaseDescription": "",
                                 "Step No.": task.step_number or f"Step: {step_counter}",
                                 "Step Name": task.step_name,
                                 "Description": task.step_description or task.step_name,
@@ -595,9 +700,17 @@ class WorkflowPlanParser:
                             steps.append(
                                 {
                                     "Phase": item.get("Phase", "Planning Steps"),
+                                    "PhaseDescription": item.get(
+                                        "PhaseDescription",
+                                        item.get("phase_description"),
+                                    ),
                                     "SubPhase": item.get(
                                         "SubPhase",
                                         item.get("sub_phase", ""),
+                                    ),
+                                    "SubPhaseDescription": item.get(
+                                        "SubPhaseDescription",
+                                        item.get("sub_phase_description"),
                                     ),
                                     "Step No.": item.get(
                                         "Step No.",
@@ -623,6 +736,7 @@ class WorkflowPlanParser:
                                 }
                             )
                         if steps:
+                            self._sanitize_steps_array(steps)
                             logger.info(
                                 f"[PLAN_DETECT] Extracted {len(steps)} steps from JSON block"
                             )
@@ -659,6 +773,9 @@ class WorkflowPlanParser:
                         steps.append(
                             {
                                 "Phase": current_phase,
+                                "PhaseDescription": "",
+                                "SubPhase": "",
+                                "SubPhaseDescription": "",
                                 "Step No.": f"Step: {step_num}",
                                 "Step Name": name,
                                 "Description": name,
@@ -667,6 +784,7 @@ class WorkflowPlanParser:
                             }
                         )
             if steps:
+                self._sanitize_steps_array(steps)
                 logger.info(f"[PLAN_DETECT] Extracted {len(steps)} steps from markdown")
                 return steps
 
@@ -677,17 +795,15 @@ class WorkflowPlanParser:
         content: str,
         tenant_id: str,
         on_parsing_event: Callable[[str, dict], Awaitable[None]] | None = None,
+        active_skill: str | None = None,
     ) -> dict | None:
         """
         Parse the LLM's text content to detect a workflow plan and use WorkflowMatchingService
         to assign agents based on hybrid LLM+A2A capability matching.
 
-        This method:
-        1. Extracts the workflow steps JSON from LLM content
-        2. (Optional) Emits event "workflow_parsed" after extraction
-        3. Passes them to WorkflowMatchingService for real agent matching
-        4. (Optional) Emits event "agents_matched" after matching
-        5. Returns proper agent assignments from agent_registry
+        ``active_skill`` (when supplied — e.g. ``"itsm_engineering"``) is
+        forwarded to the matching service so it can apply skill-specific
+        overrides such as pinning every step to the ITSM A2A orchestrator.
         """
         if not content:
             return None
@@ -920,6 +1036,7 @@ class WorkflowPlanParser:
                 workflow_payload=steps_array,
                 tenant_id=tenant_id,
                 model_name=os.getenv("CHAT_MODEL", "gpt-5-mini"),
+                active_skill=active_skill,
             )
 
             matches = execution_payload.get("matches", [])
@@ -1072,6 +1189,9 @@ class WorkflowPlanParser:
             step_data = {
                 "Step No.": step_no,
                 "Phase": original_step.get("Phase", match.get("phase", "")),
+                "PhaseDescription": original_step.get("PhaseDescription", match.get("phase_description", "")),
+                "SubPhase": original_step.get("SubPhase", match.get("sub_phase", "")),
+                "SubPhaseDescription": original_step.get("SubPhaseDescription", match.get("sub_phase_description", "")),
                 "Step Name": match.get("stepName", original_step.get("Step Name", "")),
                 "Description": match.get(
                     "stepDescription", original_step.get("Description", "")
@@ -1324,7 +1444,10 @@ class WorkflowPlanParser:
             return context_event
 
         workflow_step = {
-            "Phase": "execution",
+            "Phase": context_event.get("phase", "execution"),
+            "PhaseDescription": context_event.get("phase_description", ""),
+            "SubPhase": context_event.get("sub_phase", ""),
+            "SubPhaseDescription": context_event.get("sub_phase_description", ""),
             "Step No.": f"Step: {step_num}",
             "Step Name": context_event.get("step_name", ""),
             "Description": context_event.get("step_description", ""),

@@ -90,6 +90,7 @@ class A2AJsonRpcError(A2ACallerError):
 # Layer 1 — Discovery
 # ─────────────────────────────────────────────────────────────────────────────
 
+
 async def fetch_agent_card(
     agent_base_url: str,
     *,
@@ -128,8 +129,7 @@ async def fetch_agent_card(
                 continue
 
         raise A2ACardResolutionError(
-            f"Could not fetch agent card from {base} "
-            f"(tried {', '.join(paths)})"
+            f"Could not fetch agent card from {base} " f"(tried {', '.join(paths)})"
         )
     finally:
         if own_client:
@@ -140,6 +140,7 @@ async def fetch_agent_card(
 # Layer 2 — Generic JSON-RPC 2.0 Envelope
 # ─────────────────────────────────────────────────────────────────────────────
 
+
 async def call_a2a_jsonrpc(
     agent_base_url: str,
     method: str,
@@ -147,7 +148,7 @@ async def call_a2a_jsonrpc(
     *,
     headers: Optional[Dict[str, str]] = None,
     client: Optional[httpx.AsyncClient] = None,
-    timeout: float = 300.0,
+    timeout: float = 620.0,
 ) -> Any:
     """Send a JSON-RPC 2.0 request to an A2A agent and return ``result``.
 
@@ -183,9 +184,7 @@ async def call_a2a_jsonrpc(
         client = httpx.AsyncClient(timeout=timeout)
 
     try:
-        logger.info(
-            f"[A2A-RPC] POST {url} method={method} id={rpc_id}"
-        )
+        logger.info(f"[A2A-RPC] POST {url} method={method} id={rpc_id}")
         logger.debug(f"[A2A-RPC] Payload: {json.dumps(payload, default=str)}")
 
         resp = await client.post(url, json=payload, headers=request_headers)
@@ -212,6 +211,7 @@ async def call_a2a_jsonrpc(
 # ─────────────────────────────────────────────────────────────────────────────
 # Layer 3 — Schema-Aware Message Builder
 # ─────────────────────────────────────────────────────────────────────────────
+
 
 def _resolve_skill(
     card: Dict[str, Any],
@@ -314,7 +314,7 @@ class A2ACaller:
 
     def __init__(
         self,
-        timeout: float = 300.0,
+        timeout: float = 620.0,
         card_timeout: float = 15.0,
         headers: Optional[Dict[str, str]] = None,
         method: str = DEFAULT_A2A_METHOD,
@@ -326,9 +326,7 @@ class A2ACaller:
 
     async def discover(self, agent_base_url: str) -> Dict[str, Any]:
         """Layer 1 — Fetch and return the agent card."""
-        return await fetch_agent_card(
-            agent_base_url, timeout=self.card_timeout
-        )
+        return await fetch_agent_card(agent_base_url, timeout=self.card_timeout)
 
     async def call_rpc(
         self,

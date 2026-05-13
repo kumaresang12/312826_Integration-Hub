@@ -26,6 +26,30 @@ from pathlib import Path
 from typing import Any
 
 import requests
+import threading
+
+# Thread-local HTTP sessions — each executor thread gets its own Session.
+# Connection: close is set on the session so urllib3 never pools/reuses TCP
+# connections.  This eliminates the stale-connection RST (errno 104) that
+# occurs when an ALB closes an idle keep-alive socket while urllib3 still
+# considers it open.  The trade-off is one TCP handshake per agent call,
+# which is acceptable given the long per-step timeouts (up to 620 s).
+_thread_local = threading.local()
+
+
+def _get_session() -> requests.Session:
+    """Return the per-thread requests.Session, creating it on first use.
+
+    ``Connection: close`` instructs both urllib3 and the remote ALB to
+    close the socket after each response, preventing stale-connection
+    errors on subsequent requests.
+    """
+    if not hasattr(_thread_local, "session"):
+        session = requests.Session()
+        session.headers.update({"Connection": "close"})
+        _thread_local.session = session
+    return _thread_local.session
+
 
 # Import executor domain models
 from .hitl_detector import HITLDetector, HITLScenario
@@ -604,7 +628,7 @@ class ExecuteStepActivity(Activity):
         self,
         context: StepContext,
         hitl_ctx: dict,
-        timeout_seconds: float = 300.0,
+        timeout_seconds: float = 620.0,
     ):
         """
         Emit a HITL pause SSE event and wait for a human response.
@@ -783,6 +807,10 @@ class ExecuteStepActivity(Activity):
                 prop["description"] = field_spec["description"]
             if field_spec.get("enum"):
                 prop["enum"] = field_spec["enum"]
+            if "default" in field_spec:
+                prop["default"] = field_spec["default"]
+            if field_spec.get("properties"):
+                prop["properties"] = field_spec["properties"]
             properties[field_name] = prop
             if field_spec.get("required"):
                 required.append(field_name)
@@ -1346,6 +1374,25 @@ class ExecuteStepActivity(Activity):
                     f"{agent.agent_id}: {exc}. Using deterministic fallback."
                 )
 
+        # ── Append schema defaults for any still-unfilled required fields ──
+        # After LLM extraction + HITL, some required fields may still be
+        # missing (e.g. HITL raised in Temporal path).  Fill them from
+        # input_schema defaults WITHOUT overwriting LLM-matched values.
+        if base_data and input_schema:
+            _defaults_filled: list[str] = []
+            for _fname, _fspec in input_schema.items():
+                if _fname in base_data:
+                    continue
+                _spec = _fspec if isinstance(_fspec, dict) else {}
+                if "default" in _spec:
+                    base_data[_fname] = _spec["default"]
+                    _defaults_filled.append(_fname)
+            if _defaults_filled:
+                logger.info(
+                    f"[PAYLOAD] Appended {len(_defaults_filled)} schema "
+                    f"default(s): {_defaults_filled}"
+                )
+
         # ── Deterministic fallback ───────────────────────────────────────
         # Fires when: (a) LLM returned empty arguments, (b) LLM call failed,
         # or (c) agent has no input_schema (legacy).
@@ -1356,20 +1403,77 @@ class ExecuteStepActivity(Activity):
                     if prev.status == ExecutionStatus.SUCCESS and prev.output_data:
                         dep_data.update(prev.output_data)
 
+            def _fuzzy_dep_match(field: str, data: dict) -> tuple[bool, Any]:
+                """
+                Try to resolve *field* from *data* using naming-convention
+                matching when an exact key is absent.
+
+                Matching order (first wins):
+                1. Exact key match.
+                2. The field name stripped of common prefixes/suffixes
+                   (e.g. ``build_s3_path`` → ``s3_path``).
+                3. Any data key that is a suffix of the field name or vice-
+                   versa (e.g. ``s3_path`` matches ``build_s3_path``).
+                4. snake_case ↔ camelCase normalisation.
+                """
+                # 1. Exact
+                if field in data:
+                    return True, data[field]
+
+                # Normalise to lowercase-underscore for comparisons
+                def _normalise(s: str) -> str:
+                    import re as _re
+
+                    # camelCase → snake_case
+                    s = _re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", s).lower()
+                    return s
+
+                norm_field = _normalise(field)
+                norm_data = {_normalise(k): v for k, v in data.items()}
+
+                # 2. Exact after normalisation
+                if norm_field in norm_data:
+                    return True, norm_data[norm_field]
+
+                # 3. Suffix / prefix containment (snake-token level)
+                field_tokens = norm_field.split("_")
+                for norm_key, val in norm_data.items():
+                    key_tokens = norm_key.split("_")
+                    # key is a suffix of field: build_s3_path ← s3_path
+                    if field_tokens[-len(key_tokens) :] == key_tokens:
+                        return True, val
+                    # field is a suffix of key
+                    if key_tokens[-len(field_tokens) :] == field_tokens:
+                        return True, val
+
+                return False, None
+
+            # Fields whose purpose is free-text input — safe to fill from
+            # step description when no dependency data is found.
+            _TEXT_FIELDS = {"task", "description", "instructions", "prompt", "query"}
+
             primary_field: str | None = None
             for field_name, field_spec in input_schema.items():
                 field_type = field_spec.get("type", "string")
                 is_required = field_spec.get("required", False)
 
-                if field_name in dep_data:
-                    base_data[field_name] = dep_data[field_name]
+                matched, value = _fuzzy_dep_match(field_name, dep_data)
+                if matched:
+                    base_data[field_name] = value
                     logger.info(
                         f"[DEP-INJECT] '{field_name}' populated from dependency "
                         f"output for {agent.agent_id}"
                     )
                     continue
 
-                if is_required and field_type == "string" and primary_field is None:
+                # Only consider free-text fields as candidates for the
+                # "primary field filled from step description" pattern.
+                if (
+                    is_required
+                    and field_type == "string"
+                    and primary_field is None
+                    and field_name.lower() in _TEXT_FIELDS
+                ):
                     primary_field = field_name
 
             if primary_field and primary_field not in base_data:
@@ -1383,16 +1487,74 @@ class ExecuteStepActivity(Activity):
                 if field_name in base_data:
                     continue
                 if field_spec.get("required") and field_spec.get("type") == "string":
-                    base_data[field_name] = step.description
-                    logger.warning(
-                        f"[PAYLOAD] Required field '{field_name}' for "
-                        f"{agent.agent_id} not in dependency data; "
-                        f"using step description as fallback"
-                    )
+                    # Only use step description for known free-text fields.
+                    # URL, path, ID, and other structured fields must NOT be
+                    # filled with narrative text — leave them absent so a
+                    # downstream error surfaces the real problem.
+                    if field_name.lower() in _TEXT_FIELDS:
+                        base_data[field_name] = step.description
+                        logger.warning(
+                            f"[PAYLOAD] Required field '{field_name}' for "
+                            f"{agent.agent_id} not in dependency data; "
+                            f"using step description as fallback"
+                        )
+                    else:
+                        logger.warning(
+                            f"[PAYLOAD] Required field '{field_name}' for "
+                            f"{agent.agent_id} not in dependency data and is not "
+                            f"a text field — leaving absent"
+                        )
 
         # No input_schema at all — legacy agents
         if not base_data:
             base_data = {"query": step.description}
+
+        # ── Deterministic extraction of sensitive values from step description ──
+        # The LLM may mangle sensitive values (e.g. tokens) when
+        # reconstructing them character-by-character.  Extract raw/base64-
+        # encoded values directly from the step description using regex
+        # and override whatever the LLM produced for those fields.
+        # Supports both "base64:<encoded>" and "rawtoken:<plaintext>" formats.
+        if step.description and input_schema:
+            import re as _re
+            # Match "Label: rawtoken:<value>" or "Label: base64:<value>"
+            _token_pattern = _re.compile(
+                r"(?:^|[|\n])\s*(\w+)\s*:\s*((?:base64|rawtoken):[^\s|]+)",
+                _re.MULTILINE,
+            )
+            for _match in _token_pattern.finditer(step.description):
+                _label = _match.group(1).lower()
+                _raw_val = _match.group(2)
+                # Map common label variants to schema field names
+                for _fname in input_schema:
+                    if _fname.lower() == _label or _label in _fname.lower():
+                        base_data[_fname] = _raw_val
+                        logger.info(
+                            f"[PAYLOAD] Deterministic override for '{_fname}' "
+                            f"from step description (prefix: {_raw_val[:8]}...)"
+                        )
+                        break
+
+        # ── Decode base64/rawtoken prefixed values ──
+        # The planning phase may encode sensitive values (e.g. tokens)
+        # as "base64:<encoded>" or "rawtoken:<plaintext>" to avoid
+        # plaintext exposure in plan reviews.  Decode them before sending
+        # to the agent.
+        for _field, _val in list(base_data.items()):
+            if isinstance(_val, str) and _val.startswith("base64:"):
+                try:
+                    base_data[_field] = base64.b64decode(_val[len("base64:") :]).decode(
+                        "utf-8"
+                    )
+                    logger.info(f"[PAYLOAD] Decoded base64 value for field '{_field}'")
+                except Exception:
+                    logger.warning(
+                        f"[PAYLOAD] Failed to decode base64 value for "
+                        f"field '{_field}', passing as-is"
+                    )
+            elif isinstance(_val, str) and _val.startswith("rawtoken:"):
+                base_data[_field] = _val[len("rawtoken:"):]
+                logger.info(f"[PAYLOAD] Extracted rawtoken value for field '{_field}'")
 
         # Normalize content type (remove charset and other parameters)
         content_type_normalized = content_type.lower().split(";")[0].strip()
@@ -1459,7 +1621,7 @@ class ExecuteStepActivity(Activity):
         execute_path = endpoints.get("execute", {}).get("path", "/api/query")
         http_method = http_config.get("http_method", "POST")
         headers = http_config.get("headers", {})
-        timeout = http_config.get("timeout", 300)
+        timeout = http_config.get("timeout", 620)
 
         # Build full URL
         api_url = f"{base_url}{execute_path}"
@@ -1518,24 +1680,63 @@ class ExecuteStepActivity(Activity):
             request_kwargs["headers"] = headers
 
         # Execute single HTTP POST request
-        response = await loop.run_in_executor(
-            None, lambda: requests.post(**request_kwargs)
+        logger.info(
+            f"[HTTP-AGENT] Sending {http_method} to {api_url} (timeout={timeout}s)"
         )
+        logger.debug(f"[HTTP-AGENT] Request headers: {headers}")
+        logger.debug(
+            f"[HTTP-AGENT] Request payload keys: {list(payload_data.keys()) if isinstance(payload_data, dict) else 'non-dict'}"
+        )
+        response = await loop.run_in_executor(
+            None, lambda: _get_session().post(**request_kwargs)
+        )
+
+        logger.info(
+            f"[HTTP-AGENT] Response from {api_url}: status={response.status_code}, length={len(response.content)}"
+        )
+        logger.debug(f"[HTTP-AGENT] Response headers: {dict(response.headers)}")
 
         # Check response status
         if response.status_code == 422:
             error_detail = response.json().get("detail", "Validation error")
-            logger.error(f"Agent API validation error: {error_detail}")
+            logger.error(
+                f"[HTTP-AGENT] Validation error from {api_url}: {error_detail}"
+            )
             raise Exception(f"Agent API validation error: {error_detail}")
+
+        if not response.ok:
+            logger.error(
+                f"[HTTP-AGENT] HTTP error from {api_url}: status={response.status_code}, body={response.text[:1000]}"
+            )
+            response.raise_for_status()
 
         response.raise_for_status()
 
         # Parse response
-        result = response.json()
+        try:
+            result = response.json()
+        except Exception as e:
+            logger.error(
+                f"[HTTP-AGENT] Failed to parse JSON from {api_url}: {e}, body={response.text[:500]}"
+            )
+            raise
 
-        if not result.get("success"):
+        logger.debug(
+            f"[HTTP-AGENT] Response JSON keys: {list(result.keys()) if isinstance(result, dict) else type(result).__name__}"
+        )
+
+        # Only treat as error if the response explicitly signals failure via
+        # a ``success`` key set to False.  When the key is absent (e.g. the
+        # reverse-engineering orchestrator), trust the HTTP 200 and forward
+        # the full JSON to the schema-driven extraction below.
+        if isinstance(result, dict) and "success" in result and not result["success"]:
             error_msg = result.get("error", "Unknown error")
-            logger.error(f"Agent API returned error: {error_msg}")
+            logger.error(
+                f"[HTTP-AGENT] Agent {agent.agent_id} at {api_url} returned error: {error_msg}"
+            )
+            logger.error(
+                f"[HTTP-AGENT] Full error response: {json.dumps(result, default=str)[:2000]}"
+            )
             raise Exception(f"Agent API error: {error_msg}")
 
         # ── Schema-driven response extraction ─────────────────────────────
@@ -1662,7 +1863,7 @@ class ExecuteStepActivity(Activity):
 
         # ── Resolve timeout from runtime config ──
         timeout = float(
-            (agent.runtime or {}).get("http_config", {}).get("timeout", 300)
+            (agent.runtime or {}).get("http_config", {}).get("timeout", 620)
         )
 
         # ── Resolve auth headers from runtime config ──
@@ -1730,6 +1931,155 @@ class ExecuteStepActivity(Activity):
             logger.info(
                 f"[A2A] Built data part from input_schema: " f"{list(data_part.keys())}"
             )
+
+        # ── LLM-driven extraction for unfilled required fields ──
+        # After deterministic mapping, check if required fields remain
+        # unfilled.  Use the LLM to extract values from the step
+        # description (e.g. "Repository: <url> | Branch: main | Token:
+        # base64:xxx | Intent: ...") and any previous step results.
+        # This is critical for the first step (no previous results) where
+        # the planning phase embeds structured data in the description.
+        # Only fires when there ARE unfilled required fields — other agents
+        # whose fields are fully resolved by the deterministic mapping
+        # above are not affected.
+        if data_part is not None and input_schema:
+            unfilled_required = [
+                fname
+                for fname, fspec in input_schema.items()
+                if (fspec if isinstance(fspec, dict) else {}).get("required", False)
+                and fname not in data_part
+            ]
+            if unfilled_required:
+                logger.info(
+                    f"[A2A] {len(unfilled_required)} required field(s) unfilled "
+                    f"after deterministic mapping: {unfilled_required}. "
+                    f"Attempting LLM extraction from step context."
+                )
+                try:
+                    _json_schema = self._input_schema_to_json_schema(input_schema)
+                    # Build augmented previous_results so the LLM sees
+                    # structured output_data from upstream steps.
+                    _augmented_prev: list = []
+                    if context.previous_results:
+                        for _pr in context.previous_results:
+                            if (
+                                _pr.status == ExecutionStatus.SUCCESS
+                                and _pr.output_data
+                            ):
+                                _augmented_prev.append(
+                                    type(
+                                        "_Prev",
+                                        (),
+                                        {
+                                            "output": _pr.output or "",
+                                            "raw_result": _pr.output_data,
+                                            "metadata": _pr.metadata,
+                                        },
+                                    )()
+                                )
+                            elif _pr.output:
+                                _augmented_prev.append(_pr)
+
+                    _agent_model = os.getenv(
+                        "AGENT_MATCHING_MODEL", "bedrock-claude-sonnet-4-5"
+                    )
+                    _analysis = await self._llm_analyze_tool_payload(
+                        tool_name=agent.agent_id,
+                        tool_description=agent.description or step.description,
+                        tool_schema=_json_schema,
+                        step=step,
+                        previous_results=_augmented_prev,
+                        model=_agent_model,
+                    )
+                    _llm_args = _analysis.get("arguments", {})
+                    # Only merge fields NOT already in data_part to preserve
+                    # the deterministic mapping (e.g. prompt/input fields).
+                    _merged_keys: list[str] = []
+                    for _k, _v in _llm_args.items():
+                        if _k not in data_part:
+                            data_part[_k] = _v
+                            _merged_keys.append(_k)
+                    if _merged_keys:
+                        logger.info(
+                            f"[A2A] LLM extracted {len(_merged_keys)} field(s) "
+                            f"from step context: {_merged_keys}"
+                        )
+
+                    # HITL for still-missing required fields
+                    _missing = _analysis.get("missing_fields", [])
+                    if _missing and context:
+                        _hitl_ctx = {
+                            "scenario": HITLScenario.MISSING_INPUT,
+                            "message": (
+                                f"Agent '{agent.agent_id}' requires input that "
+                                "could not be resolved from available context. "
+                                "Please provide the missing values."
+                            ),
+                            "tool_name": agent.agent_id,
+                            "tool_index": 0,
+                            "missing_params": _missing,
+                        }
+                        _resp = await self._hitl_pause(context, _hitl_ctx)
+                        if _resp and _hitl_response_decision(_resp) != "skip":
+                            _provided = getattr(_resp, "provided_inputs", None) or {}
+                            if isinstance(_provided, dict):
+                                for _k, _v in _provided.items():
+                                    if _k not in data_part:
+                                        data_part[_k] = _v
+                                logger.info(
+                                    f"[A2A][HITL] User provided "
+                                    f"{list(_provided.keys())} for "
+                                    f"'{agent.agent_id}'"
+                                )
+                except Exception as _exc:
+                    logger.warning(
+                        f"[A2A] LLM extraction failed for "
+                        f"'{agent.agent_id}': {_exc}. "
+                        f"Continuing with deterministic values only."
+                    )
+
+        # ── Deterministic extraction of sensitive values from step description ──
+        # (A2A path) Same logic as HTTP path — extract rawtoken/base64
+        # values from step description to override LLM-mangled values.
+        if step.description and input_schema and data_part is not None:
+            import re as _re_a2a
+            _tok_pattern_a2a = _re_a2a.compile(
+                r"(?:^|[|\n])\s*(\w+)\s*:\s*((?:base64|rawtoken):[^\s|]+)",
+                _re_a2a.MULTILINE,
+            )
+            for _match_a2a in _tok_pattern_a2a.finditer(step.description):
+                _label_a2a = _match_a2a.group(1).lower()
+                _raw_val_a2a = _match_a2a.group(2)
+                for _fname_a2a in input_schema:
+                    if _fname_a2a.lower() == _label_a2a or _label_a2a in _fname_a2a.lower():
+                        data_part[_fname_a2a] = _raw_val_a2a
+                        logger.info(
+                            f"[A2A] Deterministic override for '{_fname_a2a}' "
+                            f"from step description"
+                        )
+                        break
+
+        # ── Decode base64/rawtoken prefixed values in data_part ──
+        # The planning phase may encode sensitive values (e.g. tokens)
+        # as "base64:<encoded>" or "rawtoken:<plaintext>" to avoid
+        # plaintext exposure in plan reviews.  Decode them before sending
+        # to the agent.
+        if data_part:
+            for _field, _val in list(data_part.items()):
+                if isinstance(_val, str) and _val.startswith("base64:"):
+                    try:
+                        data_part[_field] = base64.b64decode(
+                            _val[len("base64:") :]
+                        ).decode("utf-8")
+                        logger.info(f"[A2A] Decoded base64 value for field '{_field}'")
+                    except Exception:
+                        logger.warning(
+                            f"[A2A] Failed to decode base64 value for "
+                            f"field '{_field}', passing as-is"
+                        )
+                elif isinstance(_val, str) and _val.startswith("rawtoken:"):
+                    data_part[_field] = _val[len("rawtoken:"):]
+                    logger.info(f"[A2A] Extracted rawtoken value for field '{_field}'")
 
         # ── Inject file data for structured A2A agents ──
         # BRD-style agents expect base64 file content and metadata in the
@@ -1898,27 +2248,97 @@ class ExecuteStepActivity(Activity):
             method=rpc_method,
         )
 
-        try:
-            if data_part:
-                # Structured data agent (API Gen, BRD Analyzer, etc.)
-                result = await caller.send_message(
-                    agent_base_url=agent_url,
-                    data=data_part,
-                    agent_card=registry_card,
+        # Retry loop — if the agent replies with state="input-required"
+        # (A2A spec) or our orchestrator-style structured payload that
+        # includes `needs_user_input: true`, pause via HITL using the
+        # MISSING_INPUT scenario so the UI shows the proper input form
+        # (just like the planning-phase context-gathering questions),
+        # then re-invoke the agent with the user-supplied values merged
+        # into the data part.
+        max_input_required_retries = 3
+        for _attempt in range(max_input_required_retries):
+            try:
+                if data_part:
+                    result = await caller.send_message(
+                        agent_base_url=agent_url,
+                        data=data_part,
+                        agent_card=registry_card,
+                    )
+                else:
+                    result = await caller.send_message(
+                        agent_base_url=agent_url,
+                        user_input=prompt,
+                        agent_card=registry_card,
+                    )
+            except A2ACallerError:
+                raise
+            except Exception as exc:
+                raise RuntimeError(
+                    f"A2A call failed for agent {agent.agent_id} "
+                    f"at {agent_url}: {exc}"
+                ) from exc
+
+            ir_payload = self._detect_a2a_input_required(result)
+            if not ir_payload:
+                break  # Normal response — exit retry loop and process below
+
+            # Pause the workflow with a structured form prompt
+            logger.info(
+                "[A2A][input-required] Agent '%s' requested user input: "
+                "fields=%s",
+                agent.agent_id,
+                [
+                    f.get("name") if isinstance(f, dict) else f
+                    for f in ir_payload.get("required_fields", [])
+                ],
+            )
+            hitl_ctx_ir = {
+                "scenario": HITLScenario.MISSING_INPUT,
+                "message": ir_payload.get(
+                    "message",
+                    f"Agent '{agent.agent_id}' requires additional input "
+                    "to continue.",
+                ),
+                "tool_name": agent.agent_id,
+                "tool_index": 0,
+                "missing_params": ir_payload.get("required_fields", []),
+                "step_name": step.name,
+                "step_id": step.step_id,
+            }
+            ir_resp = await self._hitl_pause(context, hitl_ctx_ir)
+            if not ir_resp or _hitl_response_decision(ir_resp) == "skip":
+                # User opted to skip — surface the agent's textual message
+                # as the step output and stop retrying.
+                logger.warning(
+                    "[A2A][input-required] User skipped HITL for agent '%s'",
+                    agent.agent_id,
                 )
-            else:
-                # Plain text agent
-                result = await caller.send_message(
-                    agent_base_url=agent_url,
-                    user_input=prompt,
-                    agent_card=registry_card,
+                break
+
+            provided = getattr(ir_resp, "provided_inputs", None) or {}
+            if not isinstance(provided, dict) or not provided:
+                logger.warning(
+                    "[A2A][input-required] HITL response had no "
+                    "provided_inputs — stopping retries"
                 )
-        except A2ACallerError:
-            raise
-        except Exception as exc:
-            raise RuntimeError(
-                f"A2A call failed for agent {agent.agent_id} " f"at {agent_url}: {exc}"
-            ) from exc
+                break
+
+            # Merge provided values into data_part so the next invocation
+            # of the agent receives them as direct fields (the orchestrator
+            # already reads repo_url/branch/github_token from `context`,
+            # which is built from these data-part fields).
+            if data_part is None:
+                data_part = {}
+            for _k, _v in provided.items():
+                data_part[_k] = _v
+            logger.info(
+                "[A2A][input-required] User provided %s — retrying agent "
+                "'%s' (attempt %d/%d)",
+                list(provided.keys()),
+                agent.agent_id,
+                _attempt + 2,
+                max_input_required_retries,
+            )
 
         # ── Extract output from A2A result ──
         output_data, display_output = self._extract_a2a_output(result, agent)
@@ -1930,6 +2350,54 @@ class ExecuteStepActivity(Activity):
         )
 
         return display_output, output_data
+
+    @staticmethod
+    def _detect_a2a_input_required(result: Any) -> dict[str, Any] | None:
+        """Detect an A2A "input-required" task state and return its payload.
+
+        Returns a dict ``{"required_fields": [...], "message": "..."}``
+        when the agent is asking for more input, else None.
+
+        Recognised signals (any one is sufficient):
+        - ``status.state == "input-required"``  (A2A spec)
+        - ``status.state == "input_required"``  (snake_case variant)
+        - Any artifact data part with ``needs_user_input: true`` AND a
+          non-empty ``required_fields`` list (orchestrator-style).
+
+        Note: ``status.state == "failed"`` alone is NOT treated as
+        input-required — only combine with ``needs_user_input`` or the
+        explicit ``input-required`` state.
+        """
+        if not isinstance(result, dict):
+            return None
+
+        status = result.get("status") if isinstance(result.get("status"), dict) else {}
+        state = (status or {}).get("state")
+        message = (status or {}).get("message") or ""
+
+        # ── Aggregate data parts across artifacts and messages ──
+        data_blob: dict[str, Any] = {}
+        text_blob = ""
+        for artifact in result.get("artifacts") or []:
+            for part in artifact.get("parts") or []:
+                kind = part.get("kind") or part.get("type") or ""
+                if kind == "data" and isinstance(part.get("data"), dict):
+                    data_blob.update(part["data"])
+                elif kind == "text":
+                    text_blob += part.get("text", "")
+
+        is_input_required_state = state in ("input-required", "input_required")
+        has_needs_user_input = bool(data_blob.get("needs_user_input"))
+        required_fields = data_blob.get("required_fields") or []
+
+        if not (is_input_required_state or (has_needs_user_input and required_fields)):
+            return None
+
+        return {
+            "message": text_blob or message or "Additional input required.",
+            "required_fields": required_fields,
+            "raw_data": data_blob,
+        }
 
     @staticmethod
     def _extract_a2a_output(result: Any, agent: Any) -> tuple[dict[str, Any], str]:
@@ -3152,11 +3620,24 @@ class ExecuteStepActivity(Activity):
                 "",
                 '1. "arguments": An object with all fields you CAN confidently fill '
                 "from the context provided above.",
-                "   - Extract exact values (IDs, names, URLs, etc.) from the raw tool "
-                "outputs when available.",
-                "   - Use the step description and each field's schema description to "
-                "determine appropriate values when raw data is not available.",
-                "   - Do NOT include fields where you would have to guess or invent values.",
+                "   - Extract exact values (IDs, names, URLs, paths, etc.) from the "
+                "raw tool outputs when available.",
+                "   - When matching schema field names to raw output keys, use "
+                "naming-convention matching: snake_case, camelCase, and prefix/suffix "
+                "matches all apply. Examples: 'build_s3_path' matches 's3_path' in "
+                "output; 'variantId' matches 'id' inside a variants object; "
+                "'workbenchId' matches 'workbench.id'. Inspect ALL nesting levels.",
+                "   - Use each field's schema 'description' as a semantic hint to "
+                "locate the right value in the raw output when the name alone is "
+                "ambiguous.",
+                "   - ONLY use the step description as the value for fields whose "
+                "purpose is explicitly to receive a task description, instruction, or "
+                "narrative text (e.g. a field named 'task', 'description', "
+                "'instructions', 'prompt', or 'query' that accepts free-form text). "
+                "Do NOT use the step description as a value for URL, path, ID, or "
+                "structured-data fields.",
+                "   - Do NOT include fields where you would have to guess or invent "
+                "values.",
                 "",
                 '2. "missing_fields": An array of objects for REQUIRED fields (listed in '
                 'the schema\'s "required" array) that you CANNOT fill because the '
@@ -3169,6 +3650,9 @@ class ExecuteStepActivity(Activity):
                 "",
                 "Rules:",
                 "- NEVER invent, guess, or hallucinate values for required fields.",
+                "- NEVER claim a value is missing if it appears ANYWHERE in the raw "
+                "JSON — even under a different key name that matches via naming "
+                "convention (e.g. 's3_path' satisfies 'build_s3_path').",
                 "- If a required field's value is clearly available in the context, "
                 "put it in arguments.",
                 "- If a required field's value is NOT available in the context, "
@@ -3215,7 +3699,7 @@ class ExecuteStepActivity(Activity):
                     ChatMessage(role="system", content=system_content),
                     ChatMessage(role="user", content="\n".join(user_parts)),
                 ],
-                max_tokens=1024,
+                max_tokens=4096,
                 temperature=0.0,
                 stream=False,
             )
@@ -3252,21 +3736,34 @@ class ExecuteStepActivity(Activity):
             arguments = self._filter_args_to_schema(arguments, tool_schema, tool_name)
 
             # Validate missing_fields: only keep entries for truly required params
+            # that have NO default value.  Fields with defaults are auto-filled.
             valid_missing: list[dict] = []
             required_set = set(tool_schema.get("required", []))
             properties = tool_schema.get("properties", {})
+            _defaults_applied: list[str] = []
             for mf in missing_fields:
                 if isinstance(mf, dict) and mf.get("name") in required_set:
                     # Skip fields already present in arguments (LLM inconsistency)
                     if mf["name"] in arguments:
                         continue
-                    # Enrich with schema info if LLM didn't provide it
                     prop = properties.get(mf["name"], {})
+                    # If the schema defines a default, use it instead of
+                    # reporting the field as missing.
+                    if "default" in prop:
+                        arguments[mf["name"]] = prop["default"]
+                        _defaults_applied.append(mf["name"])
+                        continue
+                    # Enrich with schema info if LLM didn't provide it
                     mf.setdefault("type", prop.get("type", "string"))
                     mf.setdefault("description", prop.get("description", ""))
                     if prop.get("enum"):
                         mf["enum"] = prop["enum"]
                     valid_missing.append(mf)
+            if _defaults_applied:
+                logger.info(
+                    f"[MCP-EXEC] Auto-filled {len(_defaults_applied)} field(s) "
+                    f"with schema defaults: {_defaults_applied}"
+                )
 
             logger.info(
                 f"[MCP-EXEC] LLM analysis for '{tool_name}': "

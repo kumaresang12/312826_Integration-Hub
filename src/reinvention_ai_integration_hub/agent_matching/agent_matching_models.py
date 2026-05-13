@@ -33,7 +33,9 @@ class WorkflowStep:
     """Single workflow step entry."""
 
     phase: str
+    phase_description: Optional[str]
     sub_phase: str
+    sub_phase_description: Optional[str]
     step_number: str
     name: str
     description: str
@@ -45,7 +47,9 @@ class WorkflowStep:
     def from_dict(cls, payload: Dict[str, str]) -> "WorkflowStep":
         """Construct a workflow step from a raw dictionary."""
         phase = payload.get("Phase") or payload.get("Phase Name") or "Unspecified"
+        phase_description = payload.get("PhaseDescription") or payload.get("phase_description")
         sub_phase = payload.get("SubPhase") or payload.get("sub_phase") or ""
+        sub_phase_description = payload.get("SubPhaseDescription") or payload.get("sub_phase_description")
         step_number = payload.get("Step No.") or payload.get("Step") or ""
         name = payload.get("Step Name") or payload.get("Step Name\n") or ""
         description = payload.get("Description") or ""
@@ -60,6 +64,8 @@ class WorkflowStep:
         clean_name = _normalise_text(name)
         clean_description = _normalise_text(description)
         clean_prereq = _normalise_text(prerequisites) if prerequisites else None
+        clean_phase_description = _normalise_text(phase_description) if phase_description else None
+        clean_sub_phase_description = _normalise_text(sub_phase_description) if sub_phase_description else None
 
         # Convert depends_on to list if it's a string or None
         depends_list = []
@@ -77,7 +83,9 @@ class WorkflowStep:
 
         return cls(
             phase=_normalise_text(phase),
+            phase_description=clean_phase_description,
             sub_phase=_normalise_text(sub_phase) if sub_phase else "",
+            sub_phase_description=clean_sub_phase_description,
             step_number=_normalise_text(step_number),
             name=clean_name,
             description=clean_description,

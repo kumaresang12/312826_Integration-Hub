@@ -102,6 +102,13 @@ class ToolExecutionHandler:
             if sid not in depends_on:
                 previous_results_for_step.append(sdict)
 
+        workflow.logger.info(
+            f"[EXEC] Step {step_id} ({step_name}): "
+            f"previous_results={len(previous_results_for_step)} steps available "
+            f"(from _step_result_dicts={list(wf._step_result_dicts.keys())}), "
+            f"depends_on={depends_on}"
+        )
+
         # Emit step started event
         wf._emit_event(
             StepEvent(
@@ -129,7 +136,9 @@ class ToolExecutionHandler:
                     activity_id=_sanitize_activity_id(_current_step_dict),
                     # Covers 3 attempts × (agent call ≤ ~5 min) + backoff headroom.
                     start_to_close_timeout=timedelta(minutes=20),
-                    heartbeat_timeout=timedelta(minutes=6),
+                    heartbeat_timeout=timedelta(
+                        minutes=15
+                    ),  # > 620s agent HTTP timeout
                     retry_policy=RetryPolicy(
                         # 5s → 10s → 20s backoff — gives agent backend time to recover.
                         initial_interval=timedelta(seconds=5),
@@ -182,18 +191,67 @@ class ToolExecutionHandler:
                         if isinstance(app_err, ApplicationError)
                         else str(_act_err)
                     )
-                    hitl_ctx = {
-                        "scenario": "tool_failure",
-                        "message": (
-                            f"Step '{step_name}' failed. "
-                            "Choose how to proceed: retry, skip, or abort."
-                        ),
-                        "tool_name": step_name,
-                        "error": error_str,
-                        "options": ["retry", "skip", "abort"],
-                    }
+                    agent_id = step_dict.get("matched_agent_id") or ""
+                    execution_mode = step_dict.get("execution_mode", "agent")
+                    mcp_tool = step_dict.get("mcp_tool_name") or ""
+                    tool_chain = step_dict.get("tool_chain") or []
 
-                tool_name = hitl_ctx.get("tool_name", step_name)
+                    # Distinguish agent failures from MCP tool failures
+                    if execution_mode == "mcp" and (mcp_tool or tool_chain):
+                        # Tool execution failure
+                        failed_tool = mcp_tool or (tool_chain[-1] if tool_chain else "")
+                        hitl_ctx = {
+                            "scenario": "tool_failure",
+                            "message": (
+                                f"Step '{step_name}' — tool '{failed_tool}' failed. "
+                                "Choose how to proceed: retry, skip, or abort."
+                            ),
+                            "tool_name": failed_tool,
+                            "agent_name": "",
+                            "step_name": step_name,
+                            "error": error_str,
+                            "options": ["retry", "skip", "abort"],
+                        }
+                    else:
+                        # Agent execution failure
+                        hitl_ctx = {
+                            "scenario": "tool_failure",
+                            "message": (
+                                f"Step '{step_name}' — agent '{agent_id}' failed. "
+                                "Choose how to proceed: retry, skip, or abort."
+                            ),
+                            "tool_name": "",
+                            "agent_name": agent_id,
+                            "step_name": step_name,
+                            "error": error_str,
+                            "options": ["retry", "skip", "abort"],
+                        }
+
+                        # Emit step_lifecycle eventStatus=failed before HITL
+                        # so the frontend knows the agent errored out.
+                        wf._emit_event(
+                            StepEvent(
+                                type=StepEventType.STEP_FAILED,
+                                step=NormalizedStep.model_validate(_current_step_dict),
+                                message=f"Step {step_id}: failed",
+                                result=StepResult(
+                                    step_id=step_id,
+                                    status=ExecutionStatus.FAILED,
+                                    output=None,
+                                    error=error_str,
+                                    duration_ms=0,
+                                    agent_used=agent_id,
+                                    metadata={
+                                        "agent_name": agent_id,
+                                        "error_type": "AgentExecutionError",
+                                    },
+                                ),
+                            )
+                        )
+
+                tool_name = (
+                    hitl_ctx.get("tool_name") or hitl_ctx.get("agent_name") or step_name
+                )
                 scenario = hitl_ctx.get("scenario", "tool_failure")
                 timeout_hours = hitl_ctx.get("timeout_hours", 1.0)
 

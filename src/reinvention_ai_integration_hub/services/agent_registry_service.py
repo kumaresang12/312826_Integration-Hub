@@ -146,6 +146,35 @@ class AgentRegistryService:
 
         return self.repository.get_all_agents(active_only=active_only)
 
+    def get_agents_by_tenant(
+        self, tenant_id: str, active_only: bool = True, use_cache: bool = True
+    ) -> List[AgentRegistry]:
+        """
+        Get all agents for a specific tenant with optional caching
+
+        Args:
+            tenant_id: Tenant identifier
+            active_only: If True, return only active agents
+            use_cache: Whether to use in-memory cache (default: True)
+
+        Returns:
+            List of AgentRegistry objects for the tenant
+        """
+        if use_cache:
+            self._refresh_cache_if_needed()
+
+            if self._all_agents_cache is not None:
+                filtered = [
+                    agent
+                    for agent in self._all_agents_cache
+                    if agent.tenant_id == tenant_id
+                    and agent.enabled
+                    and (not active_only or agent.is_active)
+                ]
+                return filtered
+
+        return self.repository.get_agents_by_tenant(tenant_id, active_only=active_only)
+
     def get_agents_by_type(
         self, agent_type: str, active_only: bool = True, use_cache: bool = True
     ) -> List[AgentRegistry]:

@@ -104,6 +104,7 @@ class AgentRegistry(BaseModel):
 
     # Core Identity
     agent_id: str = Field(..., description="Unique agent identifier")
+    tenant_id: Optional[str] = Field(None, description="Tenant identifier for multi-tenancy")
     agent_name: str = Field(..., description="Agent name")
     display_name: Optional[str] = Field(None, description="Display name for UI")
     agent_type: AgentType = Field(
@@ -136,6 +137,10 @@ class AgentRegistry(BaseModel):
     description: Optional[str] = Field(None, description="Description of the agent")
     version: str = Field(default="1.0.0", description="Agent version")
     tags: Optional[List[str]] = Field(None, description="Tags for categorization")
+    dependencies: Optional[List[str]] = Field(
+        default_factory=list,
+        description="List of agent_ids that must be assigned to a preceding step before this agent can be used",
+    )
     agent_metadata: Optional[Dict[str, Any]] = Field(
         default_factory=dict, description="Additional metadata"
     )
@@ -182,6 +187,7 @@ class AgentRegistryCreate(BaseModel):
 
     # Core Identity
     agent_id: str = Field(..., description="Unique agent identifier")
+    tenant_id: str = Field(..., description="Tenant identifier for multi-tenancy")
     agent_name: str = Field(..., description="Agent name")
     display_name: Optional[str] = Field(None, description="Display name for UI")
     agent_type: AgentType = Field(..., description="Type of agent")
@@ -208,6 +214,10 @@ class AgentRegistryCreate(BaseModel):
     description: Optional[str] = Field(None, description="Description of the agent")
     version: str = Field(default="1.0.0", description="Agent version")
     tags: Optional[List[str]] = Field(None, description="Tags for categorization")
+    dependencies: Optional[List[str]] = Field(
+        default_factory=list,
+        description="List of agent_ids that must be assigned to a preceding step before this agent can be used",
+    )
     metadata: Optional[Dict[str, Any]] = Field(
         default_factory=dict, description="Additional metadata"
     )
@@ -230,6 +240,7 @@ class AgentRegistryUpdate(BaseModel):
     """Model for updating an existing agent in the registry"""
 
     # Core Identity (optional updates)
+    tenant_id: Optional[str] = Field(None, description="Tenant identifier for multi-tenancy")
     agent_name: Optional[str] = Field(None, description="Agent name")
     display_name: Optional[str] = Field(None, description="Display name for UI")
     agent_type: Optional[AgentType] = Field(None, description="Type of agent")
@@ -254,6 +265,10 @@ class AgentRegistryUpdate(BaseModel):
     description: Optional[str] = Field(None, description="Description of the agent")
     version: Optional[str] = Field(None, description="Agent version")
     tags: Optional[List[str]] = Field(None, description="Tags for categorization")
+    dependencies: Optional[List[str]] = Field(
+        None,
+        description="List of agent_ids that must be assigned to a preceding step before this agent can be used",
+    )
     agent_metadata: Optional[Dict[str, Any]] = Field(
         None, description="Additional metadata"
     )

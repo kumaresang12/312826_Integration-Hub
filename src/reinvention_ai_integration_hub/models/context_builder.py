@@ -349,7 +349,7 @@ class ProjectContext(BaseModel):
         default="",
         description="Unique project identifier (mapped to source_id in EM API).",
     )
-    description: str = Field(default="", description="Project description.")
+    project_description: str = Field(default="", description="Project description.")
     client: str = Field(default="", description="Client / account name.")
     industry: list[str] = Field(default_factory=list, description="Industry tags.")
     documents: list[ProjectDocument] = Field(

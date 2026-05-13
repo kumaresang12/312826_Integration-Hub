@@ -21,12 +21,101 @@ logger = logging.getLogger(__name__)
 class FormMetadataExtractor:
     """Extracts structured metadata from LLM response content and conversation history."""
 
-    def extract_context_gathering(self, content: str) -> dict | None:
+    # Keywords that identify a repo/GitHub-related context-gathering question.
+    # Used by ITSM engineering to suppress duplicate prompts (Step 4 collects
+    # repo details at execution time via in-step HITL).
+    _REPO_QUESTION_KEYWORDS: tuple[str, ...] = (
+        "repository",
+        "repo",
+        "github",
+        "gitlab",
+        "bitbucket",
+        "codebase url",
+        "branch",
+        "access token",
+        "personal access token",
+    )
+
+    # System-level / infrastructure questions that should never be asked
+    # during context gathering.  These are pre-configured in the agent's
+    # environment and are NOT user-level parameters.
+    _SYSTEM_QUESTION_KEYWORDS: tuple[str, ...] = (
+        "servicenow instance",
+        "servicenow url",
+        "servicenow credentials",
+        "servicenow access",
+        "service now instance",
+        "service now url",
+        "knowledge base",
+        "knowledge management",
+        "confluence",
+        "sharepoint",
+        "enterprise knowledge",
+        "incident history",
+        "internal documentation",
+        "jira instance",
+        "jira url",
+        "jira access",
+        "jira credentials",
+        "salesforce instance",
+        "salesforce url",
+        "salesforce credentials",
+        "itsm tool",
+        "itsm platform",
+        "itsm system",
+        "ticketing system",
+        "ticketing platform",
+        "monitoring tool",
+        "logging tool",
+        "observability",
+        "infrastructure access",
+        "environment access",
+        "production access",
+        "staging access",
+        "deployment pipeline",
+        "ci/cd",
+        "cicd",
+        "similar incidents",
+        "documented",
+    )
+
+    def _is_repo_related_question(self, question: str, options: list, free_text: str) -> bool:
+        """Return True if the question/options/freeText mention repo/GitHub topics."""
+        haystack = (question + " " + free_text).lower()
+        for opt in options:
+            label = opt.get("label", "") if isinstance(opt, dict) else str(opt)
+            haystack += " " + label.lower()
+        return any(kw in haystack for kw in self._REPO_QUESTION_KEYWORDS)
+
+    def _is_system_level_question(self, question: str, options: list, free_text: str) -> bool:
+        """Return True if the question asks about system-level infrastructure.
+
+        These are pre-configured parameters (ServiceNow instance, knowledge
+        base access, JIRA/Salesforce instances, CI/CD pipelines, etc.) that
+        the agent already knows and should never prompt the user for.
+        """
+        haystack = (question + " " + free_text).lower()
+        for opt in options:
+            label = opt.get("label", "") if isinstance(opt, dict) else str(opt)
+            haystack += " " + label.lower()
+        return any(kw in haystack for kw in self._SYSTEM_QUESTION_KEYWORDS)
+
+    def extract_context_gathering(
+        self, content: str, *, suppress_repo_questions: bool = False,
+        suppress_system_questions: bool = False,
+    ) -> dict | None:
         """
         Extract CONTEXT_GATHERING form metadata from LLM response content.
 
         Supports the current JSON format {"question", "options", "freeTextLabel"}
         as well as legacy XML <metadata> blocks.
+
+        Args:
+            content: LLM response text to scan.
+            suppress_repo_questions: When True, silently drop any question
+                that mentions repository / GitHub / branch / token keywords.
+                Used by ITSM engineering journeys where repo details are
+                collected at execution time (Step 4 HITL), not during planning.
 
         Returns:
             context_gathering event dict if found, None otherwise
@@ -58,6 +147,28 @@ class FormMetadataExtractor:
                     )
                 elif isinstance(opt, str):
                     options.append({"value": opt, "label": opt})
+
+            # ── Suppress repo-related questions for ITSM engineering ──
+            if suppress_repo_questions and self._is_repo_related_question(
+                question, options, free_text_label
+            ):
+                logger.info(
+                    "[context_gathering] Suppressed repo-related question "
+                    "(suppress_repo_questions=True): %s",
+                    question[:120],
+                )
+                continue
+
+            # ── Suppress system-level / infrastructure questions ──
+            if suppress_system_questions and self._is_system_level_question(
+                question, options, free_text_label
+            ):
+                logger.info(
+                    "[context_gathering] Suppressed system-level question "
+                    "(suppress_system_questions=True): %s",
+                    question[:120],
+                )
+                continue
 
             fields: list[dict] = []
             if question:

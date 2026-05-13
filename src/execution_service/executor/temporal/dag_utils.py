@@ -5,7 +5,44 @@ Pure static functions for building, validating, and manipulating the step
 dependency graph. Extracted from JourneyExecutionWorkflow for SRP.
 """
 
+import re
 from typing import Any
+
+
+def _extract_step_sort_key(step: dict[str, Any]) -> int:
+    """Extract a numeric sort key from a step dict for positional ordering."""
+    step_number = step.get("step_number") or step.get("step_id") or ""
+    match = re.search(r"(\d+)", str(step_number))
+    return int(match.group(1)) if match else 0
+
+
+def ensure_sequential_deps(steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """
+    Ensure every step depends on the immediately preceding step in plan order.
+
+    Even when a step declares an explicit depends_on (e.g. step 5 depends on
+    step 3), the previous step in sequential order (step 4) is always added
+    as an implicit dependency. This guarantees that execution never skips
+    intermediate steps — e.g. step 5 will wait for step 4 to finish even
+    though it also depends on step 3.
+
+    Mutates the step dicts in-place (adds to depends_on) and returns the
+    sorted list.
+    """
+    # Sort steps by their numeric step number to establish canonical order
+    sorted_steps = sorted(steps, key=_extract_step_sort_key)
+
+    for i, step in enumerate(sorted_steps):
+        if i == 0:
+            continue
+        prev_step_id = sorted_steps[i - 1].get("step_id", "")
+        if not prev_step_id:
+            continue
+        deps: list[str] = step.get("depends_on") or []
+        if prev_step_id not in deps:
+            step["depends_on"] = deps + [prev_step_id]
+
+    return sorted_steps
 
 
 def build_execution_dag(
