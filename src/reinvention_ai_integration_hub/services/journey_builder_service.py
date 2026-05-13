@@ -19,7 +19,6 @@ from collections import OrderedDict
 from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import datetime
 from typing import TYPE_CHECKING, Optional
-from urllib.parse import quote_plus
 
 from core.agentic_orchestrator import AgenticOrchestrator
 from core.mcp_connector import MCPConnector
@@ -67,7 +66,6 @@ from services.execution_service_client import (
     get_execution_service_client,
 )
 from services.evaluation_service import get_evaluation_service
-from services.video_search_service import VideoSearchService, get_video_search_service
 from services.workflow_matching_service import WorkflowMatchingService
 from services.workflow_plan_parser import WorkflowPlanParser
 
@@ -231,75 +229,6 @@ class JourneyBuilderService:
         if conversation_id:
             return f"{tenant_id}:{conversation_id}"
         return tenant_id
-
-    @staticmethod
-    def _extract_latest_user_query(messages: list[ChatMessage]) -> str:
-        """Return the latest user text content from the message list."""
-        for _msg in reversed(messages):
-            if _msg.role != "user" or not _msg.content:
-                continue
-            if isinstance(_msg.content, str):
-                return _msg.content
-            if isinstance(_msg.content, list):
-                return " ".join(
-                    _block.get("text", "")
-                    for _block in _msg.content
-                    if isinstance(_block, dict)
-                ).strip()
-        return ""
-
-    async def _search_llm_learning_video_entities(self, user_query: str) -> list[dict]:
-        """Search learning videos for LLM fallback answers and normalize entities."""
-        if not user_query or not VideoSearchService.is_learning_query(user_query):
-            return []
-
-        _search_query = quote_plus(f"{user_query}")
-        _fallback_component = {
-            "type": "link",
-            "url": f"https://www.youtube.com/results?search_query={_search_query}",
-            "label": f"Search videos for: {user_query}",
-            "platform": "YouTube",
-            "source": "LLM",
-        }
-
-        _video_svc = get_video_search_service()
-        _video_result = await _video_svc.search_videos(user_query, limit=3)
-
-        _components: list[dict] = []
-        for _video in _video_result.videos[:3]:
-            _url = _video.get("url", "")
-            _title = _video.get("title", "Video")
-            _platform = _video.get("platform", "YouTube")
-            if not _url:
-                continue
-            _components.append(
-                {
-                    "type": "link",
-                    "url": _url,
-                    "label": _title,
-                    "platform": _platform,
-                    "source": "LLM",
-                }
-            )
-
-        if not _components:
-            return [
-                {
-                    "entity_type": "video",
-                    "name": user_query,
-                    "source": "LLM",
-                    "components": [_fallback_component],
-                }
-            ]
-
-        return [
-            {
-                "entity_type": "video",
-                "name": user_query,
-                "source": "LLM",
-                "components": _components,
-            }
-        ]
 
     async def _retrieve_and_inject_journey_context(
         self,
@@ -841,7 +770,6 @@ class JourneyBuilderService:
                     and _ask_result.has_context
                     and _ask_result.avg_similarity < _ask_min_similarity
                 )
-                _llm_video_entities_task: asyncio.Task[list[dict]] | None = None
 
                 if _no_context or _low_confidence:
                     _reason = (
@@ -889,30 +817,14 @@ class JourneyBuilderService:
                     request.messages.insert(
                         0, ChatMessage(role="system", content=_llm_fallback_prompt)
                     )
-
-                    # ── Video Search for Learning Queries ──────────────────
-                    # For LLM fallback queries that appear to be learning/training
-                    # related, search for relevant training videos from YouTube.
-                    # Start this in parallel while the LLM response is generated.
-                    _user_query = self._extract_latest_user_query(request.messages)
-                    if _user_query and VideoSearchService.is_learning_query(_user_query):
-                        logger.info(
-                            "[ASK_MODE] Learning query detected — starting parallel video search"
-                        )
-                        _llm_video_entities_task = asyncio.create_task(
-                            self._search_llm_learning_video_entities(_user_query)
-                        )
-
                     # Clear the AskModeResult so the downstream path treats
                     # this as conversational / LLM-only (no EM context injected).
-                    # Include video entities if found for learning queries.
                     _ask_result = AskModeResult(
                         search_attempted=True,
                         avg_similarity=_ask_result.avg_similarity,
                         max_similarity=_ask_result.max_similarity,
                         total_chunks=_ask_result.total_chunks,
-                        source_names=["LLM"],
-                        entities=[],
+                        source_names=_ask_result.source_names,
                     )
 
                 # Inject EM context into system prompt (only when retrieval succeeded)
@@ -927,7 +839,6 @@ class JourneyBuilderService:
                         _ask_result.avg_similarity,
                         _ask_result.max_similarity,
                     )
-
                 elif not _search_tried:
                     logger.info(
                         "[ASK_MODE] No search attempted (greeting/short message) — "
@@ -961,8 +872,32 @@ class JourneyBuilderService:
                     chat_id=request.chat_id,
                 )
 
-                # ask_mode_context is constructed after LLM response and optional
-                # fallback video task complete so it carries final entities.
+                # ── ask_mode_context event (built here; emitted after refusal check) ──
+                # Emitted once before content starts so Canvas knows:
+                #   answer_source == "enterprise_memory"  → render markdown
+                #                                           + show source badge
+                #   answer_source == "conversational"     → render markdown
+                #                                           (no badge — greeting/filler)
+                # ``entities`` carries typed components (link/video/contact/
+                # client_story/description) so Canvas can render structured UI
+                # cards without parsing the LLM text.
+                _ask_context_event = {
+                    "type": "event",
+                    "eventName": "ask_mode_context",
+                    "data": {
+                        "answer_source": (
+                            "enterprise_memory"
+                            if _ask_result.has_context
+                            else "conversational"
+                        ),
+                        "search_attempted": _search_tried,
+                        "sources": _ask_result.source_names,
+                        "avg_similarity": round(_ask_result.avg_similarity, 1),
+                        "max_similarity": round(_ask_result.max_similarity, 1),
+                        "total_chunks": _ask_result.total_chunks,
+                        "entities": _ask_result.entities,
+                    },
+                }
 
                 # ── Stream LLM response ────────────────────────────────────
                 _buffered_formatted: list[dict] = []
@@ -993,56 +928,6 @@ class JourneyBuilderService:
                 _full = _response_builder.get_full_content()
                 _elapsed = int((_ask_time.time() - _ask_start) * 1000)
 
-                _llm_refusal_message = (
-                    "I can only assist with business and enterprise-related questions. "
-                    "Please ask a question related to enterprise solutions, products, or services."
-                )
-                _llm_query_allowed = _llm_refusal_message.lower() not in _full.lower()
-
-                if _llm_video_entities_task is not None:
-                    try:
-                        _video_entities = await _llm_video_entities_task
-                        if _llm_query_allowed and _video_entities:
-                            _ask_result.entities = _video_entities
-                            logger.info(
-                                "[ASK_MODE] Found %d training video entities for LLM fallback",
-                                len(_video_entities),
-                            )
-                        elif not _llm_query_allowed:
-                            _ask_result.entities = []
-                            logger.info(
-                                "[ASK_MODE] LLM fallback refused query; returning empty video entities"
-                            )
-                    except Exception as _video_err:
-                        logger.warning(
-                            "[ASK_MODE] Video search failed: %s",
-                            _video_err,
-                            exc_info=True,
-                        )
-
-                _has_training_videos = any(
-                    e.get("entity_type") in {"training_video", "video"}
-                    for e in _ask_result.entities
-                )
-                _ask_context_event = {
-                    "type": "event",
-                    "eventName": "ask_mode_context",
-                    "data": {
-                        "answer_source": (
-                            "enterprise_memory"
-                            if _ask_result.has_context
-                            else "conversational"
-                        ),
-                        "search_attempted": _search_tried,
-                        "sources": _ask_result.source_names,
-                        "avg_similarity": round(_ask_result.avg_similarity, 1),
-                        "max_similarity": round(_ask_result.max_similarity, 1),
-                        "total_chunks": _ask_result.total_chunks,
-                        "entities": _ask_result.entities,
-                        "has_training_videos": _has_training_videos,
-                    },
-                }
-
                 # ── Emit stream_start, journey_source, context event, content ───
                 yield _response_builder.build_stream_start_event()
                 _ask_event_source = "ARC" if _ask_result.has_context else "LLM"
@@ -1059,11 +944,10 @@ class JourneyBuilderService:
                 yield f"data: {json.dumps(_ask_context_event)}\n\n"
                 logger.info(
                     "[ASK_MODE] ask_mode_context event emitted — answer_source=%s, "
-                    "sources=%s, avg_sim=%.1f%%, has_training_videos=%s",
+                    "sources=%s, avg_sim=%.1f%%",
                     _ask_context_event["data"]["answer_source"],
                     _ask_result.source_names,
                     _ask_result.avg_similarity,
-                    _has_training_videos,
                 )
 
                 for _fmt in _buffered_formatted:
