@@ -91,7 +91,7 @@ class PlanningService:
         self,
         goal: str,
         tenant_id: str,
-        workflow_type: WorkflowType = WorkflowType.STANDARD,
+        workflow_type: WorkflowType = WorkflowType.METHOD1,
     ) -> Workflow:
         """Create a new Workflow in THINKING state. No LLM call."""
         workflow = Workflow(tenant_id=tenant_id, goal=goal, workflow_type=workflow_type)

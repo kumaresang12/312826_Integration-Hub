@@ -299,13 +299,23 @@ async def run_scoping_turn(
     _decision = extract_scope_decision(_full_content)
     if _decision:
         _apply_decision(session, _decision)
-        # Decision made — yield NOTHING. The caller will fall through to workflow
-        # creation and M1/GWP planning in this same HTTP request, giving the user
-        # a direct plan response with no intermediate empty turn.
         logger.info(
             "[SCOPE_ROUTER] Decision made this turn (%s) — passing control to planner",
             _decision.get("scope_decision"),
         )
+        # S1 (out of domain): stream the LLM's polite decline to the user.
+        # There is no subsequent plan to deliver, so the decline text must go out now.
+        if session.bucket == ScopeBucket.S1:
+            _clean_content = strip_scope_decision_json(_full_content).strip()
+            if _clean_content:
+                yield _response_builder.build_stream_start_event()
+                yield StreamResponseBuilder.format_sse_event(
+                    {"type": "content", "content": _clean_content}
+                )
+                yield _response_builder.build_stream_end_event()
+                yield "data: [DONE]\n\n"
+        # S2/S3: yield NOTHING — caller falls through to the planner in this same
+        # HTTP request, giving the user a direct plan with no intermediate turn.
         return
 
     # No decision — the LLM asked a clarifying question. Stream it to the user

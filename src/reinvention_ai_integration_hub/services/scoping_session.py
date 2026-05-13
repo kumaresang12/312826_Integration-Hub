@@ -115,6 +115,7 @@ class ScopingSession:
     def mark_out_of_domain(self, routing_reason: str = "") -> None:
         """Transition to S1 (out of domain). Session is terminal after this."""
         self.bucket = ScopeBucket.S1
+        self.locked = True   # prevent re-entry on subsequent turns
         self.routing_reason = routing_reason
         self.last_updated = time.time()
         logger.info(
