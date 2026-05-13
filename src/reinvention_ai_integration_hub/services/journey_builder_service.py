@@ -45,6 +45,8 @@ from helpers.metadata_builder import MetadataBuilder
 from helpers.stream_response_builder import StreamResponseBuilder, stream_summarize_thinking
 from helpers.request_activity_log import RequestActivityLog, ActivityCategory
 from services.ask_session import get_ask_session_store
+from services.scoping_session import ScopeBucket, get_scoping_session_store
+from services import scope_router
 from models.chat_completion import (
     AgenticState,
     ChatCompletionRequest,
@@ -206,6 +208,9 @@ class JourneyBuilderService:
         # Ask Mode session store — per-chat refinement context persisted across
         # up to 3 Ask turns.  Read by Planning Mode for handoff enrichment.
         self._ask_sessions = get_ask_session_store()
+
+        # Scoping session store — pre-workflow scope classification Q&A state.
+        self._scoping_sessions = get_scoping_session_store()
 
         # Initialize workflow repository (Postgres) once and reuse across requests.
         try:
@@ -2044,18 +2049,45 @@ class JourneyBuilderService:
                 # Then stream the LLM response — journey_builder.md handles context
                 # gathering, plan generation, and everything conversationally.
                 goal = self._extract_goal_from_messages(request.messages)
-                
-                # DEBUG: Log all messages to inspect workflow_id presence
-                logger.info("[DEBUG_WF_EXTRACTION] Dumping conversation messages:")
-                for idx, msg in enumerate(request.messages):
-                    content = msg.text_content if hasattr(msg, "text_content") else (msg.content or "")
-                    logger.info(f"[DEBUG_WF_EXTRACTION] Message {idx} ({msg.role}): {content[:200]}...")
-                logger.info(f"[DEBUG_WF_EXTRACTION] Active planning workflows: {self._active_planning_workflows}")
-                
                 _existing_wf_id = self._extract_workflow_id_from_context(
                     request, tenant_id
                 )
-                logger.info(f"[DEBUG_WF_EXTRACTION] Extracted workflow_id: {_existing_wf_id}")
+
+                # ── Scoping loop: classify intent before creating a workflow ─────────
+                # Drive the Q&A conversation until the scope is locked to S2 (M1) or
+                # S3 (GWP). No workflow is created during scoping turns — the caller
+                # returns after each scoping turn and waits for the next user message.
+                _scoping_conv_id = request.conversation_id or request.chat_id
+                _scope_session = self._scoping_sessions.get_or_create(
+                    tenant_id, _scoping_conv_id
+                )
+                _skill_already_injected = False
+                if _scope_session is not None and not _scope_session.locked:
+                    self._inject_passthrough_prompt(request)
+                    _skill_already_injected = True
+                    async for chunk in scope_router.run_scoping_turn(
+                        _scope_session,
+                        request,
+                        tenant_config,
+                        transaction_id=transaction_id,
+                        product_caller=product_caller,
+                    ):
+                        yield chunk
+                    # Lock the session if a final bucket was determined this turn.
+                    if _scope_session.bucket in (ScopeBucket.S2, ScopeBucket.S3):
+                        _scope_session.lock(
+                            _scope_session.bucket, _scope_session.routing_reason
+                        )
+                        logger.info(
+                            "[SCOPING] Session %s locked → %s; continuing to planner",
+                            _scoping_conv_id,
+                            _scope_session.bucket.value,
+                        )
+                        # Fall through — workflow creation and planning happen below.
+                    else:
+                        # Session still S0 (question was streamed) or S1 (out of domain).
+                        # Either way: stop this turn and wait for the next user message.
+                        return
 
                 # Resolve or create the workflow for this request.
                 if _existing_wf_id:
@@ -2093,6 +2125,18 @@ class JourneyBuilderService:
                         len(_new_doc_ctx), wf.id,
                     )
 
+                # Transfer scoping session doc_content to workflow context (first planning turn).
+                if (
+                    _scope_session is not None
+                    and _scope_session.doc_content
+                    and wf.id not in self._workflow_doc_context
+                ):
+                    self._workflow_doc_context[wf.id] = _scope_session.doc_content
+                    logger.info(
+                        "[SCOPING] Transferred %d chars of scoping doc content to workflow %s",
+                        len(_scope_session.doc_content), wf.id,
+                    )
+
                 # ── Gate 1: Code Migration — subsequent-turn bypass ────────────────
                 # All turns that fall through to here on a GENWIZARD_PROXY workflow
                 # (i.e. post-execution follow-ups — approval and execution turns are
@@ -2126,58 +2170,40 @@ class JourneyBuilderService:
                     yield "data: [DONE]\n\n"
                     return
 
-                # ── Gate 2: Code Migration — first-time detection ─────────────────
-                # Detect the first construct-related query (code migration, green field,
-                # enhancements) in this workflow. On detection: mark the workflow as
-                # GENWIZARD_PROXY and fall through to the normal LLM planning path so
-                # the LLM generates a proper multi-phase plan using the journey_builder
-                # skill + GWP static context. Agent matching runs with namespace_filter
-                # 'gen_wizard_proxy' so only the 4 GWP pipeline agents are candidates.
-                if wf.workflow_type != WorkflowType.GENWIZARD_PROXY:
-                    # Entitlement check: only run intent detection (and stamp the
-                    # workflow) when the ASL scope token explicitly grants access to
-                    # GenWizardProxy.  This must be evaluated BEFORE is_genwizard_proxy_query
-                    # is called — the stamp is persisted immediately on detection and
-                    # cannot be rolled back.  Checking entitlement downstream (inside
-                    # the context builder) is too late because the DB record is already
-                    # written by then, corrupting all subsequent turns.
+                # ── Gate 2: Scope-session-driven GWP classification ───────────────
+                # Replaces the old is_genwizard_proxy_query() single-shot detector.
+                # The scope bucket is already known from the scoping loop. If S3,
+                # stamp the workflow as GENWIZARD_PROXY and detect the task sub-type.
+                if (
+                    wf.workflow_type != WorkflowType.GENWIZARD_PROXY
+                    and _scope_session is not None
+                    and _scope_session.bucket == ScopeBucket.S3
+                ):
                     if not self._is_source_allowed(request, "GenWizardProxy"):
                         logger.info(
                             "[GENWIZARD_PROXY] Tenant not entitled to GenWizardProxy "
-                            "— skipping intent detection for workflow %s",
+                            "— treating workflow %s as M1",
                             wf.id,
                         )
+                        _scope_session.mark_out_of_domain("Not entitled to GenWizardProxy")
                     else:
-                        _is_cm = await self._intent_detector.is_genwizard_proxy_query(
+                        _gwp_task_type = await self._intent_detector.detect_gwp_task_type(
                             _last_user_msg, tenant_config
                         )
-                        if _is_cm:
-                            logger.info(
-                                "[GENWIZARD_PROXY] GenWizardProxy intent detected for "
-                                "workflow %s — flagging as GENWIZARD_PROXY and continuing to LLM "
-                                "planning for an LLM-generated multi-phase plan.",
-                                wf.id,
-                            )
-                            # Detect GWP sub-type: migration | greenfield | enhancement
-                            _gwp_task_type = await self._intent_detector.detect_gwp_task_type(
-                                _last_user_msg, tenant_config
-                            )
-                            logger.info(
-                                "[GWP_TASK_TYPE] Workflow %s classified as %s",
-                                wf.id,
-                                _gwp_task_type,
-                            )
-                            # Persist the GENWIZARD_PROXY flag and task type on the workflow so
-                            # subsequent turns are routed via Gate 1 above.
-                            wf = wf.model_copy(
-                                update={
-                                    "workflow_type": WorkflowType.GENWIZARD_PROXY,
-                                    "gwp_task_type": _gwp_task_type,
-                                    "updated_at": datetime.utcnow(),
-                                }
-                            )
-                            _planning_svc._save(wf)
-                            # Fall through — normal LLM planning runs from here.
+                        logger.info(
+                            "[GWP_TASK_TYPE] Workflow %s classified as %s",
+                            wf.id,
+                            _gwp_task_type,
+                        )
+                        wf = wf.model_copy(
+                            update={
+                                "workflow_type": WorkflowType.GENWIZARD_PROXY,
+                                "gwp_task_type": _gwp_task_type,
+                                "updated_at": datetime.utcnow(),
+                            }
+                        )
+                        _planning_svc._save(wf)
+                        # Fall through — normal LLM planning runs from here.
 
                 # ── Gate 3: Workspace / repo resolution (GWP only, first planning turn) ──
                 # Before generating a plan we must confirm WHERE the codebase lives.
@@ -2337,6 +2363,35 @@ class JourneyBuilderService:
                 _eval_phase: EvaluationPhase | None = None
                 _eval_with_context: str | None = None
 
+                # ── Scoping context injection: enrich M1 planning with Q&A answers ──
+                # Only applies on the FIRST planning turn (wf.plan is None) — that's
+                # when EM retrieval fires and when the LLM builds the initial plan.
+                # On refinement turns the plan anchor ([CURRENT PLAN — EDIT MODE]) is
+                # already injected; adding scoping context there adds noise and can
+                # confuse step-ID-preserving edits.
+                _em_query_injected = False
+                _enriched_query = _last_user_msg
+                if _scope_session is not None and _scope_session.qa_turns and wf.plan is None:
+                    _ctx_block = _scope_session.build_context_block()
+                    if _ctx_block:
+                        request.messages.append(
+                            ChatMessage(role="system", content=_ctx_block)
+                        )
+                        logger.info(
+                            "[SCOPING] Injected context block (%d chars, %d Q&A turns) — wf=%s",
+                            len(_ctx_block), len(_scope_session.qa_turns), wf.id,
+                        )
+                    _enriched_query = _scope_session.enrich_search_query(_last_user_msg)
+                    if _enriched_query != _last_user_msg:
+                        request.messages.append(
+                            ChatMessage(role="user", content=_enriched_query)
+                        )
+                        _em_query_injected = True
+                        logger.info(
+                            "[SCOPING] Injected enriched EM query (%d chars) — wf=%s",
+                            len(_enriched_query), wf.id,
+                        )
+
                 # ── Context Builder: retrieve journey context from Enterprise Memory ──
                 _journey_phase = detect_journey_phase(
                     replan_mode=_replan_mode,
@@ -2354,6 +2409,17 @@ class JourneyBuilderService:
                     skip_em_sources=(wf.workflow_type == WorkflowType.GENWIZARD_PROXY),
                     allowed_context_sources=request.allowed_context_sources,
                 )
+
+                # Remove the temporary enriched-query message now that EM retrieval is done.
+                if _em_query_injected:
+                    for _i in range(len(request.messages) - 1, -1, -1):
+                        if (
+                            request.messages[_i].role == "user"
+                            and request.messages[_i].content == _enriched_query
+                        ):
+                            del request.messages[_i]
+                            break
+                    _em_query_injected = False
 
                 # If indicative_journey and Method1 did not return a valid sa_plan,
                 # inject the appropriate error signal and stop. Covers:
@@ -2485,7 +2551,8 @@ class JourneyBuilderService:
                     )
 
                 await self._process_documents(request, tenant_config, subject_token)
-                self._inject_passthrough_prompt(request)
+                if not _skill_already_injected:
+                    self._inject_passthrough_prompt(request)
 
                 # ── Plan anchor: inject M1 seed (Turn 1) or current plan (Turn 2+) ──────
                 # Turn 1 with M1 sa_plan: inject condensed steps as a seed skeleton.
