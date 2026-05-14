@@ -2154,6 +2154,7 @@ class JourneyBuilderService:
                     scope_session=_scope_session,
                     planning_svc=_planning_svc,
                     is_source_allowed_fn=lambda src: self._is_source_allowed(request, src),
+                    conversation_messages=request.messages,
                 )
 
                 # If GWP classification decided the session is out-of-domain
@@ -2169,6 +2170,21 @@ class JourneyBuilderService:
                     yield f"data: {json.dumps({'type': 'content', 'content': _reason})}\n\n"
                     yield "data: [DONE]\n\n"
                     return
+
+                # ── Blocking field check: ask one clarifying question if schema is incomplete ──
+                # Only runs on the first planning turn (wf.plan is None) to avoid
+                # re-asking on subsequent turns where the user has already answered.
+                if wf.plan is None:
+                    _blocking_question = self._gwp_handler.get_blocking_question()
+                    if _blocking_question:
+                        logger.info(
+                            "[INTENT_CLASSIFIER] Blocking field missing for workflow %s — asking: %s",
+                            wf.id,
+                            _blocking_question,
+                        )
+                        yield f"data: {json.dumps({'type': 'content', 'content': _blocking_question})}\n\n"
+                        yield "data: [DONE]\n\n"
+                        return
 
                 # ── Gate 3: Workspace / repo resolution (GWP only, first planning turn) ──
                 _gwp_halt = await self._gwp_handler.resolve_workspace(
