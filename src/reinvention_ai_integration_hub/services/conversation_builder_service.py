@@ -363,7 +363,7 @@ class ConversationBuilderService:
         yield response_builder.build_stream_start_event()
 
         # Emit journey_source (LLM-driven conversation)
-        yield f"data: {json.dumps({'type': 'event', 'eventName': 'journey_source', 'eventSource': 'LLM', 'model': request.model or 'auto'})}\n\n"
+        yield f"data: {json.dumps({'type': 'event', 'eventName': 'journey_source', 'eventSource': 'LLM', 'flow_name': 'itsm_engineering', 'model': request.model or 'auto'})}\n\n"
 
         last_user_text = _get_last_user_text(request.messages)
 
