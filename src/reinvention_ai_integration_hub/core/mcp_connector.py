@@ -37,6 +37,9 @@ _HTTP_RETRY_BACKOFF_FACTOR = float(os.getenv("IH_HTTP_RETRY_BACKOFF", "0.5"))
 _http_session = requests.Session()
 retry_strategy = Retry(
     total=_HTTP_RETRY_TOTAL,
+    connect=_HTTP_RETRY_TOTAL,  # retry on connection errors (stale sockets, refused)
+    read=0,  # do NOT retry on read/response timeout — LLM work may
+    # already be in flight; retrying duplicates the request
     status_forcelist=(429, 500, 502, 503, 504),
     allowed_methods=("HEAD", "GET", "OPTIONS", "POST"),
     backoff_factor=_HTTP_RETRY_BACKOFF_FACTOR,
@@ -59,7 +62,7 @@ RETRY_DELAY_SECONDS = 2  # Initial delay, increases exponentially
 # refreshed after TTL expires. MCPExecutor reads tool_server_map via
 # get_tool_server_map() to route execution to the correct MCP server.
 # ---------------------------------------------------------------------------
-_MCP_CACHE_TTL_SECONDS = int(os.getenv("MCP_TOOL_CACHE_TTL_SECONDS", "300"))
+_MCP_CACHE_TTL_SECONDS = int(os.getenv("MCP_TOOL_CACHE_TTL_SECONDS", "1800"))
 
 _mcp_tool_registry: dict = {
     "tools": [],  # OpenAI-format tool definitions
@@ -67,6 +70,7 @@ _mcp_tool_registry: dict = {
     "server_info": {},  # server_id → {server_name, ...} for debug/filtering
     "last_fetched": 0.0,
     "ttl_seconds": _MCP_CACHE_TTL_SECONDS,
+    "last_stale_check": 0.0,  # cooldown for stale-cache re-fetch attempts
 }
 
 # ---------------------------------------------------------------------------
@@ -229,7 +233,7 @@ class MCPConnector:
         self.transaction_id = transaction_id
         self.product_caller = product_caller
         self.include_mcp_tools = include_mcp_tools
-        self.timeout = 1800  # Default timeout in seconds for HTTP requests
+        self.timeout = int(os.getenv("MCP_CONNECTOR_TIMEOUT", "1800"))
 
         logger.info(
             f"Initialized MCP Connector - proxy: {self.proxy_url}"
@@ -297,61 +301,66 @@ class MCPConnector:
 
             logger.info(f"Discovered {len(servers)} MCP server(s) in LiteLLM")
 
-            # Step 2 — for each server, list its tools
-            for server in servers:
-                server_id = server.get("server_id") or server.get("id")
-                server_name = server.get("server_name") or server.get("name", server_id)
-                if not server_id:
+            # Step 2 — fetch tools from all servers concurrently
+            def _fetch_single_server(server: dict) -> tuple[str, str, list]:
+                """Fetch tools for one server; returns (server_id, server_name, tools_list)."""
+                sid = server.get("server_id") or server.get("id")
+                sname = server.get("server_name") or server.get("name", sid)
+                if not sid:
                     logger.warning(f"Skipping server with no id: {server}")
-                    continue
-
-                server_info[server_id] = {"server_name": server_name}
-
+                    return ("", sname, [])
                 try:
                     tools_url = f"{self.proxy_url}/mcp-rest/tools/list"
                     tools_resp = _http_session.get(
                         tools_url,
-                        params={"server_id": server_id},
+                        params={"server_id": sid},
                         headers=headers,
                         timeout=15,
                     )
                     tools_resp.raise_for_status()
                     tools_data = tools_resp.json()
-
                     if isinstance(tools_data, list):
-                        tools_list = tools_data
+                        return (sid, sname, tools_data)
                     elif isinstance(tools_data, dict):
-                        tools_list = tools_data.get("tools", [])
-                    else:
-                        tools_list = []
-
-                    for tool in tools_list:
-                        tool_name = tool.get("name")
-                        if not tool_name:
-                            continue
-
-                        openai_tool = {
-                            "type": "function",
-                            "function": {
-                                "name": tool_name,
-                                "description": tool.get("description", ""),
-                                "parameters": tool.get(
-                                    "inputSchema",
-                                    {"type": "object", "properties": {}},
-                                ),
-                            },
-                        }
-                        openai_tools.append(openai_tool)
-                        server_map[tool_name] = server_id
-
-                    logger.info(
-                        f"  Server '{server_name}' ({server_id}): {len(tools_list)} tool(s)"
-                    )
-
+                        return (sid, sname, tools_data.get("tools", []))
+                    return (sid, sname, [])
                 except Exception as exc:
                     logger.warning(
-                        f"Failed to fetch tools from server '{server_name}' ({server_id}): {exc}"
+                        f"Failed to fetch tools from server '{sname}' ({sid}): {exc}"
                     )
+                    return (sid, sname, [])
+
+            import concurrent.futures
+
+            with concurrent.futures.ThreadPoolExecutor(
+                max_workers=min(16, len(servers) or 1)
+            ) as executor:
+                server_results = list(executor.map(_fetch_single_server, servers))
+
+            for server_id, server_name, tools_list in server_results:
+                if not server_id:
+                    continue
+                server_info[server_id] = {"server_name": server_name}
+                for tool in tools_list:
+                    tool_name = tool.get("name")
+                    if not tool_name:
+                        continue
+                    openai_tool = {
+                        "type": "function",
+                        "function": {
+                            "name": tool_name,
+                            "description": tool.get("description", ""),
+                            "parameters": tool.get(
+                                "inputSchema",
+                                {"type": "object", "properties": {}},
+                            ),
+                        },
+                    }
+                    openai_tools.append(openai_tool)
+                    server_map[tool_name] = server_id
+                logger.info(
+                    f"  Server '{server_name}' ({server_id}): {len(tools_list)} tool(s)"
+                )
 
             # Update cache
             _mcp_tool_registry["tools"] = openai_tools
@@ -382,13 +391,60 @@ class MCPConnector:
 
         If the tenant has no server IDs configured (empty list), all
         discovered tools are returned for backward compatibility.
+
+        If any allowed server ID is missing from the current cache (i.e. the
+        server was registered in LiteLLM after the last cache refresh), the
+        cache is invalidated and re-fetched immediately rather than waiting
+        for the TTL to expire.
         """
         all_tools = self._fetch_mcp_tools()
 
-        allowed_ids = set(self.mcp_server_urls) if self.mcp_server_urls else set()
+        # Build the set of allowed server IDs.  Defensively split any
+        # comma-separated values that were stored as a single string
+        # (e.g. "id1,id2,id3") into individual IDs.
+        allowed_ids: set[str] = set()
+        for raw_id in self.mcp_server_urls or []:
+            for part in raw_id.split(","):
+                part = part.strip()
+                if part:
+                    allowed_ids.add(part)
+
         if not allowed_ids:
             # No restriction configured — return everything
             return all_tools
+
+        # ── Stale-cache detection ─────────────────────────────────────────
+        # If any allowed server ID is absent from server_info the cache was
+        # populated BEFORE that server was registered in LiteLLM.  Force a
+        # refresh so the new server's tools become available immediately
+        # without waiting for the TTL to expire.
+        # A cooldown prevents repeated re-fetches when a server ID is
+        # permanently missing (misconfigured or deregistered).
+        current_server_info = _mcp_tool_registry.get("server_info", {})
+        missing_ids = allowed_ids - set(current_server_info.keys())
+        now = time.time()
+        stale_cooldown = _mcp_tool_registry["ttl_seconds"]
+        time_since_stale_check = now - _mcp_tool_registry.get("last_stale_check", 0.0)
+        if missing_ids and time_since_stale_check >= stale_cooldown:
+            logger.info(
+                "[MCP_FILTER] tenant=%s — %d allowed server(s) not in cache %s; "
+                "invalidating cache and re-fetching",
+                self.tenant_config.tenant_id,
+                len(missing_ids),
+                list(missing_ids),
+            )
+            _mcp_tool_registry["last_stale_check"] = now
+            _mcp_tool_registry["last_fetched"] = 0.0  # force TTL expiry
+            all_tools = self._fetch_mcp_tools()
+        elif missing_ids:
+            logger.debug(
+                "[MCP_FILTER] tenant=%s — %d missing server(s) %s; "
+                "skipping re-fetch (cooldown %.0fs remaining)",
+                self.tenant_config.tenant_id,
+                len(missing_ids),
+                list(missing_ids),
+                stale_cooldown - time_since_stale_check,
+            )
 
         server_map = _mcp_tool_registry["tool_server_map"]
         filtered: list[dict] = []
@@ -403,7 +459,7 @@ class MCPConnector:
             server_info.get(sid, {}).get("server_name", sid) for sid in allowed_ids
         ]
         logger.info(
-            "[MCP_FILTER] tenant=%s — %d/%d tools after filtering "
+            "[MCP_FILTER] tenant=%s — %d/%d tools after server filtering "
             "(allowed_servers=%s)",
             self.tenant_config.tenant_id,
             len(filtered),
@@ -411,7 +467,65 @@ class MCPConnector:
             allowed_names,
         )
 
+        # ── Tool-name allowlist (mcp_allowed_tools) ───────────────────────
+        # When the tenant specifies an explicit tool-name allowlist, apply it
+        # as a second filter on top of the server filter.  An empty list means
+        # "no restriction at the tool level".
+        allowed_tools: set[str] = set(
+            t.strip() for t in (self.tenant_config.mcp_allowed_tools or []) if t.strip()
+        )
+        if allowed_tools:
+            before = len(filtered)
+            filtered = [
+                t
+                for t in filtered
+                if t.get("function", {}).get("name", "") in allowed_tools
+            ]
+            logger.info(
+                "[MCP_FILTER] tenant=%s — %d/%d tools after tool-name filtering "
+                "(allowed_tools=%s)",
+                self.tenant_config.tenant_id,
+                len(filtered),
+                before,
+                sorted(allowed_tools),
+            )
+
         return filtered
+
+    # ------------------------------------------------------------------
+    # Model config (config/model_config.json)
+    # ------------------------------------------------------------------
+    _model_config_cache: dict | None = None
+
+    @classmethod
+    def _load_model_config(cls) -> dict:
+        """Load and cache model_config.json from the config directory."""
+        if cls._model_config_cache is not None:
+            return cls._model_config_cache
+        config_path = os.path.join(
+            os.path.dirname(__file__), "..", "..", "..", "config", "model_config.json"
+        )
+        config_path = os.path.normpath(config_path)
+        try:
+            with open(config_path, "r") as f:
+                cls._model_config_cache = json.load(f)
+        except (FileNotFoundError, json.JSONDecodeError) as exc:
+            logger.warning(
+                "Could not load model_config.json (%s), using empty config", exc
+            )
+            cls._model_config_cache = {}
+        return cls._model_config_cache
+
+    @classmethod
+    def _get_model_drop_params(cls, model_name: str) -> list[str]:
+        """Return list of parameters to drop for the given model based on config."""
+        config = cls._load_model_config()
+        model_groups = config.get("model_groups", {})
+        for _group_name, group_cfg in model_groups.items():
+            patterns = group_cfg.get("match_patterns", [])
+            if any(p in model_name for p in patterns):
+                return group_cfg.get("drop_params", [])
+        return config.get("default_drop_params", [])
 
     # ------------------------------------------------------------------
     # Payload construction
@@ -487,6 +601,10 @@ class MCPConnector:
         payload = request.model_dump(exclude_none=True, exclude={"documents"})
         payload["stream"] = stream
 
+        # Use the request's max_tokens if explicitly provided; otherwise default to 8192.
+        if not payload.get("max_tokens"):
+            payload["max_tokens"] = 8192
+
         # Sanitize messages to remove token-heavy display-only fields (e.g., marketplaceInfo)
         # This reduces token usage without affecting LLM reasoning quality
         if "messages" in payload:
@@ -497,39 +615,22 @@ class MCPConnector:
         payload.pop("planning_mode", None)
         payload.pop("chat_id", None)
         payload.pop("ask_mode", None)
+        # Internal-only routing fields — must never reach LiteLLM/Bedrock
+        payload.pop("active_skill", None)
 
-        # Model-specific parameter filtering
-        # Claude/Anthropic models don't support several OpenAI-specific parameters.
-        # "auto" uses the complexity_router which routes to Anthropic models, so apply the same filtering.
+        # Model-specific parameter filtering (config-driven).
+        # Reads config/model_config.json to determine which params to drop per model group.
         model_name = payload.get("model", "").lower()
-        is_anthropic_model = any(
-            name in model_name
-            for name in ["claude", "sonnet", "opus", "haiku", "anthropic", "auto"]
-        )
-        if is_anthropic_model:
-            payload.pop("top_p", None)
-            payload.pop("presence_penalty", None)
-            payload.pop("frequency_penalty", None)
-            logger.debug(f"Removed top_p for Anthropic model: {model_name}")
-
-        if is_anthropic_model:
-            # These parameters are not supported by Claude/Anthropic models
-            unsupported_params = [
-                "top_p",
-                "presence_penalty",
-                "frequency_penalty",
-                "n",
-                "user",
-            ]
+        _drop_params = self._get_model_drop_params(model_name)
+        if _drop_params:
             removed_params = []
-            for param in unsupported_params:
+            for param in _drop_params:
                 if param in payload:
                     removed_params.append(f"{param}={payload[param]}")
                     payload.pop(param, None)
-
             if removed_params:
                 logger.info(
-                    f"Removed Claude-unsupported parameters from payload for {model_name}: "
+                    f"Removed unsupported parameters from payload for {model_name}: "
                     f"{', '.join(removed_params)}"
                 )
 

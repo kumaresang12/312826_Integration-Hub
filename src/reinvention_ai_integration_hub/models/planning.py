@@ -77,11 +77,21 @@ class PlanStep(BaseModel):
     validation_results: list[ValidationResult] = Field(default_factory=list)
 
 
+class PlanSubPhase(BaseModel):
+    """A named sub-phase (method group) that groups steps within a phase."""
+
+    sub_phase_name: str  # e.g. "Blueprint", "Design", "Quality Engineering"
+    sub_phase_description: str | None = None  # Description of the sub-phase
+    steps: list[PlanStep] = Field(default_factory=list)
+
+
 class PlanPhase(BaseModel):
-    """A named phase that groups one or more steps (PlanStep objects)."""
+    """A named phase that groups one or more sub-phases and/or steps (PlanStep objects)."""
 
     phase_name: str  # e.g. "Phase 1: Discovery & Assessment"
-    steps: list[PlanStep] = Field(default_factory=list)
+    phase_description: str | None = None  # Description of the phase
+    sub_phases: list[PlanSubPhase] = Field(default_factory=list)
+    steps: list[PlanStep] = Field(default_factory=list)  # Used when no sub-phases are present
 
 
 class Plan(BaseModel):
@@ -96,8 +106,15 @@ class Plan(BaseModel):
 
     @property
     def all_steps(self) -> list[PlanStep]:
-        """Flatten all steps across all phases into a single ordered list."""
-        return [step for phase in self.phases for step in phase.steps]
+        """Flatten all steps across all phases (and sub-phases) into a single ordered list."""
+        result: list[PlanStep] = []
+        for phase in self.phases:
+            if phase.sub_phases:
+                for sub_phase in phase.sub_phases:
+                    result.extend(sub_phase.steps)
+            else:
+                result.extend(phase.steps)
+        return result
 
 
 class Workflow(BaseModel):

@@ -15,7 +15,7 @@ weighting instructions in the prompt, so the LLM reasons about them holistically
   - Provider / platform fit    (5%)
   - Overall step-agent alignment (15%)
 
-Model used: AGENT_MATCHING_MODEL env var (defaults to "sonnet-4-5")
+Model used: AGENT_MATCHING_MODEL env var (defaults to "bedrock-claude-sonnet-4-5")
 """
 
 from __future__ import annotations
@@ -57,7 +57,6 @@ _LLM_RETRY_DELAY_SECONDS = 2  # Initial delay; doubles on each retry (2s, 4s, 8s
 
 from prompts.agent_ranking import AGENT_RANKING_PROMPT  # noqa: E402
 
-
 # ---------------------------------------------------------------------------
 # Error type
 # ---------------------------------------------------------------------------
@@ -92,7 +91,9 @@ class SingleShotAgentMatcher:
     ) -> None:
         self._agent_service = agent_registry_service or get_agent_registry_service()
         self._tenant_repo = tenant_repository or TenantConfigRepository()
-        self.model_name = model_name or os.getenv("AGENT_MATCHING_MODEL", "sonnet-4-5")
+        self.model_name = model_name or os.getenv(
+            "AGENT_MATCHING_MODEL", "bedrock-claude-sonnet-4-5"
+        )
 
     # ------------------------------------------------------------------
     # Prompt builders
@@ -137,6 +138,13 @@ class SingleShotAgentMatcher:
                     schema_fields.append(f"{field_name} ({req})")
                 if schema_fields:
                     lines.append(f"  Input Schema: {', '.join(schema_fields)}")
+            # Include dependencies so the LLM knows which agent must be assigned
+            # to a preceding step before this agent can be selected.
+            if agent.dependencies:
+                lines.append(
+                    f"  Requires    : {', '.join(agent.dependencies)} "
+                    f"(these agent IDs MUST be assigned to a preceding step before this agent can be used)"
+                )
             lines.append("")
         return "\n".join(lines)
 
@@ -174,17 +182,16 @@ class SingleShotAgentMatcher:
             num_agents_to_rank=num_agents_to_rank,
         )
 
-        # Dynamic max_tokens: enough for all steps x agents (agent_id + score + skill ids + depends_on) with 30% buffer.
-        # Per-step and per-agent justifications are removed from the prompt schema, so output is leaner.
-        # Avoids over-reserving the 4096 default which wastes LiteLLM generation budget.
-        # Formula: num_steps * (num_agents_to_rank * ~28 tokens per agent entry + ~12 tokens for depends_on) * 1.3 buffer
-        _raw = int(len(steps) * (num_agents_to_rank * 28 + 12) * 1.3)
-        _max_tokens = max(
-            512, ((_raw + 255) // 256) * 256
-        )  # ceil to next 256, minimum 512
+        # max_tokens: dynamic estimate scaled to plan size, floored by AGENT_MATCHING_MAX_TOKENS (default 4096).
+        # Formula: num_steps * (num_agents_to_rank * ~28 tokens per agent entry + ~12 tokens for depends_on + ~40 tokens for skills/structure) * 1.3 buffer
+        _min_tokens = int(os.getenv("AGENT_MATCHING_MAX_TOKENS", "4096"))
+        _raw = int(len(steps) * (num_agents_to_rank * 28 + 12 + 40) * 1.3)
+        _dynamic = ((_raw + 255) // 256) * 256  # ceil to next 256
+        _max_tokens = max(_min_tokens, _dynamic)
         logger.debug(
-            f"[SingleShotMatcher] Dynamic max_tokens={_max_tokens} "
-            f"({len(steps)} steps x {num_agents_to_rank} agents)"
+            f"[SingleShotMatcher] max_tokens={_max_tokens} "
+            f"(dynamic={_dynamic}, floor={_min_tokens}, "
+            f"{len(steps)} steps x {num_agents_to_rank} agents)"
         )
 
         request = ChatCompletionRequest(
@@ -445,6 +452,97 @@ class SingleShotAgentMatcher:
         )
 
     # ------------------------------------------------------------------
+    # Agent dependency validation (post-LLM pass)
+    # ------------------------------------------------------------------
+
+    def _resolve_agent_dependencies(
+        self,
+        matches: list[StepAgentMatch],
+        agents_by_id: dict[str, AgentRegistry],
+        tenant_config,
+    ) -> None:
+        """
+        Validate agent dependencies after LLM-based matching.
+
+        Iterates through matches in step order. For each match, checks
+        whether the primary agent's ``dependencies`` list (agent_ids that
+        must appear in a preceding step) is satisfied. If not, promotes
+        the next-best ranked agent whose own dependencies ARE satisfied.
+        When no dependency-safe alternative exists, falls back to the
+        tenant's configured fallback agent.
+
+        Mutates *matches* in-place.
+        """
+        assigned_agent_ids: set[str] = set()
+
+        for idx, match in enumerate(matches):
+            if not match.agent:
+                continue
+
+            agent = match.agent
+            deps = getattr(agent, "dependencies", None) or []
+
+            if deps and not set(deps).issubset(assigned_agent_ids):
+                missing = set(deps) - assigned_agent_ids
+                logger.warning(
+                    f"[SingleShotMatcher] Step {match.step.step_number}: "
+                    f"Agent '{agent.agent_id}' has unmet dependencies {missing}. "
+                    f"Searching ranked alternatives\u2026"
+                )
+
+                replaced = False
+                for ranked in match.ranked_agents[1:]:
+                    candidate = ranked.agent
+                    if candidate is None:
+                        continue
+                    candidate_deps = getattr(candidate, "dependencies", None) or []
+                    if not candidate_deps or set(candidate_deps).issubset(
+                        assigned_agent_ids
+                    ):
+                        logger.info(
+                            f"[SingleShotMatcher] Step {match.step.step_number}: "
+                            f"Replacing '{agent.agent_id}' \u2192 '{candidate.agent_id}' "
+                            f"(dependency-safe alternative, score={ranked.score:.2f})"
+                        )
+                        match.agent = candidate
+                        match.agent_match = ranked.agent_match
+                        match.justification = (
+                            f"Promoted from secondary: original agent "
+                            f"'{agent.agent_id}' has unmet dependencies {missing}"
+                        )
+                        # Update skills to reflect the new agent
+                        if candidate.skills:
+                            match.skills = [
+                                skill.get("id") or skill.get("name", "")
+                                for skill in candidate.skills
+                                if skill.get("id") or skill.get("name", "")
+                            ]
+                        replaced = True
+                        break
+
+                if not replaced:
+                    logger.warning(
+                        f"[SingleShotMatcher] Step {match.step.step_number}: "
+                        f"No dependency-safe alternative found for '{agent.agent_id}'. "
+                        f"Falling back to tenant fallback agent."
+                    )
+                    fallback = self._build_fallback_match(
+                        step=match.step,
+                        agents_by_id=agents_by_id,
+                        tenant_config=tenant_config,
+                        reason=(
+                            f"Agent '{agent.agent_id}' has unmet dependencies "
+                            f"{missing} and no dependency-safe alternative exists"
+                        ),
+                    )
+                    matches[idx] = fallback
+                    match = fallback
+
+            # Track assigned agent for downstream dependency checks
+            if match.agent:
+                assigned_agent_ids.add(match.agent.agent_id)
+
+    # ------------------------------------------------------------------
     # Public interface
     # ------------------------------------------------------------------
 
@@ -475,10 +573,12 @@ class SingleShotAgentMatcher:
         if model_override:
             self.model_name = model_override
 
-        # Load active agents
-        agents = self._agent_service.get_all_agents(active_only=True)
+        # Load active agents for this tenant
+        agents = self._agent_service.get_agents_by_tenant(tenant_id, active_only=True)
         if not agents:
-            raise SingleShotAgentMatcherError("No active agents available for matching")
+            raise SingleShotAgentMatcherError(
+                f"No active agents available for tenant: {tenant_id}"
+            )
 
         agents_by_id: dict[str, AgentRegistry] = {a.agent_id: a for a in agents}
 
@@ -617,6 +717,11 @@ class SingleShotAgentMatcher:
                     )
 
             matches.append(match)
+
+        # ----------------------------------------------------------------
+        # Post-LLM pass: validate agent dependencies
+        # ----------------------------------------------------------------
+        self._resolve_agent_dependencies(matches, agents_by_id, tenant_config)
 
         return HybridAgentMatcherResult(
             matches=matches,

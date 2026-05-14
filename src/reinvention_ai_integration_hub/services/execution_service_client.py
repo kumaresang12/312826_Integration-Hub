@@ -67,7 +67,11 @@ class ExecutionServiceClient:
         matching_payload: dict[str, Any] | None = None,
         token: str | None = None,
     ) -> dict[str, Any]:
-        """POST /v1/journeys — create a new journey."""
+        """POST /v1/journeys — create a new journey.
+
+        Can be called with no phases/payload to reserve a journey ID upfront.
+        The payload can be attached later via ``update_journey()``.
+        """
         body: dict[str, Any] = {}
         if phases:
             body["phases"] = phases
@@ -84,6 +88,9 @@ class ExecutionServiceClient:
                 body["phases"] = matches
             else:
                 body["matching_payload"] = matching_payload
+        else:
+            # Empty payload — reserve journey ID only
+            body["phases"] = []
 
         client = await self._get_client()
         resp = await client.post(
@@ -164,6 +171,7 @@ class ExecutionServiceClient:
         journey_id: str,
         phase_ids: list[str] | None = None,
         step_ids: list[str] | None = None,
+        presigned_url: str | None = None,
         token: str | None = None,
     ) -> AsyncIterator[str]:
         """
@@ -175,19 +183,52 @@ class ExecutionServiceClient:
             body["phase_ids"] = phase_ids
         if step_ids:
             body["step_ids"] = step_ids
+        if presigned_url:
+            body["presigned_url"] = presigned_url
 
         client = await self._get_client()
-        async with client.stream(
-            "POST",
-            f"/v1/journeys/{journey_id}/execute/stream",
-            json=body or None,
-            headers=self._headers(tenant_id, token),
-            timeout=httpx.Timeout(1800.0, connect=10.0),
-        ) as resp:
-            resp.raise_for_status()
-            async for line in resp.aiter_lines():
-                if line:
-                    yield line + "\n"
+        try:
+            async with client.stream(
+                "POST",
+                f"/v1/journeys/{journey_id}/execute/stream",
+                json=body or None,
+                headers=self._headers(tenant_id, token),
+                timeout=httpx.Timeout(1800.0, connect=10.0),
+            ) as resp:
+                resp.raise_for_status()
+                try:
+                    async for line in resp.aiter_lines():
+                        if line:
+                            if "HITL" in line or "step_lifecycle" in line:
+                                logger.info(
+                                    "[EXEC_CLIENT] SSE event: %s",
+                                    line[:200],
+                                )
+                            yield line + "\n\n"
+                except (httpx.RemoteProtocolError, httpx.ReadError) as stream_err:
+                    logger.error(
+                        "[EXEC_CLIENT] Stream interrupted for journey %s: %s",
+                        journey_id,
+                        stream_err,
+                    )
+                    yield f'data: {{"type": "error", "error": "Stream interrupted: {stream_err}"}}\n\n'
+                    yield "data: [DONE]\n\n"
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 409:
+                # Journey already executing — attach to the running stream
+                logger.warning(
+                    "[EXEC_CLIENT] 409 Conflict for journey %s — "
+                    "attaching to running execution stream",
+                    journey_id,
+                )
+                async for line in self.stream_journey_events(
+                    tenant_id=tenant_id,
+                    journey_id=journey_id,
+                    token=token,
+                ):
+                    yield line
+            else:
+                raise
 
     async def stream_journey_events(
         self,
@@ -200,16 +241,37 @@ class ExecutionServiceClient:
         and yield SSE event lines.
         """
         client = await self._get_client()
-        async with client.stream(
-            "GET",
-            f"/v1/journeys/{journey_id}/stream",
-            headers=self._headers(tenant_id, token),
-            timeout=httpx.Timeout(1800.0, connect=10.0),
-        ) as resp:
-            resp.raise_for_status()
-            async for line in resp.aiter_lines():
-                if line:
-                    yield line + "\n"
+        try:
+            async with client.stream(
+                "GET",
+                f"/v1/journeys/{journey_id}/stream",
+                headers=self._headers(tenant_id, token),
+                timeout=httpx.Timeout(1800.0, connect=10.0),
+            ) as resp:
+                resp.raise_for_status()
+                try:
+                    async for line in resp.aiter_lines():
+                        if line:
+                            yield line + "\n\n"
+                except (httpx.RemoteProtocolError, httpx.ReadError) as stream_err:
+                    logger.error(
+                        "[EXEC_CLIENT] Stream interrupted for journey %s: %s",
+                        journey_id,
+                        stream_err,
+                    )
+                    yield f'data: {{"type": "error", "error": "Stream interrupted: {stream_err}"}}\n\n'
+                    yield "data: [DONE]\n\n"
+        except httpx.HTTPStatusError:
+            raise
+        except Exception as exc:
+            logger.error(
+                "[EXEC_CLIENT] stream_journey_events failed for %s: %s",
+                journey_id,
+                exc,
+                exc_info=True,
+            )
+            yield f'data: {{"type": "error", "error": "Stream connection failed: {exc}"}}\n\n'
+            yield "data: [DONE]\n\n"
 
     # ── HITL / Input ──────────────────────────────────────────────────
 

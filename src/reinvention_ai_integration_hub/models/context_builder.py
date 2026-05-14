@@ -277,7 +277,10 @@ class ContextBuilderConfig(BaseModel):
 
         Excludes ask-mode-only sources — those are served via ``ask_mode_sources``.
         """
-        return sorted(
+        import logging as _logging
+
+        _logger = _logging.getLogger(__name__)
+        matched = sorted(
             [
                 s
                 for s in self.context_sources
@@ -285,6 +288,31 @@ class ContextBuilderConfig(BaseModel):
             ],
             key=lambda s: s.priority,
         )
+        _logger.info(
+            "[CONTEXT_BUILDER] sources_for_phase(%s) — total_sources=%d, "
+            "eligible=%d, names=%s",
+            phase.value,
+            len(self.context_sources),
+            len(matched),
+            [s.name for s in matched],
+        )
+        for s in self.context_sources:
+            if not s.enabled:
+                _logger.debug(
+                    "[CONTEXT_BUILDER]   source '%s' SKIPPED (enabled=False)", s.name
+                )
+            elif s.ask_mode:
+                _logger.debug(
+                    "[CONTEXT_BUILDER]   source '%s' SKIPPED (ask_mode=True)", s.name
+                )
+            elif phase not in s.applicable_phases:
+                _logger.debug(
+                    "[CONTEXT_BUILDER]   source '%s' SKIPPED (phase %s not in %s)",
+                    s.name,
+                    phase.value,
+                    [p.value for p in s.applicable_phases],
+                )
+        return matched
 
     def ask_mode_sources(self) -> list[ContextSourceConfig]:
         """Return enabled sources flagged for Ask Mode, sorted by priority."""
@@ -317,8 +345,11 @@ class ProjectContext(BaseModel):
     """Parsed project context from the UI/client ``<!-- PROJECT_CONTEXT -->`` block."""
 
     project_name: str = Field(default="", description="Name of the project.")
-    project_id: str = Field(default="", description="Unique project identifier (mapped to source_id in EM API).")
-    description: str = Field(default="", description="Project description.")
+    project_id: str = Field(
+        default="",
+        description="Unique project identifier (mapped to source_id in EM API).",
+    )
+    project_description: str = Field(default="", description="Project description.")
     client: str = Field(default="", description="Client / account name.")
     industry: list[str] = Field(default_factory=list, description="Industry tags.")
     documents: list[ProjectDocument] = Field(
@@ -366,6 +397,7 @@ class ContextBuildResult(BaseModel):
     has_sa_plan: bool = False
     selected_sa: str | None = None
     sa_plan: list[dict[str, Any]] = Field(default_factory=list)
+    condensed_sa_plan: list[dict[str, Any]] = Field(default_factory=list)
     method_one_retrieval: bool = False
     source_name: str | None = None
 

@@ -32,13 +32,14 @@ logger = logging.getLogger(__name__)
 # HITL scenario enum
 # ---------------------------------------------------------------------------
 
+
 class HITLScenario(str, Enum):
-    LIST_SELECTION   = "list_selection"    # Previous tool returned a list – pick one
-    MISSING_INPUT    = "missing_input"     # Required param cannot be auto-resolved
-    FILE_UPLOAD      = "file_upload"       # Tool expects a file upload
-    CONVERSATIONAL   = "conversational"    # Tool is interactive / conversational
-    APPROVAL         = "approval"          # Explicit human approval required
-    TOOL_FAILURE     = "tool_failure"      # Tool failed – human decides next action
+    LIST_SELECTION = "list_selection"  # Previous tool returned a list – pick one
+    MISSING_INPUT = "missing_input"  # Required param cannot be auto-resolved
+    FILE_UPLOAD = "file_upload"  # Tool expects a file upload
+    CONVERSATIONAL = "conversational"  # Tool is interactive / conversational
+    APPROVAL = "approval"  # Explicit human approval required
+    TOOL_FAILURE = "tool_failure"  # Tool failed – human decides next action
 
 
 # ---------------------------------------------------------------------------
@@ -80,18 +81,34 @@ _CONVERSATIONAL_PHRASES: tuple[str, ...] = (
 )
 
 _FILE_PARAM_NAMES: set[str] = {
-    "file", "upload", "attachment", "document", "image",
-    "pdf", "csv", "spreadsheet", "binary", "blob",
-    "file_path", "file_url", "file_content", "file_data",
+    "file",
+    "upload",
+    "attachment",
+    "document",
+    "image",
+    "pdf",
+    "csv",
+    "spreadsheet",
+    "binary",
+    "blob",
+    "file_path",
+    "file_url",
+    "file_content",
+    "file_data",
 }
 
 _FILE_PARAM_TYPES: set[str] = {
-    "binary", "file", "bytes", "base64",
+    "binary",
+    "file",
+    "bytes",
+    "base64",
 }
 
 # JSON Schema format values that indicate a file field
 _FILE_SCHEMA_FORMATS: set[str] = {
-    "binary", "byte", "base64",
+    "binary",
+    "byte",
+    "base64",
 }
 
 
@@ -99,12 +116,21 @@ _FILE_SCHEMA_FORMATS: set[str] = {
 # Detection helpers
 # ---------------------------------------------------------------------------
 
+
 def _is_file_property(prop_name: str, prop_schema: dict) -> bool:
     """Return True if the property looks like a file/binary upload field."""
+    # Scalar types can never be file uploads — skip all further checks.
+    logger.info(f"Checking if property '{prop_name}' is a file upload field...")
+    prop_type = str(prop_schema.get("type", "")).lower()
+    if prop_type in {"boolean", "bool", "integer", "number"}:
+        logger.info(
+            f"Property '{prop_name}' is scalar type '{prop_type}', skipping file checks"
+        )
+        return False
+
     name_lower = prop_name.lower()
     if any(fp in name_lower for fp in _FILE_PARAM_NAMES):
         return True
-    prop_type = str(prop_schema.get("type", "")).lower()
     if prop_type in _FILE_PARAM_TYPES:
         return True
     prop_format = str(prop_schema.get("format", "")).lower()
@@ -171,6 +197,7 @@ def _previous_output_is_list(previous_tool_result: Any) -> tuple[bool, list]:
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
+
 
 class HITLDetector:
     """
@@ -250,16 +277,16 @@ class HITLDetector:
         missing_details = []
         for param in missing:
             prop = properties.get(param, {})
-            missing_details.append({
-                "name": param,
-                "type": prop.get("type", "string"),
-                "description": prop.get("description", ""),
-                "enum": prop.get("enum"),
-            })
+            missing_details.append(
+                {
+                    "name": param,
+                    "type": prop.get("type", "string"),
+                    "description": prop.get("description", ""),
+                    "enum": prop.get("enum"),
+                }
+            )
 
-        logger.info(
-            f"[HITL] MISSING_INPUT for tool '{tool_name}': {missing}"
-        )
+        logger.info(f"[HITL] MISSING_INPUT for tool '{tool_name}': {missing}")
         return {
             "scenario": HITLScenario.MISSING_INPUT,
             "message": (
@@ -304,12 +331,14 @@ class HITLDetector:
         param_details = []
         for fp in file_params:
             prop = properties.get(fp, {})
-            param_details.append({
-                "name": fp,
-                "type": prop.get("type", "binary"),
-                "description": prop.get("description", ""),
-                "accept": prop.get("accept", "*/*"),
-            })
+            param_details.append(
+                {
+                    "name": fp,
+                    "type": prop.get("type", "binary"),
+                    "description": prop.get("description", ""),
+                    "accept": prop.get("accept", "*/*"),
+                }
+            )
 
         logger.info(
             f"[HITL] FILE_UPLOAD detected for tool '{tool_name}': params={file_params}"
@@ -394,7 +423,9 @@ class HITLDetector:
         """
         # Explicit config wins
         if agent_runtime:
-            hitl_cfg = agent_runtime.get("hitl") or agent_runtime.get("http_config", {}).get("hitl", {})
+            hitl_cfg = agent_runtime.get("hitl") or agent_runtime.get(
+                "http_config", {}
+            ).get("hitl", {})
             if hitl_cfg and hitl_cfg.get("requires_approval"):
                 mode = hitl_cfg.get("approval_mode", "pre")
                 logger.info(
@@ -415,9 +446,7 @@ class HITLDetector:
         # explicitly states the tool requires human sign-off as a workflow gate.
         description = (tool_description or "").lower()
         if any(phrase in description for phrase in _APPROVAL_PHRASES):
-            logger.info(
-                f"[HITL] APPROVAL (description-driven) for '{tool_name}'"
-            )
+            logger.info(f"[HITL] APPROVAL (description-driven) for '{tool_name}'")
             return {
                 "scenario": HITLScenario.APPROVAL,
                 "message": (
@@ -494,7 +523,9 @@ class HITLDetector:
           TOOL_FAILURE > APPROVAL > FILE_UPLOAD > MISSING_INPUT > CONVERSATIONAL > LIST_SELECTION
         """
         if tool_error is not None:
-            result = cls.check_tool_failure(tool_name, tool_error, retry_count, max_retries)
+            result = cls.check_tool_failure(
+                tool_name, tool_error, retry_count, max_retries
+            )
             if result:
                 return result
 

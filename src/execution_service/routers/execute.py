@@ -8,6 +8,7 @@ Supports full journey, phase-filtered, or step-filtered execution.
 import asyncio
 import json
 import logging
+import re
 from typing import Any
 
 from auth import TokenClaims, get_token_claims
@@ -42,6 +43,115 @@ def _get_execution_client() -> ExecutionServiceTemporalClient:
     return _execution_client
 
 
+# ── Generic ticket/reference ID extraction ────────────────────────────────────
+# Matches common ITSM, JIRA, Salesforce, and generic reference patterns.
+_TICKET_ID_PATTERNS = [
+    re.compile(r"\b(INC\d{5,})\b", re.IGNORECASE),           # ServiceNow: INC0010001
+    re.compile(r"\b(CHG\d{5,})\b", re.IGNORECASE),           # ServiceNow change
+    re.compile(r"\b(PRB\d{5,})\b", re.IGNORECASE),           # ServiceNow problem
+    re.compile(r"\b(RITM\d{5,})\b", re.IGNORECASE),          # ServiceNow request item
+    re.compile(r"\b([A-Z]{2,10}-\d{1,8})\b"),                # JIRA: PROJ-123
+    re.compile(r"\b(CASE\d{5,})\b", re.IGNORECASE),          # Salesforce case
+    re.compile(r"\b(CS-?\d{5,})\b", re.IGNORECASE),          # Salesforce alt
+    re.compile(r"\b(#\d{4,})\b"),                             # Generic: #12345
+]
+
+# Exclude example/placeholder patterns
+_PLACEHOLDER_HINTS = ("e.g.", "example", "for instance", "such as", "like ", "e.g ")
+
+_CONTEXT_LINE_RE = re.compile(
+    r"Context:\s*(\w+)\s*=\s*(.+?)\.?\s*$", re.MULTILINE
+)
+
+
+def _extract_ticket_ids_from_text(text: str) -> dict[str, str]:
+    """
+    Extract ticket/reference IDs from free text.
+
+    Returns a dict of {id_type: id_value}, e.g. {"incident": "INC0010001"}.
+    Skips example/placeholder mentions.
+    """
+    if not text:
+        return {}
+
+    results: dict[str, str] = {}
+
+    # First try structured Context: lines (highest priority)
+    for m in _CONTEXT_LINE_RE.finditer(text):
+        key = m.group(1).strip().lower()
+        value = m.group(2).strip()
+        if value and not any(h in text[max(0, m.start() - 40):m.start()].lower() for h in _PLACEHOLDER_HINTS):
+            results[key] = value
+
+    if results:
+        return results
+
+    # Fall back to regex patterns
+    type_map = {
+        0: "incident", 1: "change", 2: "problem", 3: "request_item",
+        4: "ticket", 5: "case", 6: "case", 7: "ticket",
+    }
+    for idx, pattern in enumerate(_TICKET_ID_PATTERNS):
+        for m in pattern.finditer(text):
+            prefix = text[max(0, m.start() - 40):m.start()].lower()
+            if any(h in prefix for h in _PLACEHOLDER_HINTS):
+                continue
+            id_type = type_map.get(idx, "ticket")
+            results[id_type] = m.group(1)
+            return results  # Return first match to avoid noise
+
+    return results
+
+
+def _inject_user_context_into_steps(
+    plan_dict: dict[str, Any],
+    state: dict[str, Any],
+) -> None:
+    """
+    Extract user-provided identifiers from journey state and inject
+    them into step descriptions as `Context:` lines.
+
+    This ensures agents can always recover user-supplied IDs (ticket
+    numbers, case IDs, etc.) regardless of whether the planning LLM
+    followed the context injection rule.
+    """
+    # Sources to scan for ticket IDs (in priority order)
+    sources: list[str] = []
+    if state.get("clarification_answers"):
+        sources.append(str(state["clarification_answers"]))
+    if state.get("plan"):
+        # The plan markdown usually mentions the ticket in its narrative
+        plan_text = state["plan"] if isinstance(state["plan"], str) else json.dumps(state["plan"])
+        sources.append(plan_text[:3000])  # First 3k chars is enough
+
+    extracted: dict[str, str] = {}
+    for src in sources:
+        extracted = _extract_ticket_ids_from_text(src)
+        if extracted:
+            break
+
+    if not extracted:
+        return
+
+    # Build context suffix
+    context_parts = [f"{k}={v}" for k, v in extracted.items()]
+    context_line = f" Context: {', '.join(context_parts)}."
+
+    # Inject into steps that don't already have a Context: line
+    steps = plan_dict.get("steps", [])
+    for step in steps:
+        desc = step.get("description") or ""
+        if "Context:" not in desc:
+            step["description"] = (desc.rstrip() + context_line) if desc else context_line.strip()
+
+    if extracted:
+        logger.info(
+            "[EXECUTE] Injected user context into %d step descriptions: %s",
+            len(steps),
+            extracted,
+        )
+
+
 @router.post("/{journey_id}/execute/stream")
 async def execute_journey_stream(
     journey_id: str,
@@ -61,6 +171,7 @@ async def execute_journey_stream(
     client = _get_execution_client()
 
     # Verify journey state allows execution
+    state: dict[str, Any] = {}
     try:
         state = await store.get_journey_state(tenant_id, journey_id)
         current_status = state.get("status", "")
@@ -104,12 +215,14 @@ async def execute_journey_stream(
 
     # Build step selection from request
     step_selection: dict[str, Any] | None = None
+    presigned_url: str | None = None
     if request:
         if request.phase_ids or request.step_ids:
             step_selection = {
                 "phases": request.phase_ids or [],
                 "step_ids": request.step_ids or [],
             }
+        presigned_url = request.presigned_url
 
     # Normalize stored payload — PlanNormalizer handles both phases and matches formats
     from execution_service.executor.normalizer import PlanNormalizer
@@ -118,139 +231,182 @@ async def execute_journey_stream(
     plan = normalizer.normalize(payload)
     plan_dict = plan.model_dump()
 
+    # ── Inject user-provided identifiers into step descriptions ──────────
+    # The planning LLM is instructed to append `Context: incident=XXXX.` to
+    # step descriptions, but it doesn't always follow the rule.  As a safety
+    # net, extract ticket/reference IDs from the journey state (plan markdown,
+    # clarification answers) and inject them into steps that lack a Context line.
+    # This is generic: supports INC (ServiceNow), PROJ-123 (JIRA), CASE/CS
+    # (Salesforce), and arbitrary identifiers from the Context: line.
+    _inject_user_context_into_steps(plan_dict, state if isinstance(state, dict) else {})
+
     # Start execution workflow
-    exec_workflow_id = await client.start_execution(
+    exec_workflow_id, exec_run_id = await client.start_execution(
         tenant_id=tenant_id,
         journey_id=journey_id,
         plan_dict=plan_dict,
         step_selection=step_selection,
+        presigned_url=presigned_url,
     )
 
     # Stream events via SSE polling with proper formatting
     async def event_stream():
         """Poll execution workflow for events, format as canonical SSE, and emit."""
+        # Emit a synthetic lifecycle event up-front so clients can correlate
+        # the execution workflow ID back to the journey_id (needed for HITL
+        # signals routed via /v1/journeys/{journey_id}/input).
+        bootstrap_event = {
+            "type": "event",
+            "eventName": "journey_lifecycle",
+            "eventStatus": "journey_run_started",
+            "eventMessage": "Journey Run Started",
+            "data": {
+                "journey_id": journey_id,
+                "workflow_id": exec_workflow_id,
+                "tenant_id": tenant_id,
+            },
+        }
+        yield f"data: {json.dumps(bootstrap_event)}\n\n"
+
         seen_events = 0
         terminal_states = {"success", "failed", "cancelled"}
 
-        while True:
-            await asyncio.sleep(2)
+        try:
+            while True:
+                await asyncio.sleep(2)
 
-            events = await client.query_execution_events(exec_workflow_id)
-            new_events = events[seen_events:]
-            for event in new_events:
-                sse_str = _format_event(event, tenant_id)
-                yield sse_str
-            seen_events = len(events)
-
-            status = await client.query_execution_status(exec_workflow_id)
-            current_status = status.get("status", "running")
-
-            if current_status in terminal_states:
-                # Final poll to catch any remaining events
-                final_events = await client.query_execution_events(exec_workflow_id)
-                for event in final_events[seen_events:]:
+                events = await client.query_execution_events(exec_workflow_id, run_id=exec_run_id)
+                new_events = events[seen_events:]
+                for event in new_events:
                     sse_str = _format_event(event, tenant_id)
                     yield sse_str
+                seen_events = len(events)
 
-                # Sync final execution counters to store workflow cumulatively.
-                # Read existing store counts first so partial executions accumulate
-                # rather than overwrite (e.g. two 1-step runs → total 2 completed).
-                try:
-                    existing_state = await store.get_journey_state(
-                        tenant_id=tenant_id, journey_id=journey_id
-                    )
-                except Exception:
-                    existing_state = {}
+                status = await client.query_execution_status(exec_workflow_id, run_id=exec_run_id)
+                current_status = status.get("status", "running")
 
-                exec_completed = status.get("steps_completed", 0)
-                exec_failed = status.get("steps_failed", 0)
-                exec_skipped = status.get("steps_skipped", 0)
-                cumulative_completed = (
-                    existing_state.get("steps_completed", 0) + exec_completed
-                )
-                cumulative_failed = existing_state.get("steps_failed", 0) + exec_failed
-                cumulative_skipped = (
-                    existing_state.get("steps_skipped", 0) + exec_skipped
-                )
-                plan_total_steps = len(plan_dict.get("steps", []))
+                if current_status in terminal_states:
+                    # Final poll to catch any remaining events
+                    final_events = await client.query_execution_events(exec_workflow_id, run_id=exec_run_id)
+                    for event in final_events[seen_events:]:
+                        sse_str = _format_event(event, tenant_id)
+                        yield sse_str
 
-                try:
-                    await client.sync_execution_state(
-                        tenant_id=tenant_id,
-                        journey_id=journey_id,
-                        state={
-                            "current_step": status.get("current_step"),
-                            "steps_completed": cumulative_completed,
-                            "steps_failed": cumulative_failed,
-                            "steps_skipped": cumulative_skipped,
-                            "total_steps": plan_total_steps,
-                        },
-                    )
-                    logger.info(
-                        f"Synced execution state to store for {journey_id}: "
-                        f"cumulative completed={cumulative_completed}/{plan_total_steps}"
-                    )
-                except Exception as e:
-                    logger.warning(
-                        f"Failed to sync execution state for {journey_id}: {e}"
-                    )
+                    # Sync final execution counters to store workflow cumulatively.
+                    # Read existing store counts first so partial executions accumulate
+                    # rather than overwrite (e.g. two 1-step runs → total 2 completed).
+                    try:
+                        existing_state = await store.get_journey_state(
+                            tenant_id=tenant_id, journey_id=journey_id
+                        )
+                    except Exception:
+                        existing_state = {}
 
-                # Sync step results from execution workflow to store workflow
-                try:
-                    step_results = await client.query_execution_step_results(
-                        exec_workflow_id
+                    exec_completed = status.get("steps_completed", 0)
+                    exec_failed = status.get("steps_failed", 0)
+                    exec_skipped = status.get("steps_skipped", 0)
+                    cumulative_completed = (
+                        existing_state.get("steps_completed", 0) + exec_completed
                     )
-                    if step_results:
-                        await client.sync_step_results(
+                    cumulative_failed = (
+                        existing_state.get("steps_failed", 0) + exec_failed
+                    )
+                    cumulative_skipped = (
+                        existing_state.get("steps_skipped", 0) + exec_skipped
+                    )
+                    plan_total_steps = len(plan_dict.get("steps", []))
+
+                    try:
+                        await client.sync_execution_state(
                             tenant_id=tenant_id,
                             journey_id=journey_id,
-                            step_results=step_results,
+                            state={
+                                "current_step": status.get("current_step"),
+                                "steps_completed": cumulative_completed,
+                                "steps_failed": cumulative_failed,
+                                "steps_skipped": cumulative_skipped,
+                                "total_steps": plan_total_steps,
+                            },
                         )
                         logger.info(
-                            f"Synced {len(step_results)} step results to store for {journey_id}"
+                            f"Synced execution state to store for {journey_id}: "
+                            f"cumulative completed={cumulative_completed}/{plan_total_steps}"
                         )
-                except Exception as e:
-                    logger.warning(f"Failed to sync step results for {journey_id}: {e}")
+                    except Exception as e:
+                        logger.warning(
+                            f"Failed to sync execution state for {journey_id}: {e}"
+                        )
 
-                # Determine if ALL plan steps are now complete across all runs.
-                # Use cumulative count — works for both single full runs and
-                # multiple partial runs that together cover all steps.
-                all_steps_succeeded = (
-                    current_status == "success"
-                    and cumulative_completed == plan_total_steps
-                    and plan_total_steps > 0
-                    and cumulative_failed == 0
-                )
+                    # Sync step results from execution workflow to store workflow
+                    try:
+                        step_results = await client.query_execution_step_results(
+                            exec_workflow_id, run_id=exec_run_id
+                        )
+                        if step_results:
+                            await client.sync_step_results(
+                                tenant_id=tenant_id,
+                                journey_id=journey_id,
+                                step_results=step_results,
+                            )
+                            logger.info(
+                                f"Synced {len(step_results)} step results to store for {journey_id}"
+                            )
+                    except Exception as e:
+                        logger.warning(
+                            f"Failed to sync step results for {journey_id}: {e}"
+                        )
 
-                # Transition store workflow based on outcome
-                try:
-                    if all_steps_succeeded:
-                        # Full journey executed successfully — mark as COMPLETE (terminal)
-                        await client.complete_planning(
-                            tenant_id=tenant_id,
-                            journey_id=journey_id,
-                        )
-                        logger.info(
-                            f"Journey {journey_id} fully completed "
-                            f"({cumulative_completed}/{plan_total_steps} steps)"
-                        )
-                    else:
-                        # Partial execution, failed, or cancelled — revert to APPROVED
-                        # so the journey can be re-executed or updated.
-                        await client.revert_to_approved(
-                            tenant_id=tenant_id,
-                            journey_id=journey_id,
-                        )
-                        logger.info(
-                            f"Journey {journey_id} reverted to APPROVED "
-                            f"(status={current_status}, "
-                            f"cumulative_completed={cumulative_completed}/{plan_total_steps})"
-                        )
-                except Exception as e:
-                    logger.warning(f"Failed to finalize journey {journey_id}: {e}")
-                break
+                    # Determine if ALL plan steps are now complete across all runs.
+                    # Use cumulative count — works for both single full runs and
+                    # multiple partial runs that together cover all steps.
+                    all_steps_succeeded = (
+                        current_status == "success"
+                        and cumulative_completed == plan_total_steps
+                        and plan_total_steps > 0
+                        and cumulative_failed == 0
+                    )
 
-        yield "data: [DONE]\n\n"
+                    # Transition store workflow based on outcome
+                    try:
+                        if all_steps_succeeded:
+                            # Full journey executed successfully — mark as COMPLETE (terminal)
+                            await client.complete_planning(
+                                tenant_id=tenant_id,
+                                journey_id=journey_id,
+                            )
+                            logger.info(
+                                f"Journey {journey_id} fully completed "
+                                f"({cumulative_completed}/{plan_total_steps} steps)"
+                            )
+                        else:
+                            # Partial execution, failed, or cancelled — revert to APPROVED
+                            # so the journey can be re-executed or updated.
+                            await client.revert_to_approved(
+                                tenant_id=tenant_id,
+                                journey_id=journey_id,
+                            )
+                            logger.info(
+                                f"Journey {journey_id} reverted to APPROVED "
+                                f"(status={current_status}, "
+                                f"cumulative_completed={cumulative_completed}/{plan_total_steps})"
+                            )
+                    except Exception as e:
+                        logger.warning(f"Failed to finalize journey {journey_id}: {e}")
+                    break
+        except Exception as poll_err:
+            logger.error(
+                "SSE event_stream error for journey %s (exec_wf=%s): %s",
+                journey_id,
+                exec_workflow_id,
+                poll_err,
+                exc_info=True,
+            )
+            error_event = {
+                "type": "error",
+                "error": f"Execution stream error: {poll_err}",
+                "journey_id": journey_id,
+            }
+            yield f"data: {json.dumps(error_event)}\n\n"
 
     return StreamingResponse(event_stream(), media_type="text/event-stream")
 

@@ -51,6 +51,12 @@ log_level = getattr(logging, log_level_str, logging.INFO)
 logging.basicConfig(
     level=log_level, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 )
+# basicConfig is a no-op when uvicorn has already attached handlers.
+# Explicitly set the level on the root logger and all existing handlers
+# so LOG_LEVEL=DEBUG is always honoured regardless of startup order.
+logging.getLogger().setLevel(log_level)
+for _handler in logging.getLogger().handlers:
+    _handler.setLevel(log_level)
 logger = logging.getLogger(__name__)
 
 # Initialize FastAPI app

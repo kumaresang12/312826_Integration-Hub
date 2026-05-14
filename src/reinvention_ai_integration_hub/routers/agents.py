@@ -30,6 +30,10 @@ async def get_agent(
     if not agent:
         raise HTTPException(status_code=404, detail=f"Agent not found: {agent_id}")
 
+    # Validate agent belongs to the requesting tenant
+    if agent.tenant_id and agent.tenant_id != tenant_id:
+        raise HTTPException(status_code=404, detail=f"Agent not found: {agent_id}")
+
     return agent
 
 
@@ -40,9 +44,11 @@ async def list_agents(
     active_only: bool = True,
 ):
     """
-    Return all agents in the registry.
+    Return all agents in the registry for the given tenant.
 
     Used by the UI to render the agent marketplace / selection panel.
     """
-    agents = _agent_registry_service.get_all_agents(active_only=active_only)
+    agents = _agent_registry_service.get_agents_by_tenant(
+        tenant_id, active_only=active_only
+    )
     return {"agents": agents, "total": len(agents)}

@@ -98,6 +98,8 @@ def _resolve_agent_from_metadata(step: NormalizedStep) -> ResolvedAgent:
         agent_name=meta.get("agentName") or step.matched_agent_name or "Unknown Agent",
         agent_type=meta.get("agentType", "hyperscalar"),
         provider=meta.get("provider") or step.matched_agent_provider or "unknown",
+        url=meta.get("url"),
+        agent_card=meta.get("agentCard") or meta.get("agent_card"),
         runtime=meta.get("runtime"),
         api_base=meta.get("apiBase"),
         api_endpoint=meta.get("apiEndpoint"),
@@ -118,6 +120,8 @@ def _resolve_agent_from_metadata(step: NormalizedStep) -> ResolvedAgent:
             if full_agent:
                 # Enrich with full agent details
                 resolved.runtime = full_agent.runtime
+                resolved.url = resolved.url or full_agent.url
+                resolved.agent_card = resolved.agent_card or full_agent.agent_card
                 resolved.agent_name = resolved.agent_name or full_agent.agent_name
                 resolved.description = resolved.description or full_agent.description
                 resolved.skills = resolved.skills or (full_agent.skills or [])
@@ -155,6 +159,7 @@ async def resolve_and_execute_step(
     tenant_id: str,
     execution_id: str,
     previous_results: list[dict[str, Any]],
+    presigned_url: str | None = None,
 ) -> dict[str, Any]:
     """
     Resolve an agent and execute a single step.
@@ -169,6 +174,7 @@ async def resolve_and_execute_step(
         tenant_id: Tenant ID for config lookup
         execution_id: Execution ID for tracking
         previous_results: Serialized list of previous StepResult dicts
+        presigned_url: Optional presigned URL to fetch file data from
 
     Returns:
         Serialized StepResult as dict
@@ -236,6 +242,26 @@ async def resolve_and_execute_step(
                 ),
             },
         )
+
+        # Fetch presigned URL data and inject into context for A2A file agents
+        if presigned_url:
+            from execution_service.executor.presigned_url_fetcher import (
+                PresignedURLFetcher,
+            )
+
+            fetcher = PresignedURLFetcher(timeout=30)
+            fetch_result = await fetcher.fetch(presigned_url)
+            if fetch_result:
+                content_bytes, content_type, filename = fetch_result
+                context.metadata["presigned_data"] = {
+                    "content": content_bytes,
+                    "content_type": content_type,
+                    "filename": filename,
+                }
+                activity.logger.info(
+                    f"Fetched presigned data for step {step.step_id}: "
+                    f"{len(content_bytes)} bytes ({content_type}, {filename})"
+                )
 
         # 4. Load tenant config (cached after first call for this tenant)
         tenant_config = _get_tenant_config(tenant_id)

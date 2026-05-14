@@ -407,10 +407,12 @@ class HybridAgentMatcher:
         Returns:
             HybridAgentMatcherResult with matches and diagnostics
         """
-        # Get active agents
-        agents = self._agent_service.get_all_agents(active_only=True)
+        # Get active agents for this tenant
+        agents = self._agent_service.get_agents_by_tenant(tenant_id, active_only=True)
         if not agents:
-            raise HybridAgentMatcherError("No active agents available for matching")
+            raise HybridAgentMatcherError(
+                f"No active agents available for tenant: {tenant_id}"
+            )
 
         # Get tenant config
         tenant_config = self._tenant_repo.get_tenant_config(tenant_id)

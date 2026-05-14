@@ -29,7 +29,7 @@ CREATE TABLE IF NOT EXISTS ih_tenant_configs (
     -- Model selection (RIAI-2581)
     -- Optional tenant-level model allowlist. When set, only these model IDs are
     -- served by GET /v1/models and accepted for generation. NULL = use LiteLLM proxy list.
-    allowed_models TEXT DEFAULT NULL              -- JSON array of model ID strings, e.g. '["sonnet-4-5"]'
+    allowed_models TEXT DEFAULT NULL              -- JSON array of model ID strings, e.g. '["bedrock-claude-sonnet-4-5"]'
 );
 
 -- Create index for fast tenant lookup (improves query performance)
@@ -59,6 +59,7 @@ COMMENT ON COLUMN ih_tenant_configs.tools_requiring_approval IS 'JSON array of t
 CREATE TABLE IF NOT EXISTS agent_registry (
     -- Core Identity
     agent_id VARCHAR(100) PRIMARY KEY,            -- Unique agent identifier (e.g., 'aws-bedrock-001')
+    tenant_id VARCHAR(100) NOT NULL,              -- Tenant identifier (references ih_tenant_configs.tenant_id)
     agent_name VARCHAR(255) NOT NULL,             -- Agent name
     display_name VARCHAR(255),                    -- Display name for UI presentation
     agent_type VARCHAR(50) NOT NULL,              -- Type: 'hyperscalar', 'framework', or 'a2a'
@@ -82,12 +83,14 @@ CREATE TABLE IF NOT EXISTS agent_registry (
     description TEXT,                             -- Human-readable description of the agent
     version VARCHAR(50) DEFAULT '1.0.0',          -- Agent version
     tags TEXT[],                                  -- Tags for categorization and discovery
+    dependencies TEXT[],                          -- agent_ids that must be assigned to a preceding step before this agent can be used
     agent_metadata JSONB DEFAULT '{}',            -- Additional metadata as JSON (renamed to avoid SQLAlchemy conflict)
     marketplace_info JSONB,                       -- Marketplace metadata (optional)
     
     -- Status & Lifecycle
     status VARCHAR(50) DEFAULT 'active',          -- Agent status: 'active', 'inactive', 'maintenance'
-    is_active BOOLEAN DEFAULT true,               -- Whether the agent is currently active
+    is_active BOOLEAN DEFAULT true,
+    enabled BOOLEAN DEFAULT true,                 -- Whether the agent is currently active
     registered_at TIMESTAMP,                      -- Timestamp when agent was registered
     last_executed_at TIMESTAMP,                   -- Timestamp of last execution
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -97,6 +100,10 @@ CREATE TABLE IF NOT EXISTS agent_registry (
 -- Create index for fast agent lookup
 CREATE INDEX IF NOT EXISTS idx_agent_registry_agent_id 
     ON agent_registry(agent_id);
+
+-- Create index for tenant-based agent lookup
+CREATE INDEX IF NOT EXISTS idx_agent_registry_tenant_id 
+    ON agent_registry(tenant_id);
 
 -- Create index for filtering by provider
 CREATE INDEX IF NOT EXISTS idx_agent_registry_provider 
@@ -117,6 +124,7 @@ CREATE INDEX IF NOT EXISTS idx_agent_registry_tags
 -- Comments for documentation
 COMMENT ON TABLE agent_registry IS 'Registry of all available agents with their capabilities and connection details';
 COMMENT ON COLUMN agent_registry.agent_id IS 'Unique identifier for the agent (e.g., single-agent-001)';
+COMMENT ON COLUMN agent_registry.tenant_id IS 'Tenant identifier - agents are scoped to a tenant for multi-tenancy';
 COMMENT ON COLUMN agent_registry.display_name IS 'Display name for UI presentation';
 COMMENT ON COLUMN agent_registry.url IS 'Agent URL for direct access';
 COMMENT ON COLUMN agent_registry.protocol_version IS 'Protocol version (e.g., 1.0)';

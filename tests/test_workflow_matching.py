@@ -85,6 +85,9 @@ def test_workflow_step_from_dict_handles_missing_fields():
 def test_step_agent_match_dataclass():
     step = WorkflowStep(
         phase="Test",
+        phase_description="Test phase description",
+        sub_phase="",
+        sub_phase_description=None,
         step_number="Step: 1",
         name="Test step",
         description="Test description",
@@ -112,6 +115,9 @@ def test_step_agent_match_dataclass():
 def test_step_agent_match_with_no_agent():
     step = WorkflowStep(
         phase="Test",
+        phase_description=None,
+        sub_phase="",
+        sub_phase_description=None,
         step_number="Step: 1",
         name="Unmatched step",
         description="No suitable agent",

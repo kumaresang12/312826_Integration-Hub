@@ -243,6 +243,8 @@ def format_step_event_as_sse(event: StepEvent, tenant_id: str) -> str:
             "tool_output": tr.get("tool_output", ""),
             "tool_status": tr.get("tool_status", "success"),
         }
+        if tr.get("image_url"):
+            event_data["image_url"] = tr["image_url"]
         return f"data: {json.dumps(event_data)}\n\n"
 
     # ── Step-level events ──────────────────────────────────────────────────
@@ -290,12 +292,17 @@ def format_step_event_as_sse(event: StepEvent, tenant_id: str) -> str:
                     "status": result_status,
                     "output": event.result.output,
                     "error": event.result.error,
+                    "output_data": event.result.output_data or {},
                     "duration_ms": event.result.duration_ms,
                     "agent_used": event.result.agent_used,
                     "metadata": event.result.metadata,
                 }
                 if event.result.output:
                     lifecycle_event["step_output"] = event.result.output
+                # Promote image_url from metadata to top-level for UI consumption
+                image_url = (event.result.metadata or {}).get("image_url")
+                if image_url:
+                    lifecycle_event["image_url"] = image_url
 
             return EventBuilder.format_as_sse(lifecycle_event)
 
@@ -329,6 +336,7 @@ def format_step_event_as_sse(event: StepEvent, tenant_id: str) -> str:
             "status": result_status,
             "output": event.result.output,
             "error": event.result.error,
+            "output_data": event.result.output_data or {},
             "duration_ms": event.result.duration_ms,
             "agent_used": event.result.agent_used,
             "metadata": event.result.metadata,

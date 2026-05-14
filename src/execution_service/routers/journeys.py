@@ -64,8 +64,8 @@ async def create_journey(
     """Create a new journey execution and store the payload in Temporal."""
     store = _get_journey_store()
     try:
-        # Store phases format directly
-        payload = {"phases": request.phases}
+        # Store phases format directly (may be empty for initial creation)
+        payload = {"phases": request.phases or []}
 
         result = await store.create_journey(
             tenant_id=tenant_id,

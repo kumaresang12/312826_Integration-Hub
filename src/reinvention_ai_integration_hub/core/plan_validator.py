@@ -173,7 +173,13 @@ class PlanValidator:
                         message="A phase is missing its phase_name.",
                     )
                 )
-            for step in phase.steps:
+            # Collect steps from both sub_phases and direct phase.steps
+            all_phase_steps = []
+            if phase.sub_phases:
+                for sub_phase in phase.sub_phases:
+                    all_phase_steps.extend(sub_phase.steps)
+            all_phase_steps.extend(phase.steps)
+            for step in all_phase_steps:
                 if not step.step_number:
                     plan.validation_results.append(
                         ValidationResult(

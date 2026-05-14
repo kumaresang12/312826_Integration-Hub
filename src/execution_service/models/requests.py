@@ -8,11 +8,11 @@ from pydantic import BaseModel, Field
 
 
 class CreateJourneyRequest(BaseModel):
-    """POST /v1/journeys — Create a new journey with payload."""
+    """POST /v1/journeys — Create a new journey with optional payload."""
 
     phases: list[dict[str, Any]] = Field(
-        ...,
-        description="Journey phases with steps, agents, skills, and dependencies",
+        default_factory=list,
+        description="Journey phases with steps, agents, skills, and dependencies. Empty for initial creation.",
     )
 
 
@@ -39,6 +39,10 @@ class ExecuteJourneyRequest(BaseModel):
         None,
         description="Step IDs to execute (e.g. ['Step: 1', 'Step: 3'])",
     )
+    presigned_url: str | None = Field(
+        None,
+        description="Presigned URL to fetch file data from (e.g. BRD document for A2A agents)",
+    )
 
 
 class SendJourneyInputRequest(BaseModel):
@@ -56,4 +60,13 @@ class SendJourneyInputRequest(BaseModel):
     payload: dict[str, Any] | None = Field(
         None,
         description="Additional payload (scenario-specific data)",
+    )
+
+
+class UpdateStepOutputRequest(BaseModel):
+    """PUT /v1/journeys/{journey_id}/steps/{step_id}/output — Edit step output."""
+
+    output: str = Field(
+        ...,
+        description="Updated output text for the step",
     )

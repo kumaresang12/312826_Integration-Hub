@@ -4343,5 +4343,1434 @@
         }
       }
     }
+  },
+  {
+    "assetType": "Agent",
+    "contributionType": "Deployed",
+    "stepName": "API Generation Agent",
+    "description": "Dedicated API generation specialist — the primary agent for any task involving REST API design, endpoint generation, OpenAPI specifications, request/response contract definition, or API implementation guidance. Handles both direct user requirements and upstream BRD analysis outputs. Always prefer this agent over Code Builder when the task is focused on API creation or API contract design.",
+    "version": "1.0.0",
+    "publisher": "Reinvention AI",
+    "license": "MIT",
+    "lastUpdated": "2026-04-18T00:00:00Z",
+    "domain": [
+      "Technology",
+      "Finance",
+      "Healthcare",
+      "Enterprise"
+    ],
+    "department": "Engineering",
+    "capabilities": [
+      "api-generation",
+      "openapi-design",
+      "api-contract-definition"
+    ],
+    "integration": [
+      "A2A",
+      "JSON-RPC 2.0"
+    ],
+    "category": [
+      {
+        "name": "Industry",
+        "values": [
+          "Technology",
+          "Finance",
+          "Healthcare",
+          "Enterprise"
+        ]
+      }
+    ],
+    "usecases": [
+      {
+        "title": "API Generation",
+        "description": "Generate REST API endpoints and implementation-ready API code from requirements or BRD outputs"
+      },
+      {
+        "title": "OpenAPI Specification Design",
+        "description": "Design OpenAPI 3.x specifications, Swagger docs, request/response schemas, and API contract definitions"
+      },
+      {
+        "title": "API Contract Definition",
+        "description": "Define API boundaries, versioning strategies, error handling patterns, and inter-service contracts"
+      }
+    ],
+    "roiAndValue": {
+      "businessOutcomes": {
+        "expectedBusinessOutcome": "Reduce time spent on API design and contract definition by 70%",
+        "problemBeingSolved": "Manual API design is time-consuming and error-prone. This agent automates endpoint generation and contract definition."
+      },
+      "currentBaseline": {
+        "monthlyManualCost": "6000",
+        "monthlyManualHours": "120"
+      },
+      "pricing": {
+        "pricingModel": "pay-per-use",
+        "basePrice": "0",
+        "pricePerRun": "0.02",
+        "timeSavedPerRun": "600s",
+        "estimatedRunsPerMonth": "500",
+        "estimatedMonthlyPrice": "10.0",
+        "benefits": {
+          "label": "enterprise tier",
+          "value": [
+            "24/7 availability",
+            "Domain-specific expertise",
+            "Priority support"
+          ]
+        },
+        "costBreakdown": {
+          "compute": "0.50",
+          "apiCalls": "0.30",
+          "storage": "0.10",
+          "support": "0.10"
+        }
+      },
+      "roi": {
+        "roiImpactSummary": "Significant cost reduction through automated API design and generation",
+        "monthlyCostSaved": "5990.0",
+        "hoursSavedPerMonth": "100",
+        "calculatedRoi": "59900%",
+        "errorReduction": "40%",
+        "paybackPeriod": "1 day",
+        "adoptionRate": "0",
+        "satisfaction": "0/5"
+      }
+    },
+    "validations": {
+      "audience": [
+        "Internal",
+        "Consumer facing"
+      ],
+      "complianceChecks": [
+        {
+          "name": "SecurityAudit",
+          "status": "",
+          "version": "1.0",
+          "last_audit": ""
+        }
+      ]
+    },
+    "catalogPolicies": {
+      "media": {
+        "coverImage": "",
+        "galleryImages": [],
+        "demoVideo": "",
+        "architecturalDiagram": ""
+      },
+      "documentation": {
+        "wiki": "",
+        "userGuide": "",
+        "apiDocumentation": ""
+      },
+      "metricsandAnalytics": {
+        "roiMetrics": "",
+        "usageMetrics": "",
+        "slaDefinitions": "",
+        "costModel": ""
+      },
+      "metaData": {
+        "tagsAndkeywords": "a2a, jsonrpc, api-generation, openapi, rest-api, api-design, api-contract, swagger, endpoint-generation",
+        "ownerContact": "",
+        "supportChannel": ""
+      }
+    },
+    "performance_stats": [
+      {
+        "label": "Average Response Time",
+        "value": "3s"
+      },
+      {
+        "label": "Success Rate",
+        "value": "98%"
+      }
+    ],
+    "usage": {
+      "rating": "0",
+      "total_runs": "0"
+    },
+    "source": {
+      "repoUrl": "",
+      "branch": "",
+      "commit": "",
+      "artifactPath": ""
+    },
+    "dependencies": {
+      "agents": [],
+      "tools": [],
+      "packages": {
+        "python": []
+      }
+    },
+    "runtime": {
+      "runtime_name": "Python 3.11",
+      "language": "Python",
+      "python_version": "3.11",
+      "main_module": "",
+      "port": 8080,
+      "image": {
+        "ref": "",
+        "resources": {
+          "cpu": "500m",
+          "memory": "512Mi"
+        },
+        "timeouts": {
+          "invoke_seconds": "300"
+        },
+        "concurrency": {
+          "max_in_flight": "10"
+        }
+      },
+      "runtime_platforms": {
+        "supported": [
+          "Reinvention AI"
+        ],
+        "selected": "Reinvention AI"
+      }
+    },
+    "input_output": {
+      "input": {
+        "methods": [
+          "POST"
+        ],
+        "content_type": "application/json",
+        "input_prompt": {
+          "chat_test": {
+            "endpoint": "/",
+            "method": "POST",
+            "request_body": {
+              "input": "Generate REST APIs for a user management service"
+            }
+          }
+        },
+        "input_parameters": {
+          "required": [
+            {
+              "name": "input",
+              "type": "String",
+              "description": "The API generation request or synthesized prompt for the agent"
+            }
+          ],
+          "optional": [
+            {
+              "name": "session_id",
+              "type": "String",
+              "description": "Conversation session identifier reused across related API generation calls",
+              "pattern": "",
+              "default": "",
+              "schema": "",
+              "min": "",
+              "max": ""
+            },
+            {
+              "name": "reset_session",
+              "type": "Boolean",
+              "description": "Whether to reset agent-side session state before processing the request",
+              "pattern": "",
+              "default": "false",
+              "schema": "",
+              "min": "",
+              "max": ""
+            }
+          ]
+        }
+      },
+      "output": {
+        "output_schema": {
+          "type": "object",
+          "properties": {
+            "session_id": {
+              "type": "string",
+              "description": "Session identifier returned by the agent"
+            },
+            "output": {
+              "type": "string",
+              "description": "Generated API design, contract details, or implementation guidance"
+            },
+            "needs_user_input": {
+              "type": "boolean",
+              "description": "Whether the agent requires additional user input to continue"
+            },
+            "suggested_questions": {
+              "type": "array",
+              "description": "Follow-up questions suggested by the agent for further refinement"
+            }
+          },
+          "required": [
+            "output"
+          ]
+        }
+      }
+    },
+    "packaging": {
+      "entrypoint": {
+        "type": "a2a",
+        "route": "/",
+        "health_route": "/health"
+      },
+      "configuration": {
+        "parameters": [
+          {
+            "name": "max_tokens",
+            "type": "number",
+            "required": "false",
+            "default": "8192",
+            "description": "Maximum tokens for agent response"
+          },
+          {
+            "name": "temperature",
+            "type": "number",
+            "required": "false",
+            "default": "0.7",
+            "description": "Response creativity level"
+          }
+        ]
+      },
+      "secrets": {
+        "required": [
+          {
+            "name": "API_KEY",
+            "description": "API key for accessing the LLM provider",
+            "value": "Environment variable: API_KEY"
+          }
+        ]
+      }
+    },
+    "deployment": {
+      "service_endpoint": {
+        "base_url": "https://dev01.riai-le.accenture.com/riai/agent/apigenagent/",
+        "protocol": "a2a",
+        "port": "443",
+        "timeout": {
+          "connect_seconds": "5",
+          "read_seconds": "300"
+        },
+        "retry_policy": {
+          "max_attempts": "3",
+          "backoff_multiplier": "2",
+          "initial_delay_seconds": "1"
+        }
+      },
+      "invocation_endpoint": {
+        "type": "a2a",
+        "route": "/"
+      },
+      "rate_limit": {
+        "requests_per_minute": "60",
+        "requests_per_hour": "1000",
+        "requests_per_day": "10000",
+        "burst_limit": "5",
+        "throttle_on_exceed": "true"
+      },
+      "error_handling": {
+        "retryable_status_codes": [
+          429,
+          500,
+          503
+        ],
+        "non_retryable_status_codes": [
+          400,
+          401,
+          403,
+          404
+        ],
+        "error_mapping": {
+          "400": "Bad request handling.",
+          "401": "Unauthorized handling.",
+          "403": "Forbidden handling.",
+          "404": "Not found handling.",
+          "429": "Rate limit handling.",
+          "500": "Server error handling.",
+          "503": "Unavailable handling."
+        }
+      },
+      "health": {
+        "readiness": {
+          "path": "/health/ready",
+          "method": "GET",
+          "initial_delay_seconds": "10",
+          "timeout_seconds": "5",
+          "expected_status_code": "200"
+        },
+        "liveness": {
+          "path": "/health/live",
+          "method": "GET",
+          "period_seconds": "30",
+          "timeout_seconds": "5",
+          "failure_threshold": "3"
+        }
+      },
+      "hasUI": {
+        "enabled": "false",
+        "config": {
+          "authentication": {
+            "type": "jwt",
+            "required": "true",
+            "headerName": "Authorization",
+            "prefix": "Bearer",
+            "tokenEndpoint": "/api/v1/token",
+            "alternativeSchemes": [
+              {
+                "type": "api-key",
+                "location": "header",
+                "headerName": "X-API-Key"
+              },
+              {
+                "type": "oauth2",
+                "location": "header",
+                "headerName": "Authorization",
+                "tokenEndpoint": "",
+                "grantType": "client_credentials",
+                "scope": "agent:read agent:write"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "environment": {
+      "provider": "Reinvention AI",
+      "endpoint": "https://dev01.riai-le.accenture.com/riai/agent/apigenagent/",
+      "api_key": "ENV:API_KEY",
+      "model_deployment": "",
+      "api_version": "2.0",
+      "configuration": {
+        "temperature": "0.7",
+        "max_tokens": "8192"
+      }
+    },
+    "permissions": {
+      "network": {
+        "default_deny": true,
+        "allow": [
+          "https://dev01.riai-le.accenture.com"
+        ]
+      },
+      "data": {
+        "classification": [
+          "Internal",
+          "Confidential"
+        ],
+        "retention_days": "30",
+        "log_redaction": [
+          "api_key",
+          "user_id",
+          "email"
+        ],
+        "encryption": {
+          "in_transit": "true",
+          "at_rest": "true"
+        }
+      }
+    },
+    "observability": {
+      "logging": {
+        "level": "INFO",
+        "framework": "Python logging"
+      },
+      "metrics": {
+        "enabled": "true"
+      },
+      "tracing": {
+        "enabled": "true"
+      }
+    },
+    "monitoring": {
+      "metrics_endpoint": "",
+      "logs_endpoint": "",
+      "tracing_enabled": "true",
+      "alerting": {
+        "enabled": "true",
+        "thresholds": {
+          "error_rate": "5%",
+          "response_time": "5s",
+          "availability": "99%"
+        }
+      }
+    }
+  },
+  {
+    "assetType": "Agent",
+    "contributionType": "Deployed",
+    "stepName": "BRD Analyzer Agent",
+    "description": "A2A JSON-RPC agent that analyzes BRD documents and returns recommended technology stack and API recommendations for downstream generation.",
+    "version": "1.0.0",
+    "publisher": "Reinvention AI",
+    "license": "MIT",
+    "lastUpdated": "2026-04-18T00:00:00Z",
+    "domain": [
+      "Technology",
+      "Finance",
+      "Healthcare",
+      "Enterprise"
+    ],
+    "department": "Engineering",
+    "capabilities": [
+      "brd-analysis",
+      "api-recommendation"
+    ],
+    "integration": [
+      "A2A",
+      "JSON-RPC 2.0"
+    ],
+    "category": [
+      {
+        "name": "Industry",
+        "values": [
+          "Technology",
+          "Finance",
+          "Healthcare",
+          "Enterprise"
+        ]
+      }
+    ],
+    "usecases": [
+      {
+        "title": "BRD Analysis",
+        "description": "Read business requirement documents and extract implementation-ready requirements"
+      },
+      {
+        "title": "API Recommendation",
+        "description": "Recommend API details that can be passed downstream to the API Generation Agent"
+      }
+    ],
+    "roiAndValue": {
+      "businessOutcomes": {
+        "expectedBusinessOutcome": "Reduce time spent on BRD analysis and requirement extraction by 80%",
+        "problemBeingSolved": "Manual BRD analysis is slow and inconsistent. This agent automates extraction of tech stack and API recommendations."
+      },
+      "currentBaseline": {
+        "monthlyManualCost": "8000",
+        "monthlyManualHours": "160"
+      },
+      "pricing": {
+        "pricingModel": "pay-per-use",
+        "basePrice": "0",
+        "pricePerRun": "0.02",
+        "timeSavedPerRun": "900s",
+        "estimatedRunsPerMonth": "200",
+        "estimatedMonthlyPrice": "4.0",
+        "benefits": {
+          "label": "enterprise tier",
+          "value": [
+            "24/7 availability",
+            "Domain-specific expertise",
+            "Priority support"
+          ]
+        },
+        "costBreakdown": {
+          "compute": "0.50",
+          "apiCalls": "0.30",
+          "storage": "0.10",
+          "support": "0.10"
+        }
+      },
+      "roi": {
+        "roiImpactSummary": "Significant cost reduction through automated BRD analysis and requirement extraction",
+        "monthlyCostSaved": "7996.0",
+        "hoursSavedPerMonth": "133",
+        "calculatedRoi": "199900%",
+        "errorReduction": "50%",
+        "paybackPeriod": "1 day",
+        "adoptionRate": "0",
+        "satisfaction": "0/5"
+      }
+    },
+    "validations": {
+      "audience": [
+        "Internal",
+        "Consumer facing"
+      ],
+      "complianceChecks": [
+        {
+          "name": "SecurityAudit",
+          "status": "",
+          "version": "1.0",
+          "last_audit": ""
+        }
+      ]
+    },
+    "catalogPolicies": {
+      "media": {
+        "coverImage": "",
+        "galleryImages": [],
+        "demoVideo": "",
+        "architecturalDiagram": ""
+      },
+      "documentation": {
+        "wiki": "",
+        "userGuide": "",
+        "apiDocumentation": ""
+      },
+      "metricsandAnalytics": {
+        "roiMetrics": "",
+        "usageMetrics": "",
+        "slaDefinitions": "",
+        "costModel": ""
+      },
+      "metaData": {
+        "tagsAndkeywords": "a2a, jsonrpc, brd-analysis, requirements, api-recommendation",
+        "ownerContact": "",
+        "supportChannel": ""
+      }
+    },
+    "performance_stats": [
+      {
+        "label": "Average Response Time",
+        "value": "5s"
+      },
+      {
+        "label": "Success Rate",
+        "value": "97%"
+      }
+    ],
+    "usage": {
+      "rating": "0",
+      "total_runs": "0"
+    },
+    "source": {
+      "repoUrl": "",
+      "branch": "",
+      "commit": "",
+      "artifactPath": ""
+    },
+    "dependencies": {
+      "agents": [],
+      "tools": [],
+      "packages": {
+        "python": []
+      }
+    },
+    "runtime": {
+      "runtime_name": "Python 3.11",
+      "language": "Python",
+      "python_version": "3.11",
+      "main_module": "",
+      "port": 8080,
+      "image": {
+        "ref": "",
+        "resources": {
+          "cpu": "500m",
+          "memory": "512Mi"
+        },
+        "timeouts": {
+          "invoke_seconds": "300"
+        },
+        "concurrency": {
+          "max_in_flight": "10"
+        }
+      },
+      "runtime_platforms": {
+        "supported": [
+          "Reinvention AI"
+        ],
+        "selected": "Reinvention AI"
+      }
+    },
+    "input_output": {
+      "input": {
+        "methods": [
+          "POST"
+        ],
+        "content_type": "application/json",
+        "input_prompt": {
+          "chat_test": {
+            "endpoint": "/",
+            "method": "POST",
+            "request_body": {
+              "prompt": "Analyze this BRD and return recommended stack and APIs",
+              "file_base64": "<base64-encoded-brd-content>"
+            }
+          }
+        },
+        "input_parameters": {
+          "required": [
+            {
+              "name": "prompt",
+              "type": "String",
+              "description": "Instruction describing how the BRD should be analyzed"
+            },
+            {
+              "name": "file_base64",
+              "type": "String",
+              "description": "Base64 encoded BRD document content"
+            }
+          ],
+          "optional": [
+            {
+              "name": "filename",
+              "type": "String",
+              "description": "Original BRD filename",
+              "pattern": "",
+              "default": "",
+              "schema": "",
+              "min": "",
+              "max": ""
+            },
+            {
+              "name": "mime_type",
+              "type": "String",
+              "description": "MIME type of the uploaded BRD document",
+              "pattern": "",
+              "default": "",
+              "schema": "",
+              "min": "",
+              "max": ""
+            }
+          ]
+        }
+      },
+      "output": {
+        "output_schema": {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "description": "Result status (success or error)"
+            },
+            "output": {
+              "type": "object",
+              "description": "Structured BRD analysis containing recommended_stack and recommended_apis",
+              "properties": {
+                "recommended_stack": {
+                  "type": "object",
+                  "description": "Recommended technology stack"
+                },
+                "recommended_apis": {
+                  "type": "array",
+                  "description": "List of recommended API endpoints"
+                }
+              }
+            }
+          },
+          "required": [
+            "status",
+            "output"
+          ]
+        }
+      }
+    },
+    "packaging": {
+      "entrypoint": {
+        "type": "a2a",
+        "route": "/",
+        "health_route": "/health"
+      },
+      "configuration": {
+        "parameters": [
+          {
+            "name": "max_tokens",
+            "type": "number",
+            "required": "false",
+            "default": "8192",
+            "description": "Maximum tokens for agent response"
+          },
+          {
+            "name": "temperature",
+            "type": "number",
+            "required": "false",
+            "default": "0.7",
+            "description": "Response creativity level"
+          }
+        ]
+      },
+      "secrets": {
+        "required": [
+          {
+            "name": "API_KEY",
+            "description": "API key for accessing the LLM provider",
+            "value": "Environment variable: API_KEY"
+          }
+        ]
+      }
+    },
+    "deployment": {
+      "service_endpoint": {
+        "base_url": "https://dev01.riai-le.accenture.com/riai/agent/brdanalyzer/",
+        "protocol": "a2a",
+        "port": "443",
+        "timeout": {
+          "connect_seconds": "5",
+          "read_seconds": "300"
+        },
+        "retry_policy": {
+          "max_attempts": "3",
+          "backoff_multiplier": "2",
+          "initial_delay_seconds": "1"
+        }
+      },
+      "invocation_endpoint": {
+        "type": "a2a",
+        "route": "/"
+      },
+      "rate_limit": {
+        "requests_per_minute": "60",
+        "requests_per_hour": "1000",
+        "requests_per_day": "10000",
+        "burst_limit": "5",
+        "throttle_on_exceed": "true"
+      },
+      "error_handling": {
+        "retryable_status_codes": [
+          429,
+          500,
+          503
+        ],
+        "non_retryable_status_codes": [
+          400,
+          401,
+          403,
+          404
+        ],
+        "error_mapping": {
+          "400": "Bad request handling.",
+          "401": "Unauthorized handling.",
+          "403": "Forbidden handling.",
+          "404": "Not found handling.",
+          "429": "Rate limit handling.",
+          "500": "Server error handling.",
+          "503": "Unavailable handling."
+        }
+      },
+      "health": {
+        "readiness": {
+          "path": "/health/ready",
+          "method": "GET",
+          "initial_delay_seconds": "10",
+          "timeout_seconds": "5",
+          "expected_status_code": "200"
+        },
+        "liveness": {
+          "path": "/health/live",
+          "method": "GET",
+          "period_seconds": "30",
+          "timeout_seconds": "5",
+          "failure_threshold": "3"
+        }
+      },
+      "hasUI": {
+        "enabled": "false",
+        "config": {
+          "authentication": {
+            "type": "jwt",
+            "required": "true",
+            "headerName": "Authorization",
+            "prefix": "Bearer",
+            "tokenEndpoint": "/api/v1/token",
+            "alternativeSchemes": [
+              {
+                "type": "api-key",
+                "location": "header",
+                "headerName": "X-API-Key"
+              },
+              {
+                "type": "oauth2",
+                "location": "header",
+                "headerName": "Authorization",
+                "tokenEndpoint": "",
+                "grantType": "client_credentials",
+                "scope": "agent:read agent:write"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "environment": {
+      "provider": "Reinvention AI",
+      "endpoint": "https://dev01.riai-le.accenture.com/riai/agent/brdanalyzer/",
+      "api_key": "ENV:API_KEY",
+      "model_deployment": "",
+      "api_version": "2.0",
+      "configuration": {
+        "temperature": "0.7",
+        "max_tokens": "8192"
+      }
+    },
+    "permissions": {
+      "network": {
+        "default_deny": true,
+        "allow": [
+          "https://dev01.riai-le.accenture.com"
+        ]
+      },
+      "data": {
+        "classification": [
+          "Internal",
+          "Confidential"
+        ],
+        "retention_days": "30",
+        "log_redaction": [
+          "api_key",
+          "user_id",
+          "email"
+        ],
+        "encryption": {
+          "in_transit": "true",
+          "at_rest": "true"
+        }
+      }
+    },
+    "observability": {
+      "logging": {
+        "level": "INFO",
+        "framework": "Python logging"
+      },
+      "metrics": {
+        "enabled": "true"
+      },
+      "tracing": {
+        "enabled": "true"
+      }
+    },
+    "monitoring": {
+      "metrics_endpoint": "",
+      "logs_endpoint": "",
+      "tracing_enabled": "true",
+      "alerting": {
+        "enabled": "true",
+        "thresholds": {
+          "error_rate": "5%",
+          "response_time": "5s",
+          "availability": "99%"
+        }
+      }
+    }
+  },
+  {
+    "assetType": "Agent",
+    "contributionType": "Deployed",
+    "stepName": "Reverse Engineering Agent",
+    "description": "A2A agent that clones Git repositories (GitLab or GitHub), performs multi-stage code analysis through repository ingestion, static code analysis, runtime behavior inference, business semantics extraction, documentation synthesis, and verification critique, then produces comprehensive reverse-engineered documentation.",
+    "version": "1.0.0",
+    "publisher": "Reinvention AI",
+    "license": "MIT",
+    "lastUpdated": "2026-04-24T00:00:00Z",
+    "domain": [
+      "Technology",
+      "Finance",
+      "Healthcare",
+      "Enterprise"
+    ],
+    "department": "Engineering",
+    "capabilities": [
+      "reverse-engineering",
+      "documentation-generation",
+      "code-analysis",
+      "business-semantics-extraction"
+    ],
+    "integration": [
+      "A2A",
+      "JSON-RPC 2.0"
+    ],
+    "category": [
+      {
+        "name": "Industry",
+        "values": [
+          "Technology",
+          "Finance",
+          "Healthcare",
+          "Enterprise"
+        ]
+      }
+    ],
+    "usecases": [
+      {
+        "title": "Repository Documentation Generation",
+        "description": "Clone a Git repository and produce comprehensive reverse-engineered documentation through multi-agent analysis pipeline"
+      },
+      {
+        "title": "Static & Runtime Code Analysis",
+        "description": "Perform static code analysis and runtime behavior inference to identify architecture, APIs, entities, and design patterns"
+      },
+      {
+        "title": "Business Semantics Extraction",
+        "description": "Extract business capabilities, actors, workflows, and business rules from source code"
+      }
+    ],
+    "roiAndValue": {
+      "businessOutcomes": {
+        "expectedBusinessOutcome": "Reduce time spent on reverse engineering and documentation by 80%",
+        "problemBeingSolved": "Manual code analysis and documentation is slow and inconsistent. This agent automates comprehensive repository understanding and documentation generation."
+      },
+      "currentBaseline": {
+        "monthlyManualCost": "10000",
+        "monthlyManualHours": "200"
+      },
+      "pricing": {
+        "pricingModel": "pay-per-use",
+        "basePrice": "0",
+        "pricePerRun": "0.05",
+        "timeSavedPerRun": "1800s",
+        "estimatedRunsPerMonth": "200",
+        "estimatedMonthlyPrice": "10.0",
+        "benefits": {
+          "label": "enterprise tier",
+          "value": [
+            "24/7 availability",
+            "Multi-language repository support",
+            "Priority support"
+          ]
+        },
+        "costBreakdown": {
+          "compute": "0.50",
+          "apiCalls": "0.30",
+          "storage": "0.10",
+          "support": "0.10"
+        }
+      },
+      "roi": {
+        "roiImpactSummary": "Significant cost reduction through automated code analysis and documentation generation",
+        "monthlyCostSaved": "9990.0",
+        "hoursSavedPerMonth": "166",
+        "calculatedRoi": "99900%",
+        "errorReduction": "45%",
+        "paybackPeriod": "1 day",
+        "adoptionRate": "0",
+        "satisfaction": "0/5"
+      }
+    },
+    "validations": {
+      "audience": [
+        "Internal",
+        "Consumer facing"
+      ],
+      "complianceChecks": [
+        {
+          "name": "SecurityAudit",
+          "status": "",
+          "version": "1.0",
+          "last_audit": ""
+        }
+      ]
+    },
+    "catalogPolicies": {
+      "media": {
+        "coverImage": "",
+        "galleryImages": [],
+        "demoVideo": "",
+        "architecturalDiagram": ""
+      },
+      "documentation": {
+        "wiki": "",
+        "userGuide": "",
+        "apiDocumentation": ""
+      },
+      "metricsandAnalytics": {
+        "roiMetrics": "",
+        "usageMetrics": "",
+        "slaDefinitions": "",
+        "costModel": ""
+      },
+      "metaData": {
+        "tagsAndkeywords": "a2a, jsonrpc, reverse-engineering, documentation-generation, code-analysis, repository-analysis, static-analysis, business-semantics, architecture-documentation",
+        "ownerContact": "",
+        "supportChannel": ""
+      }
+    },
+    "performance_stats": [
+      {
+        "label": "Average Response Time",
+        "value": "60s"
+      },
+      {
+        "label": "Success Rate",
+        "value": "95%"
+      }
+    ],
+    "usage": {
+      "rating": "0",
+      "total_runs": "0"
+    },
+    "source": {
+      "repoUrl": "",
+      "branch": "",
+      "commit": "",
+      "artifactPath": ""
+    },
+    "dependencies": {
+      "agents": [],
+      "tools": [],
+      "packages": {
+        "python": []
+      }
+    },
+    "runtime": {
+      "runtime_name": "Python 3.11",
+      "language": "Python",
+      "python_version": "3.11",
+      "main_module": "",
+      "port": 8080,
+      "image": {
+        "ref": "",
+        "resources": {
+          "cpu": "500m",
+          "memory": "512Mi"
+        },
+        "timeouts": {
+          "invoke_seconds": "900"
+        },
+        "concurrency": {
+          "max_in_flight": "10"
+        }
+      },
+      "runtime_platforms": {
+        "supported": [
+          "Reinvention AI"
+        ],
+        "selected": "Reinvention AI"
+      }
+    },
+    "input_output": {
+      "input": {
+        "methods": [
+          "POST"
+        ],
+        "content_type": "application/json",
+        "input_prompt": {
+          "chat_test": {
+            "endpoint": "/",
+            "method": "POST",
+            "request_body": {
+              "repoUrl": "https://gitlab.com/example/project.git",
+              "branch": "main",
+              "token": "<git-personal-access-token>",
+              "userIntent": "Generate documentation for this repository"
+            }
+          }
+        },
+        "input_parameters": {
+          "required": [
+            {
+              "name": "repoUrl",
+              "type": "String",
+              "description": "Git repository URL (GitLab or GitHub) to clone and analyse"
+            },
+            {
+              "name": "token",
+              "type": "String",
+              "description": "Personal access token for authenticating with the Git provider"
+            },
+            {
+              "name": "userIntent",
+              "type": "String",
+              "description": "The documentation generation intent or instruction from the user"
+            }
+          ],
+          "optional": [
+            {
+              "name": "branch",
+              "type": "String",
+              "description": "Branch to checkout for analysis",
+              "pattern": "",
+              "default": "main",
+              "schema": "",
+              "min": "",
+              "max": ""
+            },
+            {
+              "name": "options",
+              "type": "Object",
+              "description": "Optional flags: includeDiagrams, includeCriticReview, includeTechnicalAppendix",
+              "pattern": "",
+              "default": "{\"includeDiagrams\": true, \"includeCriticReview\": true, \"includeTechnicalAppendix\": true}",
+              "schema": "",
+              "min": "",
+              "max": ""
+            },
+            {
+              "name": "waitForCompletion",
+              "type": "Boolean",
+              "description": "Whether to wait for the full pipeline to complete before returning",
+              "pattern": "",
+              "default": "true",
+              "schema": "",
+              "min": "",
+              "max": ""
+            },
+            {
+              "name": "waitTimeoutMs",
+              "type": "Integer",
+              "description": "Maximum time in milliseconds to wait for pipeline completion",
+              "pattern": "",
+              "default": "900000",
+              "schema": "",
+              "min": "",
+              "max": ""
+            },
+            {
+              "name": "pushOutputDocs",
+              "type": "Boolean",
+              "description": "Whether to push generated documentation back to the repository",
+              "pattern": "",
+              "default": "true",
+              "schema": "",
+              "min": "",
+              "max": ""
+            },
+            {
+              "name": "outputDocsBranch",
+              "type": "String",
+              "description": "Branch to push the generated documentation to",
+              "pattern": "",
+              "default": "main",
+              "schema": "",
+              "min": "",
+              "max": ""
+            }
+          ]
+        }
+      },
+      "output": {
+        "output_schema": {
+          "type": "object",
+          "properties": {
+            "runId": {
+              "type": "string",
+              "description": "Unique identifier for this analysis run"
+            },
+            "status": {
+              "type": "string",
+              "description": "Pipeline execution status (completed, failed, running)"
+            },
+            "mode": {
+              "type": "string",
+              "description": "Analysis mode (e.g. reverse)"
+            },
+            "intent": {
+              "type": "string",
+              "description": "Resolved documentation intent"
+            },
+            "repoUrl": {
+              "type": "string",
+              "description": "Repository URL that was analysed"
+            },
+            "startedAt": {
+              "type": "string",
+              "description": "ISO-8601 timestamp when the pipeline started"
+            },
+            "completedAt": {
+              "type": "string",
+              "description": "ISO-8601 timestamp when the pipeline completed"
+            },
+            "executionPlan": {
+              "type": "array",
+              "description": "Ordered list of agent steps executed in the pipeline"
+            },
+            "steps": {
+              "type": "array",
+              "description": "Detailed status of each pipeline step with timing"
+            },
+            "markdownFiles": {
+              "type": "array",
+              "description": "List of generated markdown documentation files with download URLs"
+            },
+            "result": {
+              "type": "object",
+              "description": "Full documentation output including sections, technical appendix, and raw markdown"
+            },
+            "critic": {
+              "type": "object",
+              "description": "Verification critic assessment with confidence score, issues, and coverage gaps"
+            },
+            "errors": {
+              "type": "array",
+              "description": "List of errors encountered during pipeline execution"
+            }
+          },
+          "required": [
+            "runId",
+            "status",
+            "repoUrl"
+          ]
+        }
+      }
+    },
+    "packaging": {
+      "entrypoint": {
+        "type": "a2a",
+        "route": "/",
+        "health_route": "/health"
+      },
+      "configuration": {
+        "parameters": [
+          {
+            "name": "max_tokens",
+            "type": "number",
+            "required": "false",
+            "default": "8192",
+            "description": "Maximum tokens for agent response"
+          },
+          {
+            "name": "temperature",
+            "type": "number",
+            "required": "false",
+            "default": "0.7",
+            "description": "Response creativity level"
+          }
+        ]
+      },
+      "secrets": {
+        "required": [
+          {
+            "name": "API_KEY",
+            "description": "API key for accessing the LLM provider",
+            "value": "Environment variable: API_KEY"
+          }
+        ]
+      }
+    },
+    "deployment": {
+      "service_endpoint": {
+        "base_url": "https://dev01.riai-le.accenture.com/riai/agent/reverseengineer/",
+        "protocol": "a2a",
+        "port": "443",
+        "timeout": {
+          "connect_seconds": "5",
+          "read_seconds": "900"
+        },
+        "retry_policy": {
+          "max_attempts": "3",
+          "backoff_multiplier": "2",
+          "initial_delay_seconds": "1"
+        }
+      },
+      "invocation_endpoint": {
+        "type": "a2a",
+        "route": "/"
+      },
+      "rate_limit": {
+        "requests_per_minute": "30",
+        "requests_per_hour": "500",
+        "requests_per_day": "5000",
+        "burst_limit": "3",
+        "throttle_on_exceed": "true"
+      },
+      "error_handling": {
+        "retryable_status_codes": [
+          429,
+          500,
+          503
+        ],
+        "non_retryable_status_codes": [
+          400,
+          401,
+          403,
+          404
+        ],
+        "error_mapping": {
+          "400": "Bad request handling.",
+          "401": "Unauthorized handling.",
+          "403": "Forbidden handling.",
+          "404": "Not found handling.",
+          "429": "Rate limit handling.",
+          "500": "Server error handling.",
+          "503": "Unavailable handling."
+        }
+      },
+      "health": {
+        "readiness": {
+          "path": "/health/ready",
+          "method": "GET",
+          "initial_delay_seconds": "10",
+          "timeout_seconds": "5",
+          "expected_status_code": "200"
+        },
+        "liveness": {
+          "path": "/health/live",
+          "method": "GET",
+          "period_seconds": "30",
+          "timeout_seconds": "5",
+          "failure_threshold": "3"
+        }
+      },
+      "hasUI": {
+        "enabled": "false",
+        "config": {
+          "authentication": {
+            "type": "jwt",
+            "required": "true",
+            "headerName": "Authorization",
+            "prefix": "Bearer",
+            "tokenEndpoint": "/api/v1/token",
+            "alternativeSchemes": [
+              {
+                "type": "api-key",
+                "location": "header",
+                "headerName": "X-API-Key"
+              },
+              {
+                "type": "oauth2",
+                "location": "header",
+                "headerName": "Authorization",
+                "tokenEndpoint": "",
+                "grantType": "client_credentials",
+                "scope": "agent:read agent:write"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "environment": {
+      "provider": "Reinvention AI",
+      "endpoint": "https://dev01.riai-le.accenture.com/riai/agent/reverseengineer/",
+      "api_key": "ENV:API_KEY",
+      "model_deployment": "",
+      "api_version": "2.0",
+      "configuration": {
+        "temperature": "0.7",
+        "max_tokens": "8192"
+      }
+    },
+    "permissions": {
+      "network": {
+        "default_deny": true,
+        "allow": [
+          "https://dev01.riai-le.accenture.com"
+        ]
+      },
+      "data": {
+        "classification": [
+          "Internal",
+          "Confidential"
+        ],
+        "retention_days": "30",
+        "log_redaction": [
+          "api_key",
+          "user_id",
+          "email",
+          "token"
+        ],
+        "encryption": {
+          "in_transit": "true",
+          "at_rest": "true"
+        }
+      }
+    },
+    "observability": {
+      "logging": {
+        "level": "INFO",
+        "framework": "Python logging"
+      },
+      "metrics": {
+        "enabled": "true"
+      },
+      "tracing": {
+        "enabled": "true"
+      }
+    },
+    "monitoring": {
+      "metrics_endpoint": "",
+      "logs_endpoint": "",
+      "tracing_enabled": "true",
+      "alerting": {
+        "enabled": "true",
+        "thresholds": {
+          "error_rate": "5%",
+          "response_time": "120s",
+          "availability": "99%"
+        }
+      }
+    }
   }
 ]

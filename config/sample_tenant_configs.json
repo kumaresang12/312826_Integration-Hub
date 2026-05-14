@@ -5,7 +5,13 @@
     "litellm_proxy_url": "https://dev01.riai-le.accenture.com/litellm",
     "litellm_api_key": "sk-$lQNxQ2Mnf(s*{]kW5kAX2s0+{uZXd&>",
     "mcp_server_urls": [
-      "http://RENAI-mcp-load-balancer-1651377214.us-east-1.elb.amazonaws.com:2000/mcp"
+      "0c5efad106e7e912ae179d0e91315d39",
+      "09dc7997e3d65eaf7bb678ecc515444d",
+      "81b9ae998d30a441e2c0d4c42ebecd5b",
+      "e3351f278edcbe9540a05032bff1d376"
+    ],
+    "mcp_allowed_tools": [
+      "exculude_all_tools"
     ],
     "enable_fallback_agent": true,
     "fallback_agent_id": "orchestrator-001",
@@ -17,7 +23,8 @@
       "bedrock-claude-haiku-4-5",
       "bedrock-claude-sonnet-3-7",
       "bedrock-claude-sonnet-4-5",
-      "sonnet-4-5"
+      "gpt-4o",
+      "qwen.qwen3-next-80b-a3b"
     ]
   }
 ]

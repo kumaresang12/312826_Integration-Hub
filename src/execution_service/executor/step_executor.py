@@ -74,6 +74,7 @@ class StepExecutor:
         """
         self.tenant_config = tenant_config
         self.activity = ExecuteStepActivity(tenant_config)
+        self._agent_registry = AgentRegistryService()
         # TODO - Market Research UMP - Demo (Not product due to scripted flow)
         self.tool_matcher = MCPToolMatcher(tenant_config=tenant_config)
         # Per-execution HITL queue: production by orchestrator, consumed by activity
@@ -432,6 +433,8 @@ class StepExecutor:
                     agent_name=registry_agent.agent_name,
                     agent_type=registry_agent.agent_type,
                     provider=registry_agent.provider,
+                    url=registry_agent.url,
+                    agent_card=registry_agent.agent_card,
                     runtime=registry_agent.runtime,
                     api_base=registry_agent.url,
                     api_endpoint=None,
@@ -479,6 +482,9 @@ class StepExecutor:
                     or step.matched_agent_provider
                     or "unknown"
                 ),
+                url=step.agent_metadata.get("url"),
+                agent_card=step.agent_metadata.get("agent_card")
+                or step.agent_metadata.get("agentCard"),
                 runtime=step.agent_metadata.get("runtime"),
                 api_base=step.agent_metadata.get("api_base")
                 or step.agent_metadata.get("apiBase"),

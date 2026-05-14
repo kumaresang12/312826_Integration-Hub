@@ -21,6 +21,15 @@ class TenantConfig(BaseModel):
             "(Field retains its legacy name for DB-column compatibility.)"
         ),
     )
+    mcp_allowed_tools: List[str] = Field(
+        default_factory=list,
+        description=(
+            "Optional allowlist of specific MCP tool names for this tenant. "
+            "When non-empty, only tools whose name appears in this list are used, "
+            "even if their server is in mcp_server_urls. "
+            "An empty list means no tool-level restriction (all server-allowed tools are available)."
+        ),
+    )
     enable_fallback_agent: bool = Field(default=True, description="Enable fallback agent for unmatched steps")
     fallback_agent_id: Optional[str] = Field(None, description="Agent ID to use as fallback (if enable_fallback_agent is True)")
     

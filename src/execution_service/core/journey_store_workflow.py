@@ -146,9 +146,9 @@ class JourneyStoreWorkflow:
     @workflow.signal
     async def attach_plan(self, data: dict[str, Any]) -> None:
         """Attach plan + execution payload and advance to PLAN_READY."""
-        if self._status != _STATUS_THINKING:
+        if self._status not in (_STATUS_THINKING, _STATUS_APPROVED, _STATUS_PLAN_READY):
             workflow.logger.warning(
-                f"attach_plan called in status={self._status}, expected THINKING — ignoring"
+                f"attach_plan called in status={self._status}, expected THINKING/APPROVED — ignoring"
             )
             return
         self._plan = data.get("plan")
@@ -172,10 +172,10 @@ class JourneyStoreWorkflow:
 
     @workflow.signal
     async def reject_plan(self) -> None:
-        """Reject plan — revert from PLAN_READY to THINKING and clear plan."""
-        if self._status != _STATUS_PLAN_READY:
+        """Reject plan — revert from PLAN_READY or APPROVED to THINKING and clear plan."""
+        if self._status not in (_STATUS_PLAN_READY, _STATUS_APPROVED):
             workflow.logger.warning(
-                f"reject_plan called in status={self._status}, expected PLAN_READY — ignoring"
+                f"reject_plan called in status={self._status}, expected PLAN_READY/APPROVED — ignoring"
             )
             return
         self._plan = None
@@ -186,9 +186,9 @@ class JourneyStoreWorkflow:
     @workflow.signal
     async def reject_for_replan(self, updates: dict[str, Any]) -> None:
         """Reject plan with clarification notes — revert to THINKING."""
-        if self._status != _STATUS_PLAN_READY:
+        if self._status not in (_STATUS_PLAN_READY, _STATUS_APPROVED):
             workflow.logger.warning(
-                f"reject_for_replan called in status={self._status}, expected PLAN_READY — ignoring"
+                f"reject_for_replan called in status={self._status}, expected PLAN_READY/APPROVED — ignoring"
             )
             return
         self._plan = None
@@ -309,6 +309,34 @@ class JourneyStoreWorkflow:
         if step_id:
             self._step_results[step_id] = result
             self._updated_at = workflow.now().isoformat()
+
+    @workflow.signal
+    async def update_step_output(self, payload: dict[str, Any]) -> None:
+        """Update a completed step's output text.
+
+        Allows users to edit step output between manual executions so
+        subsequent steps receive the modified content as previous_results.
+
+        Payload: {"step_id": "...", "output": "..."}
+        """
+        step_id = payload.get("step_id")
+        output = payload.get("output")
+        if not step_id or output is None:
+            workflow.logger.warning(
+                "update_step_output signal received without step_id/output — ignoring"
+            )
+            return
+        if step_id not in self._step_results:
+            workflow.logger.warning(
+                f"update_step_output: step_id={step_id} not found in results"
+            )
+            return
+        self._step_results[step_id]["output"] = output
+        self._updated_at = workflow.now().isoformat()
+        workflow.logger.info(
+            f"Step output updated in store: step_id={step_id}, "
+            f"new_length={len(output)}"
+        )
 
     # ── Queries ───────────────────────────────────────────────────────
 

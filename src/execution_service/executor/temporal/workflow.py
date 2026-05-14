@@ -35,6 +35,7 @@ with workflow.unsafe.imports_passed_through():
     from execution_service.executor.temporal.dag_utils import (
         build_execution_dag,
         detect_dag_cycle,
+        ensure_sequential_deps,
         expand_selection_with_deps,
     )
     from execution_service.executor.temporal.hitl_handler import HITLHandler
@@ -93,6 +94,8 @@ class JourneyExecutionWorkflow:
         tenant_id: str,
         execution_id: str,
         initial_step_selection: dict[str, Any] | None = None,
+        presigned_url: str | None = None,
+        prior_step_results: dict[str, dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         """
         Execute a normalized plan with throttled parallel Temporal activities.
@@ -109,10 +112,24 @@ class JourneyExecutionWorkflow:
                 applied in the service layer before the workflow starts — no form
                 or pause required.  Format: {"phases": [...], "step_ids": [...]}.
                 None or empty → run all steps.
+            presigned_url: Optional presigned URL for file data
+            prior_step_results: Step results from previous executions (loaded from
+                the store workflow). Pre-populates _step_result_dicts so that
+                manual step-by-step execution can access prior outputs as
+                previous_results context.
 
         Returns:
             Serialized ExecutionResult as dict
         """
+        # Pre-load results from previous executions so subsequent manual
+        # step runs can access prior step outputs as previous_results.
+        if prior_step_results:
+            self._step_result_dicts.update(prior_step_results)
+            workflow.logger.info(
+                f"Pre-loaded {len(prior_step_results)} prior step results "
+                f"from store workflow"
+            )
+
         steps = plan_dict.get("steps", [])
         strategy = plan_dict.get("strategy")
         model = plan_dict.get("model")
@@ -193,6 +210,12 @@ class JourneyExecutionWorkflow:
                 )
                 workflow.logger.info(f"Auto-expanded selection with deps: {auto_added}")
 
+        # ── Ensure sequential ordering for steps without explicit deps ────────
+        # Steps that have no depends_on declared would otherwise race for the
+        # semaphore and execute in non-deterministic order.  Inject implicit
+        # sequential deps so each undeclared step waits for the prior one.
+        steps = ensure_sequential_deps(steps)
+
         # ── DAG cycle detection ──────────────────────────────────────────────
         dag = build_execution_dag(steps)
         cycle_ids = detect_dag_cycle(dag)
@@ -241,7 +264,11 @@ class JourneyExecutionWorkflow:
             tasks = []
             semaphore = asyncio.Semaphore(max_concurrent)
             tool_handler = ToolExecutionHandler(
-                self, tenant_id, execution_id, semaphore
+                self,
+                tenant_id,
+                execution_id,
+                semaphore,
+                presigned_url=presigned_url,
             )
 
             for step_dict in steps:
@@ -365,6 +392,33 @@ class JourneyExecutionWorkflow:
             file_name, content_type, user_message, comment
         """
         self._hitl.handle_tool_hitl_signal(payload)
+
+    @workflow.signal
+    async def update_step_output_signal(self, payload: dict[str, Any]) -> None:
+        """Signal: update a completed step's output text.
+
+        Allows users to edit a step's output between manual step executions
+        so subsequent steps receive the modified content as previous_results.
+
+        Payload: {"step_id": "...", "output": "..."}
+        """
+        step_id = payload.get("step_id")
+        output = payload.get("output")
+        if not step_id or output is None:
+            workflow.logger.warning(
+                "update_step_output_signal received without step_id/output — ignoring"
+            )
+            return
+        if step_id not in self._step_result_dicts:
+            workflow.logger.warning(
+                f"update_step_output_signal: step_id={step_id} not found in results"
+            )
+            return
+        self._step_result_dicts[step_id]["output"] = output
+        workflow.logger.info(
+            f"Step output updated via signal: step_id={step_id}, "
+            f"new_length={len(output)}"
+        )
 
     @workflow.signal
     async def tool_result_signal(self, tool_result: dict[str, Any]) -> None:
