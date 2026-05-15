@@ -1134,11 +1134,15 @@ class ContextBuilderService:
 
         # Instruction for vague/insufficient context detection
         _vagueness_instruction = (
-            "IMPORTANT: If the conversation does NOT contain enough specifics to identify "
-            "a clear enterprise transformation objective (e.g., the user sent only a "
-            "greeting, a single generic word/phrase like 'cloud support', or a general "
-            "question without domain/technology/transformation details), return EXACTLY "
-            "the word 'INSUFFICIENT_CONTEXT' — do NOT fabricate or guess a query.\n\n"
+            "IMPORTANT: Return 'INSUFFICIENT_CONTEXT' ONLY when the conversation is truly "
+            "vague — i.e., the user sent ONLY a greeting (hi, hello), a single generic "
+            "word (cloud, support, help), or a question with NO actionable specifics at all.\n"
+            "Do NOT return INSUFFICIENT_CONTEXT if the user has stated:\n"
+            "  - A clear ACTION (build, migrate, manage, monitor, create, design, implement, etc.)\n"
+            "  - A clear DOMAIN or TECHNOLOGY (cloud infrastructure, servers, network, AI, etc.)\n"
+            "  - A clear SCOPE or GOAL (ongoing basis, modernize, automate, optimize, etc.)\n"
+            "If ANY of the above are present, extract a search query from what is given. "
+            "Only return 'INSUFFICIENT_CONTEXT' for genuinely empty/vague messages.\n\n"
         )
 
         if _doc_hint:
@@ -1493,7 +1497,24 @@ class ContextBuilderService:
             enterprise_memory=pc_cfg.enterprise_memory,
         )
 
-        search_query = await self._resolve_search_query(messages, tenant_config)
+        # For chat document retrieval the EM search is scoped by ingestion_id
+        # (i.e., we are retrieving chunks from a SPECIFIC uploaded document).
+        # A full LLM-resolved search query is unnecessary and expensive here —
+        # use the raw user message text directly. If the user message is too
+        # short or absent, fall back to a generic extraction query.
+        search_query = self._build_search_query(messages)
+        if not search_query:
+            search_query = "extract key information from the uploaded document"
+            logger.info(
+                "[CHAT_CONTEXT] No user text for query — using generic fallback "
+                "for ingestion-scoped retrieval"
+            )
+        else:
+            logger.info(
+                "[CHAT_CONTEXT] Using raw user message as search query (no LLM "
+                "resolution needed for ingestion-scoped retrieval): %s",
+                search_query[:120],
+            )
         em_token = self._exchange_token(subject_token, [source])
 
         ingestion_ids = [doc.ingestion_id for doc in chat_context.documents]
@@ -1621,6 +1642,14 @@ class ContextBuilderService:
             or project_context.project_name
             or await self._resolve_search_query(messages)
         )
+        # Safety net: EM API rejects empty queries. Since we have ingestion_ids,
+        # use a generic extraction query as last resort.
+        if not search_query:
+            search_query = "extract key information from the project document"
+            logger.info(
+                "[PROJECT_CONTEXT] Search query was empty — using generic fallback "
+                "for ingestion-scoped retrieval"
+            )
 
         em_token = self._exchange_token(subject_token, [source])
 
