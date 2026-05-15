@@ -1132,6 +1132,15 @@ class ContextBuilderService:
             else ""
         )
 
+        # Instruction for vague/insufficient context detection
+        _vagueness_instruction = (
+            "IMPORTANT: If the conversation does NOT contain enough specifics to identify "
+            "a clear enterprise transformation objective (e.g., the user sent only a "
+            "greeting, a single generic word/phrase like 'cloud support', or a general "
+            "question without domain/technology/transformation details), return EXACTLY "
+            "the word 'INSUFFICIENT_CONTEXT' — do NOT fabricate or guess a query.\n\n"
+        )
+
         if _doc_hint:
             _doc_sources = " + ".join(
                 (["chat-uploaded"] if _chat_doc_hint else [])
@@ -1148,6 +1157,7 @@ class ContextBuilderService:
                 "You are helping identify the primary enterprise transformation objective "
                 "from a conversation between a user and an AI assistant.\n\n"
                 f"{_client_name_rule}"
+                f"{_vagueness_instruction}"
                 "The user has provided document(s). Use the document excerpt(s) below PLUS "
                 "the conversation to extract the user's core enterprise transformation "
                 "goal as a concise semantic search query of 10-20 words. "
@@ -1162,6 +1172,7 @@ class ContextBuilderService:
                 "You are helping identify the primary enterprise transformation objective "
                 "from a conversation between a user and an AI assistant.\n\n"
                 f"{_client_name_rule}"
+                f"{_vagueness_instruction}"
                 "Based on the full conversation below, extract the user's core enterprise "
                 "transformation goal as a concise semantic search query of 10-20 words. "
                 "Focus on the business domain, technology, and transformation type. "
@@ -1174,6 +1185,8 @@ class ContextBuilderService:
         # Reject meta-statements the LLM returns when it can't find intent
         _rejection_phrases = (
             "insufficient information",
+            "insufficient_context",
+            "insufficient context",
             "cannot determine",
             "unable to determine",
             "not enough information",
@@ -1187,10 +1200,21 @@ class ContextBuilderService:
             )
             return result[:1000]
 
+        # Content-based rejection: LLM explicitly determined the user's intent
+        # is too vague for a meaningful search query. Return empty to skip EM
+        # retrieval — the main LLM will ask for clarification instead.
+        if result:
+            logger.info(
+                "[CONTEXT_BUILDER] LLM determined intent is insufficient for EM query "
+                "— skipping retrieval (response='%s')",
+                result[:80],
+            )
+            return ""
+
+        # Technical failure (LLM returned nothing) — use fallback
         logger.warning(
-            "[CONTEXT_BUILDER] LLM query resolution failed or returned meta-statement "
-            "('%s...') — falling back to first user message",
-            result[:60] if result else "",
+            "[CONTEXT_BUILDER] LLM query resolution returned empty — "
+            "falling back to first user message",
         )
         return fallback_query or ""
 
@@ -2004,7 +2028,10 @@ class ContextBuilderService:
                 logger.warning("[SYNTHESIS] No litellm_api_key in tenant_config!")
 
             payload = {
-                "model": os.getenv("SYNTHESIS_MODEL", os.getenv("CHAT_MODEL", "bedrock-claude-sonnet-4-5")),
+                "model": os.getenv(
+                    "SYNTHESIS_MODEL",
+                    os.getenv("CHAT_MODEL", "bedrock-claude-sonnet-4-5"),
+                ),
                 "messages": [{"role": "user", "content": prompt}],
                 "temperature": 0.3,  # Lower temp for consistent output
                 "max_tokens": 2000,
@@ -2025,9 +2052,7 @@ class ContextBuilderService:
                     return ""
                 data = await resp.json()
                 return (
-                    data.get("choices", [{}])[0]
-                    .get("message", {})
-                    .get("content", "")
+                    data.get("choices", [{}])[0].get("message", {}).get("content", "")
                 )
         except Exception as exc:
             logger.error("[SYNTHESIS] LLM call error: %s", exc)
@@ -2198,7 +2223,9 @@ Return ONLY a JSON array, no other text:
         """Generate a meaningful description for a phase based on its name."""
         name = (phase_name or "").strip()
         if not name:
-            return "Execute this phase to advance the journey toward the target outcome."
+            return (
+                "Execute this phase to advance the journey toward the target outcome."
+            )
 
         lower = name.lower()
         if "discover" in lower or "assessment" in lower or "envision" in lower:
@@ -2211,7 +2238,9 @@ Return ONLY a JSON array, no other text:
             return "Operate, monitor, and continuously improve outcomes for sustained value."
         return f"Deliver the objectives of {name} through coordinated activities and measurable outcomes."
 
-    def _generate_subphase_description(self, subphase_name: str, phase_name: str = "") -> str:
+    def _generate_subphase_description(
+        self, subphase_name: str, phase_name: str = ""
+    ) -> str:
         """Generate a meaningful description for a sub-phase based on its name and parent phase."""
         sub = (subphase_name or "").strip()
         phase = (phase_name or "").strip()
@@ -2627,11 +2656,13 @@ Return ONLY a JSON array, no other text:
 
                 seen_step_names_per_subphase[subphase_key].add(step_name.lower())
                 seen_step_names_global.add(step_name.lower())
-                
+
                 # Generate phase and subphase descriptions since Method1 sa_plan doesn't include them
                 phase_description = self._generate_phase_description(phase_name)
-                subphase_description = self._generate_subphase_description(resolved_subphase, phase_name)
-                
+                subphase_description = self._generate_subphase_description(
+                    resolved_subphase, phase_name
+                )
+
                 condensed_journey.append(
                     {
                         "Step No.": f"Step: {step_num}",
@@ -2757,9 +2788,13 @@ Return ONLY a JSON array, no other text:
                                     {
                                         "Step No.": f"Step: {step_num}",
                                         "Phase": _fb_pname,
-                                        "PhaseDescription": self._generate_phase_description(_fb_pname),
+                                        "PhaseDescription": self._generate_phase_description(
+                                            _fb_pname
+                                        ),
                                         "SubPhase": _fb_mg_name,
-                                        "SubPhaseDescription": self._generate_subphase_description(_fb_mg_name, _fb_pname),
+                                        "SubPhaseDescription": self._generate_subphase_description(
+                                            _fb_mg_name, _fb_pname
+                                        ),
                                         "Step Name": step.get("stepName", ""),
                                         "Description": step.get("stepDescription", "")[
                                             :200

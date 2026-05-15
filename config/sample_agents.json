@@ -2949,12 +2949,17 @@
         "intent": {
           "type": "string",
           "display": true,
-          "description": "Resolved documentation intent (e.g. functional-doc)"
+          "description": "Resolved documentation intent (e.g. functional-doc, full-analysis)"
         },
         "repoUrl": {
           "type": "string",
           "display": true,
           "description": "Repository URL that was analysed"
+        },
+        "source": {
+          "type": "object",
+          "display": true,
+          "description": "Repository source details including provider type, branch, and authentication"
         },
         "startedAt": {
           "type": "string",
@@ -2969,32 +2974,67 @@
         "executionPlan": {
           "type": "array",
           "display": true,
-          "description": "Ordered list of agent steps executed in the pipeline"
+          "description": "Ordered list of agent step names executed in the pipeline"
         },
         "steps": {
           "type": "array",
           "display": true,
-          "description": "Detailed status of each pipeline step with timing"
+          "description": "Detailed status of each pipeline step with timing (step, status, startedAt, completedAt)"
+        },
+        "outputDir": {
+          "type": "string",
+          "display": true,
+          "description": "Local output directory path where run artifacts and markdown files are stored"
         },
         "markdownFiles": {
           "type": "array",
           "display": true,
-          "description": "List of generated markdown documentation files with download URLs"
+          "description": "List of generated markdown documentation files with fileName, step, and downloadUrl"
         },
         "result": {
           "type": "object",
           "display": true,
-          "description": "Full documentation output including sections, technical appendix, and raw markdown"
+          "description": "Full pipeline output containing per-stage results",
+          "properties": {
+            "ingestion": {
+              "type": "object",
+              "description": "Repository ingestion results including tech stack profile, module map, entry points, bounded contexts, architecture style, repo signals, and domain insights"
+            },
+            "staticAnalysis": {
+              "type": "object",
+              "description": "Static code analysis results including dependency graph, entity candidates, key modules, architectural patterns, LLM module annotations, LLM entity relationships, LLM code quality insights, and confidence notes"
+            },
+            "runtimeInference": {
+              "type": "object",
+              "description": "Runtime behaviour inference results including sequence flows, state transitions, exception handling, remediation notes, and confidence notes"
+            },
+            "businessSemantics": {
+              "type": "object",
+              "description": "Business semantics extraction including system purpose, capabilities by domain, actor mapping, LLM refined capabilities, LLM actor mapping, and LLM business rule interpretations"
+            },
+            "documentation": {
+              "type": "object",
+              "description": "Generated documentation including summary, sections array, and full documentationMarkdown"
+            },
+            "diagrams": {
+              "type": "object",
+              "description": "Generated diagrams including diagrams array (system-context, domain-model with mermaid), skippedDiagrams, and llmEnrichedDomainModel"
+            },
+            "critic": {
+              "type": "object",
+              "description": "Verification critic results including confidenceScore, issues, unsupportedClaims, contradictions, missingCoverage, and LLM quality assessments"
+            }
+          }
         },
-        "source": {
+        "artifacts": {
           "type": "object",
           "display": true,
-          "description": "repo source details"
+          "description": "Raw per-stage artifacts mirroring result structure with ingestion, staticAnalysis, runtimeInference, businessSemantics, documentation, diagrams, and critic objects"
         },
         "critic": {
           "type": "object",
           "display": true,
-          "description": "Verification critic assessment with confidence score, issues, and coverage gaps"
+          "description": "Top-level verification critic assessment with confidenceScore, issues, unsupportedClaims, contradictions, missingCoverage, and LLM semantic/consistency/remediation/quality assessments"
         },
         "errors": {
           "type": "array",
