@@ -835,7 +835,7 @@ class GenwizardExecutorService:
                                     async with httpx.AsyncClient(timeout=30) as relay:
                                         ar = await relay.post(
                                             approve_url,
-                                            json={"approved": True},
+                                            json={"decision": "approve"},
                                             headers=headers,
                                         )
                                         ar.raise_for_status()
@@ -855,27 +855,29 @@ class GenwizardExecutorService:
                         elif event_type == "file_generated":
                             file_path = event.get("path") or ""
                             file_size = event.get("size")
+                            file_content = event.get("content") or ""
                             if file_path:
-                                all_generated_files.setdefault(file_path, "")
+                                all_generated_files[file_path] = file_content if file_content else all_generated_files.get(file_path, "")
                             logger.info(
                                 "[GWP_EXECUTOR][CodegenUnified] file_generated: %s (%s bytes)",
                                 file_path, file_size,
                             )
                             import json as _json
-                            yield f"data: {_json.dumps({'event': 'gwp_file_generated', 'data': {'path': file_path, 'size': file_size}})}\n\n"
+                            yield f"data: {_json.dumps({'event': 'gwp_file_generated', 'data': {'path': file_path, 'size': file_size, 'content': file_content}})}\n\n"
 
                         # ── result ────────────────────────────────────────────────
                         elif event_type == "result":
                             result_data = event if isinstance(event, dict) else {}
                             status = result_data.get("status", "unknown")
-                            files_map = result_data.get("files") or {}
+                            # result event now contains only file paths (contents delivered via file_generated events)
+                            files_raw = result_data.get("files") or []
+                            file_count = result_data.get("fileCount", len(files_raw))
+                            skipped = result_data.get("skipped") or []
+                            errors = result_data.get("errors") or []
                             logger.info(
-                                "[GWP_EXECUTOR][CodegenUnified] result: status=%s files=%d",
-                                status, len(files_map),
+                                "[GWP_EXECUTOR][CodegenUnified] result: status=%s files=%d skipped=%d errors=%d",
+                                status, file_count, len(skipped), len(errors),
                             )
-                            # Merge full file contents from result payload
-                            for fp, fc in files_map.items():
-                                all_generated_files[fp] = fc if isinstance(fc, str) else ""
 
                         # ── stream_end ────────────────────────────────────────────
                         elif event_type == "stream_end":
