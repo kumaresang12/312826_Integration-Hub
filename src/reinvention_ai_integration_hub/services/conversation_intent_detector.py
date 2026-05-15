@@ -62,6 +62,7 @@ class UnifiedIntentResult:
         "step_rejected",
         "ppt_request",
         "journey_status",
+        "phase_output_query",
         "neither",
     }
 
@@ -88,6 +89,10 @@ class UnifiedIntentResult:
     @property
     def is_journey_status(self) -> bool:
         return self.intent == "journey_status"
+
+    @property
+    def is_phase_output_query(self) -> bool:
+        return self.intent == "phase_output_query"
 
     def to_execution_result(self) -> "ExecutionIntentResult":
         return ExecutionIntentResult(
@@ -227,6 +232,8 @@ class ConversationIntentDetector:
             "generate ppt", "create ppt", "make ppt", "ppt now",
             "generate presentation", "create presentation",
             "can you generate the ppt", "give me the ppt",
+            "can we generate the ppt", "can we generate ppt",
+            "can you generate ppt", "can we generate presentation",
             "partial ppt", "ppt for completed steps",
             "generate a ppt", "make a presentation",
             # Additional natural phrasings
@@ -247,6 +254,7 @@ class ConversationIntentDetector:
             "what step is running", "show me the status",
             # Broader patterns — user often says "the status of the workflow/journey"
             "status of the workflow", "status of my workflow",
+            "status of the execution", "execution progress",
             "know the status", "check the status", "see the status",
             "tell me the status", "give me the status", "get the status",
             "workflow status", "current step", "what's happening",
@@ -254,6 +262,48 @@ class ConversationIntentDetector:
             "whats running", "is it still running", "still running",
         }
 
+        # If the assistant just asked a PPT confirmation question, treat
+        # simple yes/no replies as mid-conversation PPT intent so the
+        # journey service can proceed or decline without looping.
+        _affirmative = {
+            "yes", "y", "yes please", "proceed", "go ahead", "continue", "ok", "okay",
+        }
+        _negative = {
+            "no", "n", "nope", "not now", "stop", "cancel",
+        }
+        _last_assistant = next(
+            (m for m in reversed(request.messages) if m.role == "assistant" and m.content),
+            None,
+        )
+        _last_assistant_text = (
+            str(_last_assistant.content).lower() if _last_assistant and _last_assistant.content else ""
+        )
+        if "would you like to proceed with ppt generation" in _last_assistant_text:
+            if _text in _affirmative or _text in _negative:
+                logger.info(
+                    "[MID_CONV_INTENT] Confirmation reply detected after PPT prompt: %s",
+                    _text,
+                )
+                return "ppt_request"
+
+        _PHASE_OUTPUT_KEYWORDS = {
+            "output of phase", "result of phase", "results of phase",
+            "phase output", "phase result", "phase results",
+            "what did phase", "show me phase", "tell me about phase",
+            "output of step", "result of step", "results of step",
+            "step output", "step result", "step results",
+            "what did step", "show me step", "tell me about step",
+            "what was the output", "what were the results",
+            "show the output", "show the result",
+            "what happened in phase", "what happened in step",
+            "summarize phase", "summarize step",
+            "details of phase", "details of step",
+            "phase 1", "phase 2", "phase 3", "phase 4", "phase 5",
+            "phase 6", "phase 7", "phase 8", "phase 9", "phase 10",
+        }
+        if any(kw in _text for kw in _PHASE_OUTPUT_KEYWORDS):
+            logger.info("[MID_CONV_INTENT] Fast-path: phase_output_query detected")
+            return "phase_output_query"
         if any(kw in _text for kw in _PPT_MID_KEYWORDS):
             logger.info("[MID_CONV_INTENT] Fast-path: ppt_request detected")
             return "ppt_request"
@@ -264,12 +314,17 @@ class ConversationIntentDetector:
         # LLM fallback for nuanced phrasing
         system_prompt = (
             "You are classifying whether the user is asking for a PPT/presentation "
-            "generation or asking about the current journey execution status.\n"
+            "generation, asking about the current journey execution status, or asking "
+            "about the output/results of a specific phase or step.\n"
             "You will receive the recent conversation as [User] and [Assistant] messages.\n"
             "Reply with ONLY a compact JSON object — no extra text.\n\n"
             "JSON schema:\n"
             '{"intent": "<value>"}\n\n'
             "Possible intent values:\n"
+            '"phase_output_query" — user is asking about the output, results, or details of a specific phase or step.\n'
+            '    Examples: "what was the output of phase 1?", "show me the results of the Discovery phase", '
+            '"what did step 3 produce?", "tell me about the output of phase 2", '
+            '"summarize the results of phase 1", "what happened in step 2?"\n'
             '"ppt_request" — user wants to generate a PPT or presentation NOW (mid-journey or post-journey).\n'
             '    Examples: "can you generate the ppt now?", "give me a partial ppt", '
             '"make a presentation of what we have so far"\n'
@@ -278,7 +333,7 @@ class ConversationIntentDetector:
             '"which steps have completed?", "what step are we on?"\n'
             '"neither" — message is about something else entirely.\n'
         )
-        valid = {"ppt_request", "journey_status", "neither"}
+        valid = {"ppt_request", "journey_status", "phase_output_query", "neither"}
 
         try:
             parsed = await self._llm_classify(
@@ -287,7 +342,7 @@ class ConversationIntentDetector:
             if parsed:
                 intent = parsed["intent"]
                 logger.info("[MID_CONV_INTENT] LLM classified: %s", intent)
-                if intent in ("ppt_request", "journey_status"):
+                if intent in ("ppt_request", "journey_status", "phase_output_query"):
                     return intent
         except Exception as e:
             logger.error("[MID_CONV_INTENT] LLM classification failed: %s", e)

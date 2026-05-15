@@ -487,6 +487,16 @@ class JourneyExecutionWorkflow:
         """Query handler: return all step result dicts keyed by step_id."""
         return dict(self._step_result_dicts)
 
+    @workflow.query
+    def get_plan_steps(self) -> list[dict[str, Any]]:
+        """Query handler: return original NormalizedStep dicts with phase metadata.
+
+        Each step dict carries ``phase``, ``phase_description``, ``sub_phase``,
+        ``sub_phase_description``, ``name``, ``step_id`` etc. — everything the
+        status renderer needs to display phase-level progress.
+        """
+        return list(self._hitl.all_steps)
+
     @workflow.update
     def get_live_state(self) -> dict[str, Any]:
         """

@@ -238,6 +238,18 @@ class ChatCompletionRequest(BaseModel):
         ),
     )
 
+    # Active workflow ID — frontend can supply this so mid-conversation
+    # intent detection (PPT, status) works even when conversation markers
+    # are not present in the message history.
+    workflow_id: str | None = Field(
+        default=None,
+        description=(
+            "Active journey/execution workflow ID. Supplied by the frontend "
+            "so the backend can locate the running workflow for status queries "
+            "and PPT generation without relying solely on conversation markers."
+        ),
+    )
+
 
 class ChatCompletionChoice(BaseModel):
     """Chat completion choice"""

@@ -358,6 +358,38 @@ class ExecutionServiceTemporalClient(TemporalClientWrapper):
             logger.warning(f"Failed to query status for {workflow_id}: {e}")
             return {"status": "unknown", "error": str(e)}
 
+    async def query_execution_step_results(
+        self, workflow_id: str, run_id: str | None = None
+    ) -> dict[str, dict[str, Any]]:
+        """Query execution workflow for live step results."""
+        from execution_service.executor.temporal.workflow import (
+            JourneyExecutionWorkflow,
+        )
+
+        client = self._get_client()
+        handle = client.get_workflow_handle(workflow_id, run_id=run_id)
+        try:
+            return await handle.query(JourneyExecutionWorkflow.get_step_results)
+        except Exception as e:
+            logger.warning(f"Failed to query step results for {workflow_id}: {e}")
+            return {}
+
+    async def query_execution_plan_steps(
+        self, workflow_id: str, run_id: str | None = None
+    ) -> list[dict[str, Any]]:
+        """Query execution workflow for original NormalizedStep dicts with phase metadata."""
+        from execution_service.executor.temporal.workflow import (
+            JourneyExecutionWorkflow,
+        )
+
+        client = self._get_client()
+        handle = client.get_workflow_handle(workflow_id, run_id=run_id)
+        try:
+            return await handle.query(JourneyExecutionWorkflow.get_plan_steps)
+        except Exception as e:
+            logger.warning(f"Failed to query plan steps for {workflow_id}: {e}")
+            return []
+
     async def send_step_approval(
         self,
         workflow_id: str,
