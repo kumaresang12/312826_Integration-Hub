@@ -209,6 +209,20 @@ class ChatCompletionRequest(BaseModel):
         ),
     )
 
+    # Workflow Ask Mode — Q&A on an executed workflow using its Temporal data
+    workflow_ask_mode: bool = Field(
+        default=False,
+        description=(
+            "When True, fetches the executed workflow's context (step results, plan, "
+            "execution summary) from the configured source and uses it to answer "
+            "the user's question. Requires workflow_journey_id."
+        ),
+    )
+    workflow_journey_id: str | None = Field(
+        default=None,
+        description="Journey ID whose execution context should be used for Workflow Ask Mode.",
+    )
+
     # Active skill name (set by the document_processor when it routes the
     # request to a domain-specific skill such as ``itsm_engineering``).
     # Downstream services (workflow plan parser / matcher) read this to
@@ -221,6 +235,18 @@ class ChatCompletionRequest(BaseModel):
             "Internal — name of the domain skill that was loaded for this "
             "request (e.g. 'itsm_engineering'). Set automatically by the "
             "skill loader; not intended to be supplied by external callers."
+        ),
+    )
+
+    # Active workflow ID — frontend can supply this so mid-conversation
+    # intent detection (PPT, status) works even when conversation markers
+    # are not present in the message history.
+    workflow_id: str | None = Field(
+        default=None,
+        description=(
+            "Active journey/execution workflow ID. Supplied by the frontend "
+            "so the backend can locate the running workflow for status queries "
+            "and PPT generation without relying solely on conversation markers."
         ),
     )
 

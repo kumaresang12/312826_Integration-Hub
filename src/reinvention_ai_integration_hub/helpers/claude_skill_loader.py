@@ -67,21 +67,21 @@ class ClaudeSkillLoader:
         if cached is not None and current_mtime is not None:
             cached_content, cached_mtime = cached
             if cached_mtime == current_mtime:
-                logger.info(f"Loading skill '{skill_name}' from cache")
+                logger.info(f"🧩 Loading skill '{skill_name}' from cache")
                 return cached_content
             logger.info(
                 f"Skill '{skill_name}' changed on disk (mtime mismatch) — reloading"
             )
 
         # Load skill content
-        logger.info(f"Loading Claude Agent Skill from: {skill_file}")
+        logger.info(f"🧩 Loading Claude Agent Skill from: {skill_file}")
         with open(skill_file, 'r', encoding='utf-8') as f:
             skill_content = f.read()
 
         # Cache the skill with its mtime
         cls._skills_cache[skill_name] = (skill_content, current_mtime)
 
-        logger.info(f"Skill '{skill_name}' loaded successfully - {len(skill_content)} characters")
+        logger.info(f"🧩 Skill '{skill_name}' loaded successfully - {len(skill_content)} characters")
         return skill_content
     
     @classmethod
@@ -161,7 +161,7 @@ def load_journey_builder_skill(mode: str = "conversational") -> str:
         skill_name = f'{skill_set}_{base_skill_name}'
         # Check if the prefixed skill exists, fallback to base if not
         try:
-            logger.info(f"Loading Journey Builder skill with SKILL_SET='{skill_set}': {skill_name}.md")
+            logger.info(f"🧩 Loading Journey Builder skill with SKILL_SET='{skill_set}': {skill_name}.md")
             return ClaudeSkillLoader.load_skill(skill_name)
         except FileNotFoundError:
             logger.warning(
@@ -172,8 +172,22 @@ def load_journey_builder_skill(mode: str = "conversational") -> str:
     else:
         skill_name = base_skill_name
     
-    logger.info(f"Loading Journey Builder skill in '{mode}' mode: {skill_name}.md")
+    logger.info(f"🧩 Loading Journey Builder skill in '{mode}' mode: {skill_name}.md")
     return ClaudeSkillLoader.load_skill(skill_name)
+
+
+def load_workflow_ask_mode_skill() -> str:
+    """Load the Workflow Ask Mode skill (``workflow_ask_mode.md``).
+
+    Used when ``workflow_ask_mode=True`` in a chat completion request.
+    The skill instructs the LLM to answer questions about an executed
+    workflow using the injected WORKFLOW EXECUTION CONTEXT block.
+
+    Returns:
+        The skill content as a string.
+    """
+    logger.info("🧩 Loading Workflow Ask Mode skill: workflow_ask_mode.md")
+    return ClaudeSkillLoader.load_skill("workflow_ask_mode")
 
 
 def load_ask_mode_skill() -> str:
@@ -186,5 +200,5 @@ def load_ask_mode_skill() -> str:
     Returns:
         The skill content as a string.
     """
-    logger.info("Loading Ask Mode skill: ask_mode.md")
+    logger.info("🧩 Loading Ask Mode skill: ask_mode.md")
     return ClaudeSkillLoader.load_skill("ask_mode")
