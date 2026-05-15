@@ -54,6 +54,14 @@ CORRECT (data-flow aware):
 ## WORKFLOW STEPS
 {steps}
 
+## GATED AGENTS (Hard Matching Rules)
+Certain agents must ONLY be selected when a specific input condition is met.
+Violating these rules is an error — do NOT assign these agents otherwise:
+
+- Agent `reverseeng` (Reverse Engineering Agent): ONLY assign to a step if the step
+  description or user query explicitly contains a GitHub (github.com) or GitLab (gitlab.com)
+  repository URL. If no repo URL is present, score it 0.0 and do NOT include it in ranked_agents.
+
 ## INSTRUCTIONS
 - For EACH step, produce a ranked list of the {num_agents_to_rank} best-matching agents.
 - For EACH step, produce a `depends_on` array of step number strings this step \

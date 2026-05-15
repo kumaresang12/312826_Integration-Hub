@@ -127,7 +127,7 @@ class SingleShotAgentMatcher:
                     skill_line = f"    - {skill_id} ({skill_name})"
                     if skill_desc:
                         # Truncate to 60 chars — enough signal for matching, avoids input bloat
-                        skill_line += ": " + skill_desc[:60]
+                        skill_line += ": " + skill_desc[:100]
                     lines.append(skill_line)
             # Include input_schema so the LLM can reason about data dependencies
             input_schema = agent.runtime.get("input_schema") if agent.runtime else None

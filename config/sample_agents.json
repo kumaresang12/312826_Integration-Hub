@@ -3052,17 +3052,17 @@
       {
         "id": "repo-documentation",
         "name": "Repository Documentation Generation",
-        "description": "Clone a Git repository and produce comprehensive reverse-engineered documentation through multi-agent analysis pipeline."
+        "description": "REQUIRES explicit GitHub or GitLab repo URL. Clone a Git repository and produce comprehensive reverse-engineered documentation through multi-agent analysis pipeline."
       },
       {
         "id": "code-analysis",
         "name": "Static & Runtime Code Analysis",
-        "description": "Perform static code analysis and runtime behavior inference to identify architecture, APIs, entities, and design patterns."
+        "description": "REQUIRES explicit GitHub or GitLab repo URL. Perform static code analysis and runtime behavior inference to identify architecture, APIs, entities, and design patterns."
       },
       {
         "id": "business-semantics-extraction",
         "name": "Business Semantics Extraction",
-        "description": "Extract business capabilities, actors, workflows, and business rules from source code."
+        "description": "REQUIRES explicit GitHub or GitLab repo URL. Extract business capabilities, actors, workflows, and business rules from source code."
       }
     ],
     "supported_input_modes": [
@@ -3072,7 +3072,7 @@
       "text",
       "file"
     ],
-    "description": "A2A reverse engineering agent that clones Git repositories, runs a multi-stage analysis pipeline (ingestion, static analysis, runtime inference, business semantics, documentation synthesis, critic review), and produces comprehensive reverse-engineered documentation with functional specs, technical appendices, and architecture diagrams.",
+    "description": "Reverse engineering agent that ONLY operates when the user explicitly provides a GitHub or GitLab repository URL. Do NOT select this agent for general code analysis, documentation, or architecture tasks unless a specific git repo URL (github.com or gitlab.com) is present in the step. Requires repoUrl, branch, and token as mandatory inputs.",
     "version": "1.0.0",
     "tags": [
       "a2a",
@@ -3115,7 +3115,9 @@
         "type": "orchestrator",
         "contextWindow": 200000,
         "maxOutputTokens": 8192,
-        "supportedLanguages": ["en"]
+        "supportedLanguages": [
+          "en"
+        ]
       },
       "capabilities": {
         "streaming": false,
@@ -3124,15 +3126,21 @@
         "humanInTheLoop": true
       },
       "authentication": {
-        "schemes": ["Bearer"]
+        "schemes": [
+          "Bearer"
+        ]
       },
       "skills": [
         {
           "id": "itsm-ticket-analysis",
           "name": "ITSM Ticket Analysis",
           "description": "Analyze ITSM tickets from ServiceNow and search enterprise knowledge base for similar past incidents and their resolutions.",
-          "inputModes": ["text"],
-          "outputModes": ["text"],
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text"
+          ],
           "examples": [
             "Find similar tickets to INC0012345",
             "Analyze incident resolution patterns",
@@ -3143,8 +3151,12 @@
           "id": "code-fix-planning",
           "name": "Code Fix Planning",
           "description": "Generate detailed fix plans by analyzing similar ticket resolutions and repository code structure. Identifies specific files and changes needed.",
-          "inputModes": ["text"],
-          "outputModes": ["text"],
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text"
+          ],
           "examples": [
             "Generate fix plan for authentication bug",
             "Identify code changes from similar resolutions",
@@ -3155,8 +3167,12 @@
           "id": "code-fix-execution",
           "name": "Code Fix Execution",
           "description": "Apply approved code fixes by creating branches, making changes, committing, and creating pull requests on GitHub.",
-          "inputModes": ["text"],
-          "outputModes": ["text"],
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text"
+          ],
           "examples": [
             "Apply fix and create PR",
             "Commit code changes with ticket reference",
@@ -3167,8 +3183,12 @@
           "id": "github-integration",
           "name": "GitHub Integration",
           "description": "Full GitHub workflow integration: read repository files, create branches, commit changes, and open pull requests.",
-          "inputModes": ["text"],
-          "outputModes": ["text"],
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text"
+          ],
           "examples": [
             "Read repository file structure",
             "Create branch and push changes",
@@ -3176,8 +3196,12 @@
           ]
         }
       ],
-      "defaultInputModes": ["text"],
-      "defaultOutputModes": ["text"]
+      "defaultInputModes": [
+        "text"
+      ],
+      "defaultOutputModes": [
+        "text"
+      ]
     },
     "runtime": {
       "type": "custom",
@@ -3251,8 +3275,12 @@
         "description": "Full GitHub workflow: read files, create branches, commit, push, open PRs."
       }
     ],
-    "supported_input_modes": ["text"],
-    "supported_output_modes": ["text"],
+    "supported_input_modes": [
+      "text"
+    ],
+    "supported_output_modes": [
+      "text"
+    ],
     "description": "A2A orchestrator agent for ITSM incident resolution. Coordinates ticket analysis, similar resolution search, fix identification, code analysis, and automated PR creation with human-in-the-loop approval gates.",
     "version": "1.0.0",
     "tags": [
