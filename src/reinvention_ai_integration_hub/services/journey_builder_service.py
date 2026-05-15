@@ -2017,6 +2017,12 @@ class JourneyBuilderService:
                 )
                 _skill_already_injected = False
                 if _scope_session is not None and not _scope_session.locked:
+                    # Track whether session was already S2/S3 BEFORE this turn.
+                    # If it was (user is replying to the LLM's confirmation question),
+                    # we lock immediately and fall through to planning.
+                    # If it wasn't (first S2 decision this turn), we stream the LLM's
+                    # confirmation text and wait for the user's free-text reply.
+                    _was_s2_pending = _scope_session.bucket in (ScopeBucket.S2, ScopeBucket.S3)
                     self._inject_passthrough_prompt(request)
                     _skill_already_injected = True
                     async for chunk in scope_router.run_scoping_turn(
@@ -2027,31 +2033,42 @@ class JourneyBuilderService:
                         product_caller=product_caller,
                     ):
                         yield chunk
-                    # Lock the session if a final bucket was determined this turn.
                     if _scope_session.bucket in (ScopeBucket.S2, ScopeBucket.S3):
-                        _scope_session.lock(
-                            _scope_session.bucket, _scope_session.routing_reason
-                        )
-                        logger.info(
-                            "[SCOPING] Session %s locked → %s; continuing to planner",
-                            _scoping_conv_id,
-                            _scope_session.bucket.value,
-                        )
-                        # Fall through — workflow creation and planning happen below.
+                        if _was_s2_pending:
+                            # Second S2/S3 decision — user confirmed intent in free text.
+                            # Lock and fall through to planning.
+                            _scope_session.lock(
+                                _scope_session.bucket, _scope_session.routing_reason
+                            )
+                            logger.info(
+                                "[SCOPING] Session %s confirmed → %s; continuing to planner",
+                                _scoping_conv_id,
+                                _scope_session.bucket.value,
+                            )
+                            # Fall through — workflow creation and planning happen below.
+                        else:
+                            # First S2/S3 decision — LLM streamed a confirmation question.
+                            # Leave the session unlocked at S2/S3 so the next turn
+                            # (user's free-text reply) locks and triggers planning.
+                            logger.info(
+                                "[SCOPING] Session %s → %s (first decision); awaiting user confirmation",
+                                _scoping_conv_id,
+                                _scope_session.bucket.value,
+                            )
+                            return
                     else:
                         # S0 (still gathering) or S1 (out of domain — already locked
                         # by mark_out_of_domain). Either way: stop this turn.
                         return
                 elif _scope_session is not None and _scope_session.bucket == ScopeBucket.S1:
                     # Subsequent turn on a locked S1 session — re-run the scoping LLM so
-                    # it can generate a natural response (decline or redirect). The session
-                    # is forced back to S1/locked after the call regardless of what the LLM
-                    # decided internally, so planning never runs for these turns.
+                    # it can generate a natural response (decline or redirect).
                     logger.info(
                         "[SCOPING] Session %s is S1 — re-running scoping LLM for natural response",
                         _scoping_conv_id,
                     )
                     self._inject_passthrough_prompt(request)
+                    _skill_already_injected = True
                     async for chunk in scope_router.run_scoping_turn(
                         _scope_session,
                         request,
@@ -2060,9 +2077,22 @@ class JourneyBuilderService:
                         product_caller=product_caller,
                     ):
                         yield chunk
-                    # Always keep session locked at S1 — never fall through to planning.
-                    _scope_session.bucket = ScopeBucket.S1
-                    _scope_session.locked = True
+                    # If the scoping LLM upgraded to S2/S3 the user has shifted to an
+                    # in-scope topic, but we cannot trust the intent is strong enough to
+                    # trigger planning immediately — the LLM may be pattern-matching on
+                    # conversation history rather than an explicit planning request.
+                    # Reset to S0 (unlocked) so the *next* turn goes through the normal
+                    # scoping loop fresh. This turn already streamed whatever the LLM said.
+                    if _scope_session.bucket in (ScopeBucket.S2, ScopeBucket.S3):
+                        _scope_session.bucket = ScopeBucket.S0
+                        _scope_session.locked = False
+                        logger.info(
+                            "[SCOPING] S1 session %s — LLM suggested in-scope; resetting to S0 for clean next turn",
+                            _scoping_conv_id,
+                        )
+                    else:
+                        _scope_session.bucket = ScopeBucket.S1
+                        _scope_session.locked = True
                     return
 
                 # Resolve or create the workflow for this request.

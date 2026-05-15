@@ -70,8 +70,12 @@ THE FOUR BUCKETS:
 YOUR BEHAVIOUR EACH TURN:
 
 Case A — You are CONFIDENT of S2 or S3:
-  Emit the scope decision JSON block EXACTLY as shown below, then STOP.
-  Do not generate a plan. Do not ask more questions.
+  Write ONE sentence summarising what you understand the user wants to do, then
+  invite them to confirm or add any extra context. For example:
+    "Got it — it sounds like you want to [brief restatement of intent]. Feel free
+    to confirm or share any additional details and I'll get started."
+  Then, on the NEXT line, emit the scope decision JSON block EXACTLY as shown
+  below, then STOP. Do not generate a plan. Do not ask more questions.
 
 Case B — You are CONFIDENT this is S1 (out of domain):
   Politely decline in 1-2 sentences. Then emit the JSON block with S1. STOP.
@@ -303,10 +307,10 @@ async def run_scoping_turn(
             "[SCOPE_ROUTER] Decision made this turn (%s) — passing control to planner",
             _decision.get("scope_decision"),
         )
-        # S1 (out of domain): stream the LLM's polite decline to the user.
-        # There is no subsequent plan to deliver, so the decline text must go out now.
+        _clean_content = strip_scope_decision_json(_full_content).strip()
         if session.bucket == ScopeBucket.S1:
-            _clean_content = strip_scope_decision_json(_full_content).strip()
+            # S1 (out of domain): stream the LLM's polite decline.
+            # No plan follows, so we emit a full SSE stream including [DONE].
             if _clean_content:
                 yield _response_builder.build_stream_start_event()
                 yield StreamResponseBuilder.format_sse_event(
@@ -314,8 +318,20 @@ async def run_scoping_turn(
                 )
                 yield _response_builder.build_stream_end_event()
                 yield "data: [DONE]\n\n"
-        # S2/S3: yield NOTHING — caller falls through to the planner in this same
-        # HTTP request, giving the user a direct plan with no intermediate turn.
+        else:
+            # S2/S3: stream whatever the LLM wrote before the JSON decision
+            # (typically a brief confirmation like "Great — let me build that plan.").
+            # The caller (JBS) decides whether to fall through to the planner
+            # immediately or wait for a user confirmation turn, based on whether
+            # the session was already S2 before this call.
+            # We do NOT emit [DONE] here — JBS controls the stream lifecycle.
+            if _clean_content:
+                yield _response_builder.build_stream_start_event()
+                yield StreamResponseBuilder.format_sse_event(
+                    {"type": "content", "content": _clean_content}
+                )
+                yield _response_builder.build_stream_end_event()
+                yield "data: [DONE]\n\n"
         return
 
     # No decision — the LLM asked a clarifying question. Stream it to the user
