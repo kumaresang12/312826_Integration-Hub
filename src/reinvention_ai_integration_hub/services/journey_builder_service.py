@@ -27,7 +27,7 @@ from core.planning_orchestrator import AgentActivityEmitter
 from core.workflow_state_machine import InvalidTransitionError
 
 from fastapi import HTTPException
-from helpers.claude_skill_loader import load_journey_builder_skill, load_ask_mode_skill
+from helpers.claude_skill_loader import ClaudeSkillLoader, load_journey_builder_skill, load_ask_mode_skill, load_workflow_ask_mode_skill
 from helpers.event_builder import EventBuilder, TaskResponse, TaskType
 from helpers.metadata_builder import MetadataBuilder
 from helpers.stream_response_builder import StreamResponseBuilder, summarize_thinking
@@ -117,8 +117,130 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+
+def _format_workflow_context(ctx: dict, max_chars: int = 8000) -> str:
+    """
+    Format a workflow context dict into a structured text block for the LLM.
+
+    The output is wrapped in sentinel tags that the LLM skill uses as its
+    sole source of truth.  Step results are rendered as an ordered list so
+    the model can quickly find per-step outcomes.
+    """
+    if not ctx:
+        return ""
+
+    lines: list[str] = [
+        "[WORKFLOW EXECUTION CONTEXT START]",
+        f"Journey ID : {ctx.get('journey_id', 'unknown')}",
+        f"Status     : {ctx.get('status', 'unknown')}",
+        f"Progress   : {ctx.get('steps_completed', 0)}/{ctx.get('total_steps', 0)} steps completed"
+        f"  |  Failed: {ctx.get('steps_failed', 0)}"
+        f"  |  Skipped: {ctx.get('steps_skipped', 0)}",
+    ]
+    if ctx.get("current_step"):
+        lines.append(f"Current step: {ctx['current_step']}")
+    if ctx.get("created_at"):
+        lines.append(f"Started     : {ctx['created_at']}")
+    if ctx.get("updated_at"):
+        lines.append(f"Last updated: {ctx['updated_at']}")
+
+    # Plan (step definitions)
+    plan = ctx.get("plan")
+    if plan:
+        lines.append("")
+        lines.append("--- PLAN (Step Definitions) ---")
+        phases = plan.get("phases", [])
+        if phases:
+            for ph in phases:
+                lines.append(f"Phase: {ph.get('name', ph.get('id', ''))}")
+                for st in ph.get("steps", []):
+                    tool = st.get("tool", st.get("agent", ""))
+                    lines.append(
+                        f"  Step [{st.get('id', '')}] {st.get('name', '')} — tool: {tool}"
+                    )
+        else:
+            # Flat steps format
+            for st in plan.get("steps", []):
+                tool = st.get("tool", st.get("agent", ""))
+                lines.append(
+                    f"  Step [{st.get('id', '')}] {st.get('name', '')} — tool: {tool}"
+                )
+
+    # Step results
+    step_results: dict = ctx.get("step_results", {})
+    if step_results:
+        lines.append("")
+        lines.append("--- STEP RESULTS ---")
+        for step_id, result in step_results.items():
+            status_icon = {"success": "✅", "failed": "❌", "skipped": "⏭"}.get(
+                result.get("status", ""), "❓"
+            )
+            lines.append(
+                f"{status_icon} Step [{step_id}] {result.get('status', 'unknown').upper()}"
+                + (f" ({result.get('duration_ms', 0)} ms)" if result.get("duration_ms") else "")
+            )
+            if result.get("output"):
+                output_str = str(result["output"])[:500]
+                lines.append(f"   Output  : {output_str}")
+            if result.get("error"):
+                lines.append(f"   Error   : {result['error']}")
+
+    lines.append("[WORKFLOW EXECUTION CONTEXT END]")
+
+    full_text = "\n".join(lines)
+    if len(full_text) > max_chars:
+        full_text = full_text[:max_chars] + "\n... [context truncated]"
+    return full_text
+
+
+# ── Ask-mode question classifier ─────────────────────────────────────────────
+# Used inside the ask_mode branch to decide whether the user is asking about
+# a specific executed workflow (→ route to Workflow Ask Mode) or a general
+# enterprise knowledge question (→ use enterprise memory as usual).
+
+_JOURNEY_ID_RE = re.compile(
+    r"\bj-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\b"
+)
+
+_WORKFLOW_QUESTION_KEYWORDS = {
+    "workflow", "journey", "execution", "executed", "ran", "step", "phase",
+    "result", "output", "status", "completed", "failed", "success", "summary",
+    "how many steps", "what happened", "what did", "how did", "tell me about",
+    "explain the", "which steps", "step output", "step result", "journey result",
+}
+
+
+def _extract_journey_id_from_history(messages: list) -> str | None:
+    """Scan all conversation messages for a journey ID; return the most recent one."""
+    last_found: str | None = None
+    for msg in messages:
+        text: str = ""
+        if hasattr(msg, "text_content"):
+            text = msg.text_content or ""
+        elif isinstance(getattr(msg, "content", None), str):
+            text = msg.content or ""
+        m = _JOURNEY_ID_RE.search(text)
+        if m:
+            last_found = m.group(0)
+    return last_found
+
+
+def _is_workflow_question(messages: list) -> bool:
+    """Return True when the latest user message appears to be about a workflow execution."""
+    for msg in reversed(messages):
+        if getattr(msg, "role", None) == "user":
+            text: str = ""
+            if hasattr(msg, "text_content"):
+                text = msg.text_content or ""
+            elif isinstance(getattr(msg, "content", None), str):
+                text = msg.content or ""
+            text_lower = text.lower()
+            return any(kw in text_lower for kw in _WORKFLOW_QUESTION_KEYWORDS)
+    return False
+
+
 MCP_PASSTHROUGH_PROMPT = load_journey_builder_skill(mode="conversational")
-logger.info("Journey Builder skill loaded from skills/journey_builder.md")
+logger.info("🧩 Journey Builder skill loaded from skills/journey_builder.md")
 logger.info(f"Skill size: {len(MCP_PASSTHROUGH_PROMPT)} characters")
 
 
@@ -508,8 +630,18 @@ class JourneyBuilderService:
             # approval signal, intercept this message and route it as a signal.
             # (Step selection is now handled inline at execution time via NLP, not via
             # a separate message — see _inline_selection detection further below.)
+            #
+            # Generated by GitHub Copilot
+            # BYPASS: ask_mode and workflow_ask_mode are explicit user-initiated actions
+            # (clicking the Ask Mode button). They must NEVER be intercepted by HITL,
+            # regardless of whether execution is active. Routing them as HITL signals
+            # would silently swallow the question and break the ask-mode experience.
+            _skip_hitl = (
+                getattr(request, "ask_mode", False)
+                or getattr(request, "workflow_ask_mode", False)
+            )
             active_wf_id = self._active_temporal_workflows.get(_skey)
-            if active_wf_id:
+            if active_wf_id and not _skip_hitl:
                 last_user_content = ""
                 for msg in reversed(request.messages):
                     if msg.role == "user":
@@ -574,6 +706,65 @@ class JourneyBuilderService:
                         yield f"data: {json.dumps({'type': 'content', 'content': err_msg})}\n\n"
                         yield "data: [DONE]\n\n"
                         return
+
+            # ── Ask Mode pre-classification ───────────────────────────────────
+            # When the user is in ask_mode, classify the question before entering
+            # the enterprise memory pipeline.  If the question is about a specific
+            # executed workflow (workflow keywords + a journey ID in conversation
+            # history), redirect to Workflow Ask Mode instead so the answer is
+            # grounded in Temporal execution data rather than enterprise memory.
+            if getattr(request, "ask_mode", False):
+                # Step 1: Try to find a journey ID from conversation history
+                _wf_journey_from_history = _extract_journey_id_from_history(request.messages)
+
+                # Step 2: Fallback — check active temporal workflows for this session
+                if not _wf_journey_from_history:
+                    _wf_journey_from_history = self._active_temporal_workflows.get(_skey)
+                    if _wf_journey_from_history:
+                        logger.info(
+                            "[ASK_MODE] Journey ID from active temporal workflows: %s",
+                            _wf_journey_from_history,
+                        )
+
+                # Step 3: Fallback — check workflow_id markers in assistant messages
+                if not _wf_journey_from_history:
+                    _wf_journey_from_history = self._extract_workflow_id_from_context(
+                        request, tenant_id, request.conversation_id
+                    )
+                    if _wf_journey_from_history:
+                        logger.info(
+                            "[ASK_MODE] Journey ID from workflow_id markers: %s",
+                            _wf_journey_from_history,
+                        )
+
+                # Step 4: If a journey ID exists, classify the query systematically
+                if _wf_journey_from_history:
+                    # Fast path: obvious workflow keywords skip LLM call
+                    if _is_workflow_question(request.messages):
+                        logger.info(
+                            "[ASK_MODE] Keyword match — routing to Workflow Ask Mode (journey=%s)",
+                            _wf_journey_from_history,
+                        )
+                        request.workflow_ask_mode = True
+                        request.workflow_journey_id = _wf_journey_from_history
+                        request.ask_mode = False
+                    else:
+                        # LLM-based classification for nuanced queries
+                        _query_type = await self._intent_detector.classify_ask_mode_query(
+                            request.messages, tenant_config
+                        )
+                        if _query_type == "workflow":
+                            logger.info(
+                                "[ASK_MODE] LLM classified as workflow question (journey=%s) — routing to Workflow Ask Mode",
+                                _wf_journey_from_history,
+                            )
+                            request.workflow_ask_mode = True
+                            request.workflow_journey_id = _wf_journey_from_history
+                            request.ask_mode = False
+                        else:
+                            logger.info(
+                                "[ASK_MODE] LLM classified as general question — staying in Ask Mode",
+                            )
 
             # ── Conversation Builder: non-deterministic conversational flows ─
             # Intercepts ticket-browsing requests (e.g. "show me assigned tickets")
@@ -701,6 +892,48 @@ class JourneyBuilderService:
                     except Exception:
                         pass
 
+            # ── Auto-detect Ask Mode from Agent Mode ─────────────────────────
+            # When the frontend doesn't explicitly set ask_mode (canvas doesn't
+            # switch modes), detect if the user's prompt is a question/Q&A that
+            # should be handled by ask_mode.md rather than journey planning.
+            # Only runs when ask_mode is NOT already set and no active workflow
+            # is in progress (to avoid hijacking mid-journey conversations).
+            if not getattr(request, "ask_mode", False) and not getattr(request, "workflow_ask_mode", False):
+                _has_active_workflow = bool(
+                    self._active_temporal_workflows.get(_skey)
+                    or any(
+                        "<!-- workflow_id:" in (msg.content or "")
+                        for msg in request.messages
+                        if msg.role == "assistant"
+                    )
+                )
+                if not _has_active_workflow:
+                    try:
+                        _auto_skill = await self._doc_processor.detect_skill_for_request(
+                            request, tenant_config
+                        )
+                        if _auto_skill == "ask_mode":
+                            logger.info(
+                                "[SKILL_ROUTING] Auto-detected ask_mode from agent mode — switching to Ask Mode"
+                            )
+                            request.ask_mode = True
+                        elif _auto_skill:
+                            # Store the detected journey skill (ump/nond/itsm)
+                            # so inject_passthrough_prompt uses the right .md file
+                            logger.info(
+                                "[SKILL_ROUTING] Auto-detected skill '%s' from agent mode",
+                                _auto_skill,
+                            )
+                            try:
+                                request.active_skill = _auto_skill
+                            except Exception:
+                                pass
+                    except Exception as _auto_detect_err:
+                        logger.warning(
+                            "[SKILL_ROUTING] Auto-detect failed, continuing with agent mode: %s",
+                            _auto_detect_err,
+                        )
+
             # ── Ask Mode: simple Q&A from enterprise memory ──────────────────
             # When ask_mode=True the entire journey planning pipeline is bypassed.
             # We retrieve context from ask-mode sources (sorted by priority),
@@ -771,11 +1004,44 @@ class JourneyBuilderService:
                                 )
                             )
 
-                # ── Inject ask_mode.md skill ──────────────────────────────
+                # ── Inject ask mode skill (dynamic registry with fallback) ──
                 # REPLACE any existing system message entirely so the
                 # journey-builder instructions are not visible to the model
                 # in ask mode.
-                _ask_skill = load_ask_mode_skill()
+                _ask_skill_name = "ask_mode"
+                if not getattr(request, "active_skill", None):
+                    try:
+                        _detected_ask_skill = await self._doc_processor.detect_skill_for_request(
+                            request, tenant_config
+                        )
+                        if _detected_ask_skill:
+                            request.active_skill = _detected_ask_skill
+                    except Exception as _ask_skill_detect_err:
+                        logger.warning(
+                            "[ASK_MODE][SKILL_ROUTING] Skill detection failed, using ask_mode.md: %s",
+                            _ask_skill_detect_err,
+                        )
+
+                if getattr(request, "active_skill", None):
+                    try:
+                        _ask_skill_name = str(request.active_skill)
+                        _ask_skill = ClaudeSkillLoader.load_skill(_ask_skill_name)
+                        logger.info(
+                            "🧩 [ASK_MODE][SKILL_ROUTING] Loaded specialized skill '%s' - %d chars",
+                            _ask_skill_name,
+                            len(_ask_skill),
+                        )
+                    except Exception as _ask_skill_load_err:
+                        logger.warning(
+                            "[ASK_MODE][SKILL_ROUTING] Failed to load specialized skill '%s', using ask_mode.md: %s",
+                            request.active_skill,
+                            _ask_skill_load_err,
+                        )
+                        _ask_skill_name = "ask_mode"
+                        _ask_skill = load_ask_mode_skill()
+                else:
+                    _ask_skill = load_ask_mode_skill()
+
                 request.messages = [
                     _msg for _msg in request.messages if _msg.role != "system"
                 ]
@@ -783,7 +1049,8 @@ class JourneyBuilderService:
                     0, ChatMessage(role="system", content=_ask_skill)
                 )
                 logger.info(
-                    "[ASK_MODE] ask_mode.md skill injected — %d chars",
+                    "🧩 [ASK_MODE] %s skill injected — %d chars",
+                    _ask_skill_name,
                     len(_ask_skill),
                 )
 
@@ -802,7 +1069,7 @@ class JourneyBuilderService:
                 # ask_mode.md skill (no EM context injected).  The response
                 # will be emitted with journey_source "LLM" so the UI can
                 # badge it accordingly.
-                _ask_min_similarity = float(os.getenv("ASK_MODE_MIN_SIMILARITY", "50"))
+                _ask_min_similarity = float(os.getenv("ASK_MODE_MIN_SIMILARITY", "65"))
                 _search_tried = _ask_result.search_attempted
                 _no_context = _search_tried and not _ask_result.has_context
                 _low_confidence = (
@@ -811,7 +1078,7 @@ class JourneyBuilderService:
                     and _ask_result.avg_similarity < _ask_min_similarity
                 )
 
-                if _no_context or _low_confidence:
+                if (_no_context or _low_confidence) and _ask_skill_name == "ask_mode":
                     _reason = (
                         "no matching context"
                         if _no_context
@@ -937,6 +1204,7 @@ class JourneyBuilderService:
                         "max_similarity": round(_ask_result.max_similarity, 1),
                         "total_chunks": _ask_result.total_chunks,
                         "entities": _ask_result.entities,
+                        "selected_skill": _ask_skill_name,
                     },
                 }
 
@@ -971,7 +1239,9 @@ class JourneyBuilderService:
 
                 # ── Emit stream_start, journey_source, context event, content ───
                 yield _response_builder.build_stream_start_event()
-                _ask_event_source = "ARC" if _ask_result.has_context else "LLM"
+                _ask_cfg = getattr(tenant_config, "ask_mode_config", None)
+                _cfg_general_source = getattr(_ask_cfg, "general_source", "LLM") if _ask_cfg else "LLM"
+                _ask_event_source = "ARC" if _ask_result.has_context else _cfg_general_source
                 _normal_journey_source = {
                     "type": "event",
                     "eventName": "journey_source",
@@ -1011,6 +1281,158 @@ class JourneyBuilderService:
                 yield "data: [DONE]\n\n"
                 return
 
+            # ── Workflow Ask Mode: Q&A on executed workflow data ──────────────────────
+            # When workflow_ask_mode=True, bypass planning entirely.
+            # Fetch Temporal workflow context (state + plan + step results) from the
+            # configured source, inject it as a structured context block, and stream
+            # the LLM answer back.  Source type is configurable per-tenant.
+            if getattr(request, "workflow_ask_mode", False):
+                import time as _wfask_time
+
+                _wfask_start = _wfask_time.time()
+                _wfask_journey_id = getattr(request, "workflow_journey_id", None)
+                logger.info(
+                    "[WF_ASK_MODE] Activated for tenant=%s journey=%s",
+                    tenant_id,
+                    _wfask_journey_id,
+                )
+
+                if not _wfask_journey_id:
+                    _err_msg = "workflow_ask_mode requires workflow_journey_id to be set."
+                    logger.warning("[WF_ASK_MODE] %s", _err_msg)
+                    yield f'data: {{"type":"error","error":"{_err_msg}"}}\n\n'
+                    yield "data: [DONE]\n\n"
+                    return
+
+                # ── Resolve model ─────────────────────────────────────────────
+                _wfask_cfg = getattr(tenant_config, "workflow_ask_mode_config", None)
+                _wfask_enabled = getattr(_wfask_cfg, "enabled", True)
+                if not _wfask_enabled:
+                    yield f'data: {{"type":"error","error":"Workflow Ask Mode is disabled for this tenant."}}\n\n'
+                    yield "data: [DONE]\n\n"
+                    return
+
+                _wfask_model_override = getattr(_wfask_cfg, "model", None)
+                _wfask_model = _wfask_model_override or request.model or os.getenv("CHAT_MODEL", "auto")
+                _wfask_max_ctx = getattr(_wfask_cfg, "max_context_chars", 8000)
+                _wfask_source_type = getattr(_wfask_cfg, "source_type", "temporal")
+                _wfask_source_cfg = getattr(_wfask_cfg, "source_config", {})
+                request.model = _wfask_model
+
+                # ── Inject workflow_ask_mode.md skill ─────────────────────────
+                _wfask_skill = load_workflow_ask_mode_skill()
+                request.messages = [
+                    _msg for _msg in request.messages if _msg.role != "system"
+                ]
+                request.messages.insert(
+                    0, ChatMessage(role="system", content=_wfask_skill)
+                )
+                logger.info(
+                    "🧩 [WF_ASK_MODE] workflow_ask_mode.md skill injected — %d chars",
+                    len(_wfask_skill),
+                )
+
+                # ── Fetch workflow context from configured source ──────────────
+                _wfask_context: dict = {}
+                try:
+                    from services.workflow_context_source import get_workflow_context_source
+
+                    _wfask_source = get_workflow_context_source(_wfask_source_type)
+                    _wfask_context = await _wfask_source.get_workflow_context(
+                        tenant_id=tenant_id,
+                        journey_id=_wfask_journey_id,
+                        source_config=_wfask_source_cfg,
+                        token=subject_token,
+                    )
+                    logger.info(
+                        "[WF_ASK_MODE] Context fetched from source_type=%s — "
+                        "status=%s steps=%d/%d step_results=%d",
+                        _wfask_source_type,
+                        _wfask_context.get("status"),
+                        _wfask_context.get("steps_completed", 0),
+                        _wfask_context.get("total_steps", 0),
+                        len(_wfask_context.get("step_results", {})),
+                    )
+                except Exception as _wfask_src_err:
+                    logger.error(
+                        "[WF_ASK_MODE] Failed to fetch context: %s", _wfask_src_err
+                    )
+
+                # ── Format context block and inject into messages ─────────────
+                _wfask_formatted = _format_workflow_context(
+                    _wfask_context, max_chars=_wfask_max_ctx
+                )
+                if _wfask_formatted:
+                    DocumentProcessor.inject_journey_context(request, _wfask_formatted)
+                    logger.info(
+                        "[WF_ASK_MODE] Workflow context injected — %d chars",
+                        len(_wfask_formatted),
+                    )
+                else:
+                    logger.warning(
+                        "[WF_ASK_MODE] No workflow context available for journey=%s",
+                        _wfask_journey_id,
+                    )
+
+                # ── Stream LLM answer (no MCP tools) ─────────────────────────
+                _wfask_connector = MCPConnector(
+                    tenant_config=tenant_config,
+                    transaction_id=transaction_id,
+                    product_caller=product_caller,
+                    include_mcp_tools=False,
+                )
+                _wfask_builder = StreamResponseBuilder(
+                    tenant_id=tenant_id,
+                    transaction_id=transaction_id,
+                    product_caller=product_caller,
+                    model=request.model,
+                    chat_id=request.chat_id,
+                )
+
+                _wfask_buffered: list[dict] = []
+                try:
+                    async for _wfask_chunk in _wfask_connector.chat_completion_stream(request):
+                        if not _wfask_chunk or _wfask_chunk.strip() == "":
+                            continue
+                        if _wfask_chunk.startswith("data: "):
+                            _wfask_data_str = _wfask_chunk[6:].strip()
+                            if _wfask_data_str == "[DONE]":
+                                continue
+                            try:
+                                _wfask_data = json.loads(_wfask_data_str)
+                                _wfask_fmt = _wfask_builder.format_for_client(_wfask_data)
+                                if _wfask_fmt:
+                                    _wfask_buffered.append(_wfask_fmt)
+                            except json.JSONDecodeError:
+                                continue
+                except Exception as _wfask_err:
+                    logger.error(
+                        "[WF_ASK_MODE] LLM stream error: %s", _wfask_err, exc_info=True
+                    )
+
+                _wfask_full = _wfask_builder.get_full_content()
+                _wfask_elapsed = int((_wfask_time.time() - _wfask_start) * 1000)
+
+                yield _wfask_builder.build_stream_start_event()
+                yield f"data: {json.dumps({'type':'event','eventName':'journey_source','eventSource':'temporal'})}\n\n"
+                yield f"data: {json.dumps({'type':'event','eventName':'workflow_ask_mode_context','data':{'journey_id':_wfask_journey_id,'source_type':_wfask_source_type,'status':_wfask_context.get('status'),'steps_completed':_wfask_context.get('steps_completed',0),'total_steps':_wfask_context.get('total_steps',0)}})}\n\n"
+
+                for _wfask_f in _wfask_buffered:
+                    for _wfask_sse in _wfask_builder.buffer_content_event(_wfask_f):
+                        yield _wfask_sse
+
+                for _wfask_flush in _wfask_builder.flush_content_buffer():
+                    yield _wfask_flush
+
+                logger.info(
+                    "[WF_ASK_MODE] Response complete — %d chars, %d ms",
+                    len(_wfask_full),
+                    _wfask_elapsed,
+                )
+                yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='workflow_ask_mode', task_response='complete', total_time_ms=_wfask_elapsed, total_chunks=1, total_characters=len(_wfask_full)))}\n\n"
+                yield "data: [DONE]\n\n"
+                return
+
             # ── Cluster 4 Stage A: Governed Planning Shell ────────────────────────────
             # planning_mode is always True — every request goes through PlanningService.
             # No checkbox or explicit flag needed from the client.
@@ -1032,6 +1454,10 @@ class JourneyBuilderService:
                 _prefetch_wf_id = self._extract_workflow_id_from_context(
                     request, tenant_id, request.conversation_id
                 )
+                # Fallback: use workflow_id from request body (frontend supplies
+                # currentExecutionWorkflowId / currentPlanningWorkflowId)
+                if not _prefetch_wf_id and getattr(request, "workflow_id", None):
+                    _prefetch_wf_id = request.workflow_id
                 _prefetch_wf_state = None
                 if _prefetch_wf_id:
                     try:
@@ -1056,6 +1482,738 @@ class JourneyBuilderService:
                     _prefetch_wf_id,
                     _prefetch_wf_state.value if _prefetch_wf_state else None,
                 )
+
+                # ── Mid-conversation PPT request / Journey status (AC-03, AC-04) ──
+                # Generated by GitHub Copilot
+                # Detect PPT requests and status queries while journey is running
+                # or partially completed — BEFORE the COMPLETE-only PPT check.
+                # Only fires when there is an active workflow that is NOT in a
+                # planning state (THINKING/PLAN_READY).
+                #
+                # Fallback: if the workflow ID wasn't found via conversation markers
+                # (e.g. execution started via the execute endpoint, not chat), use
+                # _active_temporal_workflows so the handler still fires correctly.
+                _mid_conv_wf_id = _prefetch_wf_id or active_wf_id
+                _mid_conv_wf_state = _prefetch_wf_state
+                if _mid_conv_wf_id and not _prefetch_wf_id and active_wf_id:
+                    # Resolve state for the active workflow we found via HITL map
+                    try:
+                        _fallback_state_dict = await _planning_svc.get_journey_state(
+                            tenant_id=_planning_tenant_id,
+                            journey_id=active_wf_id,
+                            token=_planning_token,
+                        )
+                        _mid_conv_wf_state = _state_dict_to_workflow(
+                            _fallback_state_dict, journey_id=active_wf_id
+                        ).state
+                    except Exception as _fallback_err:
+                        logger.debug(
+                            "[MID_CONV] Fallback state fetch failed for %s: %s",
+                            active_wf_id, _fallback_err,
+                        )
+                        _mid_conv_wf_state = WorkflowState.APPROVED  # safe default
+                if _mid_conv_wf_id and _mid_conv_wf_state:
+                    # Generated by GitHub Copilot
+                    # Detect mid-conversation PPT requests or status queries
+                    _mid_conv_intent = await self._intent_detector.detect_mid_conversation_intent(
+                        request, tenant_config
+                    )
+                    if _mid_conv_intent in ("ppt_request", "journey_status", "phase_output_query"):
+                        # Fetch full journey context for status reporting
+                        try:
+                            _journey_ctx = await _planning_svc.get_journey_context(
+                                tenant_id=_planning_tenant_id,
+                                journey_id=_mid_conv_wf_id,
+                                token=_planning_token,
+                            )
+                        except Exception as _ctx_err:
+                            logger.error(
+                                "[MID_CONV] Failed to fetch journey context for %s: %s",
+                                _prefetch_wf_id, _ctx_err,
+                            )
+                            _journey_ctx = {}
+
+                        # ── SSE envelope: agent_activity + journey_source + stream_lifecycle ──
+                        # Generated by GitHub Copilot
+                        # Mirror the journey-creation SSE format so the UI
+                        # renders status/PPT responses consistently.
+                        # Thinking events are only emitted for status/phase_output/confirmed-PPT
+                        # (NOT for the initial PPT confirmation prompt).
+                        _mc_emitter = AgentActivityEmitter(workflow_id=_mid_conv_wf_id)
+                        _mc_source_label = os.getenv("STATUS_DATA_SOURCE", "Temporal")
+                        _mc_needs_thinking = _mid_conv_intent in ("phase_output_query",)
+                        if _mc_needs_thinking:
+                            yield _mc_emitter.thinking_started(message="Fetching Execution Status")
+                        yield f"data: {json.dumps({'type': 'event', 'eventName': 'journey_source', 'eventSource': _mc_source_label, 'model': request.model or os.getenv('CHAT_MODEL', 'auto')})}\n\n"
+                        yield f"data: {json.dumps(EventBuilder.create_stream_start_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, model=request.model or os.getenv('CHAT_MODEL', 'auto'), chat_id=getattr(request, 'chat_id', None)))}\n\n"
+
+                        _j_status = _journey_ctx.get("status", "unknown")
+                        _step_results = _journey_ctx.get("step_results", {})
+                        _plan = _journey_ctx.get("plan", {})
+                        _payload = _journey_ctx.get("payload", {}) or {}
+
+                        # ── Build step list from Temporal plan steps (authoritative source) ──
+                        # execution_plan_steps are NormalizedStep dicts straight from
+                        # Temporal's _hitl.all_steps — they carry guaranteed ``phase``,
+                        # ``phase_description``, ``sub_phase``, ``name``, ``step_id``.
+                        _exec_plan_steps = _journey_ctx.get("execution_plan_steps") or []
+                        _steps: list[dict] = []
+
+                        if _exec_plan_steps:
+                            # Use Temporal plan steps as the authoritative step list
+                            for _eps in _exec_plan_steps:
+                                if isinstance(_eps, dict):
+                                    _steps.append(_eps)
+                        else:
+                            # Fallback: derive steps from plan/payload
+                            _phases = _plan.get("phases") or []
+                            for _ph_idx, ph in enumerate(_phases, 1):
+                                if not isinstance(ph, dict):
+                                    continue
+                                _phase_name = (
+                                    ph.get("phase_name")
+                                    or ph.get("name")
+                                    or ph.get("title")
+                                    or f"Phase {_ph_idx}"
+                                )
+                                _phase_num = (
+                                    ph.get("phase_num")
+                                    or ph.get("phaseNumber")
+                                    or ph.get("number")
+                                    or _ph_idx
+                                )
+                                # Check if this phase dict has nested steps
+                                _nested_steps = ph.get("steps") or []
+                                _nested_sub = ph.get("sub_phases") or []
+                                if _nested_steps or _nested_sub:
+                                    for _s in _nested_steps:
+                                        if isinstance(_s, dict):
+                                            _steps.append(
+                                                {**_s, "phase": _phase_name, "_phase_num": _phase_num}
+                                            )
+                                    for _sp in _nested_sub:
+                                        if not isinstance(_sp, dict):
+                                            continue
+                                        for _s in (_sp.get("steps") or []):
+                                            if isinstance(_s, dict):
+                                                _steps.append(
+                                                    {**_s, "phase": _phase_name, "_phase_num": _phase_num}
+                                                )
+                                else:
+                                    # Flat match/step format: the phase item IS a step
+                                    _step_keys = ("step_name", "stepNumber", "step_id", "name", "id")
+                                    if any(k in ph for k in _step_keys):
+                                        _steps.append(ph)
+                            # Also handle "matches" format from plan
+                            if not _steps:
+                                _matches = _plan.get("matches") or []
+                                for _m in _matches:
+                                    if isinstance(_m, dict):
+                                        _steps.append(_m)
+                            if not _steps:
+                                _steps = _plan.get("steps") or []
+                            if not _steps:
+                                _steps = _payload.get("phases") or []
+                                # payload.phases might also be flat match dicts
+                                if _steps and isinstance(_steps[0], dict) and not _steps[0].get("steps"):
+                                    pass  # already flat step dicts, use as-is
+                                else:
+                                    _steps = _payload.get("steps") or []
+
+                        # Build phase-number map by first-seen order from the step list
+                        # NormalizedStep carries ``phase`` (name) but not always a numeric index.
+                        _phase_order: dict[str, int] = {}
+                        for _s in _steps:
+                            if isinstance(_s, dict):
+                                _pn = _s.get("phase") or _s.get("phase_name") or ""
+                                if _pn and _pn not in _phase_order:
+                                    _phase_order[_pn] = len(_phase_order) + 1
+
+                        _ctx_total_from_live = int(_journey_ctx.get("total_steps", 0) or 0)
+                        _total = max(len(_steps), _ctx_total_from_live)
+                        _completed = _journey_ctx.get("steps_completed", 0)
+                        _failed = _journey_ctx.get("steps_failed", 0)
+                        _skipped = _journey_ctx.get("steps_skipped", 0)
+
+                        _ctx_running = 0
+                        _ctx_results = _journey_ctx.get("step_results", {}) or {}
+                        for _r in _ctx_results.values():
+                            _rs = str((_r or {}).get("status", "")).lower()
+                            if _rs in ("running", "in_progress", "in-progress"):
+                                _ctx_running += 1
+
+                        _ctx_current_step = (
+                            str(_journey_ctx.get("current_step") or "").strip().lower()
+                        )
+                        _ctx_status = str(_journey_ctx.get("status", "unknown")).lower()
+                        _ctx_done_count = _completed + _failed + _skipped
+                        _ctx_has_remaining = _total > 0 and _ctx_done_count < _total
+                        # Generated by GitHub Copilot
+                        # Some context payloads lag on per-step status and only expose
+                        # current_step / running workflow status. Infer one running step
+                        # to keep confirmation counts aligned with live status output.
+                        if _ctx_running == 0 and _ctx_has_remaining:
+                            if _ctx_current_step:
+                                _ctx_running = 1
+                            elif _ctx_status in {"running", "in_progress", "in-progress"}:
+                                _ctx_running = 1
+
+                        _running = _ctx_running
+
+                        _ctx_known_status_started = _ctx_status in {
+                            "running",
+                            "success",
+                            "failed",
+                            "paused",
+                            "cancelled",
+                        }
+                        _ctx_has_execution_started = (
+                            _ctx_known_status_started
+                            or _completed > 0
+                            or _failed > 0
+                            or _skipped > 0
+                            or _ctx_running > 0
+                        )
+                        _ctx_done_or_terminal = (
+                            _total > 0
+                            and (_completed + _failed + _skipped) >= _total
+                            and _ctx_running == 0
+                        )
+
+                        # Build step-by-step status lines
+                        _status_lines = []
+                        _phase_stats: dict[str, dict[str, int | str]] = {}
+                        _completed_ids = []
+                        _pending_ids = []
+                        _result_by_key: dict[str, dict] = {}
+                        for _k, _v in (_step_results or {}).items():
+                            _result_by_key[str(_k).strip().lower()] = _v or {}
+                            # Also store original key in case step_id has mixed case
+                            _result_by_key[str(_k).strip()] = _v or {}
+                            _name = str((_v or {}).get("step_name") or (_v or {}).get("name") or "").strip().lower()
+                            if _name:
+                                _result_by_key[_name] = _v or {}
+                        for idx, step in enumerate(_steps):
+                            step_id = (
+                                step.get("step_id")
+                                or step.get("id")
+                                or step.get("agent_id")
+                                or f"step-{idx + 1}"
+                            )
+                            step_name = (
+                                step.get("name")
+                                or step.get("step_name")
+                                or step.get("step_description")
+                                or step.get("agent_name")
+                                or f"Step {idx + 1}"
+                            )
+                            # NormalizedStep uses ``phase`` field directly
+                            _phase_name = (
+                                step.get("phase")
+                                or step.get("phase_name")
+                                or step.get("phase_title")
+                                or step.get("_phase_name")
+                                or "Unknown Phase"
+                            )
+                            _step_num = (
+                                step.get("step_number")
+                                or step.get("stepNumber")
+                                or str(idx + 1)
+                            )
+                            # Derive phase number from the phase field
+                            _phase_num = (
+                                step.get("_phase_num")
+                                or step.get("phase_num")
+                                or step.get("phaseNumber")
+                                or step.get("phase_number")
+                                or _phase_order.get(_phase_name)
+                                or "?"
+                            )
+                            result = (
+                                _result_by_key.get(str(step_id).strip().lower(), {})
+                                or _result_by_key.get(str(step_name).strip().lower(), {})
+                            )
+                            s_status = result.get("status", "pending")
+                            s_status = str(s_status).strip().lower()
+                            if s_status in ("in_progress", "in-progress"):
+                                s_status = "running"
+                            if s_status == "success":
+                                s_status = "completed"
+                            if s_status not in {"completed", "running", "pending", "failed", "skipped"}:
+                                s_status = "pending"
+
+                            if s_status == "pending" and _ctx_current_step:
+                                _cur = str(_ctx_current_step).strip().lower()
+                                _sid = str(step_id).strip().lower()
+                                _sname = str(step_name).strip().lower()
+                                if _cur == _sid or _cur == _sname or _cur.endswith(_sid) or _cur.endswith(_sname):
+                                    s_status = "running"
+
+                            duration = result.get("duration_ms")
+                            icon = {"completed": "\u2705", "failed": "\u274c", "skipped": "\u23ed", "running": "\U0001f504"}.get(
+                                s_status, "\u23f3"
+                            )
+                            timing = f" ({duration}ms)" if duration else ""
+                            display_status = s_status.replace("_", " ").title()
+                            _phase_label = f"Phase {_phase_num}: {_phase_name}"
+                            _status_lines.append(
+                                f"{icon} {_phase_label} | Step {idx + 1}: {step_name} -- {display_status}{timing}"
+                            )
+
+                            _ps = _phase_stats.setdefault(
+                                str(_phase_label),
+                                {
+                                    "total": 0,
+                                    "completed": 0,
+                                    "failed": 0,
+                                    "running": 0,
+                                    "pending": 0,
+                                    "skipped": 0,
+                                },
+                            )
+                            _ps["total"] = int(_ps["total"]) + 1
+                            if s_status in ("completed", "failed", "running", "pending", "skipped"):
+                                _ps[s_status] = int(_ps[s_status]) + 1
+                            else:
+                                _ps["pending"] = int(_ps["pending"]) + 1
+
+                            if s_status == "completed":
+                                _completed_ids.append(step_id)
+                            else:
+                                _pending_ids.append(step_id)
+
+                        _status_block = "\n".join(_status_lines) if _status_lines else "No step details available."
+                        _phase_status_lines: list[str] = []
+                        for _ph_label, _ps in _phase_stats.items():
+                            _total_p = int(_ps["total"])
+                            _succ_p = int(_ps["completed"])
+                            _fail_p = int(_ps["failed"])
+                            _run_p = int(_ps["running"])
+                            _pend_p = int(_ps["pending"])
+                            _skip_p = int(_ps["skipped"])
+                            if _run_p > 0:
+                                _ph_state = "Running"
+                            elif _pend_p > 0:
+                                _ph_state = "Pending"
+                            elif _fail_p > 0:
+                                _ph_state = "Failed"
+                            elif (_succ_p + _skip_p) >= _total_p and _total_p > 0:
+                                _ph_state = "Completed"
+                            else:
+                                _ph_state = "Pending"
+                            _phase_status_lines.append(
+                                f"• {_ph_label} — {_ph_state} (completed={_succ_p}, running={_run_p}, pending={_pend_p}, failed={_fail_p}, skipped={_skip_p})"
+                            )
+                        _phase_status_block = (
+                            "\n".join(_phase_status_lines)
+                            if _phase_status_lines
+                            else "No phase details available."
+                        )
+
+                        _latest_user_text = ""
+                        for _msg in reversed(request.messages):
+                            if _msg.role == "user" and _msg.content:
+                                _latest_user_text = str(_msg.content).strip().lower()
+                                break
+                        _affirmative_confirmation = _latest_user_text in {
+                            "yes",
+                            "y",
+                            "yes please",
+                            "sure",
+                            "sure thing",
+                            "of course",
+                            "absolutely",
+                            "proceed",
+                            "go ahead",
+                            "go for it",
+                            "do it",
+                            "continue",
+                            "ok",
+                            "okay",
+                            "yep",
+                            "yeah",
+                            "yup",
+                            "please",
+                            "lets go",
+                            "let's go",
+                        }
+                        _negative_confirmation = _latest_user_text in {
+                            "no",
+                            "n",
+                            "nope",
+                            "stop",
+                            "cancel",
+                            "not now",
+                        }
+
+                        if _mid_conv_intent == "journey_status":
+                            # AC-04: Real-time journey status in conversation
+                            if not _ctx_has_execution_started:
+                                _stage_msg = (
+                                    "Execution has not started yet. "
+                                    "The workflow is ready, but no steps are currently running."
+                                )
+                            elif not _ctx_done_or_terminal:
+                                _ctx_pending = max(
+                                    0,
+                                    _total - _completed - _failed - _skipped - _ctx_running,
+                                )
+                                _stage_msg = (
+                                    f"Execution is in progress: {_completed}/{_total} completed, "
+                                    f"{_ctx_running} running, {_ctx_pending} pending."
+                                )
+                            else:
+                                _stage_msg = (
+                                    "Execution is complete. "
+                                    f"{_completed}/{_total} steps completed"
+                                    + (f", {_failed} failed" if _failed else "")
+                                    + (f", {_skipped} skipped" if _skipped else "")
+                                    + "."
+                                )
+
+                            reply = (
+                                "Here's the current status of your journey:\n\n"
+                                f"Workflow stage: {_mid_conv_wf_state.value if _mid_conv_wf_state else 'UNKNOWN'}\n"
+                                f"Execution stage: {str(_j_status).upper()}\n\n"
+                                f"{_stage_msg}\n\n"
+                                "Phase-wise status:\n"
+                                f"{_phase_status_block}\n\n"
+                                f"Overall: {_completed} of {_total} steps complete"
+                                + (f", {_failed} failed" if _failed else "")
+                                + (f", {_running} running" if _running > 0 else "")
+                                + "."
+                            )
+                            yield f"data: {json.dumps({'type': 'content', 'content': reply})}\n\n"
+                            yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='journey_status', task_response='status', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(reply)))}\n\n"
+                            yield "data: [DONE]\n\n"
+                            return
+                        elif _mid_conv_intent == "phase_output_query":
+                            # ── Phase / step output conversational query ──
+                            # Build a rich context from Temporal step results
+                            # and let the LLM answer the user's question naturally.
+                            _latest_user_text_raw = ""
+                            for _msg in reversed(request.messages):
+                                if _msg.role == "user" and _msg.content:
+                                    _latest_user_text_raw = str(_msg.content).strip()
+                                    break
+
+                            # Build per-phase output context from Temporal data
+                            _phase_outputs: dict[str, list[dict]] = {}
+                            for _s in _steps:
+                                if not isinstance(_s, dict):
+                                    continue
+                                _s_id = _s.get("step_id") or _s.get("id") or ""
+                                _s_name = _s.get("name") or _s.get("step_name") or str(_s_id)
+                                _s_phase = (
+                                    _s.get("phase")
+                                    or _s.get("phase_name")
+                                    or _s.get("_phase_name")
+                                    or "Unknown Phase"
+                                )
+                                _s_sub = _s.get("sub_phase") or _s.get("sub_phase_name") or ""
+                                _s_desc = _s.get("description") or _s.get("step_description") or ""
+                                # Match step result by step_id
+                                _s_result = (
+                                    _result_by_key.get(str(_s_id).strip().lower(), {})
+                                    or _result_by_key.get(str(_s_name).strip().lower(), {})
+                                )
+                                _s_status = str(_s_result.get("status", "pending")).strip().lower()
+                                if _s_status == "success":
+                                    _s_status = "completed"
+                                _s_output_raw = _s_result.get("output", "")
+                                # Handle output that may be a dict/list (serialize it)
+                                if isinstance(_s_output_raw, (dict, list)):
+                                    _s_output = json.dumps(_s_output_raw, indent=2, default=str)
+                                else:
+                                    _s_output = str(_s_output_raw) if _s_output_raw else ""
+                                _s_error = _s_result.get("error", "")
+                                if isinstance(_s_error, (dict, list)):
+                                    _s_error = json.dumps(_s_error, default=str)
+                                else:
+                                    _s_error = str(_s_error) if _s_error else ""
+                                _s_duration = _s_result.get("duration_ms")
+
+                                _phase_outputs.setdefault(_s_phase, []).append({
+                                    "step_id": _s_id,
+                                    "step_name": _s_name,
+                                    "sub_phase": _s_sub,
+                                    "description": _s_desc,
+                                    "status": _s_status,
+                                    "output": _s_output[:4000] if _s_output else "",
+                                    "error": _s_error or "",
+                                    "duration_ms": _s_duration,
+                                })
+
+                            # Format the context for the LLM
+                            _output_context_parts = []
+                            for _ph_idx, (_ph_name, _ph_steps) in enumerate(_phase_outputs.items(), 1):
+                                _output_context_parts.append(f"\n## Phase {_ph_idx}: {_ph_name}")
+                                for _ps in _ph_steps:
+                                    _output_context_parts.append(
+                                        f"\n### Step: {_ps['step_name']} (ID: {_ps['step_id']})"
+                                    )
+                                    if _ps["sub_phase"]:
+                                        _output_context_parts.append(f"Sub-phase: {_ps['sub_phase']}")
+                                    if _ps["description"]:
+                                        _output_context_parts.append(f"Description: {_ps['description']}")
+                                    _output_context_parts.append(f"Status: {_ps['status']}")
+                                    if _ps["duration_ms"]:
+                                        _output_context_parts.append(f"Duration: {_ps['duration_ms']}ms")
+                                    if _ps["output"]:
+                                        _output_context_parts.append(f"Output:\n{_ps['output']}")
+                                    elif _ps["error"]:
+                                        _output_context_parts.append(f"Error:\n{_ps['error']}")
+                                    elif _ps["status"] == "pending":
+                                        _output_context_parts.append("Output: (not yet executed)")
+                                    else:
+                                        _output_context_parts.append("Output: (no output available)")
+
+                            _output_context = "\n".join(_output_context_parts) if _output_context_parts else "No phase output data available yet."
+
+                            _po_system = (
+                                "You are an AI assistant helping users understand the outputs of their "
+                                "workflow execution. Below is the full execution data from all phases and steps, "
+                                "sourced directly from the Temporal workflow engine.\n\n"
+                                "Answer the user's question about phase or step outputs accurately and concisely. "
+                                "Use the exact data provided — do not make up information. "
+                                "If a step has not been executed yet, say so clearly. "
+                                "Format your response with clear headers and structure.\n\n"
+                                f"--- EXECUTION DATA (from Temporal) ---\n"
+                                f"Journey Status: {str(_j_status).upper()}\n"
+                                f"Progress: {_completed}/{_total} steps completed"
+                                + (f", {_failed} failed" if _failed else "")
+                                + (f", {_running} running" if _running > 0 else "")
+                                + f"\n{_output_context}\n"
+                                f"--- END EXECUTION DATA ---"
+                            )
+
+                            logger.info(
+                                "[PHASE_OUTPUT] Context built: %d phases, %d chars. User query: '%s'",
+                                len(_phase_outputs),
+                                len(_output_context),
+                                _latest_user_text_raw[:100],
+                            )
+                            logger.debug(
+                                "[PHASE_OUTPUT] Step results keys: %s",
+                                list((_step_results or {}).keys())[:20],
+                            )
+
+                            # Call LLM (non-streaming) for the phase output query
+                            _po_model = request.model or os.getenv("CHAT_MODEL", "auto")
+                            _po_request = ChatCompletionRequest(
+                                model=_po_model,
+                                messages=[
+                                    ChatMessage(role="system", content=_po_system),
+                                    ChatMessage(role="user", content=_latest_user_text_raw),
+                                ],
+                                temperature=0.2,
+                                max_tokens=2000,
+                                stream=False,
+                            )
+                            try:
+                                from core.mcp_connector import MCPConnector as _MCPConn
+                                _po_connector = _MCPConn(
+                                    tenant_config=tenant_config,
+                                    include_mcp_tools=False,
+                                )
+                                _po_resp = await _po_connector.chat_completion(_po_request)
+                                _po_full_reply = ""
+                                _po_chunks = 1
+                                if _po_resp and _po_resp.choices:
+                                    _po_full_reply = _po_resp.choices[0].message.content or ""
+                                if not _po_full_reply:
+                                    _po_full_reply = (
+                                        "I couldn't find specific output data for your query. "
+                                        "The execution may still be in progress."
+                                    )
+                                yield f"data: {json.dumps({'type': 'content', 'content': _po_full_reply})}\n\n"
+                            except Exception as _po_err:
+                                logger.error("[MID_CONV] Phase output query LLM error: %s", _po_err, exc_info=True)
+                                _po_full_reply = "Sorry, I encountered an error while retrieving the phase output data. Please try again."
+                                yield f"data: {json.dumps({'type': 'content', 'content': _po_full_reply})}\n\n"
+                                _po_chunks = 1
+
+                            yield _mc_emitter.thinking_completed(message="Phase Output Retrieved")
+                            yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='phase_output_query', task_response='phase_output', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=_po_chunks, total_characters=len(_po_full_reply)))}\n\n"
+                            yield "data: [DONE]\n\n"
+                            return
+                        else:
+                            # AC-03: Mid-conversation PPT request
+                            if _negative_confirmation:
+                                _no_reply = (
+                                    "Understood. I won't generate the PPT now. "
+                                    "You can ask me again any time during execution."
+                                )
+                                yield f"data: {json.dumps({'type': 'content', 'content': _no_reply})}\n\n"
+                                yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='ppt_confirmation', task_response='declined', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(_no_reply)))}\n\n"
+                                yield "data: [DONE]\n\n"
+                                return
+
+                            if _affirmative_confirmation:
+                                yield _mc_emitter.thinking_started(message="Fetching Execution Status")
+                                _ctx_pending_now = max(
+                                    0,
+                                    _total - _completed - _failed - _skipped - _ctx_running,
+                                )
+                                _yes_reply = (
+                                    "Proceeding with PPT generation using available execution data.\n\n"
+                                    f"Workflow stage: {_mid_conv_wf_state.value if _mid_conv_wf_state else 'UNKNOWN'}\n"
+                                    f"Execution stage: {str(_j_status).upper()}\n"
+                                    f"Current progress: {_completed}/{_total} completed, "
+                                    f"{_ctx_running} running, {_ctx_pending_now} pending.\n\n"
+                                    "Phase-wise status:\n"
+                                    f"{_phase_status_block}"
+                                )
+                                # Build execution_context with step results from Temporal
+                                _ppt_exec_context = []
+                                for _ppt_s in _steps:
+                                    if not isinstance(_ppt_s, dict):
+                                        continue
+                                    _ppt_sid = _ppt_s.get("step_id") or _ppt_s.get("id") or ""
+                                    _ppt_sname = _ppt_s.get("name") or _ppt_s.get("step_name") or str(_ppt_sid)
+                                    _ppt_sphase = _ppt_s.get("phase") or _ppt_s.get("phase_name") or "Unknown Phase"
+                                    _ppt_result = (
+                                        _result_by_key.get(str(_ppt_sid).strip().lower(), {})
+                                        or _result_by_key.get(str(_ppt_sname).strip().lower(), {})
+                                    )
+                                    _ppt_exec_context.append({
+                                        "step_id": _ppt_sid,
+                                        "step_name": _ppt_sname,
+                                        "phase": _ppt_sphase,
+                                        "status": _ppt_result.get("status", "pending"),
+                                        "output": _ppt_result.get("output", ""),
+                                        "error": _ppt_result.get("error", ""),
+                                        "duration_ms": _ppt_result.get("duration_ms"),
+                                    })
+                                _ppt_meta = {
+                                    "type": "mid_journey_ppt_offer",
+                                    "action": "generate",
+                                    "workflow_id": _mid_conv_wf_id,
+                                    "completed_steps": _completed_ids,
+                                    "pending_steps": _pending_ids,
+                                    "total_steps": _total,
+                                    "steps_completed": _completed,
+                                    "steps_failed": _failed,
+                                    "execution_context": _ppt_exec_context,
+                                    "timestamp": datetime.utcnow().isoformat(),
+                                }
+                                yield f"data: {json.dumps({'type': 'content', 'content': _yes_reply})}\n\n"
+                                yield f"data: {json.dumps(_ppt_meta)}\n\n"
+                                yield _mc_emitter.thinking_completed(message="PPT Generation Started")
+                                yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='generate_ppt', task_response='ppt', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(_yes_reply), completed_steps=_completed_ids, pending_steps=_pending_ids))}\n\n"
+                                yield "data: [DONE]\n\n"
+                                return
+
+                            if _completed == _total and _total > 0:
+                                # All steps done — treat as normal PPT generation
+                                pass  # Fall through to COMPLETE handler below
+                            elif not _ctx_has_execution_started:
+                                _ppt_pending_reason = (
+                                    "Execution has not started yet. Step results are not available, so the PPT "
+                                    "will include planned steps without execution outcomes."
+                                )
+                                _confirm_reply = (
+                                    f"**Current Execution Status**\n\n"
+                                    f"Workflow stage: {_mid_conv_wf_state.value if _mid_conv_wf_state else 'UNKNOWN'}\n"
+                                    f"Progress: {_completed}/{_total} completed, "
+                                    f"{_ctx_running} running, "
+                                    f"{max(0, _total - _completed - _failed - _skipped - _ctx_running)} pending.\n\n"
+                                    f"Phase-wise status:\n{_phase_status_block}\n\n"
+                                    f"{_ppt_pending_reason} "
+                                    "Would you like to proceed with PPT generation using the available information?"
+                                )
+                                yield f"data: {json.dumps({'type': 'content', 'content': _confirm_reply})}\n\n"
+                                yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='ppt_confirmation', task_response='awaiting_confirmation', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(_confirm_reply)))}\n\n"
+                                yield "data: [DONE]\n\n"
+                                return
+                            elif not _ctx_done_or_terminal:
+                                if _total > 0:
+                                    _ctx_pending = max(
+                                        0,
+                                        _total
+                                        - _completed
+                                        - _failed
+                                        - _skipped
+                                        - _ctx_running,
+                                    )
+                                    _ppt_pending_reason = (
+                                        f"Execution is in progress: {_completed}/{_total} steps completed, "
+                                        f"{_ctx_running} running, {_ctx_pending} pending. The PPT will exclude final "
+                                        "outcomes for unfinished steps."
+                                    )
+                                else:
+                                    _ppt_pending_reason = (
+                                        "Execution is in progress, but total step count is not available yet. "
+                                        "The PPT will be generated from currently available results only."
+                                    )
+                                _confirm_reply = (
+                                    f"**Current Execution Status**\n\n"
+                                    f"Workflow stage: {_mid_conv_wf_state.value if _mid_conv_wf_state else 'UNKNOWN'}\n"
+                                    f"Execution stage: {str(_j_status).upper()}\n"
+                                    f"Progress: {_completed}/{_total} completed, "
+                                    f"{_ctx_running} running, {_ctx_pending if _total > 0 else '?'} pending.\n\n"
+                                    f"Phase-wise status:\n{_phase_status_block}\n\n"
+                                    f"{_ppt_pending_reason} "
+                                    "Would you like to proceed with PPT generation using the available information?"
+                                )
+                                yield f"data: {json.dumps({'type': 'content', 'content': _confirm_reply})}\n\n"
+                                yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='ppt_confirmation', task_response='awaiting_confirmation', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(_confirm_reply)))}\n\n"
+                                yield "data: [DONE]\n\n"
+                                return
+                            else:
+                                # Generated by GitHub Copilot
+                                # Show status + confirm what the PPT will contain,
+                                # then emit the generation signal immediately.
+                                # No back-and-forth confirmation needed.
+                                reply = (
+                                    f"Your journey is not fully complete yet — here's the current progress:\n\n"
+                                    "Phase-wise status:\n"
+                                    f"{_phase_status_block}\n\n"
+                                    f"**{_completed} of {_total}** steps have completed so far."
+                                    + (f" {_failed} step(s) failed." if _failed else "")
+                                    + f" The remaining {_total - _completed} steps have not finished yet.\n\n"
+                                    "Generating your presentation now..."
+                                )
+                                # Build execution_context with step results from Temporal
+                                _ppt_exec_context2 = []
+                                for _ppt_s2 in _steps:
+                                    if not isinstance(_ppt_s2, dict):
+                                        continue
+                                    _ppt_sid2 = _ppt_s2.get("step_id") or _ppt_s2.get("id") or ""
+                                    _ppt_sname2 = _ppt_s2.get("name") or _ppt_s2.get("step_name") or str(_ppt_sid2)
+                                    _ppt_sphase2 = _ppt_s2.get("phase") or _ppt_s2.get("phase_name") or "Unknown Phase"
+                                    _ppt_result2 = (
+                                        _result_by_key.get(str(_ppt_sid2).strip().lower(), {})
+                                        or _result_by_key.get(str(_ppt_sname2).strip().lower(), {})
+                                    )
+                                    _ppt_exec_context2.append({
+                                        "step_id": _ppt_sid2,
+                                        "step_name": _ppt_sname2,
+                                        "phase": _ppt_sphase2,
+                                        "status": _ppt_result2.get("status", "pending"),
+                                        "output": _ppt_result2.get("output", ""),
+                                        "error": _ppt_result2.get("error", ""),
+                                        "duration_ms": _ppt_result2.get("duration_ms"),
+                                    })
+                                # AC-06: Emit metadata so frontend triggers PPT generation
+                                _ppt_meta = {
+                                    "type": "mid_journey_ppt_offer",
+                                    "action": "generate",
+                                    "workflow_id": _mid_conv_wf_id,
+                                    "completed_steps": _completed_ids,
+                                    "pending_steps": _pending_ids,
+                                    "total_steps": _total,
+                                    "steps_completed": _completed,
+                                    "steps_failed": _failed,
+                                    "execution_context": _ppt_exec_context2,
+                                    "timestamp": datetime.utcnow().isoformat(),
+                                }
+                                yield f"data: {json.dumps({'type': 'content', 'content': reply})}\n\n"
+                                yield f"data: {json.dumps(_ppt_meta)}\n\n"
+                                yield _mc_emitter.thinking_completed(message="PPT Generation Started")
+                                yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='generate_ppt', task_response='ppt', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(reply), completed_steps=_completed_ids, pending_steps=_pending_ids))}\n\n"
+                                yield "data: [DONE]\n\n"
+                                return
 
                 # ── PPT / Explore responses (only after COMPLETE) ─────────────────
                 # These must NOT run at PLAN_READY or APPROVED — otherwise
@@ -1111,6 +2269,10 @@ class JourneyBuilderService:
                         resp = ppt_word_resp or (
                             "ppt" if direct_ppt else ("word" if direct_word else None)
                         )
+                        # Generated by GitHub Copilot
+                        # When journey is COMPLETE, treat partial_ppt as full PPT
+                        if resp == "partial_ppt":
+                            resp = "ppt"
                         if resp == "ppt":
                             task_name = "generate_ppt"
                             yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name=task_name, task_response='ppt', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=0))}\n\n"
@@ -2559,6 +3721,21 @@ class JourneyBuilderService:
                         f"LLM stream error for tenant {tenant_id}: {_stream_err}",
                         exc_info=True,
                     )
+                    # Generated by GitHub Copilot
+                    # Surface the error to the client so the UI does not hang.
+                    _stream_err_evt = _response_builder.format_sse_event(
+                        {
+                            "type": "error",
+                            "error": (
+                                "The AI service encountered an error. "
+                                "Please try again in a few moments."
+                            ),
+                        }
+                    )
+                    if _m1_buffer_mode:
+                        _m1_buffered_events.append(_stream_err_evt)
+                    else:
+                        yield _stream_err_evt
 
                 # Safety net: if thinking was buffered but never marked complete
                 # (e.g. stream ended with only thinking + finish_reason on same
@@ -3225,12 +4402,31 @@ class JourneyBuilderService:
                                 "[PLANNING] Workflow %s — context form in response, staying THINKING",
                                 wf.id,
                             )
+                            yield _emitter.thinking_in_progress()
+                        elif not _full_content.strip():
+                            # Generated by GitHub Copilot
+                            # LLM stream returned zero content — the upstream
+                            # service is likely down (502/504). Surface a clear
+                            # error so the UI does not hang silently.
+                            logger.error(
+                                "[PLANNING] Workflow %s — LLM returned empty content "
+                                "(upstream service unavailable), sending error to client",
+                                wf.id,
+                            )
+                            _err_payload = {
+                                "type": "error",
+                                "error": (
+                                    "The AI service is temporarily unavailable. "
+                                    "Please try again in a few moments."
+                                ),
+                            }
+                            yield _response_builder.format_sse_event(_err_payload)
                         else:
                             logger.info(
                                 "[PLANNING] Workflow %s — no plan steps / no form, staying THINKING",
                                 wf.id,
                             )
-                        yield _emitter.thinking_in_progress()
+                            yield _emitter.thinking_in_progress()
 
                 # Optional LLM-as-judge scoring (config-driven)
                 _eval_enabled = os.getenv("EVAL_MODE", "false").lower() == "true"
@@ -3931,6 +5127,24 @@ class JourneyBuilderService:
         if from_state:
             event["from_state"] = from_state
         return event
+
+    async def _generate_llm_ppt_confirmation_message(
+        self,
+        request: ChatCompletionRequest,
+        tenant_config,
+        transaction_id: str,
+        product_caller: str | None,
+        workflow_stage: str,
+        pending_reason: str,
+    ) -> str:
+        """Generate a natural confirmation prompt for PPT when context is incomplete."""
+        # Generated by GitHub Copilot
+        # Keep this deterministic and local to avoid extra LiteLLM round-trips
+        # during in-flight execution utility requests.
+        return (
+            f"{pending_reason} "
+            "Would you like to proceed with PPT generation using the available information?"
+        )
 
     async def _detect_ppt_response(
         self, request: ChatCompletionRequest, tenant_config=None

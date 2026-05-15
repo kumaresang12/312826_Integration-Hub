@@ -351,6 +351,27 @@ class ExecutionServiceClient:
         resp.raise_for_status()
         return resp.json()
 
+    # ── Workflow Ask Mode ─────────────────────────────────────────────
+
+    async def get_journey_context(
+        self,
+        tenant_id: str,
+        journey_id: str,
+        token: str | None = None,
+    ) -> dict[str, Any]:
+        """GET /v1/journeys/{journey_id}/context — full workflow context for Q&A.
+
+        Returns state + plan + payload + all step results in one call.
+        Used by Workflow Ask Mode to build the LLM context block.
+        """
+        client = await self._get_client()
+        resp = await client.get(
+            f"/v1/journeys/{journey_id}/context",
+            headers=self._headers(tenant_id, token),
+        )
+        resp.raise_for_status()
+        return resp.json()
+
     # ── Planning State (called during conversational plan flow) ───────
 
     async def attach_plan(

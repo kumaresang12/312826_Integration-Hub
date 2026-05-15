@@ -176,7 +176,7 @@ class ConversationBuilderService:
     """Handles non-deterministic conversational flows (ticket browsing, etc.)."""
 
     def __init__(self):
-        self._itsm_agent_url = _ITSM_AGENT_URL.rstrip("/")
+        self._itsm_agent_url = (_ITSM_AGENT_URL or "").rstrip("/")
 
     # ── Public API ────────────────────────────────────────────────────────
 
