@@ -7197,29 +7197,8 @@ ${toolOutput}
         messageInput.style.height = 'auto';
       }
 
-      // ✅ Add user message to conversation history (always — intent detection needs it)
-      // Include chatMode metadata when in ask mode so IH receives the mode signal.
-      // On the very first message, inject a test CHAT_CONTEXT block so the backend
-      // treats it as if the user uploaded a document (for local testing only).
-      // 0adc410c-f267-4ac0-83bf-7f929a40c94b - HDFC
-      // 234640f0-f41a-42c0-a218-15ed3d34be3d - AIG
-      const INJECT_TEST_CHAT_CONTEXT = true; // set false to disable
-      const TEST_CHAT_CONTEXT_BLOCK =
-        '<!-- CHAT_CONTEXT -->\n' +
-        JSON.stringify({ documents: [{ ingestion_id: '234640f0-f41a-42c0-a218-15ed3d34be3d' }] }) +
-        '\n<!-- CHAT_CONTEXT_END -->';
-      const isFirstMessage = conversationHistory.length === 0;
-      const askMode = (currentChatMode === 'ask');
-      let contentToSend = message;
-      if (INJECT_TEST_CHAT_CONTEXT && isFirstMessage) {
-        contentToSend = TEST_CHAT_CONTEXT_BLOCK + '\n' + message;
-        log('🧪 [TEST] Injected CHAT_CONTEXT block into first message', 'event');
-      }
-      if (askMode) {
-        conversationHistory.push({ role: 'user', content: contentToSend, chatMode: 'ask' });
-      } else {
-        conversationHistory.push({ role: 'user', content: contentToSend });
-      }
+      // Add user message to conversation history so the backend receives it
+      conversationHistory.push({ role: 'user', content: message });
 
       isStreaming = true;
       sendBtn.disabled = true;

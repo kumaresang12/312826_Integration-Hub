@@ -19,7 +19,6 @@ from collections import OrderedDict
 from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import datetime
 from typing import TYPE_CHECKING, Optional
-from urllib.parse import quote_plus
 
 from core.agentic_orchestrator import AgenticOrchestrator
 from core.mcp_connector import MCPConnector
@@ -67,7 +66,6 @@ from services.execution_service_client import (
     get_execution_service_client,
 )
 from services.evaluation_service import get_evaluation_service
-from services.video_search_service import VideoSearchService, get_video_search_service
 from services.workflow_matching_service import WorkflowMatchingService
 from services.workflow_plan_parser import WorkflowPlanParser
 
@@ -353,75 +351,6 @@ class JourneyBuilderService:
         if conversation_id:
             return f"{tenant_id}:{conversation_id}"
         return tenant_id
-
-    @staticmethod
-    def _extract_latest_user_query(messages: list[ChatMessage]) -> str:
-        """Return the latest user text content from the message list."""
-        for _msg in reversed(messages):
-            if _msg.role != "user" or not _msg.content:
-                continue
-            if isinstance(_msg.content, str):
-                return _msg.content
-            if isinstance(_msg.content, list):
-                return " ".join(
-                    _block.get("text", "")
-                    for _block in _msg.content
-                    if isinstance(_block, dict)
-                ).strip()
-        return ""
-
-    async def _search_llm_learning_video_entities(self, user_query: str) -> list[dict]:
-        """Search learning videos for LLM fallback answers and normalize entities."""
-        if not user_query or not VideoSearchService.is_learning_query(user_query):
-            return []
-
-        _search_query = quote_plus(f"{user_query}")
-        _fallback_component = {
-            "type": "link",
-            "url": f"https://www.youtube.com/results?search_query={_search_query}",
-            "label": f"Search videos for: {user_query}",
-            "platform": "YouTube",
-            "source": "LLM",
-        }
-
-        _video_svc = get_video_search_service()
-        _video_result = await _video_svc.search_videos(user_query, limit=3)
-
-        _components: list[dict] = []
-        for _video in _video_result.videos[:3]:
-            _url = _video.get("url", "")
-            _title = _video.get("title", "Video")
-            _platform = _video.get("platform", "YouTube")
-            if not _url:
-                continue
-            _components.append(
-                {
-                    "type": "link",
-                    "url": _url,
-                    "label": _title,
-                    "platform": _platform,
-                    "source": "LLM",
-                }
-            )
-
-        if not _components:
-            return [
-                {
-                    "entity_type": "video",
-                    "name": user_query,
-                    "source": "LLM",
-                    "components": [_fallback_component],
-                }
-            ]
-
-        return [
-            {
-                "entity_type": "video",
-                "name": user_query,
-                "source": "LLM",
-                "components": _components,
-            }
-        ]
 
     async def _retrieve_and_inject_journey_context(
         self,
@@ -852,76 +781,116 @@ class JourneyBuilderService:
                 for msg in request.messages
             )
 
-            if not _has_workflow:
-                # Classify intent using LLM (only if no workflow in progress)
-                tenant_config = self.tenant_repo.get_tenant_config(tenant_id)
-                if tenant_config:
-                    _intent_result = await _conv_builder.classify_user_intent(
-                        request, tenant_config
+            # Always classify intent so ticket-related requests route to
+            # the conversation builder even when a workflow exists.
+            tenant_config = self.tenant_repo.get_tenant_config(tenant_id)
+            if tenant_config:
+                _intent_result = await _conv_builder.classify_user_intent(
+                    request, tenant_config
+                )
+            else:
+                _intent_result = {"intent": "other", "confidence": 0.0}
+
+            _intent = _intent_result.get("intent", "other")
+            _is_ticket_related = _conv_builder.is_ticket_related_intent(_intent_result)
+
+            if _is_ticket_related or _is_in_conv_flow:
+                # Check for handoff — previous turn handed off
+                _handoff_ticket = _conv_builder.detect_handoff_in_history(request.messages)
+
+                if _handoff_ticket and not _is_ticket_related:
+                    # A previous turn handed off to ITSM journey
+                    logger.info(
+                        "[CONVERSATION_BUILDER] Handoff detected — injecting "
+                        "ticket %s into ITSM journey flow",
+                        _handoff_ticket,
                     )
+                    # Let the normal journey flow proceed
+                elif _intent == "ticket_resolve":
+                    # User wants to resolve a specific ticket — inject into
+                    # ITSM journey flow directly
+                    _ticket_number = _intent_result.get("incident_number", "")
+                    if _ticket_number:
+                        logger.info(
+                            "[CONVERSATION_BUILDER] Ticket resolve detected — "
+                            "injecting %s into ITSM journey flow",
+                            _ticket_number,
+                        )
+                        for msg in reversed(request.messages):
+                            if msg.role == "user":
+                                msg.content = (
+                                    f"Resolve incident {_ticket_number}. "
+                                    f"Please investigate and fix this ServiceNow incident."
+                                )
+                                break
+                        # Pre-set active_skill so LLM skill detection is skipped
+                        try:
+                            request.active_skill = "itsm_engineering"
+                        except Exception:
+                            pass
+                        # Fall through to normal journey flow
+                elif _is_in_conv_flow and not _is_ticket_related:
+                    # User was in a conversation flow but their current
+                    # message is no longer ticket-related (e.g. "build me
+                    # an angular to react migration journey").  Break out
+                    # of the conversation flow and fall through to the
+                    # normal journey builder.
+                    logger.info(
+                        "[CONVERSATION_BUILDER] Breaking out of conv flow — "
+                        "intent=%s is not ticket-related, falling through "
+                        "to journey builder",
+                        _intent,
+                    )
+                    # Fall through to normal journey flow
                 else:
-                    _intent_result = {"intent": "other", "confidence": 0.0}
+                    # Route to the conversation builder for browsing
+                    logger.info(
+                        "[CONVERSATION_BUILDER] Routing to conversation flow — "
+                        "intent=%s, in_flow=%s",
+                        _intent, _is_in_conv_flow,
+                    )
+                    # Set model
+                    model_from_env = os.getenv("CHAT_MODEL", "auto")
+                    request.model = request.model or model_from_env
 
-                _intent = _intent_result.get("intent", "other")
-                _is_ticket_related = _conv_builder.is_ticket_related_intent(_intent_result)
+                    async for event in _conv_builder.handle_conversation_turn(
+                        tenant_id=tenant_id,
+                        request=request,
+                        tenant_config=tenant_config,
+                        intent_result=_intent_result,
+                        transaction_id=transaction_id,
+                        product_caller=product_caller,
+                        subject_token=subject_token,
+                    ):
+                        yield event
+                    return
 
-                if _is_ticket_related or _is_in_conv_flow:
-                    # Check for handoff — previous turn handed off
-                    _handoff_ticket = _conv_builder.detect_handoff_in_history(request.messages)
-
-                    if _handoff_ticket and not _is_ticket_related:
-                        # A previous turn handed off to ITSM journey
-                        logger.info(
-                            "[CONVERSATION_BUILDER] Handoff detected — injecting "
-                            "ticket %s into ITSM journey flow",
-                            _handoff_ticket,
-                        )
-                        # Let the normal journey flow proceed
-                    elif _intent == "ticket_resolve":
-                        # User wants to resolve a specific ticket — inject into
-                        # ITSM journey flow directly
-                        _ticket_number = _intent_result.get("incident_number", "")
-                        if _ticket_number:
-                            logger.info(
-                                "[CONVERSATION_BUILDER] Ticket resolve detected — "
-                                "injecting %s into ITSM journey flow",
-                                _ticket_number,
-                            )
-                            for msg in reversed(request.messages):
-                                if msg.role == "user":
-                                    msg.content = (
-                                        f"Resolve incident {_ticket_number}. "
-                                        f"Please investigate and fix this ServiceNow incident."
-                                    )
-                                    break
-                            # Pre-set active_skill so LLM skill detection is skipped
-                            try:
-                                request.active_skill = "itsm_engineering"
-                            except Exception:
-                                pass
-                            # Fall through to normal journey flow
-                    else:
-                        # Route to the conversation builder for browsing
-                        logger.info(
-                            "[CONVERSATION_BUILDER] Routing to conversation flow — "
-                            "intent=%s, in_flow=%s",
-                            _intent, _is_in_conv_flow,
-                        )
-                        # Set model
-                        model_from_env = os.getenv("CHAT_MODEL", "auto")
-                        request.model = request.model or model_from_env
-
-                        async for event in _conv_builder.handle_conversation_turn(
-                            tenant_id=tenant_id,
-                            request=request,
-                            tenant_config=tenant_config,
-                            intent_result=_intent_result,
-                            transaction_id=transaction_id,
-                            product_caller=product_caller,
-                            subject_token=subject_token,
-                        ):
-                            yield event
-                        return
+            # ── Dynamic ask_mode routing ─────────────────────────────────
+            # Classifies whether the user's message is a journey-building
+            # request or a general/enterprise knowledge question.
+            #
+            # With active workflow:  conservative — short/ambiguous messages
+            #                        default to "journey" so the workflow
+            #                        isn't disrupted.
+            # Without workflow:      determines if the user wants to BUILD
+            #                        a journey vs. ask a knowledge question
+            #                        (products, solutions, training, SOPs).
+            #
+            # Skipped when ask_mode is already set by the client.
+            if not getattr(request, "ask_mode", False) and tenant_config:
+                _mid_intent = await self._detect_mid_journey_intent(
+                    request, tenant_config, has_workflow=_has_workflow
+                )
+                if _mid_intent == "general":
+                    logger.info(
+                        "[MID_JOURNEY_INTENT] General/knowledge question detected "
+                        "(has_workflow=%s) — routing to ask_mode",
+                        _has_workflow,
+                    )
+                    try:
+                        request.ask_mode = True
+                    except Exception:
+                        pass
 
             # ── Ask Mode: simple Q&A from enterprise memory ──────────────────
             # When ask_mode=True the entire journey planning pipeline is bypassed.
@@ -1032,7 +1001,6 @@ class JourneyBuilderService:
                     and _ask_result.has_context
                     and _ask_result.avg_similarity < _ask_min_similarity
                 )
-                _llm_video_entities_task: asyncio.Task[list[dict]] | None = None
 
                 if _no_context or _low_confidence:
                     _reason = (
@@ -1062,14 +1030,15 @@ class JourneyBuilderService:
                         "software engineering. "
                         "If the user asks a learning or training question, answer "
                         "with practical steps and include a short 'Relevant resources' "
-                        "section with official documentation and video learning links "
-                        "when useful."
+                        "section that includes official documentation links when "
+                        "available and ALWAYS includes 3 relevant YouTube video "
+                        "learning links for that topic. "
                         "If the user asks a personal, off-topic, or non-business question "
                         "(e.g. cooking, weather, entertainment, personal advice, geography "
                         "trivia, or general knowledge unrelated to professional work), respond: "
-                        '"I can only assist with business and enterprise-related questions. '
+                        '"I can only assist with business, enterprise and learning-related questions. '
                         "Please ask a question related to enterprise solutions, products, "
-                        'or services." '
+                        'services or learning resources." '
                         "Be clear, concise, and professionally toned. "
                         "Do not mention that enterprise memory was unavailable. "
                         "Do not use emojis or decorative characters."
@@ -1080,30 +1049,14 @@ class JourneyBuilderService:
                     request.messages.insert(
                         0, ChatMessage(role="system", content=_llm_fallback_prompt)
                     )
-
-                    # ── Video Search for Learning Queries ──────────────────
-                    # For LLM fallback queries that appear to be learning/training
-                    # related, search for relevant training videos from YouTube.
-                    # Start this in parallel while the LLM response is generated.
-                    _user_query = self._extract_latest_user_query(request.messages)
-                    if _user_query and VideoSearchService.is_learning_query(_user_query):
-                        logger.info(
-                            "[ASK_MODE] Learning query detected — starting parallel video search"
-                        )
-                        _llm_video_entities_task = asyncio.create_task(
-                            self._search_llm_learning_video_entities(_user_query)
-                        )
-
                     # Clear the AskModeResult so the downstream path treats
                     # this as conversational / LLM-only (no EM context injected).
-                    # Include video entities if found for learning queries.
                     _ask_result = AskModeResult(
                         search_attempted=True,
                         avg_similarity=_ask_result.avg_similarity,
                         max_similarity=_ask_result.max_similarity,
                         total_chunks=_ask_result.total_chunks,
-                        source_names=["LLM"],
-                        entities=[],
+                        source_names=_ask_result.source_names,
                     )
 
                 # Inject EM context into system prompt (only when retrieval succeeded)
@@ -1118,7 +1071,6 @@ class JourneyBuilderService:
                         _ask_result.avg_similarity,
                         _ask_result.max_similarity,
                     )
-
                 elif not _search_tried:
                     logger.info(
                         "[ASK_MODE] No search attempted (greeting/short message) — "
@@ -1151,7 +1103,7 @@ class JourneyBuilderService:
                     model=request.model,
                     chat_id=request.chat_id,
                 )
- 
+
                 # ── ask_mode_context event (built here; emitted after refusal check) ──
                 # Emitted once before content starts so Canvas knows:
                 #   answer_source == "enterprise_memory"  → render markdown
@@ -1208,56 +1160,6 @@ class JourneyBuilderService:
                 _full = _response_builder.get_full_content()
                 _elapsed = int((_ask_time.time() - _ask_start) * 1000)
 
-                _llm_refusal_message = (
-                    "I can only assist with business and enterprise-related questions. "
-                    "Please ask a question related to enterprise solutions, products, or services."
-                )
-                _llm_query_allowed = _llm_refusal_message.lower() not in _full.lower()
-
-                if _llm_video_entities_task is not None:
-                    try:
-                        _video_entities = await _llm_video_entities_task
-                        if _llm_query_allowed and _video_entities:
-                            _ask_result.entities = _video_entities
-                            logger.info(
-                                "[ASK_MODE] Found %d training video entities for LLM fallback",
-                                len(_video_entities),
-                            )
-                        elif not _llm_query_allowed:
-                            _ask_result.entities = []
-                            logger.info(
-                                "[ASK_MODE] LLM fallback refused query; returning empty video entities"
-                            )
-                    except Exception as _video_err:
-                        logger.warning(
-                            "[ASK_MODE] Video search failed: %s",
-                            _video_err,
-                            exc_info=True,
-                        )
-
-                _has_training_videos = any(
-                    e.get("entity_type") in {"training_video", "video"}
-                    for e in _ask_result.entities
-                )
-                _ask_context_event = {
-                    "type": "event",
-                    "eventName": "ask_mode_context",
-                    "data": {
-                        "answer_source": (
-                            "enterprise_memory"
-                            if _ask_result.has_context
-                            else "conversational"
-                        ),
-                        "search_attempted": _search_tried,
-                        "sources": _ask_result.source_names,
-                        "avg_similarity": round(_ask_result.avg_similarity, 1),
-                        "max_similarity": round(_ask_result.max_similarity, 1),
-                        "total_chunks": _ask_result.total_chunks,
-                        "entities": _ask_result.entities,
-                        "has_training_videos": _has_training_videos,
-                    },
-                }
-
                 # ── Emit stream_start, journey_source, context event, content ───
                 yield _response_builder.build_stream_start_event()
                 _ask_cfg = getattr(tenant_config, "ask_mode_config", None)
@@ -1267,6 +1169,7 @@ class JourneyBuilderService:
                     "type": "event",
                     "eventName": "journey_source",
                     "eventSource": _ask_event_source,
+                    "flow_name": "ask",
                 }
                 if _ask_event_source == "LLM":
                     _normal_journey_source["model"] = (
@@ -1276,11 +1179,10 @@ class JourneyBuilderService:
                 yield f"data: {json.dumps(_ask_context_event)}\n\n"
                 logger.info(
                     "[ASK_MODE] ask_mode_context event emitted — answer_source=%s, "
-                    "sources=%s, avg_sim=%.1f%%, has_training_videos=%s",
+                    "sources=%s, avg_sim=%.1f%%",
                     _ask_context_event["data"]["answer_source"],
                     _ask_result.source_names,
                     _ask_result.avg_similarity,
-                    _has_training_videos,
                 )
 
                 for _fmt in _buffered_formatted:
@@ -2583,6 +2485,17 @@ class JourneyBuilderService:
                         )
                         _last_intent = _classify_result.intent
                     # If the last intent is 'review', do not block LLM
+                    # Also allow through when the assistant's last message
+                    # asked a question — the user is likely providing
+                    # requested information (e.g. ticket number, details).
+                    _assistant_asked_question = False
+                    if _last_intent == "neither":
+                        for _msg in reversed(request.messages):
+                            if getattr(_msg, "role", None) == "assistant" and getattr(
+                                _msg, "content", None
+                            ):
+                                _assistant_asked_question = "?" in _msg.content
+                                break
                     if (
                         _fallback_guard_state
                         in (
@@ -2590,6 +2503,7 @@ class JourneyBuilderService:
                             WorkflowState.PLAN_READY,
                         )
                         and _last_intent != "review"
+                        and not _assistant_asked_question
                     ):
                         logger.warning(
                             "\n############################################# FALLBACK GUARD BLOCKED ###################################\n"
@@ -2921,7 +2835,35 @@ class JourneyBuilderService:
                     WorkflowState.APPROVED,
                     WorkflowState.PLAN_READY,
                 )
-                if _skip_retrieval_for_llm_source:
+                # ── ITSM skill guard ─────────────────────────────────────
+                # The ITSM Engineering skill defines its own fixed 10-step
+                # plan. Method One / Enterprise Memory retrieval must be
+                # skipped entirely to prevent pre-synthesized plan phases
+                # (e.g. "Discover & Envision") from conflicting with the
+                # ITSM-specific phases.
+                #
+                # Run skill detection BEFORE retrieval so we know early
+                # whether this is an ITSM request. This avoids the expensive
+                # Method One retrieval + synthesis (~10s, 9 LLM calls) when
+                # the request is ITSM.
+                if not getattr(request, "active_skill", None):
+                    _detected_skill = await self._doc_processor.detect_skill_for_request(
+                        request, tenant_config
+                    )
+                    if _detected_skill:
+                        try:
+                            request.active_skill = _detected_skill
+                        except Exception:
+                            pass
+                _skip_retrieval_itsm_skill = (
+                    getattr(request, "active_skill", None) == "itsm_engineering"
+                )
+                if _skip_retrieval_itsm_skill:
+                    logger.info(
+                        "[CONTEXT_BUILDER_FLOW] SKIPPING retrieval — active_skill "
+                        "is itsm_engineering. ITSM skill has its own fixed plan."
+                    )
+                elif _skip_retrieval_for_llm_source:
                     logger.info(
                         "[CONTEXT_BUILDER_FLOW] SKIPPING retrieval — journey_source "
                         "is LLM for wf_id=%s, phase=%s. LLM will refine its own draft.",
@@ -2954,6 +2896,10 @@ class JourneyBuilderService:
                     _context_result.selected_sa if _context_result else None,
                 )
 
+                # Detect skill before emitting journey_source so flow_name is available
+                await self._detect_and_inject_prompt(request, tenant_config)
+                _flow_name = getattr(request, "active_skill", None) or "journey_builder"
+
                 # Emit journey_source event based on whether sa_plan was found
                 if _context_result is not None and _context_result.method_one_retrieval:
                     _event_source = "Method1" if _context_result.has_sa_plan else "LLM"
@@ -2961,6 +2907,7 @@ class JourneyBuilderService:
                         "type": "event",
                         "eventName": "journey_source",
                         "eventSource": _event_source,
+                        "flow_name": _flow_name,
                         "data": {
                             "phase": _journey_phase.value,
                             "has_sa_plan": _context_result.has_sa_plan,
@@ -2981,8 +2928,9 @@ class JourneyBuilderService:
                         self._journey_source_map[wf.id] = _event_source
                     logger.info(
                         "[CONTEXT_BUILDER] journey_source event emitted — eventSource=%s, "
-                        "has_sa_plan=%s, wf_id=%s (persisted to _journey_source_map)",
+                        "flow_name=%s, has_sa_plan=%s, wf_id=%s (persisted to _journey_source_map)",
                         _event_source,
+                        _flow_name,
                         _context_result.has_sa_plan,
                         wf.id if wf else None,
                     )
@@ -2993,17 +2941,17 @@ class JourneyBuilderService:
                         "type": "event",
                         "eventName": "journey_source",
                         "eventSource": "LLM",
+                        "flow_name": _flow_name,
                         "model": request.model,
                     }
                     yield f"data: {json.dumps(_llm_journey_source_event)}\n\n"
                     logger.info(
                         "[CONTEXT_BUILDER] No method_one_retrieval — "
-                        "journey_source set to LLM for wf_id=%s, model=%s",
+                        "journey_source set to LLM for wf_id=%s, flow_name=%s, model=%s",
                         wf.id,
+                        _flow_name,
                         request.model,
                     )
-
-                await self._detect_and_inject_prompt(request, tenant_config)
 
                 # Stream LLM response through StreamResponseBuilder.
                 # Re-planning (inline plan modification) disables MCP tools: the LLM
@@ -4502,6 +4450,185 @@ class JourneyBuilderService:
         return await self._intent_detector.detect_explore_journey_response(
             request, tenant_config
         )
+
+    async def _detect_mid_journey_intent(
+        self,
+        request: ChatCompletionRequest,
+        tenant_config: "TenantConfig",
+        has_workflow: bool = False,
+    ) -> str:
+        """Classify whether a message is journey-building or a general knowledge question.
+
+        When ``has_workflow`` is True (active workflow exists), the classifier
+        is biased toward ``"journey"`` — short/ambiguous messages default to
+        journey so the workflow is not disrupted.
+
+        When ``has_workflow`` is False (no active workflow), the classifier
+        determines whether the user wants to **build a new journey** or is
+        asking a **general/enterprise knowledge question** that should go
+        to ask_mode instead.
+
+        Returns:
+            ``"journey"`` — the message is about building or managing a journey.
+            ``"general"`` — general/enterprise knowledge question → ask_mode.
+        """
+        last_user_text = ""
+        for msg in reversed(request.messages):
+            if msg.role == "user" and msg.content:
+                last_user_text = (
+                    msg.content
+                    if isinstance(msg.content, str)
+                    else str(msg.content)
+                ).strip()
+                break
+
+        if not last_user_text:
+            return "journey"
+
+        if has_workflow:
+            system_prompt = (
+                "You are a routing classifier for the Reinvention Console. "
+                "The user has an ACTIVE journey/workflow in progress. "
+                "Determine if their latest message is about their active journey "
+                "or an unrelated general question.\n\n"
+                "JOURNEY-RELATED (return \"journey\"):\n"
+                "- Questions about journey steps, phases, execution status or output\n"
+                "- Requests to generate PPT, Word documents, presentations\n"
+                "- Plan modifications, approvals, rejections, re-planning\n"
+                "- Questions about journey name, progress, results, agents\n"
+                "- Any reference to \"my journey\", \"the plan\", \"steps\", \"phases\"\n"
+                "- Follow-up questions or context-gathering answers for the workflow\n"
+                "- Short confirmations like \"yes\", \"no\", \"approve\", \"looks good\"\n"
+                "- Form field answers (client name, project name, dates, etc.)\n"
+                "- Requests to BUILD, CREATE, MIGRATE, PLAN, or START a new journey or transformation\n"
+                "- \"I want to migrate angular to react\", \"build me a cloud migration journey\"\n"
+                "- \"Create a modernization plan\", \"help me plan a data center move\"\n"
+                "- Incident resolution requests (\"resolve INC12345\")\n\n"
+                "GENERAL (return \"general\"):\n"
+                "- Training videos, tutorials, learning resources\n"
+                "- General technology questions NOT requesting action (\"what is React?\", \"explain microservices\")\n"
+                "- Questions about tools, frameworks, best practices unrelated to the journey\n"
+                "- Enterprise knowledge queries (products, solutions, assets, SOPs, policies)\n"
+                "- Industry-specific questions (insurance products, banking solutions, etc.)\n"
+                "- Any question that does NOT reference or imply the active journey\n\n"
+                "RULES:\n"
+                "- Return ONLY valid JSON, no markdown fences, no extra text.\n"
+                "- If uncertain, return \"journey\" (conservative — do not disrupt the workflow).\n"
+                "- Short/ambiguous messages (\"yes\", \"ok\", \"3\", a name) are \"journey\".\n"
+                "- If the user is requesting an ACTION (build/create/migrate/plan/resolve/execute), "
+                "it is ALWAYS \"journey\" — even if starting something new.\n\n"
+                "OUTPUT FORMAT (exactly one of):\n"
+                "{\"intent\": \"journey\"}\n"
+                "{\"intent\": \"general\"}"
+            )
+        else:
+            system_prompt = (
+                "You are a routing classifier for the Reinvention Console. "
+                "Determine if the user's message is a request to BUILD or CREATE "
+                "a new journey/migration/transformation, or if it is a GENERAL "
+                "KNOWLEDGE question that should be answered from enterprise memory.\n\n"
+                "JOURNEY-BUILDING (return \"journey\"):\n"
+                "- Requests to build, create, plan, analyze, strategize, or execute a project/journey/transformation\n"
+                "- \"I want to migrate angular to react\"\n"
+                "- \"Build me a cloud migration journey\"\n"
+                "- \"Create a modernization plan for our Java app\"\n"
+                "- \"Help me plan a data center move\"\n"
+                "- Requests involving phases, steps, execution, journey planning\n"
+                "- Incident resolution requests (\"resolve INC12345\")\n"
+                "- Messages providing business context/data followed by an action request "
+                "(\"analyze\", \"come up with\", \"create a project\", \"design a strategy\")\n"
+                "- Long messages with detailed requirements or problem statements that expect a plan or solution\n\n"
+                "GENERAL / KNOWLEDGE (return \"general\"):\n"
+                "- PURE information-seeking questions with NO action request\n"
+                "- \"Tell me about life insurance products in Accenture\"\n"
+                "- \"What are the best practices for React testing?\"\n"
+                "- \"Show me training videos for Angular\"\n"
+                "- Enterprise knowledge queries (products, solutions, assets, offerings)\n"
+                "- Industry-specific questions (insurance, banking, healthcare solutions)\n"
+                "- Questions about SOPs, policies, documentation, case studies\n"
+                "- \"What is our cloud strategy?\"\n"
+                "- Technology comparison or explanation questions\n"
+                "- Greetings like \"hi\", \"hello\" (these are general/conversational)\n\n"
+                "RULES:\n"
+                "- Return ONLY valid JSON, no markdown fences, no extra text.\n"
+                "- If the message contains business context AND requests an action "
+                "(analyze, create, build, come up with, design, plan, assess), it is \"journey\".\n"
+                "- If the user is ONLY asking a QUESTION with no action expected "
+                "(what is/tell me/show me/explain), it is \"general\".\n"
+                "- If uncertain, return \"journey\" (conservative).\n\n"
+                "OUTPUT FORMAT (exactly one of):\n"
+                "{\"intent\": \"journey\"}\n"
+                "{\"intent\": \"general\"}"
+            )
+
+        classifier_model = (
+            os.getenv("CLASSIFIER_MODEL") or os.getenv("CHAT_MODEL", "auto")
+        )
+
+        classifier_req = ChatCompletionRequest(
+            messages=[
+                ChatMessage(role="system", content=system_prompt),
+                ChatMessage(role="user", content=last_user_text[:1000]),
+            ],
+            model=classifier_model,
+            temperature=0.0,
+            max_tokens=50,
+            stream=False,
+        )
+
+        connector = MCPConnector(
+            tenant_config=tenant_config,
+            include_mcp_tools=False,
+        )
+
+        try:
+            resp = await connector.chat_completion(classifier_req)
+            if not (resp and resp.choices):
+                logger.warning(
+                    "[MID_JOURNEY_INTENT] Empty response — defaulting to journey"
+                )
+                return "journey"
+
+            raw = (resp.choices[0].message.content or "").strip()
+            # Strip markdown fences if any
+            if raw.startswith("```"):
+                raw = re.sub(r"^```[a-z]*\n?", "", raw)
+                fence_pos = raw.find("```")
+                if fence_pos != -1:
+                    raw = raw[:fence_pos].strip()
+                else:
+                    raw = raw.rstrip("`").strip()
+
+            brace_start = raw.find("{")
+            brace_end = raw.rfind("}")
+            if brace_start == -1 or brace_end == -1:
+                logger.warning(
+                    "[MID_JOURNEY_INTENT] No JSON found in response: %s", raw[:80]
+                )
+                return "journey"
+
+            parsed = json.loads(raw[brace_start : brace_end + 1])
+            intent = parsed.get("intent", "journey")
+            if intent not in ("journey", "general"):
+                logger.warning(
+                    "[MID_JOURNEY_INTENT] Unknown intent '%s' — defaulting to journey",
+                    intent,
+                )
+                return "journey"
+
+            logger.info(
+                "[MID_JOURNEY_INTENT] Classified: %s (msg: %s)",
+                intent,
+                last_user_text[:80],
+            )
+            return intent
+
+        except Exception as e:
+            logger.warning(
+                "[MID_JOURNEY_INTENT] Classification failed: %s — defaulting to journey",
+                e,
+            )
+            return "journey"
 
     async def _classify_intent(
         self,

@@ -2263,7 +2263,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "http://ih-agents-alb-1654114122.us-east-1.elb.amazonaws.com/riai/agent/deployer/",
+        "base_url": "http://ih-agents-alb-1654114122.us-east-1.elb.amazonaws.com/riai/agent/deployer",
         "endpoints": {
           "execute": {
             "path": "/api/deploy"
@@ -2854,7 +2854,7 @@
       "type": "universal_provider",
       "protocol": "http",
       "http_config": {
-        "base_url": "http://localhost:4100",
+        "base_url": "https://dev01.riai-le.accenture.com/riai/ih-agent/orchestrator",
         "endpoints": {
           "execute": {
             "path": "/run"
@@ -3050,7 +3050,8 @@
     "registered_at": "2026-04-24T00:00:00.000000+00:00",
     "last_executed_at": null,
     "is_active": true,
-    "enabled": true
+    "enabled": true,
+    "tenant_id": "ihtenant1"
   },
   {
     "tenant_id": "ihtenant1",
@@ -3143,7 +3144,7 @@
       "protocol": "a2a",
       "a2a_method": "message/send",
       "http_config": {
-        "base_url": "http://localhost:8082",
+        "base_url": "https://dev01.riai-le.accenture.com/riai/ih-agent/itsm-agent-a2a",
         "endpoints": {
           "execute": {
             "path": "/a2a"
