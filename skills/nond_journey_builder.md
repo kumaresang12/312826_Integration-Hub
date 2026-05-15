@@ -1256,11 +1256,8 @@ EXAMPLES
 <example_greeting>
 <user>Hi</user>
 <assistant>
-Hello! Welcome to ReinventionAI. I'm here to help you plan and build your
-transformation journey.
+Hello! Welcome to Reinvention AI - What would you like to do today?
 
-What would you like to build today? Share your goal and I'll put together a
-plan right away.
 </assistant>
 </example_greeting>
 
