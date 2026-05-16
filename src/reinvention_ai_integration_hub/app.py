@@ -31,7 +31,6 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from routers.chat import router as chat_router
-from routers.codegen import router as codegen_router
 from routers.evaluation import router as evaluation_router
 from routers.execute import router as execute_router
 from routers.health import router as health_router
@@ -66,7 +65,6 @@ app.add_middleware(
 # Include routers
 app.include_router(health_router)
 app.include_router(chat_router)
-app.include_router(codegen_router)
 app.include_router(evaluation_router)
 app.include_router(models_router)
 app.include_router(execute_router)

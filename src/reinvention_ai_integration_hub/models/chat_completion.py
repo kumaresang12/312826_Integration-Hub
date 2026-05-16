@@ -273,15 +273,22 @@ class ChatCompletionRequest(BaseModel):
     # directly into the suspended codegen session queue and skips the normal
     # planning pipeline.
     #
-    # For tool responses:  { "tool_call_id": "<id>", "result": <any> }
-    # For plan approval:   { "tool_call_id": "approval", "result": { "approved": true } }
+    # For tool responses:       { "tool_call_id": "<id>", "result": <any> }
+    # For plan approval:         { "tool_call_id": "approval",
+    #                              "result": { "decision": "approve" } }
+    # For plan feedback/refine:  { "tool_call_id": "approval",
+    #                              "result": { "decision": "feedback",
+    #                                          "feedback": "<user feedback text>" } }
     gwp_tool_result: dict[str, Any] | None = Field(
         None,
         description=(
             "Codegen session tool-response payload sent by the extension after "
-            "executing a gwp_tool_request or approving a gwp_await_approval event. "
-            "When set, IH bypasses planning and routes the result to the active "
-            "codegen session queue keyed by conversation_id."
+            "executing a gwp_tool_request, approving, or providing feedback on a "
+            "gwp_await_approval event. When set, IH bypasses planning and routes "
+            "the result to the active codegen session queue keyed by conversation_id. "
+            "The `result` field for approval decisions must be "
+            "{\"decision\": \"approve\"} or "
+            "{\"decision\": \"feedback\", \"feedback\": \"<text>\"} for plan refinement."
         ),
     )
 

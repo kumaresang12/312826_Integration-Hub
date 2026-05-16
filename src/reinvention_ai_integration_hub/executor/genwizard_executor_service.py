@@ -799,55 +799,40 @@ class GenwizardExecutorService:
 
                             if conversation_id and conversation_id in _codegen_sessions:
                                 _codegen_sessions[conversation_id]["pending"] = "approval"
+                                # Store the full approve URL so JourneyBuilderService can
+                                # call the codegen agent directly when the FE sends the
+                                # gwp_tool_result trigger via POST /v1/chat/completions.
+                                _codegen_sessions[conversation_id]["approve_url"] = (
+                                    base_url.rstrip("/") + approve_url_path
+                                    if approve_url_path else None
+                                )
 
                             import json as _json
-                            # Yield IMMEDIATELY so the extension sees it before we block
+                            # Yield immediately so the FE knows to show the approval UI.
                             yield f"data: {_json.dumps({'event': 'gwp_await_approval', 'data': {'codegen_id': codegen_id}})}\n\n"
 
-                            # Suspend until extension sends approval via gwp_tool_result POST.
-                            # Send SSE keep-alive pings every 20 seconds so load-balancers /
-                            # proxies do not drop the idle connection before the user clicks
-                            # Approve (which may take several minutes).
-                            logger.info("[GWP_EXECUTOR][CodegenUnified] Awaiting user approval...")
+                            # Suspend until JourneyBuilderService forwards the decision to
+                            # the codegen agent and then puts a signal on this queue.
+                            # Keep-alive pings prevent load-balancers from dropping the
+                            # idle connection while the user reviews the plan.
+                            logger.info("[GWP_EXECUTOR][CodegenUnified] Awaiting approval signal from JBS...")
                             _KEEPALIVE_INTERVAL = 20  # seconds
                             while True:
                                 try:
-                                    _ = await asyncio.wait_for(
+                                    await asyncio.wait_for(
                                         approval_queue.get(),
                                         timeout=_KEEPALIVE_INTERVAL,
                                     )
-                                    break  # approval received
+                                    break  # decision forwarded — resume stream
                                 except asyncio.TimeoutError:
-                                    # Send an SSE comment — clients ignore it but it
-                                    # prevents the TCP connection from being torn down.
                                     yield ": keepalive\n\n"
                                     logger.debug(
-                                        "[GWP_EXECUTOR][CodegenUnified] Sent keepalive ping (still awaiting approval)"
+                                        "[GWP_EXECUTOR][CodegenUnified] Sent keepalive ping (awaiting approval)"
                                     )
-                            logger.info("[GWP_EXECUTOR][CodegenUnified] Approval received — forwarding")
 
                             if conversation_id and conversation_id in _codegen_sessions:
                                 _codegen_sessions[conversation_id]["pending"] = None
-
-                            if approve_url_path:
-                                approve_url = base_url.rstrip("/") + approve_url_path
-                                try:
-                                    async with httpx.AsyncClient(timeout=30) as relay:
-                                        ar = await relay.post(
-                                            approve_url,
-                                            json={"decision": "approve"},
-                                            headers=headers,
-                                        )
-                                        ar.raise_for_status()
-                                    logger.info(
-                                        "[GWP_EXECUTOR][CodegenUnified] Approval forwarded to %s",
-                                        approve_url,
-                                    )
-                                except Exception as _ap_err:
-                                    logger.warning(
-                                        "[GWP_EXECUTOR][CodegenUnified] Failed to forward approval: %s",
-                                        _ap_err,
-                                    )
+                                _codegen_sessions[conversation_id]["approve_url"] = None
 
                         # ── file_generated ────────────────────────────────────────
                         # Note: file contents are NOT in this event (only path+size)

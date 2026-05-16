@@ -550,29 +550,93 @@ class JourneyBuilderService:
                 )
 
             # ── Codegen session routing ──────────────────────────────────────
-            # If an active codegen-unified-001 session exists for this
-            # conversation_id, this POST is a tool-response or approval signal
-            # from the extension.  Route the payload into the session Queue to
-            # unblock the suspended _call_codegen_endpoint coroutine, then return
-            # immediately without running the planning pipeline.
+            # Intercept gwp_tool_result sent by the FE via /v1/chat/completions.
+            # Two sub-cases:
+            #
+            #   tool_call_id == "approval"  → The FE is signalling plan approval or
+            #     feedback.  IH calls the codegen agent's /codegen/{id}/approve endpoint
+            #     directly, then unblocks the suspended _call_codegen_stream queue so
+            #     the SSE stream can resume.  FE never calls the agent endpoint.
+            #
+            #   any other tool_call_id  → Standard tool response for a gwp_tool_request.
+            #     Put the result on the queue to unblock _call_codegen_stream.
             _conv_id = getattr(request, "conversation_id", None)
             _gwp_tool_result = getattr(request, "gwp_tool_result", None)
             if _conv_id and _gwp_tool_result:
+                _tool_call_id = _gwp_tool_result.get("tool_call_id")
                 from executor.genwizard_executor_service import _codegen_sessions
                 _session = _codegen_sessions.get(_conv_id)
                 if _session:
                     _queue: asyncio.Queue = _session["queue"]
                     _result_payload = _gwp_tool_result.get("result")
-                    _queue.put_nowait(_result_payload)
+
+                    if _tool_call_id == "approval":
+                        # IH calls the codegen agent's approve endpoint directly.
+                        # We use asyncio.shield() + a background task so that client
+                        # disconnect (FE calls res.body.cancel() immediately) cannot
+                        # cancel the forwarding call via CancelledError.
+                        _approve_url = _session.get("approve_url")
+                        _decision = (_result_payload or {}).get("decision", "approve")
+
+                        async def _forward_and_unblock(
+                            approve_url: str | None,
+                            result_payload: object,
+                            headers: dict,
+                            queue: asyncio.Queue,
+                            conv_id: str,
+                            decision: str,
+                        ) -> None:
+                            if approve_url:
+                                import httpx as _httpx
+                                try:
+                                    async with _httpx.AsyncClient(timeout=30) as _relay:
+                                        _ar = await asyncio.shield(
+                                            _relay.post(
+                                                approve_url,
+                                                json=result_payload,
+                                                headers=headers,
+                                            )
+                                        )
+                                        _ar.raise_for_status()
+                                    logger.info(
+                                        "[CODEGEN_SESSION] Forwarded decision=%s to %s for conversation_id=%s",
+                                        decision, approve_url, conv_id,
+                                    )
+                                except BaseException as _fwd_err:
+                                    logger.warning(
+                                        "[CODEGEN_SESSION] Failed to forward decision to agent: %s",
+                                        _fwd_err,
+                                    )
+                            else:
+                                logger.warning(
+                                    "[CODEGEN_SESSION] No approve_url stored for conversation_id=%s — "
+                                    "cannot forward decision to codegen agent",
+                                    conv_id,
+                                )
+                            # Unblock _call_codegen_stream regardless so the SSE stream resumes.
+                            queue.put_nowait(result_payload)
+
+                        asyncio.get_event_loop().create_task(
+                            _forward_and_unblock(
+                                _approve_url,
+                                _result_payload,
+                                _session.get("headers") or {},
+                                _queue,
+                                _conv_id,
+                                _decision,
+                            )
+                        )
+                    else:
+                        # Standard tool response — put directly on the queue.
+                        _queue.put_nowait(_result_payload)
+
                     logger.info(
                         "[CODEGEN_SESSION] Routed gwp_tool_result for conversation_id=%s "
                         "tool_call_id=%s pending=%s",
                         _conv_id,
-                        _gwp_tool_result.get("tool_call_id"),
+                        _tool_call_id,
                         _session.get("pending"),
                     )
-                    # Yield a minimal acknowledgement so the extension's POST gets
-                    # a valid SSE response and the stream terminates cleanly.
                     ack = {"type": "content", "content": ""}
                     yield f"data: {json.dumps(ack)}\n\n"
                     yield "data: [DONE]\n\n"
