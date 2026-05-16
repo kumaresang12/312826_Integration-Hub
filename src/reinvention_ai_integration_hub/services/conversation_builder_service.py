@@ -41,7 +41,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 # ── Constants ────────────────────────────────────────────────────────────────
-
+#TODO Temporary hooked ITSM Agent URL for canvas integration. The implementation that we need to register pinkfish and sericenow MCP and zero code change we can search tickets. Due to waiting for enterprise edition of servicenow keeping PDE .So its temporary
 _ITSM_AGENT_URL = os.getenv("ITSM_AGENT_URL")
 _CLASSIFIER_MODEL = os.getenv("CLASSIFIER_MODEL") or os.getenv("CHAT_MODEL", "auto")
 _MAX_CONTEXT_MESSAGES = 8
