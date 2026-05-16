@@ -331,7 +331,10 @@ async def run_scoping_turn(
                     {"type": "content", "content": _clean_content}
                 )
                 yield _response_builder.build_stream_end_event()
-                yield "data: [DONE]\n\n"
+                # NOTE: do NOT yield "data: [DONE]\n\n" here — JBS owns the stream
+                # end for S2/S3 turns. Emitting [DONE] here would close the
+                # extension's SSE listener before the intent-classifier events
+                # (e.g. codebase_location_request) are delivered.
         return
 
     # No decision — the LLM asked a clarifying question. Stream it to the user

@@ -2017,12 +2017,6 @@ class JourneyBuilderService:
                 )
                 _skill_already_injected = False
                 if _scope_session is not None and not _scope_session.locked:
-                    # Track whether session was already S2/S3 BEFORE this turn.
-                    # If it was (user is replying to the LLM's confirmation question),
-                    # we lock immediately and fall through to planning.
-                    # If it wasn't (first S2 decision this turn), we stream the LLM's
-                    # confirmation text and wait for the user's free-text reply.
-                    _was_s2_pending = _scope_session.bucket in (ScopeBucket.S2, ScopeBucket.S3)
                     self._inject_passthrough_prompt(request)
                     _skill_already_injected = True
                     async for chunk in scope_router.run_scoping_turn(
@@ -2033,29 +2027,17 @@ class JourneyBuilderService:
                         product_caller=product_caller,
                     ):
                         yield chunk
+                    # Lock the session if a final bucket was determined this turn.
                     if _scope_session.bucket in (ScopeBucket.S2, ScopeBucket.S3):
-                        if _was_s2_pending:
-                            # Second S2/S3 decision — user confirmed intent in free text.
-                            # Lock and fall through to planning.
-                            _scope_session.lock(
-                                _scope_session.bucket, _scope_session.routing_reason
-                            )
-                            logger.info(
-                                "[SCOPING] Session %s confirmed → %s; continuing to planner",
-                                _scoping_conv_id,
-                                _scope_session.bucket.value,
-                            )
-                            # Fall through — workflow creation and planning happen below.
-                        else:
-                            # First S2/S3 decision — LLM streamed a confirmation question.
-                            # Leave the session unlocked at S2/S3 so the next turn
-                            # (user's free-text reply) locks and triggers planning.
-                            logger.info(
-                                "[SCOPING] Session %s → %s (first decision); awaiting user confirmation",
-                                _scoping_conv_id,
-                                _scope_session.bucket.value,
-                            )
-                            return
+                        _scope_session.lock(
+                            _scope_session.bucket, _scope_session.routing_reason
+                        )
+                        logger.info(
+                            "[SCOPING] Session %s locked → %s; continuing to planner",
+                            _scoping_conv_id,
+                            _scope_session.bucket.value,
+                        )
+                        # Fall through — workflow creation and planning happen below.
                     else:
                         # S0 (still gathering) or S1 (out of domain — already locked
                         # by mark_out_of_domain). Either way: stop this turn.
@@ -2202,17 +2184,29 @@ class JourneyBuilderService:
                     return
 
                 # ── Blocking field check: ask one clarifying question if schema is incomplete ──
-                # Only runs on the first planning turn (wf.plan is None) to avoid
-                # re-asking on subsequent turns where the user has already answered.
+                # The LLM classifier sets clarifying_question + missing_field on the schema.
+                # Only runs on the first planning turn (wf.plan is None).
                 if wf.plan is None:
-                    _blocking_question = self._gwp_handler.get_blocking_question()
-                    if _blocking_question:
+                    _gwp_schema = self._gwp_handler.get_gwp_schema()
+                    _clarifying_question = _gwp_schema.clarifying_question if _gwp_schema else None
+                    _missing_field = _gwp_schema.missing_field if _gwp_schema else None
+                    if _clarifying_question:
                         logger.info(
-                            "[INTENT_CLASSIFIER] Blocking field missing for workflow %s — asking: %s",
+                            "[INTENT_CLASSIFIER] Blocking field missing for workflow %s — field=%s",
                             wf.id,
-                            _blocking_question,
+                            _missing_field,
                         )
-                        yield f"data: {json.dumps({'type': 'content', 'content': _blocking_question})}\n\n"
+                        if _missing_field == "codebase_location":
+                            # Emit the clarifying question as plain chat text so
+                            # the user sees it, then emit the workspace_action event
+                            # that triggers the extension's folder-picker card.
+                            # Shape A (explicit workspace_action) — the extension
+                            # listens for eventName="workspace_action" +
+                            # data.action="scan_workspace" to show the folder picker.
+                            yield f"data: {json.dumps({'type': 'content', 'content': _clarifying_question})}\n\n"
+                            yield f"data: {json.dumps({'type': 'event', 'eventName': 'workspace_action', 'data': {'action': 'scan_workspace', 'workflow_id': wf.id}})}\n\n"
+                        else:
+                            yield f"data: {json.dumps({'type': 'content', 'content': _clarifying_question})}\n\n"
                         yield "data: [DONE]\n\n"
                         return
 

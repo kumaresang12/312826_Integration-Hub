@@ -94,8 +94,8 @@ class GWPJourneyHandler:
         self._context_builder = context_builder
         self._doc_processor = doc_processor
         self._context_result: ContextBuildResult | None = None
-        # Stores the GWPSchema from the most recent classify() call so that
-        # get_blocking_question() and prepare_context() can read it.
+        # Stores the GWPSchema populated by the LLM classifier each turn.
+        # JourneyBuilderService reads clarifying_question and missing_field directly.
         self._gwp_schema: GWPSchema | None = None
 
     def get_context_result(self) -> ContextBuildResult | None:
@@ -105,16 +105,6 @@ class GWPJourneyHandler:
     def get_gwp_schema(self) -> GWPSchema | None:
         """Return the GWPSchema from the most recent classify() call."""
         return self._gwp_schema
-
-    def get_blocking_question(self) -> str | None:
-        """Return the next clarifying question to ask the user, or None if ready to plan.
-
-        Called by JourneyBuilderService after classify(). If a question is
-        returned the caller should yield it as a chat message and halt the turn.
-        """
-        if self._gwp_schema is None or self._gwp_schema.detail is None:
-            return "What would you like to build or change? Please describe your software task."
-        return self._gwp_schema.detail.first_missing_blocking_field()
 
     async def classify(
         self,

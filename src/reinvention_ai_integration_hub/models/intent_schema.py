@@ -124,16 +124,6 @@ class GreenFieldDetail(BaseModel):
     deployment_target: str | None = None     # e.g. "Docker", "Kubernetes", "AWS Lambda"
     additional_requirements: str | None = None
 
-    def first_missing_blocking_field(self) -> str | None:
-        """Return the question to ask if a blocking field is missing, else None.
-
-        Called by the service layer each turn. Returns the first unanswered
-        blocking question so the backend can ask it. None means ready to plan.
-        """
-        if not self.what_to_build:
-            return "What would you like to build? Please describe the application and its key features."
-        return None
-
 
 class EnhancementDetail(BaseModel):
     """
@@ -157,18 +147,6 @@ class EnhancementDetail(BaseModel):
     project_name: str | None = None
     deployment_target: str | None = None
     additional_requirements: str | None = None
-
-    def first_missing_blocking_field(self) -> str | None:
-        """Return the question to ask if a blocking field is missing, else None.
-
-        Called by the service layer each turn. Returns the first unanswered
-        blocking question so the backend can ask it. None means ready to plan.
-        """
-        if not self.feature_description:
-            return "What changes do you need made to the codebase? Please describe the feature, bug fix, or improvement in detail."
-        if not self.codebase_location:
-            return "Is your codebase on GitHub or on your local machine?"
-        return None
 
 
 class MigrationDetail(BaseModel):
@@ -194,18 +172,6 @@ class MigrationDetail(BaseModel):
     deployment_target: str | None = None
     additional_requirements: str | None = None
 
-    def first_missing_blocking_field(self) -> str | None:
-        """Return the question to ask if a blocking field is missing, else None.
-
-        Called by the service layer each turn. Returns the first unanswered
-        blocking question so the backend can ask it. None means ready to plan.
-        """
-        if not self.target_language:
-            return "What language and framework should we migrate the codebase to?"
-        if not self.codebase_location:
-            return "Is your codebase on GitHub or on your local machine?"
-        return None
-
 
 class GWPSchema(BaseModel):
     """
@@ -216,12 +182,18 @@ class GWPSchema(BaseModel):
     task_type and detail are both None when the user's intent is ambiguous
     (e.g. "help me with my Python project"). The backend asks one clarifying
     question per turn until task_type is determined, then fills detail fields.
+
+    clarifying_question is LLM-generated: when the classifier detects a blocking
+    field is null it writes a natural, conversational question here instead of
+    the backend using hardcoded strings.
     """
 
     intent: Literal["GWP"]
 
     task_type: Literal["greenfield", "enhancement", "migration"] | None = None
     detail: GreenFieldDetail | EnhancementDetail | MigrationDetail | None = None
+    clarifying_question: str | None = None  # LLM-generated; set when a blocking field is missing
+    missing_field: str | None = None        # LLM-reported name of the first missing blocking field
 
 
 # ─────────────────────────────────────────────────────────────────────────────

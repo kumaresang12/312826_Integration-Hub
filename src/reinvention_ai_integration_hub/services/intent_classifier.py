@@ -56,7 +56,9 @@ For greenfield:
   "target_framework": "<framework or null>",
   "project_name": "<name or null>",
   "deployment_target": "<target or null>",
-  "additional_requirements": "<extra notes or null>"
+  "additional_requirements": "<extra notes or null>",
+  "missing_field": "<'what_to_build' if what_to_build is null, otherwise null — no other field is blocking for greenfield>",
+  "clarifying_question": "<question about what to build if missing_field is 'what_to_build', otherwise null>"
 }
 
 For enhancement:
@@ -70,7 +72,9 @@ For enhancement:
   "change_type": "<feature|bug_fix|refactor|optimise|containerise|integrate or null>",
   "project_name": "<name or null>",
   "deployment_target": "<target or null>",
-  "additional_requirements": "<extra notes or null>"
+  "additional_requirements": "<extra notes or null>",
+  "missing_field": "<name of the first null blocking field, or null if all filled>",
+  "clarifying_question": "<natural question to ask if feature_description is null; if feature_description is filled but codebase_location is null ask about the codebase; otherwise null>"
 }
 
 For migration:
@@ -84,13 +88,27 @@ For migration:
   "migration_scope": "<scope or null>",
   "project_name": "<name or null>",
   "deployment_target": "<target or null>",
-  "additional_requirements": "<extra notes or null>"
+  "additional_requirements": "<extra notes or null>",
+  "missing_field": "<name of the first null blocking field, or null if all filled>",
+  "clarifying_question": "<natural question to ask if target_language is null; if target_language is filled but codebase_location is null ask about the codebase; otherwise null>"
 }
 
 RULES:
 - codebase_location: if a GitHub URL is present in the message, use it verbatim.
-  If the user says "local" or "my machine" set "local". If files are attached set "file_upload".
-  Otherwise null.
+  If the user explicitly says "local", "my machine", "on my computer", "on my laptop", "on disk", or similar
+  explicit local-machine phrases, set "local". If files are attached set "file_upload".
+  IMPORTANT: Do NOT infer "local" from vague demonstrative pronouns like "this app", "this project",
+  "my app", "my project", "it", etc. — those do NOT confirm where the code is located.
+  If no explicit location signal is present → null.
+- missing_field: STRICTLY follow these rules — do NOT add extra blocking fields:
+    greenfield:   ONLY "what_to_build" is blocking. If what_to_build is filled → missing_field MUST be null.
+                  target_language, target_framework etc. are OPTIONAL — never set them as missing_field.
+    enhancement:  ONLY "feature_description" then "codebase_location" are blocking, in that order.
+    migration:    ONLY "target_language" then "codebase_location" are blocking, in that order.
+  If the first blocking field is filled, check the next. If all blocking fields are filled → missing_field MUST be null.
+  NEVER mark optional fields (target_language for greenfield, existing_framework, deployment_target, etc.) as missing_field.
+- clarifying_question: write ONE concise, friendly question about the field named in missing_field only.
+  If missing_field is null → clarifying_question MUST also be null.
 - Return ONLY the JSON object. No explanation, no markdown fences.
 """
 
@@ -110,23 +128,37 @@ def _parse_gwp_schema(raw: str) -> GWPSchema | None:
         return None
 
     task_type = data.get("task_type", "").lower()
+    # clarifying_question and missing_field are schema-level — not part of any detail model.
+    clarifying_question: str | None = data.get("clarifying_question") or None
+    missing_field: str | None = data.get("missing_field") or None
+    # Keys that belong to GWPSchema itself, not to the detail sub-model.
+    _SCHEMA_LEVEL_KEYS = {"task_type", "clarifying_question", "missing_field"}
 
     try:
         if task_type == "greenfield":
-            detail = GreenFieldDetail(**{k: v for k, v in data.items() if k != "task_type"}, task_type="greenfield")
+            detail = GreenFieldDetail(
+                **{k: v for k, v in data.items() if k not in _SCHEMA_LEVEL_KEYS},
+                task_type="greenfield",
+            )
         elif task_type == "enhancement":
-            detail = EnhancementDetail(**{k: v for k, v in data.items() if k != "task_type"}, task_type="enhancement")
+            detail = EnhancementDetail(
+                **{k: v for k, v in data.items() if k not in _SCHEMA_LEVEL_KEYS},
+                task_type="enhancement",
+            )
         elif task_type == "migration":
-            detail = MigrationDetail(**{k: v for k, v in data.items() if k != "task_type"}, task_type="migration")
+            detail = MigrationDetail(
+                **{k: v for k, v in data.items() if k not in _SCHEMA_LEVEL_KEYS},
+                task_type="migration",
+            )
         else:
             logger.warning("[INTENT_CLASSIFIER] Unknown task_type: %r", task_type)
-            return GWPSchema(intent="GWP", task_type=None, detail=None)
+            return GWPSchema(intent="GWP", task_type=None, detail=None, clarifying_question=clarifying_question, missing_field=missing_field)
 
-        return GWPSchema(intent="GWP", task_type=task_type, detail=detail)
+        return GWPSchema(intent="GWP", task_type=task_type, detail=detail, clarifying_question=clarifying_question, missing_field=missing_field)
 
     except Exception as exc:
         logger.warning("[INTENT_CLASSIFIER] Schema construction failed: %s", exc)
-        return GWPSchema(intent="GWP", task_type=None, detail=None)
+        return GWPSchema(intent="GWP", task_type=None, detail=None, clarifying_question=clarifying_question, missing_field=missing_field)
 
 
 class IntentClassifier:
