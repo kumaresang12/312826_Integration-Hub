@@ -7,7 +7,9 @@ Uses the ``execution`` namespace for clean isolation from JB planning workflows.
 """
 
 import logging
+import os
 import uuid
+from datetime import timedelta
 from typing import Any
 
 from services.temporal_service.client import TemporalClientWrapper
@@ -294,6 +296,9 @@ class ExecutionServiceTemporalClient(TemporalClientWrapper):
             f"{len(prior_step_results)} steps ({list(prior_step_results.keys())})"
         )
 
+        _wf_timeout_secs = int(
+            os.getenv("EXECUTOR_WORKFLOW_EXECUTION_TIMEOUT_SECONDS", "90000")
+        )
         exec_handle = await client.start_workflow(
             JourneyExecutionWorkflow.run,
             args=[
@@ -308,6 +313,7 @@ class ExecutionServiceTemporalClient(TemporalClientWrapper):
             task_queue=task_queue,
             id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE,
             id_conflict_policy=WorkflowIDConflictPolicy.TERMINATE_EXISTING,
+            execution_timeout=timedelta(seconds=_wf_timeout_secs),
         )
         exec_run_id = exec_handle.run_id
 

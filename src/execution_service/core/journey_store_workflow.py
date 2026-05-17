@@ -35,6 +35,8 @@ Namespace: ``execution``
 from __future__ import annotations
 
 import asyncio
+import os
+from datetime import timedelta
 from typing import Any
 
 from temporalio import workflow
@@ -100,6 +102,12 @@ class JourneyStoreWorkflow:
         self._awaiting_selection: bool = False
         self._awaiting_approval_for: str | None = None
 
+        # Idle TTL: auto-expire if no signal received within this window.
+        # Read from env at init; default 7 days (168 hours).
+        self._idle_ttl_hours: int = int(
+            os.getenv("JOURNEY_STORE_IDLE_TTL_HOURS", "168")
+        )
+
     @workflow.run
     async def run(
         self,
@@ -122,11 +130,33 @@ class JourneyStoreWorkflow:
             f"Journey store started: journey={journey_id}, tenant={tenant_id}"
         )
 
-        # Wait until terminal state — only COMPLETE and cancelled are truly terminal.
-        # Partial / failed executions revert to APPROVED for re-execution.
-        await workflow.wait_condition(
-            lambda: self._status in ("cancelled", _STATUS_COMPLETE)
-        )
+        # Wait until terminal state with a rolling idle TTL.
+        # If no signal updates _updated_at within the TTL window the
+        # journey is considered abandoned and auto-expires.
+        _last_seen_updated = self._updated_at
+        while True:
+            try:
+                await workflow.wait_condition(
+                    lambda: self._status in ("cancelled", _STATUS_COMPLETE),
+                    timeout=timedelta(hours=self._idle_ttl_hours),
+                )
+                break  # Terminal state reached normally
+            except TimeoutError:
+                if self._updated_at == _last_seen_updated:
+                    # No activity since last check — auto-expire
+                    self._status = "cancelled"
+                    self._cancelled = True
+                    workflow.logger.warning(
+                        f"Journey {journey_id} idle for {self._idle_ttl_hours}h "
+                        f"with no signals — auto-expired"
+                    )
+                    break
+                # There was activity — reset and keep waiting
+                _last_seen_updated = self._updated_at
+                workflow.logger.info(
+                    f"Journey {journey_id} idle TTL check passed — "
+                    f"activity detected, resetting timer"
+                )
 
         workflow.logger.info(
             f"Journey store completed: journey={journey_id}, status={self._status}"
