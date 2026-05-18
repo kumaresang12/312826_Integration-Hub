@@ -25,7 +25,7 @@
         "classification_context": "method1",
         "language": "en",
         "auth_audience": "${TOKEN_EXCHANGE_AUDIENCES}",
-        "similarity_percentage": 60,
+        "similarity_percentage": 30,
         "chunk_limit": 20,
         "timeout": 60,
         "method_one_retrieval": true
