@@ -33,8 +33,12 @@ codegen-unified-001 session lifecycle
      Same Queue mechanism for user approval via ``gwp_tool_result``.
      IH POSTs to  POST /codegen/{sessionId}/approve  on resume.
 5. Agent emits ``file_generated`` → IH yields ``gwp_file_generated`` per file.
-6. Agent emits ``result`` / ``stream_end`` → IH yields ``gwp_codegen_output``,
-   removes the session from the registry.
+6. Agent emits ``codegen_code_complete`` → IH yields ``gwp_codegen_complete``,
+   stashes artifact_id / codegen_id / base_url on self, then BREAKS out of the
+   SSE reader so the sequential loop can proceed to builder and tester.
+7. After all steps finish, IH POSTs to POST /codegen/{id}/fix-signal:
+     {"type": "fix", "phase": "build"|"test", "errors": [...]}  — re-run codegen
+     {"type": "proceed"}  — all phases passed; codegen closes its SSE stream.
 """
 
 from __future__ import annotations
@@ -319,6 +323,12 @@ class GenwizardExecutorService:
                 )
 
             step_results.append(result)
+
+        # ── 3b. POST fix/proceed to codegen if it ran ────────────────────────
+        # codegen parks after codegen_code_complete waiting for this signal.
+        # Send it now that builder and tester have both completed.
+        if getattr(self, "_codegen_id", None):
+            await self._finalize_codegen_session()
 
         # ── 4. EXECUTION_COMPLETE / EXECUTION_FAILED ─────────────────────────
         total_ms = int((time.time() - start_time) * 1000)
@@ -859,10 +869,64 @@ class GenwizardExecutorService:
                             file_count = result_data.get("fileCount", len(files_raw))
                             skipped = result_data.get("skipped") or []
                             errors = result_data.get("errors") or []
-                            logger.info(
-                                "[GWP_EXECUTOR][CodegenUnified] result: status=%s files=%d skipped=%d errors=%d",
-                                status, file_count, len(skipped), len(errors),
+                            error_msg = result_data.get("error") or ""
+                            error_detail = result_data.get("errorDetail") or ""
+                            if status == "failure" or error_msg:
+                                logger.error(
+                                    "[GWP_EXECUTOR][CodegenUnified] result: FAILURE status=%s "
+                                    "files=%d skipped=%d errors=%d error=%s detail=%s",
+                                    status, file_count, len(skipped), len(errors),
+                                    error_msg, error_detail,
+                                )
+                            else:
+                                logger.info(
+                                    "[GWP_EXECUTOR][CodegenUnified] result: status=%s files=%d skipped=%d errors=%d",
+                                    status, file_count, len(skipped), len(errors),
+                                )
+
+                        # ── codegen_code_complete ─────────────────────────────────────────────
+                        # Codegen finished generating all files and uploaded the artifact to
+                        # MinIO. IH breaks out here so builder and tester run as the next
+                        # sequential steps. _finalize_codegen_session (called after the loop)
+                        # POSTs fix/proceed to close the parked codegen SSE session.
+                        elif event_type == "codegen_code_complete":
+                            _artifact_id = (
+                                event.get("artifactId") or event.get("artifact_id") or ""
                             )
+                            _file_count = event.get("fileCount", 0)
+                            _files = event.get("files") or []
+                            # Stash everything needed for the later fix-signal POST.
+                            self._codegen_id = codegen_id
+                            self._codegen_fix_base_url = base_url
+                            self._codegen_fix_headers = dict(headers or {})
+                            self._codegen_artifact_id = _artifact_id
+                            logger.info(
+                                "[GWP_EXECUTOR][CodegenUnified] codegen_code_complete "
+                                "— artifactId=%s files=%d — breaking SSE reader, "
+                                "builder+tester run next",
+                                _artifact_id,
+                                _file_count,
+                            )
+                            import json as _json
+                            yield (
+                                "data: "
+                                + _json.dumps(
+                                    {
+                                        "event": "gwp_codegen_complete",
+                                        "data": {
+                                            "artifactId": _artifact_id,
+                                            "fileCount": _file_count,
+                                            "files": _files,
+                                        },
+                                    }
+                                )
+                                + "\n\n"
+                            )
+                            # Codegen server is now parked in fix loop waiting for
+                            # POST /codegen/{id}/fix-signal. We exit the SSE reader
+                            # and let the orchestrator send that signal after builder
+                            # and tester have run.
+                            break
 
                         # ── stream_end ────────────────────────────────────────────
                         elif event_type == "stream_end":
@@ -938,7 +1002,10 @@ class GenwizardExecutorService:
         """
         import httpx
 
-        # Hardcoded mock payload — mirrors the curl command for the mock endpoint
+        # Hardcoded mock payload — mirrors the curl command for the mock endpoint.
+        # artifactId is forwarded from codegen so real builder agents can pull the
+        # generated artifact from MinIO when they are wired up.
+        _codegen_artifact_id = getattr(self, "_codegen_artifact_id", None)
         mock_payload: dict = {
             "plan": {
                 "sourceLanguage": "python",
@@ -951,9 +1018,13 @@ class GenwizardExecutorService:
             },
             "delayMs": 500,
         }
+        if _codegen_artifact_id:
+            mock_payload["artifactId"] = _codegen_artifact_id
 
         logger.info(
-            "[GWP_EXECUTOR][Builder] Opening mock SSE stream at %s", endpoint
+            "[GWP_EXECUTOR][Builder] Opening mock SSE stream at %s (artifactId=%s)",
+            endpoint,
+            _codegen_artifact_id or "n/a",
         )
         logger.debug(
             "[GWP_EXECUTOR][Builder] POST request — url=%s payload=%s",
@@ -1037,7 +1108,10 @@ class GenwizardExecutorService:
         Python test plan and collect the streamed response.
         """
         import httpx
-        # Hardcoded mock payload — mirrors the curl command for the mock endpoint
+        # Hardcoded mock payload — mirrors the curl command for the mock endpoint.
+        # artifactId is forwarded from codegen so real tester agents can locate the
+        # built artifact / deployed service when they are wired up.
+        _codegen_artifact_id = getattr(self, "_codegen_artifact_id", None)
         mock_payload: dict = {
             "plan": {
                 "sourceLanguage": "python",
@@ -1050,9 +1124,13 @@ class GenwizardExecutorService:
             },
             "delayMs": 500,
         }
+        if _codegen_artifact_id:
+            mock_payload["artifactId"] = _codegen_artifact_id
 
         logger.info(
-            "[GWP_EXECUTOR][Tester] Opening mock SSE stream at %s", endpoint
+            "[GWP_EXECUTOR][Tester] Opening mock SSE stream at %s (artifactId=%s)",
+            endpoint,
+            _codegen_artifact_id or "n/a",
         )
         logger.debug(
             "[GWP_EXECUTOR][Tester] POST request — url=%s payload=%s",
@@ -1142,6 +1220,92 @@ class GenwizardExecutorService:
             f"Real execution will begin once the {role} agent endpoint is registered "
             f"in the agent registry (agent_id={agent_id})."
         )
+
+    async def _finalize_codegen_session(self) -> None:
+        """
+        POST fix/proceed to the codegen /fix-signal endpoint after builder and
+        tester have both completed.
+
+        Decision logic:
+          - builder failed  → fix with phase="build" and builder error logs
+          - tester  failed  → fix with phase="test"  and tester summary
+          - both passed     → proceed (codegen closes its parked SSE session)
+
+        When real builder/tester agents arrive, the caller should re-invoke
+        _call_codegen_stream after a "fix" signal and repeat until "proceed".
+        """
+        import httpx
+
+        codegen_id = getattr(self, "_codegen_id", None)
+        base_url = getattr(self, "_codegen_fix_base_url", None)
+        headers = getattr(self, "_codegen_fix_headers", None) or {}
+
+        if not codegen_id or not base_url:
+            logger.warning(
+                "[GWP_EXECUTOR] _finalize_codegen_session: no codegen_id/base_url "
+                "— skipping fix-signal (codegen may not have run)"
+            )
+            return
+
+        fix_url = base_url.rstrip("/") + f"/codegen/{codegen_id}/fix-signal"
+
+        builder_arts: dict = getattr(self, "_builder_artifacts", None) or {}
+        tester_arts: dict = getattr(self, "_tester_artifacts", None) or {}
+
+        builder_failed = builder_arts and (
+            builder_arts.get("status") or ""
+        ).lower() in ("failed", "error")
+
+        tester_passed = tester_arts.get("passed")  # bool | None
+        tester_failed = tester_arts and (
+            tester_passed is False
+            or (tester_arts.get("status") or "").lower() in ("failed", "error")
+        )
+
+        if builder_failed:
+            signal: dict = {
+                "type": "fix",
+                "phase": "build",
+                "errors": [{"message": builder_arts.get("logs") or "Build failed"}],
+                "guidance": None,
+            }
+            logger.info(
+                "[GWP_EXECUTOR] Sending fix-signal phase=build → codegen %s", codegen_id
+            )
+        elif tester_failed:
+            signal = {
+                "type": "fix",
+                "phase": "test",
+                "errors": [{"message": tester_arts.get("summary") or "Tests failed"}],
+                "guidance": None,
+            }
+            logger.info(
+                "[GWP_EXECUTOR] Sending fix-signal phase=test → codegen %s", codegen_id
+            )
+        else:
+            signal = {"type": "proceed"}
+            logger.info(
+                "[GWP_EXECUTOR] Sending fix-signal proceed → codegen %s", codegen_id
+            )
+
+        try:
+            async with httpx.AsyncClient(timeout=30) as client:
+                resp = await client.post(fix_url, json=signal, headers=headers)
+                resp.raise_for_status()
+            logger.info(
+                "[GWP_EXECUTOR] fix-signal sent (type=%s) → %s", signal["type"], fix_url
+            )
+        except Exception as exc:
+            logger.warning(
+                "[GWP_EXECUTOR] Failed to send fix-signal to codegen %s: %s",
+                codegen_id,
+                exc,
+            )
+        finally:
+            # Clear stashed context so it doesn't leak into subsequent runs.
+            self._codegen_id = None
+            self._codegen_fix_base_url = None
+            self._codegen_fix_headers = None
 
     def _sse(self, event: StepEvent) -> str:
         """Format a StepEvent as an SSE data line."""
