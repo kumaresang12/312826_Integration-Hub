@@ -49,7 +49,7 @@ async def chat_completions(
         raise
     except Exception as e:
         logger.error(f"Error in chat completion: {e!s}", exc_info=True)
-        raise HTTPException(status_code=500, detail=f"Internal error: {e!s}")
+        raise HTTPException(status_code=500, detail="An internal error occurred. Please try again later.")
 
 
 @router.post("/completions/stream")
@@ -95,4 +95,4 @@ async def chat_completions_stream(
         raise
     except Exception as e:
         logger.error(f"Error in streaming chat: {e!s}", exc_info=True)
-        raise HTTPException(status_code=500, detail=f"Internal error: {e!s}")
+        raise HTTPException(status_code=500, detail="An internal error occurred. Please try again later.")
