@@ -41,7 +41,9 @@ from core.planning_orchestrator import (
     build_agent_activity_event,
     format_sse,
 )
+from models.intent_schema import GWPSchema
 from models.planning import WorkflowType
+from services.intent_classifier import IntentClassifier
 from services.scoping_session import ScopeBucket
 from services.context_builder_service import detect_journey_phase
 from services.document_processor import DocumentProcessor
@@ -88,13 +90,21 @@ class GWPJourneyHandler:
         doc_processor: DocumentProcessorType,
     ) -> None:
         self._intent_detector = intent_detector
+        self._intent_classifier = IntentClassifier()
         self._context_builder = context_builder
         self._doc_processor = doc_processor
         self._context_result: ContextBuildResult | None = None
+        # Stores the GWPSchema populated by the LLM classifier each turn.
+        # JourneyBuilderService reads clarifying_question and missing_field directly.
+        self._gwp_schema: GWPSchema | None = None
 
     def get_context_result(self) -> ContextBuildResult | None:
         """Return the context result from the most recent prepare_context() call."""
         return self._context_result
+
+    def get_gwp_schema(self) -> GWPSchema | None:
+        """Return the GWPSchema from the most recent classify() call."""
+        return self._gwp_schema
 
     async def classify(
         self,
@@ -105,19 +115,31 @@ class GWPJourneyHandler:
         scope_session: ScopingSession | None,
         planning_svc: PlanningService,
         is_source_allowed_fn,
+        conversation_messages: list | None = None,
     ):
-        """Gate 2: If scope bucket is S3 and workflow is not yet GWP, stamp it.
+        """Gate 2: Classify the GWP intent and stamp the workflow.
+
+        On the first turn (workflow not yet GENWIZARD_PROXY): full classify + save.
+        On follow-up blocking-fill turns (plan is None, already GENWIZARD_PROXY):
+          re-run the classifier with conversation context so short answers like
+          'GitHub' or 'local' are understood. Does NOT re-save gwp_task_type.
+        On planning/execution turns (plan is not None): skip entirely.
 
         Returns the (possibly updated) workflow object.
         """
-        if (
-            wf.workflow_type == WorkflowType.GENWIZARD_PROXY
-            or scope_session is None
-            or scope_session.bucket != ScopeBucket.S3
-        ):
+        _already_gwp = wf.workflow_type == WorkflowType.GENWIZARD_PROXY
+
+        # Skip entirely once planning has started — avoids re-classifying on
+        # every approval / execution turn.
+        if _already_gwp and wf.plan is not None:
             return wf
 
-        if not is_source_allowed_fn("GenWizardProxy"):
+        # Scope must be S3 for either path below.
+        if scope_session is None or scope_session.bucket != ScopeBucket.S3:
+            return wf
+
+        # Entitlement check — only needed once (first turn).
+        if not _already_gwp and not is_source_allowed_fn("GenWizardProxy"):
             logger.info(
                 "[GENWIZARD_PROXY] Tenant not entitled to GenWizardProxy "
                 "— treating workflow %s as out-of-domain",
@@ -131,22 +153,30 @@ class GWPJourneyHandler:
             )
             return wf
 
-        _gwp_task_type = await self._intent_detector.detect_gwp_task_type(
-            last_user_msg, tenant_config
+        # Run the intent classifier with full conversation context so follow-up
+        # answers ('GitHub', 'local', a pasted URL) are understood correctly.
+        _schema = await self._intent_classifier.classify_gwp(
+            last_user_msg, tenant_config, context_messages=conversation_messages
         )
+        self._gwp_schema = _schema
+        _gwp_task_type = _schema.task_type or "migration"  # safe fallback keeps Gate 3 active
         logger.info(
-            "[GWP_TASK_TYPE] Workflow %s classified as %s",
+            "[INTENT_CLASSIFIER] Workflow %s classified as task_type=%s detail=%s",
             wf.id,
             _gwp_task_type,
+            type(_schema.detail).__name__ if _schema.detail else "None",
         )
-        wf = wf.model_copy(
-            update={
-                "workflow_type": WorkflowType.GENWIZARD_PROXY,
-                "gwp_task_type": _gwp_task_type,
-                "updated_at": datetime.utcnow(),
-            }
-        )
-        planning_svc._save(wf)
+
+        if not _already_gwp:
+            # First time — stamp workflow type and save.
+            wf = wf.model_copy(
+                update={
+                    "workflow_type": WorkflowType.GENWIZARD_PROXY,
+                    "gwp_task_type": _gwp_task_type,
+                    "updated_at": datetime.utcnow(),
+                }
+            )
+            planning_svc._save(wf)
         return wf
 
     async def resolve_workspace(
