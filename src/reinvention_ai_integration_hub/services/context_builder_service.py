@@ -635,7 +635,10 @@ class ContextBuilderService:
                 sources, search_query, em_token, transaction_id, product_caller
             )
         else:
-            results = await self._retrieve_priority(
+            # Ask-mode priority with knowledge-gap fallback:
+            # Try sources in priority order. If a Method1 source returns chunks
+            # but no llm_response (knowledge gap), skip it and try the next source.
+            results = await self._retrieve_ask_mode_priority(
                 sources, search_query, em_token, transaction_id, product_caller
             )
 
@@ -644,15 +647,18 @@ class ContextBuilderService:
             return AskModeResult(search_attempted=True)
 
         # For Method1 sources: the synthesized llm_response IS the answer signal.
-        # A 200 response that returns chunks but no llm_response means Method1
+        # A 200 response that returns chunks but no llm_response (or an
+        # llm_response indicating insufficient information) means Method1
         # could not produce a useful answer — treat it as a knowledge gap so
         # the caller can offer the AI-generated answer option.
         _useful_results: list[RetrievedContext] = []
         for _r in results:
-            if _r.method_one_retrieval and not _r.llm_response:
+            if _r.method_one_retrieval and self._is_method1_knowledge_gap(
+                _r.llm_response
+            ):
                 logger.info(
-                    "[ASK_MODE] Method1 source '%s' returned 200 but no llm_response "
-                    "— treating as no answer (knowledge gap)",
+                    "[ASK_MODE] source '%s' returned a knowledge-gap response "
+                    "— treating as no answer",
                     _r.source_name,
                 )
             else:
@@ -1770,6 +1776,61 @@ class ContextBuilderService:
             if result and result.chunks:
                 return [result]
         return []
+
+    async def _retrieve_ask_mode_priority(
+        self,
+        sources: list[ContextSourceConfig],
+        query: str,
+        token: str | None,
+        transaction_id: str | None,
+        product_caller: str | None,
+    ) -> list[RetrievedContext]:
+        """Ask-mode priority with knowledge-gap fallback.
+
+        Like ``_retrieve_priority``, sources are tried in priority order and
+        the first successful result is returned.  However, for Method1 sources,
+        a response with **no** ``llm_response`` or an llm_response that
+        indicates insufficient information is treated as a knowledge gap —
+        the source is skipped and the next source (e.g. ARC) is tried as
+        a fallback.
+        """
+        for source in sources:
+            result = await self._retrieve_from_source(
+                source, query, token, transaction_id, product_caller
+            )
+            if result and result.chunks:
+                # Method1 knowledge-gap check: no answer or "insufficient" answer
+                if result.method_one_retrieval and self._is_method1_knowledge_gap(
+                    result.llm_response
+                ):
+                    logger.info(
+                        "[ASK_MODE] Method1 source '%s' returned a knowledge-gap "
+                        "response — falling back to next source",
+                        source.name,
+                    )
+                    continue
+                return [result]
+        return []
+
+    @staticmethod
+    def _is_method1_knowledge_gap(llm_response: str | None) -> bool:
+        """Return True if the Method1 llm_response is empty or indicates no useful answer."""
+        if not llm_response:
+            return True
+        _lower = llm_response.strip().lower()
+        _gap_phrases = (
+            "do not contain sufficient information",
+            "does not contain sufficient information",
+            "insufficient information",
+            "no relevant information",
+            "unable to find",
+            "could not find",
+            "no information available",
+            "not enough information",
+            "cannot answer",
+            "unable to answer",
+        )
+        return any(phrase in _lower for phrase in _gap_phrases)
 
     async def _retrieve_sequential(
         self,

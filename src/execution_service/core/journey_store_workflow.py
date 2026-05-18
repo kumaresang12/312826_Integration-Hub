@@ -52,6 +52,10 @@ _STATUS_PLAN_READY = "PLAN_READY"
 _STATUS_APPROVED = "APPROVED"
 _STATUS_COMPLETE = "COMPLETE"
 
+# Idle TTL read at module level (outside workflow sandbox) to avoid
+# Temporal's deterministic sandbox restriction on os.getenv.
+_DEFAULT_IDLE_TTL_HOURS = int(os.getenv("JOURNEY_STORE_IDLE_TTL_HOURS", "168"))
+
 
 def _external_journey_id() -> str:
     """Return public journey id (j-...) from internal workflow id."""
@@ -103,10 +107,8 @@ class JourneyStoreWorkflow:
         self._awaiting_approval_for: str | None = None
 
         # Idle TTL: auto-expire if no signal received within this window.
-        # Read from env at init; default 7 days (168 hours).
-        self._idle_ttl_hours: int = int(
-            os.getenv("JOURNEY_STORE_IDLE_TTL_HOURS", "168")
-        )
+        # Read from module-level constant; default 7 days (168 hours).
+        self._idle_ttl_hours: int = _DEFAULT_IDLE_TTL_HOURS
 
     @workflow.run
     async def run(
