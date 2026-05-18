@@ -159,6 +159,14 @@ class ContextSourceConfig(BaseModel):
             "methods into grouped phases/steps. Typical for Method One sources."
         ),
     )
+    skill: str | None = Field(
+        default=None,
+        description=(
+            "Skill file name (without .md) to use as system prompt when this "
+            "source returns context in ask mode. E.g. 'ask_sap'. "
+            "If None, falls back to the default ask_mode.md skill."
+        ),
+    )
     enterprise_memory: EnterpriseMemorySourceConfig
 
     model_config = {"populate_by_name": True}
@@ -416,3 +424,6 @@ class AskModeResult(BaseModel):
     # Each entry is the full entity object including companion_data, companion_summary, etc.
     # Canvas is responsible for rendering — no IH-side classification applied.
     entities: list[dict[str, Any]] = Field(default_factory=list)
+    # Skill file name resolved from the source config that returned context.
+    # Used by the caller to swap the system prompt for per-collection formatting.
+    resolved_skill: str | None = None

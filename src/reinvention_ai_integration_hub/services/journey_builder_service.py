@@ -1137,6 +1137,37 @@ class JourneyBuilderService:
 
                 # Inject EM context into system prompt (only when retrieval succeeded)
                 if _ask_result.has_context:
+                    # ── Per-source skill swap ──────────────────────────────
+                    # If the source that returned context has a custom skill
+                    # configured, replace the current system prompt with it.
+                    if _ask_result.resolved_skill:
+                        try:
+                            _source_skill = ClaudeSkillLoader.load_skill(
+                                _ask_result.resolved_skill
+                            )
+                            request.messages = [
+                                _msg
+                                for _msg in request.messages
+                                if _msg.role != "system"
+                            ]
+                            request.messages.insert(
+                                0,
+                                ChatMessage(role="system", content=_source_skill),
+                            )
+                            _ask_skill_name = _ask_result.resolved_skill
+                            logger.info(
+                                "🧩 [ASK_MODE] Source-specific skill '%s' injected — %d chars",
+                                _ask_skill_name,
+                                len(_source_skill),
+                            )
+                        except Exception as _src_skill_err:
+                            logger.warning(
+                                "[ASK_MODE] Failed to load source skill '%s', "
+                                "keeping current skill: %s",
+                                _ask_result.resolved_skill,
+                                _src_skill_err,
+                            )
+
                     DocumentProcessor.inject_journey_context(
                         request, _ask_result.formatted_context
                     )
