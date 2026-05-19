@@ -6440,6 +6440,15 @@
       addMessage('user', message);
       messageInput.value = '';
       messageInput.style.height = 'auto';
+
+      // Include in-progress stream content in history so the backend sees the
+      // workflow_id tag and plan context even when switching to ask mode mid-stream.
+      if (currentStreamingContent) {
+        conversationHistory.push({ role: 'assistant', content: currentStreamingContent });
+        log(`📝 [ASK_MODE] Injected in-progress stream content (${currentStreamingContent.length} chars) into history`, 'event');
+        currentStreamingContent = ''; // Clear to avoid double-push when stream ends
+      }
+
       conversationHistory.push({ role: 'user', content: message, chatMode: 'ask' });
       log(`🔍 Ask Mode signal during execution: "${message}"`, 'event');
 
@@ -6457,6 +6466,7 @@
           journey_builder_mode: journeyBuilderMode,
           planning_mode: true,
           ask_mode: true,
+          workflow_id: window.currentExecutionWorkflowId || window.currentPlanningWorkflowId || undefined,
         };
         if (selectedModel) requestBody.model = selectedModel;
 
@@ -6565,6 +6575,7 @@
           journey_builder_mode: journeyBuilderMode,
           planning_mode: true,
           ask_mode: false,
+          workflow_id: window.currentExecutionWorkflowId || window.currentPlanningWorkflowId || undefined,
         };
         if (selectedModel) requestBody.model = selectedModel;
 
