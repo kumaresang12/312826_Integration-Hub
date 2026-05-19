@@ -129,7 +129,8 @@ def detect_journey_phase(
 
     Decision tree (evaluated top-to-bottom, first match wins):
       1. ``replan_mode`` is True → REPLAN
-      2. Last assistant message contains a context-gathering form → CONTEXT_GATHERING
+      2. Most recent journey-builder assistant message (skipping any ask-mode
+         replies) contains a context-gathering form → CONTEXT_GATHERING
       3. No plan exists yet (workflow is None or has no plan) → INDICATIVE_JOURNEY
          (covers both the first turn and a follow-up after a greeting-only turn)
       4. Workflow has a plan → REFINED_JOURNEY
@@ -157,17 +158,22 @@ def detect_journey_phase(
     # never stored in Workflow.plan until refinement/approval).  Without
     # this ordering, every context-gathering turn would be misclassified
     # as INDICATIVE_JOURNEY, triggering redundant Method One retrieval.
+    #
+    # The user can switch to ask-mode at any point during a journey and
+    # have multiple ask-mode exchanges.  When they switch back, the last
+    # N assistant messages may all be ask-mode replies (no json blocks).
+    # We scan backward through assistant messages, skipping ask-mode
+    # responses (identified by having zero ```json blocks), until we find
+    # the most recent journey-builder response.  If THAT response has a
+    # context form, the journey is still in context-gathering phase.
     if messages:
-        last_assistant = _get_last_assistant_content(messages)
-        _has_form = last_assistant and _has_context_gathering_form(last_assistant)
-        logger.debug(
-            "[PHASE_DETECT] last_assistant_len=%d, has_context_form=%s",
-            len(last_assistant) if last_assistant else 0,
-            _has_form,
-        )
-        if _has_form:
+        _last_journey_builder_msg = _get_last_journey_builder_assistant(messages)
+        if _last_journey_builder_msg and _has_context_gathering_form(
+            _last_journey_builder_msg
+        ):
             logger.info(
-                "[PHASE_DETECT] → CONTEXT_GATHERING (assistant has context form)"
+                "[PHASE_DETECT] → CONTEXT_GATHERING "
+                "(latest journey-builder assistant has context form)"
             )
             return JourneyPhase.CONTEXT_GATHERING
 
@@ -209,18 +215,35 @@ def detect_journey_phase(
     return JourneyPhase.CONTEXT_GATHERING
 
 
-def _get_last_assistant_content(messages: list[ChatMessage]) -> str | None:
-    """Return the text content of the most recent assistant message."""
+def _get_last_journey_builder_assistant(messages: list[ChatMessage]) -> str | None:
+    """Return the content of the most recent journey-builder assistant message.
+
+    Journey-builder responses always contain ```json code blocks (plan steps
+    or context-gathering forms).  Ask-mode responses never do.  This function
+    scans backward through assistant messages, skipping any that lack json
+    blocks (ask-mode replies), and returns the first one that has json blocks.
+
+    This allows the phase detector to "see through" any number of interleaved
+    ask-mode exchanges to find the actual journey state.
+    """
     for msg in reversed(messages):
-        if msg.role == "assistant" and msg.content:
-            if isinstance(msg.content, str):
-                return msg.content
-            if isinstance(msg.content, list):
-                return " ".join(
-                    block.get("text", "")
-                    for block in msg.content
-                    if isinstance(block, dict)
-                )
+        if msg.role != "assistant" or not msg.content:
+            continue
+        content = (
+            msg.content
+            if isinstance(msg.content, str)
+            else " ".join(
+                block.get("text", "")
+                for block in msg.content
+                if isinstance(block, dict)
+            )
+        )
+        # Journey-builder messages always have ```json blocks
+        if re.search(r"```\s*json", content, re.IGNORECASE):
+            return content
+        # Legacy XML-based context forms (no json block but has <metadata>)
+        if "<metadata>" in content and "CONTEXT_GATHERING" in content:
+            return content
     return None
 
 
