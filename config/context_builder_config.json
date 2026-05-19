@@ -32,27 +32,10 @@
       }
     },
     {
-      "name": "method1",
-      "enabled": true,
-      "askMode": true,
-      "priority": 3,
-      "enterprise_memory": {
-        "base_url": "${DOCUMENT_API_BASE_URL}",
-        "tenant_id": "emtenant1",
-        "classification_context": "method1",
-        "language": "en",
-        "auth_audience": "${TOKEN_EXCHANGE_AUDIENCES}",
-        "similarity_percentage": 30,
-        "chunk_limit": 20,
-        "timeout": 60,
-        "method_one_retrieval": true
-      }
-    },
-    {
       "name": "arc",
       "enabled": true,
       "askMode": true,
-      "priority": 2,
+      "priority": 1,
       "enterprise_memory": {
         "base_url": "${DOCUMENT_API_BASE_URL}",
         "tenant_id": "emtenant1",
@@ -61,24 +44,6 @@
         "auth_audience": "${TOKEN_EXCHANGE_AUDIENCES}",
         "similarity_percentage": 15,
         "chunk_limit": 20,
-        "timeout": 60,
-        "arc_retrieval": true
-      }
-    },
-    {
-      "name": "sap_delivery",
-      "enabled": true,
-      "askMode": true,
-      "priority": 1,
-      "skill": "ask_sap",
-      "enterprise_memory": {
-        "base_url": "${DOCUMENT_API_BASE_URL}",
-        "tenant_id": "emtenant1",
-        "classification_context": "arc",
-        "language": "en",
-        "auth_audience": "${TOKEN_EXCHANGE_AUDIENCES}",
-        "similarity_percentage": 15,
-        "chunk_limit": 8,
         "timeout": 60,
         "arc_retrieval": true
       }

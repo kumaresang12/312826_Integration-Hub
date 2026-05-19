@@ -774,26 +774,15 @@ class ContextBuilderService:
         # Normalize raw entities into typed components for Canvas
         normalized_entities = self._normalize_entities(all_raw_entities)
 
-        # Resolve per-source skill: use the skill from the highest-priority
-        # source that actually contributed context to this result.
-        _resolved_skill: str | None = None
-        _source_skill_map = {s.name: s.skill for s in sources if s.skill}
-        for _sn in source_names:
-            if _sn in _source_skill_map:
-                _resolved_skill = _source_skill_map[_sn]
-                break
-
         logger.info(
             "[ASK_MODE] Context ready — %d source(s), %d chunks, %d entities, "
-            "%d chars, avg_similarity=%.1f%%, max_similarity=%.1f%%, "
-            "resolved_skill=%s",
+            "%d chars, avg_similarity=%.1f%%, max_similarity=%.1f%%",
             len(results),
             total_chunks,
             len(all_raw_entities),
             len(formatted),
             avg_sim,
             max_sim,
-            _resolved_skill,
         )
         return AskModeResult(
             formatted_context=formatted,
@@ -804,7 +793,6 @@ class ContextBuilderService:
             total_chunks=total_chunks,
             source_names=source_names,
             entities=normalized_entities,
-            resolved_skill=_resolved_skill,
         )
 
     # -- conversational message detection ------------------------------------
