@@ -414,6 +414,22 @@ mcp_servers:
     mcp_info:
       allow_all_keys: true
 
+  pinkfish_servicenow:
+    url: 'https://mcp.app.pinkfish.ai/servicenow'
+    transport: 'http'
+    auth_type: 'oauth2'
+    oauth2_flow: 'client_credentials'
+    token_url: 'https://app-api.app.pinkfish.ai/oauth/token'
+    client_id: os.environ/PINKFISH_CLIENT_ID
+    client_secret: os.environ/PINKFISH_CLIENT_SECRET
+    scopes:
+      - 'org:133738997602'
+    static_headers:
+      X-Selected-Org: '133738997602'
+      X-PinkConnect-Connection-Id: os.environ/PINKFISH_SERVICENOW_PCID
+    mcp_info:
+      allow_all_keys: true
+
   # Direct Pinkfish OAuth example (no proxy). Keep disabled until validated in your LiteLLM version.
   # pinkfish_direct_oauth:
   #   url: 'https://mcp.app.pinkfish.ai/web-search'
