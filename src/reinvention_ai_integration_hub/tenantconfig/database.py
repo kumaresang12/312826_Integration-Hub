@@ -5,7 +5,6 @@ Handles tenant configuration with PostgreSQL
 
 import os
 from sqlalchemy import (
-    create_engine,
     Column,
     String,
     Integer,
@@ -17,31 +16,23 @@ from sqlalchemy import (
     func,
 )
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.ext.declarative import declarative_base
-from sqlalchemy.orm import sessionmaker
 from datetime import datetime
 import logging
 from dotenv import load_dotenv
+
+# Shared Base, engine, and session from centralised db module
+from db.base import Base, engine, SessionLocal
 
 # Load environment variables from .env file
 load_dotenv()
 
 logger = logging.getLogger(__name__)
 
-# Database URL from environment variable
+# Re-export DATABASE_URL for any code that reads it from here
 DATABASE_URL = os.getenv(
     "DATABASE_URL",
     "postgresql://postgres:postgres123@localhost:5432/integration_hub_rak",
 )
-
-# Create SQLAlchemy engine
-engine = create_engine(DATABASE_URL, pool_pre_ping=True, echo=False)
-
-# Create session maker
-SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
-
-# Base class for models
-Base = declarative_base()
 
 
 class TenantConfigTable(Base):

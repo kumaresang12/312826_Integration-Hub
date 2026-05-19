@@ -25,5 +25,9 @@ EXPOSE 8000
 # Set environment variables (override in production as needed)
 ENV PYTHONUNBUFFERED=1
 
-# Start the FastAPI app using Uvicorn
-CMD ["uvicorn", "src.reinvention_ai_integration_hub.app:app", "--host", "0.0.0.0", "--port", "8000"]
+# Copy entrypoint script
+COPY entrypoint.sh /app/entrypoint.sh
+RUN chmod +x /app/entrypoint.sh
+
+# Entrypoint runs migrations then starts the app; exits on failure (AC7)
+ENTRYPOINT ["/app/entrypoint.sh"]

@@ -34,6 +34,10 @@ dependencies = [
     "tenacity>=9.0.0",
     "cryptography>=44.0.0",
     "temporalio>=1.7.0",
+    "sqlalchemy>=2.0.25",
+    "psycopg2-binary>=2.9.10",
+    "alembic>=1.13.1",
+    "python-dotenv>=1.0.0",
 ]
 
 [project.optional-dependencies]

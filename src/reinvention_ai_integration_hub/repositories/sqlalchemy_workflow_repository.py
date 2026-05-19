@@ -14,11 +14,10 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.exc import NoResultFound
-from sqlalchemy.orm import declarative_base, sessionmaker
+from sqlalchemy.orm import sessionmaker
 
-from reinvention_ai_integration_hub.models.planning import Plan, Workflow
-
-Base = declarative_base()
+from db.base import Base
+from models.planning import Plan, Workflow
 
 
 class WorkflowORM(Base):
