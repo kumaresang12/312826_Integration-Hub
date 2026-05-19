@@ -322,16 +322,6 @@ class JourneyBuilderService:
         # Keyed by workflow_id → "Method1" | "LLM".
         self._journey_source_map: dict[str, str] = {}
 
-        # Track the active skill ("nond_journey_builder", "ump_journey_builder",
-        # "itsm_engineering", etc.) per workflow so that subsequent turns of the
-        # same journey reuse the originally detected skill.  Without this map
-        # the LLM skill classifier sees only the latest user message — and a
-        # short follow-up reply (e.g. an option selection like "25+
-        # applications") can be misclassified as "ask_mode", which would load
-        # the Q&A skill and break the in-progress journey flow.
-        # Keyed by workflow_id → skill name.
-        self._journey_skill_map: dict[str, str] = {}
-
         # Initialize workflow repository (Postgres) once and reuse across requests.
         # Skip DB connection entirely in mock/local mode to avoid timeouts.
         mock_mode = os.getenv("MOCK_CONFIG", "false").lower().strip() == "true"
@@ -379,352 +369,6 @@ class JourneyBuilderService:
                 except Exception:
                     pass
         self._doc_processor.inject_passthrough_prompt(request)
-
-    # ──────────────────────────────────────────────────────────────────
-    # Skill-routing helpers — keep journey & ask_mode contexts in sync.
-    #
-    # Users can legitimately switch between journey-building turns and
-    # sidebar Q&A turns within the same conversation.  Example flow:
-    #
-    #   Turn 1: "Migrate Angular to React"          → nond_journey_builder
-    #   Turn 2: "question: 25+ applications ..."    → nond_journey_builder
-    #   Turn 3: "Send me React tutorials"           → ask_mode (sidebar)
-    #   Turn 4: "OK, continue the journey"          → nond_journey_builder
-    #   Turn 5: "question: Cloud-first mandate"     → nond_journey_builder
-    #
-    # We therefore:
-    #   1. Remember the FIRST journey skill detected for a workflow
-    #      (never overwrite it with ``ask_mode``).
-    #   2. Force-restore that journey skill ONLY when the latest user
-    #      message has a strong journey-continuation signal — otherwise
-    #      let the LLM classifier route freely so sidebar ``ask_mode``
-    #      questions still work.
-    # ──────────────────────────────────────────────────────────────────
-
-    # Hardcoded prefixes the frontend uses when submitting a form.
-    # ── MULTI_SELECT field → uses fieldName as the key, which is the
-    #    string ``"question"`` for the main question field, producing
-    #    e.g.   ``question: 25+ applications (enterprise-scale portfolio)``
-    # ── TEXT field (freeTextLabel) with a blank label → falls back to
-    #    the literal fieldName ``"freeTextLabel"``, producing e.g.
-    #    ``freeTextLabel: We have around 30 apps``
-    # ── STEP_REFINING free-text rows prepend ``For Step 4 - <label>:``
-    #    via the frontend's ``stepRef`` prefix.
-    _FORM_REPLY_PREFIXES: tuple[str, ...] = (
-        "question:",
-        "freetextlabel:",
-        "answer:",
-        "option:",
-        "response:",
-        "selected:",
-        "for step ",  # step-refining replies: "For Step 4 - <label>: ..."
-    )
-
-    _JOURNEY_COMMAND_PHRASES: tuple[str, ...] = (
-        # Execute / approve
-        "execute the plan", "execute plan", "execute the journey",
-        "approve the plan", "approve plan", "approve and execute",
-        "approve & execute", "looks good", "plan looks good",
-        "yes proceed", "yes execute", "proceed with execution",
-        "proceed to execute", "go ahead and execute",
-        # Modify / amend
-        "modify step", "modify the step", "add step", "add a step",
-        "add a new step", "remove step", "delete step", "change step",
-        "alter step", "edit step", "update step", "final amendments",
-        "amendments",
-        # Review
-        "review step by step", "step by step", "walk me through the plan",
-        # Return to journey
-        "back to journey", "back to the journey", "continue the journey",
-        "continue journey", "continue with the journey",
-        "continue the plan", "continue with the plan",
-        "continue context gathering", "continue with context gathering",
-        "resume journey", "resume the journey", "resume the plan",
-    )
-
-    # Used as *prefix* markers — the message is treated as a sidebar
-    # question if it STARTS with any of these (case-insensitive).
-    _INTERROGATIVE_MARKERS: tuple[str, ...] = (
-        "what ", "what's ", "whats ", "what is ", "what are ",
-        "how ", "how do ", "how does ", "how can ", "how should ",
-        "how to ", "how about ",
-        "why ", "when ", "where ", "who ", "whom ", "whose ",
-        "which ", "is there ", "are there ", "can you ", "could you ",
-        "would you ", "should i ", "do you ", "does ", "did ",
-        "explain ", "tell me", "send me", "give me", "show me",
-        "describe ", "define ", "list ", "summarize ", "summarise ",
-        "compare ", "what does ", "what do ",
-    )
-
-    def _extract_last_user_text(
-        self, request: ChatCompletionRequest
-    ) -> str | None:
-        """Return the trimmed text of the most recent user message."""
-        for msg in reversed(request.messages):
-            if msg.role != "user":
-                continue
-            txt = (
-                msg.text_content
-                if hasattr(msg, "text_content")
-                else (msg.content or "")
-            )
-            if isinstance(txt, list):
-                txt = " ".join(
-                    block.get("text", "")
-                    for block in txt
-                    if isinstance(block, dict) and block.get("type") == "text"
-                )
-            if isinstance(txt, str) and txt.strip():
-                return txt.strip()
-        return None
-
-    def _extract_last_assistant_form(
-        self, request: ChatCompletionRequest
-    ) -> dict | None:
-        """Return the JSON form (question/options) from the latest
-        assistant message, if any.  Used to verify that the current user
-        reply targets a form that was actually presented.
-        """
-        for msg in reversed(request.messages):
-            if msg.role != "assistant":
-                continue
-            content = (
-                msg.text_content
-                if hasattr(msg, "text_content")
-                else (msg.content or "")
-            )
-            if isinstance(content, list):
-                content = " ".join(
-                    block.get("text", "")
-                    for block in content
-                    if isinstance(block, dict) and block.get("type") == "text"
-                )
-            if not isinstance(content, str) or not content:
-                continue
-            # Re-use the FormMetadataExtractor's regex-driven JSON form
-            # detector so we stay consistent with the streaming pipeline.
-            for raw in re.findall(
-                r"```\s*json\s*\n?([\s\S]*?)```", content, re.IGNORECASE
-            ):
-                try:
-                    parsed = json.loads(raw.strip())
-                except Exception:
-                    continue
-                if (
-                    isinstance(parsed, dict)
-                    and "question" in parsed
-                    and "metadata" not in parsed
-                ):
-                    return parsed
-            # Only inspect the most recent assistant turn.
-            break
-        return None
-
-    def _is_journey_continuation_message(
-        self,
-        request: ChatCompletionRequest,
-        wf: "Workflow | None",
-    ) -> bool:
-        """Return True when the latest user message looks like a reply to
-        the in-progress journey (form selection, option label, journey
-        command).  Returns False for sidebar Q&A messages so they can be
-        routed to ``ask_mode`` by the classifier.
-
-        NOTE: This intentionally does NOT require ``_journey_skill_map``
-        to be populated.  In dev/hot-reload environments the in-memory
-        map is wiped on every restart, but the workflow itself persists
-        in Temporal.  The signals below (form prefix, option match,
-        journey command, active workflow state + form-reply heuristic)
-        are sufficient to recognise a continuation turn even when the
-        in-memory cache has been cleared.
-        """
-        if wf is None or not getattr(wf, "id", None):
-            return False
-
-        text_raw = self._extract_last_user_text(request)
-        if not text_raw:
-            return False
-        text = text_raw.lower()
-
-        # Signal A — Form-reply prefix injected by the frontend when the
-        # user submits a form.  Covers:
-        #   "question: <option label>"                 (MULTI_SELECT)
-        #   "freeTextLabel: <free text>"               (blank label)
-        #   "Client or organisation name: <text>"      (named freeTextLabel)
-        #   "For Step 4 - <label>: <text>"             (step refining)
-        if any(text.startswith(p) for p in self._FORM_REPLY_PREFIXES):
-            return True
-
-        last_form = self._extract_last_assistant_form(request)
-
-        # Signal A2 — Message starts with the freeTextLabel that was
-        # rendered on the previous turn's form.  This is how the
-        # frontend wraps free-text answers when the label is not blank,
-        # e.g. ``"Any specific identity tools or platforms?: We use Okta"``.
-        if last_form:
-            ftl_raw = (last_form.get("freeTextLabel") or "").strip()
-            if ftl_raw and len(ftl_raw) > 1:
-                ftl = ftl_raw.lower().rstrip(":").rstrip("?").strip()
-                if ftl and (
-                    text.startswith(f"{ftl}:")
-                    or text.startswith(f"{ftl_raw.lower()}:")
-                ):
-                    return True
-
-        # Signal B — Exact match against an option label from the form
-        # shown in the immediately preceding assistant turn.  Covers the
-        # case where the frontend strips the "question:" prefix.
-        option_labels: list[str] = []
-        if last_form:
-            for opt in last_form.get("options") or []:
-                if isinstance(opt, dict):
-                    lbl = (opt.get("label") or "").strip().lower()
-                    if lbl:
-                        option_labels.append(lbl)
-        if text in option_labels:
-            return True
-        # Also accept a comma-joined multi-select reply where every
-        # token matches an option label (frontend joins values with
-        # ", ").
-        if option_labels and "," in text:
-            tokens = [tok.strip() for tok in text.split(",") if tok.strip()]
-            if tokens and all(tok in option_labels for tok in tokens):
-                return True
-
-        # Signal C — Explicit journey commands ("modify step 3", "execute
-        # the plan", "back to journey" …).
-        if any(kw in text for kw in self._JOURNEY_COMMAND_PHRASES):
-            return True
-
-        # Signal D — A form was just shown and the workflow is in an
-        # active journey state.  Treat the reply as a journey
-        # continuation unless it clearly looks like a sidebar question.
-        # We consider a message a "sidebar question" when it either
-        #   (a) starts with an interrogative word ("what", "how", …,
-        #       "tell me", "send me"); or
-        #   (b) ends with a question mark (after trimming).
-        # Anything else — including long free-text answers like
-        # "We have 30 apps deployed across retail and banking" — is
-        # treated as a form reply.
-        active_states = {
-            WorkflowState.THINKING,
-            WorkflowState.PLAN_READY,
-        }
-        if (
-            getattr(wf, "state", None) in active_states
-            and last_form is not None
-        ):
-            starts_with_question = any(
-                text.startswith(marker)
-                for marker in self._INTERROGATIVE_MARKERS
-            )
-            ends_with_question_mark = text.rstrip().endswith("?")
-            if not (starts_with_question or ends_with_question_mark):
-                return True
-
-        return False
-
-    # Default journey skill used when the in-memory ``_journey_skill_map``
-    # has been wiped (e.g. dev-mode hot reload, process restart) but the
-    # workflow itself is clearly an active journey.  ``nond_journey_builder``
-    # is the broadest forward-engineering / migration / modernisation
-    # skill and is the safest fallback for unrecognised journey types.
-    _DEFAULT_JOURNEY_SKILL: str = "nond_journey_builder"
-
-    def _restore_skill_for_workflow(
-        self,
-        request: ChatCompletionRequest,
-        wf: "Workflow | None",
-    ) -> bool:
-        """Restore the persisted journey skill — but only when the latest
-        user message looks like a journey continuation.  Sidebar
-        ``ask_mode`` questions are intentionally NOT intercepted so the
-        LLM classifier can still route them correctly.
-
-        Robust to server restarts: if the in-memory map has been wiped
-        but the workflow is in an active journey state AND the message
-        carries a journey-continuation signal, falls back to
-        ``_DEFAULT_JOURNEY_SKILL`` so the journey does not break mid-flow.
-        """
-        if getattr(request, "active_skill", None):
-            return False
-        if wf is None or not getattr(wf, "id", None):
-            return False
-        if not self._is_journey_continuation_message(request, wf):
-            persisted = self._journey_skill_map.get(wf.id)
-            if persisted:
-                logger.info(
-                    "[SKILL_ROUTING] No journey-continuation signal on workflow %s "
-                    "— letting classifier decide (persisted journey skill '%s' "
-                    "kept for later turns)",
-                    wf.id,
-                    persisted,
-                )
-            return False
-
-        # Continuation signal detected — figure out which skill to restore.
-        persisted = self._journey_skill_map.get(wf.id)
-        if not persisted:
-            active_states = {
-                WorkflowState.THINKING,
-                WorkflowState.PLAN_READY,
-                WorkflowState.APPROVED,
-            }
-            if getattr(wf, "state", None) in active_states:
-                persisted = self._DEFAULT_JOURNEY_SKILL
-                logger.info(
-                    "[SKILL_ROUTING] No persisted skill for workflow %s "
-                    "(in-memory map likely wiped by restart) — falling back "
-                    "to default journey skill '%s' since workflow is in "
-                    "active state %s and message is a journey continuation",
-                    wf.id,
-                    persisted,
-                    getattr(wf, "state", None),
-                )
-                # Re-seed the map so subsequent turns don't repeat the fallback.
-                self._journey_skill_map[wf.id] = persisted
-            else:
-                return False
-
-        try:
-            request.active_skill = persisted
-        except Exception:
-            return False
-        logger.info(
-            "[SKILL_ROUTING] Restored journey skill '%s' for workflow %s "
-            "(journey-continuation signal detected)",
-            persisted,
-            wf.id,
-        )
-        return True
-
-    def _persist_skill_for_workflow(
-        self,
-        request: ChatCompletionRequest,
-        wf: "Workflow | None",
-    ) -> None:
-        """Persist the FIRST journey skill detected for this workflow.
-
-        ``ask_mode`` is intentionally never persisted — when the user
-        asks a sidebar question we want the original journey skill to
-        remain the canonical one for this workflow so we can restore
-        it on the next journey-continuation turn.  Once persisted, the
-        entry is never overwritten until the workflow is cleared.
-        """
-        skill = getattr(request, "active_skill", None)
-        if not skill or skill == "ask_mode":
-            return
-        if wf is None or not getattr(wf, "id", None):
-            return
-        if wf.id in self._journey_skill_map:
-            return
-        self._journey_skill_map[wf.id] = skill
-        logger.info(
-            "[SKILL_ROUTING] Persisted base journey skill '%s' for "
-            "workflow %s (will be restored on journey-continuation turns)",
-            skill,
-            wf.id,
-        )
 
     @staticmethod
     def _session_key(tenant_id: str, conversation_id: str | None) -> str:
@@ -3368,7 +3012,6 @@ class JourneyBuilderService:
                                 _skey,
                             )
                             self._journey_source_map.pop(_guard_wf_id, None)
-                            self._journey_skill_map.pop(_guard_wf_id, None)
                             _guard_wf_id = None
                             _guard_wf_state = None
                             _prefetch_wf_id = None
@@ -3740,7 +3383,6 @@ class JourneyBuilderService:
                             _skey,
                         )
                         self._journey_source_map.pop(_guard_wf_id, None)
-                        self._journey_skill_map.pop(_guard_wf_id, None)
                         _guard_wf_id = None
                         _guard_wf_state = None
 
@@ -4141,12 +3783,6 @@ class JourneyBuilderService:
                 # whether this is an ITSM request. This avoids the expensive
                 # Method One retrieval + synthesis (~10s, 9 LLM calls) when
                 # the request is ITSM.
-                #
-                # First try to restore a previously persisted skill for this
-                # workflow.  Short follow-up replies (e.g. option selections)
-                # would otherwise get reclassified as ``ask_mode`` and break
-                # the in-progress journey flow.
-                self._restore_skill_for_workflow(request, wf)
                 if not getattr(request, "active_skill", None):
                     _detected_skill = (
                         await self._doc_processor.detect_skill_for_request(
@@ -4158,9 +3794,6 @@ class JourneyBuilderService:
                             request.active_skill = _detected_skill
                         except Exception:
                             pass
-                # Persist whatever skill we ended up with so subsequent turns
-                # of this journey reuse the same skill.
-                self._persist_skill_for_workflow(request, wf)
                 _skip_retrieval_itsm_skill = (
                     getattr(request, "active_skill", None) == "itsm_engineering"
                 )
@@ -4202,13 +3835,8 @@ class JourneyBuilderService:
                     _context_result.selected_sa if _context_result else None,
                 )
 
-                # Detect skill before emitting journey_source so flow_name is available.
-                # Restore persisted skill first (no-op if already set above) so
-                # in-progress journeys never get reclassified into ``ask_mode``
-                # based on a single short follow-up message.
-                self._restore_skill_for_workflow(request, wf)
+                # Detect skill before emitting journey_source so flow_name is available
                 await self._detect_and_inject_prompt(request, tenant_config)
-                self._persist_skill_for_workflow(request, wf)
                 _flow_name = getattr(request, "active_skill", None) or "journey_builder"
 
                 # Emit journey_source event based on whether sa_plan was found

@@ -1,4 +1,4 @@
-<!doctype html>
+﻿<!doctype html>
 <!-- TODO - Market Research UMP - Demo (Not product due to scripted flow) -->
 <!-- toolMetadata display added for MCP tool assignments (tavily_search, creative-brief) -->
 <html lang="en">
@@ -9901,20 +9901,6 @@ ${toolOutput}
       } finally {
         isStreaming = false;
         sendBtn.disabled = false;
-        // Defensive cleanup: remove any lingering "Planning…" skeleton
-        // overlays so the UI doesn't stay stuck on Thinking when the
-        // backend emits a context form (and never sends a
-        // Thinking-completed event for it).
-        const _ovTree = document.getElementById('planning-thinking-tree');
-        if (_ovTree) _ovTree.remove();
-        const _ovSteps = document.getElementById('planning-thinking-steps');
-        if (_ovSteps) _ovSteps.remove();
-        // If we have plan data already rendered, make sure the tree is
-        // visible (overlays can occupy the same container).
-        if (Object.keys(phaseData).length > 0) {
-          try { renderTreeView(); } catch (_e) {}
-          try { renderPlanStepDetails(); } catch (_e) {}
-        }
         setStatus('connected', 'Ready');
       }
     }
