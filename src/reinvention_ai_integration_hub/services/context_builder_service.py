@@ -487,13 +487,11 @@ Respond with ONLY one word: MATCH or NO_MATCH
                 if not sources:
                     logger.info("[CONTEXT_BUILDER] No static sources available after skip_em_sources — returning no_match")
                     return ContextBuildResult(retrieval_failed=True, retrieval_failure_reason="no_match")
-                if latest_message and not await self._matches_gen_wizard_proxy_capabilities(latest_message, tenant_config):
-                    logger.info(
-                        "[CONTEXT_BUILDER] Query outside GenWizardProxy capabilities — returning no_match: %s",
-                        latest_message[:120],
-                    )
-                    return ContextBuildResult(retrieval_failed=True, retrieval_failure_reason="no_match")
-                # GWP capability confirmed — verify tenant is entitled to this source.
+                # Scope router already confirmed S3 before calling here — skip the
+                # redundant capability re-check. The latest_message at this point may
+                # be a short confirmation reply ("yes") which would fail the capability
+                # check against task descriptions. Trust the scope decision.
+                # Verify tenant is entitled to this source.
                 if allowed_context_sources is not None and "GenWizardProxy" not in allowed_context_sources:
                     logger.warning(
                         "[CONTEXT_BUILDER] GenWizardProxy capability matched but tenant is not entitled "

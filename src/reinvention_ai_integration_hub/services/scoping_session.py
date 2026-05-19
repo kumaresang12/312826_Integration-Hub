@@ -72,6 +72,7 @@ class ScopingSession:
     conv_key: str
     bucket: ScopeBucket = ScopeBucket.S0
     locked: bool = False
+    awaiting_confirmation: bool = False  # True after first S2/S3 decision; cleared when user confirms
     qa_turns: list[tuple[str, str]] = field(default_factory=list)
     doc_content: str = ""
     routing_reason: str = ""

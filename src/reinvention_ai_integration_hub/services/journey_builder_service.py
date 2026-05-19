@@ -2017,6 +2017,19 @@ class JourneyBuilderService:
                 )
                 _skill_already_injected = False
                 if _scope_session is not None and not _scope_session.locked:
+                    _was_awaiting = _scope_session.awaiting_confirmation
+                    if _was_awaiting:
+                        # User has replied to the LLM's confirmation question.
+                        # Re-run scoping so the LLM can re-evaluate with the new message in
+                        # history — this handles both "yes, confirm" and "actually I want X
+                        # instead" correctly.  The key difference from the first turn: if the
+                        # bucket is still S2/S3 after this run, lock immediately (no second
+                        # confirmation round).
+                        _scope_session.awaiting_confirmation = False
+                        # Reset bucket to S0 so that a no-JSON response from the LLM
+                        # (Case C — clarifying question) leaves a clean S0 rather than the
+                        # stale S2/S3 from the previous turn, which would cause a false lock.
+                        _scope_session.bucket = ScopeBucket.S0
                     self._inject_passthrough_prompt(request)
                     _skill_already_injected = True
                     async for chunk in scope_router.run_scoping_turn(
@@ -2027,20 +2040,31 @@ class JourneyBuilderService:
                         product_caller=product_caller,
                     ):
                         yield chunk
-                    # Lock the session if a final bucket was determined this turn.
                     if _scope_session.bucket in (ScopeBucket.S2, ScopeBucket.S3):
-                        _scope_session.lock(
-                            _scope_session.bucket, _scope_session.routing_reason
-                        )
-                        logger.info(
-                            "[SCOPING] Session %s locked → %s; continuing to planner",
-                            _scoping_conv_id,
-                            _scope_session.bucket.value,
-                        )
-                        # Fall through — workflow creation and planning happen below.
+                        if _was_awaiting:
+                            # User confirmed (or re-confirmed after context change).
+                            # Lock immediately — no second confirmation round needed.
+                            _scope_session.lock(
+                                _scope_session.bucket, _scope_session.routing_reason
+                            )
+                            logger.info(
+                                "[SCOPING] Session %s — user confirmed %s; continuing to planner",
+                                _scoping_conv_id,
+                                _scope_session.bucket.value,
+                            )
+                            # Fall through — workflow creation and planning happen below.
+                        else:
+                            # First S2/S3 decision — LLM streamed confirmation text.
+                            # Mark session as awaiting user reply; do not lock yet.
+                            _scope_session.awaiting_confirmation = True
+                            logger.info(
+                                "[SCOPING] Session %s → %s; awaiting user confirmation",
+                                _scoping_conv_id,
+                                _scope_session.bucket.value,
+                            )
+                            return
                     else:
-                        # S0 (still gathering) or S1 (out of domain — already locked
-                        # by mark_out_of_domain). Either way: stop this turn.
+                        # S0 (still gathering) or S1 (out of domain).
                         return
                 elif _scope_session is not None and _scope_session.bucket == ScopeBucket.S1:
                     # Subsequent turn on a locked S1 session — re-run the scoping LLM so

@@ -25,7 +25,7 @@ from core.mcp_connector import MCPConnector
 from core.planning_orchestrator import AgentActivityEmitter
 from helpers.stream_response_builder import StreamResponseBuilder, stream_summarize_thinking
 from models.evaluation import EvaluationPhase
-from models.planning import WorkflowState
+from models.planning import WorkflowState, WorkflowType
 from services.evaluation_service import get_evaluation_service
 
 if TYPE_CHECKING:
@@ -270,10 +270,10 @@ class PlanningStreamHandler:
 
         async def _run_agent_matching_and_embed(plan_steps):
             """Run agent matching and return (payload_dict, hidden_comment_str)."""
-            _ns_filter = "gen_wizard_proxy" if gwp_entitled and (
-                context_result is not None
-                and getattr(context_result, "source_name", None) == "GenWizardProxy"
-            ) else None
+            # Use workflow_type as the authoritative signal for namespace selection.
+            # context_result.source_name is unreliable for GWP — it is None when
+            # the capability check returns no_match (e.g. short confirmation replies).
+            _ns_filter = "gen_wizard_proxy" if wf.workflow_type == WorkflowType.GENWIZARD_PROXY else None
             return await self._plan_parser.run_agent_matching_and_embed(
                 plan_steps=plan_steps,
                 workflow_id=wf.id,
