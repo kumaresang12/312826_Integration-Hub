@@ -46,22 +46,20 @@ def _get_execution_client() -> ExecutionServiceTemporalClient:
 # ── Generic ticket/reference ID extraction ────────────────────────────────────
 # Matches common ITSM, JIRA, Salesforce, and generic reference patterns.
 _TICKET_ID_PATTERNS = [
-    re.compile(r"\b(INC\d{5,})\b", re.IGNORECASE),           # ServiceNow: INC0010001
-    re.compile(r"\b(CHG\d{5,})\b", re.IGNORECASE),           # ServiceNow change
-    re.compile(r"\b(PRB\d{5,})\b", re.IGNORECASE),           # ServiceNow problem
-    re.compile(r"\b(RITM\d{5,})\b", re.IGNORECASE),          # ServiceNow request item
-    re.compile(r"\b([A-Z]{2,10}-\d{1,8})\b"),                # JIRA: PROJ-123
-    re.compile(r"\b(CASE\d{5,})\b", re.IGNORECASE),          # Salesforce case
-    re.compile(r"\b(CS-?\d{5,})\b", re.IGNORECASE),          # Salesforce alt
-    re.compile(r"\b(#\d{4,})\b"),                             # Generic: #12345
+    re.compile(r"\b(INC\d{5,})\b", re.IGNORECASE),  # ServiceNow: INC0010001
+    re.compile(r"\b(CHG\d{5,})\b", re.IGNORECASE),  # ServiceNow change
+    re.compile(r"\b(PRB\d{5,})\b", re.IGNORECASE),  # ServiceNow problem
+    re.compile(r"\b(RITM\d{5,})\b", re.IGNORECASE),  # ServiceNow request item
+    re.compile(r"\b([A-Z]{2,10}-\d{1,8})\b"),  # JIRA: PROJ-123
+    re.compile(r"\b(CASE\d{5,})\b", re.IGNORECASE),  # Salesforce case
+    re.compile(r"\b(CS-?\d{5,})\b", re.IGNORECASE),  # Salesforce alt
+    re.compile(r"\b(#\d{4,})\b"),  # Generic: #12345
 ]
 
 # Exclude example/placeholder patterns
 _PLACEHOLDER_HINTS = ("e.g.", "example", "for instance", "such as", "like ", "e.g ")
 
-_CONTEXT_LINE_RE = re.compile(
-    r"Context:\s*(\w+)\s*=\s*(.+?)\.?\s*$", re.MULTILINE
-)
+_CONTEXT_LINE_RE = re.compile(r"Context:\s*(\w+)\s*=\s*(.+?)\.?\s*$", re.MULTILINE)
 
 
 def _extract_ticket_ids_from_text(text: str) -> dict[str, str]:
@@ -80,7 +78,10 @@ def _extract_ticket_ids_from_text(text: str) -> dict[str, str]:
     for m in _CONTEXT_LINE_RE.finditer(text):
         key = m.group(1).strip().lower()
         value = m.group(2).strip()
-        if value and not any(h in text[max(0, m.start() - 40):m.start()].lower() for h in _PLACEHOLDER_HINTS):
+        if value and not any(
+            h in text[max(0, m.start() - 40) : m.start()].lower()
+            for h in _PLACEHOLDER_HINTS
+        ):
             results[key] = value
 
     if results:
@@ -88,12 +89,18 @@ def _extract_ticket_ids_from_text(text: str) -> dict[str, str]:
 
     # Fall back to regex patterns
     type_map = {
-        0: "incident", 1: "change", 2: "problem", 3: "request_item",
-        4: "ticket", 5: "case", 6: "case", 7: "ticket",
+        0: "incident",
+        1: "change",
+        2: "problem",
+        3: "request_item",
+        4: "ticket",
+        5: "case",
+        6: "case",
+        7: "ticket",
     }
     for idx, pattern in enumerate(_TICKET_ID_PATTERNS):
         for m in pattern.finditer(text):
-            prefix = text[max(0, m.start() - 40):m.start()].lower()
+            prefix = text[max(0, m.start() - 40) : m.start()].lower()
             if any(h in prefix for h in _PLACEHOLDER_HINTS):
                 continue
             id_type = type_map.get(idx, "ticket")
@@ -121,7 +128,11 @@ def _inject_user_context_into_steps(
         sources.append(str(state["clarification_answers"]))
     if state.get("plan"):
         # The plan markdown usually mentions the ticket in its narrative
-        plan_text = state["plan"] if isinstance(state["plan"], str) else json.dumps(state["plan"])
+        plan_text = (
+            state["plan"]
+            if isinstance(state["plan"], str)
+            else json.dumps(state["plan"])
+        )
         sources.append(plan_text[:3000])  # First 3k chars is enough
 
     extracted: dict[str, str] = {}
@@ -142,7 +153,9 @@ def _inject_user_context_into_steps(
     for step in steps:
         desc = step.get("description") or ""
         if "Context:" not in desc:
-            step["description"] = (desc.rstrip() + context_line) if desc else context_line.strip()
+            step["description"] = (
+                (desc.rstrip() + context_line) if desc else context_line.strip()
+            )
 
     if extracted:
         logger.info(
@@ -176,17 +189,21 @@ async def execute_journey_stream(
         state = await store.get_journey_state(tenant_id, journey_id)
         current_status = state.get("status", "")
         if current_status == "COMPLETE":
-            raise HTTPException(
-                status_code=409,
-                detail=f"Journey {journey_id} is fully completed. "
-                "No further execution allowed.",
+            # Rerun: transition COMPLETE → APPROVED, clear results based on scope
+            rerun_step_ids = request.step_ids if request else None
+            rerun_phase_ids = request.phase_ids if request else None
+            await store.rerun_journey(
+                tenant_id=tenant_id,
+                journey_id=journey_id,
+                step_ids=rerun_step_ids,
+                phase_ids=rerun_phase_ids,
             )
-        if current_status == "running":
+        elif current_status == "running":
             raise HTTPException(
                 status_code=409,
                 detail=f"Journey {journey_id} is already running.",
             )
-        if current_status not in ("APPROVED",):
+        elif current_status not in ("APPROVED",):
             raise HTTPException(
                 status_code=409,
                 detail=f"Journey {journey_id} is in '{current_status}' state. "
@@ -275,19 +292,25 @@ async def execute_journey_stream(
             while True:
                 await asyncio.sleep(2)
 
-                events = await client.query_execution_events(exec_workflow_id, run_id=exec_run_id)
+                events = await client.query_execution_events(
+                    exec_workflow_id, run_id=exec_run_id
+                )
                 new_events = events[seen_events:]
                 for event in new_events:
                     sse_str = _format_event(event, tenant_id)
                     yield sse_str
                 seen_events = len(events)
 
-                status = await client.query_execution_status(exec_workflow_id, run_id=exec_run_id)
+                status = await client.query_execution_status(
+                    exec_workflow_id, run_id=exec_run_id
+                )
                 current_status = status.get("status", "running")
 
                 if current_status in terminal_states:
                     # Final poll to catch any remaining events
-                    final_events = await client.query_execution_events(exec_workflow_id, run_id=exec_run_id)
+                    final_events = await client.query_execution_events(
+                        exec_workflow_id, run_id=exec_run_id
+                    )
                     for event in final_events[seen_events:]:
                         sse_str = _format_event(event, tenant_id)
                         yield sse_str

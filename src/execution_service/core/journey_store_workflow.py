@@ -309,6 +309,75 @@ class JourneyStoreWorkflow:
             )
 
     @workflow.signal
+    async def rerun(self, data: dict[str, Any]) -> None:
+        """Rerun signal — transition COMPLETE → APPROVED for re-execution.
+
+        Clears step results based on the scope of the rerun:
+        - If ``step_ids`` provided: clear only those step results.
+        - If ``phase_ids`` provided: clear step results belonging to those phases.
+        - If neither provided: clear ALL step results (full rerun).
+
+        Increments ``rerun_count`` in journey metadata for audit trail.
+        """
+        if self._status != _STATUS_COMPLETE:
+            workflow.logger.warning(
+                f"rerun signal called in status={self._status}, expected COMPLETE — ignoring"
+            )
+            return
+
+        step_ids: list[str] | None = data.get("step_ids")
+        phase_ids: list[str] | None = data.get("phase_ids")
+
+        # Determine which step results to clear
+        if step_ids:
+            for sid in step_ids:
+                self._step_results.pop(sid, None)
+            workflow.logger.info(
+                f"Rerun: cleared {len(step_ids)} step result(s) by step_ids"
+            )
+        elif phase_ids:
+            # Resolve step_ids belonging to the requested phases from the plan
+            steps_to_clear: list[str] = []
+            if self._plan:
+                plan_phases = self._plan.get("phases", [])
+                for phase in plan_phases:
+                    if phase.get("phase_id") in phase_ids:
+                        for step in phase.get("steps", []):
+                            sid = step.get("step_id")
+                            if sid:
+                                steps_to_clear.append(sid)
+            for sid in steps_to_clear:
+                self._step_results.pop(sid, None)
+            workflow.logger.info(
+                f"Rerun: cleared {len(steps_to_clear)} step result(s) "
+                f"for phase_ids={phase_ids}"
+            )
+        else:
+            # Full rerun — clear all step results
+            self._step_results.clear()
+            workflow.logger.info("Rerun: cleared ALL step results (full rerun)")
+
+        # Reset execution counters
+        self._steps_completed = 0
+        self._steps_failed = 0
+        self._steps_skipped = 0
+        self._current_step = None
+        self._execution_workflow_id = None
+
+        # Increment rerun_count in payload metadata for audit trail
+        if "metadata" not in self._payload:
+            self._payload["metadata"] = {}
+        rerun_count = self._payload["metadata"].get("rerun_count", 0) + 1
+        self._payload["metadata"]["rerun_count"] = rerun_count
+
+        # Transition to APPROVED
+        self._status = _STATUS_APPROVED
+        self._updated_at = workflow.now().isoformat()
+        workflow.logger.info(
+            f"Rerun: transitioned COMPLETE → APPROVED " f"(rerun_count={rerun_count})"
+        )
+
+    @workflow.signal
     async def update_execution_state(self, state: dict[str, Any]) -> None:
         """
         Update execution progress from the execution workflow.
