@@ -7,7 +7,9 @@ queries) out of the shared services/temporal_service base class.
 """
 
 import logging
+import os
 import uuid
+from datetime import timedelta
 from typing import Any
 
 from services.temporal_service.client import TemporalClientWrapper
@@ -89,11 +91,15 @@ class ExecutorTemporalClient(TemporalClientWrapper):
         )
 
         # Start the workflow (non-blocking)
+        _wf_timeout_secs = int(
+            os.getenv("EXECUTOR_WORKFLOW_EXECUTION_TIMEOUT_SECONDS", "90000")
+        )
         handle = await client.start_workflow(
             JourneyExecutionWorkflow.run,
             args=[plan_dict, tenant_id, execution_id, step_selection],
             id=workflow_id,
             task_queue=task_queue,
+            execution_timeout=timedelta(seconds=_wf_timeout_secs),
             # Note: search_attributes require pre-registration in Temporal namespace
             # To enable: tctl search-attribute create --name tenant_id --type Keyword
             # search_attributes={"tenant_id": [tenant_id]},

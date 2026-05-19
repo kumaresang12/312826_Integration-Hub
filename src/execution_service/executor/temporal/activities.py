@@ -56,27 +56,40 @@ from execution_service.repositories.tenant_config_repository import (
 )  # noqa: E402
 
 # ── Temporal client used exclusively for per-tool result signals ─────────
-# Created lazily (first use) and reused across calls on the same host.
-_signal_client_cache: dict[str, Any] = {}
+# Reuses the shared connection from app.py. Falls back to creating a new
+# connection only if the shared client is unavailable (should not happen in
+# normal operation).
+_fallback_signal_client: Any = None
 
 
 async def _get_or_create_signal_client():
-    """Return a cached Temporal SDK client for per-tool result signalling."""
-    from temporalio.client import (
-        Client as _TClient,
-    )  # local import to avoid sandbox issues
+    """Return the shared Temporal SDK client for per-tool result signalling."""
+    from execution_service.app import get_shared_temporal_sdk_client
+
+    shared = get_shared_temporal_sdk_client()
+    if shared is not None:
+        return shared
+
+    # Fallback: create a dedicated connection (should rarely happen)
+    global _fallback_signal_client
+    if _fallback_signal_client is not None:
+        return _fallback_signal_client
+
+    from temporalio.client import Client as _TClient
 
     url = os.getenv("EXECUTOR_TEMPORAL_ADDRESS", "localhost:7233")
     namespace = os.getenv(
         "EXECUTION_TEMPORAL_NAMESPACE",
         os.getenv("EXECUTOR_TEMPORAL_NAMESPACE", "default"),
     )
-    cache_key = f"{url}:{namespace}"
-    if cache_key not in _signal_client_cache:
-        _signal_client_cache[cache_key] = await _TClient.connect(
-            url, namespace=namespace
-        )
-    return _signal_client_cache[cache_key]
+    logger.warning(
+        "[ACTIVITIES] Shared Temporal client unavailable — creating fallback "
+        "connection to %s (namespace=%s)",
+        url,
+        namespace,
+    )
+    _fallback_signal_client = await _TClient.connect(url, namespace=namespace)
+    return _fallback_signal_client
 
 
 def _resolve_agent_from_metadata(step: NormalizedStep) -> ResolvedAgent:

@@ -7,7 +7,9 @@ Uses the ``execution`` namespace for clean isolation from JB planning workflows.
 """
 
 import logging
+import os
 import uuid
+from datetime import timedelta
 from typing import Any
 
 from services.temporal_service.client import TemporalClientWrapper
@@ -211,6 +213,39 @@ class ExecutionServiceTemporalClient(TemporalClientWrapper):
 
         return None
 
+    async def get_all_step_results(
+        self,
+        tenant_id: str,
+        journey_id: str,
+    ) -> dict[str, dict[str, Any]]:
+        """Return all step results for a journey (execution wf first, falls back to store)."""
+        from execution_service.executor.temporal.workflow import (
+            JourneyExecutionWorkflow,
+        )
+
+        client = self._get_client()
+
+        exec_workflow_id = self._execution_workflow_id(tenant_id, journey_id)
+        try:
+            handle = client.get_workflow_handle(exec_workflow_id)
+            results = await handle.query(JourneyExecutionWorkflow.get_step_results)
+            if results:
+                return results
+        except Exception as e:
+            logger.debug(
+                f"Execution workflow step-results query failed for {exec_workflow_id}: {e}"
+            )
+
+        store_workflow_id = self._journey_workflow_id(tenant_id, journey_id)
+        try:
+            handle = client.get_workflow_handle(store_workflow_id)
+            return await handle.query(JourneyStoreWorkflow.get_step_result)
+        except Exception as e:
+            logger.warning(
+                f"Failed to query all step results for {store_workflow_id}: {e}"
+            )
+            return {}
+
     # ── Execution Workflow Operations ─────────────────────────────────
 
     async def start_execution(
@@ -265,6 +300,9 @@ class ExecutionServiceTemporalClient(TemporalClientWrapper):
             f"{len(prior_step_results)} steps ({list(prior_step_results.keys())})"
         )
 
+        _wf_timeout_secs = int(
+            os.getenv("EXECUTOR_WORKFLOW_EXECUTION_TIMEOUT_SECONDS", "90000")
+        )
         exec_handle = await client.start_workflow(
             JourneyExecutionWorkflow.run,
             args=[
@@ -279,6 +317,7 @@ class ExecutionServiceTemporalClient(TemporalClientWrapper):
             task_queue=task_queue,
             id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE,
             id_conflict_policy=WorkflowIDConflictPolicy.TERMINATE_EXISTING,
+            execution_timeout=timedelta(seconds=_wf_timeout_secs),
         )
         exec_run_id = exec_handle.run_id
 
@@ -328,6 +367,38 @@ class ExecutionServiceTemporalClient(TemporalClientWrapper):
         except Exception as e:
             logger.warning(f"Failed to query status for {workflow_id}: {e}")
             return {"status": "unknown", "error": str(e)}
+
+    async def query_execution_step_results(
+        self, workflow_id: str, run_id: str | None = None
+    ) -> dict[str, dict[str, Any]]:
+        """Query execution workflow for live step results."""
+        from execution_service.executor.temporal.workflow import (
+            JourneyExecutionWorkflow,
+        )
+
+        client = self._get_client()
+        handle = client.get_workflow_handle(workflow_id, run_id=run_id)
+        try:
+            return await handle.query(JourneyExecutionWorkflow.get_step_results)
+        except Exception as e:
+            logger.warning(f"Failed to query step results for {workflow_id}: {e}")
+            return {}
+
+    async def query_execution_plan_steps(
+        self, workflow_id: str, run_id: str | None = None
+    ) -> list[dict[str, Any]]:
+        """Query execution workflow for original NormalizedStep dicts with phase metadata."""
+        from execution_service.executor.temporal.workflow import (
+            JourneyExecutionWorkflow,
+        )
+
+        client = self._get_client()
+        handle = client.get_workflow_handle(workflow_id, run_id=run_id)
+        try:
+            return await handle.query(JourneyExecutionWorkflow.get_plan_steps)
+        except Exception as e:
+            logger.warning(f"Failed to query plan steps for {workflow_id}: {e}")
+            return []
 
     async def send_step_approval(
         self,
@@ -588,3 +659,31 @@ class ExecutionServiceTemporalClient(TemporalClientWrapper):
         handle = client.get_workflow_handle(workflow_id)
         await handle.signal(JourneyStoreWorkflow.revert_to_approved)
         logger.info(f"Reverted to APPROVED for journey: {workflow_id}")
+
+    async def rerun_journey(
+        self,
+        tenant_id: str,
+        journey_id: str,
+        step_ids: list[str] | None = None,
+        phase_ids: list[str] | None = None,
+    ) -> None:
+        """Signal JourneyStoreWorkflow to transition COMPLETE → APPROVED for rerun.
+
+        Clears step results based on scope:
+        - step_ids: clear only those steps
+        - phase_ids: clear steps belonging to those phases
+        - neither: clear all step results (full rerun)
+        """
+        client = self._get_client()
+        workflow_id = self._journey_workflow_id(tenant_id, journey_id)
+        handle = client.get_workflow_handle(workflow_id)
+        data: dict[str, Any] = {}
+        if step_ids:
+            data["step_ids"] = step_ids
+        if phase_ids:
+            data["phase_ids"] = phase_ids
+        await handle.signal(JourneyStoreWorkflow.rerun, data)
+        logger.info(
+            f"Rerun signal sent for journey: {workflow_id} "
+            f"(step_ids={step_ids}, phase_ids={phase_ids})"
+        )

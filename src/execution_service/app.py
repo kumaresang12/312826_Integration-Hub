@@ -16,6 +16,7 @@ import os
 
 from fastapi import APIRouter
 
+from execution_service.routers.context import router as context_router
 from execution_service.routers.execute import router as execute_router
 from execution_service.routers.execute import set_execution_client
 from execution_service.routers.health import router as health_router
@@ -32,6 +33,17 @@ _execution_temporal_client = None
 _execution_worker = None
 
 
+def get_shared_temporal_sdk_client():
+    """Return the raw Temporal SDK Client from the shared singleton.
+
+    Used by activities to signal workflows without creating a separate connection.
+    Returns None if the execution service has not been bootstrapped yet.
+    """
+    if _execution_temporal_client is None:
+        return None
+    return _execution_temporal_client._get_client()
+
+
 def get_all_routers() -> list[APIRouter]:
     """Return all execution service routers for mounting in the main app."""
     return [
@@ -42,6 +54,7 @@ def get_all_routers() -> list[APIRouter]:
         stream_router,
         input_router,
         planning_router,
+        context_router,
     ]
 
 

@@ -129,20 +129,54 @@ class DocumentProcessor:
         {
             "name": "itsm_engineering",
             "description": (
-                "ITSM / Incident Management skill. Use when the user wants to "
-                "resolve, fix, investigate, or remediate a ServiceNow incident, "
-                "ITSM ticket, production bug, outage, Jira issue, or any "
-                "IT service management task. Also covers change requests, "
-                "hotfixes, severity/priority-based issues, and code fixes for tickets."
+                "ITSM / Incident Management JOURNEY CREATION skill. "
+                "This is a JOURNEY-ONLY skill — it builds a remediation "
+                "workflow for a specific production issue. It does NOT "
+                "answer questions, list data, or report on tickets. "
+                "Use ONLY when the user is explicitly requesting an ACTION "
+                "to be taken: FIX, RESOLVE, ADDRESS, REMEDIATE, TRIAGE, "
+                "INVESTIGATE, or IMPLEMENT a hotfix/change for a specific "
+                "ServiceNow incident, ITSM ticket, production bug, outage, "
+                "or Jira issue. "
+                "Required signals: an action verb (fix / resolve / address / "
+                "remediate / triage / investigate / implement hotfix) combined "
+                "with a concrete incident or ticket reference. "
+                "Examples that DO match: 'fix the SEV-1 incident', "
+                "'resolve ticket INC123', 'implement a hotfix for the outage', "
+                "'address the production bug', 'remediate the ServiceNow "
+                "incident'."
             ),
             "pinned_agent": "itsm-orchestrator-001",
         },
-        # ── Add future skills below ──────────────────────────────────────
-        # {
-        #     "name": "brd_engineering",
-        #     "description": "Business Requirements Document skill. Use when ...",
-        #     "pinned_agent": "brd-agent-001",
-        # },
+        {
+            "name": "ump_journey_builder",
+            "description": (
+                "UMP product launch and market research skill. Use for product strategy, "
+                "market sizing, competitor benchmarking, consumer insights, and go-to-market "
+                "planning requests such as Swiggy-like product launches and insight generation."
+            ),
+            "pinned_agent": "",
+        },
+        {
+            "name": "nond_journey_builder",
+            "description": (
+                "Forward engineering and delivery skill. Use when user provides BRD/business "
+                "requirements and asks to design, build, deploy, migrate, operate, or modernize "
+                "applications and cloud/data platforms end-to-end."
+            ),
+            "pinned_agent": "",
+        },
+        {
+            "name": "ask_mode",
+            "description": (
+                "Enterprise Knowledge Q&A skill. Use when the user is asking a question, "
+                "seeking information, requesting explanations, or looking for answers from "
+                "enterprise knowledge — NOT requesting a journey plan, execution, or workflow. "
+                "Examples: 'what is...', 'explain...', 'how does X work', 'tell me about...', "
+                "'summarize the document', 'what are the best practices for...'"
+            ),
+            "pinned_agent": "",
+        },
     ]
 
     @classmethod
@@ -158,6 +192,58 @@ class DocumentProcessor:
             for s in cls._SKILL_REGISTRY
             if s.get("pinned_agent")
         }
+
+    def _keyword_skill_match(self, text: str) -> str | None:
+        """Return a deterministic skill match only for ITSM (high-signal).
+
+        ITSM is a journey-creation flow only. Match exclusively on action
+        phrases that combine a remediation verb (fix/resolve/address/
+        remediate/triage/investigate/implement-hotfix) with a ticket or
+        incident target. Bare nouns ("ticket", "incident", "servicenow",
+        "jira", "outage") are intentionally NOT matched here because they
+        also appear in ask-mode questions like "provide details of the
+        tickets..." or "how many incidents...".
+
+        Journey building skills (ump/nond) are routed non-deterministically
+        via the LLM classifier to allow flexible intent interpretation.
+        """
+        _t = (text or "").lower()
+        if not _t:
+            return None
+
+        itsm_action_phrases = (
+            "fix incident", "fix the incident",
+            "fix ticket", "fix the ticket",
+            "fix servicenow", "fix the servicenow",
+            "fix jira", "fix the jira",
+            "fix outage", "fix the outage",
+            "fix production bug", "fix the production bug",
+            "resolve incident", "resolve the incident",
+            "resolve ticket", "resolve the ticket",
+            "resolve servicenow", "resolve the servicenow",
+            "resolve jira", "resolve the jira",
+            "resolve outage", "resolve the outage",
+            "address incident", "address the incident",
+            "address ticket", "address the ticket",
+            "address outage", "address the outage",
+            "remediate incident", "remediate the incident",
+            "remediate ticket", "remediate the ticket",
+            "remediate outage", "remediate the outage",
+            "triage incident", "triage the incident",
+            "triage ticket", "triage the ticket",
+            "investigate incident", "investigate the incident",
+            "investigate ticket", "investigate the ticket",
+            "investigate outage", "investigate the outage",
+            "implement hotfix", "deploy hotfix", "apply hotfix",
+            "implement a hotfix", "deploy a hotfix", "apply a hotfix",
+            "sev-1", "sev-2", "sev-3",
+            "sev1 incident", "sev2 incident", "sev3 incident",
+            "p1 incident", "p2 incident", "p3 incident",
+        )
+
+        if any(p in _t for p in itsm_action_phrases):
+            return "itsm_engineering"
+        return None
 
     async def detect_skill_for_request(
         self,
@@ -200,6 +286,14 @@ class DocumentProcessor:
 
         if not text.strip():
             return None
+
+        keyword_skill = self._keyword_skill_match(text)
+        if keyword_skill:
+            logger.info(
+                "[SKILL_ROUTING] Keyword matched specialized skill: %s",
+                keyword_skill,
+            )
+            return keyword_skill
 
         # Build skills list for classifier prompt
         skills_list = "\n".join(
@@ -325,15 +419,17 @@ class DocumentProcessor:
         active_skill = getattr(request, "active_skill", None)
         if active_skill:
             prompt_content = ClaudeSkillLoader.load_skill(active_skill)
+            # Generated by GitHub Copilot
             logger.info(
-                "[SKILL_ROUTING] Loaded specialized skill '%s' - %d characters",
+                "🧩 [SKILL_ROUTING] Loaded specialized skill '%s' - %d characters",
                 active_skill,
                 len(prompt_content),
             )
         else:
             prompt_content = load_journey_builder_skill(mode=journey_mode)
+            # Generated by GitHub Copilot
             logger.info(
-                "Loaded Journey Builder skill in '%s' mode - %d characters",
+                "🧩 Loaded Journey Builder skill in '%s' mode - %d characters",
                 journey_mode,
                 len(prompt_content),
             )

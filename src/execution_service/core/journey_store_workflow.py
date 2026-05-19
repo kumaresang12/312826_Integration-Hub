@@ -35,6 +35,8 @@ Namespace: ``execution``
 from __future__ import annotations
 
 import asyncio
+import os
+from datetime import timedelta
 from typing import Any
 
 from temporalio import workflow
@@ -49,6 +51,10 @@ _STATUS_THINKING = "THINKING"
 _STATUS_PLAN_READY = "PLAN_READY"
 _STATUS_APPROVED = "APPROVED"
 _STATUS_COMPLETE = "COMPLETE"
+
+# Idle TTL read at module level (outside workflow sandbox) to avoid
+# Temporal's deterministic sandbox restriction on os.getenv.
+_DEFAULT_IDLE_TTL_HOURS = int(os.getenv("JOURNEY_STORE_IDLE_TTL_HOURS", "168"))
 
 
 def _external_journey_id() -> str:
@@ -100,6 +106,10 @@ class JourneyStoreWorkflow:
         self._awaiting_selection: bool = False
         self._awaiting_approval_for: str | None = None
 
+        # Idle TTL: auto-expire if no signal received within this window.
+        # Read from module-level constant; default 7 days (168 hours).
+        self._idle_ttl_hours: int = _DEFAULT_IDLE_TTL_HOURS
+
     @workflow.run
     async def run(
         self,
@@ -122,11 +132,33 @@ class JourneyStoreWorkflow:
             f"Journey store started: journey={journey_id}, tenant={tenant_id}"
         )
 
-        # Wait until terminal state — only COMPLETE and cancelled are truly terminal.
-        # Partial / failed executions revert to APPROVED for re-execution.
-        await workflow.wait_condition(
-            lambda: self._status in ("cancelled", _STATUS_COMPLETE)
-        )
+        # Wait until terminal state with a rolling idle TTL.
+        # If no signal updates _updated_at within the TTL window the
+        # journey is considered abandoned and auto-expires.
+        _last_seen_updated = self._updated_at
+        while True:
+            try:
+                await workflow.wait_condition(
+                    lambda: self._status in ("cancelled", _STATUS_COMPLETE),
+                    timeout=timedelta(hours=self._idle_ttl_hours),
+                )
+                break  # Terminal state reached normally
+            except TimeoutError:
+                if self._updated_at == _last_seen_updated:
+                    # No activity since last check — auto-expire
+                    self._status = "cancelled"
+                    self._cancelled = True
+                    workflow.logger.warning(
+                        f"Journey {journey_id} idle for {self._idle_ttl_hours}h "
+                        f"with no signals — auto-expired"
+                    )
+                    break
+                # There was activity — reset and keep waiting
+                _last_seen_updated = self._updated_at
+                workflow.logger.info(
+                    f"Journey {journey_id} idle TTL check passed — "
+                    f"activity detected, resetting timer"
+                )
 
         workflow.logger.info(
             f"Journey store completed: journey={journey_id}, status={self._status}"
@@ -275,6 +307,75 @@ class JourneyStoreWorkflow:
             workflow.logger.warning(
                 f"revert_to_approved called in status={self._status} — ignoring"
             )
+
+    @workflow.signal
+    async def rerun(self, data: dict[str, Any]) -> None:
+        """Rerun signal — transition COMPLETE → APPROVED for re-execution.
+
+        Clears step results based on the scope of the rerun:
+        - If ``step_ids`` provided: clear only those step results.
+        - If ``phase_ids`` provided: clear step results belonging to those phases.
+        - If neither provided: clear ALL step results (full rerun).
+
+        Increments ``rerun_count`` in journey metadata for audit trail.
+        """
+        if self._status != _STATUS_COMPLETE:
+            workflow.logger.warning(
+                f"rerun signal called in status={self._status}, expected COMPLETE — ignoring"
+            )
+            return
+
+        step_ids: list[str] | None = data.get("step_ids")
+        phase_ids: list[str] | None = data.get("phase_ids")
+
+        # Determine which step results to clear
+        if step_ids:
+            for sid in step_ids:
+                self._step_results.pop(sid, None)
+            workflow.logger.info(
+                f"Rerun: cleared {len(step_ids)} step result(s) by step_ids"
+            )
+        elif phase_ids:
+            # Resolve step_ids belonging to the requested phases from the plan
+            steps_to_clear: list[str] = []
+            if self._plan:
+                plan_phases = self._plan.get("phases", [])
+                for phase in plan_phases:
+                    if phase.get("phase_id") in phase_ids:
+                        for step in phase.get("steps", []):
+                            sid = step.get("step_id")
+                            if sid:
+                                steps_to_clear.append(sid)
+            for sid in steps_to_clear:
+                self._step_results.pop(sid, None)
+            workflow.logger.info(
+                f"Rerun: cleared {len(steps_to_clear)} step result(s) "
+                f"for phase_ids={phase_ids}"
+            )
+        else:
+            # Full rerun — clear all step results
+            self._step_results.clear()
+            workflow.logger.info("Rerun: cleared ALL step results (full rerun)")
+
+        # Reset execution counters
+        self._steps_completed = 0
+        self._steps_failed = 0
+        self._steps_skipped = 0
+        self._current_step = None
+        self._execution_workflow_id = None
+
+        # Increment rerun_count in payload metadata for audit trail
+        if "metadata" not in self._payload:
+            self._payload["metadata"] = {}
+        rerun_count = self._payload["metadata"].get("rerun_count", 0) + 1
+        self._payload["metadata"]["rerun_count"] = rerun_count
+
+        # Transition to APPROVED
+        self._status = _STATUS_APPROVED
+        self._updated_at = workflow.now().isoformat()
+        workflow.logger.info(
+            f"Rerun: transitioned COMPLETE → APPROVED " f"(rerun_count={rerun_count})"
+        )
 
     @workflow.signal
     async def update_execution_state(self, state: dict[str, Any]) -> None:

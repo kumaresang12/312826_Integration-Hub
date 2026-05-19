@@ -635,7 +635,10 @@ class ContextBuilderService:
                 sources, search_query, em_token, transaction_id, product_caller
             )
         else:
-            results = await self._retrieve_priority(
+            # Ask-mode priority with knowledge-gap fallback:
+            # Try sources in priority order. If a Method1 source returns chunks
+            # but no llm_response (knowledge gap), skip it and try the next source.
+            results = await self._retrieve_ask_mode_priority(
                 sources, search_query, em_token, transaction_id, product_caller
             )
 
@@ -643,16 +646,16 @@ class ContextBuilderService:
             logger.info("[ASK_MODE] No context retrieved from any source")
             return AskModeResult(search_attempted=True)
 
-        # For Method1 sources: the synthesized llm_response IS the answer signal.
-        # A 200 response that returns chunks but no llm_response means Method1
-        # could not produce a useful answer — treat it as a knowledge gap so
-        # the caller can offer the AI-generated answer option.
+        # For sources with llm_response: check if it indicates a knowledge gap.
+        # A response that says "insufficient information" means the source
+        # could not produce a useful answer — filter it out so the caller
+        # can offer the AI-generated answer option.
         _useful_results: list[RetrievedContext] = []
         for _r in results:
-            if _r.method_one_retrieval and not _r.llm_response:
+            if _r.llm_response and self._is_knowledge_gap_response(_r.llm_response):
                 logger.info(
-                    "[ASK_MODE] Method1 source '%s' returned 200 but no llm_response "
-                    "— treating as no answer (knowledge gap)",
+                    "[ASK_MODE] source '%s' returned a knowledge-gap response "
+                    "— treating as no answer",
                     _r.source_name,
                 )
             else:
@@ -660,7 +663,7 @@ class ContextBuilderService:
 
         if not _useful_results:
             logger.info(
-                "[ASK_MODE] All Method1 sources returned no synthesized answer — knowledge gap"
+                "[ASK_MODE] All sources returned knowledge-gap responses — no useful context"
             )
             return AskModeResult(search_attempted=True)
 
@@ -698,6 +701,51 @@ class ContextBuilderService:
                     parts.append(trimmed)
                     chars_used += len(trimmed)
                 total_chunks += len(result.chunks)
+                if result.entities:
+                    all_raw_entities.extend(result.entities)
+
+            # --- Non-method1 with llm_response: primary answer + all chunks ---
+            elif result.llm_response:
+                # Use EM-synthesized llm_response as primary context
+                parts.append("[Synthesized Answer]")
+                chars_used += len("[Synthesized Answer]")
+                trimmed = result.llm_response.strip()[: char_budget - chars_used]
+                if trimmed:
+                    parts.append(trimmed)
+                    chars_used += len(trimmed)
+
+                # Append ALL returned chunks as supporting evidence
+                if result.chunks and chars_used < char_budget:
+                    parts.append("\n[Supporting Evidence]")
+                    chars_used += len("\n[Supporting Evidence]")
+                    for chunk in result.chunks:
+                        if chars_used >= char_budget:
+                            break
+                        total_chunks += 1
+
+                        sim = chunk.get("similarity_percentage") or chunk.get(
+                            "cosine_similarity"
+                        )
+                        if sim is not None:
+                            try:
+                                sim_val = float(sim)
+                                if sim_val <= 1.0:
+                                    sim_val *= 100
+                                all_similarities.append(sim_val)
+                            except (ValueError, TypeError):
+                                pass
+
+                        text = (
+                            chunk.get("chunk_text")
+                            or chunk.get("text")
+                            or chunk.get("content")
+                            or ""
+                        )
+                        if text:
+                            trimmed = text.strip()[: char_budget - chars_used]
+                            parts.append(trimmed)
+                            chars_used += len(trimmed)
+
                 if result.entities:
                     all_raw_entities.extend(result.entities)
 
@@ -768,15 +816,26 @@ class ContextBuilderService:
         # Normalize raw entities into typed components for Canvas
         normalized_entities = self._normalize_entities(all_raw_entities)
 
+        # Resolve per-source skill: use the skill from the highest-priority
+        # source that actually contributed context to this result.
+        _resolved_skill: str | None = None
+        _source_skill_map = {s.name: s.skill for s in sources if s.skill}
+        for _sn in source_names:
+            if _sn in _source_skill_map:
+                _resolved_skill = _source_skill_map[_sn]
+                break
+
         logger.info(
             "[ASK_MODE] Context ready — %d source(s), %d chunks, %d entities, "
-            "%d chars, avg_similarity=%.1f%%, max_similarity=%.1f%%",
+            "%d chars, avg_similarity=%.1f%%, max_similarity=%.1f%%, "
+            "resolved_skill=%s",
             len(results),
             total_chunks,
             len(all_raw_entities),
             len(formatted),
             avg_sim,
             max_sim,
+            _resolved_skill,
         )
         return AskModeResult(
             formatted_context=formatted,
@@ -787,6 +846,7 @@ class ContextBuilderService:
             total_chunks=total_chunks,
             source_names=source_names,
             entities=normalized_entities,
+            resolved_skill=_resolved_skill,
         )
 
     # -- conversational message detection ------------------------------------
@@ -1132,6 +1192,19 @@ class ContextBuilderService:
             else ""
         )
 
+        # Instruction for vague/insufficient context detection
+        _vagueness_instruction = (
+            "IMPORTANT: Return 'INSUFFICIENT_CONTEXT' ONLY when the conversation is truly "
+            "vague — i.e., the user sent ONLY a greeting (hi, hello), a single generic "
+            "word (cloud, support, help), or a question with NO actionable specifics at all.\n"
+            "Do NOT return INSUFFICIENT_CONTEXT if the user has stated:\n"
+            "  - A clear ACTION (build, migrate, manage, monitor, create, design, implement, etc.)\n"
+            "  - A clear DOMAIN or TECHNOLOGY (cloud infrastructure, servers, network, AI, etc.)\n"
+            "  - A clear SCOPE or GOAL (ongoing basis, modernize, automate, optimize, etc.)\n"
+            "If ANY of the above are present, extract a search query from what is given. "
+            "Only return 'INSUFFICIENT_CONTEXT' for genuinely empty/vague messages.\n\n"
+        )
+
         if _doc_hint:
             _doc_sources = " + ".join(
                 (["chat-uploaded"] if _chat_doc_hint else [])
@@ -1148,6 +1221,7 @@ class ContextBuilderService:
                 "You are helping identify the primary enterprise transformation objective "
                 "from a conversation between a user and an AI assistant.\n\n"
                 f"{_client_name_rule}"
+                f"{_vagueness_instruction}"
                 "The user has provided document(s). Use the document excerpt(s) below PLUS "
                 "the conversation to extract the user's core enterprise transformation "
                 "goal as a concise semantic search query of 10-20 words. "
@@ -1162,6 +1236,7 @@ class ContextBuilderService:
                 "You are helping identify the primary enterprise transformation objective "
                 "from a conversation between a user and an AI assistant.\n\n"
                 f"{_client_name_rule}"
+                f"{_vagueness_instruction}"
                 "Based on the full conversation below, extract the user's core enterprise "
                 "transformation goal as a concise semantic search query of 10-20 words. "
                 "Focus on the business domain, technology, and transformation type. "
@@ -1174,6 +1249,8 @@ class ContextBuilderService:
         # Reject meta-statements the LLM returns when it can't find intent
         _rejection_phrases = (
             "insufficient information",
+            "insufficient_context",
+            "insufficient context",
             "cannot determine",
             "unable to determine",
             "not enough information",
@@ -1187,10 +1264,21 @@ class ContextBuilderService:
             )
             return result[:1000]
 
+        # Content-based rejection: LLM explicitly determined the user's intent
+        # is too vague for a meaningful search query. Return empty to skip EM
+        # retrieval — the main LLM will ask for clarification instead.
+        if result:
+            logger.info(
+                "[CONTEXT_BUILDER] LLM determined intent is insufficient for EM query "
+                "— skipping retrieval (response='%s')",
+                result[:80],
+            )
+            return ""
+
+        # Technical failure (LLM returned nothing) — use fallback
         logger.warning(
-            "[CONTEXT_BUILDER] LLM query resolution failed or returned meta-statement "
-            "('%s...') — falling back to first user message",
-            result[:60] if result else "",
+            "[CONTEXT_BUILDER] LLM query resolution returned empty — "
+            "falling back to first user message",
         )
         return fallback_query or ""
 
@@ -1469,7 +1557,24 @@ class ContextBuilderService:
             enterprise_memory=pc_cfg.enterprise_memory,
         )
 
-        search_query = await self._resolve_search_query(messages, tenant_config)
+        # For chat document retrieval the EM search is scoped by ingestion_id
+        # (i.e., we are retrieving chunks from a SPECIFIC uploaded document).
+        # A full LLM-resolved search query is unnecessary and expensive here —
+        # use the raw user message text directly. If the user message is too
+        # short or absent, fall back to a generic extraction query.
+        search_query = self._build_search_query(messages)
+        if not search_query:
+            search_query = "extract key information from the uploaded document"
+            logger.info(
+                "[CHAT_CONTEXT] No user text for query — using generic fallback "
+                "for ingestion-scoped retrieval"
+            )
+        else:
+            logger.info(
+                "[CHAT_CONTEXT] Using raw user message as search query (no LLM "
+                "resolution needed for ingestion-scoped retrieval): %s",
+                search_query[:120],
+            )
         em_token = self._exchange_token(subject_token, [source])
 
         ingestion_ids = [doc.ingestion_id for doc in chat_context.documents]
@@ -1597,6 +1702,14 @@ class ContextBuilderService:
             or project_context.project_name
             or await self._resolve_search_query(messages)
         )
+        # Safety net: EM API rejects empty queries. Since we have ingestion_ids,
+        # use a generic extraction query as last resort.
+        if not search_query:
+            search_query = "extract key information from the project document"
+            logger.info(
+                "[PROJECT_CONTEXT] Search query was empty — using generic fallback "
+                "for ingestion-scoped retrieval"
+            )
 
         em_token = self._exchange_token(subject_token, [source])
 
@@ -1705,6 +1818,128 @@ class ContextBuilderService:
             if result and result.chunks:
                 return [result]
         return []
+
+    async def _retrieve_ask_mode_priority(
+        self,
+        sources: list[ContextSourceConfig],
+        query: str,
+        token: str | None,
+        transaction_id: str | None,
+        product_caller: str | None,
+    ) -> list[RetrievedContext]:
+        """Ask-mode priority with knowledge-gap fallback.
+
+        Like ``_retrieve_priority``, sources are tried in priority order and
+        the first successful result is returned.  Fallback logic:
+
+        - If ``llm_response`` is present: check if it indicates insufficient
+          information (knowledge gap). If yes, skip this source and try next.
+        - If ``llm_response`` is absent or empty: fall back to similarity-based
+          confidence check (avg similarity below ASK_MODE_MIN_SIMILARITY).
+        """
+        _min_sim = float(os.getenv("ASK_MODE_MIN_SIMILARITY", "50"))
+
+        for source in sources:
+            result = await self._retrieve_from_source(
+                source, query, token, transaction_id, product_caller
+            )
+            if result and result.chunks:
+                logger.info(
+                    "[ASK_MODE] Source '%s' returned %d chunks, %d entities, "
+                    "has_llm_response=%s",
+                    source.name,
+                    len(result.chunks),
+                    len(result.entities) if result.entities else 0,
+                    bool(result.llm_response),
+                )
+                # ── Primary fallback: llm_response-based knowledge-gap check ──
+                if result.llm_response:
+                    logger.info(
+                        "[ASK_MODE] Source '%s' llm_response (first 500 chars): %s",
+                        source.name,
+                        result.llm_response[:500],
+                    )
+                    if self._is_knowledge_gap_response(result.llm_response):
+                        logger.info(
+                            "[ASK_MODE] Source '%s' returned a knowledge-gap "
+                            "llm_response — falling back to next source",
+                            source.name,
+                        )
+                        continue
+                    # llm_response present and valid → use this source
+                    return [result]
+
+                # ── Secondary fallback: similarity-based (no llm_response) ────
+                avg_sim = self._compute_result_avg_similarity(result)
+                if avg_sim > 0 and avg_sim < _min_sim:
+                    logger.info(
+                        "[ASK_MODE] Source '%s' returned low confidence "
+                        "(avg_similarity=%.1f%%, threshold=%.1f%%) "
+                        "— falling back to next source",
+                        source.name,
+                        avg_sim,
+                        _min_sim,
+                    )
+                    continue
+
+                return [result]
+        return []
+
+    @staticmethod
+    def _compute_result_avg_similarity(result: "RetrievedContext") -> float:
+        """Compute average similarity score from a RetrievedContext's chunks/entities."""
+        similarities: list[float] = []
+
+        # Method1 with llm_response: treat as 100% confidence
+        if result.method_one_retrieval and result.llm_response:
+            return 100.0
+
+        # ARC entities: use confidence field
+        if result.entities:
+            for entity in result.entities:
+                confidence = entity.get("confidence")
+                if confidence is not None:
+                    try:
+                        similarities.append(float(confidence))
+                    except (ValueError, TypeError):
+                        pass
+
+        # Raw chunks: use similarity_percentage or cosine_similarity
+        if not similarities:
+            for chunk in result.chunks:
+                sim = chunk.get("similarity_percentage") or chunk.get(
+                    "cosine_similarity"
+                )
+                if sim is not None:
+                    try:
+                        sim_val = float(sim)
+                        if sim_val <= 1.0:
+                            sim_val *= 100
+                        similarities.append(sim_val)
+                    except (ValueError, TypeError):
+                        pass
+
+        return sum(similarities) / len(similarities) if similarities else 0.0
+
+    @staticmethod
+    def _is_knowledge_gap_response(llm_response: str | None) -> bool:
+        """Return True if the llm_response is empty or indicates no useful answer."""
+        if not llm_response:
+            return True
+        _lower = llm_response.strip().lower()
+        _gap_phrases = (
+            "do not contain sufficient information",
+            "does not contain sufficient information",
+            "insufficient information",
+            "no relevant information",
+            "unable to find",
+            "could not find",
+            "no information available",
+            "not enough information",
+            "cannot answer",
+            "unable to answer",
+        )
+        return any(phrase in _lower for phrase in _gap_phrases)
 
     async def _retrieve_sequential(
         self,
@@ -2004,7 +2239,10 @@ class ContextBuilderService:
                 logger.warning("[SYNTHESIS] No litellm_api_key in tenant_config!")
 
             payload = {
-                "model": os.getenv("SYNTHESIS_MODEL", os.getenv("CHAT_MODEL", "bedrock-claude-sonnet-4-5")),
+                "model": os.getenv(
+                    "SYNTHESIS_MODEL",
+                    os.getenv("CHAT_MODEL", "bedrock-claude-sonnet-4-5"),
+                ),
                 "messages": [{"role": "user", "content": prompt}],
                 "temperature": 0.3,  # Lower temp for consistent output
                 "max_tokens": 2000,
@@ -2025,9 +2263,7 @@ class ContextBuilderService:
                     return ""
                 data = await resp.json()
                 return (
-                    data.get("choices", [{}])[0]
-                    .get("message", {})
-                    .get("content", "")
+                    data.get("choices", [{}])[0].get("message", {}).get("content", "")
                 )
         except Exception as exc:
             logger.error("[SYNTHESIS] LLM call error: %s", exc)
@@ -2198,7 +2434,9 @@ Return ONLY a JSON array, no other text:
         """Generate a meaningful description for a phase based on its name."""
         name = (phase_name or "").strip()
         if not name:
-            return "Execute this phase to advance the journey toward the target outcome."
+            return (
+                "Execute this phase to advance the journey toward the target outcome."
+            )
 
         lower = name.lower()
         if "discover" in lower or "assessment" in lower or "envision" in lower:
@@ -2211,7 +2449,9 @@ Return ONLY a JSON array, no other text:
             return "Operate, monitor, and continuously improve outcomes for sustained value."
         return f"Deliver the objectives of {name} through coordinated activities and measurable outcomes."
 
-    def _generate_subphase_description(self, subphase_name: str, phase_name: str = "") -> str:
+    def _generate_subphase_description(
+        self, subphase_name: str, phase_name: str = ""
+    ) -> str:
         """Generate a meaningful description for a sub-phase based on its name and parent phase."""
         sub = (subphase_name or "").strip()
         phase = (phase_name or "").strip()
@@ -2627,11 +2867,13 @@ Return ONLY a JSON array, no other text:
 
                 seen_step_names_per_subphase[subphase_key].add(step_name.lower())
                 seen_step_names_global.add(step_name.lower())
-                
+
                 # Generate phase and subphase descriptions since Method1 sa_plan doesn't include them
                 phase_description = self._generate_phase_description(phase_name)
-                subphase_description = self._generate_subphase_description(resolved_subphase, phase_name)
-                
+                subphase_description = self._generate_subphase_description(
+                    resolved_subphase, phase_name
+                )
+
                 condensed_journey.append(
                     {
                         "Step No.": f"Step: {step_num}",
@@ -2757,9 +2999,13 @@ Return ONLY a JSON array, no other text:
                                     {
                                         "Step No.": f"Step: {step_num}",
                                         "Phase": _fb_pname,
-                                        "PhaseDescription": self._generate_phase_description(_fb_pname),
+                                        "PhaseDescription": self._generate_phase_description(
+                                            _fb_pname
+                                        ),
                                         "SubPhase": _fb_mg_name,
-                                        "SubPhaseDescription": self._generate_subphase_description(_fb_mg_name, _fb_pname),
+                                        "SubPhaseDescription": self._generate_subphase_description(
+                                            _fb_mg_name, _fb_pname
+                                        ),
                                         "Step Name": step.get("stepName", ""),
                                         "Description": step.get("stepDescription", "")[
                                             :200

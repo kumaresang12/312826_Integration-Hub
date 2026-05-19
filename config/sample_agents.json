@@ -368,7 +368,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "https://dev01.riai-le.accenture.com/riai/agent/architect",
+        "base_url": "http://ih-agents-alb-1654114122.us-east-1.elb.amazonaws.com/riai/agent/architect",
         "endpoints": {
           "execute": {
             "path": "/api/query"
@@ -598,7 +598,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "https://dev01.riai-le.accenture.com/riai/agent/business-analyst",
+        "base_url": "http://ih-agents-alb-1654114122.us-east-1.elb.amazonaws.com/riai/agent/business-analyst",
         "endpoints": {
           "execute": {
             "path": "/api/query"
@@ -827,7 +827,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "https://dev01.riai-le.accenture.com/riai/agent/developer",
+        "base_url": "http://ih-agents-alb-1654114122.us-east-1.elb.amazonaws.com/riai/agent/developer",
         "endpoints": {
           "execute": {
             "path": "/api/query"
@@ -1057,7 +1057,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "https://dev01.riai-le.accenture.com/riai/agent/scrum-master",
+        "base_url": "http://ih-agents-alb-1654114122.us-east-1.elb.amazonaws.com/riai/agent/scrum-master",
         "endpoints": {
           "execute": {
             "path": "/api/query"
@@ -1287,7 +1287,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "https://dev01.riai-le.accenture.com/riai/agent/tester",
+        "base_url": "http://ih-agents-alb-1654114122.us-east-1.elb.amazonaws.com/riai/agent/tester",
         "endpoints": {
           "execute": {
             "path": "/api/query"
@@ -1516,7 +1516,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "https://dev01.riai-le.accenture.com/riai/agent/ui-developer",
+        "base_url": "http://ih-agents-alb-1654114122.us-east-1.elb.amazonaws.com/riai/agent/ui-developer",
         "endpoints": {
           "execute": {
             "path": "/api/query"
@@ -1605,13 +1605,13 @@
     "display_name": "Design Architect",
     "agent_type": "framework",
     "provider": "aws_bedrock",
-    "url": "https://dev01.riai-le.accenture.com/riai/agent/ux-expert",
+    "url": "http://ih-agents-alb-1654114122.us-east-1.elb.amazonaws.com/riai/agent/ux-expert",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "Design Architect",
       "description": "Principal Design Architect specializing in comprehensive user experience strategy, design systems, interaction design, usability excellence, and digital product strategy.",
       "provider": "AWS Bedrock",
-      "url": "https://dev01.riai-le.accenture.com/riai/agent/ux-expert",
+      "url": "http://ih-agents-alb-1654114122.us-east-1.elb.amazonaws.com/riai/agent/ux-expert",
       "version": "1.0.0",
       "documentationUrl": "https://devops11.riai-le.accenture.com/riai/agent/ux-expert/docs",
       "model": {
@@ -1745,7 +1745,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "https://dev01.riai-le.accenture.com/riai/agent/ux-expert",
+        "base_url": "http://ih-agents-alb-1654114122.us-east-1.elb.amazonaws.com/riai/agent/ux-expert",
         "endpoints": {
           "execute": {
             "path": "/api/query"
@@ -2437,15 +2437,15 @@
     "display_name": "API Generation Agent",
     "agent_type": "a2a",
     "provider": "universal_provider",
-    "url": "https://dev01.riai-le.accenture.com/riai/agent/apigenagent/",
+    "url": "http://ih-agents-alb-1654114122.us-east-1.elb.amazonaws.com/riai/agent/apigenagent/",
     "protocol_version": "2.0",
     "agent_card": {
       "name": "API Generation Agent",
       "description": "Dedicated API generation specialist \u00e2\u20ac\u201d the primary agent for any task involving REST API design, endpoint generation, OpenAPI specifications, request/response contract definition, or API implementation guidance. Handles both direct user requirements and upstream BRD analysis outputs. Always prefer this agent over Code Builder when the task is focused on API creation or API contract design.",
       "provider": "Reinvention AI",
-      "url": "https://dev01.riai-le.accenture.com/riai/agent/apigenagent/",
+      "url": "http://ih-agents-alb-1654114122.us-east-1.elb.amazonaws.com/riai/agent/apigenagent/",
       "version": "1.0.0",
-      "documentationUrl": "https://dev01.riai-le.accenture.com/riai/agent/apigenagent/",
+      "documentationUrl": "http://ih-agents-alb-1654114122.us-east-1.elb.amazonaws.com/riai/agent/apigenagent/",
       "capabilities": {
         "streaming": false,
         "pushNotifications": false,
@@ -2518,7 +2518,7 @@
       "protocol": "a2a",
       "a2a_method": "message/send",
       "http_config": {
-        "base_url": "https://dev01.riai-le.accenture.com/riai/agent/apigenagent/",
+        "base_url": "http://ih-agents-alb-1654114122.us-east-1.elb.amazonaws.com/riai/agent/apigenagent/",
         "http_method": "POST",
         "headers": {
           "Content-Type": "application/json",
@@ -2614,15 +2614,15 @@
     "display_name": "BRD Analyzer Agent",
     "agent_type": "a2a",
     "provider": "universal_provider",
-    "url": "https://dev01.riai-le.accenture.com/riai/agent/brdanalyzer/",
+    "url": "http://ih-agents-alb-1654114122.us-east-1.elb.amazonaws.com/riai/agent/brdanalyzer/",
     "protocol_version": "2.0",
     "agent_card": {
       "name": "BRD Analyzer Agent",
       "description": "A2A JSON-RPC agent that analyzes BRD documents and returns recommended technology stack and API recommendations for downstream generation.",
       "provider": "Reinvention AI",
-      "url": "https://dev01.riai-le.accenture.com/riai/agent/brdanalyzer/",
+      "url": "http://ih-agents-alb-1654114122.us-east-1.elb.amazonaws.com/riai/agent/brdanalyzer/",
       "version": "1.0.0",
-      "documentationUrl": "https://dev01.riai-le.accenture.com/riai/agent/brdanalyzer/",
+      "documentationUrl": "http://ih-agents-alb-1654114122.us-east-1.elb.amazonaws.com/riai/agent/brdanalyzer/",
       "capabilities": {
         "streaming": false,
         "pushNotifications": false,
@@ -2678,7 +2678,7 @@
       "protocol": "a2a",
       "a2a_method": "message/send",
       "http_config": {
-        "base_url": "https://dev01.riai-le.accenture.com/riai/agent/brdanalyzer/",
+        "base_url": "http://ih-agents-alb-1654114122.us-east-1.elb.amazonaws.com/riai/agent/brdanalyzer/",
         "http_method": "POST",
         "headers": {
           "Content-Type": "application/json",
@@ -2778,9 +2778,9 @@
       "name": "Reverse Engineering Agent",
       "description": "A2A agent that clones Git repositories (GitLab or GitHub), performs multi-stage code analysis through repository ingestion, static code analysis, runtime behavior inference, business semantics extraction, documentation synthesis, and verification critique, then produces comprehensive reverse-engineered documentation including functional specifications, technical appendices, and architecture diagrams.",
       "provider": "Reinvention AI",
-      "url": "https://dev01.riai-le.accenture.com/riai/agent/reverseengineer/",
+      "url": "http://ih-agents-alb-1654114122.us-east-1.elb.amazonaws.com/riai/agent/reverseengineer/",
       "version": "1.0.0",
-      "documentationUrl": "https://dev01.riai-le.accenture.com/riai/agent/reverseengineer/",
+      "documentationUrl": "http://ih-agents-alb-1654114122.us-east-1.elb.amazonaws.com/riai/agent/reverseengineer/",
       "capabilities": {
         "streaming": false,
         "pushNotifications": false,
@@ -2854,7 +2854,7 @@
       "type": "universal_provider",
       "protocol": "http",
       "http_config": {
-        "base_url": "https://dev01.riai-le.accenture.com/riai/ih-agent/orchestrator",
+        "base_url": "http://ih-agents-alb-1654114122.us-east-1.elb.amazonaws.com/riai/ih-agent/orchestrator",
         "endpoints": {
           "execute": {
             "path": "/run"
@@ -2949,12 +2949,17 @@
         "intent": {
           "type": "string",
           "display": true,
-          "description": "Resolved documentation intent (e.g. functional-doc)"
+          "description": "Resolved documentation intent (e.g. functional-doc, full-analysis)"
         },
         "repoUrl": {
           "type": "string",
           "display": true,
           "description": "Repository URL that was analysed"
+        },
+        "source": {
+          "type": "object",
+          "display": true,
+          "description": "Repository source details including provider type, branch, and authentication"
         },
         "startedAt": {
           "type": "string",
@@ -2969,32 +2974,67 @@
         "executionPlan": {
           "type": "array",
           "display": true,
-          "description": "Ordered list of agent steps executed in the pipeline"
+          "description": "Ordered list of agent step names executed in the pipeline"
         },
         "steps": {
           "type": "array",
           "display": true,
-          "description": "Detailed status of each pipeline step with timing"
+          "description": "Detailed status of each pipeline step with timing (step, status, startedAt, completedAt)"
+        },
+        "outputDir": {
+          "type": "string",
+          "display": true,
+          "description": "Local output directory path where run artifacts and markdown files are stored"
         },
         "markdownFiles": {
           "type": "array",
           "display": true,
-          "description": "List of generated markdown documentation files with download URLs"
+          "description": "List of generated markdown documentation files with fileName, step, and downloadUrl"
         },
         "result": {
           "type": "object",
           "display": true,
-          "description": "Full documentation output including sections, technical appendix, and raw markdown"
+          "description": "Full pipeline output containing per-stage results",
+          "properties": {
+            "ingestion": {
+              "type": "object",
+              "description": "Repository ingestion results including tech stack profile, module map, entry points, bounded contexts, architecture style, repo signals, and domain insights"
+            },
+            "staticAnalysis": {
+              "type": "object",
+              "description": "Static code analysis results including dependency graph, entity candidates, key modules, architectural patterns, LLM module annotations, LLM entity relationships, LLM code quality insights, and confidence notes"
+            },
+            "runtimeInference": {
+              "type": "object",
+              "description": "Runtime behaviour inference results including sequence flows, state transitions, exception handling, remediation notes, and confidence notes"
+            },
+            "businessSemantics": {
+              "type": "object",
+              "description": "Business semantics extraction including system purpose, capabilities by domain, actor mapping, LLM refined capabilities, LLM actor mapping, and LLM business rule interpretations"
+            },
+            "documentation": {
+              "type": "object",
+              "description": "Generated documentation including summary, sections array, and full documentationMarkdown"
+            },
+            "diagrams": {
+              "type": "object",
+              "description": "Generated diagrams including diagrams array (system-context, domain-model with mermaid), skippedDiagrams, and llmEnrichedDomainModel"
+            },
+            "critic": {
+              "type": "object",
+              "description": "Verification critic results including confidenceScore, issues, unsupportedClaims, contradictions, missingCoverage, and LLM quality assessments"
+            }
+          }
         },
-        "source": {
+        "artifacts": {
           "type": "object",
           "display": true,
-          "description": "repo source details"
+          "description": "Raw per-stage artifacts mirroring result structure with ingestion, staticAnalysis, runtimeInference, businessSemantics, documentation, diagrams, and critic objects"
         },
         "critic": {
           "type": "object",
           "display": true,
-          "description": "Verification critic assessment with confidence score, issues, and coverage gaps"
+          "description": "Top-level verification critic assessment with confidenceScore, issues, unsupportedClaims, contradictions, missingCoverage, and LLM semantic/consistency/remediation/quality assessments"
         },
         "errors": {
           "type": "array",
@@ -3012,17 +3052,17 @@
       {
         "id": "repo-documentation",
         "name": "Repository Documentation Generation",
-        "description": "Clone a Git repository and produce comprehensive reverse-engineered documentation through multi-agent analysis pipeline."
+        "description": "REQUIRES explicit GitHub or GitLab repo URL. Clone a Git repository and produce comprehensive reverse-engineered documentation through multi-agent analysis pipeline."
       },
       {
         "id": "code-analysis",
         "name": "Static & Runtime Code Analysis",
-        "description": "Perform static code analysis and runtime behavior inference to identify architecture, APIs, entities, and design patterns."
+        "description": "REQUIRES explicit GitHub or GitLab repo URL. Perform static code analysis and runtime behavior inference to identify architecture, APIs, entities, and design patterns."
       },
       {
         "id": "business-semantics-extraction",
         "name": "Business Semantics Extraction",
-        "description": "Extract business capabilities, actors, workflows, and business rules from source code."
+        "description": "REQUIRES explicit GitHub or GitLab repo URL. Extract business capabilities, actors, workflows, and business rules from source code."
       }
     ],
     "supported_input_modes": [
@@ -3032,7 +3072,7 @@
       "text",
       "file"
     ],
-    "description": "A2A reverse engineering agent that clones Git repositories, runs a multi-stage analysis pipeline (ingestion, static analysis, runtime inference, business semantics, documentation synthesis, critic review), and produces comprehensive reverse-engineered documentation with functional specs, technical appendices, and architecture diagrams.",
+    "description": "Reverse engineering agent that ONLY operates when the user explicitly provides a GitHub or GitLab repository URL. Do NOT select this agent for general code analysis, documentation, or architecture tasks unless a specific git repo URL (github.com or gitlab.com) is present in the step. Requires repoUrl, branch, and token as mandatory inputs.",
     "version": "1.0.0",
     "tags": [
       "a2a",
@@ -3075,7 +3115,9 @@
         "type": "orchestrator",
         "contextWindow": 200000,
         "maxOutputTokens": 8192,
-        "supportedLanguages": ["en"]
+        "supportedLanguages": [
+          "en"
+        ]
       },
       "capabilities": {
         "streaming": false,
@@ -3084,15 +3126,21 @@
         "humanInTheLoop": true
       },
       "authentication": {
-        "schemes": ["Bearer"]
+        "schemes": [
+          "Bearer"
+        ]
       },
       "skills": [
         {
           "id": "itsm-ticket-analysis",
           "name": "ITSM Ticket Analysis",
           "description": "Analyze ITSM tickets from ServiceNow and search enterprise knowledge base for similar past incidents and their resolutions.",
-          "inputModes": ["text"],
-          "outputModes": ["text"],
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text"
+          ],
           "examples": [
             "Find similar tickets to INC0012345",
             "Analyze incident resolution patterns",
@@ -3103,8 +3151,12 @@
           "id": "code-fix-planning",
           "name": "Code Fix Planning",
           "description": "Generate detailed fix plans by analyzing similar ticket resolutions and repository code structure. Identifies specific files and changes needed.",
-          "inputModes": ["text"],
-          "outputModes": ["text"],
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text"
+          ],
           "examples": [
             "Generate fix plan for authentication bug",
             "Identify code changes from similar resolutions",
@@ -3115,8 +3167,12 @@
           "id": "code-fix-execution",
           "name": "Code Fix Execution",
           "description": "Apply approved code fixes by creating branches, making changes, committing, and creating pull requests on GitHub.",
-          "inputModes": ["text"],
-          "outputModes": ["text"],
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text"
+          ],
           "examples": [
             "Apply fix and create PR",
             "Commit code changes with ticket reference",
@@ -3127,8 +3183,12 @@
           "id": "github-integration",
           "name": "GitHub Integration",
           "description": "Full GitHub workflow integration: read repository files, create branches, commit changes, and open pull requests.",
-          "inputModes": ["text"],
-          "outputModes": ["text"],
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text"
+          ],
           "examples": [
             "Read repository file structure",
             "Create branch and push changes",
@@ -3136,15 +3196,19 @@
           ]
         }
       ],
-      "defaultInputModes": ["text"],
-      "defaultOutputModes": ["text"]
+      "defaultInputModes": [
+        "text"
+      ],
+      "defaultOutputModes": [
+        "text"
+      ]
     },
     "runtime": {
       "type": "custom",
       "protocol": "a2a",
       "a2a_method": "message/send",
       "http_config": {
-        "base_url": "https://dev01.riai-le.accenture.com/riai/ih-agent/itsm-agent-a2a",
+        "base_url": "http://ih-agents-alb-1654114122.us-east-1.elb.amazonaws.com/riai/ih-agent/itsm-agent-a2a",
         "endpoints": {
           "execute": {
             "path": "/a2a"
@@ -3211,8 +3275,12 @@
         "description": "Full GitHub workflow: read files, create branches, commit, push, open PRs."
       }
     ],
-    "supported_input_modes": ["text"],
-    "supported_output_modes": ["text"],
+    "supported_input_modes": [
+      "text"
+    ],
+    "supported_output_modes": [
+      "text"
+    ],
     "description": "A2A orchestrator agent for ITSM incident resolution. Coordinates ticket analysis, similar resolution search, fix identification, code analysis, and automated PR creation with human-in-the-loop approval gates.",
     "version": "1.0.0",
     "tags": [

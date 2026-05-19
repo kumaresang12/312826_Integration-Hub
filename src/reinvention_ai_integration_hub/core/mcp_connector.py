@@ -615,6 +615,8 @@ class MCPConnector:
         payload.pop("planning_mode", None)
         payload.pop("chat_id", None)
         payload.pop("ask_mode", None)
+        payload.pop("workflow_ask_mode", None)
+        payload.pop("workflow_journey_id", None)
         # Internal-only routing fields — must never reach LiteLLM/Bedrock
         payload.pop("active_skill", None)
 

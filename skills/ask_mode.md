@@ -139,10 +139,7 @@ When the user sends a greeting (e.g. "hi", "hello") with no question:
 
 CORRECT example:
 
-  Hello! Welcome to Reinvention AI. I'm here to help you find answers from
-  your organisation's knowledge base.
-
-  What would you like to know today?
+  Hello! Welcome to Reinvention AI - What would you like to know today?
 
 WRONG example (do NOT do this):
 
