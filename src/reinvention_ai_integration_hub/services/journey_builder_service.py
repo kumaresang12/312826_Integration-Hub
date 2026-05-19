@@ -912,10 +912,17 @@ class JourneyBuilderService:
             #                        a journey vs. ask a knowledge question
             #                        (products, solutions, training, SOPs).
             #
+            # When an active form is present, the classifier is even more
+            # conservative — only clear standalone questions return "general".
+            #
             # Skipped when ask_mode is already set by the client.
             if not getattr(request, "ask_mode", False) and tenant_config:
+                _dynamic_has_form = self._conversation_has_context_form(
+                    request.messages
+                )
                 _mid_intent = await self._detect_mid_journey_intent(
-                    request, tenant_config, has_workflow=_has_workflow
+                    request, tenant_config, has_workflow=_has_workflow,
+                    has_active_form=_dynamic_has_form,
                 )
                 if _mid_intent == "general":
                     logger.info(
@@ -975,24 +982,24 @@ class JourneyBuilderService:
             # We retrieve context from ask-mode sources (sorted by priority),
             # inject the ask_mode.md skill, and stream the LLM answer directly.
             #
-            # Guard: if the conversation has a context-gathering form AND an
-            # active workflow, use the existing LLM mid-journey intent classifier
-            # to determine if the user's message is a form answer (journey) or
-            # a genuine ask-mode question.  The classifier with has_workflow=True
-            # is conservative — short/ambiguous messages default to "journey".
-            if getattr(request, "ask_mode", False) and _has_workflow:
-                _has_active_form = self._conversation_has_context_form(
+            # Guard: if the conversation has a context-gathering form, use
+            # the LLM classifier with form-awareness to determine if the user
+            # is answering the form or asking a genuine general question.
+            # Runs regardless of _has_workflow — the first form response may
+            # not have a workflow_id marker yet.
+            if getattr(request, "ask_mode", False):
+                _guard_has_form = self._conversation_has_context_form(
                     request.messages
                 )
-                if _has_active_form:
+                if _guard_has_form:
                     _form_intent = await self._detect_mid_journey_intent(
-                        request, tenant_config, has_workflow=True
+                        request, tenant_config, has_workflow=True,
+                        has_active_form=True,
                     )
                     if _form_intent == "journey":
                         logger.info(
                             "[ASK_MODE] Redirecting to journey builder — "
-                            "mid_journey_intent classified as 'journey' "
-                            "(active form + workflow present)"
+                            "mid_journey_intent='journey' (active form detected)"
                         )
                         try:
                             request.ask_mode = False
@@ -5249,6 +5256,7 @@ class JourneyBuilderService:
         request: ChatCompletionRequest,
         tenant_config: "TenantConfig",
         has_workflow: bool = False,
+        has_active_form: bool = False,
     ) -> str:
         """Classify whether a message is journey-building or a general knowledge question.
 
@@ -5320,6 +5328,25 @@ class JourneyBuilderService:
                 "{\"intent\": \"journey\"}\n"
                 "{\"intent\": \"general\"}"
             )
+
+            # When a form is active, append extra instructions making the
+            # classifier even more conservative. Form answers can look like
+            # anything (single words, key:value, free text, "skip", etc.)
+            # so only truly standalone questions should return "general".
+            if has_active_form:
+                system_prompt += (
+                    "\n\nCRITICAL CONTEXT: There is an ACTIVE context-gathering form "
+                    "that the user may be answering. Form answers can be:\n"
+                    "- Single words or short phrases (e.g. 'AWS', 'SAP', 'Option 2')\n"
+                    "- Key-value format (e.g. 'question: AWS', 'platform: Azure')\n"
+                    "- Free text descriptions providing additional detail\n"
+                    "- Commands like 'skip', 'proceed', 'next', 'all of the above'\n\n"
+                    "With an active form, ONLY return 'general' if the message is "
+                    "CLEARLY and UNAMBIGUOUSLY a standalone knowledge question "
+                    "(e.g. 'What is Kubernetes?', 'Explain microservices architecture', "
+                    "'Tell me about React testing best practices'). "
+                    "If there is ANY doubt, return 'journey'."
+                )
         else:
             system_prompt = (
                 "You are a routing classifier for the Reinvention Console. "
