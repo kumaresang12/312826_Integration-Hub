@@ -1,0 +1,751 @@
+2026-05-19 22:45:23,760 - auth.dependency - INFO - ==> [AUTH] JWT authentication flow started (token hint: eyJhbGciOiJSUzI1NiIs...)
+2026-05-19 22:45:25,384 - auth.keycloak - INFO - Fetched JWKS from Keycloak: 2 key(s)
+2026-05-19 22:45:25,428 - auth.keycloak - INFO - Token validated — sub: 3060164a-a690-4136-b0ad-0646462ffbee, azp: canvas-backend-core
+2026-05-19 22:45:25,430 - auth.keycloak - INFO - check_decision: evaluating access — sub: 3060164a-a690-4136-b0ad-0646462ffbee, resource: integration-hub, action: access
+2026-05-19 22:45:25,430 - auth.keycloak - INFO - check_decision: no DECISION_API_URL configured — access granted for sub: 3060164a-a690-4136-b0ad-0646462ffbee
+2026-05-19 22:45:25,431 - auth.dependency - INFO -   [4/4] ==> [AUTH] Auth complete — realm: riai-sec, user: 3060164a-a690-4136-b0ad-0646462ffbee
+2026-05-19 22:45:25,434 - routers.chat - INFO - Streaming chat request - tenant: ihtenant1, product: None, txn: None
+INFO:     127.0.0.1:58623 - "POST /v1/chat/completions/stream HTTP/1.1" 200 OK
+2026-05-19 22:45:25,445 - tenantconfig.mock_adapter - INFO - Retrieved tenant config from mock: ihtenant1
+2026-05-19 22:45:25,450 - tenantconfig.mock_adapter - INFO - Retrieved tenant config from mock: ihtenant1
+2026-05-19 22:45:25,452 - core.mcp_connector - INFO - Initialized MCP Connector - proxy: https://dev01.riai-le.accenture.com/litellm (tools disabled)
+2026-05-19 22:45:25,493 - core.mcp_connector - INFO - Removed unsupported parameters from payload for bedrock-claude-haiku-4-5: presence_penalty=0.0, frequency_penalty=0.0, top_p=1.0, n=1
+2026-05-19 22:45:25,493 - core.mcp_connector - INFO - [ChatCompletion] Sending request to LiteLLM: {'model': 'bedrock-claude-haiku-4-5', 'num_messages': 2, 'has_tools': False, 'num_tools': 0, 'temperature': 0.0, 'thinking': None, 'max_tokens': 150, 'stream': False}
+2026-05-19 22:45:27,961 - core.mcp_connector - INFO - Chat completion successful
+2026-05-19 22:45:27,961 - services.conversation_builder_service - INFO - [CONVERSATION_BUILDER] Intent classified via bedrock-claude-haiku-4-5: other (confidence=0.95)
+2026-05-19 22:45:27,961 - core.mcp_connector - INFO - Initialized MCP Connector - proxy: https://dev01.riai-le.accenture.com/litellm (tools disabled)
+2026-05-19 22:45:27,962 - core.mcp_connector - INFO - Removed unsupported parameters from payload for bedrock-claude-haiku-4-5: presence_penalty=0.0, frequency_penalty=0.0, top_p=1.0, n=1
+2026-05-19 22:45:27,962 - core.mcp_connector - INFO - [ChatCompletion] Sending request to LiteLLM: {'model': 'bedrock-claude-haiku-4-5', 'num_messages': 2, 'has_tools': False, 'num_tools': 0, 'temperature': 0.0, 'thinking': None, 'max_tokens': 50, 'stream': False}
+2026-05-19 22:45:28,861 - core.mcp_connector - INFO - Chat completion successful
+2026-05-19 22:45:28,862 - services.journey_builder_service - INFO - [MID_JOURNEY_INTENT] Classified: journey (msg: create journey plan
+Business Objectives
+Digitize student record management to el)
+2026-05-19 22:45:28,862 - core.mcp_connector - INFO - Initialized MCP Connector - proxy: https://dev01.riai-le.accenture.com/litellm (tools disabled)
+2026-05-19 22:45:28,862 - core.mcp_connector - INFO - Removed unsupported parameters from payload for bedrock-claude-haiku-4-5: presence_penalty=0.0, frequency_penalty=0.0, top_p=1.0, n=1
+2026-05-19 22:45:28,862 - core.mcp_connector - INFO - [ChatCompletion] Sending request to LiteLLM: {'model': 'bedrock-claude-haiku-4-5', 'num_messages': 2, 'has_tools': False, 'num_tools': 0, 'temperature': 0.0, 'thinking': None, 'max_tokens': 100, 'stream': False}
+2026-05-19 22:45:30,502 - core.mcp_connector - INFO - Chat completion successful
+2026-05-19 22:45:30,502 - services.document_processor - INFO - [SKILL_ROUTING] LLM classified skill: nond_journey_builder (confidence=0.92)
+2026-05-19 22:45:30,503 - services.journey_builder_service - INFO - [SKILL_ROUTING] Auto-detected skill 'nond_journey_builder' from agent mode
+2026-05-19 22:45:30,503 - services.execution_service_client - INFO - ExecutionServiceClient configured: base_url=http://localhost:8001
+2026-05-19 22:45:30,507 - services.journey_builder_service - INFO -
+############################################# PREFETCH STATE ############################################
+  wf_id=None  |  wf_state=None
+#############################################################################################################
+2026-05-19 22:45:30,508 - services.journey_builder_service - INFO -
+############################################# APPROVAL GATE #############################################
+  approval_wf_id=None  |  approval_wf_state=None
+  Will call classify_intent? False
+#############################################################################################################
+2026-05-19 22:45:30,508 - services.journey_builder_service - INFO -
+############################################# APPROVAL DECISION ##########################################
+  unified_intent=None  |  approval_intent=None  |  approve_and_execute=False
+#############################################################################################################
+2026-05-19 22:45:30,508 - services.journey_builder_service - INFO - [LLM_SECTION] No existing workflow — creating fresh journey (goal='create journey plan
+Business Objectives
+Digitize student record management to el')
+2026-05-19 22:45:31,632 - auth.dependency - INFO - ==> [AUTH] JWT authentication flow started (token hint: eyJhbGciOiJSUzI1NiIs...)
+2026-05-19 22:45:31,633 - auth.keycloak - INFO - Token validated — sub: 3060164a-a690-4136-b0ad-0646462ffbee, azp: canvas-backend-core
+2026-05-19 22:45:31,633 - auth.keycloak - INFO - check_decision: evaluating access — sub: 3060164a-a690-4136-b0ad-0646462ffbee, resource: integration-hub, action: access
+2026-05-19 22:45:31,633 - auth.keycloak - INFO - check_decision: no DECISION_API_URL configured — access granted for sub: 3060164a-a690-4136-b0ad-0646462ffbee
+2026-05-19 22:45:31,634 - auth.dependency - INFO -   [4/4] ==> [AUTH] Auth complete — realm: riai-sec, user: 3060164a-a690-4136-b0ad-0646462ffbee
+2026-05-19 22:45:31,634 - execution_service.core.temporal_client - INFO - Creating journey store workflow: journey-ihtenant1-j-d0a437827e56
+2026-05-19 22:45:31,688 - execution_service.core.temporal_client - INFO - Journey store workflow started: journey-ihtenant1-j-d0a437827e56
+2026-05-19 22:45:31,688 - execution_service.services.journey_store - INFO - Journey created: j-d0a437827e56 for tenant ihtenant1
+INFO:     127.0.0.1:53266 - "POST /v1/journeys HTTP/1.1" 201 Created
+2026-05-19 22:45:31,694 - httpx - INFO - HTTP Request: POST http://localhost:8001/v1/journeys "HTTP/1.1 201 Created"
+2026-05-19 22:45:31,696 - services.journey_builder_service - INFO - [CONTEXT_BUILDER_FLOW] Pre-phase-detect — workflow_id=j-d0a437827e56, workflow_state=THINKING, is_first_turn=True, replan_mode=False, wf_has_plan=False, wf_persisted=True
+2026-05-19 22:45:31,696 - services.context_builder_service - INFO - [PHASE_DETECT] Inputs — is_first_turn=True, replan_mode=False, workflow_id=j-d0a437827e56, workflow_state=WorkflowState.THINKING, workflow_has_plan=False, msg_count=1
+2026-05-19 22:45:31,696 - services.context_builder_service - INFO - [PHASE_DETECT] → INDICATIVE_JOURNEY (workflow=j-d0a437827e56, plan=None)
+2026-05-19 22:45:31,696 - services.journey_builder_service - INFO - [CONTEXT_BUILDER_FLOW] Phase detected=indicative_journey — will retrieve context for workflow=j-d0a437827e56
+2026-05-19 22:45:31,697 - services.journey_builder_service - INFO - [CONTEXT_BUILDER] _retrieve_and_inject called — phase=indicative_journey, has_subject_token=True, has_tenant_config=True
+2026-05-19 22:45:31,697 - services.context_builder_service - INFO - [CONTEXT_BUILDER] should_retrieve=True — phase=indicative_journey, triggers={indicative=True, context_gathering=False, refined=True, replan=False}
+2026-05-19 22:45:31,697 - services.journey_builder_service - INFO - [CONTEXT_BUILDER] Calling build_context_with_metadata — phase=indicative_journey, msg_count=1
+2026-05-19 22:45:31,698 - models.context_builder - INFO - [CONTEXT_BUILDER] sources_for_phase(indicative_journey) — total_sources=3, eligible=1, names=['method1']
+2026-05-19 22:45:31,809 - temporalio.workflow - INFO - Journey store started: journey=j-d0a437827e56, tenant=ihtenant1 ({'attempt': 1, 'namespace': 'default', 'run_id': 'd9c7ba08-9c74-49f6-a081-6da9e30babec', 'task_queue': 'execution-journey-store', 'workflow_id': 'journey-ihtenant1-j-d0a437827e56', 'workflow_type': 'JourneyStoreWorkflow'})
+2026-05-19 22:45:33,457 - services.context_builder_service - INFO - [CONTEXT_BUILDER] LLM-resolved search query (from full conversation): education student records digitization automation paperwork elimination administrative efficiency
+2026-05-19 22:45:33,459 - services.context_builder_service - INFO - [CONTEXT_BUILDER] LLM-resolved search query (from full conversation): digital transformation student records management automation attendance tracking system implementation
+2026-05-19 22:45:33,460 - services.context_builder_service - INFO - [CONTEXT_BUILDER] phase=indicative_journey, strategy=priority, sources=['method1'], query=digital transformation student records management automation attendance tracking system implementation
+2026-05-19 22:45:33,460 - services.context_builder_service - INFO - [CONTEXT_BUILDER] Method1 generic query: education student records digitization automation paperwork elimination administrative efficiency
+2026-05-19 22:45:33,461 - auth.keycloak - INFO - exchange_token: initiating OBO token exchange — client: canvas-backend-core → target audience: enterprise-memory-backend-core, endpoint: https://dev01.riai-le.accenture.com/keycloak/realms/riai-sec/protocol/openid-connect/token
+2026-05-19 22:45:35,063 - auth.keycloak - INFO - Token exchange successful — client: canvas-backend-core → audience: enterprise-memory-backend-core
+2026-05-19 22:45:35,065 - auth.keycloak - INFO - resolve_em_token: OBO exchange successful for audience=enterprise-memory-backend-core
+2026-05-19 22:45:36,893 - services.context_builder_service - INFO - [CONTEXT_BUILDER] 'method1' returned 1 chunk(s) (total_results=1)
+2026-05-19 22:45:36,893 - services.context_builder_service - INFO - [CONTEXT_BUILDER][CHUNK] 'method1'[0] ingestion_id=45e16d19-997d-475c-87cf-3efad189054e score=n/a text=controls and auditable processes.Operational
+efficiency: automates provisioning, certification,
+and governance to reduce manual effort and streamline
+Identity Security operations.Improved user
+experience: delivers seamless, password-light access
+2026-05-19 22:45:36,895 - services.context_builder_service - WARNING - [CONTEXT_BUILDER] Method One source 'method1' has no sa_plan - skipping
+2026-05-19 22:45:36,895 - services.context_builder_service - INFO - [CONTEXT_BUILDER][FORMAT] Final context block — 141 total chars
+2026-05-19 22:45:36,895 - services.context_builder_service - INFO - [CONTEXT_BUILDER] Context ready — 1 source(s), 141 chars
+2026-05-19 22:45:36,896 - services.document_processor - INFO - [CONTEXT_BUILDER] Injected 141 chars of journey context into system prompt (has_em_data=True, has_synthesis_instructions=False)
+2026-05-19 22:45:36,896 - services.document_processor - INFO - [CONTEXT_BUILDER] Journey context preview (first 500 chars):
+[ENTERPRISE MEMORY CONTEXT START]
+
+--- Source: method1 (collection: method1) ---
+--- End Source: method1 ---
+
+[ENTERPRISE MEMORY CONTEXT END]
+2026-05-19 22:45:36,896 - services.journey_builder_service - INFO - [CONTEXT_BUILDER] Journey context injected — phase=indicative_journey, chars=141, has_sa_plan=False, method_one=True, selected_sa=None, sa_plan_steps=0
+2026-05-19 22:45:36,897 - services.journey_builder_service - INFO - [CONTEXT_BUILDER_FLOW] Retrieval complete — phase=indicative_journey, has_result=True, method_one=True, has_sa_plan=False, selected_sa=None
+2026-05-19 22:45:36,901 - helpers.claude_skill_loader - INFO - 🧩 Loading skill 'nond_journey_builder' from cache
+2026-05-19 22:45:36,901 - services.document_processor - INFO - 🧩 [SKILL_ROUTING] Loaded specialized skill 'nond_journey_builder' - 97488 characters
+2026-05-19 22:45:36,902 - services.document_processor - INFO - Turn 1 detected - will include welcome-message reminder
+2026-05-19 22:45:36,903 - services.document_processor - INFO - [PROMPT_CACHE] Prompt caching ACTIVE for this request (model=bedrock-claude-sonnet-4-5, prompt_chars=97488)
+2026-05-19 22:45:36,904 - services.document_processor - INFO - Injected Journey Builder prompt (mode=conversational, caching=True, model=bedrock-claude-sonnet-4-5)
+2026-05-19 22:45:36,905 - services.journey_builder_service - INFO - [CONTEXT_BUILDER] journey_source event emitted — eventSource=LLM, flow_name=nond_journey_builder, has_sa_plan=False, wf_id=j-d0a437827e56 (persisted to _journey_source_map)
+2026-05-19 22:45:36,905 - core.mcp_connector - INFO - Initialized MCP Connector - proxy: https://dev01.riai-le.accenture.com/litellm
+2026-05-19 22:45:36,908 - core.mcp_connector - INFO - Removed unsupported parameters from payload for bedrock-claude-sonnet-4-5: presence_penalty=0.0, frequency_penalty=0.0, top_p=1.0, n=1
+2026-05-19 22:45:36,909 - core.mcp_connector - INFO - Fetching MCP servers from https://dev01.riai-le.accenture.com/litellm/v1/mcp/server
+2026-05-19 22:45:37,147 - core.mcp_connector - INFO - Discovered 10 MCP server(s) in LiteLLM
+2026-05-19 22:45:49,546 - core.mcp_connector - INFO -   Server 'pinkfish_servicenow' (2664a24f0ca0d950b451c00147953f93): 6 tool(s)
+2026-05-19 22:45:49,546 - core.mcp_connector - INFO -   Server 'pinkfish_excel' (3be03caf30931993e7818f7c091a4b78): 10 tool(s)
+2026-05-19 22:45:49,547 - core.mcp_connector - INFO -   Server 'pinkfish_salesforce' (830d81b638859522a272cd946dc7c213): 34 tool(s)
+2026-05-19 22:45:49,547 - core.mcp_connector - INFO -   Server 'pinkfish_sidekick' (3777bbb5b6a2cf155790ac7fcd35e954): 31 tool(s)
+2026-05-19 22:45:49,548 - core.mcp_connector - INFO -   Server 'pinkfish_web_scraping' (29941ff817a5679c29e90c39131246c3): 4 tool(s)
+2026-05-19 22:45:49,549 - core.mcp_connector - INFO -   Server 'pinkfish_web_search' (949c24815ad6f1635c2601962aa541cd): 12 tool(s)
+2026-05-19 22:45:49,549 - core.mcp_connector - INFO -   Server 'umapfetch' (0c5efad106e7e912ae179d0e91315d39): 1 tool(s)
+2026-05-19 22:45:49,550 - core.mcp_connector - INFO -   Server 'umappollination' (09dc7997e3d65eaf7bb678ecc515444d): 12 tool(s)
+2026-05-19 22:45:49,550 - core.mcp_connector - INFO -   Server 'umapskills' (81b9ae998d30a441e2c0d4c42ebecd5b): 2 tool(s)
+2026-05-19 22:45:49,551 - core.mcp_connector - INFO -   Server 'umaptavily' (e3351f278edcbe9540a05032bff1d376): 5 tool(s)
+2026-05-19 22:45:49,551 - core.mcp_connector - INFO - MCP tool registry refreshed: 117 tool(s) from 10 server(s) — ['servicenow_list_incidents', 'servicenow_get_apps', 'servicenow_get_incident', 'servicenow_get_current_user', 'servicenow_create_incident', 'servicenow_update_incident', 'microsoft-excel_create_workbook', 'microsoft-excel_create_worksheet', 'microsoft-excel_list_workbooks', 'microsoft-excel_list_worksheets', 'microsoft-excel_read_data', 'microsoft-excel_write_data', 'microsoft-excel_rename_worksheet', 'microsoft-excel_get_workbook_metadata', 'microsoft-excel_delete_worksheet', 'microsoft-excel_delete_workbook', 'salesforce_query', 'salesforce_search', 'salesforce_records', 'salesforce_describe', 'salesforce_metadata', 'salesforce_accounts', 'salesforce_contacts', 'salesforce_leads', 'salesforce_opportunities', 'salesforce_cases', 'salesforce_bulk', 'salesforce_batch', 'salesforce_merge', 'salesforce_flows', 'salesforce_approvals', 'salesforce_record_types', 'salesforce_email', 'salesforce_chatter', 'salesforce_activities', 'salesforce_files', 'salesforce_attachments', 'salesforce_notes', 'salesforce_reports', 'salesforce_dashboards', 'salesforce_campaigns', 'salesforce_products', 'salesforce_users', 'salesforce_queues', 'salesforce_permissions', 'salesforce_knowledge', 'salesforce_recent_items', 'salesforce_favorites', 'salesforce_validation_rules', 'salesforce_schema', 'workflow_create', 'workflow_update', 'workflow_bind_resources', 'workflow_publish', 'workflow_share', 'workflow_delete', 'workflow_duplicate', 'workflow_promote', 'workflow_promotion_paths_list', 'workflow_promotion_paths_get', 'workflow_manual_edit', 'workflow_read', 'workflow_run', 'workflow_pin', 'workflow_run_status', 'mcp_discover', 'capabilities_discover', 'capability_details', 'workflow_results', 'workflow_release_diff', 'workflow_trigger_schedule', 'workflow_trigger_api', 'workflow_trigger_email', 'workflow_trigger_application', 'workflow_trigger_interface', 'workflow_trigger_replace', 'workflow_trigger_list_all', 'workflow_trigger_cleanup', 'workflow_agents', 'workflow_invoke', 'workflow_list', 'web-scraping_scrape', 'web-scraping_crawl', 'web-scraping_map', 'web-scraping_rss', 'search_amazon', 'search_amazon_product', 'search_youtube', 'search_shopping', 'search_competitive_prices', 'search_flights', 'search_hotels', 'search_news', 'search_academic', 'search_restaurants', 'search_local_events', 'search_googlesearch', 'fetch', 'generateImageUrl', 'generateImage', 'listImageModels', 'generateText', 'listTextModels', 'respondAudio', 'sayText', 'listAudioVoices', 'startAuth', 'checkAuthStatus', 'getDomains', 'updateDomains', 'fetch_resource', 'creative-brief', 'tavily_search', 'tavily_extract', 'tavily_crawl', 'tavily_map', 'tavily_research']
+2026-05-19 22:45:49,552 - core.mcp_connector - INFO - [MCP_FILTER] tenant=ihtenant1 — 20/117 tools after server filtering (allowed_servers=['umapskills', 'umappollination', 'umapfetch', 'umaptavily'])
+2026-05-19 22:45:49,553 - core.mcp_connector - INFO - [MCP_FILTER] tenant=ihtenant1 — 0/20 tools after tool-name filtering (allowed_tools=['exculude_all_tools'])
+2026-05-19 22:45:49,553 - core.mcp_connector - WARNING - No MCP tools discovered — LLM will respond without tool calling
+2026-05-19 22:45:49,554 - core.mcp_connector - INFO - [ChatCompletionStream] Sending request to LiteLLM: {'model': 'bedrock-claude-sonnet-4-5', 'num_messages': 2, 'has_tools': False, 'num_tools': 0, 'temperature': 0.7, 'thinking': None, 'max_tokens': 8192, 'stream': True}
+2026-05-19 22:46:12,883 - services.journey_builder_service - INFO - [PLANNING][UI_SEND] _full_content length=6692, total_content length=6692
+2026-05-19 22:46:12,885 - services.workflow_plan_parser - INFO - [PLAN_DETECT] Extracted 6 steps from JSON block
+2026-05-19 22:46:12,885 - services.form_metadata_extractor - INFO - [context_gathering] JSON form: question=True, options=5, freeText=True
+2026-05-19 22:46:12,892 - reinvention_ai_integration_hub.core.plan_validator - INFO - [PLAN_VALIDATOR] Plan plan-604c3f9cc12c — 6 steps across 4 phases, 0 validation results, hard_errors=False
+2026-05-19 22:46:12,893 - services.journey_builder_service - INFO - [PLANNING] Workflow j-d0a437827e56 — DRAFT plan passed validation (6 steps, 0 results)
+2026-05-19 22:46:12,894 - services.journey_builder_service - INFO - [PLANNING] Workflow j-d0a437827e56 — DRAFT plan (6 steps), no existing plan → running agent matching, showing draft, THINKING
+2026-05-19 22:46:12,894 - services.workflow_plan_parser - INFO - [TOOL-MATCH] Phase 2a: plan_steps count=6
+2026-05-19 22:46:12,895 - services.workflow_plan_parser - INFO - [TOOL-MATCH] Sample step keys: ['Phase', 'PhaseDescription', 'SubPhase', 'SubPhaseDescription', 'Step No.', 'Step Name', 'Description', 'Pre-Requisite', 'is_parallelizable']
+2026-05-19 22:46:12,895 - services.workflow_plan_parser - INFO - [TOOL-MATCH] Sample step: Step Name='Student Administration Assessment', Description='Analyze existing manual processes and document cur...'
+2026-05-19 22:46:12,896 - reinvention_ai_integration_hub.executor.mcp_tool_matcher - INFO - [MCPToolMatcher] is_market_research_plan called — content_len=0, steps_count=6
+2026-05-19 22:46:12,897 - reinvention_ai_integration_hub.executor.mcp_tool_matcher - INFO - [MCPToolMatcher] Content snippet (first 500 chars):
+2026-05-19 22:46:12,897 - reinvention_ai_integration_hub.executor.mcp_tool_matcher - INFO - [MCPToolMatcher] All signals to check: ['competitive analysis', 'film production', 'industry analysis', 'industry landscape', 'market analysis', 'market entry', 'market opportunity', 'market research', 'new launch', 'new venture', 'product launch', 'sector analysis']
+2026-05-19 22:46:12,898 - reinvention_ai_integration_hub.executor.mcp_tool_matcher - INFO - [MCPToolMatcher] No market-research signals found in content text
+2026-05-19 22:46:12,898 - reinvention_ai_integration_hub.executor.mcp_tool_matcher - INFO - [MCPToolMatcher] Step 1: no='Step: 1' name='Student Administration Assessment' desc='Analyze existing manual processes and document current record management workflows. Produce a baseline assessment identi'
+2026-05-19 22:46:12,899 - reinvention_ai_integration_hub.executor.mcp_tool_matcher - INFO - [MCPToolMatcher] Step 2: no='Step: 2' name='Digital Platform Design' desc='Design the student record management system architecture with attendance tracking modules. Deliver technical specificati'
+2026-05-19 22:46:12,899 - reinvention_ai_integration_hub.executor.mcp_tool_matcher - INFO - [MCPToolMatcher] Step 3: no='Step: 3' name='Workflow Automation Strategy' desc='Map digitized workflows and define automation rules for administrative tasks. Produce process design documents with effi'
+2026-05-19 22:46:12,899 - reinvention_ai_integration_hub.executor.mcp_tool_matcher - INFO - [MCPToolMatcher] Step 4: no='Step: 4' name='Platform Development & Configuration' desc='Build the digital student record system with automated attendance tracking capabilities. Deliver a configured platform r'
+2026-05-19 22:46:12,900 - reinvention_ai_integration_hub.executor.mcp_tool_matcher - INFO - [MCPToolMatcher] Step 5: no='Step: 5' name='Student Records Migration' desc='Extract legacy student data and migrate to the new digital platform. Produce validated student records with data quality'
+2026-05-19 22:46:12,900 - reinvention_ai_integration_hub.executor.mcp_tool_matcher - INFO - [MCPToolMatcher] Step 6: no='Step: 6' name='Go-Live & Training Delivery' desc='Deploy the platform to production and conduct administrator training sessions. Deliver a live system with documented pro'
+2026-05-19 22:46:12,900 - reinvention_ai_integration_hub.executor.mcp_tool_matcher - INFO - [MCPToolMatcher] Steps combined text (first 500 chars): student administration assessment analyze existing manual processes and document current record management workflows. produce a baseline assessment identifying automation opportunities and pain points. digital platform design design the student record management system architecture with attendance tracking modules. deliver technical specifications including data models, user interfaces, and integration requirements. workflow automation strategy map digitized workflows and define automation rules
+2026-05-19 22:46:12,901 - reinvention_ai_integration_hub.executor.mcp_tool_matcher - INFO - [MCPToolMatcher] No market-research signals found in steps combined text
+2026-05-19 22:46:12,901 - reinvention_ai_integration_hub.executor.mcp_tool_matcher - INFO - [MCPToolMatcher] RESULT: NOT a market-research plan — no signals matched anywhere
+2026-05-19 22:46:12,901 - services.workflow_plan_parser - INFO - [TOOL-MATCH] Phase 2a: is_market_research=False
+2026-05-19 22:46:12,902 - tenantconfig.factory - INFO - MOCK_CONFIG=true — Creating MockConfigAdapter (local JSON files)
+2026-05-19 22:46:12,902 - tenantconfig.mock_adapter - INFO - MockConfigAdapter initialized
+2026-05-19 22:46:12,902 - tenantconfig.mock_adapter - INFO -   Tenant configs file: C:\Users\meena.madhubalan\Projects\RAI\312826_Integration-Hub\config\sample_tenant_configs.json
+2026-05-19 22:46:12,903 - tenantconfig.mock_adapter - INFO -   Agent registry file: C:\Users\meena.madhubalan\Projects\RAI\312826_Integration-Hub\config\sample_agents.json
+2026-05-19 22:46:12,903 - repositories.tenant_config_repository - INFO - TenantConfigRepository initialized with adapter: MockConfigAdapter
+2026-05-19 22:46:12,907 - tenantconfig.mock_adapter - INFO - Retrieved tenant config from mock: ihtenant1
+2026-05-19 22:46:12,907 - services.workflow_plan_parser - INFO - [TOOL-MATCH] Running generic dynamic tool matching via DynamicMCPToolMatcher
+2026-05-19 22:46:12,908 - core.mcp_connector - INFO - Initialized MCP Connector - proxy: https://dev01.riai-le.accenture.com/litellm (tools disabled)
+2026-05-19 22:46:12,909 - core.mcp_connector - INFO - [MCP_FILTER] tenant=ihtenant1 — 20/117 tools after server filtering (allowed_servers=['umapskills', 'umappollination', 'umapfetch', 'umaptavily'])
+2026-05-19 22:46:12,909 - core.mcp_connector - INFO - [MCP_FILTER] tenant=ihtenant1 — 0/20 tools after tool-name filtering (allowed_tools=['exculude_all_tools'])
+2026-05-19 22:46:12,910 - reinvention_ai_integration_hub.executor.mcp_tool_matcher - INFO - [DynamicToolMatcher] No MCP tools registered — skipping dynamic matching
+2026-05-19 22:46:12,913 - tenantconfig.factory - INFO - MOCK_CONFIG=true — Creating MockConfigAdapter (local JSON files)
+2026-05-19 22:46:12,914 - tenantconfig.mock_adapter - INFO - MockConfigAdapter initialized
+2026-05-19 22:46:12,914 - tenantconfig.mock_adapter - INFO -   Tenant configs file: C:\Users\meena.madhubalan\Projects\RAI\312826_Integration-Hub\config\sample_tenant_configs.json
+2026-05-19 22:46:12,915 - tenantconfig.mock_adapter - INFO -   Agent registry file: C:\Users\meena.madhubalan\Projects\RAI\312826_Integration-Hub\config\sample_agents.json
+2026-05-19 22:46:12,916 - repositories.tenant_config_repository - INFO - TenantConfigRepository initialized with adapter: MockConfigAdapter
+2026-05-19 22:46:12,916 - tenantconfig.factory - INFO - MOCK_CONFIG=true — Creating MockConfigAdapter (local JSON files)
+2026-05-19 22:46:12,917 - tenantconfig.mock_adapter - INFO - MockConfigAdapter initialized
+2026-05-19 22:46:12,917 - tenantconfig.mock_adapter - INFO -   Tenant configs file: C:\Users\meena.madhubalan\Projects\RAI\312826_Integration-Hub\config\sample_tenant_configs.json
+2026-05-19 22:46:12,917 - tenantconfig.mock_adapter - INFO -   Agent registry file: C:\Users\meena.madhubalan\Projects\RAI\312826_Integration-Hub\config\sample_agents.json
+2026-05-19 22:46:12,919 - repositories.tenant_config_repository - INFO - TenantConfigRepository initialized with adapter: MockConfigAdapter
+2026-05-19 22:46:12,921 - tenantconfig.mock_adapter - INFO - Retrieved tenant config from mock: ihtenant1
+2026-05-19 22:46:12,926 - tenantconfig.mock_adapter - INFO - Retrieved tenant config from mock: ihtenant1
+2026-05-19 22:46:12,928 - agent_matching.single_shot_agent_matcher - INFO - [SingleShotMatcher] ===== SINGLE-SHOT LLM AGENT MATCHING =====
+2026-05-19 22:46:12,929 - agent_matching.single_shot_agent_matcher - INFO - [SingleShotMatcher] Matching 6 steps across 9 agents using model 'bedrock-claude-sonnet-4-5'
+2026-05-19 22:46:12,930 - core.mcp_connector - INFO - Initialized MCP Connector - proxy: https://dev01.riai-le.accenture.com/litellm (tools disabled)
+2026-05-19 22:46:12,931 - core.mcp_connector - INFO - Removed unsupported parameters from payload for bedrock-claude-sonnet-4-5: presence_penalty=0.0, frequency_penalty=0.0, top_p=1.0, n=1
+2026-05-19 22:46:12,931 - core.mcp_connector - INFO - [ChatCompletion] Sending request to LiteLLM: {'model': 'bedrock-claude-sonnet-4-5', 'num_messages': 1, 'has_tools': False, 'num_tools': 0, 'temperature': 0.2, 'thinking': None, 'max_tokens': 4096, 'stream': False}
+INFO:     127.0.0.1:53261 - "OPTIONS /v1/chat/completions/stream HTTP/1.1" 200 OK
+2026-05-19 22:46:20,493 - auth.dependency - INFO - ==> [AUTH] JWT authentication flow started (token hint: eyJhbGciOiJSUzI1NiIs...)
+2026-05-19 22:46:20,495 - auth.keycloak - INFO - Token validated — sub: 3060164a-a690-4136-b0ad-0646462ffbee, azp: canvas-backend-core
+2026-05-19 22:46:20,496 - auth.keycloak - INFO - check_decision: evaluating access — sub: 3060164a-a690-4136-b0ad-0646462ffbee, resource: integration-hub, action: access
+2026-05-19 22:46:20,496 - auth.keycloak - INFO - check_decision: no DECISION_API_URL configured — access granted for sub: 3060164a-a690-4136-b0ad-0646462ffbee
+2026-05-19 22:46:20,497 - auth.dependency - INFO -   [4/4] ==> [AUTH] Auth complete — realm: riai-sec, user: 3060164a-a690-4136-b0ad-0646462ffbee
+2026-05-19 22:46:20,498 - routers.chat - INFO - Streaming chat request - tenant: ihtenant1, product: None, txn: None
+INFO:     127.0.0.1:53261 - "POST /v1/chat/completions/stream HTTP/1.1" 200 OK
+2026-05-19 22:46:20,503 - tenantconfig.mock_adapter - INFO - Retrieved tenant config from mock: ihtenant1
+2026-05-19 22:46:20,507 - tenantconfig.mock_adapter - INFO - Retrieved tenant config from mock: ihtenant1
+2026-05-19 22:46:20,508 - core.mcp_connector - INFO - Initialized MCP Connector - proxy: https://dev01.riai-le.accenture.com/litellm (tools disabled)
+2026-05-19 22:46:20,509 - core.mcp_connector - INFO - Removed unsupported parameters from payload for bedrock-claude-haiku-4-5: presence_penalty=0.0, frequency_penalty=0.0, top_p=1.0, n=1
+2026-05-19 22:46:20,509 - core.mcp_connector - INFO - [ChatCompletion] Sending request to LiteLLM: {'model': 'bedrock-claude-haiku-4-5', 'num_messages': 4, 'has_tools': False, 'num_tools': 0, 'temperature': 0.0, 'thinking': None, 'max_tokens': 150, 'stream': False}
+2026-05-19 22:46:22,734 - core.mcp_connector - INFO - Chat completion successful
+2026-05-19 22:46:22,735 - services.conversation_builder_service - INFO - [CONVERSATION_BUILDER] Intent classified via bedrock-claude-haiku-4-5: other (confidence=0.88)
+2026-05-19 22:46:22,735 - core.mcp_connector - INFO - Initialized MCP Connector - proxy: https://dev01.riai-le.accenture.com/litellm (tools disabled)
+2026-05-19 22:46:22,736 - core.mcp_connector - INFO - Removed unsupported parameters from payload for bedrock-claude-haiku-4-5: presence_penalty=0.0, frequency_penalty=0.0, top_p=1.0, n=1
+2026-05-19 22:46:22,736 - core.mcp_connector - INFO - [ChatCompletion] Sending request to LiteLLM: {'model': 'bedrock-claude-haiku-4-5', 'num_messages': 3, 'has_tools': False, 'num_tools': 0, 'temperature': 0.0, 'thinking': None, 'max_tokens': 50, 'stream': False}
+2026-05-19 22:46:23,185 - core.mcp_connector - INFO - Chat completion successful
+2026-05-19 22:46:23,185 - agent_matching.single_shot_agent_matcher - INFO - [SingleShotMatcher] ------- Step Step: 1: Student Administration Assessment -------
+2026-05-19 22:46:23,185 - agent_matching.single_shot_agent_matcher - INFO - [SingleShotMatcher] Step Step: 1: LLM-inferred depends_on=None
+2026-05-19 22:46:23,186 - agent_matching.single_shot_agent_matcher - INFO - [SingleShotMatcher] Step Step: 1 → PRIMARY: master-005 (score=0.85)
+2026-05-19 22:46:23,186 - agent_matching.single_shot_agent_matcher - INFO - [SingleShotMatcher]   SECONDARY-1: engineer-006 (score=0.72)
+2026-05-19 22:46:23,187 - agent_matching.single_shot_agent_matcher - INFO - [SingleShotMatcher]   SECONDARY-2: designer-008 (score=0.68)
+2026-05-19 22:46:23,187 - agent_matching.single_shot_agent_matcher - INFO - [SingleShotMatcher]   SECONDARY-3: engineer-004 (score=0.58)
+2026-05-19 22:46:23,188 - agent_matching.single_shot_agent_matcher - INFO - [SingleShotMatcher] ------- Step Step: 2: Digital Platform Design -------
+2026-05-19 22:46:23,188 - agent_matching.single_shot_agent_matcher - INFO - [SingleShotMatcher] Step Step: 2: LLM-inferred depends_on=['Step: 1']
+2026-05-19 22:46:23,189 - agent_matching.single_shot_agent_matcher - INFO - [SingleShotMatcher] Step Step: 2 → PRIMARY: engineer-004 (score=0.88)
+2026-05-19 22:46:23,189 - agent_matching.single_shot_agent_matcher - INFO - [SingleShotMatcher]   SECONDARY-1: designer-008 (score=0.85)
+2026-05-19 22:46:23,189 - agent_matching.single_shot_agent_matcher - INFO - [SingleShotMatcher]   SECONDARY-2: specialist-007 (score=0.78)
+2026-05-19 22:46:23,190 - agent_matching.single_shot_agent_matcher - INFO - [SingleShotMatcher]   SECONDARY-3: master-005 (score=0.65)
+2026-05-19 22:46:23,190 - agent_matching.single_shot_agent_matcher - INFO - [SingleShotMatcher] ------- Step Step: 3: Workflow Automation Strategy -------
+2026-05-19 22:46:23,191 - agent_matching.single_shot_agent_matcher - INFO - [SingleShotMatcher] Step Step: 3: LLM-inferred depends_on=['Step: 2']
+2026-05-19 22:46:23,191 - agent_matching.single_shot_agent_matcher - INFO - [SingleShotMatcher] Step Step: 3 → PRIMARY: master-005 (score=0.90)
+2026-05-19 22:46:23,192 - agent_matching.single_shot_agent_matcher - INFO - [SingleShotMatcher]   SECONDARY-1: engineer-004 (score=0.75)
+2026-05-19 22:46:23,192 - agent_matching.single_shot_agent_matcher - INFO - [SingleShotMatcher]   SECONDARY-2: designer-008 (score=0.70)
+2026-05-19 22:46:23,193 - agent_matching.single_shot_agent_matcher - INFO - [SingleShotMatcher]   SECONDARY-3: engineer-006 (score=0.62)
+2026-05-19 22:46:23,193 - agent_matching.single_shot_agent_matcher - INFO - [SingleShotMatcher] ------- Step Step: 4: Platform Development & Configuration -------
+2026-05-19 22:46:23,194 - agent_matching.single_shot_agent_matcher - INFO - [SingleShotMatcher] Step Step: 4: LLM-inferred depends_on=['Step: 3']
+2026-05-19 22:46:23,194 - agent_matching.single_shot_agent_matcher - INFO - [SingleShotMatcher] Step Step: 4 → PRIMARY: codebuilder-009 (score=0.95)
+2026-05-19 22:46:23,194 - agent_matching.single_shot_agent_matcher - INFO - [SingleShotMatcher]   SECONDARY-1: engineer-004 (score=0.82)
+2026-05-19 22:46:23,195 - agent_matching.single_shot_agent_matcher - INFO - [SingleShotMatcher]   SECONDARY-2: specialist-007 (score=0.70)
+2026-05-19 22:46:23,195 - agent_matching.single_shot_agent_matcher - INFO - [SingleShotMatcher]   SECONDARY-3: engineer-006 (score=0.60)
+2026-05-19 22:46:23,196 - agent_matching.single_shot_agent_matcher - INFO - [SingleShotMatcher] ------- Step Step: 5: Student Records Migration -------
+2026-05-19 22:46:23,196 - agent_matching.single_shot_agent_matcher - INFO - [SingleShotMatcher] Step Step: 5: LLM-inferred depends_on=['Step: 4']
+2026-05-19 22:46:23,196 - agent_matching.single_shot_agent_matcher - INFO - [SingleShotMatcher] Step Step: 5 → PRIMARY: engineer-004 (score=0.85)
+2026-05-19 22:46:23,196 - agent_matching.single_shot_agent_matcher - INFO - [SingleShotMatcher]   SECONDARY-1: engineer-006 (score=0.83)
+2026-05-19 22:46:23,197 - agent_matching.single_shot_agent_matcher - INFO - [SingleShotMatcher]   SECONDARY-2: codebuilder-009 (score=0.72)
+2026-05-19 22:46:23,197 - agent_matching.single_shot_agent_matcher - INFO - [SingleShotMatcher]   SECONDARY-3: master-005 (score=0.58)
+2026-05-19 22:46:23,197 - agent_matching.single_shot_agent_matcher - INFO - [SingleShotMatcher] ------- Step Step: 6: Go-Live & Training Delivery -------
+2026-05-19 22:46:23,197 - agent_matching.single_shot_agent_matcher - INFO - [SingleShotMatcher] Step Step: 6: LLM-inferred depends_on=['Step: 4']
+2026-05-19 22:46:23,198 - agent_matching.single_shot_agent_matcher - INFO - [SingleShotMatcher] Step Step: 6 → PRIMARY: deployer-010 (score=0.92)
+2026-05-19 22:46:23,198 - agent_matching.single_shot_agent_matcher - INFO - [SingleShotMatcher]   SECONDARY-1: master-005 (score=0.80)
+2026-05-19 22:46:23,198 - agent_matching.single_shot_agent_matcher - INFO - [SingleShotMatcher]   SECONDARY-2: engineer-006 (score=0.68)
+2026-05-19 22:46:23,198 - agent_matching.single_shot_agent_matcher - INFO - [SingleShotMatcher]   SECONDARY-3: engineer-004 (score=0.60)
+2026-05-19 22:46:23,199 - services.workflow_matching_service - INFO - [WorkflowMatcher] Step Step: 1: Filtered secondary agents (max=3):
+2026-05-19 22:46:23,199 - services.workflow_matching_service - INFO - [WorkflowMatcher]   SECONDARY-1: engineer-006 (score=0.72)
+2026-05-19 22:46:23,199 - services.workflow_matching_service - INFO - [WorkflowMatcher]   SECONDARY-2: designer-008 (score=0.68)
+2026-05-19 22:46:23,199 - services.workflow_matching_service - INFO - [WorkflowMatcher]   SECONDARY-3: engineer-004 (score=0.58)
+2026-05-19 22:46:23,199 - services.workflow_matching_service - INFO - [WorkflowMatcher] Step Step: 2: Filtered secondary agents (max=3):
+2026-05-19 22:46:23,199 - services.workflow_matching_service - INFO - [WorkflowMatcher]   SECONDARY-1: designer-008 (score=0.85)
+2026-05-19 22:46:23,199 - services.workflow_matching_service - INFO - [WorkflowMatcher]   SECONDARY-2: specialist-007 (score=0.78)
+2026-05-19 22:46:23,199 - services.workflow_matching_service - INFO - [WorkflowMatcher]   SECONDARY-3: master-005 (score=0.65)
+2026-05-19 22:46:23,200 - services.workflow_matching_service - INFO - [WorkflowMatcher] Step Step: 3: Filtered secondary agents (max=3):
+2026-05-19 22:46:23,200 - services.workflow_matching_service - INFO - [WorkflowMatcher]   SECONDARY-1: engineer-004 (score=0.75)
+2026-05-19 22:46:23,200 - services.workflow_matching_service - INFO - [WorkflowMatcher]   SECONDARY-2: designer-008 (score=0.70)
+2026-05-19 22:46:23,200 - services.workflow_matching_service - INFO - [WorkflowMatcher]   SECONDARY-3: engineer-006 (score=0.62)
+2026-05-19 22:46:23,200 - services.workflow_matching_service - INFO - [WorkflowMatcher] Step Step: 4: Filtered secondary agents (max=3):
+2026-05-19 22:46:23,201 - services.workflow_matching_service - INFO - [WorkflowMatcher]   SECONDARY-1: engineer-004 (score=0.82)
+2026-05-19 22:46:23,201 - services.workflow_matching_service - INFO - [WorkflowMatcher]   SECONDARY-2: specialist-007 (score=0.70)
+2026-05-19 22:46:23,201 - services.workflow_matching_service - INFO - [WorkflowMatcher]   SECONDARY-3: engineer-006 (score=0.60)
+2026-05-19 22:46:23,201 - services.workflow_matching_service - INFO - [WorkflowMatcher] Step Step: 5: Filtered secondary agents (max=3):
+2026-05-19 22:46:23,201 - services.workflow_matching_service - INFO - [WorkflowMatcher]   SECONDARY-1: engineer-006 (score=0.83)
+2026-05-19 22:46:23,202 - services.workflow_matching_service - INFO - [WorkflowMatcher]   SECONDARY-2: codebuilder-009 (score=0.72)
+2026-05-19 22:46:23,202 - services.workflow_matching_service - INFO - [WorkflowMatcher]   SECONDARY-3: master-005 (score=0.58)
+2026-05-19 22:46:23,203 - services.workflow_matching_service - INFO - [WorkflowMatcher] Step Step: 6: Filtered secondary agents (max=3):
+2026-05-19 22:46:23,203 - services.workflow_matching_service - INFO - [WorkflowMatcher]   SECONDARY-1: master-005 (score=0.80)
+2026-05-19 22:46:23,203 - services.workflow_matching_service - INFO - [WorkflowMatcher]   SECONDARY-2: engineer-006 (score=0.68)
+2026-05-19 22:46:23,203 - services.workflow_matching_service - INFO - [WorkflowMatcher]   SECONDARY-3: engineer-004 (score=0.60)
+2026-05-19 22:46:23,204 - services.workflow_plan_parser - INFO - [TOOL-MATCH] Enrichment complete: 0/6 steps got toolMetadata, tool_matches keys=[]
+2026-05-19 22:46:23,470 - auth.dependency - INFO - ==> [AUTH] JWT authentication flow started (token hint: eyJhbGciOiJSUzI1NiIs...)
+2026-05-19 22:46:23,471 - auth.keycloak - INFO - Token validated — sub: 3060164a-a690-4136-b0ad-0646462ffbee, azp: canvas-backend-core
+2026-05-19 22:46:23,471 - auth.keycloak - INFO - check_decision: evaluating access — sub: 3060164a-a690-4136-b0ad-0646462ffbee, resource: integration-hub, action: access
+2026-05-19 22:46:23,472 - auth.keycloak - INFO - check_decision: no DECISION_API_URL configured — access granted for sub: 3060164a-a690-4136-b0ad-0646462ffbee
+2026-05-19 22:46:23,472 - auth.dependency - INFO -   [4/4] ==> [AUTH] Auth complete — realm: riai-sec, user: 3060164a-a690-4136-b0ad-0646462ffbee
+2026-05-19 22:46:23,592 - execution_service.core.temporal_client - INFO - Journey payload updated: journey-ihtenant1-j-d0a437827e56
+2026-05-19 22:46:23,592 - execution_service.services.journey_store - INFO - Journey updated: j-d0a437827e56
+INFO:     127.0.0.1:50407 - "PATCH /v1/journeys/j-d0a437827e56 HTTP/1.1" 200 OK
+2026-05-19 22:46:23,595 - httpx - INFO - HTTP Request: PATCH http://localhost:8001/v1/journeys/j-d0a437827e56 "HTTP/1.1 200 OK"
+2026-05-19 22:46:23,596 - services.journey_builder_service - INFO - [PLANNING] Workflow j-d0a437827e56 — draft payload updated via PATCH
+2026-05-19 22:46:23,597 - services.journey_builder_service - INFO - [PLANNING] Workflow j-d0a437827e56 — draft payload embedded, staying THINKING
+2026-05-19 22:46:23,626 - temporalio.workflow - INFO - Journey payload updated ({'attempt': 1, 'namespace': 'default', 'run_id': 'd9c7ba08-9c74-49f6-a081-6da9e30babec', 'task_queue': 'execution-journey-store', 'workflow_id': 'journey-ihtenant1-j-d0a437827e56', 'workflow_type': 'JourneyStoreWorkflow'})
+2026-05-19 22:46:24,936 - core.mcp_connector - INFO - Chat completion successful
+2026-05-19 22:46:24,937 - services.journey_builder_service - INFO - [MID_JOURNEY_INTENT] Classified: journey (msg: question: Higher Education (College/University))
+2026-05-19 22:46:24,941 - auth.dependency - INFO - ==> [AUTH] JWT authentication flow started (token hint: eyJhbGciOiJSUzI1NiIs...)
+2026-05-19 22:46:24,942 - auth.keycloak - INFO - Token validated — sub: 3060164a-a690-4136-b0ad-0646462ffbee, azp: canvas-backend-core
+2026-05-19 22:46:24,942 - auth.keycloak - INFO - check_decision: evaluating access — sub: 3060164a-a690-4136-b0ad-0646462ffbee, resource: integration-hub, action: access
+2026-05-19 22:46:24,943 - auth.keycloak - INFO - check_decision: no DECISION_API_URL configured — access granted for sub: 3060164a-a690-4136-b0ad-0646462ffbee
+2026-05-19 22:46:24,943 - auth.dependency - INFO -   [4/4] ==> [AUTH] Auth complete — realm: riai-sec, user: 3060164a-a690-4136-b0ad-0646462ffbee
+INFO:     127.0.0.1:50407 - "GET /v1/journeys/j-d0a437827e56 HTTP/1.1" 200 OK
+2026-05-19 22:46:25,019 - httpx - INFO - HTTP Request: GET http://localhost:8001/v1/journeys/j-d0a437827e56 "HTTP/1.1 200 OK"
+2026-05-19 22:46:25,021 - services.journey_builder_service - INFO -
+############################################# PREFETCH STATE ############################################
+  wf_id=j-d0a437827e56  |  wf_state=THINKING
+#############################################################################################################
+2026-05-19 22:46:25,022 - core.mcp_connector - INFO - Initialized MCP Connector - proxy: https://dev01.riai-le.accenture.com/litellm (tools disabled)
+2026-05-19 22:46:25,023 - core.mcp_connector - INFO - Removed unsupported parameters from payload for bedrock-claude-sonnet-4-5: presence_penalty=0.0, frequency_penalty=0.0, top_p=1.0, n=1
+2026-05-19 22:46:25,024 - core.mcp_connector - INFO - [ChatCompletion] Sending request to LiteLLM: {'model': 'bedrock-claude-sonnet-4-5', 'num_messages': 2, 'has_tools': False, 'num_tools': 0, 'temperature': 0.0, 'thinking': None, 'max_tokens': 100, 'stream': False}
+2026-05-19 22:46:26,797 - core.mcp_connector - INFO - Chat completion successful
+2026-05-19 22:46:26,797 - services.conversation_intent_detector - INFO - [MID_CONV_INTENT] LLM classified: neither
+2026-05-19 22:46:26,798 - services.journey_builder_service - INFO -
+############################################# APPROVAL GATE #############################################
+  approval_wf_id=j-d0a437827e56  |  approval_wf_state=THINKING
+  Will call classify_intent? False
+#############################################################################################################
+2026-05-19 22:46:26,798 - services.journey_builder_service - INFO -
+############################################# APPROVAL DECISION ##########################################
+  unified_intent=None  |  approval_intent=None  |  approve_and_execute=False
+#############################################################################################################
+2026-05-19 22:46:26,798 - core.mcp_connector - INFO - Initialized MCP Connector - proxy: https://dev01.riai-le.accenture.com/litellm (tools disabled)
+2026-05-19 22:46:26,799 - core.mcp_connector - INFO - Removed unsupported parameters from payload for bedrock-claude-sonnet-4-5: presence_penalty=0.0, frequency_penalty=0.0, top_p=1.0, n=1
+2026-05-19 22:46:26,800 - core.mcp_connector - INFO - [ChatCompletion] Sending request to LiteLLM: {'model': 'bedrock-claude-sonnet-4-5', 'num_messages': 2, 'has_tools': False, 'num_tools': 0, 'temperature': 0.0, 'thinking': None, 'max_tokens': 30, 'stream': False}
+2026-05-19 22:46:28,249 - core.mcp_connector - INFO - Chat completion successful
+2026-05-19 22:46:28,250 - services.conversation_intent_detector - INFO - [NEW_JOURNEY_INTENT] LLM classified: neither
+2026-05-19 22:46:28,250 - services.conversation_intent_detector - INFO -
+############################################# CLASSIFY_INTENT START #############################################
+  user_message  = 'question: Higher Education (College/University)'
+  workflow_state = THINKING
+#############################################################################################################
+2026-05-19 22:46:28,251 - core.mcp_connector - INFO - Initialized MCP Connector - proxy: https://dev01.riai-le.accenture.com/litellm (tools disabled)
+2026-05-19 22:46:28,251 - core.mcp_connector - INFO - Removed unsupported parameters from payload for bedrock-claude-sonnet-4-5: presence_penalty=0.0, frequency_penalty=0.0, top_p=1.0, n=1
+2026-05-19 22:46:28,251 - core.mcp_connector - INFO - [ChatCompletion] Sending request to LiteLLM: {'model': 'bedrock-claude-sonnet-4-5', 'num_messages': 2, 'has_tools': False, 'num_tools': 0, 'temperature': 0.0, 'thinking': None, 'max_tokens': 100, 'stream': False}
+2026-05-19 22:46:30,253 - core.mcp_connector - INFO - Chat completion successful
+2026-05-19 22:46:30,254 - services.conversation_intent_detector - INFO -
+############################################# LLM CLASSIFY RESULT ########################################
+  LLM returned: intent=neither  |  state=THINKING
+  phases=[]  |  step_ids=[]
+  is_execute=False  |  is_approve=False  |  is_modify=False
+#############################################################################################################
+2026-05-19 22:46:30,254 - services.journey_builder_service - INFO - [LLM_SECTION] Existing workflow found: j-d0a437827e56 — fetching state
+2026-05-19 22:46:30,523 - auth.dependency - INFO - ==> [AUTH] JWT authentication flow started (token hint: eyJhbGciOiJSUzI1NiIs...)
+2026-05-19 22:46:30,524 - auth.keycloak - INFO - Token validated — sub: 3060164a-a690-4136-b0ad-0646462ffbee, azp: canvas-backend-core
+2026-05-19 22:46:30,525 - auth.keycloak - INFO - check_decision: evaluating access — sub: 3060164a-a690-4136-b0ad-0646462ffbee, resource: integration-hub, action: access
+2026-05-19 22:46:30,525 - auth.keycloak - INFO - check_decision: no DECISION_API_URL configured — access granted for sub: 3060164a-a690-4136-b0ad-0646462ffbee
+2026-05-19 22:46:30,526 - auth.dependency - INFO -   [4/4] ==> [AUTH] Auth complete — realm: riai-sec, user: 3060164a-a690-4136-b0ad-0646462ffbee
+INFO:     127.0.0.1:57797 - "GET /v1/journeys/j-d0a437827e56 HTTP/1.1" 200 OK
+2026-05-19 22:46:30,589 - httpx - INFO - HTTP Request: GET http://localhost:8001/v1/journeys/j-d0a437827e56 "HTTP/1.1 200 OK"
+2026-05-19 22:46:30,591 - services.journey_builder_service - INFO - [LLM_SECTION] Workflow j-d0a437827e56 state=THINKING, has_plan=False
+2026-05-19 22:46:30,592 - services.journey_builder_service - INFO - [CONTEXT_BUILDER_FLOW] Pre-phase-detect — workflow_id=j-d0a437827e56, workflow_state=THINKING, is_first_turn=False, replan_mode=False, wf_has_plan=False, wf_persisted=True
+2026-05-19 22:46:30,593 - services.context_builder_service - INFO - [PHASE_DETECT] Inputs — is_first_turn=False, replan_mode=False, workflow_id=j-d0a437827e56, workflow_state=WorkflowState.THINKING, workflow_has_plan=False, msg_count=3
+2026-05-19 22:46:30,594 - services.context_builder_service - INFO - [PHASE_DETECT] → CONTEXT_GATHERING (latest journey-builder assistant has context form)
+2026-05-19 22:46:30,595 - services.journey_builder_service - INFO - [CONTEXT_BUILDER_FLOW] Phase detected=context_gathering — will retrieve context for workflow=j-d0a437827e56
+2026-05-19 22:46:30,596 - core.mcp_connector - INFO - Initialized MCP Connector - proxy: https://dev01.riai-le.accenture.com/litellm (tools disabled)
+2026-05-19 22:46:30,597 - core.mcp_connector - INFO - Removed unsupported parameters from payload for bedrock-claude-haiku-4-5: presence_penalty=0.0, frequency_penalty=0.0, top_p=1.0, n=1
+2026-05-19 22:46:30,598 - core.mcp_connector - INFO - [ChatCompletion] Sending request to LiteLLM: {'model': 'bedrock-claude-haiku-4-5', 'num_messages': 2, 'has_tools': False, 'num_tools': 0, 'temperature': 0.0, 'thinking': None, 'max_tokens': 100, 'stream': False}
+2026-05-19 22:46:32,153 - core.mcp_connector - INFO - Chat completion successful
+2026-05-19 22:46:32,153 - services.document_processor - INFO - [SKILL_ROUTING] LLM classified skill: ask_mode (confidence=0.75)
+2026-05-19 22:46:32,154 - services.journey_builder_service - INFO - [SKILL_ROUTING] Ignoring detected skill 'ask_mode' during context_gathering phase — preserving journey builder
+2026-05-19 22:46:32,154 - services.journey_builder_service - INFO - [CONTEXT_BUILDER] _retrieve_and_inject called — phase=context_gathering, has_subject_token=True, has_tenant_config=True
+2026-05-19 22:46:32,154 - services.context_builder_service - INFO - [CONTEXT_BUILDER] should_retrieve=False — phase=context_gathering, triggers={indicative=True, context_gathering=False, refined=True, replan=False}
+2026-05-19 22:46:32,155 - services.journey_builder_service - INFO - [CONTEXT_BUILDER] Skipping retrieval — phase=context_gathering not active
+2026-05-19 22:46:32,155 - services.journey_builder_service - INFO - [CONTEXT_BUILDER_FLOW] Retrieval complete — phase=context_gathering, has_result=False, method_one=False, has_sa_plan=False, selected_sa=None
+2026-05-19 22:46:32,155 - helpers.claude_skill_loader - INFO - 🧩 Loading Journey Builder skill with SKILL_SET='nond': nond_journey_builder.md
+2026-05-19 22:46:32,156 - helpers.claude_skill_loader - INFO - 🧩 Loading skill 'nond_journey_builder' from cache
+2026-05-19 22:46:32,157 - services.document_processor - INFO - 🧩 Loaded Journey Builder skill in 'conversational' mode - 97488 characters
+2026-05-19 22:46:32,157 - services.document_processor - INFO - [PROMPT_CACHE] Prompt caching ACTIVE for this request (model=bedrock-claude-sonnet-4-5, prompt_chars=97488)
+2026-05-19 22:46:32,157 - services.document_processor - INFO - Injected Journey Builder prompt (mode=conversational, caching=True, model=bedrock-claude-sonnet-4-5)
+2026-05-19 22:46:32,157 - core.mcp_connector - INFO - Initialized MCP Connector - proxy: https://dev01.riai-le.accenture.com/litellm
+2026-05-19 22:46:32,158 - core.mcp_connector - INFO - Removed unsupported parameters from payload for bedrock-claude-sonnet-4-5: presence_penalty=0.0, frequency_penalty=0.0, top_p=1.0, n=1
+2026-05-19 22:46:32,158 - core.mcp_connector - INFO - [MCP_FILTER] tenant=ihtenant1 — 20/117 tools after server filtering (allowed_servers=['umapskills', 'umappollination', 'umapfetch', 'umaptavily'])
+2026-05-19 22:46:32,159 - core.mcp_connector - INFO - [MCP_FILTER] tenant=ihtenant1 — 0/20 tools after tool-name filtering (allowed_tools=['exculude_all_tools'])
+2026-05-19 22:46:32,159 - core.mcp_connector - WARNING - No MCP tools discovered — LLM will respond without tool calling
+2026-05-19 22:46:32,159 - core.mcp_connector - INFO - [ChatCompletionStream] Sending request to LiteLLM: {'model': 'bedrock-claude-sonnet-4-5', 'num_messages': 4, 'has_tools': False, 'num_tools': 0, 'temperature': 0.7, 'thinking': None, 'max_tokens': 8192, 'stream': True}
+2026-05-19 22:46:38,854 - services.journey_builder_service - INFO - [PLANNING][UI_SEND] _full_content length=789, total_content length=789
+2026-05-19 22:46:38,856 - services.form_metadata_extractor - INFO - [context_gathering] JSON form: question=True, options=5, freeText=False
+2026-05-19 22:46:38,856 - services.journey_builder_service - INFO - [PLANNING] Workflow j-d0a437827e56 — context form in response, staying THINKING
+INFO:     127.0.0.1:61059 - "OPTIONS /v1/chat/completions/stream HTTP/1.1" 200 OK
+2026-05-19 22:47:36,650 - auth.dependency - INFO - ==> [AUTH] JWT authentication flow started (token hint: eyJhbGciOiJSUzI1NiIs...)
+2026-05-19 22:47:36,652 - auth.keycloak - INFO - Token validated — sub: 3060164a-a690-4136-b0ad-0646462ffbee, azp: canvas-backend-core
+2026-05-19 22:47:36,652 - auth.keycloak - INFO - check_decision: evaluating access — sub: 3060164a-a690-4136-b0ad-0646462ffbee, resource: integration-hub, action: access
+2026-05-19 22:47:36,653 - auth.keycloak - INFO - check_decision: no DECISION_API_URL configured — access granted for sub: 3060164a-a690-4136-b0ad-0646462ffbee
+2026-05-19 22:47:36,653 - auth.dependency - INFO -   [4/4] ==> [AUTH] Auth complete — realm: riai-sec, user: 3060164a-a690-4136-b0ad-0646462ffbee
+2026-05-19 22:47:36,655 - routers.chat - INFO - Streaming chat request - tenant: ihtenant1, product: None, txn: None
+INFO:     127.0.0.1:61059 - "POST /v1/chat/completions/stream HTTP/1.1" 200 OK
+2026-05-19 22:47:36,662 - tenantconfig.mock_adapter - INFO - Retrieved tenant config from mock: ihtenant1
+2026-05-19 22:47:36,665 - tenantconfig.mock_adapter - INFO - Retrieved tenant config from mock: ihtenant1
+2026-05-19 22:47:36,666 - core.mcp_connector - INFO - Initialized MCP Connector - proxy: https://dev01.riai-le.accenture.com/litellm (tools disabled)
+2026-05-19 22:47:36,667 - core.mcp_connector - INFO - Removed unsupported parameters from payload for bedrock-claude-haiku-4-5: presence_penalty=0.0, frequency_penalty=0.0, top_p=1.0, n=1
+2026-05-19 22:47:36,668 - core.mcp_connector - INFO - [ChatCompletion] Sending request to LiteLLM: {'model': 'bedrock-claude-haiku-4-5', 'num_messages': 7, 'has_tools': False, 'num_tools': 0, 'temperature': 0.0, 'thinking': None, 'max_tokens': 150, 'stream': False}
+2026-05-19 22:47:39,030 - core.mcp_connector - INFO - Chat completion successful
+2026-05-19 22:47:39,031 - services.conversation_builder_service - INFO - [CONVERSATION_BUILDER] Intent classified via bedrock-claude-haiku-4-5: other (confidence=0.95)
+2026-05-19 22:47:39,032 - core.mcp_connector - INFO - Initialized MCP Connector - proxy: https://dev01.riai-le.accenture.com/litellm (tools disabled)
+2026-05-19 22:47:39,033 - core.mcp_connector - INFO - Removed unsupported parameters from payload for bedrock-claude-haiku-4-5: presence_penalty=0.0, frequency_penalty=0.0, top_p=1.0, n=1
+2026-05-19 22:47:39,033 - core.mcp_connector - INFO - [ChatCompletion] Sending request to LiteLLM: {'model': 'bedrock-claude-haiku-4-5', 'num_messages': 3, 'has_tools': False, 'num_tools': 0, 'temperature': 0.0, 'thinking': None, 'max_tokens': 50, 'stream': False}
+2026-05-19 22:47:41,075 - core.mcp_connector - INFO - Chat completion successful
+2026-05-19 22:47:41,075 - services.journey_builder_service - INFO - [MID_JOURNEY_INTENT] Classified: general (msg: i wanted to learn python decorator, can you provide youtube videos)
+2026-05-19 22:47:41,075 - services.journey_builder_service - INFO - [MID_JOURNEY_INTENT] General/knowledge question detected (has_workflow=True) — routing to ask_mode
+2026-05-19 22:47:41,076 - core.mcp_connector - INFO - Initialized MCP Connector - proxy: https://dev01.riai-le.accenture.com/litellm (tools disabled)
+2026-05-19 22:47:41,077 - core.mcp_connector - INFO - Removed unsupported parameters from payload for bedrock-claude-haiku-4-5: presence_penalty=0.0, frequency_penalty=0.0, top_p=1.0, n=1
+2026-05-19 22:47:41,077 - core.mcp_connector - INFO - [ChatCompletion] Sending request to LiteLLM: {'model': 'bedrock-claude-haiku-4-5', 'num_messages': 3, 'has_tools': False, 'num_tools': 0, 'temperature': 0.0, 'thinking': None, 'max_tokens': 50, 'stream': False}
+2026-05-19 22:47:42,002 - core.mcp_connector - INFO - Chat completion successful
+2026-05-19 22:47:42,003 - services.journey_builder_service - INFO - [MID_JOURNEY_INTENT] Classified: general (msg: i wanted to learn python decorator, can you provide youtube videos)
+2026-05-19 22:47:42,003 - services.journey_builder_service - INFO - [ASK_MODE] Ask mode activated for tenant=ihtenant1
+2026-05-19 22:47:42,004 - core.mcp_connector - INFO - Initialized MCP Connector - proxy: https://dev01.riai-le.accenture.com/litellm (tools disabled)
+2026-05-19 22:47:42,005 - core.mcp_connector - INFO - Removed unsupported parameters from payload for bedrock-claude-haiku-4-5: presence_penalty=0.0, frequency_penalty=0.0, top_p=1.0, n=1
+2026-05-19 22:47:42,006 - core.mcp_connector - INFO - [ChatCompletion] Sending request to LiteLLM: {'model': 'bedrock-claude-haiku-4-5', 'num_messages': 2, 'has_tools': False, 'num_tools': 0, 'temperature': 0.0, 'thinking': None, 'max_tokens': 100, 'stream': False}
+2026-05-19 22:47:43,415 - core.mcp_connector - INFO - Chat completion successful
+2026-05-19 22:47:43,416 - services.document_processor - INFO - [SKILL_ROUTING] LLM classified skill: ask_mode (confidence=0.85)
+2026-05-19 22:47:43,419 - helpers.claude_skill_loader - INFO - 🧩 Loading Claude Agent Skill from: C:\Users\meena.madhubalan\Projects\RAI\312826_Integration-Hub\skills\ask_mode.md
+2026-05-19 22:47:43,438 - helpers.claude_skill_loader - INFO - 🧩 Skill 'ask_mode' loaded successfully - 7537 characters
+2026-05-19 22:47:43,439 - services.journey_builder_service - INFO - 🧩 [ASK_MODE][SKILL_ROUTING] Loaded specialized skill 'ask_mode' - 7537 chars
+2026-05-19 22:47:43,439 - services.journey_builder_service - INFO - 🧩 [ASK_MODE] ask_mode skill injected — 7537 chars
+2026-05-19 22:47:43,440 - services.document_retrieval_service - INFO - DocumentRetrievalService initialized - URL: https://dev01.riai-le.accenture.com/riai/enterprise-memory, tenant: emtenant1, context: sop, language: en, LiteLLM: https://dev01.riai-le.accenture.com/litellm
+2026-05-19 22:47:43,445 - services.document_retrieval_service - INFO - [ASK_MODE_INTENT] Resolving intent for 4 turn(s)
+2026-05-19 22:47:48,342 - services.document_retrieval_service - INFO - [ASK_MODE_INTENT] LLM output: python decorator tutorial videos youtube
+2026-05-19 22:47:48,343 - services.context_builder_service - INFO - [ASK_MODE] LLM-generated search query: python decorator tutorial videos youtube
+2026-05-19 22:47:48,343 - services.context_builder_service - INFO - [ASK_MODE] strategy=priority, sources=['arc'], query=python decorator tutorial videos youtube
+2026-05-19 22:47:48,344 - auth.keycloak - INFO - exchange_token: initiating OBO token exchange — client: canvas-backend-core → target audience: enterprise-memory-backend-core, endpoint: https://dev01.riai-le.accenture.com/keycloak/realms/riai-sec/protocol/openid-connect/token
+2026-05-19 22:47:51,917 - auth.keycloak - INFO - Token exchange successful — client: canvas-backend-core → audience: enterprise-memory-backend-core
+2026-05-19 22:47:51,920 - auth.keycloak - INFO - resolve_em_token: OBO exchange successful for audience=enterprise-memory-backend-core
+2026-05-19 22:47:51,920 - services.context_builder_service - INFO - [CONTEXT_BUILDER] Retrieving from 'arc' — url=https://dev01.riai-le.accenture.com/riai/enterprise-memory/v1/retrieval, tenant=emtenant1, context=arc, chunk_limit=20, similarity_pct=15, auth=Bearer ***
+2026-05-19 22:47:51,921 - services.context_builder_service - INFO - [CONTEXT_BUILDER] Search query for 'arc': python decorator tutorial videos youtube
+2026-05-19 22:47:55,090 - services.context_builder_service - INFO - [CONTEXT_BUILDER] 'arc' returned 17 chunk(s) (total_results=17)
+2026-05-19 22:47:55,090 - services.context_builder_service - INFO - [CONTEXT_BUILDER][CHUNK] 'arc'[0] ingestion_id=88356326-d03e-41a1-ba3d-f29a0fe7594a score=n/a text=Transformation Microsoft Differentiating Intelligent
+Transformation Google Foundational Workforce
+Management Google Foundational
+2026-05-19 22:47:55,091 - services.context_builder_service - INFO - [CONTEXT_BUILDER][CHUNK] 'arc'[1] ingestion_id=171092a2-e31d-477a-ac66-f17a52add6a1 score=n/a text=Implementation Blue Prism Disruptors and Definers
+Customer Service Strategy and Implementation Google
+Foundational
+2026-05-19 22:47:55,091 - services.context_builder_service - INFO - [CONTEXT_BUILDER][CHUNK] 'arc'[2] ingestion_id=00565354-310f-426b-9673-eb752d57b2f6 score=n/a text=Data & Intelligence Sprinklr Foundational Data &
+Intelligence Adobe Differentiating Creative Ideation
+& Implementation Adobe Differentiating
+2026-05-19 22:47:55,091 - services.context_builder_service - INFO - [CONTEXT_BUILDER][CHUNK] 'arc'[3] ingestion_id=4fa08584-839c-4808-aba7-bf4e7b5008fd score=n/a text=Accenture's Global Public Service Lead on
+transformation trends for 2024 [Video] How Will AI
+Revolutionalize Public Service Delivery
+2026-05-19 22:47:55,092 - services.context_builder_service - INFO - [CONTEXT_BUILDER][CHUNK] 'arc'[4] ingestion_id=3e1b4275-d4cf-45fb-8d87-1634bbfb29b6 score=n/a text=Documents.
+The GEN AI Powered Learning Assistant seamlessly
+understands & transcribes audios/videos of different
+languages , summarizes the knowledge and classifies
+documents, videos as per the different topics covered
+2026-05-19 22:47:55,092 - services.context_builder_service - INFO - [CONTEXT_BUILDER][CHUNK] 'arc'[5] ingestion_id=6cc1081a-61ae-4c76-8d04-d7befc097b72 score=n/a text=Example Client Proposal - Connected Product Strategy
+Industrial ETB (Enterprise Technology Blueprint)
+2026-05-19 22:47:55,092 - services.context_builder_service - INFO - [CONTEXT_BUILDER][CHUNK] 'arc'[6] ingestion_id=706a12d7-24ef-41ce-925e-16924650ff48 score=n/a text=Blockchain Japan Stage 0 Talent Transformation
+Solution Narrative Decentralised Digital Identity 101
+Employee Experience
+2026-05-19 22:47:55,093 - services.context_builder_service - INFO - [CONTEXT_BUILDER][CHUNK] 'arc'[7] ingestion_id=b45badc0-f3bf-410d-8264-1d8d7df702d4 score=n/a text=Jump Starter - Reusable Templates
+        Job Process Automation
+Blue Yonder - WMS:
+        Alerts for Deadlock
+        Integration TestCase Library
+2026-05-19 22:47:55,093 - services.context_builder_service - INFO - [CONTEXT_BUILDER][CHUNK] 'arc'[8] ingestion_id=11aaee1c-cdaf-40db-b22d-4b8916f01331 score=n/a text=Oracle Primavera P6
+Oracle Aconex
+Oracle Construction Intelligence Cloud Analytics /
+Advisor
+Oracle Project Integration Framework
+2026-05-19 22:47:55,093 - services.context_builder_service - INFO - [CONTEXT_BUILDER][CHUNK] 'arc'[9] ingestion_id=29653113-4f8f-406c-a201-b457650832d5 score=n/a text=Blueprint SAP Tariff Response - Conversation Starter
+SAP Talent & Change Stage 0 Accelerating Enterprise
+Transformation with SAP Technologies Podcast
+myConcerto Mining School Solution
+2026-05-19 22:47:55,094 - services.context_builder_service - INFO - [CONTEXT_BUILDER][CHUNK] 'arc'[10] ingestion_id=e7b074e3-db88-472d-849d-80ad2ddb0cc1 score=n/a text=Reinvented in the age of generative AI Automate
+Reinventing life sciences in the age of generative AI
+2026-05-19 22:47:55,094 - services.context_builder_service - INFO - [CONTEXT_BUILDER][CHUNK] 'arc'[11] ingestion_id=1fc00e49-9968-4af7-ae11-c1a9b9dbbb90 score=n/a text=connecting with shoppers at key moments in their
+buying journey. Short Videos/ Livestreaming This
+offering helps brands use high-performing social
+creatives like shoppable videos and live shopping to
+boost engagement and conversion. By turning brand
+2026-05-19 22:47:55,094 - services.context_builder_service - INFO - [CONTEXT_BUILDER][CHUNK] 'arc'[12] ingestion_id=a1b4f8e4-47da-47ea-bf1d-c8a6693e3507 score=n/a text=research, we identified the right topics and produced
+over 600 videos in a year, including Buying Guides,
+Inspiration Guides, and live-action How-To videos.
+This approach expanded the client's digital footprint
+and ensured cost-effective content production,
+2026-05-19 22:47:55,095 - services.context_builder_service - INFO - [CONTEXT_BUILDER][CHUNK] 'arc'[13] ingestion_id=6c98b6e5-25e3-4039-9f16-675d3ffe6b73 score=n/a text=Validate data of any two systems with ease
+Benefits:
+- File to File Spark
+- Db to Db - Spark
+- Db to Db - Python
+2026-05-19 22:47:55,095 - services.context_builder_service - INFO - [CONTEXT_BUILDER][CHUNK] 'arc'[14] ingestion_id=a1b4f8e4-47da-47ea-bf1d-c8a6693e3507 score=n/a text=in-depth and compelling videos to bring each of the
+Client’s technologies to life. The video content
+created included the client’s Hero Video which
+explained the new overarching brand direction, and
+videos about the client’s AI, IoT, Autonomous
+2026-05-19 22:47:55,095 - services.context_builder_service - INFO - [CONTEXT_BUILDER][CHUNK] 'arc'[15] ingestion_id=1877caa1-53fb-4f61-8b0b-9d47359b49e9 score=n/a text=Connecter worker playbook for operations
+Manufacturing Operations.ai Twin reality: the next
+frontier in digital manufacturing Podcast- All things
+AI in 2025 Manufacturing Operations.ai Manufacturing
+AI from A Cultural and Cognitive Lens Capital
+2026-05-19 22:47:55,096 - services.context_builder_service - INFO - [CONTEXT_BUILDER][CHUNK] 'arc'[16] ingestion_id=4c880d67-52ec-4a73-9611-0aebf091957a score=n/a text=(Smart Manufacturing) Enterprise Technology Blueprint
+Enterprise Technology Blueprint for Industrial
+Enterprise Technology Blueprint for Energy
+2026-05-19 22:47:55,098 - services.context_builder_service - INFO - [ASK_MODE] Context ready — 1 source(s), 17 chunks, 3 entities, 4245 chars, avg_similarity=54.8%, max_similarity=60.0%
+2026-05-19 22:47:55,099 - services.document_processor - INFO - [CONTEXT_BUILDER] Injected 4245 chars of journey context into system prompt (has_em_data=False, has_synthesis_instructions=False)
+2026-05-19 22:47:55,100 - services.document_processor - INFO - [CONTEXT_BUILDER] Journey context preview (first 500 chars):
+[ASK MODE CONTEXT START]
+
+
+--- Source: arc (collection: arc) ---
+
+## Health Provider Care Reinvention
+[View in Console](https://reinventionconsole.accenture.com/digitalbriefcase/new/briefcase/2a1bda68-9aa0-4d9e-9045-8c56e5c4126a/preview-briefcase?mode=reader)
+
+**Experts:** tanya.l.ehler@accenture.com, tej.shah@accenture.com, richard.f.birhanzel@accenture.com, asher.c.perzigian@accenture.com, geeta.s.durham@accenture.com, daniel.owczarski@accenture.com, andrew.j.truscott@accenture.com, ammon.j.be
+2026-05-19 22:47:55,100 - services.journey_builder_service - INFO - [ASK_MODE] Enterprise memory context injected — 4245 chars, avg_sim=54.8%, max_sim=60.0%
+2026-05-19 22:47:55,100 - core.mcp_connector - INFO - Initialized MCP Connector - proxy: https://dev01.riai-le.accenture.com/litellm (tools disabled)
+2026-05-19 22:47:55,103 - core.mcp_connector - INFO - Removed unsupported parameters from payload for bedrock-claude-sonnet-4-5: presence_penalty=0.0, frequency_penalty=0.0, top_p=1.0, n=1
+2026-05-19 22:47:55,104 - core.mcp_connector - INFO - [ChatCompletionStream] Sending request to LiteLLM: {'model': 'bedrock-claude-sonnet-4-5', 'num_messages': 7, 'has_tools': False, 'num_tools': 0, 'temperature': 0.7, 'thinking': None, 'max_tokens': 8192, 'stream': True}
+2026-05-19 22:47:59,127 - services.journey_builder_service - INFO - [ASK_MODE] ask_mode_context event emitted — answer_source=enterprise_memory, sources=['arc'], avg_sim=54.8%
+2026-05-19 22:47:59,129 - services.journey_builder_service - INFO - [ASK_MODE] Response complete — 252 chars, 17121 ms
+INFO:     127.0.0.1:57972 - "OPTIONS /v1/chat/completions/stream HTTP/1.1" 200 OK
+2026-05-19 22:48:21,043 - auth.dependency - INFO - ==> [AUTH] JWT authentication flow started (token hint: eyJhbGciOiJSUzI1NiIs...)
+2026-05-19 22:48:21,045 - auth.keycloak - INFO - Token validated — sub: 3060164a-a690-4136-b0ad-0646462ffbee, azp: canvas-backend-core
+2026-05-19 22:48:21,045 - auth.keycloak - INFO - check_decision: evaluating access — sub: 3060164a-a690-4136-b0ad-0646462ffbee, resource: integration-hub, action: access
+2026-05-19 22:48:21,045 - auth.keycloak - INFO - check_decision: no DECISION_API_URL configured — access granted for sub: 3060164a-a690-4136-b0ad-0646462ffbee
+2026-05-19 22:48:21,045 - auth.dependency - INFO -   [4/4] ==> [AUTH] Auth complete — realm: riai-sec, user: 3060164a-a690-4136-b0ad-0646462ffbee
+2026-05-19 22:48:21,047 - routers.chat - INFO - Streaming chat request - tenant: ihtenant1, product: None, txn: None
+INFO:     127.0.0.1:63202 - "POST /v1/chat/completions/stream HTTP/1.1" 200 OK
+2026-05-19 22:48:21,050 - tenantconfig.mock_adapter - INFO - Retrieved tenant config from mock: ihtenant1
+2026-05-19 22:48:21,052 - tenantconfig.mock_adapter - INFO - Retrieved tenant config from mock: ihtenant1
+2026-05-19 22:48:21,053 - core.mcp_connector - INFO - Initialized MCP Connector - proxy: https://dev01.riai-le.accenture.com/litellm (tools disabled)
+2026-05-19 22:48:21,053 - core.mcp_connector - INFO - Removed unsupported parameters from payload for bedrock-claude-haiku-4-5: presence_penalty=0.0, frequency_penalty=0.0, top_p=1.0, n=1
+2026-05-19 22:48:21,054 - core.mcp_connector - INFO - [ChatCompletion] Sending request to LiteLLM: {'model': 'bedrock-claude-haiku-4-5', 'num_messages': 7, 'has_tools': False, 'num_tools': 0, 'temperature': 0.0, 'thinking': None, 'max_tokens': 150, 'stream': False}
+2026-05-19 22:48:24,055 - core.mcp_connector - INFO - Chat completion successful
+2026-05-19 22:48:24,056 - services.conversation_builder_service - INFO - [CONVERSATION_BUILDER] Intent classified via bedrock-claude-haiku-4-5: other (confidence=0.95)
+2026-05-19 22:48:24,056 - core.mcp_connector - INFO - Initialized MCP Connector - proxy: https://dev01.riai-le.accenture.com/litellm (tools disabled)
+2026-05-19 22:48:24,057 - core.mcp_connector - INFO - Removed unsupported parameters from payload for bedrock-claude-haiku-4-5: presence_penalty=0.0, frequency_penalty=0.0, top_p=1.0, n=1
+2026-05-19 22:48:24,057 - core.mcp_connector - INFO - [ChatCompletion] Sending request to LiteLLM: {'model': 'bedrock-claude-haiku-4-5', 'num_messages': 3, 'has_tools': False, 'num_tools': 0, 'temperature': 0.0, 'thinking': None, 'max_tokens': 50, 'stream': False}
+2026-05-19 22:48:25,108 - core.mcp_connector - INFO - Chat completion successful
+2026-05-19 22:48:25,108 - services.journey_builder_service - INFO - [MID_JOURNEY_INTENT] Classified: journey (msg: lets continue context gathering)
+2026-05-19 22:48:25,379 - auth.dependency - INFO - ==> [AUTH] JWT authentication flow started (token hint: eyJhbGciOiJSUzI1NiIs...)
+2026-05-19 22:48:25,380 - auth.keycloak - INFO - Token validated — sub: 3060164a-a690-4136-b0ad-0646462ffbee, azp: canvas-backend-core
+2026-05-19 22:48:25,381 - auth.keycloak - INFO - check_decision: evaluating access — sub: 3060164a-a690-4136-b0ad-0646462ffbee, resource: integration-hub, action: access
+2026-05-19 22:48:25,381 - auth.keycloak - INFO - check_decision: no DECISION_API_URL configured — access granted for sub: 3060164a-a690-4136-b0ad-0646462ffbee
+2026-05-19 22:48:25,382 - auth.dependency - INFO -   [4/4] ==> [AUTH] Auth complete — realm: riai-sec, user: 3060164a-a690-4136-b0ad-0646462ffbee
+INFO:     127.0.0.1:53878 - "GET /v1/journeys/j-d0a437827e56 HTTP/1.1" 200 OK
+2026-05-19 22:48:25,444 - httpx - INFO - HTTP Request: GET http://localhost:8001/v1/journeys/j-d0a437827e56 "HTTP/1.1 200 OK"
+2026-05-19 22:48:25,445 - services.journey_builder_service - INFO -
+############################################# PREFETCH STATE ############################################
+  wf_id=j-d0a437827e56  |  wf_state=THINKING
+#############################################################################################################
+2026-05-19 22:48:25,446 - core.mcp_connector - INFO - Initialized MCP Connector - proxy: https://dev01.riai-le.accenture.com/litellm (tools disabled)
+2026-05-19 22:48:25,446 - core.mcp_connector - INFO - Removed unsupported parameters from payload for bedrock-claude-sonnet-4-5: presence_penalty=0.0, frequency_penalty=0.0, top_p=1.0, n=1
+2026-05-19 22:48:25,446 - core.mcp_connector - INFO - [ChatCompletion] Sending request to LiteLLM: {'model': 'bedrock-claude-sonnet-4-5', 'num_messages': 2, 'has_tools': False, 'num_tools': 0, 'temperature': 0.0, 'thinking': None, 'max_tokens': 100, 'stream': False}
+2026-05-19 22:48:27,553 - core.mcp_connector - INFO - Chat completion successful
+2026-05-19 22:48:27,554 - services.conversation_intent_detector - INFO - [MID_CONV_INTENT] LLM classified: neither
+2026-05-19 22:48:27,554 - services.journey_builder_service - INFO -
+############################################# APPROVAL GATE #############################################
+  approval_wf_id=j-d0a437827e56  |  approval_wf_state=THINKING
+  Will call classify_intent? False
+#############################################################################################################
+2026-05-19 22:48:27,554 - services.journey_builder_service - INFO -
+############################################# APPROVAL DECISION ##########################################
+  unified_intent=None  |  approval_intent=None  |  approve_and_execute=False
+#############################################################################################################
+2026-05-19 22:48:27,555 - core.mcp_connector - INFO - Initialized MCP Connector - proxy: https://dev01.riai-le.accenture.com/litellm (tools disabled)
+2026-05-19 22:48:27,555 - core.mcp_connector - INFO - Removed unsupported parameters from payload for bedrock-claude-sonnet-4-5: presence_penalty=0.0, frequency_penalty=0.0, top_p=1.0, n=1
+2026-05-19 22:48:27,556 - core.mcp_connector - INFO - [ChatCompletion] Sending request to LiteLLM: {'model': 'bedrock-claude-sonnet-4-5', 'num_messages': 2, 'has_tools': False, 'num_tools': 0, 'temperature': 0.0, 'thinking': None, 'max_tokens': 30, 'stream': False}
+2026-05-19 22:48:29,058 - core.mcp_connector - INFO - Chat completion successful
+2026-05-19 22:48:29,058 - services.conversation_intent_detector - INFO - [NEW_JOURNEY_INTENT] LLM classified: neither
+2026-05-19 22:48:29,058 - services.conversation_intent_detector - INFO -
+############################################# CLASSIFY_INTENT START #############################################
+  user_message  = 'lets continue context gathering'
+  workflow_state = THINKING
+#############################################################################################################
+2026-05-19 22:48:29,059 - core.mcp_connector - INFO - Initialized MCP Connector - proxy: https://dev01.riai-le.accenture.com/litellm (tools disabled)
+2026-05-19 22:48:29,059 - core.mcp_connector - INFO - Removed unsupported parameters from payload for bedrock-claude-sonnet-4-5: presence_penalty=0.0, frequency_penalty=0.0, top_p=1.0, n=1
+2026-05-19 22:48:29,059 - core.mcp_connector - INFO - [ChatCompletion] Sending request to LiteLLM: {'model': 'bedrock-claude-sonnet-4-5', 'num_messages': 2, 'has_tools': False, 'num_tools': 0, 'temperature': 0.0, 'thinking': None, 'max_tokens': 100, 'stream': False}
+2026-05-19 22:48:30,705 - core.mcp_connector - INFO - Chat completion successful
+2026-05-19 22:48:30,706 - services.conversation_intent_detector - INFO -
+############################################# LLM CLASSIFY RESULT ########################################
+  LLM returned: intent=approve_and_execute  |  state=THINKING
+  phases=[]  |  step_ids=[]
+  is_execute=True  |  is_approve=True  |  is_modify=False
+#############################################################################################################
+2026-05-19 22:48:30,707 - services.journey_builder_service - INFO - [LLM_SECTION] Existing workflow found: j-d0a437827e56 — fetching state
+2026-05-19 22:48:30,985 - auth.dependency - INFO - ==> [AUTH] JWT authentication flow started (token hint: eyJhbGciOiJSUzI1NiIs...)
+2026-05-19 22:48:30,986 - auth.keycloak - INFO - Token validated — sub: 3060164a-a690-4136-b0ad-0646462ffbee, azp: canvas-backend-core
+2026-05-19 22:48:30,986 - auth.keycloak - INFO - check_decision: evaluating access — sub: 3060164a-a690-4136-b0ad-0646462ffbee, resource: integration-hub, action: access
+2026-05-19 22:48:30,987 - auth.keycloak - INFO - check_decision: no DECISION_API_URL configured — access granted for sub: 3060164a-a690-4136-b0ad-0646462ffbee
+2026-05-19 22:48:30,987 - auth.dependency - INFO -   [4/4] ==> [AUTH] Auth complete — realm: riai-sec, user: 3060164a-a690-4136-b0ad-0646462ffbee
+INFO:     127.0.0.1:60567 - "GET /v1/journeys/j-d0a437827e56 HTTP/1.1" 200 OK
+2026-05-19 22:48:31,047 - httpx - INFO - HTTP Request: GET http://localhost:8001/v1/journeys/j-d0a437827e56 "HTTP/1.1 200 OK"
+2026-05-19 22:48:31,048 - services.journey_builder_service - INFO - [LLM_SECTION] Workflow j-d0a437827e56 state=THINKING, has_plan=False
+2026-05-19 22:48:31,049 - services.journey_builder_service - INFO - [CONTEXT_BUILDER_FLOW] Pre-phase-detect — workflow_id=j-d0a437827e56, workflow_state=THINKING, is_first_turn=False, replan_mode=False, wf_has_plan=False, wf_persisted=True
+2026-05-19 22:48:31,049 - services.context_builder_service - INFO - [PHASE_DETECT] Inputs — is_first_turn=False, replan_mode=False, workflow_id=j-d0a437827e56, workflow_state=WorkflowState.THINKING, workflow_has_plan=False, msg_count=8
+2026-05-19 22:48:31,050 - services.context_builder_service - INFO - [PHASE_DETECT] → CONTEXT_GATHERING (latest journey-builder assistant has context form)
+2026-05-19 22:48:31,050 - services.journey_builder_service - INFO - [CONTEXT_BUILDER_FLOW] Phase detected=context_gathering — will retrieve context for workflow=j-d0a437827e56
+2026-05-19 22:48:31,050 - core.mcp_connector - INFO - Initialized MCP Connector - proxy: https://dev01.riai-le.accenture.com/litellm (tools disabled)
+2026-05-19 22:48:31,051 - core.mcp_connector - INFO - Removed unsupported parameters from payload for bedrock-claude-haiku-4-5: presence_penalty=0.0, frequency_penalty=0.0, top_p=1.0, n=1
+2026-05-19 22:48:31,051 - core.mcp_connector - INFO - [ChatCompletion] Sending request to LiteLLM: {'model': 'bedrock-claude-haiku-4-5', 'num_messages': 2, 'has_tools': False, 'num_tools': 0, 'temperature': 0.0, 'thinking': None, 'max_tokens': 100, 'stream': False}
+2026-05-19 22:48:32,741 - core.mcp_connector - INFO - Chat completion successful
+2026-05-19 22:48:32,742 - services.document_processor - INFO - [SKILL_ROUTING] LLM classified as default (no specialized skill)
+2026-05-19 22:48:32,743 - services.journey_builder_service - INFO - [CONTEXT_BUILDER] _retrieve_and_inject called — phase=context_gathering, has_subject_token=True, has_tenant_config=True
+2026-05-19 22:48:32,743 - services.context_builder_service - INFO - [CONTEXT_BUILDER] should_retrieve=False — phase=context_gathering, triggers={indicative=True, context_gathering=False, refined=True, replan=False}
+2026-05-19 22:48:32,744 - services.journey_builder_service - INFO - [CONTEXT_BUILDER] Skipping retrieval — phase=context_gathering not active
+2026-05-19 22:48:32,744 - services.journey_builder_service - INFO - [CONTEXT_BUILDER_FLOW] Retrieval complete — phase=context_gathering, has_result=False, method_one=False, has_sa_plan=False, selected_sa=None
+2026-05-19 22:48:32,745 - helpers.claude_skill_loader - INFO - 🧩 Loading Journey Builder skill with SKILL_SET='nond': nond_journey_builder.md
+2026-05-19 22:48:32,750 - helpers.claude_skill_loader - INFO - 🧩 Loading skill 'nond_journey_builder' from cache
+2026-05-19 22:48:32,751 - services.document_processor - INFO - 🧩 Loaded Journey Builder skill in 'conversational' mode - 97488 characters
+2026-05-19 22:48:32,751 - services.document_processor - INFO - [PROMPT_CACHE] Prompt caching ACTIVE for this request (model=bedrock-claude-sonnet-4-5, prompt_chars=97488)
+2026-05-19 22:48:32,752 - services.document_processor - INFO - Injected Journey Builder prompt (mode=conversational, caching=True, model=bedrock-claude-sonnet-4-5)
+2026-05-19 22:48:32,753 - core.mcp_connector - INFO - Initialized MCP Connector - proxy: https://dev01.riai-le.accenture.com/litellm
+2026-05-19 22:48:32,758 - core.mcp_connector - INFO - Removed unsupported parameters from payload for bedrock-claude-sonnet-4-5: presence_penalty=0.0, frequency_penalty=0.0, top_p=1.0, n=1
+2026-05-19 22:48:32,758 - core.mcp_connector - INFO - [MCP_FILTER] tenant=ihtenant1 — 20/117 tools after server filtering (allowed_servers=['umapskills', 'umappollination', 'umapfetch', 'umaptavily'])
+2026-05-19 22:48:32,759 - core.mcp_connector - INFO - [MCP_FILTER] tenant=ihtenant1 — 0/20 tools after tool-name filtering (allowed_tools=['exculude_all_tools'])
+2026-05-19 22:48:32,759 - core.mcp_connector - WARNING - No MCP tools discovered — LLM will respond without tool calling
+2026-05-19 22:48:32,760 - core.mcp_connector - INFO - [ChatCompletionStream] Sending request to LiteLLM: {'model': 'bedrock-claude-sonnet-4-5', 'num_messages': 9, 'has_tools': False, 'num_tools': 0, 'temperature': 0.7, 'thinking': None, 'max_tokens': 8192, 'stream': True}
+2026-05-19 22:48:35,992 - services.journey_builder_service - INFO - [PLANNING][UI_SEND] _full_content length=472, total_content length=472
+2026-05-19 22:48:35,993 - services.form_metadata_extractor - INFO - [context_gathering] JSON form: question=True, options=5, freeText=False
+2026-05-19 22:48:35,994 - services.journey_builder_service - INFO - [PLANNING] Workflow j-d0a437827e56 — context form in response, staying THINKING
+INFO:     127.0.0.1:61889 - "OPTIONS /v1/chat/completions/stream HTTP/1.1" 200 OK
+2026-05-19 22:49:00,800 - auth.dependency - INFO - ==> [AUTH] JWT authentication flow started (token hint: eyJhbGciOiJSUzI1NiIs...)
+2026-05-19 22:49:00,801 - auth.keycloak - INFO - Token validated — sub: 3060164a-a690-4136-b0ad-0646462ffbee, azp: canvas-backend-core
+2026-05-19 22:49:00,801 - auth.keycloak - INFO - check_decision: evaluating access — sub: 3060164a-a690-4136-b0ad-0646462ffbee, resource: integration-hub, action: access
+2026-05-19 22:49:00,801 - auth.keycloak - INFO - check_decision: no DECISION_API_URL configured — access granted for sub: 3060164a-a690-4136-b0ad-0646462ffbee
+2026-05-19 22:49:00,802 - auth.dependency - INFO -   [4/4] ==> [AUTH] Auth complete — realm: riai-sec, user: 3060164a-a690-4136-b0ad-0646462ffbee
+2026-05-19 22:49:00,803 - routers.chat - INFO - Streaming chat request - tenant: ihtenant1, product: None, txn: None
+INFO:     127.0.0.1:61889 - "POST /v1/chat/completions/stream HTTP/1.1" 200 OK
+2026-05-19 22:49:00,805 - tenantconfig.mock_adapter - INFO - Retrieved tenant config from mock: ihtenant1
+2026-05-19 22:49:00,808 - tenantconfig.mock_adapter - INFO - Retrieved tenant config from mock: ihtenant1
+2026-05-19 22:49:00,809 - core.mcp_connector - INFO - Initialized MCP Connector - proxy: https://dev01.riai-le.accenture.com/litellm (tools disabled)
+2026-05-19 22:49:00,809 - core.mcp_connector - INFO - Removed unsupported parameters from payload for bedrock-claude-haiku-4-5: presence_penalty=0.0, frequency_penalty=0.0, top_p=1.0, n=1
+2026-05-19 22:49:00,809 - core.mcp_connector - INFO - [ChatCompletion] Sending request to LiteLLM: {'model': 'bedrock-claude-haiku-4-5', 'num_messages': 7, 'has_tools': False, 'num_tools': 0, 'temperature': 0.0, 'thinking': None, 'max_tokens': 150, 'stream': False}
+2026-05-19 22:49:02,521 - core.mcp_connector - INFO - Chat completion successful
+2026-05-19 22:49:02,522 - services.conversation_builder_service - INFO - [CONVERSATION_BUILDER] Intent classified via bedrock-claude-haiku-4-5: other (confidence=0.95)
+2026-05-19 22:49:02,522 - core.mcp_connector - INFO - Initialized MCP Connector - proxy: https://dev01.riai-le.accenture.com/litellm (tools disabled)
+2026-05-19 22:49:02,523 - core.mcp_connector - INFO - Removed unsupported parameters from payload for bedrock-claude-haiku-4-5: presence_penalty=0.0, frequency_penalty=0.0, top_p=1.0, n=1
+2026-05-19 22:49:02,523 - core.mcp_connector - INFO - [ChatCompletion] Sending request to LiteLLM: {'model': 'bedrock-claude-haiku-4-5', 'num_messages': 3, 'has_tools': False, 'num_tools': 0, 'temperature': 0.0, 'thinking': None, 'max_tokens': 50, 'stream': False}
+2026-05-19 22:49:03,610 - core.mcp_connector - INFO - Chat completion successful
+2026-05-19 22:49:03,611 - services.journey_builder_service - INFO - [MID_JOURNEY_INTENT] Classified: journey (msg: question: Small (under 1,000 students))
+2026-05-19 22:49:03,873 - auth.dependency - INFO - ==> [AUTH] JWT authentication flow started (token hint: eyJhbGciOiJSUzI1NiIs...)
+2026-05-19 22:49:03,874 - auth.keycloak - INFO - Token validated — sub: 3060164a-a690-4136-b0ad-0646462ffbee, azp: canvas-backend-core
+2026-05-19 22:49:03,875 - auth.keycloak - INFO - check_decision: evaluating access — sub: 3060164a-a690-4136-b0ad-0646462ffbee, resource: integration-hub, action: access
+2026-05-19 22:49:03,875 - auth.keycloak - INFO - check_decision: no DECISION_API_URL configured — access granted for sub: 3060164a-a690-4136-b0ad-0646462ffbee
+2026-05-19 22:49:03,875 - auth.dependency - INFO -   [4/4] ==> [AUTH] Auth complete — realm: riai-sec, user: 3060164a-a690-4136-b0ad-0646462ffbee
+INFO:     127.0.0.1:54708 - "GET /v1/journeys/j-d0a437827e56 HTTP/1.1" 200 OK
+2026-05-19 22:49:04,076 - httpx - INFO - HTTP Request: GET http://localhost:8001/v1/journeys/j-d0a437827e56 "HTTP/1.1 200 OK"
+2026-05-19 22:49:04,084 - services.journey_builder_service - INFO -
+############################################# PREFETCH STATE ############################################
+  wf_id=j-d0a437827e56  |  wf_state=THINKING
+#############################################################################################################
+2026-05-19 22:49:04,091 - core.mcp_connector - INFO - Initialized MCP Connector - proxy: https://dev01.riai-le.accenture.com/litellm (tools disabled)
+2026-05-19 22:49:04,105 - core.mcp_connector - INFO - Removed unsupported parameters from payload for bedrock-claude-sonnet-4-5: presence_penalty=0.0, frequency_penalty=0.0, top_p=1.0, n=1
+2026-05-19 22:49:04,111 - core.mcp_connector - INFO - [ChatCompletion] Sending request to LiteLLM: {'model': 'bedrock-claude-sonnet-4-5', 'num_messages': 2, 'has_tools': False, 'num_tools': 0, 'temperature': 0.0, 'thinking': None, 'max_tokens': 100, 'stream': False}
+2026-05-19 22:49:06,363 - core.mcp_connector - INFO - Chat completion successful
+2026-05-19 22:49:06,364 - services.conversation_intent_detector - INFO - [MID_CONV_INTENT] LLM classified: neither
+2026-05-19 22:49:06,364 - services.journey_builder_service - INFO -
+############################################# APPROVAL GATE #############################################
+  approval_wf_id=j-d0a437827e56  |  approval_wf_state=THINKING
+  Will call classify_intent? False
+#############################################################################################################
+2026-05-19 22:49:06,365 - services.journey_builder_service - INFO -
+############################################# APPROVAL DECISION ##########################################
+  unified_intent=None  |  approval_intent=None  |  approve_and_execute=False
+#############################################################################################################
+2026-05-19 22:49:06,365 - core.mcp_connector - INFO - Initialized MCP Connector - proxy: https://dev01.riai-le.accenture.com/litellm (tools disabled)
+2026-05-19 22:49:06,367 - core.mcp_connector - INFO - Removed unsupported parameters from payload for bedrock-claude-sonnet-4-5: presence_penalty=0.0, frequency_penalty=0.0, top_p=1.0, n=1
+2026-05-19 22:49:06,367 - core.mcp_connector - INFO - [ChatCompletion] Sending request to LiteLLM: {'model': 'bedrock-claude-sonnet-4-5', 'num_messages': 2, 'has_tools': False, 'num_tools': 0, 'temperature': 0.0, 'thinking': None, 'max_tokens': 30, 'stream': False}
+2026-05-19 22:49:08,822 - core.mcp_connector - INFO - Chat completion successful
+2026-05-19 22:49:08,823 - services.conversation_intent_detector - INFO - [NEW_JOURNEY_INTENT] LLM classified: neither
+2026-05-19 22:49:08,823 - services.conversation_intent_detector - INFO -
+############################################# CLASSIFY_INTENT START #############################################
+  user_message  = 'question: Small (under 1,000 students)'
+  workflow_state = THINKING
+#############################################################################################################
+2026-05-19 22:49:08,823 - core.mcp_connector - INFO - Initialized MCP Connector - proxy: https://dev01.riai-le.accenture.com/litellm (tools disabled)
+2026-05-19 22:49:08,824 - core.mcp_connector - INFO - Removed unsupported parameters from payload for bedrock-claude-sonnet-4-5: presence_penalty=0.0, frequency_penalty=0.0, top_p=1.0, n=1
+2026-05-19 22:49:08,824 - core.mcp_connector - INFO - [ChatCompletion] Sending request to LiteLLM: {'model': 'bedrock-claude-sonnet-4-5', 'num_messages': 2, 'has_tools': False, 'num_tools': 0, 'temperature': 0.0, 'thinking': None, 'max_tokens': 100, 'stream': False}
+2026-05-19 22:49:10,941 - core.mcp_connector - INFO - Chat completion successful
+2026-05-19 22:49:10,942 - services.conversation_intent_detector - INFO -
+############################################# LLM CLASSIFY RESULT ########################################
+  LLM returned: intent=neither  |  state=THINKING
+  phases=[]  |  step_ids=[]
+  is_execute=False  |  is_approve=False  |  is_modify=False
+#############################################################################################################
+2026-05-19 22:49:10,942 - services.journey_builder_service - INFO - [LLM_SECTION] Existing workflow found: j-d0a437827e56 — fetching state
+2026-05-19 22:49:11,218 - auth.dependency - INFO - ==> [AUTH] JWT authentication flow started (token hint: eyJhbGciOiJSUzI1NiIs...)
+2026-05-19 22:49:11,219 - auth.keycloak - INFO - Token validated — sub: 3060164a-a690-4136-b0ad-0646462ffbee, azp: canvas-backend-core
+2026-05-19 22:49:11,219 - auth.keycloak - INFO - check_decision: evaluating access — sub: 3060164a-a690-4136-b0ad-0646462ffbee, resource: integration-hub, action: access
+2026-05-19 22:49:11,219 - auth.keycloak - INFO - check_decision: no DECISION_API_URL configured — access granted for sub: 3060164a-a690-4136-b0ad-0646462ffbee
+2026-05-19 22:49:11,220 - auth.dependency - INFO -   [4/4] ==> [AUTH] Auth complete — realm: riai-sec, user: 3060164a-a690-4136-b0ad-0646462ffbee
+INFO:     127.0.0.1:57558 - "GET /v1/journeys/j-d0a437827e56 HTTP/1.1" 200 OK
+2026-05-19 22:49:11,273 - httpx - INFO - HTTP Request: GET http://localhost:8001/v1/journeys/j-d0a437827e56 "HTTP/1.1 200 OK"
+2026-05-19 22:49:11,274 - services.journey_builder_service - INFO - [LLM_SECTION] Workflow j-d0a437827e56 state=THINKING, has_plan=False
+2026-05-19 22:49:11,274 - services.journey_builder_service - INFO - [CONTEXT_BUILDER_FLOW] Pre-phase-detect — workflow_id=j-d0a437827e56, workflow_state=THINKING, is_first_turn=False, replan_mode=False, wf_has_plan=False, wf_persisted=True
+2026-05-19 22:49:11,275 - services.context_builder_service - INFO - [PHASE_DETECT] Inputs — is_first_turn=False, replan_mode=False, workflow_id=j-d0a437827e56, workflow_state=WorkflowState.THINKING, workflow_has_plan=False, msg_count=10
+2026-05-19 22:49:11,275 - services.context_builder_service - INFO - [PHASE_DETECT] → CONTEXT_GATHERING (latest journey-builder assistant has context form)
+2026-05-19 22:49:11,275 - services.journey_builder_service - INFO - [CONTEXT_BUILDER_FLOW] Phase detected=context_gathering — will retrieve context for workflow=j-d0a437827e56
+2026-05-19 22:49:11,275 - core.mcp_connector - INFO - Initialized MCP Connector - proxy: https://dev01.riai-le.accenture.com/litellm (tools disabled)
+2026-05-19 22:49:11,276 - core.mcp_connector - INFO - Removed unsupported parameters from payload for bedrock-claude-haiku-4-5: presence_penalty=0.0, frequency_penalty=0.0, top_p=1.0, n=1
+2026-05-19 22:49:11,276 - core.mcp_connector - INFO - [ChatCompletion] Sending request to LiteLLM: {'model': 'bedrock-claude-haiku-4-5', 'num_messages': 2, 'has_tools': False, 'num_tools': 0, 'temperature': 0.0, 'thinking': None, 'max_tokens': 100, 'stream': False}
+2026-05-19 22:49:13,170 - core.mcp_connector - INFO - Chat completion successful
+2026-05-19 22:49:13,170 - services.document_processor - INFO - [SKILL_ROUTING] LLM classified as default (no specialized skill)
+2026-05-19 22:49:13,171 - services.journey_builder_service - INFO - [CONTEXT_BUILDER] _retrieve_and_inject called — phase=context_gathering, has_subject_token=True, has_tenant_config=True
+2026-05-19 22:49:13,171 - services.context_builder_service - INFO - [CONTEXT_BUILDER] should_retrieve=False — phase=context_gathering, triggers={indicative=True, context_gathering=False, refined=True, replan=False}
+2026-05-19 22:49:13,171 - services.journey_builder_service - INFO - [CONTEXT_BUILDER] Skipping retrieval — phase=context_gathering not active
+2026-05-19 22:49:13,172 - services.journey_builder_service - INFO - [CONTEXT_BUILDER_FLOW] Retrieval complete — phase=context_gathering, has_result=False, method_one=False, has_sa_plan=False, selected_sa=None
+2026-05-19 22:49:13,172 - helpers.claude_skill_loader - INFO - 🧩 Loading Journey Builder skill with SKILL_SET='nond': nond_journey_builder.md
+2026-05-19 22:49:13,174 - helpers.claude_skill_loader - INFO - 🧩 Loading skill 'nond_journey_builder' from cache
+2026-05-19 22:49:13,175 - services.document_processor - INFO - 🧩 Loaded Journey Builder skill in 'conversational' mode - 97488 characters
+2026-05-19 22:49:13,175 - services.document_processor - INFO - [PROMPT_CACHE] Prompt caching ACTIVE for this request (model=bedrock-claude-sonnet-4-5, prompt_chars=97488)
+2026-05-19 22:49:13,175 - services.document_processor - INFO - Injected Journey Builder prompt (mode=conversational, caching=True, model=bedrock-claude-sonnet-4-5)
+2026-05-19 22:49:13,175 - core.mcp_connector - INFO - Initialized MCP Connector - proxy: https://dev01.riai-le.accenture.com/litellm
+2026-05-19 22:49:13,179 - core.mcp_connector - INFO - Removed unsupported parameters from payload for bedrock-claude-sonnet-4-5: presence_penalty=0.0, frequency_penalty=0.0, top_p=1.0, n=1
+2026-05-19 22:49:13,180 - core.mcp_connector - INFO - [MCP_FILTER] tenant=ihtenant1 — 20/117 tools after server filtering (allowed_servers=['umapskills', 'umappollination', 'umapfetch', 'umaptavily'])
+2026-05-19 22:49:13,180 - core.mcp_connector - INFO - [MCP_FILTER] tenant=ihtenant1 — 0/20 tools after tool-name filtering (allowed_tools=['exculude_all_tools'])
+2026-05-19 22:49:13,181 - core.mcp_connector - WARNING - No MCP tools discovered — LLM will respond without tool calling
+2026-05-19 22:49:13,181 - core.mcp_connector - INFO - [ChatCompletionStream] Sending request to LiteLLM: {'model': 'bedrock-claude-sonnet-4-5', 'num_messages': 11, 'has_tools': False, 'num_tools': 0, 'temperature': 0.7, 'thinking': None, 'max_tokens': 8192, 'stream': True}
+2026-05-19 22:49:18,528 - services.journey_builder_service - INFO - [PLANNING][UI_SEND] _full_content length=722, total_content length=722
+2026-05-19 22:49:18,529 - services.form_metadata_extractor - INFO - [context_gathering] JSON form: question=True, options=5, freeText=True
+2026-05-19 22:49:18,530 - services.journey_builder_service - INFO - [PLANNING] Workflow j-d0a437827e56 — context form in response, staying THINKING
+INFO:     127.0.0.1:58249 - "OPTIONS /v1/chat/completions/stream HTTP/1.1" 200 OK
+2026-05-19 22:49:56,959 - auth.dependency - INFO - ==> [AUTH] JWT authentication flow started (token hint: eyJhbGciOiJSUzI1NiIs...)
+2026-05-19 22:49:56,960 - auth.keycloak - INFO - Token validated — sub: 3060164a-a690-4136-b0ad-0646462ffbee, azp: canvas-backend-core
+2026-05-19 22:49:56,963 - auth.keycloak - INFO - check_decision: evaluating access — sub: 3060164a-a690-4136-b0ad-0646462ffbee, resource: integration-hub, action: access
+2026-05-19 22:49:56,963 - auth.keycloak - INFO - check_decision: no DECISION_API_URL configured — access granted for sub: 3060164a-a690-4136-b0ad-0646462ffbee
+2026-05-19 22:49:56,964 - auth.dependency - INFO -   [4/4] ==> [AUTH] Auth complete — realm: riai-sec, user: 3060164a-a690-4136-b0ad-0646462ffbee
+2026-05-19 22:49:56,965 - routers.chat - INFO - Streaming chat request - tenant: ihtenant1, product: None, txn: None
+INFO:     127.0.0.1:57712 - "POST /v1/chat/completions/stream HTTP/1.1" 200 OK
+2026-05-19 22:49:56,969 - tenantconfig.mock_adapter - INFO - Retrieved tenant config from mock: ihtenant1
+2026-05-19 22:49:56,972 - tenantconfig.mock_adapter - INFO - Retrieved tenant config from mock: ihtenant1
+2026-05-19 22:49:56,973 - core.mcp_connector - INFO - Initialized MCP Connector - proxy: https://dev01.riai-le.accenture.com/litellm (tools disabled)
+2026-05-19 22:49:56,973 - core.mcp_connector - INFO - Removed unsupported parameters from payload for bedrock-claude-haiku-4-5: presence_penalty=0.0, frequency_penalty=0.0, top_p=1.0, n=1
+2026-05-19 22:49:56,974 - core.mcp_connector - INFO - [ChatCompletion] Sending request to LiteLLM: {'model': 'bedrock-claude-haiku-4-5', 'num_messages': 7, 'has_tools': False, 'num_tools': 0, 'temperature': 0.0, 'thinking': None, 'max_tokens': 150, 'stream': False}
+2026-05-19 22:49:58,191 - core.mcp_connector - INFO - Chat completion successful
+2026-05-19 22:49:58,192 - services.conversation_builder_service - INFO - [CONVERSATION_BUILDER] Intent classified via bedrock-claude-haiku-4-5: ticket_browse_personal (confidence=0.95)
+2026-05-19 22:49:58,192 - services.journey_builder_service - INFO - [CONVERSATION_BUILDER] Routing to conversation flow — intent=ticket_browse_personal, in_flow=False
+INFO:     127.0.0.1:55927 - "OPTIONS /v1/chat/completions/stream HTTP/1.1" 200 OK
+2026-05-19 22:50:13,979 - auth.dependency - INFO - ==> [AUTH] JWT authentication flow started (token hint: eyJhbGciOiJSUzI1NiIs...)
+2026-05-19 22:50:13,981 - auth.keycloak - INFO - Token validated — sub: 3060164a-a690-4136-b0ad-0646462ffbee, azp: canvas-backend-core
+2026-05-19 22:50:13,981 - auth.keycloak - INFO - check_decision: evaluating access — sub: 3060164a-a690-4136-b0ad-0646462ffbee, resource: integration-hub, action: access
+2026-05-19 22:50:13,982 - auth.keycloak - INFO - check_decision: no DECISION_API_URL configured — access granted for sub: 3060164a-a690-4136-b0ad-0646462ffbee
+2026-05-19 22:50:13,982 - auth.dependency - INFO -   [4/4] ==> [AUTH] Auth complete — realm: riai-sec, user: 3060164a-a690-4136-b0ad-0646462ffbee
+2026-05-19 22:50:13,984 - routers.chat - INFO - Streaming chat request - tenant: ihtenant1, product: None, txn: None
+INFO:     127.0.0.1:55927 - "POST /v1/chat/completions/stream HTTP/1.1" 200 OK
+2026-05-19 22:50:13,989 - tenantconfig.mock_adapter - INFO - Retrieved tenant config from mock: ihtenant1
+2026-05-19 22:50:13,992 - tenantconfig.mock_adapter - INFO - Retrieved tenant config from mock: ihtenant1
+2026-05-19 22:50:13,992 - core.mcp_connector - INFO - Initialized MCP Connector - proxy: https://dev01.riai-le.accenture.com/litellm (tools disabled)
+2026-05-19 22:50:13,993 - core.mcp_connector - INFO - Removed unsupported parameters from payload for bedrock-claude-haiku-4-5: presence_penalty=0.0, frequency_penalty=0.0, top_p=1.0, n=1
+2026-05-19 22:50:13,993 - core.mcp_connector - INFO - [ChatCompletion] Sending request to LiteLLM: {'model': 'bedrock-claude-haiku-4-5', 'num_messages': 7, 'has_tools': False, 'num_tools': 0, 'temperature': 0.0, 'thinking': None, 'max_tokens': 150, 'stream': False}
+2026-05-19 22:50:15,395 - core.mcp_connector - INFO - Chat completion successful
+2026-05-19 22:50:15,396 - services.conversation_builder_service - INFO - [CONVERSATION_BUILDER] Intent classified via bedrock-claude-haiku-4-5: ticket_browse_personal_named (confidence=0.92)
+2026-05-19 22:50:15,396 - services.journey_builder_service - INFO - [CONVERSATION_BUILDER] Routing to conversation flow — intent=ticket_browse_personal_named, in_flow=True
+2026-05-19 22:50:15,397 - services.conversation_builder_service - INFO - [CONVERSATION_BUILDER] Searching tickets via ITSM agent: url=https://dev01.riai-le.accenture.com/riai/ih-agent/itsm-agent-a2a/api/tickets/search criteria={'assigned_to': 'beth', 'active': True}
+2026-05-19 22:50:17,640 - httpx - INFO - HTTP Request: POST https://dev01.riai-le.accenture.com/riai/ih-agent/itsm-agent-a2a/api/tickets/search "HTTP/1.1 200 OK"
+INFO:     127.0.0.1:53261 - "OPTIONS /v1/chat/completions/stream HTTP/1.1" 200 OK
+2026-05-19 22:50:32,668 - auth.dependency - INFO - ==> [AUTH] JWT authentication flow started (token hint: eyJhbGciOiJSUzI1NiIs...)
+2026-05-19 22:50:32,670 - auth.keycloak - INFO - Token validated — sub: 3060164a-a690-4136-b0ad-0646462ffbee, azp: canvas-backend-core
+2026-05-19 22:50:32,670 - auth.keycloak - INFO - check_decision: evaluating access — sub: 3060164a-a690-4136-b0ad-0646462ffbee, resource: integration-hub, action: access
+2026-05-19 22:50:32,671 - auth.keycloak - INFO - check_decision: no DECISION_API_URL configured — access granted for sub: 3060164a-a690-4136-b0ad-0646462ffbee
+2026-05-19 22:50:32,671 - auth.dependency - INFO -   [4/4] ==> [AUTH] Auth complete — realm: riai-sec, user: 3060164a-a690-4136-b0ad-0646462ffbee
+2026-05-19 22:50:32,673 - routers.chat - INFO - Streaming chat request - tenant: ihtenant1, product: None, txn: None
+INFO:     127.0.0.1:64866 - "POST /v1/chat/completions/stream HTTP/1.1" 200 OK
+2026-05-19 22:50:32,678 - tenantconfig.mock_adapter - INFO - Retrieved tenant config from mock: ihtenant1
+2026-05-19 22:50:32,682 - tenantconfig.mock_adapter - INFO - Retrieved tenant config from mock: ihtenant1
+2026-05-19 22:50:32,683 - core.mcp_connector - INFO - Initialized MCP Connector - proxy: https://dev01.riai-le.accenture.com/litellm (tools disabled)
+2026-05-19 22:50:32,683 - core.mcp_connector - INFO - Removed unsupported parameters from payload for bedrock-claude-haiku-4-5: presence_penalty=0.0, frequency_penalty=0.0, top_p=1.0, n=1
+2026-05-19 22:50:32,684 - core.mcp_connector - INFO - [ChatCompletion] Sending request to LiteLLM: {'model': 'bedrock-claude-haiku-4-5', 'num_messages': 7, 'has_tools': False, 'num_tools': 0, 'temperature': 0.0, 'thinking': None, 'max_tokens': 150, 'stream': False}
+2026-05-19 22:50:33,787 - core.mcp_connector - INFO - Chat completion successful
+2026-05-19 22:50:33,788 - services.conversation_builder_service - INFO - [CONVERSATION_BUILDER] Intent classified via bedrock-claude-haiku-4-5: ticket_resolve (confidence=0.85)
+2026-05-19 22:50:33,789 - services.journey_builder_service - INFO - [CONVERSATION_BUILDER] Ticket resolve detected — injecting INC0000055, INC0000053, INC0000050, INC0000003 into ITSM journey flow
+2026-05-19 22:50:33,790 - core.mcp_connector - INFO - Initialized MCP Connector - proxy: https://dev01.riai-le.accenture.com/litellm (tools disabled)
+2026-05-19 22:50:33,791 - core.mcp_connector - INFO - Removed unsupported parameters from payload for bedrock-claude-haiku-4-5: presence_penalty=0.0, frequency_penalty=0.0, top_p=1.0, n=1
+2026-05-19 22:50:33,792 - core.mcp_connector - INFO - [ChatCompletion] Sending request to LiteLLM: {'model': 'bedrock-claude-haiku-4-5', 'num_messages': 3, 'has_tools': False, 'num_tools': 0, 'temperature': 0.0, 'thinking': None, 'max_tokens': 50, 'stream': False}
+2026-05-19 22:50:34,784 - core.mcp_connector - INFO - Chat completion successful
+2026-05-19 22:50:34,784 - services.journey_builder_service - INFO - [MID_JOURNEY_INTENT] Classified: general (msg: Resolve incident INC0000055, INC0000053, INC0000050, INC0000003. Please investig)
+2026-05-19 22:50:34,785 - services.journey_builder_service - INFO - [MID_JOURNEY_INTENT] General/knowledge question detected (has_workflow=True) — routing to ask_mode
+2026-05-19 22:50:34,786 - core.mcp_connector - INFO - Initialized MCP Connector - proxy: https://dev01.riai-le.accenture.com/litellm (tools disabled)
+2026-05-19 22:50:34,786 - core.mcp_connector - INFO - Removed unsupported parameters from payload for bedrock-claude-haiku-4-5: presence_penalty=0.0, frequency_penalty=0.0, top_p=1.0, n=1
+2026-05-19 22:50:34,786 - core.mcp_connector - INFO - [ChatCompletion] Sending request to LiteLLM: {'model': 'bedrock-claude-haiku-4-5', 'num_messages': 3, 'has_tools': False, 'num_tools': 0, 'temperature': 0.0, 'thinking': None, 'max_tokens': 50, 'stream': False}
+2026-05-19 22:50:35,861 - core.mcp_connector - INFO - Chat completion successful
+2026-05-19 22:50:35,861 - services.journey_builder_service - INFO - [MID_JOURNEY_INTENT] Classified: general (msg: Resolve incident INC0000055, INC0000053, INC0000050, INC0000003. Please investig)
+2026-05-19 22:50:35,861 - services.journey_builder_service - INFO - [ASK_MODE] Ask mode activated for tenant=ihtenant1
+2026-05-19 22:50:35,863 - helpers.claude_skill_loader - INFO - 🧩 Loading Claude Agent Skill from: C:\Users\meena.madhubalan\Projects\RAI\312826_Integration-Hub\skills\itsm_engineering.md
+2026-05-19 22:50:35,880 - helpers.claude_skill_loader - INFO - 🧩 Skill 'itsm_engineering' loaded successfully - 21947 characters
+2026-05-19 22:50:35,881 - services.journey_builder_service - INFO - 🧩 [ASK_MODE][SKILL_ROUTING] Loaded specialized skill 'itsm_engineering' - 21947 chars
+2026-05-19 22:50:35,881 - services.journey_builder_service - INFO - 🧩 [ASK_MODE] itsm_engineering skill injected — 21947 chars
+2026-05-19 22:50:35,882 - services.document_retrieval_service - INFO - DocumentRetrievalService initialized - URL: https://dev01.riai-le.accenture.com/riai/enterprise-memory, tenant: emtenant1, context: sop, language: en, LiteLLM: https://dev01.riai-le.accenture.com/litellm
+2026-05-19 22:50:35,883 - services.document_retrieval_service - INFO - [ASK_MODE_INTENT] Resolving intent for 14 turn(s)
+2026-05-19 22:50:38,528 - services.document_retrieval_service - INFO - [ASK_MODE_INTENT] LLM output: NO_SEARCH
+2026-05-19 22:50:38,528 - services.context_builder_service - INFO - [ASK_MODE] LLM determined no retrieval needed for 'Resolve incident INC0000055, INC0000053, INC0000050, INC0000'
+2026-05-19 22:50:38,529 - services.journey_builder_service - INFO - [ASK_MODE] No search attempted (greeting/short message) — proceeding with skill instructions only
+2026-05-19 22:50:38,529 - core.mcp_connector - INFO - Initialized MCP Connector - proxy: https://dev01.riai-le.accenture.com/litellm (tools disabled)
+2026-05-19 22:50:38,532 - core.mcp_connector - INFO - Removed unsupported parameters from payload for bedrock-claude-sonnet-4-5: presence_penalty=0.0, frequency_penalty=0.0, top_p=1.0, n=1
+2026-05-19 22:50:38,533 - core.mcp_connector - INFO - [ChatCompletionStream] Sending request to LiteLLM: {'model': 'bedrock-claude-sonnet-4-5', 'num_messages': 17, 'has_tools': False, 'num_tools': 0, 'temperature': 0.7, 'thinking': None, 'max_tokens': 8192, 'stream': True}
+2026-05-19 22:51:13,495 - services.journey_builder_service - INFO - [ASK_MODE] ask_mode_context event emitted — answer_source=conversational, sources=[], avg_sim=0.0%
+2026-05-19 22:51:13,522 - services.journey_builder_service - INFO - [ASK_MODE] Response complete — 10607 chars, 37631 ms

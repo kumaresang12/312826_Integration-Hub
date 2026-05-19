@@ -343,6 +343,42 @@ class JourneyBuilderService:
                 )
                 self.workflow_repo = None
 
+    def _conversation_has_context_form(self, messages: list) -> bool:
+        """Check if the most recent journey-builder assistant message has a context form.
+
+        Scans backward through assistant messages, skipping ask-mode responses
+        (no ```json blocks), to find the last journey-builder response.  Returns
+        True if that response contains a context-gathering form (JSON with
+        "question" key).  This is used to detect when a user in ask-mode is
+        actually answering a context-form question from a prior agent turn.
+        """
+        import re as _re
+
+        for msg in reversed(messages):
+            if getattr(msg, "role", None) != "assistant":
+                continue
+            content = getattr(msg, "content", None) or ""
+            if isinstance(content, list):
+                content = " ".join(
+                    block.get("text", "") for block in content if isinstance(block, dict)
+                )
+            if not content:
+                continue
+            # Journey-builder messages have ```json blocks; ask-mode messages don't
+            if not _re.search(r"```\s*json", content, _re.IGNORECASE):
+                continue
+            # Found a journey-builder response — check for context form
+            for raw in _re.findall(r"```\s*json\s*\n?([\s\S]*?)```", content, _re.IGNORECASE):
+                raw = raw.strip()
+                try:
+                    parsed = json.loads(raw)
+                except Exception:
+                    continue
+                if isinstance(parsed, dict) and "question" in parsed and "metadata" not in parsed:
+                    return True
+            return False
+        return False
+
     def _inject_passthrough_prompt(self, request: ChatCompletionRequest) -> None:
         """Inject MCP passthrough system prompt into the request messages"""
         self._doc_processor.inject_passthrough_prompt(request)
@@ -978,6 +1014,31 @@ class JourneyBuilderService:
             # When ask_mode=True the entire journey planning pipeline is bypassed.
             # We retrieve context from ask-mode sources (sorted by priority),
             # inject the ask_mode.md skill, and stream the LLM answer directly.
+            #
+            # Guard: if the conversation has a context-gathering form AND an
+            # active workflow, use the existing LLM mid-journey intent classifier
+            # to determine if the user's message is a form answer (journey) or
+            # a genuine ask-mode question.  The classifier with has_workflow=True
+            # is conservative — short/ambiguous messages default to "journey".
+            if getattr(request, "ask_mode", False) and _has_workflow:
+                _has_active_form = self._conversation_has_context_form(
+                    request.messages
+                )
+                if _has_active_form:
+                    _form_intent = await self._detect_mid_journey_intent(
+                        request, tenant_config, has_workflow=True
+                    )
+                    if _form_intent == "journey":
+                        logger.info(
+                            "[ASK_MODE] Redirecting to journey builder — "
+                            "mid_journey_intent classified as 'journey' "
+                            "(active form + workflow present)"
+                        )
+                        try:
+                            request.ask_mode = False
+                        except Exception:
+                            pass
+
             if getattr(request, "ask_mode", False):
                 import time as _ask_time
 
@@ -1145,26 +1206,27 @@ class JourneyBuilderService:
                     _llm_fallback_prompt = (
                         "You are an AI assistant for Accenture Reinvention Console. "
                         "No specific enterprise knowledge base entry was found for "
-                        "the user's question, so answer using your general knowledge "
-                        "about Accenture solutions, Reinvention Console capabilities, "
-                        "enterprise technology, and business topics. "
-                        "You MUST only answer business-related questions — including "
-                        "enterprise products, solutions, assets, industry trends, "
-                        "technology strategies, professional topics, and technical "
-                        "learning or training questions about enterprise software, "
-                        "cloud, data, AI, integration, workflow orchestration, and "
-                        "software engineering. "
-                        "If the user asks a learning or training question, answer "
-                        "with practical steps and include a short 'Relevant resources' "
-                        "section that includes official documentation links when "
-                        "available and ALWAYS includes 3 relevant YouTube video "
-                        "learning links for that topic. "
-                        "If the user asks a personal, off-topic, or non-business question "
-                        "(e.g. cooking, weather, entertainment, personal advice, geography "
-                        "trivia, or general knowledge unrelated to professional work), respond: "
-                        '"I can only assist with business, enterprise and learning-related questions. '
-                        "Please ask a question related to enterprise solutions, products, "
-                        'services or learning resources." '
+                        "the user's question, so answer using your general knowledge. "
+                        "Answer ANY question that falls into these categories:\n"
+                        "- Enterprise products, solutions, assets, and services\n"
+                        "- Industry trends and technology strategies\n"
+                        "- Professional and business topics\n"
+                        "- ANY programming, software engineering, or technology topic "
+                        "(including but not limited to: frontend frameworks like React, "
+                        "Redux, Angular, Vue; backend technologies like Node.js, Python, "
+                        "Java, .NET; cloud platforms; databases; DevOps; APIs; "
+                        "architecture patterns; or any other technical subject)\n"
+                        "- Learning, training, or upskilling questions on any technical "
+                        "or professional topic\n\n"
+                        "For learning or training questions, answer with practical steps "
+                        "and include a short 'Relevant resources' section with official "
+                        "documentation links when available and 3 relevant YouTube video "
+                        "learning links for that topic.\n\n"
+                        "ONLY refuse if the question is clearly personal and completely "
+                        "unrelated to work or technology (e.g. cooking recipes, celebrity "
+                        "gossip, relationship advice). For such questions respond: "
+                        '"I can only assist with business, enterprise and learning-related '
+                        'questions."\n\n'
                         "Be clear, concise, and professionally toned. "
                         "Do not mention that enterprise memory was unavailable. "
                         "Do not use emojis or decorative characters."
@@ -3772,17 +3834,18 @@ class JourneyBuilderService:
                     WorkflowState.APPROVED,
                     WorkflowState.PLAN_READY,
                 )
-                # ── ITSM skill guard ─────────────────────────────────────
-                # The ITSM Engineering skill defines its own fixed 10-step
-                # plan. Method One / Enterprise Memory retrieval must be
-                # skipped entirely to prevent pre-synthesized plan phases
-                # (e.g. "Discover & Envision") from conflicting with the
-                # ITSM-specific phases.
-                #
+                # ── Skill detection before retrieval ─────────────────────
                 # Run skill detection BEFORE retrieval so we know early
-                # whether this is an ITSM request. This avoids the expensive
-                # Method One retrieval + synthesis (~10s, 9 LLM calls) when
-                # the request is ITSM.
+                # whether to skip the expensive Method One retrieval +
+                # synthesis (~10s, 9 LLM calls).  Specialized skills (ITSM,
+                # UMP, etc.) define their own fixed plans so EM retrieval
+                # would conflict.
+                #
+                # During CONTEXT_GATHERING, ignore ALL skill detections —
+                # short form answers get misclassified as ask_mode or other
+                # skills. Retrieval is already disabled for this phase (config),
+                # and _inject_passthrough_prompt will load the journey builder
+                # skill regardless.
                 if not getattr(request, "active_skill", None):
                     _detected_skill = (
                         await self._doc_processor.detect_skill_for_request(
@@ -3790,10 +3853,17 @@ class JourneyBuilderService:
                         )
                     )
                     if _detected_skill:
-                        try:
-                            request.active_skill = _detected_skill
-                        except Exception:
-                            pass
+                        if _journey_phase == JourneyPhase.CONTEXT_GATHERING:
+                            logger.info(
+                                "[SKILL_ROUTING] Ignoring detected skill '%s' during "
+                                "context_gathering phase — preserving journey builder",
+                                _detected_skill,
+                            )
+                        else:
+                            try:
+                                request.active_skill = _detected_skill
+                            except Exception:
+                                pass
                 _skip_retrieval_itsm_skill = (
                     getattr(request, "active_skill", None) == "itsm_engineering"
                 )
@@ -3835,8 +3905,14 @@ class JourneyBuilderService:
                     _context_result.selected_sa if _context_result else None,
                 )
 
-                # Detect skill before emitting journey_source so flow_name is available
-                await self._detect_and_inject_prompt(request, tenant_config)
+                # Detect skill before emitting journey_source so flow_name is available.
+                # During CONTEXT_GATHERING, skip LLM-based skill detection to avoid
+                # misclassifying short context answers as ask_mode. The journey
+                # builder skill is the correct default for this phase.
+                if _journey_phase == JourneyPhase.CONTEXT_GATHERING:
+                    self._inject_passthrough_prompt(request)
+                else:
+                    await self._detect_and_inject_prompt(request, tenant_config)
                 _flow_name = getattr(request, "active_skill", None) or "journey_builder"
 
                 # Emit journey_source event based on whether sa_plan was found
@@ -5562,6 +5638,9 @@ class JourneyBuilderService:
         # When an active workflow exists, include the last assistant message
         # as context so the classifier understands what the user is responding
         # to (e.g. a context-gathering question).
+        # Scan backward past ask-mode replies (no ```json blocks) to find the
+        # last journey-builder response — this ensures the classifier sees the
+        # form/plan context even after ask-mode exchanges.
         _classifier_messages = [
             ChatMessage(role="system", content=system_prompt),
         ]
@@ -5569,10 +5648,17 @@ class JourneyBuilderService:
             _last_assistant_text = ""
             for _m in reversed(request.messages):
                 if _m.role == "assistant" and _m.content:
-                    _last_assistant_text = (
-                        _m.content if isinstance(_m.content, str) else str(_m.content)
+                    _candidate = (
+                        _m.content if isinstance(_m.content, str)
+                        else str(_m.content)
                     )
-                    break
+                    # Prefer journey-builder messages (have ```json blocks)
+                    if "```" in _candidate and "json" in _candidate.lower():
+                        _last_assistant_text = _candidate
+                        break
+                    # Keep the first assistant message as fallback
+                    if not _last_assistant_text:
+                        _last_assistant_text = _candidate
             if _last_assistant_text:
                 # Include enough context to capture the full form question
                 # and options. Forms can be 800+ chars, so use 1500 from the
