@@ -129,11 +129,22 @@ class DocumentProcessor:
         {
             "name": "itsm_engineering",
             "description": (
-                "ITSM / Incident Management skill. Use when the user wants to "
-                "resolve, fix, investigate, or remediate a ServiceNow incident, "
-                "ITSM ticket, production bug, outage, Jira issue, or any "
-                "IT service management task. Also covers change requests, "
-                "hotfixes, severity/priority-based issues, and code fixes for tickets."
+                "ITSM / Incident Management JOURNEY CREATION skill. "
+                "This is a JOURNEY-ONLY skill — it builds a remediation "
+                "workflow for a specific production issue. It does NOT "
+                "answer questions, list data, or report on tickets. "
+                "Use ONLY when the user is explicitly requesting an ACTION "
+                "to be taken: FIX, RESOLVE, ADDRESS, REMEDIATE, TRIAGE, "
+                "INVESTIGATE, or IMPLEMENT a hotfix/change for a specific "
+                "ServiceNow incident, ITSM ticket, production bug, outage, "
+                "or Jira issue. "
+                "Required signals: an action verb (fix / resolve / address / "
+                "remediate / triage / investigate / implement hotfix) combined "
+                "with a concrete incident or ticket reference. "
+                "Examples that DO match: 'fix the SEV-1 incident', "
+                "'resolve ticket INC123', 'implement a hotfix for the outage', "
+                "'address the production bug', 'remediate the ServiceNow "
+                "incident'."
             ),
             "pinned_agent": "itsm-orchestrator-001",
         },
@@ -185,6 +196,14 @@ class DocumentProcessor:
     def _keyword_skill_match(self, text: str) -> str | None:
         """Return a deterministic skill match only for ITSM (high-signal).
 
+        ITSM is a journey-creation flow only. Match exclusively on action
+        phrases that combine a remediation verb (fix/resolve/address/
+        remediate/triage/investigate/implement-hotfix) with a ticket or
+        incident target. Bare nouns ("ticket", "incident", "servicenow",
+        "jira", "outage") are intentionally NOT matched here because they
+        also appear in ask-mode questions like "provide details of the
+        tickets..." or "how many incidents...".
+
         Journey building skills (ump/nond) are routed non-deterministically
         via the LLM classifier to allow flexible intent interpretation.
         """
@@ -192,18 +211,37 @@ class DocumentProcessor:
         if not _t:
             return None
 
-        itsm_keywords = (
-            "itsm",
-            "incident",
-            "servicenow",
-            "ticket",
-            "jira",
-            "sev-",
-            "outage",
-            "hotfix",
+        itsm_action_phrases = (
+            "fix incident", "fix the incident",
+            "fix ticket", "fix the ticket",
+            "fix servicenow", "fix the servicenow",
+            "fix jira", "fix the jira",
+            "fix outage", "fix the outage",
+            "fix production bug", "fix the production bug",
+            "resolve incident", "resolve the incident",
+            "resolve ticket", "resolve the ticket",
+            "resolve servicenow", "resolve the servicenow",
+            "resolve jira", "resolve the jira",
+            "resolve outage", "resolve the outage",
+            "address incident", "address the incident",
+            "address ticket", "address the ticket",
+            "address outage", "address the outage",
+            "remediate incident", "remediate the incident",
+            "remediate ticket", "remediate the ticket",
+            "remediate outage", "remediate the outage",
+            "triage incident", "triage the incident",
+            "triage ticket", "triage the ticket",
+            "investigate incident", "investigate the incident",
+            "investigate ticket", "investigate the ticket",
+            "investigate outage", "investigate the outage",
+            "implement hotfix", "deploy hotfix", "apply hotfix",
+            "implement a hotfix", "deploy a hotfix", "apply a hotfix",
+            "sev-1", "sev-2", "sev-3",
+            "sev1 incident", "sev2 incident", "sev3 incident",
+            "p1 incident", "p2 incident", "p3 incident",
         )
 
-        if any(k in _t for k in itsm_keywords):
+        if any(p in _t for p in itsm_action_phrases):
             return "itsm_engineering"
         return None
 
