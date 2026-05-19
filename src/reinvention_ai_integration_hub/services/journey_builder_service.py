@@ -2546,6 +2546,21 @@ class JourneyBuilderService:
                     # Turn 2+ — edit anchor from stored plan
                     _plan_steps_for_anchor: list[dict] = []
                     _step_counter = 0
+                    # Build UUID → step-number reverse map so Pre-Requisite uses
+                    # human-readable step numbers that the parser can resolve,
+                    # rather than raw UUIDs that get discarded on re-generation.
+                    _step_num_by_id: dict[str, str] = {}
+                    _cnt = 0
+                    for _ph in wf.plan.phases:
+                        _src: list = []
+                        if _ph.sub_phases:
+                            for _sp in _ph.sub_phases:
+                                _src.extend(_sp.steps)
+                        else:
+                            _src.extend(_ph.steps)
+                        for _s in _src:
+                            _cnt += 1
+                            _step_num_by_id[_s.id] = _s.step_number or f"Step: {_cnt}"
                     for _ph in wf.plan.phases:
                         _steps_src: list = []
                         if _ph.sub_phases:
@@ -2555,7 +2570,16 @@ class JourneyBuilderService:
                             _steps_src.extend(_ph.steps)
                         for _step in _steps_src:
                             _step_counter += 1
-                            _prereq = ", ".join(_step.depends_on) if _step.depends_on else None
+                            # Use step numbers (not UUIDs) so the parser can resolve
+                            # dependencies correctly after IDs are regenerated.
+                            if _step.depends_on:
+                                _prereq_parts = [
+                                    _step_num_by_id.get(dep, dep)
+                                    for dep in _step.depends_on
+                                ]
+                                _prereq = ", ".join(_prereq_parts)
+                            else:
+                                _prereq = None
                             _plan_steps_for_anchor.append({
                                 "Step No.": _step.step_number or f"Step: {_step_counter}",
                                 "Phase": _ph.phase_name,
