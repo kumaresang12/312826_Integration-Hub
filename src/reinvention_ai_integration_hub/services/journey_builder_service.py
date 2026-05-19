@@ -5235,36 +5235,42 @@ class JourneyBuilderService:
 
         if has_workflow:
             system_prompt = (
-                "You are a routing classifier for the Reinvention Console. "
-                "The user has an ACTIVE journey/workflow in progress. "
-                "Determine if their latest message is about their active journey "
-                "or an unrelated general question.\n\n"
-                "JOURNEY-RELATED (return \"journey\"):\n"
+                "You are a context-switch detector for the Reinvention Console. "
+                "The user is currently in JOURNEY-BUILDING mode (active workflow). "
+                "Your job is to detect if the user is SWITCHING CONTEXT to ask a "
+                "completely unrelated general question, or if they are continuing "
+                "in the current journey mode.\n\n"
+                "DEFAULT BEHAVIOUR: Stay in journey mode (return \"journey\"). "
+                "Only return \"general\" when the user is CLEARLY switching context "
+                "to an unrelated topic.\n\n"
+                "You will also see the assistant's last message for context. "
+                "If the assistant asked a question or presented a form, the user's "
+                "reply is almost always a continuation of the journey — even if "
+                "it sounds like a general statement.\n\n"
+                "STAY IN JOURNEY (return \"journey\") — no context switch:\n"
+                "- ANY response that relates to the assistant's last question or form\n"
+                "- User providing answers, context, requirements, preferences, or details\n"
+                "- Statements describing needs, scope, or expectations for the project\n"
                 "- Questions about journey steps, phases, execution status or output\n"
                 "- Requests to generate PPT, Word documents, presentations\n"
                 "- Plan modifications, approvals, rejections, re-planning\n"
-                "- Questions about journey name, progress, results, agents\n"
-                "- Any reference to \"my journey\", \"the plan\", \"steps\", \"phases\"\n"
-                "- Follow-up questions or context-gathering answers for the workflow\n"
                 "- Short confirmations like \"yes\", \"no\", \"approve\", \"looks good\"\n"
-                "- Form field answers (client name, project name, dates, etc.)\n"
-                "- Requests to BUILD, CREATE, MIGRATE, PLAN, or START a new journey or transformation\n"
-                "- \"I want to migrate angular to react\", \"build me a cloud migration journey\"\n"
-                "- \"Create a modernization plan\", \"help me plan a data center move\"\n"
-                "- Incident resolution requests (\"resolve INC12345\")\n\n"
-                "GENERAL (return \"general\"):\n"
-                "- Training videos, tutorials, learning resources\n"
-                "- General technology questions NOT requesting action (\"what is React?\", \"explain microservices\")\n"
-                "- Questions about tools, frameworks, best practices unrelated to the journey\n"
-                "- Enterprise knowledge queries (products, solutions, assets, SOPs, policies)\n"
-                "- Industry-specific questions (insurance products, banking solutions, etc.)\n"
-                "- Any question that does NOT reference or imply the active journey\n\n"
+                "- Requests to BUILD, CREATE, MIGRATE, PLAN, or START something\n"
+                "- Incident resolution requests\n\n"
+                "CONTEXT SWITCH (return \"general\") — user is breaking away:\n"
+                "- A question completely unrelated to the assistant's last message "
+                "AND unrelated to the journey (e.g. \"what is Kubernetes?\", "
+                "\"show me React training videos\")\n"
+                "- Enterprise knowledge queries with NO connection to the current workflow\n"
+                "- The user is explicitly asking for information on a different topic\n\n"
                 "RULES:\n"
                 "- Return ONLY valid JSON, no markdown fences, no extra text.\n"
-                "- If uncertain, return \"journey\" (conservative — do not disrupt the workflow).\n"
-                "- Short/ambiguous messages (\"yes\", \"ok\", \"3\", a name) are \"journey\".\n"
-                "- If the user is requesting an ACTION (build/create/migrate/plan/resolve/execute), "
-                "it is ALWAYS \"journey\" — even if starting something new.\n\n"
+                "- Default is \"journey\" — only switch when you are CONFIDENT "
+                "the user is changing topics entirely.\n"
+                "- If uncertain, ALWAYS return \"journey\".\n"
+                "- Short/ambiguous messages are \"journey\".\n"
+                "- Statements about requirements (support, maintenance, timelines, "
+                "scope, etc.) are \"journey\" — the user is providing input.\n\n"
                 "OUTPUT FORMAT (exactly one of):\n"
                 "{\"intent\": \"journey\"}\n"
                 "{\"intent\": \"general\"}"
@@ -5313,11 +5319,37 @@ class JourneyBuilderService:
             os.getenv("CLASSIFIER_MODEL") or os.getenv("CHAT_MODEL", "auto")
         )
 
+        # When an active workflow exists, include the last assistant message
+        # as context so the classifier understands what the user is responding
+        # to (e.g. a context-gathering question).
+        _classifier_messages = [
+            ChatMessage(role="system", content=system_prompt),
+        ]
+        if has_workflow:
+            _last_assistant_text = ""
+            for _m in reversed(request.messages):
+                if _m.role == "assistant" and _m.content:
+                    _last_assistant_text = (
+                        _m.content if isinstance(_m.content, str)
+                        else str(_m.content)
+                    )
+                    break
+            if _last_assistant_text:
+                # Include enough context to capture the full form question
+                # and options. Forms can be 800+ chars, so use 1500 from the
+                # end to ensure the question text is visible to the classifier.
+                _classifier_messages.append(
+                    ChatMessage(
+                        role="assistant",
+                        content=_last_assistant_text[-1500:],
+                    )
+                )
+        _classifier_messages.append(
+            ChatMessage(role="user", content=last_user_text[:1000])
+        )
+
         classifier_req = ChatCompletionRequest(
-            messages=[
-                ChatMessage(role="system", content=system_prompt),
-                ChatMessage(role="user", content=last_user_text[:1000]),
-            ],
+            messages=_classifier_messages,
             model=classifier_model,
             temperature=0.0,
             max_tokens=50,

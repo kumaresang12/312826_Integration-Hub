@@ -3163,6 +3163,10 @@
 
     let currentAssistantMessage = null;
 
+    // ✅ IN-PROGRESS STREAM CONTENT - Tracks the assistant message being streamed
+    // so form submissions mid-stream can include it in conversation history
+    let currentStreamingContent = '';
+
     // ✅ CONVERSATION HISTORY - Stores all messages for context
     let conversationHistory = [];
 
@@ -6535,6 +6539,17 @@
       addMessage('user', message);
       messageInput.value = '';
       messageInput.style.height = 'auto';
+
+      // ✅ FIX: If there's in-progress streamed content that hasn't been pushed
+      // to conversationHistory yet (stream still open due to agent matching),
+      // include it as the assistant message so the backend sees the workflow_id
+      // tag and context-gathering form in the conversation.
+      if (currentStreamingContent) {
+        conversationHistory.push({ role: 'assistant', content: currentStreamingContent });
+        log(`📝 Injected in-progress stream content (${currentStreamingContent.length} chars) into history`, 'event');
+        currentStreamingContent = ''; // Clear to avoid double-push when stream ends
+      }
+
       conversationHistory.push({ role: 'user', content: message });
       log(`📡 In-flight execution signal: "${message}"`, 'event');
 
@@ -7420,6 +7435,7 @@ ${toolOutput}
         const decoder = new TextDecoder();
         let buffer = '';
         let fullContent = '';
+        currentStreamingContent = ''; // Reset for new stream
         let sessionId = null;
         let streamStats = {};
 
@@ -7579,6 +7595,7 @@ ${toolOutput}
                         }
                       }
                       fullContent += json.content;
+                      currentStreamingContent = fullContent; // Track for mid-stream form submissions
                       // ✅ Use helper to parse and render with metadata support
                       updateAssistantContent(fullContent);
 
@@ -7647,6 +7664,7 @@ ${toolOutput}
                     }
                     if (json.content) {
                       fullContent += json.content;
+                      currentStreamingContent = fullContent; // Track for mid-stream form submissions
                       // ✅ Use helper to parse and render with metadata support
                       updateAssistantContent(fullContent);
                     }
@@ -9857,6 +9875,7 @@ ${toolOutput}
         } else {
           // ✅ Add assistant response to conversation history
           conversationHistory.push({ role: 'assistant', content: fullContent });
+          currentStreamingContent = ''; // Clear — now in conversationHistory
           log(`📝 History now has ${conversationHistory.length} messages`, 'event');
 
           // ✅ Auto-attach agent matches if workflow generation completed
