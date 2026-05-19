@@ -71,9 +71,10 @@ YOUR BEHAVIOUR EACH TURN:
 
 Case A — You are CONFIDENT of S2 or S3:
   Write ONE sentence summarising what you understand the user wants to do, then
-  invite them to confirm or add any extra context. For example:
+  invite them to confirm or add any extra context. Keep the phrasing neutral —
+  do NOT promise to start or imply you have already begun. For example:
     "Got it — it sounds like you want to [brief restatement of intent]. Feel free
-    to confirm or share any additional details and I'll get started."
+    to confirm or share any additional details."
   Then, on the NEXT line, emit the scope decision JSON block EXACTLY as shown
   below, then STOP. Do not generate a plan. Do not ask more questions.
 

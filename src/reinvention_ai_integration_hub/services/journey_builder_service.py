@@ -2032,6 +2032,12 @@ class JourneyBuilderService:
                         _scope_session.bucket = ScopeBucket.S0
                     self._inject_passthrough_prompt(request)
                     _skill_already_injected = True
+                    # Buffer chunks so we can decide after the run whether to yield them.
+                    # On a confirmation re-run (_was_awaiting=True) the LLM emits another
+                    # Case A summary sentence for S2/S3 — we suppress that (user already
+                    # saw it). For S0 (clarifying question) or S1 (decline) we must still
+                    # stream — the user needs to see those responses.
+                    _scoping_chunks: list[str] = []
                     async for chunk in scope_router.run_scoping_turn(
                         _scope_session,
                         request,
@@ -2039,7 +2045,17 @@ class JourneyBuilderService:
                         transaction_id=transaction_id,
                         product_caller=product_caller,
                     ):
-                        yield chunk
+                        if _was_awaiting:
+                            _scoping_chunks.append(chunk)
+                        else:
+                            yield chunk
+                    if _was_awaiting:
+                        # Only suppress the buffered chunks when the LLM re-confirmed S2/S3.
+                        # For S0 (clarifying question) or S1 (decline), yield them — the user
+                        # needs to see the response.
+                        if _scope_session.bucket not in (ScopeBucket.S2, ScopeBucket.S3):
+                            for chunk in _scoping_chunks:
+                                yield chunk
                     if _scope_session.bucket in (ScopeBucket.S2, ScopeBucket.S3):
                         if _was_awaiting:
                             # User confirmed (or re-confirmed after context change).
