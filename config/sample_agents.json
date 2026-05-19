@@ -368,7 +368,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "https://dev01.riai-le.accenture.com/riai/agent/architect",
+        "base_url": "http://ih-agents-alb-1654114122.us-east-1.elb.amazonaws.com/riai/agent/architect",
         "endpoints": {
           "execute": {
             "path": "/api/query"
@@ -598,7 +598,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "https://dev01.riai-le.accenture.com/riai/agent/business-analyst",
+        "base_url": "http://ih-agents-alb-1654114122.us-east-1.elb.amazonaws.com/riai/agent/business-analyst",
         "endpoints": {
           "execute": {
             "path": "/api/query"
@@ -827,7 +827,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "https://dev01.riai-le.accenture.com/riai/agent/developer",
+        "base_url": "http://ih-agents-alb-1654114122.us-east-1.elb.amazonaws.com/riai/agent/developer",
         "endpoints": {
           "execute": {
             "path": "/api/query"
@@ -1057,7 +1057,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "https://dev01.riai-le.accenture.com/riai/agent/scrum-master",
+        "base_url": "http://ih-agents-alb-1654114122.us-east-1.elb.amazonaws.com/riai/agent/scrum-master",
         "endpoints": {
           "execute": {
             "path": "/api/query"
@@ -1287,7 +1287,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "https://dev01.riai-le.accenture.com/riai/agent/tester",
+        "base_url": "http://ih-agents-alb-1654114122.us-east-1.elb.amazonaws.com/riai/agent/tester",
         "endpoints": {
           "execute": {
             "path": "/api/query"
@@ -1516,7 +1516,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "https://dev01.riai-le.accenture.com/riai/agent/ui-developer",
+        "base_url": "http://ih-agents-alb-1654114122.us-east-1.elb.amazonaws.com/riai/agent/ui-developer",
         "endpoints": {
           "execute": {
             "path": "/api/query"
@@ -1605,13 +1605,13 @@
     "display_name": "Design Architect",
     "agent_type": "framework",
     "provider": "aws_bedrock",
-    "url": "https://dev01.riai-le.accenture.com/riai/agent/ux-expert",
+    "url": "http://ih-agents-alb-1654114122.us-east-1.elb.amazonaws.com/riai/agent/ux-expert",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "Design Architect",
       "description": "Principal Design Architect specializing in comprehensive user experience strategy, design systems, interaction design, usability excellence, and digital product strategy.",
       "provider": "AWS Bedrock",
-      "url": "https://dev01.riai-le.accenture.com/riai/agent/ux-expert",
+      "url": "http://ih-agents-alb-1654114122.us-east-1.elb.amazonaws.com/riai/agent/ux-expert",
       "version": "1.0.0",
       "documentationUrl": "https://devops11.riai-le.accenture.com/riai/agent/ux-expert/docs",
       "model": {
@@ -1745,7 +1745,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "https://dev01.riai-le.accenture.com/riai/agent/ux-expert",
+        "base_url": "http://ih-agents-alb-1654114122.us-east-1.elb.amazonaws.com/riai/agent/ux-expert",
         "endpoints": {
           "execute": {
             "path": "/api/query"
@@ -2437,15 +2437,15 @@
     "display_name": "API Generation Agent",
     "agent_type": "a2a",
     "provider": "universal_provider",
-    "url": "https://dev01.riai-le.accenture.com/riai/agent/apigenagent/",
+    "url": "http://ih-agents-alb-1654114122.us-east-1.elb.amazonaws.com/riai/agent/apigenagent/",
     "protocol_version": "2.0",
     "agent_card": {
       "name": "API Generation Agent",
       "description": "Dedicated API generation specialist \u00e2\u20ac\u201d the primary agent for any task involving REST API design, endpoint generation, OpenAPI specifications, request/response contract definition, or API implementation guidance. Handles both direct user requirements and upstream BRD analysis outputs. Always prefer this agent over Code Builder when the task is focused on API creation or API contract design.",
       "provider": "Reinvention AI",
-      "url": "https://dev01.riai-le.accenture.com/riai/agent/apigenagent/",
+      "url": "http://ih-agents-alb-1654114122.us-east-1.elb.amazonaws.com/riai/agent/apigenagent/",
       "version": "1.0.0",
-      "documentationUrl": "https://dev01.riai-le.accenture.com/riai/agent/apigenagent/",
+      "documentationUrl": "http://ih-agents-alb-1654114122.us-east-1.elb.amazonaws.com/riai/agent/apigenagent/",
       "capabilities": {
         "streaming": false,
         "pushNotifications": false,
@@ -2518,7 +2518,7 @@
       "protocol": "a2a",
       "a2a_method": "message/send",
       "http_config": {
-        "base_url": "https://dev01.riai-le.accenture.com/riai/agent/apigenagent/",
+        "base_url": "http://ih-agents-alb-1654114122.us-east-1.elb.amazonaws.com/riai/agent/apigenagent/",
         "http_method": "POST",
         "headers": {
           "Content-Type": "application/json",
@@ -2614,15 +2614,15 @@
     "display_name": "BRD Analyzer Agent",
     "agent_type": "a2a",
     "provider": "universal_provider",
-    "url": "https://dev01.riai-le.accenture.com/riai/agent/brdanalyzer/",
+    "url": "http://ih-agents-alb-1654114122.us-east-1.elb.amazonaws.com/riai/agent/brdanalyzer/",
     "protocol_version": "2.0",
     "agent_card": {
       "name": "BRD Analyzer Agent",
       "description": "A2A JSON-RPC agent that analyzes BRD documents and returns recommended technology stack and API recommendations for downstream generation.",
       "provider": "Reinvention AI",
-      "url": "https://dev01.riai-le.accenture.com/riai/agent/brdanalyzer/",
+      "url": "http://ih-agents-alb-1654114122.us-east-1.elb.amazonaws.com/riai/agent/brdanalyzer/",
       "version": "1.0.0",
-      "documentationUrl": "https://dev01.riai-le.accenture.com/riai/agent/brdanalyzer/",
+      "documentationUrl": "http://ih-agents-alb-1654114122.us-east-1.elb.amazonaws.com/riai/agent/brdanalyzer/",
       "capabilities": {
         "streaming": false,
         "pushNotifications": false,
@@ -2678,7 +2678,7 @@
       "protocol": "a2a",
       "a2a_method": "message/send",
       "http_config": {
-        "base_url": "https://dev01.riai-le.accenture.com/riai/agent/brdanalyzer/",
+        "base_url": "http://ih-agents-alb-1654114122.us-east-1.elb.amazonaws.com/riai/agent/brdanalyzer/",
         "http_method": "POST",
         "headers": {
           "Content-Type": "application/json",
@@ -2778,9 +2778,9 @@
       "name": "Reverse Engineering Agent",
       "description": "A2A agent that clones Git repositories (GitLab or GitHub), performs multi-stage code analysis through repository ingestion, static code analysis, runtime behavior inference, business semantics extraction, documentation synthesis, and verification critique, then produces comprehensive reverse-engineered documentation including functional specifications, technical appendices, and architecture diagrams.",
       "provider": "Reinvention AI",
-      "url": "https://dev01.riai-le.accenture.com/riai/agent/reverseengineer/",
+      "url": "http://ih-agents-alb-1654114122.us-east-1.elb.amazonaws.com/riai/agent/reverseengineer/",
       "version": "1.0.0",
-      "documentationUrl": "https://dev01.riai-le.accenture.com/riai/agent/reverseengineer/",
+      "documentationUrl": "http://ih-agents-alb-1654114122.us-east-1.elb.amazonaws.com/riai/agent/reverseengineer/",
       "capabilities": {
         "streaming": false,
         "pushNotifications": false,
@@ -2854,7 +2854,7 @@
       "type": "universal_provider",
       "protocol": "http",
       "http_config": {
-        "base_url": "https://dev01.riai-le.accenture.com/riai/ih-agent/orchestrator",
+        "base_url": "http://ih-agents-alb-1654114122.us-east-1.elb.amazonaws.com/riai/ih-agent/orchestrator",
         "endpoints": {
           "execute": {
             "path": "/run"
@@ -3208,7 +3208,7 @@
       "protocol": "a2a",
       "a2a_method": "message/send",
       "http_config": {
-        "base_url": "https://dev01.riai-le.accenture.com/riai/ih-agent/itsm-agent-a2a",
+        "base_url": "http://ih-agents-alb-1654114122.us-east-1.elb.amazonaws.com/riai/ih-agent/itsm-agent-a2a",
         "endpoints": {
           "execute": {
             "path": "/a2a"

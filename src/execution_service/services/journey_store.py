@@ -85,6 +85,22 @@ class JourneyStoreService:
         )
         logger.info(f"Journey cancelled: {journey_id}")
 
+    async def rerun_journey(
+        self,
+        tenant_id: str,
+        journey_id: str,
+        step_ids: list[str] | None = None,
+        phase_ids: list[str] | None = None,
+    ) -> None:
+        """Rerun a completed journey — transitions COMPLETE → APPROVED and clears results."""
+        await self._client.rerun_journey(
+            tenant_id=tenant_id,
+            journey_id=journey_id,
+            step_ids=step_ids,
+            phase_ids=phase_ids,
+        )
+        logger.info(f"Journey rerun initiated: {journey_id}")
+
     async def get_all_step_results(
         self,
         tenant_id: str,

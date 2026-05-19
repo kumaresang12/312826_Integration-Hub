@@ -232,14 +232,18 @@ class ExecutionServiceTemporalClient(TemporalClientWrapper):
             if results:
                 return results
         except Exception as e:
-            logger.debug(f"Execution workflow step-results query failed for {exec_workflow_id}: {e}")
+            logger.debug(
+                f"Execution workflow step-results query failed for {exec_workflow_id}: {e}"
+            )
 
         store_workflow_id = self._journey_workflow_id(tenant_id, journey_id)
         try:
             handle = client.get_workflow_handle(store_workflow_id)
             return await handle.query(JourneyStoreWorkflow.get_step_result)
         except Exception as e:
-            logger.warning(f"Failed to query all step results for {store_workflow_id}: {e}")
+            logger.warning(
+                f"Failed to query all step results for {store_workflow_id}: {e}"
+            )
             return {}
 
     # ── Execution Workflow Operations ─────────────────────────────────
@@ -655,3 +659,31 @@ class ExecutionServiceTemporalClient(TemporalClientWrapper):
         handle = client.get_workflow_handle(workflow_id)
         await handle.signal(JourneyStoreWorkflow.revert_to_approved)
         logger.info(f"Reverted to APPROVED for journey: {workflow_id}")
+
+    async def rerun_journey(
+        self,
+        tenant_id: str,
+        journey_id: str,
+        step_ids: list[str] | None = None,
+        phase_ids: list[str] | None = None,
+    ) -> None:
+        """Signal JourneyStoreWorkflow to transition COMPLETE → APPROVED for rerun.
+
+        Clears step results based on scope:
+        - step_ids: clear only those steps
+        - phase_ids: clear steps belonging to those phases
+        - neither: clear all step results (full rerun)
+        """
+        client = self._get_client()
+        workflow_id = self._journey_workflow_id(tenant_id, journey_id)
+        handle = client.get_workflow_handle(workflow_id)
+        data: dict[str, Any] = {}
+        if step_ids:
+            data["step_ids"] = step_ids
+        if phase_ids:
+            data["phase_ids"] = phase_ids
+        await handle.signal(JourneyStoreWorkflow.rerun, data)
+        logger.info(
+            f"Rerun signal sent for journey: {workflow_id} "
+            f"(step_ids={step_ids}, phase_ids={phase_ids})"
+        )
