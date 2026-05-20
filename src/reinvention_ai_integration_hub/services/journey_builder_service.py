@@ -1539,7 +1539,84 @@ class JourneyBuilderService:
                 # next priority source so the user gets a real answer
                 # instead of a confusing refusal.
                 _SCOPE_REFUSAL_MARKER = "<!-- SCOPE_REFUSAL -->"
-                if _SCOPE_REFUSAL_MARKER in _full and _ask_result.source_names:
+                if _SCOPE_REFUSAL_MARKER in _full and not _ask_result.source_names:
+                    # No sources were queried (e.g. NO_SEARCH classification)
+                    # but the skill still refused — go straight to LLM fallback.
+                    logger.info(
+                        "[ASK_MODE] SCOPE_REFUSAL detected (no sources queried) "
+                        "from skill '%s' — falling back to LLM-only",
+                        _ask_skill_name,
+                    )
+                    request.messages = [
+                        _msg for _msg in request.messages if _msg.role != "system"
+                    ]
+                    request.messages.insert(
+                        0, ChatMessage(role="system", content=_llm_fallback_prompt)
+                    )
+                    # Remove any injected context
+                    request.messages = [
+                        _msg for _msg in request.messages
+                        if not (
+                            _msg.role == "user"
+                            and isinstance(_msg.content, str)
+                            and "[ENTERPRISE MEMORY CONTEXT START]" in _msg.content
+                        )
+                    ]
+                    _response_builder = StreamResponseBuilder(
+                        tenant_id=tenant_id,
+                        transaction_id=transaction_id,
+                        product_caller=product_caller,
+                        model=request.model,
+                        chat_id=request.chat_id,
+                    )
+                    _buffered_formatted = []
+                    _raw_stream = _connector.chat_completion_stream(request)
+                    try:
+                        async for _chunk in _raw_stream:
+                            if not _chunk or _chunk.strip() == "":
+                                continue
+                            if _chunk.startswith("data: "):
+                                _data_str = _chunk[6:].strip()
+                                if _data_str == "[DONE]":
+                                    continue
+                                try:
+                                    _data = json.loads(_data_str)
+                                    _formatted = (
+                                        _response_builder.format_for_client(_data)
+                                    )
+                                    if _formatted:
+                                        _buffered_formatted.append(_formatted)
+                                except json.JSONDecodeError:
+                                    continue
+                    except Exception as _llm_err:
+                        logger.error(
+                            "[ASK_MODE] LLM-only fallback stream error: %s",
+                            _llm_err,
+                            exc_info=True,
+                        )
+                    _full = _response_builder.get_full_content()
+                    _elapsed = int((_ask_time.time() - _ask_start) * 1000)
+                    _ask_skill_name = "llm_general"
+                    _ask_context_event = {
+                        "type": "event",
+                        "eventName": "ask_mode_context",
+                        "data": {
+                            "answer_source": "conversational",
+                            "search_attempted": False,
+                            "sources": [],
+                            "avg_similarity": 0.0,
+                            "max_similarity": 0.0,
+                            "total_chunks": 0,
+                            "entities": [],
+                            "selected_skill": _ask_skill_name,
+                        },
+                    }
+                    logger.info(
+                        "[ASK_MODE] LLM-only fallback complete — %d chars",
+                        len(_full),
+                    )
+
+                elif _SCOPE_REFUSAL_MARKER in _full and _ask_result.source_names:
                     _refused_sources = list(_ask_result.source_names)
                     logger.info(
                         "[ASK_MODE] SCOPE_REFUSAL detected from skill '%s' "
@@ -1718,6 +1795,19 @@ class JourneyBuilderService:
                         _ask_skill_name,
                         len(_full),
                     )
+
+                # ── Strip SCOPE_REFUSAL marker from outgoing content ─────────
+                # The marker is used internally for detection only and must
+                # never be visible to the end user.
+                _SCOPE_REFUSAL_MARKER_TAG = "<!-- SCOPE_REFUSAL -->"
+                _full = _full.replace(_SCOPE_REFUSAL_MARKER_TAG, "").strip()
+                _buffered_formatted = [
+                    _fmt for _fmt in _buffered_formatted
+                    if not (
+                        isinstance(_fmt, dict)
+                        and _SCOPE_REFUSAL_MARKER_TAG in (_fmt.get("content") or "")
+                    )
+                ]
 
                 # ── Emit stream_start, journey_source, context event, content ───
                 yield _response_builder.build_stream_start_event()
