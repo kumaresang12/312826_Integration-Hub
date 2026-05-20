@@ -2297,11 +2297,6 @@
           "required": false,
           "description": "Target environment such as dev, staging, or production"
         },
-        "cloud_provider": {
-          "type": "string",
-          "required": false,
-          "description": "Cloud provider such as aws, azure, or gcp"
-        },
         "service_config": {
           "type": "object",
           "required": false,
