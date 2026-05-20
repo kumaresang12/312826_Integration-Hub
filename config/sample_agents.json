@@ -2292,11 +2292,6 @@
           "required": true,
           "description": "Unique build identifier, for example build-20260415065758-62f3f5"
         },
-        "environment": {
-          "type": "string",
-          "required": false,
-          "description": "Target environment such as dev, staging, or production"
-        },
         "service_config": {
           "type": "object",
           "required": false,
@@ -2849,7 +2844,7 @@
       "type": "universal_provider",
       "protocol": "http",
       "http_config": {
-        "base_url": "http://ih-agents-alb-1654114122.us-east-1.elb.amazonaws.com/riai/ih-agent/orchestrator",
+        "base_url": "https://dev01.riai-le.accenture.com/riai/ih-agent/orchestrator",
         "endpoints": {
           "execute": {
             "path": "/run"
@@ -3203,7 +3198,7 @@
       "protocol": "a2a",
       "a2a_method": "message/send",
       "http_config": {
-        "base_url": "http://ih-agents-alb-1654114122.us-east-1.elb.amazonaws.com/riai/ih-agent/itsm-agent-a2a",
+        "base_url": "https://dev01.riai-le.accenture.com/riai/ih-agent/itsm-agent-a2a",
         "endpoints": {
           "execute": {
             "path": "/a2a"
@@ -3252,22 +3247,22 @@
       {
         "id": "itsm-ticket-analysis",
         "name": "ITSM Ticket Analysis",
-        "description": "Analyze ITSM tickets and find similar resolutions from enterprise knowledge."
+        "description": "Requires ticket number, for example INC0000011. Analyze ITSM tickets and find similar resolutions from enterprise knowledge."
       },
       {
         "id": "code-fix-planning",
         "name": "Code Fix Planning",
-        "description": "Generate fix plans from ticket analysis and code structure."
+        "description": "Requires ticket number, for example INC0000011. Generate fix plans from ticket analysis and code structure."
       },
       {
         "id": "code-fix-execution",
         "name": "Code Fix Execution",
-        "description": "Apply code fixes, commit to GitHub, and create pull requests."
+        "description": "Requires ticket number, for example INC0000011. Apply code fixes, commit to GitHub, and create pull requests."
       },
       {
         "id": "github-integration",
         "name": "GitHub Integration",
-        "description": "Full GitHub workflow: read files, create branches, commit, push, open PRs."
+        "description": "Requires ticket number, for example INC0000011. Full GitHub workflow: read files, create branches, commit, push, open PRs."
       }
     ],
     "supported_input_modes": [
