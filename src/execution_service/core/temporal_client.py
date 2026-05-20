@@ -486,9 +486,7 @@ class ExecutionServiceTemporalClient(TemporalClientWrapper):
                     "secondaryAgents": m.get("secondaryAgents", []),
                     "skills": m.get("skills", []),
                     "justification": m.get("justification", ""),
-                    "dependsOn": _coerce_depends_on(
-                        m.get("dependsOn") or m.get("Pre-Requisite")
-                    ),
+                    "dependsOn": [],  # Sequential ordering handled by workflow
                     "isParallelizable": m.get("isParallelizable", False),
                     "toolMetadata": m.get("toolMetadata") or {},
                 }
