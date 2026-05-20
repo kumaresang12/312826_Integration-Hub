@@ -554,6 +554,7 @@ class ContextBuilderService:
         transaction_id: str | None = None,
         product_caller: str | None = None,
         tenant_config: Optional["TenantConfig"] = None,
+        exclude_sources: list[str] | None = None,
     ) -> AskModeResult:
         """Retrieve context from ask-mode sources for simple Q&A.
 
@@ -570,6 +571,13 @@ class ContextBuilderService:
             return AskModeResult()
 
         sources = self._config.ask_mode_sources()
+        if exclude_sources:
+            sources = [s for s in sources if s.name not in exclude_sources]
+            logger.info(
+                "[ASK_MODE] Excluded sources %s — remaining: %s",
+                exclude_sources,
+                [s.name for s in sources],
+            )
         if not sources:
             logger.info("[ASK_MODE] No ask-mode sources configured")
             return AskModeResult()
@@ -848,6 +856,13 @@ class ContextBuilderService:
                 _resolved_skill = _source_skill_map[_sn]
                 break
 
+        _resolved_event_source: str | None = None
+        _source_event_map = {s.name: s.event_source for s in sources if s.event_source}
+        for _sn in source_names:
+            if _sn in _source_event_map:
+                _resolved_event_source = _source_event_map[_sn]
+                break
+
         logger.info(
             "[ASK_MODE] Context ready — %d source(s), %d chunks, %d entities, "
             "%d chars, avg_similarity=%.1f%%, max_similarity=%.1f%%, "
@@ -870,6 +885,7 @@ class ContextBuilderService:
             source_names=source_names,
             entities=normalized_entities,
             resolved_skill=_resolved_skill,
+            resolved_event_source=_resolved_event_source,
         )
 
     # -- conversational message detection ------------------------------------

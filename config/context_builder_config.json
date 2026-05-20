@@ -35,6 +35,7 @@
       "name": "arc",
       "enabled": true,
       "askMode": true,
+      "eventSource": "ARC",
       "priority": 2,
       "enterprise_memory": {
         "base_url": "${DOCUMENT_API_BASE_URL}",
@@ -52,6 +53,7 @@
       "name": "sap_delivery",
       "enabled": true,
       "askMode": true,
+      "eventSource": "SAP",
       "priority": 1,
       "skill": "ask_sap",
       "enterprise_memory": {

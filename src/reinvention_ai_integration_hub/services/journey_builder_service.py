@@ -360,7 +360,9 @@ class JourneyBuilderService:
             content = getattr(msg, "content", None) or ""
             if isinstance(content, list):
                 content = " ".join(
-                    block.get("text", "") for block in content if isinstance(block, dict)
+                    block.get("text", "")
+                    for block in content
+                    if isinstance(block, dict)
                 )
             if not content:
                 continue
@@ -368,13 +370,19 @@ class JourneyBuilderService:
             if not _re.search(r"```\s*json", content, _re.IGNORECASE):
                 continue
             # Found a journey-builder response — check for context form
-            for raw in _re.findall(r"```\s*json\s*\n?([\s\S]*?)```", content, _re.IGNORECASE):
+            for raw in _re.findall(
+                r"```\s*json\s*\n?([\s\S]*?)```", content, _re.IGNORECASE
+            ):
                 raw = raw.strip()
                 try:
                     parsed = json.loads(raw)
                 except Exception:
                     continue
-                if isinstance(parsed, dict) and "question" in parsed and "metadata" not in parsed:
+                if (
+                    isinstance(parsed, dict)
+                    and "question" in parsed
+                    and "metadata" not in parsed
+                ):
                     return True
             return False
         return False
@@ -614,9 +622,8 @@ class JourneyBuilderService:
             # detection so non-streaming ask_mode / itsm_mode requests
             # land on the correct skill file (ask_mode.md / itsm_engineering.md)
             # even when prompt-based routing is disabled.
-            if (
-                getattr(request, "itsm_mode", False)
-                and not getattr(request, "active_skill", None)
+            if getattr(request, "itsm_mode", False) and not getattr(
+                request, "active_skill", None
             ):
                 try:
                     request.active_skill = "itsm_engineering"
@@ -1026,7 +1033,9 @@ class JourneyBuilderService:
                     request.messages
                 )
                 _mid_intent = await self._detect_mid_journey_intent(
-                    request, tenant_config, has_workflow=_has_workflow,
+                    request,
+                    tenant_config,
+                    has_workflow=_has_workflow,
                     has_active_form=_dynamic_has_form,
                 )
                 if _mid_intent == "general":
@@ -1097,6 +1106,38 @@ class JourneyBuilderService:
 
                 _ask_start = _ask_time.time()
                 logger.info("[ASK_MODE] Ask mode activated for tenant=%s", tenant_id)
+
+                # LLM-only fallback prompt — used whenever all enterprise
+                # sources are exhausted or refuse the question.
+                _llm_fallback_prompt = (
+                    "You are Reinvention AI. "
+                    "No specific enterprise knowledge base entry was found for "
+                    "the user's question, so answer using your general knowledge. "
+                    "Answer ANY question that falls into these categories:\n"
+                    "- Enterprise products, solutions, assets, and services\n"
+                    "- Industry trends and technology strategies\n"
+                    "- Professional and business topics\n"
+                    "- ANY programming, software engineering, or technology topic "
+                    "(including but not limited to: frontend frameworks like React, "
+                    "Redux, Angular, Vue; backend technologies like Node.js, Python, "
+                    "Java, .NET; cloud platforms; databases; DevOps; APIs; "
+                    "architecture patterns; or any other technical subject)\n"
+                    "- Learning, training, or upskilling questions on any technical "
+                    "or professional topic\n\n"
+                    "For learning or training questions, answer with practical steps "
+                    "and include a short 'Relevant resources' section with official "
+                    "documentation links when available and 3 relevant YouTube video "
+                    "learning links for that topic.\n\n"
+                    "ONLY refuse if the question is clearly personal and completely "
+                    "unrelated to work or technology (e.g. cooking recipes, celebrity "
+                    "gossip, relationship advice). For such questions respond EXACTLY: "
+                    '"I am Reinvention AI. I can help with topics like enterprise products, '
+                    "solutions, assets, services, technology, and learning. "
+                    'Could you rephrase your question around one of these areas?"\n\n'
+                    "Be clear, concise, and professionally toned. "
+                    "Do not mention that enterprise memory was unavailable. "
+                    "Do not use emojis or decorative characters."
+                )
 
                 # Resolve model
                 model_from_env = os.getenv("CHAT_MODEL", "auto")
@@ -1219,15 +1260,12 @@ class JourneyBuilderService:
                     tenant_config=tenant_config,
                 )
 
-                # ── Confidence gate: no context or low similarity ─────────
-                # When enterprise memory has no matching context or low
-                # confidence, proceed directly to the LLM with just the
-                # ask_mode.md skill (no EM context injected).  The response
-                # will be emitted with journey_source "LLM" so the UI can
-                # badge it accordingly.
-                # NOTE: If a synthesized answer (llm_response) was returned by
-                # the source, skip the similarity gate — the source already
-                # confirmed it has a useful answer.
+                # ── Fallback to next priority source ──────────────────────
+                # When a specialized source (e.g. sap_delivery) returned
+                # context but it's low-confidence or no-context, re-query
+                # excluding that source so the next priority source (e.g.
+                # arc) gets a chance to answer.  Only falls through to
+                # LLM-only if ALL sources fail.
                 _ask_min_similarity = float(os.getenv("ASK_MODE_MIN_SIMILARITY", "50"))
                 _search_tried = _ask_result.search_attempted
                 _no_context = _search_tried and not _ask_result.has_context
@@ -1242,6 +1280,96 @@ class JourneyBuilderService:
                     and _ask_result.avg_similarity < _ask_min_similarity
                 )
 
+                if (
+                    (_no_context or _low_confidence)
+                    and _ask_result.source_names
+                    and _ask_skill_name != "ask_mode"
+                ):
+                    # The specialized source didn't have a useful answer —
+                    # try remaining sources before falling back to LLM-only.
+                    _excluded = list(_ask_result.source_names)
+                    logger.info(
+                        "[ASK_MODE] Specialized source(s) %s returned %s — "
+                        "retrying with next priority source",
+                        _excluded,
+                        "no context" if _no_context else "low confidence",
+                    )
+                    _ask_result = await self._context_builder.build_ask_mode_context(
+                        messages=request.messages,
+                        subject_token=subject_token,
+                        transaction_id=transaction_id,
+                        product_caller=product_caller,
+                        tenant_config=tenant_config,
+                        exclude_sources=_excluded,
+                    )
+                    # Re-evaluate after retry
+                    _search_tried = _ask_result.search_attempted
+                    _no_context = _search_tried and not _ask_result.has_context
+                    _has_synthesized_answer = (
+                        _ask_result.has_context
+                        and "[Synthesized Answer]" in _ask_result.formatted_context
+                    )
+                    _low_confidence = (
+                        _search_tried
+                        and _ask_result.has_context
+                        and not _has_synthesized_answer
+                        and _ask_result.avg_similarity < _ask_min_similarity
+                    )
+                    # If a new source returned context, update skill/event_source
+                    if _ask_result.has_context:
+                        if _ask_result.resolved_skill:
+                            try:
+                                _ask_skill_name = _ask_result.resolved_skill
+                                _ask_skill = ClaudeSkillLoader.load_skill(
+                                    _ask_skill_name
+                                )
+                                request.messages = [
+                                    _msg
+                                    for _msg in request.messages
+                                    if _msg.role != "system"
+                                ]
+                                request.messages.insert(
+                                    0,
+                                    ChatMessage(role="system", content=_ask_skill),
+                                )
+                                logger.info(
+                                    "[ASK_MODE] Switched to fallback skill '%s'",
+                                    _ask_skill_name,
+                                )
+                            except Exception:
+                                _ask_skill_name = "ask_mode"
+                                _ask_skill = load_ask_mode_skill()
+                                request.messages = [
+                                    _msg
+                                    for _msg in request.messages
+                                    if _msg.role != "system"
+                                ]
+                                request.messages.insert(
+                                    0,
+                                    ChatMessage(role="system", content=_ask_skill),
+                                )
+                        else:
+                            _ask_skill_name = "ask_mode"
+                            _ask_skill = load_ask_mode_skill()
+                            request.messages = [
+                                _msg
+                                for _msg in request.messages
+                                if _msg.role != "system"
+                            ]
+                            request.messages.insert(
+                                0,
+                                ChatMessage(role="system", content=_ask_skill),
+                            )
+
+                # ── Confidence gate: no context or low similarity ─────────
+                # When enterprise memory has no matching context or low
+                # confidence, proceed directly to the LLM with just the
+                # ask_mode.md skill (no EM context injected).  The response
+                # will be emitted with journey_source "LLM" so the UI can
+                # badge it accordingly.
+                # NOTE: If a synthesized answer (llm_response) was returned by
+                # the source, skip the similarity gate — the source already
+                # confirmed it has a useful answer.
                 if (_no_context or _low_confidence) and _ask_skill_name == "ask_mode":
                     _reason = (
                         "no matching context"
@@ -1253,37 +1381,8 @@ class JourneyBuilderService:
                         "proceeding with LLM-only answer",
                         _reason,
                     )
-                    # Replace the restrictive ask_mode.md skill with a
-                    # permissive prompt so the LLM can answer from its
-                    # general knowledge instead of refusing with RULE #1.
-                    _llm_fallback_prompt = (
-                        "You are an AI assistant for Accenture Reinvention Console. "
-                        "No specific enterprise knowledge base entry was found for "
-                        "the user's question, so answer using your general knowledge. "
-                        "Answer ANY question that falls into these categories:\n"
-                        "- Enterprise products, solutions, assets, and services\n"
-                        "- Industry trends and technology strategies\n"
-                        "- Professional and business topics\n"
-                        "- ANY programming, software engineering, or technology topic "
-                        "(including but not limited to: frontend frameworks like React, "
-                        "Redux, Angular, Vue; backend technologies like Node.js, Python, "
-                        "Java, .NET; cloud platforms; databases; DevOps; APIs; "
-                        "architecture patterns; or any other technical subject)\n"
-                        "- Learning, training, or upskilling questions on any technical "
-                        "or professional topic\n\n"
-                        "For learning or training questions, answer with practical steps "
-                        "and include a short 'Relevant resources' section with official "
-                        "documentation links when available and 3 relevant YouTube video "
-                        "learning links for that topic.\n\n"
-                        "ONLY refuse if the question is clearly personal and completely "
-                        "unrelated to work or technology (e.g. cooking recipes, celebrity "
-                        "gossip, relationship advice). For such questions respond: "
-                        '"I can only assist with business, enterprise and learning-related '
-                        'questions."\n\n'
-                        "Be clear, concise, and professionally toned. "
-                        "Do not mention that enterprise memory was unavailable. "
-                        "Do not use emojis or decorative characters."
-                    )
+                    # Replace the restrictive ask_mode.md skill with the
+                    # permissive LLM fallback prompt defined at block top.
                     request.messages = [
                         _msg for _msg in request.messages if _msg.role != "system"
                     ]
@@ -1433,6 +1532,193 @@ class JourneyBuilderService:
                 _full = _response_builder.get_full_content()
                 _elapsed = int((_ask_time.time() - _ask_start) * 1000)
 
+                # ── Post-response scope refusal detection ─────────────────
+                # If the specialized skill (e.g. ask_sap) emitted a
+                # SCOPE_REFUSAL marker, the question is outside that
+                # skill's domain.  Discard the response and retry with the
+                # next priority source so the user gets a real answer
+                # instead of a confusing refusal.
+                _SCOPE_REFUSAL_MARKER = "<!-- SCOPE_REFUSAL -->"
+                if _SCOPE_REFUSAL_MARKER in _full and _ask_result.source_names:
+                    _refused_sources = list(_ask_result.source_names)
+                    logger.info(
+                        "[ASK_MODE] SCOPE_REFUSAL detected from skill '%s' "
+                        "(sources=%s) — discarding response and retrying "
+                        "with next priority source",
+                        _ask_skill_name,
+                        _refused_sources,
+                    )
+                    # Re-query excluding the source that caused the refusal
+                    _ask_result = await self._context_builder.build_ask_mode_context(
+                        messages=request.messages,
+                        subject_token=subject_token,
+                        transaction_id=transaction_id,
+                        product_caller=product_caller,
+                        tenant_config=tenant_config,
+                        exclude_sources=_refused_sources,
+                    )
+                    # Swap skill based on new source (or fall back to ask_mode)
+                    if _ask_result.has_context and _ask_result.resolved_skill:
+                        try:
+                            _ask_skill_name = _ask_result.resolved_skill
+                            _ask_skill = ClaudeSkillLoader.load_skill(_ask_skill_name)
+                        except Exception:
+                            _ask_skill_name = "ask_mode"
+                            _ask_skill = load_ask_mode_skill()
+                    else:
+                        _ask_skill_name = "ask_mode"
+                        _ask_skill = load_ask_mode_skill()
+
+                    # Rebuild messages with new skill + context
+                    request.messages = [
+                        _msg for _msg in request.messages if _msg.role != "system"
+                    ]
+                    request.messages.insert(
+                        0, ChatMessage(role="system", content=_ask_skill)
+                    )
+                    if _ask_result.has_context:
+                        DocumentProcessor.inject_journey_context(
+                            request, _ask_result.formatted_context
+                        )
+                    elif not _ask_result.has_context and _ask_result.search_attempted:
+                        # No source has an answer — use LLM-only fallback prompt
+                        request.messages = [
+                            _msg for _msg in request.messages if _msg.role != "system"
+                        ]
+                        request.messages.insert(
+                            0, ChatMessage(role="system", content=_llm_fallback_prompt)
+                        )
+
+                    # Re-stream LLM with new context
+                    _response_builder = StreamResponseBuilder(
+                        tenant_id=tenant_id,
+                        transaction_id=transaction_id,
+                        product_caller=product_caller,
+                        model=request.model,
+                        chat_id=request.chat_id,
+                    )
+                    _buffered_formatted = []
+                    _raw_stream = _connector.chat_completion_stream(request)
+                    try:
+                        async for _chunk in _raw_stream:
+                            if not _chunk or _chunk.strip() == "":
+                                continue
+                            if _chunk.startswith("data: "):
+                                _data_str = _chunk[6:].strip()
+                                if _data_str == "[DONE]":
+                                    continue
+                                try:
+                                    _data = json.loads(_data_str)
+                                    _formatted = _response_builder.format_for_client(
+                                        _data
+                                    )
+                                    if _formatted:
+                                        _buffered_formatted.append(_formatted)
+                                except json.JSONDecodeError:
+                                    continue
+                    except Exception as _retry_err:
+                        logger.error(
+                            "[ASK_MODE] Retry LLM stream error: %s",
+                            _retry_err,
+                            exc_info=True,
+                        )
+
+                    _full = _response_builder.get_full_content()
+                    _elapsed = int((_ask_time.time() - _ask_start) * 1000)
+
+                    # ── Second-pass refusal detection ─────────────────
+                    # If the fallback skill (ask_mode) also refuses, drop
+                    # to pure LLM general-knowledge mode — reuse the same
+                    # _llm_fallback_prompt used by the confidence gate.
+                    if _SCOPE_REFUSAL_MARKER in _full:
+                        logger.info(
+                            "[ASK_MODE] Second SCOPE_REFUSAL from skill '%s' "
+                            "— falling back to LLM-only general knowledge",
+                            _ask_skill_name,
+                        )
+                        request.messages = [
+                            _msg for _msg in request.messages
+                            if _msg.role != "system"
+                        ]
+                        request.messages.insert(
+                            0, ChatMessage(role="system", content=_llm_fallback_prompt)
+                        )
+                        # Remove any injected context
+                        request.messages = [
+                            _msg for _msg in request.messages
+                            if not (
+                                _msg.role == "user"
+                                and isinstance(_msg.content, str)
+                                and "[ENTERPRISE MEMORY CONTEXT START]" in _msg.content
+                            )
+                        ]
+                        _response_builder = StreamResponseBuilder(
+                            tenant_id=tenant_id,
+                            transaction_id=transaction_id,
+                            product_caller=product_caller,
+                            model=request.model,
+                            chat_id=request.chat_id,
+                        )
+                        _buffered_formatted = []
+                        _raw_stream = _connector.chat_completion_stream(request)
+                        try:
+                            async for _chunk in _raw_stream:
+                                if not _chunk or _chunk.strip() == "":
+                                    continue
+                                if _chunk.startswith("data: "):
+                                    _data_str = _chunk[6:].strip()
+                                    if _data_str == "[DONE]":
+                                        continue
+                                    try:
+                                        _data = json.loads(_data_str)
+                                        _formatted = (
+                                            _response_builder.format_for_client(_data)
+                                        )
+                                        if _formatted:
+                                            _buffered_formatted.append(_formatted)
+                                    except json.JSONDecodeError:
+                                        continue
+                        except Exception as _llm_err:
+                            logger.error(
+                                "[ASK_MODE] LLM-only fallback stream error: %s",
+                                _llm_err,
+                                exc_info=True,
+                            )
+                        _full = _response_builder.get_full_content()
+                        _elapsed = int((_ask_time.time() - _ask_start) * 1000)
+                        _ask_skill_name = "llm_general"
+                        logger.info(
+                            "[ASK_MODE] LLM-only fallback complete — %d chars",
+                            len(_full),
+                        )
+
+                    # Update ask_mode_context event with new source info
+                    _ask_context_event = {
+                        "type": "event",
+                        "eventName": "ask_mode_context",
+                        "data": {
+                            "answer_source": (
+                                "enterprise_memory"
+                                if _ask_result.has_context
+                                else "conversational"
+                            ),
+                            "search_attempted": _ask_result.search_attempted,
+                            "sources": _ask_result.source_names,
+                            "avg_similarity": round(_ask_result.avg_similarity, 1),
+                            "max_similarity": round(_ask_result.max_similarity, 1),
+                            "total_chunks": _ask_result.total_chunks,
+                            "entities": _ask_result.entities,
+                            "selected_skill": _ask_skill_name,
+                        },
+                    }
+                    logger.info(
+                        "[ASK_MODE] Retry complete — new sources=%s, "
+                        "skill=%s, %d chars",
+                        _ask_result.source_names,
+                        _ask_skill_name,
+                        len(_full),
+                    )
+
                 # ── Emit stream_start, journey_source, context event, content ───
                 yield _response_builder.build_stream_start_event()
                 _ask_cfg = getattr(tenant_config, "ask_mode_config", None)
@@ -1440,7 +1726,9 @@ class JourneyBuilderService:
                     getattr(_ask_cfg, "general_source", "LLM") if _ask_cfg else "LLM"
                 )
                 _ask_event_source = (
-                    "ARC" if _ask_result.has_context else _cfg_general_source
+                    (_ask_result.resolved_event_source or "ARC")
+                    if _ask_result.has_context
+                    else _cfg_general_source
                 )
                 _normal_journey_source = {
                     "type": "event",
@@ -5722,8 +6010,7 @@ class JourneyBuilderService:
             for _m in reversed(request.messages):
                 if _m.role == "assistant" and _m.content:
                     _candidate = (
-                        _m.content if isinstance(_m.content, str)
-                        else str(_m.content)
+                        _m.content if isinstance(_m.content, str) else str(_m.content)
                     )
                     # Prefer journey-builder messages (have ```json blocks)
                     if "```" in _candidate and "json" in _candidate.lower():
