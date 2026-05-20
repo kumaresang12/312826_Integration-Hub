@@ -322,16 +322,6 @@ class JourneyBuilderService:
         # Keyed by workflow_id → "Method1" | "LLM".
         self._journey_source_map: dict[str, str] = {}
 
-        # Track the active skill ("nond_journey_builder", "ump_journey_builder",
-        # "itsm_engineering", etc.) per workflow so that subsequent turns of the
-        # same journey reuse the originally detected skill.  Without this map
-        # the LLM skill classifier sees only the latest user message — and a
-        # short follow-up reply (e.g. an option selection like "25+
-        # applications") can be misclassified as "ask_mode", which would load
-        # the Q&A skill and break the in-progress journey flow.
-        # Keyed by workflow_id → skill name.
-        self._journey_skill_map: dict[str, str] = {}
-
         # Initialize workflow repository (Postgres) once and reuse across requests.
         # Skip DB connection entirely in mock/local mode to avoid timeouts.
         mock_mode = os.getenv("MOCK_CONFIG", "false").lower().strip() == "true"
@@ -352,6 +342,50 @@ class JourneyBuilderService:
                     e,
                 )
                 self.workflow_repo = None
+
+    def _conversation_has_context_form(self, messages: list) -> bool:
+        """Check if the most recent journey-builder assistant message has a context form.
+
+        Scans backward through assistant messages, skipping ask-mode responses
+        (no ```json blocks), to find the last journey-builder response.  Returns
+        True if that response contains a context-gathering form (JSON with
+        "question" key).  This is used to detect when a user in ask-mode is
+        actually answering a context-form question from a prior agent turn.
+        """
+        import re as _re
+
+        for msg in reversed(messages):
+            if getattr(msg, "role", None) != "assistant":
+                continue
+            content = getattr(msg, "content", None) or ""
+            if isinstance(content, list):
+                content = " ".join(
+                    block.get("text", "")
+                    for block in content
+                    if isinstance(block, dict)
+                )
+            if not content:
+                continue
+            # Journey-builder messages have ```json blocks; ask-mode messages don't
+            if not _re.search(r"```\s*json", content, _re.IGNORECASE):
+                continue
+            # Found a journey-builder response — check for context form
+            for raw in _re.findall(
+                r"```\s*json\s*\n?([\s\S]*?)```", content, _re.IGNORECASE
+            ):
+                raw = raw.strip()
+                try:
+                    parsed = json.loads(raw)
+                except Exception:
+                    continue
+                if (
+                    isinstance(parsed, dict)
+                    and "question" in parsed
+                    and "metadata" not in parsed
+                ):
+                    return True
+            return False
+        return False
 
     def _inject_passthrough_prompt(self, request: ChatCompletionRequest) -> None:
         """Inject MCP passthrough system prompt into the request messages"""
@@ -379,352 +413,6 @@ class JourneyBuilderService:
                 except Exception:
                     pass
         self._doc_processor.inject_passthrough_prompt(request)
-
-    # ──────────────────────────────────────────────────────────────────
-    # Skill-routing helpers — keep journey & ask_mode contexts in sync.
-    #
-    # Users can legitimately switch between journey-building turns and
-    # sidebar Q&A turns within the same conversation.  Example flow:
-    #
-    #   Turn 1: "Migrate Angular to React"          → nond_journey_builder
-    #   Turn 2: "question: 25+ applications ..."    → nond_journey_builder
-    #   Turn 3: "Send me React tutorials"           → ask_mode (sidebar)
-    #   Turn 4: "OK, continue the journey"          → nond_journey_builder
-    #   Turn 5: "question: Cloud-first mandate"     → nond_journey_builder
-    #
-    # We therefore:
-    #   1. Remember the FIRST journey skill detected for a workflow
-    #      (never overwrite it with ``ask_mode``).
-    #   2. Force-restore that journey skill ONLY when the latest user
-    #      message has a strong journey-continuation signal — otherwise
-    #      let the LLM classifier route freely so sidebar ``ask_mode``
-    #      questions still work.
-    # ──────────────────────────────────────────────────────────────────
-
-    # Hardcoded prefixes the frontend uses when submitting a form.
-    # ── MULTI_SELECT field → uses fieldName as the key, which is the
-    #    string ``"question"`` for the main question field, producing
-    #    e.g.   ``question: 25+ applications (enterprise-scale portfolio)``
-    # ── TEXT field (freeTextLabel) with a blank label → falls back to
-    #    the literal fieldName ``"freeTextLabel"``, producing e.g.
-    #    ``freeTextLabel: We have around 30 apps``
-    # ── STEP_REFINING free-text rows prepend ``For Step 4 - <label>:``
-    #    via the frontend's ``stepRef`` prefix.
-    _FORM_REPLY_PREFIXES: tuple[str, ...] = (
-        "question:",
-        "freetextlabel:",
-        "answer:",
-        "option:",
-        "response:",
-        "selected:",
-        "for step ",  # step-refining replies: "For Step 4 - <label>: ..."
-    )
-
-    _JOURNEY_COMMAND_PHRASES: tuple[str, ...] = (
-        # Execute / approve
-        "execute the plan", "execute plan", "execute the journey",
-        "approve the plan", "approve plan", "approve and execute",
-        "approve & execute", "looks good", "plan looks good",
-        "yes proceed", "yes execute", "proceed with execution",
-        "proceed to execute", "go ahead and execute",
-        # Modify / amend
-        "modify step", "modify the step", "add step", "add a step",
-        "add a new step", "remove step", "delete step", "change step",
-        "alter step", "edit step", "update step", "final amendments",
-        "amendments",
-        # Review
-        "review step by step", "step by step", "walk me through the plan",
-        # Return to journey
-        "back to journey", "back to the journey", "continue the journey",
-        "continue journey", "continue with the journey",
-        "continue the plan", "continue with the plan",
-        "continue context gathering", "continue with context gathering",
-        "resume journey", "resume the journey", "resume the plan",
-    )
-
-    # Used as *prefix* markers — the message is treated as a sidebar
-    # question if it STARTS with any of these (case-insensitive).
-    _INTERROGATIVE_MARKERS: tuple[str, ...] = (
-        "what ", "what's ", "whats ", "what is ", "what are ",
-        "how ", "how do ", "how does ", "how can ", "how should ",
-        "how to ", "how about ",
-        "why ", "when ", "where ", "who ", "whom ", "whose ",
-        "which ", "is there ", "are there ", "can you ", "could you ",
-        "would you ", "should i ", "do you ", "does ", "did ",
-        "explain ", "tell me", "send me", "give me", "show me",
-        "describe ", "define ", "list ", "summarize ", "summarise ",
-        "compare ", "what does ", "what do ",
-    )
-
-    def _extract_last_user_text(
-        self, request: ChatCompletionRequest
-    ) -> str | None:
-        """Return the trimmed text of the most recent user message."""
-        for msg in reversed(request.messages):
-            if msg.role != "user":
-                continue
-            txt = (
-                msg.text_content
-                if hasattr(msg, "text_content")
-                else (msg.content or "")
-            )
-            if isinstance(txt, list):
-                txt = " ".join(
-                    block.get("text", "")
-                    for block in txt
-                    if isinstance(block, dict) and block.get("type") == "text"
-                )
-            if isinstance(txt, str) and txt.strip():
-                return txt.strip()
-        return None
-
-    def _extract_last_assistant_form(
-        self, request: ChatCompletionRequest
-    ) -> dict | None:
-        """Return the JSON form (question/options) from the latest
-        assistant message, if any.  Used to verify that the current user
-        reply targets a form that was actually presented.
-        """
-        for msg in reversed(request.messages):
-            if msg.role != "assistant":
-                continue
-            content = (
-                msg.text_content
-                if hasattr(msg, "text_content")
-                else (msg.content or "")
-            )
-            if isinstance(content, list):
-                content = " ".join(
-                    block.get("text", "")
-                    for block in content
-                    if isinstance(block, dict) and block.get("type") == "text"
-                )
-            if not isinstance(content, str) or not content:
-                continue
-            # Re-use the FormMetadataExtractor's regex-driven JSON form
-            # detector so we stay consistent with the streaming pipeline.
-            for raw in re.findall(
-                r"```\s*json\s*\n?([\s\S]*?)```", content, re.IGNORECASE
-            ):
-                try:
-                    parsed = json.loads(raw.strip())
-                except Exception:
-                    continue
-                if (
-                    isinstance(parsed, dict)
-                    and "question" in parsed
-                    and "metadata" not in parsed
-                ):
-                    return parsed
-            # Only inspect the most recent assistant turn.
-            break
-        return None
-
-    def _is_journey_continuation_message(
-        self,
-        request: ChatCompletionRequest,
-        wf: "Workflow | None",
-    ) -> bool:
-        """Return True when the latest user message looks like a reply to
-        the in-progress journey (form selection, option label, journey
-        command).  Returns False for sidebar Q&A messages so they can be
-        routed to ``ask_mode`` by the classifier.
-
-        NOTE: This intentionally does NOT require ``_journey_skill_map``
-        to be populated.  In dev/hot-reload environments the in-memory
-        map is wiped on every restart, but the workflow itself persists
-        in Temporal.  The signals below (form prefix, option match,
-        journey command, active workflow state + form-reply heuristic)
-        are sufficient to recognise a continuation turn even when the
-        in-memory cache has been cleared.
-        """
-        if wf is None or not getattr(wf, "id", None):
-            return False
-
-        text_raw = self._extract_last_user_text(request)
-        if not text_raw:
-            return False
-        text = text_raw.lower()
-
-        # Signal A — Form-reply prefix injected by the frontend when the
-        # user submits a form.  Covers:
-        #   "question: <option label>"                 (MULTI_SELECT)
-        #   "freeTextLabel: <free text>"               (blank label)
-        #   "Client or organisation name: <text>"      (named freeTextLabel)
-        #   "For Step 4 - <label>: <text>"             (step refining)
-        if any(text.startswith(p) for p in self._FORM_REPLY_PREFIXES):
-            return True
-
-        last_form = self._extract_last_assistant_form(request)
-
-        # Signal A2 — Message starts with the freeTextLabel that was
-        # rendered on the previous turn's form.  This is how the
-        # frontend wraps free-text answers when the label is not blank,
-        # e.g. ``"Any specific identity tools or platforms?: We use Okta"``.
-        if last_form:
-            ftl_raw = (last_form.get("freeTextLabel") or "").strip()
-            if ftl_raw and len(ftl_raw) > 1:
-                ftl = ftl_raw.lower().rstrip(":").rstrip("?").strip()
-                if ftl and (
-                    text.startswith(f"{ftl}:")
-                    or text.startswith(f"{ftl_raw.lower()}:")
-                ):
-                    return True
-
-        # Signal B — Exact match against an option label from the form
-        # shown in the immediately preceding assistant turn.  Covers the
-        # case where the frontend strips the "question:" prefix.
-        option_labels: list[str] = []
-        if last_form:
-            for opt in last_form.get("options") or []:
-                if isinstance(opt, dict):
-                    lbl = (opt.get("label") or "").strip().lower()
-                    if lbl:
-                        option_labels.append(lbl)
-        if text in option_labels:
-            return True
-        # Also accept a comma-joined multi-select reply where every
-        # token matches an option label (frontend joins values with
-        # ", ").
-        if option_labels and "," in text:
-            tokens = [tok.strip() for tok in text.split(",") if tok.strip()]
-            if tokens and all(tok in option_labels for tok in tokens):
-                return True
-
-        # Signal C — Explicit journey commands ("modify step 3", "execute
-        # the plan", "back to journey" …).
-        if any(kw in text for kw in self._JOURNEY_COMMAND_PHRASES):
-            return True
-
-        # Signal D — A form was just shown and the workflow is in an
-        # active journey state.  Treat the reply as a journey
-        # continuation unless it clearly looks like a sidebar question.
-        # We consider a message a "sidebar question" when it either
-        #   (a) starts with an interrogative word ("what", "how", …,
-        #       "tell me", "send me"); or
-        #   (b) ends with a question mark (after trimming).
-        # Anything else — including long free-text answers like
-        # "We have 30 apps deployed across retail and banking" — is
-        # treated as a form reply.
-        active_states = {
-            WorkflowState.THINKING,
-            WorkflowState.PLAN_READY,
-        }
-        if (
-            getattr(wf, "state", None) in active_states
-            and last_form is not None
-        ):
-            starts_with_question = any(
-                text.startswith(marker)
-                for marker in self._INTERROGATIVE_MARKERS
-            )
-            ends_with_question_mark = text.rstrip().endswith("?")
-            if not (starts_with_question or ends_with_question_mark):
-                return True
-
-        return False
-
-    # Default journey skill used when the in-memory ``_journey_skill_map``
-    # has been wiped (e.g. dev-mode hot reload, process restart) but the
-    # workflow itself is clearly an active journey.  ``nond_journey_builder``
-    # is the broadest forward-engineering / migration / modernisation
-    # skill and is the safest fallback for unrecognised journey types.
-    _DEFAULT_JOURNEY_SKILL: str = "nond_journey_builder"
-
-    def _restore_skill_for_workflow(
-        self,
-        request: ChatCompletionRequest,
-        wf: "Workflow | None",
-    ) -> bool:
-        """Restore the persisted journey skill — but only when the latest
-        user message looks like a journey continuation.  Sidebar
-        ``ask_mode`` questions are intentionally NOT intercepted so the
-        LLM classifier can still route them correctly.
-
-        Robust to server restarts: if the in-memory map has been wiped
-        but the workflow is in an active journey state AND the message
-        carries a journey-continuation signal, falls back to
-        ``_DEFAULT_JOURNEY_SKILL`` so the journey does not break mid-flow.
-        """
-        if getattr(request, "active_skill", None):
-            return False
-        if wf is None or not getattr(wf, "id", None):
-            return False
-        if not self._is_journey_continuation_message(request, wf):
-            persisted = self._journey_skill_map.get(wf.id)
-            if persisted:
-                logger.info(
-                    "[SKILL_ROUTING] No journey-continuation signal on workflow %s "
-                    "— letting classifier decide (persisted journey skill '%s' "
-                    "kept for later turns)",
-                    wf.id,
-                    persisted,
-                )
-            return False
-
-        # Continuation signal detected — figure out which skill to restore.
-        persisted = self._journey_skill_map.get(wf.id)
-        if not persisted:
-            active_states = {
-                WorkflowState.THINKING,
-                WorkflowState.PLAN_READY,
-                WorkflowState.APPROVED,
-            }
-            if getattr(wf, "state", None) in active_states:
-                persisted = self._DEFAULT_JOURNEY_SKILL
-                logger.info(
-                    "[SKILL_ROUTING] No persisted skill for workflow %s "
-                    "(in-memory map likely wiped by restart) — falling back "
-                    "to default journey skill '%s' since workflow is in "
-                    "active state %s and message is a journey continuation",
-                    wf.id,
-                    persisted,
-                    getattr(wf, "state", None),
-                )
-                # Re-seed the map so subsequent turns don't repeat the fallback.
-                self._journey_skill_map[wf.id] = persisted
-            else:
-                return False
-
-        try:
-            request.active_skill = persisted
-        except Exception:
-            return False
-        logger.info(
-            "[SKILL_ROUTING] Restored journey skill '%s' for workflow %s "
-            "(journey-continuation signal detected)",
-            persisted,
-            wf.id,
-        )
-        return True
-
-    def _persist_skill_for_workflow(
-        self,
-        request: ChatCompletionRequest,
-        wf: "Workflow | None",
-    ) -> None:
-        """Persist the FIRST journey skill detected for this workflow.
-
-        ``ask_mode`` is intentionally never persisted — when the user
-        asks a sidebar question we want the original journey skill to
-        remain the canonical one for this workflow so we can restore
-        it on the next journey-continuation turn.  Once persisted, the
-        entry is never overwritten until the workflow is cleared.
-        """
-        skill = getattr(request, "active_skill", None)
-        if not skill or skill == "ask_mode":
-            return
-        if wf is None or not getattr(wf, "id", None):
-            return
-        if wf.id in self._journey_skill_map:
-            return
-        self._journey_skill_map[wf.id] = skill
-        logger.info(
-            "[SKILL_ROUTING] Persisted base journey skill '%s' for "
-            "workflow %s (will be restored on journey-continuation turns)",
-            skill,
-            wf.id,
-        )
 
     @staticmethod
     def _session_key(tenant_id: str, conversation_id: str | None) -> str:
@@ -930,12 +618,32 @@ class JourneyBuilderService:
                             )
                         DocumentProcessor.inject_journey_context(request, _chat_doc_ctx)
 
-            # Detect skill via LLM and inject system prompt
+            # Honor explicit client-supplied mode flags BEFORE skill
+            # detection so non-streaming ask_mode / itsm_mode requests
+            # land on the correct skill file (ask_mode.md / itsm_engineering.md)
+            # even when prompt-based routing is disabled.
+            if getattr(request, "itsm_mode", False) and not getattr(
+                request, "active_skill", None
+            ):
+                try:
+                    request.active_skill = "itsm_engineering"
+                    logger.info(
+                        "[SKILL_ROUTING] [non-stream] itsm_mode=True — "
+                        "pinning active_skill='itsm_engineering'"
+                    )
+                except Exception:
+                    pass
+
+            # Detect skill (honors ask_mode / itsm_mode / env toggle internally)
+            # and inject system prompt.
             await self._detect_and_inject_prompt(request, tenant_config)
 
             logger.info(
                 f"Chat completion for tenant: {tenant_id}, model: {request.model}, "
-                f"agentic_mode: {request.agentic_mode}, txn: {transaction_id}, "
+                f"agentic_mode: {request.agentic_mode}, ask_mode: {getattr(request, 'ask_mode', False)}, "
+                f"itsm_mode: {getattr(request, 'itsm_mode', False)}, "
+                f"active_skill: {getattr(request, 'active_skill', None)}, "
+                f"txn: {transaction_id}, "
                 f"documents: {len(request.documents) if request.documents else 0}"
             )
 
@@ -1257,6 +965,49 @@ class JourneyBuilderService:
                         yield event
                     return
 
+            # ── Explicit client-supplied mode flags ──────────────────────
+            # Honored ALWAYS, irrespective of ENABLE_PROMPT_BASED_ROUTING.
+            # If the caller explicitly sets itsm_mode=True and no skill
+            # has been chosen yet, pin the ITSM journey skill so it loads
+            # itsm_engineering.md instead of the default SKILL_SET skill.
+            if getattr(request, "itsm_mode", False) and not getattr(
+                request, "active_skill", None
+            ):
+                try:
+                    request.active_skill = "itsm_engineering"
+                    logger.info(
+                        "[SKILL_ROUTING] itsm_mode=True from client — "
+                        "pinning active_skill='itsm_engineering'"
+                    )
+                except Exception:
+                    pass
+
+            # ── Prompt-based routing gate ────────────────────────────────
+            # When ENABLE_PROMPT_BASED_ROUTING is false (recommended for
+            # production), we trust the client-supplied flags only:
+            #   * ask_mode=True  → ask_mode.md
+            #   * itsm_mode=True → itsm_engineering.md
+            #   * otherwise      → SKILL_SET env (e.g. nond_journey_builder)
+            # No LLM/keyword classification of the user prompt is performed.
+            #
+            # When the env var is true (default — preserves existing
+            # behavior), the backend runs the mid-journey intent detector
+            # and the skill classifier to auto-route the request.
+            _prompt_routing_enabled = os.getenv(
+                "ENABLE_PROMPT_BASED_ROUTING", "true"
+            ).strip().lower() in ("true", "1", "yes", "on")
+
+            if not _prompt_routing_enabled:
+                logger.info(
+                    "[SKILL_ROUTING] Prompt-based routing disabled — honoring "
+                    "client flags only (ask_mode=%s, itsm_mode=%s, "
+                    "active_skill=%s, SKILL_SET=%s)",
+                    getattr(request, "ask_mode", False),
+                    getattr(request, "itsm_mode", False),
+                    getattr(request, "active_skill", None),
+                    os.getenv("SKILL_SET", "nond_journey_builder"),
+                )
+
             # ── Dynamic ask_mode routing ─────────────────────────────────
             # Classifies whether the user's message is a journey-building
             # request or a general/enterprise knowledge question.
@@ -1268,10 +1019,24 @@ class JourneyBuilderService:
             #                        a journey vs. ask a knowledge question
             #                        (products, solutions, training, SOPs).
             #
-            # Skipped when ask_mode is already set by the client.
-            if not getattr(request, "ask_mode", False) and tenant_config:
+            # When an active form is present, the classifier is even more
+            # conservative — only clear standalone questions return "general".
+            #
+            # Skipped when ask_mode is already set by the client OR when
+            # prompt-based routing is disabled.
+            if (
+                _prompt_routing_enabled
+                and not getattr(request, "ask_mode", False)
+                and tenant_config
+            ):
+                _dynamic_has_form = self._conversation_has_context_form(
+                    request.messages
+                )
                 _mid_intent = await self._detect_mid_journey_intent(
-                    request, tenant_config, has_workflow=_has_workflow
+                    request,
+                    tenant_config,
+                    has_workflow=_has_workflow,
+                    has_active_form=_dynamic_has_form,
                 )
                 if _mid_intent == "general":
                     logger.info(
@@ -1288,10 +1053,12 @@ class JourneyBuilderService:
             # When the frontend doesn't explicitly set ask_mode (canvas doesn't
             # switch modes), detect if the user's prompt is a question/Q&A that
             # should be handled by ask_mode.md rather than journey planning.
-            # Only runs when ask_mode is NOT already set and no active workflow
-            # is in progress (to avoid hijacking mid-journey conversations).
-            if not getattr(request, "ask_mode", False) and not getattr(
-                request, "workflow_ask_mode", False
+            # Only runs when ask_mode is NOT already set, no active workflow
+            # is in progress, AND prompt-based routing is enabled.
+            if (
+                _prompt_routing_enabled
+                and not getattr(request, "ask_mode", False)
+                and not getattr(request, "workflow_ask_mode", False)
             ):
                 _has_active_workflow = bool(
                     self._active_temporal_workflows.get(_skey)
@@ -1339,6 +1106,38 @@ class JourneyBuilderService:
 
                 _ask_start = _ask_time.time()
                 logger.info("[ASK_MODE] Ask mode activated for tenant=%s", tenant_id)
+
+                # LLM-only fallback prompt — used whenever all enterprise
+                # sources are exhausted or refuse the question.
+                _llm_fallback_prompt = (
+                    "You are Reinvention AI. "
+                    "No specific enterprise knowledge base entry was found for "
+                    "the user's question, so answer using your general knowledge. "
+                    "Answer ANY question that falls into these categories:\n"
+                    "- Enterprise products, solutions, assets, and services\n"
+                    "- Industry trends and technology strategies\n"
+                    "- Professional and business topics\n"
+                    "- ANY programming, software engineering, or technology topic "
+                    "(including but not limited to: frontend frameworks like React, "
+                    "Redux, Angular, Vue; backend technologies like Node.js, Python, "
+                    "Java, .NET; cloud platforms; databases; DevOps; APIs; "
+                    "architecture patterns; or any other technical subject)\n"
+                    "- Learning, training, or upskilling questions on any technical "
+                    "or professional topic\n\n"
+                    "For learning or training questions, answer with practical steps "
+                    "and include a short 'Relevant resources' section with official "
+                    "documentation links when available and 3 relevant YouTube video "
+                    "learning links for that topic.\n\n"
+                    "ONLY refuse if the question is clearly personal and completely "
+                    "unrelated to work or technology (e.g. cooking recipes, celebrity "
+                    "gossip, relationship advice). For such questions respond EXACTLY: "
+                    '"I am Reinvention AI. I can help with topics like enterprise products, '
+                    "solutions, assets, services, technology, and learning. "
+                    'Could you rephrase your question around one of these areas?"\n\n'
+                    "Be clear, concise, and professionally toned. "
+                    "Do not mention that enterprise memory was unavailable. "
+                    "Do not use emojis or decorative characters."
+                )
 
                 # Resolve model
                 model_from_env = os.getenv("CHAT_MODEL", "auto")
@@ -1461,15 +1260,12 @@ class JourneyBuilderService:
                     tenant_config=tenant_config,
                 )
 
-                # ── Confidence gate: no context or low similarity ─────────
-                # When enterprise memory has no matching context or low
-                # confidence, proceed directly to the LLM with just the
-                # ask_mode.md skill (no EM context injected).  The response
-                # will be emitted with journey_source "LLM" so the UI can
-                # badge it accordingly.
-                # NOTE: If a synthesized answer (llm_response) was returned by
-                # the source, skip the similarity gate — the source already
-                # confirmed it has a useful answer.
+                # ── Fallback to next priority source ──────────────────────
+                # When a specialized source (e.g. sap_delivery) returned
+                # context but it's low-confidence or no-context, re-query
+                # excluding that source so the next priority source (e.g.
+                # arc) gets a chance to answer.  Only falls through to
+                # LLM-only if ALL sources fail.
                 _ask_min_similarity = float(os.getenv("ASK_MODE_MIN_SIMILARITY", "50"))
                 _search_tried = _ask_result.search_attempted
                 _no_context = _search_tried and not _ask_result.has_context
@@ -1484,6 +1280,96 @@ class JourneyBuilderService:
                     and _ask_result.avg_similarity < _ask_min_similarity
                 )
 
+                if (
+                    (_no_context or _low_confidence)
+                    and _ask_result.source_names
+                    and _ask_skill_name != "ask_mode"
+                ):
+                    # The specialized source didn't have a useful answer —
+                    # try remaining sources before falling back to LLM-only.
+                    _excluded = list(_ask_result.source_names)
+                    logger.info(
+                        "[ASK_MODE] Specialized source(s) %s returned %s — "
+                        "retrying with next priority source",
+                        _excluded,
+                        "no context" if _no_context else "low confidence",
+                    )
+                    _ask_result = await self._context_builder.build_ask_mode_context(
+                        messages=request.messages,
+                        subject_token=subject_token,
+                        transaction_id=transaction_id,
+                        product_caller=product_caller,
+                        tenant_config=tenant_config,
+                        exclude_sources=_excluded,
+                    )
+                    # Re-evaluate after retry
+                    _search_tried = _ask_result.search_attempted
+                    _no_context = _search_tried and not _ask_result.has_context
+                    _has_synthesized_answer = (
+                        _ask_result.has_context
+                        and "[Synthesized Answer]" in _ask_result.formatted_context
+                    )
+                    _low_confidence = (
+                        _search_tried
+                        and _ask_result.has_context
+                        and not _has_synthesized_answer
+                        and _ask_result.avg_similarity < _ask_min_similarity
+                    )
+                    # If a new source returned context, update skill/event_source
+                    if _ask_result.has_context:
+                        if _ask_result.resolved_skill:
+                            try:
+                                _ask_skill_name = _ask_result.resolved_skill
+                                _ask_skill = ClaudeSkillLoader.load_skill(
+                                    _ask_skill_name
+                                )
+                                request.messages = [
+                                    _msg
+                                    for _msg in request.messages
+                                    if _msg.role != "system"
+                                ]
+                                request.messages.insert(
+                                    0,
+                                    ChatMessage(role="system", content=_ask_skill),
+                                )
+                                logger.info(
+                                    "[ASK_MODE] Switched to fallback skill '%s'",
+                                    _ask_skill_name,
+                                )
+                            except Exception:
+                                _ask_skill_name = "ask_mode"
+                                _ask_skill = load_ask_mode_skill()
+                                request.messages = [
+                                    _msg
+                                    for _msg in request.messages
+                                    if _msg.role != "system"
+                                ]
+                                request.messages.insert(
+                                    0,
+                                    ChatMessage(role="system", content=_ask_skill),
+                                )
+                        else:
+                            _ask_skill_name = "ask_mode"
+                            _ask_skill = load_ask_mode_skill()
+                            request.messages = [
+                                _msg
+                                for _msg in request.messages
+                                if _msg.role != "system"
+                            ]
+                            request.messages.insert(
+                                0,
+                                ChatMessage(role="system", content=_ask_skill),
+                            )
+
+                # ── Confidence gate: no context or low similarity ─────────
+                # When enterprise memory has no matching context or low
+                # confidence, proceed directly to the LLM with just the
+                # ask_mode.md skill (no EM context injected).  The response
+                # will be emitted with journey_source "LLM" so the UI can
+                # badge it accordingly.
+                # NOTE: If a synthesized answer (llm_response) was returned by
+                # the source, skip the similarity gate — the source already
+                # confirmed it has a useful answer.
                 if (_no_context or _low_confidence) and _ask_skill_name == "ask_mode":
                     _reason = (
                         "no matching context"
@@ -1495,36 +1381,8 @@ class JourneyBuilderService:
                         "proceeding with LLM-only answer",
                         _reason,
                     )
-                    # Replace the restrictive ask_mode.md skill with a
-                    # permissive prompt so the LLM can answer from its
-                    # general knowledge instead of refusing with RULE #1.
-                    _llm_fallback_prompt = (
-                        "You are an AI assistant for Accenture Reinvention Console. "
-                        "No specific enterprise knowledge base entry was found for "
-                        "the user's question, so answer using your general knowledge "
-                        "about Accenture solutions, Reinvention Console capabilities, "
-                        "enterprise technology, and business topics. "
-                        "You MUST only answer business-related questions — including "
-                        "enterprise products, solutions, assets, industry trends, "
-                        "technology strategies, professional topics, and technical "
-                        "learning or training questions about enterprise software, "
-                        "cloud, data, AI, integration, workflow orchestration, and "
-                        "software engineering. "
-                        "If the user asks a learning or training question, answer "
-                        "with practical steps and include a short 'Relevant resources' "
-                        "section that includes official documentation links when "
-                        "available and ALWAYS includes 3 relevant YouTube video "
-                        "learning links for that topic. "
-                        "If the user asks a personal, off-topic, or non-business question "
-                        "(e.g. cooking, weather, entertainment, personal advice, geography "
-                        "trivia, or general knowledge unrelated to professional work), respond: "
-                        '"I can only assist with business, enterprise and learning-related questions. '
-                        "Please ask a question related to enterprise solutions, products, "
-                        'services or learning resources." '
-                        "Be clear, concise, and professionally toned. "
-                        "Do not mention that enterprise memory was unavailable. "
-                        "Do not use emojis or decorative characters."
-                    )
+                    # Replace the restrictive ask_mode.md skill with the
+                    # permissive LLM fallback prompt defined at block top.
                     request.messages = [
                         _msg for _msg in request.messages if _msg.role != "system"
                     ]
@@ -1674,6 +1532,283 @@ class JourneyBuilderService:
                 _full = _response_builder.get_full_content()
                 _elapsed = int((_ask_time.time() - _ask_start) * 1000)
 
+                # ── Post-response scope refusal detection ─────────────────
+                # If the specialized skill (e.g. ask_sap) emitted a
+                # SCOPE_REFUSAL marker, the question is outside that
+                # skill's domain.  Discard the response and retry with the
+                # next priority source so the user gets a real answer
+                # instead of a confusing refusal.
+                _SCOPE_REFUSAL_MARKER = "<!-- SCOPE_REFUSAL -->"
+                if _SCOPE_REFUSAL_MARKER in _full and not _ask_result.source_names:
+                    # No sources were queried (e.g. NO_SEARCH classification)
+                    # but the skill still refused — go straight to LLM fallback.
+                    logger.info(
+                        "[ASK_MODE] SCOPE_REFUSAL detected (no sources queried) "
+                        "from skill '%s' — falling back to LLM-only",
+                        _ask_skill_name,
+                    )
+                    request.messages = [
+                        _msg for _msg in request.messages if _msg.role != "system"
+                    ]
+                    request.messages.insert(
+                        0, ChatMessage(role="system", content=_llm_fallback_prompt)
+                    )
+                    # Remove any injected context
+                    request.messages = [
+                        _msg for _msg in request.messages
+                        if not (
+                            _msg.role == "user"
+                            and isinstance(_msg.content, str)
+                            and "[ENTERPRISE MEMORY CONTEXT START]" in _msg.content
+                        )
+                    ]
+                    _response_builder = StreamResponseBuilder(
+                        tenant_id=tenant_id,
+                        transaction_id=transaction_id,
+                        product_caller=product_caller,
+                        model=request.model,
+                        chat_id=request.chat_id,
+                    )
+                    _buffered_formatted = []
+                    _raw_stream = _connector.chat_completion_stream(request)
+                    try:
+                        async for _chunk in _raw_stream:
+                            if not _chunk or _chunk.strip() == "":
+                                continue
+                            if _chunk.startswith("data: "):
+                                _data_str = _chunk[6:].strip()
+                                if _data_str == "[DONE]":
+                                    continue
+                                try:
+                                    _data = json.loads(_data_str)
+                                    _formatted = (
+                                        _response_builder.format_for_client(_data)
+                                    )
+                                    if _formatted:
+                                        _buffered_formatted.append(_formatted)
+                                except json.JSONDecodeError:
+                                    continue
+                    except Exception as _llm_err:
+                        logger.error(
+                            "[ASK_MODE] LLM-only fallback stream error: %s",
+                            _llm_err,
+                            exc_info=True,
+                        )
+                    _full = _response_builder.get_full_content()
+                    _elapsed = int((_ask_time.time() - _ask_start) * 1000)
+                    _ask_skill_name = "llm_general"
+                    _ask_context_event = {
+                        "type": "event",
+                        "eventName": "ask_mode_context",
+                        "data": {
+                            "answer_source": "conversational",
+                            "search_attempted": False,
+                            "sources": [],
+                            "avg_similarity": 0.0,
+                            "max_similarity": 0.0,
+                            "total_chunks": 0,
+                            "entities": [],
+                            "selected_skill": _ask_skill_name,
+                        },
+                    }
+                    logger.info(
+                        "[ASK_MODE] LLM-only fallback complete — %d chars",
+                        len(_full),
+                    )
+
+                elif _SCOPE_REFUSAL_MARKER in _full and _ask_result.source_names:
+                    _refused_sources = list(_ask_result.source_names)
+                    logger.info(
+                        "[ASK_MODE] SCOPE_REFUSAL detected from skill '%s' "
+                        "(sources=%s) — discarding response and retrying "
+                        "with next priority source",
+                        _ask_skill_name,
+                        _refused_sources,
+                    )
+                    # Re-query excluding the source that caused the refusal
+                    _ask_result = await self._context_builder.build_ask_mode_context(
+                        messages=request.messages,
+                        subject_token=subject_token,
+                        transaction_id=transaction_id,
+                        product_caller=product_caller,
+                        tenant_config=tenant_config,
+                        exclude_sources=_refused_sources,
+                    )
+                    # Swap skill based on new source (or fall back to ask_mode)
+                    if _ask_result.has_context and _ask_result.resolved_skill:
+                        try:
+                            _ask_skill_name = _ask_result.resolved_skill
+                            _ask_skill = ClaudeSkillLoader.load_skill(_ask_skill_name)
+                        except Exception:
+                            _ask_skill_name = "ask_mode"
+                            _ask_skill = load_ask_mode_skill()
+                    else:
+                        _ask_skill_name = "ask_mode"
+                        _ask_skill = load_ask_mode_skill()
+
+                    # Rebuild messages with new skill + context
+                    request.messages = [
+                        _msg for _msg in request.messages if _msg.role != "system"
+                    ]
+                    request.messages.insert(
+                        0, ChatMessage(role="system", content=_ask_skill)
+                    )
+                    if _ask_result.has_context:
+                        DocumentProcessor.inject_journey_context(
+                            request, _ask_result.formatted_context
+                        )
+                    elif not _ask_result.has_context and _ask_result.search_attempted:
+                        # No source has an answer — use LLM-only fallback prompt
+                        request.messages = [
+                            _msg for _msg in request.messages if _msg.role != "system"
+                        ]
+                        request.messages.insert(
+                            0, ChatMessage(role="system", content=_llm_fallback_prompt)
+                        )
+
+                    # Re-stream LLM with new context
+                    _response_builder = StreamResponseBuilder(
+                        tenant_id=tenant_id,
+                        transaction_id=transaction_id,
+                        product_caller=product_caller,
+                        model=request.model,
+                        chat_id=request.chat_id,
+                    )
+                    _buffered_formatted = []
+                    _raw_stream = _connector.chat_completion_stream(request)
+                    try:
+                        async for _chunk in _raw_stream:
+                            if not _chunk or _chunk.strip() == "":
+                                continue
+                            if _chunk.startswith("data: "):
+                                _data_str = _chunk[6:].strip()
+                                if _data_str == "[DONE]":
+                                    continue
+                                try:
+                                    _data = json.loads(_data_str)
+                                    _formatted = _response_builder.format_for_client(
+                                        _data
+                                    )
+                                    if _formatted:
+                                        _buffered_formatted.append(_formatted)
+                                except json.JSONDecodeError:
+                                    continue
+                    except Exception as _retry_err:
+                        logger.error(
+                            "[ASK_MODE] Retry LLM stream error: %s",
+                            _retry_err,
+                            exc_info=True,
+                        )
+
+                    _full = _response_builder.get_full_content()
+                    _elapsed = int((_ask_time.time() - _ask_start) * 1000)
+
+                    # ── Second-pass refusal detection ─────────────────
+                    # If the fallback skill (ask_mode) also refuses, drop
+                    # to pure LLM general-knowledge mode — reuse the same
+                    # _llm_fallback_prompt used by the confidence gate.
+                    if _SCOPE_REFUSAL_MARKER in _full:
+                        logger.info(
+                            "[ASK_MODE] Second SCOPE_REFUSAL from skill '%s' "
+                            "— falling back to LLM-only general knowledge",
+                            _ask_skill_name,
+                        )
+                        request.messages = [
+                            _msg for _msg in request.messages
+                            if _msg.role != "system"
+                        ]
+                        request.messages.insert(
+                            0, ChatMessage(role="system", content=_llm_fallback_prompt)
+                        )
+                        # Remove any injected context
+                        request.messages = [
+                            _msg for _msg in request.messages
+                            if not (
+                                _msg.role == "user"
+                                and isinstance(_msg.content, str)
+                                and "[ENTERPRISE MEMORY CONTEXT START]" in _msg.content
+                            )
+                        ]
+                        _response_builder = StreamResponseBuilder(
+                            tenant_id=tenant_id,
+                            transaction_id=transaction_id,
+                            product_caller=product_caller,
+                            model=request.model,
+                            chat_id=request.chat_id,
+                        )
+                        _buffered_formatted = []
+                        _raw_stream = _connector.chat_completion_stream(request)
+                        try:
+                            async for _chunk in _raw_stream:
+                                if not _chunk or _chunk.strip() == "":
+                                    continue
+                                if _chunk.startswith("data: "):
+                                    _data_str = _chunk[6:].strip()
+                                    if _data_str == "[DONE]":
+                                        continue
+                                    try:
+                                        _data = json.loads(_data_str)
+                                        _formatted = (
+                                            _response_builder.format_for_client(_data)
+                                        )
+                                        if _formatted:
+                                            _buffered_formatted.append(_formatted)
+                                    except json.JSONDecodeError:
+                                        continue
+                        except Exception as _llm_err:
+                            logger.error(
+                                "[ASK_MODE] LLM-only fallback stream error: %s",
+                                _llm_err,
+                                exc_info=True,
+                            )
+                        _full = _response_builder.get_full_content()
+                        _elapsed = int((_ask_time.time() - _ask_start) * 1000)
+                        _ask_skill_name = "llm_general"
+                        logger.info(
+                            "[ASK_MODE] LLM-only fallback complete — %d chars",
+                            len(_full),
+                        )
+
+                    # Update ask_mode_context event with new source info
+                    _ask_context_event = {
+                        "type": "event",
+                        "eventName": "ask_mode_context",
+                        "data": {
+                            "answer_source": (
+                                "enterprise_memory"
+                                if _ask_result.has_context
+                                else "conversational"
+                            ),
+                            "search_attempted": _ask_result.search_attempted,
+                            "sources": _ask_result.source_names,
+                            "avg_similarity": round(_ask_result.avg_similarity, 1),
+                            "max_similarity": round(_ask_result.max_similarity, 1),
+                            "total_chunks": _ask_result.total_chunks,
+                            "entities": _ask_result.entities,
+                            "selected_skill": _ask_skill_name,
+                        },
+                    }
+                    logger.info(
+                        "[ASK_MODE] Retry complete — new sources=%s, "
+                        "skill=%s, %d chars",
+                        _ask_result.source_names,
+                        _ask_skill_name,
+                        len(_full),
+                    )
+
+                # ── Strip SCOPE_REFUSAL marker from outgoing content ─────────
+                # The marker is used internally for detection only and must
+                # never be visible to the end user.
+                _SCOPE_REFUSAL_MARKER_TAG = "<!-- SCOPE_REFUSAL -->"
+                _full = _full.replace(_SCOPE_REFUSAL_MARKER_TAG, "").strip()
+                _buffered_formatted = [
+                    _fmt for _fmt in _buffered_formatted
+                    if not (
+                        isinstance(_fmt, dict)
+                        and _SCOPE_REFUSAL_MARKER_TAG in (_fmt.get("content") or "")
+                    )
+                ]
+
                 # ── Emit stream_start, journey_source, context event, content ───
                 yield _response_builder.build_stream_start_event()
                 _ask_cfg = getattr(tenant_config, "ask_mode_config", None)
@@ -1681,7 +1816,9 @@ class JourneyBuilderService:
                     getattr(_ask_cfg, "general_source", "LLM") if _ask_cfg else "LLM"
                 )
                 _ask_event_source = (
-                    "ARC" if _ask_result.has_context else _cfg_general_source
+                    (_ask_result.resolved_event_source or "ARC")
+                    if _ask_result.has_context
+                    else _cfg_general_source
                 )
                 _normal_journey_source = {
                     "type": "event",
@@ -3368,7 +3505,6 @@ class JourneyBuilderService:
                                 _skey,
                             )
                             self._journey_source_map.pop(_guard_wf_id, None)
-                            self._journey_skill_map.pop(_guard_wf_id, None)
                             _guard_wf_id = None
                             _guard_wf_state = None
                             _prefetch_wf_id = None
@@ -3740,7 +3876,6 @@ class JourneyBuilderService:
                             _skey,
                         )
                         self._journey_source_map.pop(_guard_wf_id, None)
-                        self._journey_skill_map.pop(_guard_wf_id, None)
                         _guard_wf_id = None
                         _guard_wf_state = None
 
@@ -4130,23 +4265,18 @@ class JourneyBuilderService:
                     WorkflowState.APPROVED,
                     WorkflowState.PLAN_READY,
                 )
-                # ── ITSM skill guard ─────────────────────────────────────
-                # The ITSM Engineering skill defines its own fixed 10-step
-                # plan. Method One / Enterprise Memory retrieval must be
-                # skipped entirely to prevent pre-synthesized plan phases
-                # (e.g. "Discover & Envision") from conflicting with the
-                # ITSM-specific phases.
-                #
+                # ── Skill detection before retrieval ─────────────────────
                 # Run skill detection BEFORE retrieval so we know early
-                # whether this is an ITSM request. This avoids the expensive
-                # Method One retrieval + synthesis (~10s, 9 LLM calls) when
-                # the request is ITSM.
+                # whether to skip the expensive Method One retrieval +
+                # synthesis (~10s, 9 LLM calls).  Specialized skills (ITSM,
+                # UMP, etc.) define their own fixed plans so EM retrieval
+                # would conflict.
                 #
-                # First try to restore a previously persisted skill for this
-                # workflow.  Short follow-up replies (e.g. option selections)
-                # would otherwise get reclassified as ``ask_mode`` and break
-                # the in-progress journey flow.
-                self._restore_skill_for_workflow(request, wf)
+                # During CONTEXT_GATHERING, ignore ALL skill detections —
+                # short form answers get misclassified as ask_mode or other
+                # skills. Retrieval is already disabled for this phase (config),
+                # and _inject_passthrough_prompt will load the journey builder
+                # skill regardless.
                 if not getattr(request, "active_skill", None):
                     _detected_skill = (
                         await self._doc_processor.detect_skill_for_request(
@@ -4154,13 +4284,17 @@ class JourneyBuilderService:
                         )
                     )
                     if _detected_skill:
-                        try:
-                            request.active_skill = _detected_skill
-                        except Exception:
-                            pass
-                # Persist whatever skill we ended up with so subsequent turns
-                # of this journey reuse the same skill.
-                self._persist_skill_for_workflow(request, wf)
+                        if _journey_phase == JourneyPhase.CONTEXT_GATHERING:
+                            logger.info(
+                                "[SKILL_ROUTING] Ignoring detected skill '%s' during "
+                                "context_gathering phase — preserving journey builder",
+                                _detected_skill,
+                            )
+                        else:
+                            try:
+                                request.active_skill = _detected_skill
+                            except Exception:
+                                pass
                 _skip_retrieval_itsm_skill = (
                     getattr(request, "active_skill", None) == "itsm_engineering"
                 )
@@ -4203,12 +4337,13 @@ class JourneyBuilderService:
                 )
 
                 # Detect skill before emitting journey_source so flow_name is available.
-                # Restore persisted skill first (no-op if already set above) so
-                # in-progress journeys never get reclassified into ``ask_mode``
-                # based on a single short follow-up message.
-                self._restore_skill_for_workflow(request, wf)
-                await self._detect_and_inject_prompt(request, tenant_config)
-                self._persist_skill_for_workflow(request, wf)
+                # During CONTEXT_GATHERING, skip LLM-based skill detection to avoid
+                # misclassifying short context answers as ask_mode. The journey
+                # builder skill is the correct default for this phase.
+                if _journey_phase == JourneyPhase.CONTEXT_GATHERING:
+                    self._inject_passthrough_prompt(request)
+                else:
+                    await self._detect_and_inject_prompt(request, tenant_config)
                 _flow_name = getattr(request, "active_skill", None) or "journey_builder"
 
                 # Emit journey_source event based on whether sa_plan was found
@@ -5818,6 +5953,7 @@ class JourneyBuilderService:
         request: ChatCompletionRequest,
         tenant_config: "TenantConfig",
         has_workflow: bool = False,
+        has_active_form: bool = False,
     ) -> str:
         """Classify whether a message is journey-building or a general knowledge question.
 
@@ -5887,6 +6023,25 @@ class JourneyBuilderService:
                 '{"intent": "journey"}\n'
                 '{"intent": "general"}'
             )
+
+            # When a form is active, append extra instructions making the
+            # classifier even more conservative. Form answers can look like
+            # anything (single words, key:value, free text, "skip", etc.)
+            # so only truly standalone questions should return "general".
+            if has_active_form:
+                system_prompt += (
+                    "\n\nCRITICAL CONTEXT: There is an ACTIVE context-gathering form "
+                    "that the user may be answering. Form answers can be:\n"
+                    "- Single words or short phrases (e.g. 'AWS', 'SAP', 'Option 2')\n"
+                    "- Key-value format (e.g. 'question: AWS', 'platform: Azure')\n"
+                    "- Free text descriptions providing additional detail\n"
+                    "- Commands like 'skip', 'proceed', 'next', 'all of the above'\n\n"
+                    "With an active form, ONLY return 'general' if the message is "
+                    "CLEARLY and UNAMBIGUOUSLY a standalone knowledge question "
+                    "(e.g. 'What is Kubernetes?', 'Explain microservices architecture', "
+                    "'Tell me about React testing best practices'). "
+                    "If there is ANY doubt, return 'journey'."
+                )
         else:
             system_prompt = (
                 "You are a routing classifier for the Reinvention Console. "
@@ -5934,6 +6089,9 @@ class JourneyBuilderService:
         # When an active workflow exists, include the last assistant message
         # as context so the classifier understands what the user is responding
         # to (e.g. a context-gathering question).
+        # Scan backward past ask-mode replies (no ```json blocks) to find the
+        # last journey-builder response — this ensures the classifier sees the
+        # form/plan context even after ask-mode exchanges.
         _classifier_messages = [
             ChatMessage(role="system", content=system_prompt),
         ]
@@ -5941,10 +6099,16 @@ class JourneyBuilderService:
             _last_assistant_text = ""
             for _m in reversed(request.messages):
                 if _m.role == "assistant" and _m.content:
-                    _last_assistant_text = (
+                    _candidate = (
                         _m.content if isinstance(_m.content, str) else str(_m.content)
                     )
-                    break
+                    # Prefer journey-builder messages (have ```json blocks)
+                    if "```" in _candidate and "json" in _candidate.lower():
+                        _last_assistant_text = _candidate
+                        break
+                    # Keep the first assistant message as fallback
+                    if not _last_assistant_text:
+                        _last_assistant_text = _candidate
             if _last_assistant_text:
                 # Include enough context to capture the full form question
                 # and options. Forms can be 800+ chars, so use 1500 from the

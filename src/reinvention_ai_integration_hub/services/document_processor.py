@@ -245,25 +245,78 @@ class DocumentProcessor:
             return "itsm_engineering"
         return None
 
+    @staticmethod
+    def _is_prompt_routing_enabled() -> bool:
+        """Whether prompt-based skill auto-classification is allowed.
+
+        Controlled by ``ENABLE_PROMPT_BASED_ROUTING`` env var (default
+        ``true`` to preserve legacy behavior). When ``false``, the
+        backend never runs the keyword or LLM classifier — it only
+        respects the explicit client-supplied flags ``ask_mode`` /
+        ``itsm_mode`` / pre-set ``active_skill``, and falls back to the
+        ``SKILL_SET`` env var for everything else.
+        """
+        return os.getenv(
+            "ENABLE_PROMPT_BASED_ROUTING", "true"
+        ).strip().lower() in ("true", "1", "yes", "on")
+
     async def detect_skill_for_request(
         self,
         request: ChatCompletionRequest,
         tenant_config: "TenantConfig",
     ) -> str | None:
-        """Use LLM to detect which specialized skill should handle this request.
+        """Determine which specialized skill should handle this request.
 
-        Checks ``request.active_skill`` first (set by conversation builder
-        for ticket_resolve). If not pre-set, calls the classifier LLM with
-        the skill registry descriptions.
+        Resolution order (single source of truth for skill routing):
+
+        1. ``request.active_skill`` (pre-set by an upstream caller — e.g.
+           the journey builder pinned ``itsm_engineering`` when
+           ``itsm_mode=True``) — honored unconditionally.
+        2. ``request.ask_mode`` — returns ``"ask_mode"`` so the
+           ``ask_mode.md`` system prompt is loaded.
+        3. ``request.itsm_mode`` — returns ``"itsm_engineering"``.
+        4. If ``ENABLE_PROMPT_BASED_ROUTING=false``, return ``None`` so
+           ``inject_passthrough_prompt`` falls back to the ``SKILL_SET``
+           env-configured journey builder skill.
+        5. Otherwise, run the keyword fast-path + LLM classifier.
 
         Returns:
-            Skill name (e.g. ``"itsm_engineering"``) or ``None`` for default.
+            Skill name (e.g. ``"itsm_engineering"`` or ``"ask_mode"``) or
+            ``None`` for the default journey builder fallback.
         """
-        # If already set (e.g. by conversation builder), skip LLM call
+        # 1. Pre-set active_skill wins.
         pre_set = getattr(request, "active_skill", None)
         if pre_set:
-            logger.info("[SKILL_ROUTING] Skill already set: %s — skipping LLM detection", pre_set)
+            logger.info(
+                "[SKILL_ROUTING] Skill already set: %s — skipping detection",
+                pre_set,
+            )
             return pre_set
+
+        # 2. Explicit ask_mode flag — load ask_mode.md regardless of toggle.
+        if getattr(request, "ask_mode", False):
+            logger.info(
+                "[SKILL_ROUTING] Client supplied ask_mode=True — pinning skill='ask_mode'"
+            )
+            return "ask_mode"
+
+        # 3. Explicit itsm_mode flag — load itsm_engineering.md.
+        if getattr(request, "itsm_mode", False):
+            logger.info(
+                "[SKILL_ROUTING] Client supplied itsm_mode=True — pinning skill='itsm_engineering'"
+            )
+            return "itsm_engineering"
+
+        # 4. Prompt-based routing toggle — production-stable mode skips
+        #    the keyword + LLM classifier entirely so an "ask"-style query
+        #    can never be auto-promoted to a journey skill (and vice versa).
+        if not self._is_prompt_routing_enabled():
+            logger.info(
+                "[SKILL_ROUTING] ENABLE_PROMPT_BASED_ROUTING=false — "
+                "no explicit mode flag set; falling back to SKILL_SET=%s",
+                os.getenv("SKILL_SET", "nond_journey_builder"),
+            )
+            return None
 
         if not self._SKILL_REGISTRY:
             return None
