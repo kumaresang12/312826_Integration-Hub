@@ -937,6 +937,49 @@ class JourneyBuilderService:
                         yield event
                     return
 
+            # ── Explicit client-supplied mode flags ──────────────────────
+            # Honored ALWAYS, irrespective of ENABLE_PROMPT_BASED_ROUTING.
+            # If the caller explicitly sets itsm_mode=True and no skill
+            # has been chosen yet, pin the ITSM journey skill so it loads
+            # itsm_engineering.md instead of the default SKILL_SET skill.
+            if getattr(request, "itsm_mode", False) and not getattr(
+                request, "active_skill", None
+            ):
+                try:
+                    request.active_skill = "itsm_engineering"
+                    logger.info(
+                        "[SKILL_ROUTING] itsm_mode=True from client — "
+                        "pinning active_skill='itsm_engineering'"
+                    )
+                except Exception:
+                    pass
+
+            # ── Prompt-based routing gate ────────────────────────────────
+            # When ENABLE_PROMPT_BASED_ROUTING is false (recommended for
+            # production), we trust the client-supplied flags only:
+            #   * ask_mode=True  → ask_mode.md
+            #   * itsm_mode=True → itsm_engineering.md
+            #   * otherwise      → SKILL_SET env (e.g. nond_journey_builder)
+            # No LLM/keyword classification of the user prompt is performed.
+            #
+            # When the env var is true (default — preserves existing
+            # behavior), the backend runs the mid-journey intent detector
+            # and the skill classifier to auto-route the request.
+            _prompt_routing_enabled = os.getenv(
+                "ENABLE_PROMPT_BASED_ROUTING", "true"
+            ).strip().lower() in ("true", "1", "yes", "on")
+
+            if not _prompt_routing_enabled:
+                logger.info(
+                    "[SKILL_ROUTING] Prompt-based routing disabled — honoring "
+                    "client flags only (ask_mode=%s, itsm_mode=%s, "
+                    "active_skill=%s, SKILL_SET=%s)",
+                    getattr(request, "ask_mode", False),
+                    getattr(request, "itsm_mode", False),
+                    getattr(request, "active_skill", None),
+                    os.getenv("SKILL_SET", "nond_journey_builder"),
+                )
+
             # ── Dynamic ask_mode routing ─────────────────────────────────
             # Classifies whether the user's message is a journey-building
             # request or a general/enterprise knowledge question.
@@ -951,8 +994,13 @@ class JourneyBuilderService:
             # When an active form is present, the classifier is even more
             # conservative — only clear standalone questions return "general".
             #
-            # Skipped when ask_mode is already set by the client.
-            if not getattr(request, "ask_mode", False) and tenant_config:
+            # Skipped when ask_mode is already set by the client OR when
+            # prompt-based routing is disabled.
+            if (
+                _prompt_routing_enabled
+                and not getattr(request, "ask_mode", False)
+                and tenant_config
+            ):
                 _dynamic_has_form = self._conversation_has_context_form(
                     request.messages
                 )
@@ -975,10 +1023,12 @@ class JourneyBuilderService:
             # When the frontend doesn't explicitly set ask_mode (canvas doesn't
             # switch modes), detect if the user's prompt is a question/Q&A that
             # should be handled by ask_mode.md rather than journey planning.
-            # Only runs when ask_mode is NOT already set and no active workflow
-            # is in progress (to avoid hijacking mid-journey conversations).
-            if not getattr(request, "ask_mode", False) and not getattr(
-                request, "workflow_ask_mode", False
+            # Only runs when ask_mode is NOT already set, no active workflow
+            # is in progress, AND prompt-based routing is enabled.
+            if (
+                _prompt_routing_enabled
+                and not getattr(request, "ask_mode", False)
+                and not getattr(request, "workflow_ask_mode", False)
             ):
                 _has_active_workflow = bool(
                     self._active_temporal_workflows.get(_skey)
@@ -1021,31 +1071,6 @@ class JourneyBuilderService:
             # When ask_mode=True the entire journey planning pipeline is bypassed.
             # We retrieve context from ask-mode sources (sorted by priority),
             # inject the ask_mode.md skill, and stream the LLM answer directly.
-            #
-            # Guard: if the conversation has a context-gathering form, use
-            # the LLM classifier with form-awareness to determine if the user
-            # is answering the form or asking a genuine general question.
-            # Runs regardless of _has_workflow — the first form response may
-            # not have a workflow_id marker yet.
-            if getattr(request, "ask_mode", False):
-                _guard_has_form = self._conversation_has_context_form(
-                    request.messages
-                )
-                if _guard_has_form:
-                    _form_intent = await self._detect_mid_journey_intent(
-                        request, tenant_config, has_workflow=True,
-                        has_active_form=True,
-                    )
-                    if _form_intent == "journey":
-                        logger.info(
-                            "[ASK_MODE] Redirecting to journey builder — "
-                            "mid_journey_intent='journey' (active form detected)"
-                        )
-                        try:
-                            request.ask_mode = False
-                        except Exception:
-                            pass
-
             if getattr(request, "ask_mode", False):
                 import time as _ask_time
 
