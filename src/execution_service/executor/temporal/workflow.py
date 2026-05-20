@@ -210,10 +210,11 @@ class JourneyExecutionWorkflow:
                 )
                 workflow.logger.info(f"Auto-expanded selection with deps: {auto_added}")
 
-        # ── Ensure sequential ordering for steps without explicit deps ────────
-        # Steps that have no depends_on declared would otherwise race for the
-        # semaphore and execute in non-deterministic order.  Inject implicit
-        # sequential deps so each undeclared step waits for the prior one.
+        # ── Pure sequential ordering ─────────────────────────────────────────
+        # Clear any LLM-generated depends_on to avoid cycles, then inject
+        # simple sequential deps: each step waits for the previous one.
+        for s in steps:
+            s["depends_on"] = []
         steps = ensure_sequential_deps(steps)
 
         # ── DAG cycle detection ──────────────────────────────────────────────
