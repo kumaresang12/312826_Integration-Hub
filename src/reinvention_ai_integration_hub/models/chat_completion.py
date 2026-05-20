@@ -209,6 +209,18 @@ class ChatCompletionRequest(BaseModel):
         ),
     )
 
+    # ITSM Mode — explicit flag to load the itsm_engineering journey skill
+    itsm_mode: bool = Field(
+        default=False,
+        description=(
+            "When True, loads the 'itsm_engineering' skill for incident "
+            "remediation journey planning. Used when prompt-based routing "
+            "is disabled (ENABLE_PROMPT_BASED_ROUTING=false) and the client "
+            "wants to explicitly request an ITSM journey. Mutually exclusive "
+            "with ask_mode."
+        ),
+    )
+
     # Workflow Ask Mode — Q&A on an executed workflow using its Temporal data
     workflow_ask_mode: bool = Field(
         default=False,

@@ -27,7 +27,12 @@ from core.planning_orchestrator import AgentActivityEmitter
 from core.workflow_state_machine import InvalidTransitionError
 
 from fastapi import HTTPException
-from helpers.claude_skill_loader import ClaudeSkillLoader, load_journey_builder_skill, load_ask_mode_skill, load_workflow_ask_mode_skill
+from helpers.claude_skill_loader import (
+    ClaudeSkillLoader,
+    load_journey_builder_skill,
+    load_ask_mode_skill,
+    load_workflow_ask_mode_skill,
+)
 from helpers.event_builder import EventBuilder, TaskResponse, TaskType
 from helpers.metadata_builder import MetadataBuilder
 from helpers.stream_response_builder import StreamResponseBuilder, summarize_thinking
@@ -177,7 +182,11 @@ def _format_workflow_context(ctx: dict, max_chars: int = 8000) -> str:
             )
             lines.append(
                 f"{status_icon} Step [{step_id}] {result.get('status', 'unknown').upper()}"
-                + (f" ({result.get('duration_ms', 0)} ms)" if result.get("duration_ms") else "")
+                + (
+                    f" ({result.get('duration_ms', 0)} ms)"
+                    if result.get("duration_ms")
+                    else ""
+                )
             )
             if result.get("output"):
                 output_str = str(result["output"])[:500]
@@ -203,10 +212,30 @@ _JOURNEY_ID_RE = re.compile(
 )
 
 _WORKFLOW_QUESTION_KEYWORDS = {
-    "workflow", "journey", "execution", "executed", "ran", "step", "phase",
-    "result", "output", "status", "completed", "failed", "success", "summary",
-    "how many steps", "what happened", "what did", "how did", "tell me about",
-    "explain the", "which steps", "step output", "step result", "journey result",
+    "workflow",
+    "journey",
+    "execution",
+    "executed",
+    "ran",
+    "step",
+    "phase",
+    "result",
+    "output",
+    "status",
+    "completed",
+    "failed",
+    "success",
+    "summary",
+    "how many steps",
+    "what happened",
+    "what did",
+    "how did",
+    "tell me about",
+    "explain the",
+    "which steps",
+    "step output",
+    "step result",
+    "journey result",
 }
 
 
@@ -331,7 +360,9 @@ class JourneyBuilderService:
             content = getattr(msg, "content", None) or ""
             if isinstance(content, list):
                 content = " ".join(
-                    block.get("text", "") for block in content if isinstance(block, dict)
+                    block.get("text", "")
+                    for block in content
+                    if isinstance(block, dict)
                 )
             if not content:
                 continue
@@ -339,13 +370,19 @@ class JourneyBuilderService:
             if not _re.search(r"```\s*json", content, _re.IGNORECASE):
                 continue
             # Found a journey-builder response — check for context form
-            for raw in _re.findall(r"```\s*json\s*\n?([\s\S]*?)```", content, _re.IGNORECASE):
+            for raw in _re.findall(
+                r"```\s*json\s*\n?([\s\S]*?)```", content, _re.IGNORECASE
+            ):
                 raw = raw.strip()
                 try:
                     parsed = json.loads(raw)
                 except Exception:
                     continue
-                if isinstance(parsed, dict) and "question" in parsed and "metadata" not in parsed:
+                if (
+                    isinstance(parsed, dict)
+                    and "question" in parsed
+                    and "metadata" not in parsed
+                ):
                     return True
             return False
         return False
@@ -581,12 +618,32 @@ class JourneyBuilderService:
                             )
                         DocumentProcessor.inject_journey_context(request, _chat_doc_ctx)
 
-            # Detect skill via LLM and inject system prompt
+            # Honor explicit client-supplied mode flags BEFORE skill
+            # detection so non-streaming ask_mode / itsm_mode requests
+            # land on the correct skill file (ask_mode.md / itsm_engineering.md)
+            # even when prompt-based routing is disabled.
+            if getattr(request, "itsm_mode", False) and not getattr(
+                request, "active_skill", None
+            ):
+                try:
+                    request.active_skill = "itsm_engineering"
+                    logger.info(
+                        "[SKILL_ROUTING] [non-stream] itsm_mode=True — "
+                        "pinning active_skill='itsm_engineering'"
+                    )
+                except Exception:
+                    pass
+
+            # Detect skill (honors ask_mode / itsm_mode / env toggle internally)
+            # and inject system prompt.
             await self._detect_and_inject_prompt(request, tenant_config)
 
             logger.info(
                 f"Chat completion for tenant: {tenant_id}, model: {request.model}, "
-                f"agentic_mode: {request.agentic_mode}, txn: {transaction_id}, "
+                f"agentic_mode: {request.agentic_mode}, ask_mode: {getattr(request, 'ask_mode', False)}, "
+                f"itsm_mode: {getattr(request, 'itsm_mode', False)}, "
+                f"active_skill: {getattr(request, 'active_skill', None)}, "
+                f"txn: {transaction_id}, "
                 f"documents: {len(request.documents) if request.documents else 0}"
             )
 
@@ -672,9 +729,8 @@ class JourneyBuilderService:
             # (clicking the Ask Mode button). They must NEVER be intercepted by HITL,
             # regardless of whether execution is active. Routing them as HITL signals
             # would silently swallow the question and break the ask-mode experience.
-            _skip_hitl = (
-                getattr(request, "ask_mode", False)
-                or getattr(request, "workflow_ask_mode", False)
+            _skip_hitl = getattr(request, "ask_mode", False) or getattr(
+                request, "workflow_ask_mode", False
             )
             active_wf_id = self._active_temporal_workflows.get(_skey)
             if active_wf_id and not _skip_hitl:
@@ -751,11 +807,15 @@ class JourneyBuilderService:
             # grounded in Temporal execution data rather than enterprise memory.
             if getattr(request, "ask_mode", False):
                 # Step 1: Try to find a journey ID from conversation history
-                _wf_journey_from_history = _extract_journey_id_from_history(request.messages)
+                _wf_journey_from_history = _extract_journey_id_from_history(
+                    request.messages
+                )
 
                 # Step 2: Fallback — check active temporal workflows for this session
                 if not _wf_journey_from_history:
-                    _wf_journey_from_history = self._active_temporal_workflows.get(_skey)
+                    _wf_journey_from_history = self._active_temporal_workflows.get(
+                        _skey
+                    )
                     if _wf_journey_from_history:
                         logger.info(
                             "[ASK_MODE] Journey ID from active temporal workflows: %s",
@@ -786,8 +846,10 @@ class JourneyBuilderService:
                         request.ask_mode = False
                     else:
                         # LLM-based classification for nuanced queries
-                        _query_type = await self._intent_detector.classify_ask_mode_query(
-                            request.messages, tenant_config
+                        _query_type = (
+                            await self._intent_detector.classify_ask_mode_query(
+                                request.messages, tenant_config
+                            )
                         )
                         if _query_type == "workflow":
                             logger.info(
@@ -813,8 +875,7 @@ class JourneyBuilderService:
 
             # Check if there's already a workflow_id — don't intercept
             _has_workflow = any(
-                "<!-- workflow_id:" in (msg.content or "")
-                for msg in request.messages
+                "<!-- workflow_id:" in (msg.content or "") for msg in request.messages
             )
 
             # Always classify intent so ticket-related requests route to
@@ -832,7 +893,9 @@ class JourneyBuilderService:
 
             if _is_ticket_related or _is_in_conv_flow:
                 # Check for handoff — previous turn handed off
-                _handoff_ticket = _conv_builder.detect_handoff_in_history(request.messages)
+                _handoff_ticket = _conv_builder.detect_handoff_in_history(
+                    request.messages
+                )
 
                 if _handoff_ticket and not _is_ticket_related:
                     # A previous turn handed off to ITSM journey
@@ -883,7 +946,8 @@ class JourneyBuilderService:
                     logger.info(
                         "[CONVERSATION_BUILDER] Routing to conversation flow — "
                         "intent=%s, in_flow=%s",
-                        _intent, _is_in_conv_flow,
+                        _intent,
+                        _is_in_conv_flow,
                     )
                     # Set model
                     model_from_env = os.getenv("CHAT_MODEL", "auto")
@@ -901,6 +965,49 @@ class JourneyBuilderService:
                         yield event
                     return
 
+            # ── Explicit client-supplied mode flags ──────────────────────
+            # Honored ALWAYS, irrespective of ENABLE_PROMPT_BASED_ROUTING.
+            # If the caller explicitly sets itsm_mode=True and no skill
+            # has been chosen yet, pin the ITSM journey skill so it loads
+            # itsm_engineering.md instead of the default SKILL_SET skill.
+            if getattr(request, "itsm_mode", False) and not getattr(
+                request, "active_skill", None
+            ):
+                try:
+                    request.active_skill = "itsm_engineering"
+                    logger.info(
+                        "[SKILL_ROUTING] itsm_mode=True from client — "
+                        "pinning active_skill='itsm_engineering'"
+                    )
+                except Exception:
+                    pass
+
+            # ── Prompt-based routing gate ────────────────────────────────
+            # When ENABLE_PROMPT_BASED_ROUTING is false (recommended for
+            # production), we trust the client-supplied flags only:
+            #   * ask_mode=True  → ask_mode.md
+            #   * itsm_mode=True → itsm_engineering.md
+            #   * otherwise      → SKILL_SET env (e.g. nond_journey_builder)
+            # No LLM/keyword classification of the user prompt is performed.
+            #
+            # When the env var is true (default — preserves existing
+            # behavior), the backend runs the mid-journey intent detector
+            # and the skill classifier to auto-route the request.
+            _prompt_routing_enabled = os.getenv(
+                "ENABLE_PROMPT_BASED_ROUTING", "true"
+            ).strip().lower() in ("true", "1", "yes", "on")
+
+            if not _prompt_routing_enabled:
+                logger.info(
+                    "[SKILL_ROUTING] Prompt-based routing disabled — honoring "
+                    "client flags only (ask_mode=%s, itsm_mode=%s, "
+                    "active_skill=%s, SKILL_SET=%s)",
+                    getattr(request, "ask_mode", False),
+                    getattr(request, "itsm_mode", False),
+                    getattr(request, "active_skill", None),
+                    os.getenv("SKILL_SET", "nond_journey_builder"),
+                )
+
             # ── Dynamic ask_mode routing ─────────────────────────────────
             # Classifies whether the user's message is a journey-building
             # request or a general/enterprise knowledge question.
@@ -915,13 +1022,23 @@ class JourneyBuilderService:
             # When an active form is present, the classifier is even more
             # conservative — only clear standalone questions return "general".
             #
-            # Skipped when ask_mode is already set by the client.
-            if not getattr(request, "ask_mode", False) and tenant_config:
+            # When an active form is present, the classifier is even more
+            # conservative — only clear standalone questions return "general".
+            #
+            # Skipped when ask_mode is already set by the client OR when
+            # prompt-based routing is disabled.
+            if (
+                _prompt_routing_enabled
+                and not getattr(request, "ask_mode", False)
+                and tenant_config
+            ):
                 _dynamic_has_form = self._conversation_has_context_form(
                     request.messages
                 )
                 _mid_intent = await self._detect_mid_journey_intent(
-                    request, tenant_config, has_workflow=_has_workflow,
+                    request,
+                    tenant_config,
+                    has_workflow=_has_workflow,
                     has_active_form=_dynamic_has_form,
                 )
                 if _mid_intent == "general":
@@ -939,9 +1056,13 @@ class JourneyBuilderService:
             # When the frontend doesn't explicitly set ask_mode (canvas doesn't
             # switch modes), detect if the user's prompt is a question/Q&A that
             # should be handled by ask_mode.md rather than journey planning.
-            # Only runs when ask_mode is NOT already set and no active workflow
-            # is in progress (to avoid hijacking mid-journey conversations).
-            if not getattr(request, "ask_mode", False) and not getattr(request, "workflow_ask_mode", False):
+            # Only runs when ask_mode is NOT already set, no active workflow
+            # is in progress, AND prompt-based routing is enabled.
+            if (
+                _prompt_routing_enabled
+                and not getattr(request, "ask_mode", False)
+                and not getattr(request, "workflow_ask_mode", False)
+            ):
                 _has_active_workflow = bool(
                     self._active_temporal_workflows.get(_skey)
                     or any(
@@ -952,8 +1073,10 @@ class JourneyBuilderService:
                 )
                 if not _has_active_workflow:
                     try:
-                        _auto_skill = await self._doc_processor.detect_skill_for_request(
-                            request, tenant_config
+                        _auto_skill = (
+                            await self._doc_processor.detect_skill_for_request(
+                                request, tenant_config
+                            )
                         )
                         if _auto_skill == "ask_mode":
                             logger.info(
@@ -1011,6 +1134,38 @@ class JourneyBuilderService:
 
                 _ask_start = _ask_time.time()
                 logger.info("[ASK_MODE] Ask mode activated for tenant=%s", tenant_id)
+
+                # LLM-only fallback prompt — used whenever all enterprise
+                # sources are exhausted or refuse the question.
+                _llm_fallback_prompt = (
+                    "You are Reinvention AI. "
+                    "No specific enterprise knowledge base entry was found for "
+                    "the user's question, so answer using your general knowledge. "
+                    "Answer ANY question that falls into these categories:\n"
+                    "- Enterprise products, solutions, assets, and services\n"
+                    "- Industry trends and technology strategies\n"
+                    "- Professional and business topics\n"
+                    "- ANY programming, software engineering, or technology topic "
+                    "(including but not limited to: frontend frameworks like React, "
+                    "Redux, Angular, Vue; backend technologies like Node.js, Python, "
+                    "Java, .NET; cloud platforms; databases; DevOps; APIs; "
+                    "architecture patterns; or any other technical subject)\n"
+                    "- Learning, training, or upskilling questions on any technical "
+                    "or professional topic\n\n"
+                    "For learning or training questions, answer with practical steps "
+                    "and include a short 'Relevant resources' section with official "
+                    "documentation links when available and 3 relevant YouTube video "
+                    "learning links for that topic.\n\n"
+                    "ONLY refuse if the question is clearly personal and completely "
+                    "unrelated to work or technology (e.g. cooking recipes, celebrity "
+                    "gossip, relationship advice). For such questions respond EXACTLY: "
+                    '"I am Reinvention AI. I can help with topics like enterprise products, '
+                    "solutions, assets, services, technology, and learning. "
+                    'Could you rephrase your question around one of these areas?"\n\n'
+                    "Be clear, concise, and professionally toned. "
+                    "Do not mention that enterprise memory was unavailable. "
+                    "Do not use emojis or decorative characters."
+                )
 
                 # Resolve model
                 model_from_env = os.getenv("CHAT_MODEL", "auto")
@@ -1079,8 +1234,10 @@ class JourneyBuilderService:
                 _ask_skill_name = "ask_mode"
                 if not getattr(request, "active_skill", None):
                     try:
-                        _detected_ask_skill = await self._doc_processor.detect_skill_for_request(
-                            request, tenant_config
+                        _detected_ask_skill = (
+                            await self._doc_processor.detect_skill_for_request(
+                                request, tenant_config
+                            )
                         )
                         if _detected_ask_skill:
                             request.active_skill = _detected_ask_skill
@@ -1131,21 +1288,116 @@ class JourneyBuilderService:
                     tenant_config=tenant_config,
                 )
 
+                # ── Fallback to next priority source ──────────────────────
+                # When a specialized source (e.g. sap_delivery) returned
+                # context but it's low-confidence or no-context, re-query
+                # excluding that source so the next priority source (e.g.
+                # arc) gets a chance to answer.  Only falls through to
+                # LLM-only if ALL sources fail.
+                _ask_min_similarity = float(os.getenv("ASK_MODE_MIN_SIMILARITY", "50"))
+                _search_tried = _ask_result.search_attempted
+                _no_context = _search_tried and not _ask_result.has_context
+                _has_synthesized_answer = (
+                    _ask_result.has_context
+                    and "[Synthesized Answer]" in _ask_result.formatted_context
+                )
+                _low_confidence = (
+                    _search_tried
+                    and _ask_result.has_context
+                    and not _has_synthesized_answer
+                    and _ask_result.avg_similarity < _ask_min_similarity
+                )
+
+                if (
+                    (_no_context or _low_confidence)
+                    and _ask_result.source_names
+                    and _ask_skill_name != "ask_mode"
+                ):
+                    # The specialized source didn't have a useful answer —
+                    # try remaining sources before falling back to LLM-only.
+                    _excluded = list(_ask_result.source_names)
+                    logger.info(
+                        "[ASK_MODE] Specialized source(s) %s returned %s — "
+                        "retrying with next priority source",
+                        _excluded,
+                        "no context" if _no_context else "low confidence",
+                    )
+                    _ask_result = await self._context_builder.build_ask_mode_context(
+                        messages=request.messages,
+                        subject_token=subject_token,
+                        transaction_id=transaction_id,
+                        product_caller=product_caller,
+                        tenant_config=tenant_config,
+                        exclude_sources=_excluded,
+                    )
+                    # Re-evaluate after retry
+                    _search_tried = _ask_result.search_attempted
+                    _no_context = _search_tried and not _ask_result.has_context
+                    _has_synthesized_answer = (
+                        _ask_result.has_context
+                        and "[Synthesized Answer]" in _ask_result.formatted_context
+                    )
+                    _low_confidence = (
+                        _search_tried
+                        and _ask_result.has_context
+                        and not _has_synthesized_answer
+                        and _ask_result.avg_similarity < _ask_min_similarity
+                    )
+                    # If a new source returned context, update skill/event_source
+                    if _ask_result.has_context:
+                        if _ask_result.resolved_skill:
+                            try:
+                                _ask_skill_name = _ask_result.resolved_skill
+                                _ask_skill = ClaudeSkillLoader.load_skill(
+                                    _ask_skill_name
+                                )
+                                request.messages = [
+                                    _msg
+                                    for _msg in request.messages
+                                    if _msg.role != "system"
+                                ]
+                                request.messages.insert(
+                                    0,
+                                    ChatMessage(role="system", content=_ask_skill),
+                                )
+                                logger.info(
+                                    "[ASK_MODE] Switched to fallback skill '%s'",
+                                    _ask_skill_name,
+                                )
+                            except Exception:
+                                _ask_skill_name = "ask_mode"
+                                _ask_skill = load_ask_mode_skill()
+                                request.messages = [
+                                    _msg
+                                    for _msg in request.messages
+                                    if _msg.role != "system"
+                                ]
+                                request.messages.insert(
+                                    0,
+                                    ChatMessage(role="system", content=_ask_skill),
+                                )
+                        else:
+                            _ask_skill_name = "ask_mode"
+                            _ask_skill = load_ask_mode_skill()
+                            request.messages = [
+                                _msg
+                                for _msg in request.messages
+                                if _msg.role != "system"
+                            ]
+                            request.messages.insert(
+                                0,
+                                ChatMessage(role="system", content=_ask_skill),
+                            )
+
                 # ── Confidence gate: no context or low similarity ─────────
                 # When enterprise memory has no matching context or low
                 # confidence, proceed directly to the LLM with just the
                 # ask_mode.md skill (no EM context injected).  The response
                 # will be emitted with journey_source "LLM" so the UI can
                 # badge it accordingly.
-                _ask_min_similarity = float(os.getenv("ASK_MODE_MIN_SIMILARITY", "50"))
-                _search_tried = _ask_result.search_attempted
-                _no_context = _search_tried and not _ask_result.has_context
-                _low_confidence = (
-                    _search_tried
-                    and _ask_result.has_context
-                    and _ask_result.avg_similarity < _ask_min_similarity
-                )
-
+                # NOTE: If a synthesized answer (llm_response) was returned by
+                # the source, skip the similarity gate — the source already
+                # confirmed it has a useful answer.
                 if (_no_context or _low_confidence) and _ask_skill_name == "ask_mode":
                     _reason = (
                         "no matching context"
@@ -1157,37 +1409,8 @@ class JourneyBuilderService:
                         "proceeding with LLM-only answer",
                         _reason,
                     )
-                    # Replace the restrictive ask_mode.md skill with a
-                    # permissive prompt so the LLM can answer from its
-                    # general knowledge instead of refusing with RULE #1.
-                    _llm_fallback_prompt = (
-                        "You are an AI assistant for Accenture Reinvention Console. "
-                        "No specific enterprise knowledge base entry was found for "
-                        "the user's question, so answer using your general knowledge. "
-                        "Answer ANY question that falls into these categories:\n"
-                        "- Enterprise products, solutions, assets, and services\n"
-                        "- Industry trends and technology strategies\n"
-                        "- Professional and business topics\n"
-                        "- ANY programming, software engineering, or technology topic "
-                        "(including but not limited to: frontend frameworks like React, "
-                        "Redux, Angular, Vue; backend technologies like Node.js, Python, "
-                        "Java, .NET; cloud platforms; databases; DevOps; APIs; "
-                        "architecture patterns; or any other technical subject)\n"
-                        "- Learning, training, or upskilling questions on any technical "
-                        "or professional topic\n\n"
-                        "For learning or training questions, answer with practical steps "
-                        "and include a short 'Relevant resources' section with official "
-                        "documentation links when available and 3 relevant YouTube video "
-                        "learning links for that topic.\n\n"
-                        "ONLY refuse if the question is clearly personal and completely "
-                        "unrelated to work or technology (e.g. cooking recipes, celebrity "
-                        "gossip, relationship advice). For such questions respond: "
-                        '"I can only assist with business, enterprise and learning-related '
-                        'questions."\n\n'
-                        "Be clear, concise, and professionally toned. "
-                        "Do not mention that enterprise memory was unavailable. "
-                        "Do not use emojis or decorative characters."
-                    )
+                    # Replace the restrictive ask_mode.md skill with the
+                    # permissive LLM fallback prompt defined at block top.
                     request.messages = [
                         _msg for _msg in request.messages if _msg.role != "system"
                     ]
@@ -1306,11 +1529,294 @@ class JourneyBuilderService:
                 _full = _response_builder.get_full_content()
                 _elapsed = int((_ask_time.time() - _ask_start) * 1000)
 
+                # ── Post-response scope refusal detection ─────────────────
+                # If the specialized skill (e.g. ask_sap) emitted a
+                # SCOPE_REFUSAL marker, the question is outside that
+                # skill's domain.  Discard the response and retry with the
+                # next priority source so the user gets a real answer
+                # instead of a confusing refusal.
+                _SCOPE_REFUSAL_MARKER = "<!-- SCOPE_REFUSAL -->"
+                if _SCOPE_REFUSAL_MARKER in _full and not _ask_result.source_names:
+                    # No sources were queried (e.g. NO_SEARCH classification)
+                    # but the skill still refused — go straight to LLM fallback.
+                    logger.info(
+                        "[ASK_MODE] SCOPE_REFUSAL detected (no sources queried) "
+                        "from skill '%s' — falling back to LLM-only",
+                        _ask_skill_name,
+                    )
+                    request.messages = [
+                        _msg for _msg in request.messages if _msg.role != "system"
+                    ]
+                    request.messages.insert(
+                        0, ChatMessage(role="system", content=_llm_fallback_prompt)
+                    )
+                    # Remove any injected context
+                    request.messages = [
+                        _msg for _msg in request.messages
+                        if not (
+                            _msg.role == "user"
+                            and isinstance(_msg.content, str)
+                            and "[ENTERPRISE MEMORY CONTEXT START]" in _msg.content
+                        )
+                    ]
+                    _response_builder = StreamResponseBuilder(
+                        tenant_id=tenant_id,
+                        transaction_id=transaction_id,
+                        product_caller=product_caller,
+                        model=request.model,
+                        chat_id=request.chat_id,
+                    )
+                    _buffered_formatted = []
+                    _raw_stream = _connector.chat_completion_stream(request)
+                    try:
+                        async for _chunk in _raw_stream:
+                            if not _chunk or _chunk.strip() == "":
+                                continue
+                            if _chunk.startswith("data: "):
+                                _data_str = _chunk[6:].strip()
+                                if _data_str == "[DONE]":
+                                    continue
+                                try:
+                                    _data = json.loads(_data_str)
+                                    _formatted = (
+                                        _response_builder.format_for_client(_data)
+                                    )
+                                    if _formatted:
+                                        _buffered_formatted.append(_formatted)
+                                except json.JSONDecodeError:
+                                    continue
+                    except Exception as _llm_err:
+                        logger.error(
+                            "[ASK_MODE] LLM-only fallback stream error: %s",
+                            _llm_err,
+                            exc_info=True,
+                        )
+                    _full = _response_builder.get_full_content()
+                    _elapsed = int((_ask_time.time() - _ask_start) * 1000)
+                    _ask_skill_name = "llm_general"
+                    _ask_context_event = {
+                        "type": "event",
+                        "eventName": "ask_mode_context",
+                        "data": {
+                            "answer_source": "conversational",
+                            "search_attempted": False,
+                            "sources": [],
+                            "avg_similarity": 0.0,
+                            "max_similarity": 0.0,
+                            "total_chunks": 0,
+                            "entities": [],
+                            "selected_skill": _ask_skill_name,
+                        },
+                    }
+                    logger.info(
+                        "[ASK_MODE] LLM-only fallback complete — %d chars",
+                        len(_full),
+                    )
+
+                elif _SCOPE_REFUSAL_MARKER in _full and _ask_result.source_names:
+                    _refused_sources = list(_ask_result.source_names)
+                    logger.info(
+                        "[ASK_MODE] SCOPE_REFUSAL detected from skill '%s' "
+                        "(sources=%s) — discarding response and retrying "
+                        "with next priority source",
+                        _ask_skill_name,
+                        _refused_sources,
+                    )
+                    # Re-query excluding the source that caused the refusal
+                    _ask_result = await self._context_builder.build_ask_mode_context(
+                        messages=request.messages,
+                        subject_token=subject_token,
+                        transaction_id=transaction_id,
+                        product_caller=product_caller,
+                        tenant_config=tenant_config,
+                        exclude_sources=_refused_sources,
+                    )
+                    # Swap skill based on new source (or fall back to ask_mode)
+                    if _ask_result.has_context and _ask_result.resolved_skill:
+                        try:
+                            _ask_skill_name = _ask_result.resolved_skill
+                            _ask_skill = ClaudeSkillLoader.load_skill(_ask_skill_name)
+                        except Exception:
+                            _ask_skill_name = "ask_mode"
+                            _ask_skill = load_ask_mode_skill()
+                    else:
+                        _ask_skill_name = "ask_mode"
+                        _ask_skill = load_ask_mode_skill()
+
+                    # Rebuild messages with new skill + context
+                    request.messages = [
+                        _msg for _msg in request.messages if _msg.role != "system"
+                    ]
+                    request.messages.insert(
+                        0, ChatMessage(role="system", content=_ask_skill)
+                    )
+                    if _ask_result.has_context:
+                        DocumentProcessor.inject_journey_context(
+                            request, _ask_result.formatted_context
+                        )
+                    elif not _ask_result.has_context and _ask_result.search_attempted:
+                        # No source has an answer — use LLM-only fallback prompt
+                        request.messages = [
+                            _msg for _msg in request.messages if _msg.role != "system"
+                        ]
+                        request.messages.insert(
+                            0, ChatMessage(role="system", content=_llm_fallback_prompt)
+                        )
+
+                    # Re-stream LLM with new context
+                    _response_builder = StreamResponseBuilder(
+                        tenant_id=tenant_id,
+                        transaction_id=transaction_id,
+                        product_caller=product_caller,
+                        model=request.model,
+                        chat_id=request.chat_id,
+                    )
+                    _buffered_formatted = []
+                    _raw_stream = _connector.chat_completion_stream(request)
+                    try:
+                        async for _chunk in _raw_stream:
+                            if not _chunk or _chunk.strip() == "":
+                                continue
+                            if _chunk.startswith("data: "):
+                                _data_str = _chunk[6:].strip()
+                                if _data_str == "[DONE]":
+                                    continue
+                                try:
+                                    _data = json.loads(_data_str)
+                                    _formatted = _response_builder.format_for_client(
+                                        _data
+                                    )
+                                    if _formatted:
+                                        _buffered_formatted.append(_formatted)
+                                except json.JSONDecodeError:
+                                    continue
+                    except Exception as _retry_err:
+                        logger.error(
+                            "[ASK_MODE] Retry LLM stream error: %s",
+                            _retry_err,
+                            exc_info=True,
+                        )
+
+                    _full = _response_builder.get_full_content()
+                    _elapsed = int((_ask_time.time() - _ask_start) * 1000)
+
+                    # ── Second-pass refusal detection ─────────────────
+                    # If the fallback skill (ask_mode) also refuses, drop
+                    # to pure LLM general-knowledge mode — reuse the same
+                    # _llm_fallback_prompt used by the confidence gate.
+                    if _SCOPE_REFUSAL_MARKER in _full:
+                        logger.info(
+                            "[ASK_MODE] Second SCOPE_REFUSAL from skill '%s' "
+                            "— falling back to LLM-only general knowledge",
+                            _ask_skill_name,
+                        )
+                        request.messages = [
+                            _msg for _msg in request.messages
+                            if _msg.role != "system"
+                        ]
+                        request.messages.insert(
+                            0, ChatMessage(role="system", content=_llm_fallback_prompt)
+                        )
+                        # Remove any injected context
+                        request.messages = [
+                            _msg for _msg in request.messages
+                            if not (
+                                _msg.role == "user"
+                                and isinstance(_msg.content, str)
+                                and "[ENTERPRISE MEMORY CONTEXT START]" in _msg.content
+                            )
+                        ]
+                        _response_builder = StreamResponseBuilder(
+                            tenant_id=tenant_id,
+                            transaction_id=transaction_id,
+                            product_caller=product_caller,
+                            model=request.model,
+                            chat_id=request.chat_id,
+                        )
+                        _buffered_formatted = []
+                        _raw_stream = _connector.chat_completion_stream(request)
+                        try:
+                            async for _chunk in _raw_stream:
+                                if not _chunk or _chunk.strip() == "":
+                                    continue
+                                if _chunk.startswith("data: "):
+                                    _data_str = _chunk[6:].strip()
+                                    if _data_str == "[DONE]":
+                                        continue
+                                    try:
+                                        _data = json.loads(_data_str)
+                                        _formatted = (
+                                            _response_builder.format_for_client(_data)
+                                        )
+                                        if _formatted:
+                                            _buffered_formatted.append(_formatted)
+                                    except json.JSONDecodeError:
+                                        continue
+                        except Exception as _llm_err:
+                            logger.error(
+                                "[ASK_MODE] LLM-only fallback stream error: %s",
+                                _llm_err,
+                                exc_info=True,
+                            )
+                        _full = _response_builder.get_full_content()
+                        _elapsed = int((_ask_time.time() - _ask_start) * 1000)
+                        _ask_skill_name = "llm_general"
+                        logger.info(
+                            "[ASK_MODE] LLM-only fallback complete — %d chars",
+                            len(_full),
+                        )
+
+                    # Update ask_mode_context event with new source info
+                    _ask_context_event = {
+                        "type": "event",
+                        "eventName": "ask_mode_context",
+                        "data": {
+                            "answer_source": (
+                                "enterprise_memory"
+                                if _ask_result.has_context
+                                else "conversational"
+                            ),
+                            "search_attempted": _ask_result.search_attempted,
+                            "sources": _ask_result.source_names,
+                            "avg_similarity": round(_ask_result.avg_similarity, 1),
+                            "max_similarity": round(_ask_result.max_similarity, 1),
+                            "total_chunks": _ask_result.total_chunks,
+                            "entities": _ask_result.entities,
+                            "selected_skill": _ask_skill_name,
+                        },
+                    }
+                    logger.info(
+                        "[ASK_MODE] Retry complete — new sources=%s, "
+                        "skill=%s, %d chars",
+                        _ask_result.source_names,
+                        _ask_skill_name,
+                        len(_full),
+                    )
+
+                # ── Strip SCOPE_REFUSAL marker from outgoing content ─────────
+                # The marker is used internally for detection only and must
+                # never be visible to the end user.
+                _SCOPE_REFUSAL_MARKER_TAG = "<!-- SCOPE_REFUSAL -->"
+                _full = _full.replace(_SCOPE_REFUSAL_MARKER_TAG, "").strip()
+                _buffered_formatted = [
+                    _fmt for _fmt in _buffered_formatted
+                    if not (
+                        isinstance(_fmt, dict)
+                        and _SCOPE_REFUSAL_MARKER_TAG in (_fmt.get("content") or "")
+                    )
+                ]
+
                 # ── Emit stream_start, journey_source, context event, content ───
                 yield _response_builder.build_stream_start_event()
                 _ask_cfg = getattr(tenant_config, "ask_mode_config", None)
-                _cfg_general_source = getattr(_ask_cfg, "general_source", "LLM") if _ask_cfg else "LLM"
-                _ask_event_source = "ARC" if _ask_result.has_context else _cfg_general_source
+                _cfg_general_source = (
+                    getattr(_ask_cfg, "general_source", "LLM") if _ask_cfg else "LLM"
+                )
+                _ask_event_source = (
+                    (_ask_result.resolved_event_source or "ARC")
+                    if _ask_result.has_context
+                    else _cfg_general_source
+                )
                 _normal_journey_source = {
                     "type": "event",
                     "eventName": "journey_source",
@@ -1367,7 +1873,9 @@ class JourneyBuilderService:
                 )
 
                 if not _wfask_journey_id:
-                    _err_msg = "workflow_ask_mode requires workflow_journey_id to be set."
+                    _err_msg = (
+                        "workflow_ask_mode requires workflow_journey_id to be set."
+                    )
                     logger.warning("[WF_ASK_MODE] %s", _err_msg)
                     yield f'data: {{"type":"error","error":"{_err_msg}"}}\n\n'
                     yield "data: [DONE]\n\n"
@@ -1382,7 +1890,11 @@ class JourneyBuilderService:
                     return
 
                 _wfask_model_override = getattr(_wfask_cfg, "model", None)
-                _wfask_model = _wfask_model_override or request.model or os.getenv("CHAT_MODEL", "auto")
+                _wfask_model = (
+                    _wfask_model_override
+                    or request.model
+                    or os.getenv("CHAT_MODEL", "auto")
+                )
                 _wfask_max_ctx = getattr(_wfask_cfg, "max_context_chars", 8000)
                 _wfask_source_type = getattr(_wfask_cfg, "source_type", "temporal")
                 _wfask_source_cfg = getattr(_wfask_cfg, "source_config", {})
@@ -1404,7 +1916,9 @@ class JourneyBuilderService:
                 # ── Fetch workflow context from configured source ──────────────
                 _wfask_context: dict = {}
                 try:
-                    from services.workflow_context_source import get_workflow_context_source
+                    from services.workflow_context_source import (
+                        get_workflow_context_source,
+                    )
 
                     _wfask_source = get_workflow_context_source(_wfask_source_type)
                     _wfask_context = await _wfask_source.get_workflow_context(
@@ -1460,7 +1974,9 @@ class JourneyBuilderService:
 
                 _wfask_buffered: list[dict] = []
                 try:
-                    async for _wfask_chunk in _wfask_connector.chat_completion_stream(request):
+                    async for _wfask_chunk in _wfask_connector.chat_completion_stream(
+                        request
+                    ):
                         if not _wfask_chunk or _wfask_chunk.strip() == "":
                             continue
                         if _wfask_chunk.startswith("data: "):
@@ -1469,7 +1985,9 @@ class JourneyBuilderService:
                                 continue
                             try:
                                 _wfask_data = json.loads(_wfask_data_str)
-                                _wfask_fmt = _wfask_builder.format_for_client(_wfask_data)
+                                _wfask_fmt = _wfask_builder.format_for_client(
+                                    _wfask_data
+                                )
                                 if _wfask_fmt:
                                     _wfask_buffered.append(_wfask_fmt)
                             except json.JSONDecodeError:
@@ -1578,16 +2096,23 @@ class JourneyBuilderService:
                     except Exception as _fallback_err:
                         logger.debug(
                             "[MID_CONV] Fallback state fetch failed for %s: %s",
-                            active_wf_id, _fallback_err,
+                            active_wf_id,
+                            _fallback_err,
                         )
                         _mid_conv_wf_state = WorkflowState.APPROVED  # safe default
                 if _mid_conv_wf_id and _mid_conv_wf_state:
                     # Generated by GitHub Copilot
                     # Detect mid-conversation PPT requests or status queries
-                    _mid_conv_intent = await self._intent_detector.detect_mid_conversation_intent(
-                        request, tenant_config
+                    _mid_conv_intent = (
+                        await self._intent_detector.detect_mid_conversation_intent(
+                            request, tenant_config
+                        )
                     )
-                    if _mid_conv_intent in ("ppt_request", "journey_status", "phase_output_query"):
+                    if _mid_conv_intent in (
+                        "ppt_request",
+                        "journey_status",
+                        "phase_output_query",
+                    ):
                         # Fetch full journey context for status reporting
                         try:
                             _journey_ctx = await _planning_svc.get_journey_context(
@@ -1598,7 +2123,8 @@ class JourneyBuilderService:
                         except Exception as _ctx_err:
                             logger.error(
                                 "[MID_CONV] Failed to fetch journey context for %s: %s",
-                                _prefetch_wf_id, _ctx_err,
+                                _prefetch_wf_id,
+                                _ctx_err,
                             )
                             _journey_ctx = {}
 
@@ -1612,7 +2138,9 @@ class JourneyBuilderService:
                         _mc_source_label = os.getenv("STATUS_DATA_SOURCE", "Temporal")
                         _mc_needs_thinking = _mid_conv_intent in ("phase_output_query",)
                         if _mc_needs_thinking:
-                            yield _mc_emitter.thinking_started(message="Fetching Execution Status")
+                            yield _mc_emitter.thinking_started(
+                                message="Fetching Execution Status"
+                            )
                         yield f"data: {json.dumps({'type': 'event', 'eventName': 'journey_source', 'eventSource': _mc_source_label, 'model': request.model or os.getenv('CHAT_MODEL', 'auto')})}\n\n"
                         yield f"data: {json.dumps(EventBuilder.create_stream_start_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, model=request.model or os.getenv('CHAT_MODEL', 'auto'), chat_id=getattr(request, 'chat_id', None)))}\n\n"
 
@@ -1625,7 +2153,9 @@ class JourneyBuilderService:
                         # execution_plan_steps are NormalizedStep dicts straight from
                         # Temporal's _hitl.all_steps — they carry guaranteed ``phase``,
                         # ``phase_description``, ``sub_phase``, ``name``, ``step_id``.
-                        _exec_plan_steps = _journey_ctx.get("execution_plan_steps") or []
+                        _exec_plan_steps = (
+                            _journey_ctx.get("execution_plan_steps") or []
+                        )
                         _steps: list[dict] = []
 
                         if _exec_plan_steps:
@@ -1658,19 +2188,33 @@ class JourneyBuilderService:
                                     for _s in _nested_steps:
                                         if isinstance(_s, dict):
                                             _steps.append(
-                                                {**_s, "phase": _phase_name, "_phase_num": _phase_num}
+                                                {
+                                                    **_s,
+                                                    "phase": _phase_name,
+                                                    "_phase_num": _phase_num,
+                                                }
                                             )
                                     for _sp in _nested_sub:
                                         if not isinstance(_sp, dict):
                                             continue
-                                        for _s in (_sp.get("steps") or []):
+                                        for _s in _sp.get("steps") or []:
                                             if isinstance(_s, dict):
                                                 _steps.append(
-                                                    {**_s, "phase": _phase_name, "_phase_num": _phase_num}
+                                                    {
+                                                        **_s,
+                                                        "phase": _phase_name,
+                                                        "_phase_num": _phase_num,
+                                                    }
                                                 )
                                 else:
                                     # Flat match/step format: the phase item IS a step
-                                    _step_keys = ("step_name", "stepNumber", "step_id", "name", "id")
+                                    _step_keys = (
+                                        "step_name",
+                                        "stepNumber",
+                                        "step_id",
+                                        "name",
+                                        "id",
+                                    )
                                     if any(k in ph for k in _step_keys):
                                         _steps.append(ph)
                             # Also handle "matches" format from plan
@@ -1684,7 +2228,11 @@ class JourneyBuilderService:
                             if not _steps:
                                 _steps = _payload.get("phases") or []
                                 # payload.phases might also be flat match dicts
-                                if _steps and isinstance(_steps[0], dict) and not _steps[0].get("steps"):
+                                if (
+                                    _steps
+                                    and isinstance(_steps[0], dict)
+                                    and not _steps[0].get("steps")
+                                ):
                                     pass  # already flat step dicts, use as-is
                                 else:
                                     _steps = _payload.get("steps") or []
@@ -1698,7 +2246,9 @@ class JourneyBuilderService:
                                 if _pn and _pn not in _phase_order:
                                     _phase_order[_pn] = len(_phase_order) + 1
 
-                        _ctx_total_from_live = int(_journey_ctx.get("total_steps", 0) or 0)
+                        _ctx_total_from_live = int(
+                            _journey_ctx.get("total_steps", 0) or 0
+                        )
                         _total = max(len(_steps), _ctx_total_from_live)
                         _completed = _journey_ctx.get("steps_completed", 0)
                         _failed = _journey_ctx.get("steps_failed", 0)
@@ -1724,7 +2274,11 @@ class JourneyBuilderService:
                         if _ctx_running == 0 and _ctx_has_remaining:
                             if _ctx_current_step:
                                 _ctx_running = 1
-                            elif _ctx_status in {"running", "in_progress", "in-progress"}:
+                            elif _ctx_status in {
+                                "running",
+                                "in_progress",
+                                "in-progress",
+                            }:
                                 _ctx_running = 1
 
                         _running = _ctx_running
@@ -1759,7 +2313,15 @@ class JourneyBuilderService:
                             _result_by_key[str(_k).strip().lower()] = _v or {}
                             # Also store original key in case step_id has mixed case
                             _result_by_key[str(_k).strip()] = _v or {}
-                            _name = str((_v or {}).get("step_name") or (_v or {}).get("name") or "").strip().lower()
+                            _name = (
+                                str(
+                                    (_v or {}).get("step_name")
+                                    or (_v or {}).get("name")
+                                    or ""
+                                )
+                                .strip()
+                                .lower()
+                            )
                             if _name:
                                 _result_by_key[_name] = _v or {}
                         for idx, step in enumerate(_steps):
@@ -1798,30 +2360,43 @@ class JourneyBuilderService:
                                 or _phase_order.get(_phase_name)
                                 or "?"
                             )
-                            result = (
-                                _result_by_key.get(str(step_id).strip().lower(), {})
-                                or _result_by_key.get(str(step_name).strip().lower(), {})
-                            )
+                            result = _result_by_key.get(
+                                str(step_id).strip().lower(), {}
+                            ) or _result_by_key.get(str(step_name).strip().lower(), {})
                             s_status = result.get("status", "pending")
                             s_status = str(s_status).strip().lower()
                             if s_status in ("in_progress", "in-progress"):
                                 s_status = "running"
                             if s_status == "success":
                                 s_status = "completed"
-                            if s_status not in {"completed", "running", "pending", "failed", "skipped"}:
+                            if s_status not in {
+                                "completed",
+                                "running",
+                                "pending",
+                                "failed",
+                                "skipped",
+                            }:
                                 s_status = "pending"
 
                             if s_status == "pending" and _ctx_current_step:
                                 _cur = str(_ctx_current_step).strip().lower()
                                 _sid = str(step_id).strip().lower()
                                 _sname = str(step_name).strip().lower()
-                                if _cur == _sid or _cur == _sname or _cur.endswith(_sid) or _cur.endswith(_sname):
+                                if (
+                                    _cur == _sid
+                                    or _cur == _sname
+                                    or _cur.endswith(_sid)
+                                    or _cur.endswith(_sname)
+                                ):
                                     s_status = "running"
 
                             duration = result.get("duration_ms")
-                            icon = {"completed": "\u2705", "failed": "\u274c", "skipped": "\u23ed", "running": "\U0001f504"}.get(
-                                s_status, "\u23f3"
-                            )
+                            icon = {
+                                "completed": "\u2705",
+                                "failed": "\u274c",
+                                "skipped": "\u23ed",
+                                "running": "\U0001f504",
+                            }.get(s_status, "\u23f3")
                             timing = f" ({duration}ms)" if duration else ""
                             display_status = s_status.replace("_", " ").title()
                             _phase_label = f"Phase {_phase_num}: {_phase_name}"
@@ -1841,7 +2416,13 @@ class JourneyBuilderService:
                                 },
                             )
                             _ps["total"] = int(_ps["total"]) + 1
-                            if s_status in ("completed", "failed", "running", "pending", "skipped"):
+                            if s_status in (
+                                "completed",
+                                "failed",
+                                "running",
+                                "pending",
+                                "skipped",
+                            ):
                                 _ps[s_status] = int(_ps[s_status]) + 1
                             else:
                                 _ps["pending"] = int(_ps["pending"]) + 1
@@ -1851,7 +2432,11 @@ class JourneyBuilderService:
                             else:
                                 _pending_ids.append(step_id)
 
-                        _status_block = "\n".join(_status_lines) if _status_lines else "No step details available."
+                        _status_block = (
+                            "\n".join(_status_lines)
+                            if _status_lines
+                            else "No step details available."
+                        )
                         _phase_status_lines: list[str] = []
                         for _ph_label, _ps in _phase_stats.items():
                             _total_p = int(_ps["total"])
@@ -1925,7 +2510,11 @@ class JourneyBuilderService:
                             elif not _ctx_done_or_terminal:
                                 _ctx_pending = max(
                                     0,
-                                    _total - _completed - _failed - _skipped - _ctx_running,
+                                    _total
+                                    - _completed
+                                    - _failed
+                                    - _skipped
+                                    - _ctx_running,
                                 )
                                 _stage_msg = (
                                     f"Execution is in progress: {_completed}/{_total} completed, "
@@ -1972,29 +2561,48 @@ class JourneyBuilderService:
                                 if not isinstance(_s, dict):
                                     continue
                                 _s_id = _s.get("step_id") or _s.get("id") or ""
-                                _s_name = _s.get("name") or _s.get("step_name") or str(_s_id)
+                                _s_name = (
+                                    _s.get("name") or _s.get("step_name") or str(_s_id)
+                                )
                                 _s_phase = (
                                     _s.get("phase")
                                     or _s.get("phase_name")
                                     or _s.get("_phase_name")
                                     or "Unknown Phase"
                                 )
-                                _s_sub = _s.get("sub_phase") or _s.get("sub_phase_name") or ""
-                                _s_desc = _s.get("description") or _s.get("step_description") or ""
-                                # Match step result by step_id
-                                _s_result = (
-                                    _result_by_key.get(str(_s_id).strip().lower(), {})
-                                    or _result_by_key.get(str(_s_name).strip().lower(), {})
+                                _s_sub = (
+                                    _s.get("sub_phase")
+                                    or _s.get("sub_phase_name")
+                                    or ""
                                 )
-                                _s_status = str(_s_result.get("status", "pending")).strip().lower()
+                                _s_desc = (
+                                    _s.get("description")
+                                    or _s.get("step_description")
+                                    or ""
+                                )
+                                # Match step result by step_id
+                                _s_result = _result_by_key.get(
+                                    str(_s_id).strip().lower(), {}
+                                ) or _result_by_key.get(
+                                    str(_s_name).strip().lower(), {}
+                                )
+                                _s_status = (
+                                    str(_s_result.get("status", "pending"))
+                                    .strip()
+                                    .lower()
+                                )
                                 if _s_status == "success":
                                     _s_status = "completed"
                                 _s_output_raw = _s_result.get("output", "")
                                 # Handle output that may be a dict/list (serialize it)
                                 if isinstance(_s_output_raw, (dict, list)):
-                                    _s_output = json.dumps(_s_output_raw, indent=2, default=str)
+                                    _s_output = json.dumps(
+                                        _s_output_raw, indent=2, default=str
+                                    )
                                 else:
-                                    _s_output = str(_s_output_raw) if _s_output_raw else ""
+                                    _s_output = (
+                                        str(_s_output_raw) if _s_output_raw else ""
+                                    )
                                 _s_error = _s_result.get("error", "")
                                 if isinstance(_s_error, (dict, list)):
                                     _s_error = json.dumps(_s_error, default=str)
@@ -2002,42 +2610,68 @@ class JourneyBuilderService:
                                     _s_error = str(_s_error) if _s_error else ""
                                 _s_duration = _s_result.get("duration_ms")
 
-                                _phase_outputs.setdefault(_s_phase, []).append({
-                                    "step_id": _s_id,
-                                    "step_name": _s_name,
-                                    "sub_phase": _s_sub,
-                                    "description": _s_desc,
-                                    "status": _s_status,
-                                    "output": _s_output[:4000] if _s_output else "",
-                                    "error": _s_error or "",
-                                    "duration_ms": _s_duration,
-                                })
+                                _phase_outputs.setdefault(_s_phase, []).append(
+                                    {
+                                        "step_id": _s_id,
+                                        "step_name": _s_name,
+                                        "sub_phase": _s_sub,
+                                        "description": _s_desc,
+                                        "status": _s_status,
+                                        "output": _s_output[:4000] if _s_output else "",
+                                        "error": _s_error or "",
+                                        "duration_ms": _s_duration,
+                                    }
+                                )
 
                             # Format the context for the LLM
                             _output_context_parts = []
-                            for _ph_idx, (_ph_name, _ph_steps) in enumerate(_phase_outputs.items(), 1):
-                                _output_context_parts.append(f"\n## Phase {_ph_idx}: {_ph_name}")
+                            for _ph_idx, (_ph_name, _ph_steps) in enumerate(
+                                _phase_outputs.items(), 1
+                            ):
+                                _output_context_parts.append(
+                                    f"\n## Phase {_ph_idx}: {_ph_name}"
+                                )
                                 for _ps in _ph_steps:
                                     _output_context_parts.append(
                                         f"\n### Step: {_ps['step_name']} (ID: {_ps['step_id']})"
                                     )
                                     if _ps["sub_phase"]:
-                                        _output_context_parts.append(f"Sub-phase: {_ps['sub_phase']}")
+                                        _output_context_parts.append(
+                                            f"Sub-phase: {_ps['sub_phase']}"
+                                        )
                                     if _ps["description"]:
-                                        _output_context_parts.append(f"Description: {_ps['description']}")
-                                    _output_context_parts.append(f"Status: {_ps['status']}")
+                                        _output_context_parts.append(
+                                            f"Description: {_ps['description']}"
+                                        )
+                                    _output_context_parts.append(
+                                        f"Status: {_ps['status']}"
+                                    )
                                     if _ps["duration_ms"]:
-                                        _output_context_parts.append(f"Duration: {_ps['duration_ms']}ms")
+                                        _output_context_parts.append(
+                                            f"Duration: {_ps['duration_ms']}ms"
+                                        )
                                     if _ps["output"]:
-                                        _output_context_parts.append(f"Output:\n{_ps['output']}")
+                                        _output_context_parts.append(
+                                            f"Output:\n{_ps['output']}"
+                                        )
                                     elif _ps["error"]:
-                                        _output_context_parts.append(f"Error:\n{_ps['error']}")
+                                        _output_context_parts.append(
+                                            f"Error:\n{_ps['error']}"
+                                        )
                                     elif _ps["status"] == "pending":
-                                        _output_context_parts.append("Output: (not yet executed)")
+                                        _output_context_parts.append(
+                                            "Output: (not yet executed)"
+                                        )
                                     else:
-                                        _output_context_parts.append("Output: (no output available)")
+                                        _output_context_parts.append(
+                                            "Output: (no output available)"
+                                        )
 
-                            _output_context = "\n".join(_output_context_parts) if _output_context_parts else "No phase output data available yet."
+                            _output_context = (
+                                "\n".join(_output_context_parts)
+                                if _output_context_parts
+                                else "No phase output data available yet."
+                            )
 
                             _po_system = (
                                 "You are an AI assistant helping users understand the outputs of their "
@@ -2073,7 +2707,9 @@ class JourneyBuilderService:
                                 model=_po_model,
                                 messages=[
                                     ChatMessage(role="system", content=_po_system),
-                                    ChatMessage(role="user", content=_latest_user_text_raw),
+                                    ChatMessage(
+                                        role="user", content=_latest_user_text_raw
+                                    ),
                                 ],
                                 temperature=0.2,
                                 max_tokens=2000,
@@ -2081,15 +2717,20 @@ class JourneyBuilderService:
                             )
                             try:
                                 from core.mcp_connector import MCPConnector as _MCPConn
+
                                 _po_connector = _MCPConn(
                                     tenant_config=tenant_config,
                                     include_mcp_tools=False,
                                 )
-                                _po_resp = await _po_connector.chat_completion(_po_request)
+                                _po_resp = await _po_connector.chat_completion(
+                                    _po_request
+                                )
                                 _po_full_reply = ""
                                 _po_chunks = 1
                                 if _po_resp and _po_resp.choices:
-                                    _po_full_reply = _po_resp.choices[0].message.content or ""
+                                    _po_full_reply = (
+                                        _po_resp.choices[0].message.content or ""
+                                    )
                                 if not _po_full_reply:
                                     _po_full_reply = (
                                         "I couldn't find specific output data for your query. "
@@ -2097,12 +2738,18 @@ class JourneyBuilderService:
                                     )
                                 yield f"data: {json.dumps({'type': 'content', 'content': _po_full_reply})}\n\n"
                             except Exception as _po_err:
-                                logger.error("[MID_CONV] Phase output query LLM error: %s", _po_err, exc_info=True)
+                                logger.error(
+                                    "[MID_CONV] Phase output query LLM error: %s",
+                                    _po_err,
+                                    exc_info=True,
+                                )
                                 _po_full_reply = "Sorry, I encountered an error while retrieving the phase output data. Please try again."
                                 yield f"data: {json.dumps({'type': 'content', 'content': _po_full_reply})}\n\n"
                                 _po_chunks = 1
 
-                            yield _mc_emitter.thinking_completed(message="Phase Output Retrieved")
+                            yield _mc_emitter.thinking_completed(
+                                message="Phase Output Retrieved"
+                            )
                             yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='phase_output_query', task_response='phase_output', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=_po_chunks, total_characters=len(_po_full_reply)))}\n\n"
                             yield "data: [DONE]\n\n"
                             return
@@ -2119,10 +2766,16 @@ class JourneyBuilderService:
                                 return
 
                             if _affirmative_confirmation:
-                                yield _mc_emitter.thinking_started(message="Fetching Execution Status")
+                                yield _mc_emitter.thinking_started(
+                                    message="Fetching Execution Status"
+                                )
                                 _ctx_pending_now = max(
                                     0,
-                                    _total - _completed - _failed - _skipped - _ctx_running,
+                                    _total
+                                    - _completed
+                                    - _failed
+                                    - _skipped
+                                    - _ctx_running,
                                 )
                                 _yes_reply = (
                                     "Proceeding with PPT generation using available execution data.\n\n"
@@ -2138,22 +2791,39 @@ class JourneyBuilderService:
                                 for _ppt_s in _steps:
                                     if not isinstance(_ppt_s, dict):
                                         continue
-                                    _ppt_sid = _ppt_s.get("step_id") or _ppt_s.get("id") or ""
-                                    _ppt_sname = _ppt_s.get("name") or _ppt_s.get("step_name") or str(_ppt_sid)
-                                    _ppt_sphase = _ppt_s.get("phase") or _ppt_s.get("phase_name") or "Unknown Phase"
-                                    _ppt_result = (
-                                        _result_by_key.get(str(_ppt_sid).strip().lower(), {})
-                                        or _result_by_key.get(str(_ppt_sname).strip().lower(), {})
+                                    _ppt_sid = (
+                                        _ppt_s.get("step_id") or _ppt_s.get("id") or ""
                                     )
-                                    _ppt_exec_context.append({
-                                        "step_id": _ppt_sid,
-                                        "step_name": _ppt_sname,
-                                        "phase": _ppt_sphase,
-                                        "status": _ppt_result.get("status", "pending"),
-                                        "output": _ppt_result.get("output", ""),
-                                        "error": _ppt_result.get("error", ""),
-                                        "duration_ms": _ppt_result.get("duration_ms"),
-                                    })
+                                    _ppt_sname = (
+                                        _ppt_s.get("name")
+                                        or _ppt_s.get("step_name")
+                                        or str(_ppt_sid)
+                                    )
+                                    _ppt_sphase = (
+                                        _ppt_s.get("phase")
+                                        or _ppt_s.get("phase_name")
+                                        or "Unknown Phase"
+                                    )
+                                    _ppt_result = _result_by_key.get(
+                                        str(_ppt_sid).strip().lower(), {}
+                                    ) or _result_by_key.get(
+                                        str(_ppt_sname).strip().lower(), {}
+                                    )
+                                    _ppt_exec_context.append(
+                                        {
+                                            "step_id": _ppt_sid,
+                                            "step_name": _ppt_sname,
+                                            "phase": _ppt_sphase,
+                                            "status": _ppt_result.get(
+                                                "status", "pending"
+                                            ),
+                                            "output": _ppt_result.get("output", ""),
+                                            "error": _ppt_result.get("error", ""),
+                                            "duration_ms": _ppt_result.get(
+                                                "duration_ms"
+                                            ),
+                                        }
+                                    )
                                 _ppt_meta = {
                                     "type": "mid_journey_ppt_offer",
                                     "action": "generate",
@@ -2168,7 +2838,9 @@ class JourneyBuilderService:
                                 }
                                 yield f"data: {json.dumps({'type': 'content', 'content': _yes_reply})}\n\n"
                                 yield f"data: {json.dumps(_ppt_meta)}\n\n"
-                                yield _mc_emitter.thinking_completed(message="PPT Generation Started")
+                                yield _mc_emitter.thinking_completed(
+                                    message="PPT Generation Started"
+                                )
                                 yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='generate_ppt', task_response='ppt', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(_yes_reply), completed_steps=_completed_ids, pending_steps=_pending_ids))}\n\n"
                                 yield "data: [DONE]\n\n"
                                 return
@@ -2248,22 +2920,41 @@ class JourneyBuilderService:
                                 for _ppt_s2 in _steps:
                                     if not isinstance(_ppt_s2, dict):
                                         continue
-                                    _ppt_sid2 = _ppt_s2.get("step_id") or _ppt_s2.get("id") or ""
-                                    _ppt_sname2 = _ppt_s2.get("name") or _ppt_s2.get("step_name") or str(_ppt_sid2)
-                                    _ppt_sphase2 = _ppt_s2.get("phase") or _ppt_s2.get("phase_name") or "Unknown Phase"
-                                    _ppt_result2 = (
-                                        _result_by_key.get(str(_ppt_sid2).strip().lower(), {})
-                                        or _result_by_key.get(str(_ppt_sname2).strip().lower(), {})
+                                    _ppt_sid2 = (
+                                        _ppt_s2.get("step_id")
+                                        or _ppt_s2.get("id")
+                                        or ""
                                     )
-                                    _ppt_exec_context2.append({
-                                        "step_id": _ppt_sid2,
-                                        "step_name": _ppt_sname2,
-                                        "phase": _ppt_sphase2,
-                                        "status": _ppt_result2.get("status", "pending"),
-                                        "output": _ppt_result2.get("output", ""),
-                                        "error": _ppt_result2.get("error", ""),
-                                        "duration_ms": _ppt_result2.get("duration_ms"),
-                                    })
+                                    _ppt_sname2 = (
+                                        _ppt_s2.get("name")
+                                        or _ppt_s2.get("step_name")
+                                        or str(_ppt_sid2)
+                                    )
+                                    _ppt_sphase2 = (
+                                        _ppt_s2.get("phase")
+                                        or _ppt_s2.get("phase_name")
+                                        or "Unknown Phase"
+                                    )
+                                    _ppt_result2 = _result_by_key.get(
+                                        str(_ppt_sid2).strip().lower(), {}
+                                    ) or _result_by_key.get(
+                                        str(_ppt_sname2).strip().lower(), {}
+                                    )
+                                    _ppt_exec_context2.append(
+                                        {
+                                            "step_id": _ppt_sid2,
+                                            "step_name": _ppt_sname2,
+                                            "phase": _ppt_sphase2,
+                                            "status": _ppt_result2.get(
+                                                "status", "pending"
+                                            ),
+                                            "output": _ppt_result2.get("output", ""),
+                                            "error": _ppt_result2.get("error", ""),
+                                            "duration_ms": _ppt_result2.get(
+                                                "duration_ms"
+                                            ),
+                                        }
+                                    )
                                 # AC-06: Emit metadata so frontend triggers PPT generation
                                 _ppt_meta = {
                                     "type": "mid_journey_ppt_offer",
@@ -2279,7 +2970,9 @@ class JourneyBuilderService:
                                 }
                                 yield f"data: {json.dumps({'type': 'content', 'content': reply})}\n\n"
                                 yield f"data: {json.dumps(_ppt_meta)}\n\n"
-                                yield _mc_emitter.thinking_completed(message="PPT Generation Started")
+                                yield _mc_emitter.thinking_completed(
+                                    message="PPT Generation Started"
+                                )
                                 yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='generate_ppt', task_response='ppt', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(reply), completed_steps=_completed_ids, pending_steps=_pending_ids))}\n\n"
                                 yield "data: [DONE]\n\n"
                                 return
@@ -3582,8 +4275,10 @@ class JourneyBuilderService:
                 # and _inject_passthrough_prompt will load the journey builder
                 # skill regardless.
                 if not getattr(request, "active_skill", None):
-                    _detected_skill = await self._doc_processor.detect_skill_for_request(
-                        request, tenant_config
+                    _detected_skill = (
+                        await self._doc_processor.detect_skill_for_request(
+                            request, tenant_config
+                        )
                     )
                     if _detected_skill:
                         if _journey_phase == JourneyPhase.CONTEXT_GATHERING:
@@ -4209,13 +4904,12 @@ class JourneyBuilderService:
                 _has_context_form = (
                     self._extract_context_gathering(
                         _full_content,
-                        suppress_repo_questions=getattr(
-                            request, "active_skill", None
-                        ) == "itsm_engineering",
-                        suppress_system_questions=getattr(
-                            request, "active_skill", None
-                        ) == "itsm_engineering",
-                    ) is not None
+                        suppress_repo_questions=getattr(request, "active_skill", None)
+                        == "itsm_engineering",
+                        suppress_system_questions=getattr(request, "active_skill", None)
+                        == "itsm_engineering",
+                    )
+                    is not None
                 )
                 # For pre-synthesized plan rescue (LLM stream failure), treat
                 # the rescued plan as a valid draft even without a context form.
@@ -5277,9 +5971,7 @@ class JourneyBuilderService:
         for msg in reversed(request.messages):
             if msg.role == "user" and msg.content:
                 last_user_text = (
-                    msg.content
-                    if isinstance(msg.content, str)
-                    else str(msg.content)
+                    msg.content if isinstance(msg.content, str) else str(msg.content)
                 ).strip()
                 break
 
@@ -5293,40 +5985,40 @@ class JourneyBuilderService:
                 "Your job is to detect if the user is SWITCHING CONTEXT to ask a "
                 "completely unrelated general question, or if they are continuing "
                 "in the current journey mode.\n\n"
-                "DEFAULT BEHAVIOUR: Stay in journey mode (return \"journey\"). "
-                "Only return \"general\" when the user is CLEARLY switching context "
+                'DEFAULT BEHAVIOUR: Stay in journey mode (return "journey"). '
+                'Only return "general" when the user is CLEARLY switching context '
                 "to an unrelated topic.\n\n"
                 "You will also see the assistant's last message for context. "
                 "If the assistant asked a question or presented a form, the user's "
                 "reply is almost always a continuation of the journey — even if "
                 "it sounds like a general statement.\n\n"
-                "STAY IN JOURNEY (return \"journey\") — no context switch:\n"
+                'STAY IN JOURNEY (return "journey") — no context switch:\n'
                 "- ANY response that relates to the assistant's last question or form\n"
                 "- User providing answers, context, requirements, preferences, or details\n"
                 "- Statements describing needs, scope, or expectations for the project\n"
                 "- Questions about journey steps, phases, execution status or output\n"
                 "- Requests to generate PPT, Word documents, presentations\n"
                 "- Plan modifications, approvals, rejections, re-planning\n"
-                "- Short confirmations like \"yes\", \"no\", \"approve\", \"looks good\"\n"
+                '- Short confirmations like "yes", "no", "approve", "looks good"\n'
                 "- Requests to BUILD, CREATE, MIGRATE, PLAN, or START something\n"
                 "- Incident resolution requests\n\n"
-                "CONTEXT SWITCH (return \"general\") — user is breaking away:\n"
+                'CONTEXT SWITCH (return "general") — user is breaking away:\n'
                 "- A question completely unrelated to the assistant's last message "
-                "AND unrelated to the journey (e.g. \"what is Kubernetes?\", "
-                "\"show me React training videos\")\n"
+                'AND unrelated to the journey (e.g. "what is Kubernetes?", '
+                '"show me React training videos")\n'
                 "- Enterprise knowledge queries with NO connection to the current workflow\n"
                 "- The user is explicitly asking for information on a different topic\n\n"
                 "RULES:\n"
                 "- Return ONLY valid JSON, no markdown fences, no extra text.\n"
-                "- Default is \"journey\" — only switch when you are CONFIDENT "
+                '- Default is "journey" — only switch when you are CONFIDENT '
                 "the user is changing topics entirely.\n"
-                "- If uncertain, ALWAYS return \"journey\".\n"
-                "- Short/ambiguous messages are \"journey\".\n"
+                '- If uncertain, ALWAYS return "journey".\n'
+                '- Short/ambiguous messages are "journey".\n'
                 "- Statements about requirements (support, maintenance, timelines, "
-                "scope, etc.) are \"journey\" — the user is providing input.\n\n"
+                'scope, etc.) are "journey" — the user is providing input.\n\n'
                 "OUTPUT FORMAT (exactly one of):\n"
-                "{\"intent\": \"journey\"}\n"
-                "{\"intent\": \"general\"}"
+                '{"intent": "journey"}\n'
+                '{"intent": "general"}'
             )
 
             # When a form is active, append extra instructions making the
@@ -5353,42 +6045,42 @@ class JourneyBuilderService:
                 "Determine if the user's message is a request to BUILD or CREATE "
                 "a new journey/migration/transformation, or if it is a GENERAL "
                 "KNOWLEDGE question that should be answered from enterprise memory.\n\n"
-                "JOURNEY-BUILDING (return \"journey\"):\n"
+                'JOURNEY-BUILDING (return "journey"):\n'
                 "- Requests to build, create, plan, analyze, strategize, or execute a project/journey/transformation\n"
-                "- \"I want to migrate angular to react\"\n"
-                "- \"Build me a cloud migration journey\"\n"
-                "- \"Create a modernization plan for our Java app\"\n"
-                "- \"Help me plan a data center move\"\n"
+                '- "I want to migrate angular to react"\n'
+                '- "Build me a cloud migration journey"\n'
+                '- "Create a modernization plan for our Java app"\n'
+                '- "Help me plan a data center move"\n'
                 "- Requests involving phases, steps, execution, journey planning\n"
-                "- Incident resolution requests (\"resolve INC12345\")\n"
+                '- Incident resolution requests ("resolve INC12345")\n'
                 "- Messages providing business context/data followed by an action request "
-                "(\"analyze\", \"come up with\", \"create a project\", \"design a strategy\")\n"
+                '("analyze", "come up with", "create a project", "design a strategy")\n'
                 "- Long messages with detailed requirements or problem statements that expect a plan or solution\n\n"
-                "GENERAL / KNOWLEDGE (return \"general\"):\n"
+                'GENERAL / KNOWLEDGE (return "general"):\n'
                 "- PURE information-seeking questions with NO action request\n"
-                "- \"Tell me about life insurance products in Accenture\"\n"
-                "- \"What are the best practices for React testing?\"\n"
-                "- \"Show me training videos for Angular\"\n"
+                '- "Tell me about life insurance products in Accenture"\n'
+                '- "What are the best practices for React testing?"\n'
+                '- "Show me training videos for Angular"\n'
                 "- Enterprise knowledge queries (products, solutions, assets, offerings)\n"
                 "- Industry-specific questions (insurance, banking, healthcare solutions)\n"
                 "- Questions about SOPs, policies, documentation, case studies\n"
-                "- \"What is our cloud strategy?\"\n"
+                '- "What is our cloud strategy?"\n'
                 "- Technology comparison or explanation questions\n"
-                "- Greetings like \"hi\", \"hello\" (these are general/conversational)\n\n"
+                '- Greetings like "hi", "hello" (these are general/conversational)\n\n'
                 "RULES:\n"
                 "- Return ONLY valid JSON, no markdown fences, no extra text.\n"
                 "- If the message contains business context AND requests an action "
-                "(analyze, create, build, come up with, design, plan, assess), it is \"journey\".\n"
+                '(analyze, create, build, come up with, design, plan, assess), it is "journey".\n'
                 "- If the user is ONLY asking a QUESTION with no action expected "
-                "(what is/tell me/show me/explain), it is \"general\".\n"
-                "- If uncertain, return \"journey\" (conservative).\n\n"
+                '(what is/tell me/show me/explain), it is "general".\n'
+                '- If uncertain, return "journey" (conservative).\n\n'
                 "OUTPUT FORMAT (exactly one of):\n"
-                "{\"intent\": \"journey\"}\n"
-                "{\"intent\": \"general\"}"
+                '{"intent": "journey"}\n'
+                '{"intent": "general"}'
             )
 
-        classifier_model = (
-            os.getenv("CLASSIFIER_MODEL") or os.getenv("CHAT_MODEL", "auto")
+        classifier_model = os.getenv("CLASSIFIER_MODEL") or os.getenv(
+            "CHAT_MODEL", "auto"
         )
 
         # When an active workflow exists, include the last assistant message
@@ -5405,8 +6097,7 @@ class JourneyBuilderService:
             for _m in reversed(request.messages):
                 if _m.role == "assistant" and _m.content:
                     _candidate = (
-                        _m.content if isinstance(_m.content, str)
-                        else str(_m.content)
+                        _m.content if isinstance(_m.content, str) else str(_m.content)
                     )
                     # Prefer journey-builder messages (have ```json blocks)
                     if "```" in _candidate and "json" in _candidate.lower():
@@ -5549,12 +6240,16 @@ class JourneyBuilderService:
         return self._plan_parser.try_extract_plan_steps(content)
 
     def _extract_context_gathering(
-        self, content: str, *, suppress_repo_questions: bool = False,
+        self,
+        content: str,
+        *,
+        suppress_repo_questions: bool = False,
         suppress_system_questions: bool = False,
     ) -> dict | None:
         """Extract CONTEXT_GATHERING form metadata from LLM response content."""
         return self._form_extractor.extract_context_gathering(
-            content, suppress_repo_questions=suppress_repo_questions,
+            content,
+            suppress_repo_questions=suppress_repo_questions,
             suppress_system_questions=suppress_system_questions,
         )
 
@@ -6110,7 +6805,8 @@ class JourneyBuilderService:
             _suppress_repo = active_skill == "itsm_engineering"
             _suppress_system = active_skill == "itsm_engineering"
             context_gathering_event = self._extract_context_gathering(
-                content, suppress_repo_questions=_suppress_repo,
+                content,
+                suppress_repo_questions=_suppress_repo,
                 suppress_system_questions=_suppress_system,
             )
             if context_gathering_event:

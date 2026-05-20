@@ -129,11 +129,22 @@ class DocumentProcessor:
         {
             "name": "itsm_engineering",
             "description": (
-                "ITSM / Incident Management skill. Use when the user wants to "
-                "resolve, fix, investigate, or remediate a ServiceNow incident, "
-                "ITSM ticket, production bug, outage, Jira issue, or any "
-                "IT service management task. Also covers change requests, "
-                "hotfixes, severity/priority-based issues, and code fixes for tickets."
+                "ITSM / Incident Management JOURNEY CREATION skill. "
+                "This is a JOURNEY-ONLY skill — it builds a remediation "
+                "workflow for a specific production issue. It does NOT "
+                "answer questions, list data, or report on tickets. "
+                "Use ONLY when the user is explicitly requesting an ACTION "
+                "to be taken: FIX, RESOLVE, ADDRESS, REMEDIATE, TRIAGE, "
+                "INVESTIGATE, or IMPLEMENT a hotfix/change for a specific "
+                "ServiceNow incident, ITSM ticket, production bug, outage, "
+                "or Jira issue. "
+                "Required signals: an action verb (fix / resolve / address / "
+                "remediate / triage / investigate / implement hotfix) combined "
+                "with a concrete incident or ticket reference. "
+                "Examples that DO match: 'fix the SEV-1 incident', "
+                "'resolve ticket INC123', 'implement a hotfix for the outage', "
+                "'address the production bug', 'remediate the ServiceNow "
+                "incident'."
             ),
             "pinned_agent": "itsm-orchestrator-001",
         },
@@ -185,6 +196,14 @@ class DocumentProcessor:
     def _keyword_skill_match(self, text: str) -> str | None:
         """Return a deterministic skill match only for ITSM (high-signal).
 
+        ITSM is a journey-creation flow only. Match exclusively on action
+        phrases that combine a remediation verb (fix/resolve/address/
+        remediate/triage/investigate/implement-hotfix) with a ticket or
+        incident target. Bare nouns ("ticket", "incident", "servicenow",
+        "jira", "outage") are intentionally NOT matched here because they
+        also appear in ask-mode questions like "provide details of the
+        tickets..." or "how many incidents...".
+
         Journey building skills (ump/nond) are routed non-deterministically
         via the LLM classifier to allow flexible intent interpretation.
         """
@@ -192,40 +211,112 @@ class DocumentProcessor:
         if not _t:
             return None
 
-        itsm_keywords = (
-            "itsm",
-            "incident",
-            "servicenow",
-            "ticket",
-            "jira",
-            "sev-",
-            "outage",
-            "hotfix",
+        itsm_action_phrases = (
+            "fix incident", "fix the incident",
+            "fix ticket", "fix the ticket",
+            "fix servicenow", "fix the servicenow",
+            "fix jira", "fix the jira",
+            "fix outage", "fix the outage",
+            "fix production bug", "fix the production bug",
+            "resolve incident", "resolve the incident",
+            "resolve ticket", "resolve the ticket",
+            "resolve servicenow", "resolve the servicenow",
+            "resolve jira", "resolve the jira",
+            "resolve outage", "resolve the outage",
+            "address incident", "address the incident",
+            "address ticket", "address the ticket",
+            "address outage", "address the outage",
+            "remediate incident", "remediate the incident",
+            "remediate ticket", "remediate the ticket",
+            "remediate outage", "remediate the outage",
+            "triage incident", "triage the incident",
+            "triage ticket", "triage the ticket",
+            "investigate incident", "investigate the incident",
+            "investigate ticket", "investigate the ticket",
+            "investigate outage", "investigate the outage",
+            "implement hotfix", "deploy hotfix", "apply hotfix",
+            "implement a hotfix", "deploy a hotfix", "apply a hotfix",
+            "sev-1", "sev-2", "sev-3",
+            "sev1 incident", "sev2 incident", "sev3 incident",
+            "p1 incident", "p2 incident", "p3 incident",
         )
 
-        if any(k in _t for k in itsm_keywords):
+        if any(p in _t for p in itsm_action_phrases):
             return "itsm_engineering"
         return None
+
+    @staticmethod
+    def _is_prompt_routing_enabled() -> bool:
+        """Whether prompt-based skill auto-classification is allowed.
+
+        Controlled by ``ENABLE_PROMPT_BASED_ROUTING`` env var (default
+        ``true`` to preserve legacy behavior). When ``false``, the
+        backend never runs the keyword or LLM classifier — it only
+        respects the explicit client-supplied flags ``ask_mode`` /
+        ``itsm_mode`` / pre-set ``active_skill``, and falls back to the
+        ``SKILL_SET`` env var for everything else.
+        """
+        return os.getenv(
+            "ENABLE_PROMPT_BASED_ROUTING", "true"
+        ).strip().lower() in ("true", "1", "yes", "on")
 
     async def detect_skill_for_request(
         self,
         request: ChatCompletionRequest,
         tenant_config: "TenantConfig",
     ) -> str | None:
-        """Use LLM to detect which specialized skill should handle this request.
+        """Determine which specialized skill should handle this request.
 
-        Checks ``request.active_skill`` first (set by conversation builder
-        for ticket_resolve). If not pre-set, calls the classifier LLM with
-        the skill registry descriptions.
+        Resolution order (single source of truth for skill routing):
+
+        1. ``request.active_skill`` (pre-set by an upstream caller — e.g.
+           the journey builder pinned ``itsm_engineering`` when
+           ``itsm_mode=True``) — honored unconditionally.
+        2. ``request.ask_mode`` — returns ``"ask_mode"`` so the
+           ``ask_mode.md`` system prompt is loaded.
+        3. ``request.itsm_mode`` — returns ``"itsm_engineering"``.
+        4. If ``ENABLE_PROMPT_BASED_ROUTING=false``, return ``None`` so
+           ``inject_passthrough_prompt`` falls back to the ``SKILL_SET``
+           env-configured journey builder skill.
+        5. Otherwise, run the keyword fast-path + LLM classifier.
 
         Returns:
-            Skill name (e.g. ``"itsm_engineering"``) or ``None`` for default.
+            Skill name (e.g. ``"itsm_engineering"`` or ``"ask_mode"``) or
+            ``None`` for the default journey builder fallback.
         """
-        # If already set (e.g. by conversation builder), skip LLM call
+        # 1. Pre-set active_skill wins.
         pre_set = getattr(request, "active_skill", None)
         if pre_set:
-            logger.info("[SKILL_ROUTING] Skill already set: %s — skipping LLM detection", pre_set)
+            logger.info(
+                "[SKILL_ROUTING] Skill already set: %s — skipping detection",
+                pre_set,
+            )
             return pre_set
+
+        # 2. Explicit ask_mode flag — load ask_mode.md regardless of toggle.
+        if getattr(request, "ask_mode", False):
+            logger.info(
+                "[SKILL_ROUTING] Client supplied ask_mode=True — pinning skill='ask_mode'"
+            )
+            return "ask_mode"
+
+        # 3. Explicit itsm_mode flag — load itsm_engineering.md.
+        if getattr(request, "itsm_mode", False):
+            logger.info(
+                "[SKILL_ROUTING] Client supplied itsm_mode=True — pinning skill='itsm_engineering'"
+            )
+            return "itsm_engineering"
+
+        # 4. Prompt-based routing toggle — production-stable mode skips
+        #    the keyword + LLM classifier entirely so an "ask"-style query
+        #    can never be auto-promoted to a journey skill (and vice versa).
+        if not self._is_prompt_routing_enabled():
+            logger.info(
+                "[SKILL_ROUTING] ENABLE_PROMPT_BASED_ROUTING=false — "
+                "no explicit mode flag set; falling back to SKILL_SET=%s",
+                os.getenv("SKILL_SET", "nond_journey_builder"),
+            )
+            return None
 
         if not self._SKILL_REGISTRY:
             return None

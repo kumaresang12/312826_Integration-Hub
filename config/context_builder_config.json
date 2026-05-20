@@ -35,11 +35,31 @@
       "name": "arc",
       "enabled": true,
       "askMode": true,
-      "priority": 1,
+      "eventSource": "ARC",
+      "priority": 2,
       "enterprise_memory": {
         "base_url": "${DOCUMENT_API_BASE_URL}",
         "tenant_id": "emtenant1",
         "classification_context": "arc",
+        "language": "en",
+        "auth_audience": "${TOKEN_EXCHANGE_AUDIENCES}",
+        "similarity_percentage": "${ASK_MODE_MIN_SIMILARITY}",
+        "chunk_limit": 20,
+        "timeout": 60,
+        "arc_retrieval": true
+      }
+    },
+    {
+      "name": "sap_delivery",
+      "enabled": true,
+      "askMode": true,
+      "eventSource": "SAP",
+      "priority": 1,
+      "skill": "ask_sap",
+      "enterprise_memory": {
+        "base_url": "${DOCUMENT_API_BASE_URL}",
+        "tenant_id": "emtenant1",
+        "classification_context": "mmd",
         "language": "en",
         "auth_audience": "${TOKEN_EXCHANGE_AUDIENCES}",
         "similarity_percentage": 15,
