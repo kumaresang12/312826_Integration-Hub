@@ -1666,6 +1666,12 @@
       border: 1px solid rgba(16, 185, 129, 0.3);
     }
 
+    .chat-mode-indicator.itsm {
+      background: rgba(245, 158, 11, 0.15);
+      color: #fbbf24;
+      border: 1px solid rgba(245, 158, 11, 0.3);
+    }
+
     [data-theme='light'] .chat-mode-indicator.agent {
       background: rgba(124, 58, 237, 0.1);
       color: #7c3aed;
@@ -1674,6 +1680,11 @@
     [data-theme='light'] .chat-mode-indicator.ask {
       background: rgba(16, 185, 129, 0.1);
       color: #059669;
+    }
+
+    [data-theme='light'] .chat-mode-indicator.itsm {
+      background: rgba(245, 158, 11, 0.1);
+      color: #d97706;
     }
 
     .debug-panel {
@@ -2929,6 +2940,9 @@
               <button type="button" class="mode-btn" data-mode="ask" onclick="setChatMode('ask')">
                 💬 Ask
               </button>
+              <button type="button" class="mode-btn" data-mode="itsm" onclick="setChatMode('itsm')">
+                🔧 ITSM
+              </button>
             </div>
           </label>
 
@@ -3125,8 +3139,8 @@
       });
 
       // Mode label helpers
-      const modeLabels = { agent: 'Agent Mode', ask: 'Ask Mode' };
-      const modeBadgeLabels = { agent: 'Agent', ask: 'Ask' };
+      const modeLabels = { agent: 'Agent Mode', ask: 'Ask Mode', itsm: 'ITSM Mode' };
+      const modeBadgeLabels = { agent: 'Agent', ask: 'Ask', itsm: 'ITSM' };
 
       // Update badge in welcome area
       const badge = document.getElementById('chat-mode-badge');
@@ -7371,7 +7385,7 @@ ${toolOutput}
       log(`Tenant ID: ${tenantId}`, 'data');
       log(`Chat ID: ${chatId}`, 'data');
       log(`Journey Builder Mode: ${journeyBuilderMode}`, 'data');
-      log(`Chat Mode: ${chatMode} (ask_mode=${chatMode === 'ask'})`, 'data');
+      log(`Chat Mode: ${chatMode} (ask_mode=${chatMode === 'ask'}, itsm_mode=${chatMode === 'itsm'})`, 'data');
       if (selectedModel) log(`Model: ${selectedModel}`, 'data');
       log(`Sending ${conversationHistory.length} messages (full history)`, 'event');
 
@@ -7386,6 +7400,7 @@ ${toolOutput}
           journey_builder_mode: journeyBuilderMode,
           planning_mode: true,
           ask_mode: chatMode === 'ask',
+          itsm_mode: chatMode === 'itsm',
           workflow_id: window.currentExecutionWorkflowId || window.currentPlanningWorkflowId || undefined,
         };
 
