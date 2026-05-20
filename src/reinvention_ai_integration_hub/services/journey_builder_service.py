@@ -610,12 +610,33 @@ class JourneyBuilderService:
                             )
                         DocumentProcessor.inject_journey_context(request, _chat_doc_ctx)
 
-            # Detect skill via LLM and inject system prompt
+            # Honor explicit client-supplied mode flags BEFORE skill
+            # detection so non-streaming ask_mode / itsm_mode requests
+            # land on the correct skill file (ask_mode.md / itsm_engineering.md)
+            # even when prompt-based routing is disabled.
+            if (
+                getattr(request, "itsm_mode", False)
+                and not getattr(request, "active_skill", None)
+            ):
+                try:
+                    request.active_skill = "itsm_engineering"
+                    logger.info(
+                        "[SKILL_ROUTING] [non-stream] itsm_mode=True — "
+                        "pinning active_skill='itsm_engineering'"
+                    )
+                except Exception:
+                    pass
+
+            # Detect skill (honors ask_mode / itsm_mode / env toggle internally)
+            # and inject system prompt.
             await self._detect_and_inject_prompt(request, tenant_config)
 
             logger.info(
                 f"Chat completion for tenant: {tenant_id}, model: {request.model}, "
-                f"agentic_mode: {request.agentic_mode}, txn: {transaction_id}, "
+                f"agentic_mode: {request.agentic_mode}, ask_mode: {getattr(request, 'ask_mode', False)}, "
+                f"itsm_mode: {getattr(request, 'itsm_mode', False)}, "
+                f"active_skill: {getattr(request, 'active_skill', None)}, "
+                f"txn: {transaction_id}, "
                 f"documents: {len(request.documents) if request.documents else 0}"
             )
 
