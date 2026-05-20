@@ -16,7 +16,6 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-
 # ---------------------------------------------------------------------------
 # Journey phase enum — determines when context retrieval fires
 # ---------------------------------------------------------------------------
@@ -165,6 +164,15 @@ class ContextSourceConfig(BaseModel):
             "Skill file name (without .md) to use as system prompt when this "
             "source returns context in ask mode. E.g. 'ask_sap'. "
             "If None, falls back to the default ask_mode.md skill."
+        ),
+    )
+    event_source: str | None = Field(
+        default=None,
+        alias="eventSource",
+        description=(
+            "Label to emit in the journey_source SSE event when this source "
+            "provides context. E.g. 'SAP', 'ARC'. "
+            "If None, falls back to 'ARC' for backward compatibility."
         ),
     )
     enterprise_memory: EnterpriseMemorySourceConfig
@@ -427,3 +435,6 @@ class AskModeResult(BaseModel):
     # Skill file name resolved from the source config that returned context.
     # Used by the caller to swap the system prompt for per-collection formatting.
     resolved_skill: str | None = None
+    # Event source label resolved from the source config (e.g. 'SAP', 'ARC').
+    # Used by the caller to emit the correct eventSource in the journey_source SSE event.
+    resolved_event_source: str | None = None

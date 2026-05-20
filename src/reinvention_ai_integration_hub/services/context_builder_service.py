@@ -129,7 +129,8 @@ def detect_journey_phase(
 
     Decision tree (evaluated top-to-bottom, first match wins):
       1. ``replan_mode`` is True → REPLAN
-      2. Last assistant message contains a context-gathering form → CONTEXT_GATHERING
+      2. Most recent journey-builder assistant message (skipping any ask-mode
+         replies) contains a context-gathering form → CONTEXT_GATHERING
       3. No plan exists yet (workflow is None or has no plan) → INDICATIVE_JOURNEY
          (covers both the first turn and a follow-up after a greeting-only turn)
       4. Workflow has a plan → REFINED_JOURNEY
@@ -157,17 +158,22 @@ def detect_journey_phase(
     # never stored in Workflow.plan until refinement/approval).  Without
     # this ordering, every context-gathering turn would be misclassified
     # as INDICATIVE_JOURNEY, triggering redundant Method One retrieval.
+    #
+    # The user can switch to ask-mode at any point during a journey and
+    # have multiple ask-mode exchanges.  When they switch back, the last
+    # N assistant messages may all be ask-mode replies (no json blocks).
+    # We scan backward through assistant messages, skipping ask-mode
+    # responses (identified by having zero ```json blocks), until we find
+    # the most recent journey-builder response.  If THAT response has a
+    # context form, the journey is still in context-gathering phase.
     if messages:
-        last_assistant = _get_last_assistant_content(messages)
-        _has_form = last_assistant and _has_context_gathering_form(last_assistant)
-        logger.debug(
-            "[PHASE_DETECT] last_assistant_len=%d, has_context_form=%s",
-            len(last_assistant) if last_assistant else 0,
-            _has_form,
-        )
-        if _has_form:
+        _last_journey_builder_msg = _get_last_journey_builder_assistant(messages)
+        if _last_journey_builder_msg and _has_context_gathering_form(
+            _last_journey_builder_msg
+        ):
             logger.info(
-                "[PHASE_DETECT] → CONTEXT_GATHERING (assistant has context form)"
+                "[PHASE_DETECT] → CONTEXT_GATHERING "
+                "(latest journey-builder assistant has context form)"
             )
             return JourneyPhase.CONTEXT_GATHERING
 
@@ -209,18 +215,35 @@ def detect_journey_phase(
     return JourneyPhase.CONTEXT_GATHERING
 
 
-def _get_last_assistant_content(messages: list[ChatMessage]) -> str | None:
-    """Return the text content of the most recent assistant message."""
+def _get_last_journey_builder_assistant(messages: list[ChatMessage]) -> str | None:
+    """Return the content of the most recent journey-builder assistant message.
+
+    Journey-builder responses always contain ```json code blocks (plan steps
+    or context-gathering forms).  Ask-mode responses never do.  This function
+    scans backward through assistant messages, skipping any that lack json
+    blocks (ask-mode replies), and returns the first one that has json blocks.
+
+    This allows the phase detector to "see through" any number of interleaved
+    ask-mode exchanges to find the actual journey state.
+    """
     for msg in reversed(messages):
-        if msg.role == "assistant" and msg.content:
-            if isinstance(msg.content, str):
-                return msg.content
-            if isinstance(msg.content, list):
-                return " ".join(
-                    block.get("text", "")
-                    for block in msg.content
-                    if isinstance(block, dict)
-                )
+        if msg.role != "assistant" or not msg.content:
+            continue
+        content = (
+            msg.content
+            if isinstance(msg.content, str)
+            else " ".join(
+                block.get("text", "")
+                for block in msg.content
+                if isinstance(block, dict)
+            )
+        )
+        # Journey-builder messages always have ```json blocks
+        if re.search(r"```\s*json", content, re.IGNORECASE):
+            return content
+        # Legacy XML-based context forms (no json block but has <metadata>)
+        if "<metadata>" in content and "CONTEXT_GATHERING" in content:
+            return content
     return None
 
 
@@ -531,6 +554,7 @@ class ContextBuilderService:
         transaction_id: str | None = None,
         product_caller: str | None = None,
         tenant_config: Optional["TenantConfig"] = None,
+        exclude_sources: list[str] | None = None,
     ) -> AskModeResult:
         """Retrieve context from ask-mode sources for simple Q&A.
 
@@ -547,6 +571,13 @@ class ContextBuilderService:
             return AskModeResult()
 
         sources = self._config.ask_mode_sources()
+        if exclude_sources:
+            sources = [s for s in sources if s.name not in exclude_sources]
+            logger.info(
+                "[ASK_MODE] Excluded sources %s — remaining: %s",
+                exclude_sources,
+                [s.name for s in sources],
+            )
         if not sources:
             logger.info("[ASK_MODE] No ask-mode sources configured")
             return AskModeResult()
@@ -646,16 +677,13 @@ class ContextBuilderService:
             logger.info("[ASK_MODE] No context retrieved from any source")
             return AskModeResult(search_attempted=True)
 
-        # For Method1 sources: the synthesized llm_response IS the answer signal.
-        # A 200 response that returns chunks but no llm_response (or an
-        # llm_response indicating insufficient information) means Method1
-        # could not produce a useful answer — treat it as a knowledge gap so
-        # the caller can offer the AI-generated answer option.
+        # For sources with llm_response: check if it indicates a knowledge gap.
+        # A response that says "insufficient information" means the source
+        # could not produce a useful answer — filter it out so the caller
+        # can offer the AI-generated answer option.
         _useful_results: list[RetrievedContext] = []
         for _r in results:
-            if _r.method_one_retrieval and self._is_method1_knowledge_gap(
-                _r.llm_response
-            ):
+            if _r.llm_response and self._is_knowledge_gap_response(_r.llm_response):
                 logger.info(
                     "[ASK_MODE] source '%s' returned a knowledge-gap response "
                     "— treating as no answer",
@@ -666,7 +694,7 @@ class ContextBuilderService:
 
         if not _useful_results:
             logger.info(
-                "[ASK_MODE] All Method1 sources returned no synthesized answer — knowledge gap"
+                "[ASK_MODE] All sources returned knowledge-gap responses — no useful context"
             )
             return AskModeResult(search_attempted=True)
 
@@ -704,6 +732,51 @@ class ContextBuilderService:
                     parts.append(trimmed)
                     chars_used += len(trimmed)
                 total_chunks += len(result.chunks)
+                if result.entities:
+                    all_raw_entities.extend(result.entities)
+
+            # --- Non-method1 with llm_response: primary answer + all chunks ---
+            elif result.llm_response:
+                # Use EM-synthesized llm_response as primary context
+                parts.append("[Synthesized Answer]")
+                chars_used += len("[Synthesized Answer]")
+                trimmed = result.llm_response.strip()[: char_budget - chars_used]
+                if trimmed:
+                    parts.append(trimmed)
+                    chars_used += len(trimmed)
+
+                # Append ALL returned chunks as supporting evidence
+                if result.chunks and chars_used < char_budget:
+                    parts.append("\n[Supporting Evidence]")
+                    chars_used += len("\n[Supporting Evidence]")
+                    for chunk in result.chunks:
+                        if chars_used >= char_budget:
+                            break
+                        total_chunks += 1
+
+                        sim = chunk.get("similarity_percentage") or chunk.get(
+                            "cosine_similarity"
+                        )
+                        if sim is not None:
+                            try:
+                                sim_val = float(sim)
+                                if sim_val <= 1.0:
+                                    sim_val *= 100
+                                all_similarities.append(sim_val)
+                            except (ValueError, TypeError):
+                                pass
+
+                        text = (
+                            chunk.get("chunk_text")
+                            or chunk.get("text")
+                            or chunk.get("content")
+                            or ""
+                        )
+                        if text:
+                            trimmed = text.strip()[: char_budget - chars_used]
+                            parts.append(trimmed)
+                            chars_used += len(trimmed)
+
                 if result.entities:
                     all_raw_entities.extend(result.entities)
 
@@ -783,17 +856,22 @@ class ContextBuilderService:
                 _resolved_skill = _source_skill_map[_sn]
                 break
 
+        _resolved_event_source: str | None = None
+        _source_event_map = {s.name: s.event_source for s in sources if s.event_source}
+        for _sn in source_names:
+            if _sn in _source_event_map:
+                _resolved_event_source = _source_event_map[_sn]
+                break
+
         logger.info(
             "[ASK_MODE] Context ready — %d source(s), %d chunks, %d entities, "
-            "%d chars, avg_similarity=%.1f%%, max_similarity=%.1f%%, "
-            "resolved_skill=%s",
+            "%d chars, avg_similarity=%.1f%%, max_similarity=%.1f%%",
             len(results),
             total_chunks,
             len(all_raw_entities),
             len(formatted),
             avg_sim,
             max_sim,
-            _resolved_skill,
         )
         return AskModeResult(
             formatted_context=formatted,
@@ -805,6 +883,7 @@ class ContextBuilderService:
             source_names=source_names,
             entities=normalized_entities,
             resolved_skill=_resolved_skill,
+            resolved_event_source=_resolved_event_source,
         )
 
     # -- conversational message detection ------------------------------------
@@ -1788,33 +1867,100 @@ class ContextBuilderService:
         """Ask-mode priority with knowledge-gap fallback.
 
         Like ``_retrieve_priority``, sources are tried in priority order and
-        the first successful result is returned.  However, for Method1 sources,
-        a response with **no** ``llm_response`` or an llm_response that
-        indicates insufficient information is treated as a knowledge gap —
-        the source is skipped and the next source (e.g. ARC) is tried as
-        a fallback.
+        the first successful result is returned.  Fallback logic:
+
+        - If ``llm_response`` is present: check if it indicates insufficient
+          information (knowledge gap). If yes, skip this source and try next.
+        - If ``llm_response`` is absent or empty: fall back to similarity-based
+          confidence check (avg similarity below ASK_MODE_MIN_SIMILARITY).
         """
+        _min_sim = float(os.getenv("ASK_MODE_MIN_SIMILARITY", "50"))
+
         for source in sources:
             result = await self._retrieve_from_source(
                 source, query, token, transaction_id, product_caller
             )
             if result and result.chunks:
-                # Method1 knowledge-gap check: no answer or "insufficient" answer
-                if result.method_one_retrieval and self._is_method1_knowledge_gap(
-                    result.llm_response
-                ):
+                logger.info(
+                    "[ASK_MODE] Source '%s' returned %d chunks, %d entities, "
+                    "has_llm_response=%s",
+                    source.name,
+                    len(result.chunks),
+                    len(result.entities) if result.entities else 0,
+                    bool(result.llm_response),
+                )
+                # ── Primary fallback: llm_response-based knowledge-gap check ──
+                if result.llm_response:
                     logger.info(
-                        "[ASK_MODE] Method1 source '%s' returned a knowledge-gap "
-                        "response — falling back to next source",
+                        "[ASK_MODE] Source '%s' llm_response (first 500 chars): %s",
                         source.name,
+                        result.llm_response[:500],
+                    )
+                    if self._is_knowledge_gap_response(result.llm_response):
+                        logger.info(
+                            "[ASK_MODE] Source '%s' returned a knowledge-gap "
+                            "llm_response — falling back to next source",
+                            source.name,
+                        )
+                        continue
+                    # llm_response present and valid → use this source
+                    return [result]
+
+                # ── Secondary fallback: similarity-based (no llm_response) ────
+                avg_sim = self._compute_result_avg_similarity(result)
+                if avg_sim > 0 and avg_sim < _min_sim:
+                    logger.info(
+                        "[ASK_MODE] Source '%s' returned low confidence "
+                        "(avg_similarity=%.1f%%, threshold=%.1f%%) "
+                        "— falling back to next source",
+                        source.name,
+                        avg_sim,
+                        _min_sim,
                     )
                     continue
+
                 return [result]
         return []
 
     @staticmethod
-    def _is_method1_knowledge_gap(llm_response: str | None) -> bool:
-        """Return True if the Method1 llm_response is empty or indicates no useful answer."""
+    def _compute_result_avg_similarity(result: "RetrievedContext") -> float:
+        """Compute average similarity score from a RetrievedContext's chunks/entities."""
+        similarities: list[float] = []
+
+        # Method1 with llm_response: treat as 100% confidence
+        if result.method_one_retrieval and result.llm_response:
+            return 100.0
+
+        # ARC entities: use confidence field
+        if result.entities:
+            for entity in result.entities:
+                confidence = entity.get("confidence")
+                if confidence is not None:
+                    try:
+                        similarities.append(float(confidence))
+                    except (ValueError, TypeError):
+                        pass
+
+        # Raw chunks: use similarity_percentage or cosine_similarity
+        if not similarities:
+            for chunk in result.chunks:
+                sim = chunk.get("similarity_percentage") or chunk.get(
+                    "cosine_similarity"
+                )
+                if sim is not None:
+                    try:
+                        sim_val = float(sim)
+                        if sim_val <= 1.0:
+                            sim_val *= 100
+                        similarities.append(sim_val)
+                    except (ValueError, TypeError):
+                        pass
+
+        return sum(similarities) / len(similarities) if similarities else 0.0
+
+    @staticmethod
+    def _is_knowledge_gap_response(llm_response: str | None) -> bool:
+        """Return True if the llm_response is empty or indicates no useful answer."""
         if not llm_response:
             return True
         _lower = llm_response.strip().lower()

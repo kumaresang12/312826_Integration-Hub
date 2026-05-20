@@ -30,6 +30,12 @@ data:
   # ITSM Orchestrator Agent
   ITSM_AGENT_URL: "${ENVIRONMENT_URL}/riai/ih-agent/itsm-agent-a2a"
 
+  # Skill routing / context-switch behavior
+  # false = production-stable: honor client flags (ask_mode, itsm_mode) only,
+  #         no LLM/keyword classification of the user prompt.
+  # true  = legacy/dev: auto-route based on prompt content.
+  ENABLE_PROMPT_BASED_ROUTING: "false"
+
   # Authentication
   ENABLE_API_KEY_AUTH: "true"
 
@@ -76,3 +82,6 @@ data:
   AGENTIC_MODE_ENABLED: "true"
   #TEMP config for BRD agent
   BRD_DEFAULT_STACK: "python,requests"
+
+  #ARC retrieval threshold
+  ASK_MODE_MIN_SIMILARITY: "50"
