@@ -201,8 +201,8 @@ class JourneyBuilderService:
     def _inject_file_attachment(self, request: ChatCompletionRequest) -> str | None:
         """Inject a file attachment as a leading system message.
 
-        Requires ``fa.s3_key`` and ``fa.s3_bucket`` — content is always fetched
-        from S3 via boto3 (IAM role). Inline content is no longer accepted.
+        Prefers S3: fetches content via boto3 using ``fa.s3_key`` + ``fa.s3_bucket``.
+        Falls back to ``fa.content`` (inline) when S3 upload failed client-side.
         Silently skips when no attachment is provided.
 
         Returns the resolved file content string so the caller can store it
@@ -300,68 +300,6 @@ class JourneyBuilderService:
             len(file_content),
         )
         return file_content
-
-    async def _retrieve_and_inject_journey_context(
-        self,
-        request: ChatCompletionRequest,
-        phase: JourneyPhase,
-        subject_token: str | None = None,
-        tenant_config: Optional["TenantConfig"] = None,
-        transaction_id: str | None = None,
-        product_caller: str | None = None,
-        skip_em_sources: bool = False,
-        allowed_context_sources: list[str] | None = None,
-    ) -> ContextBuildResult | None:
-        """Retrieve journey context from Enterprise Memory and inject into the request.
-
-        Returns ContextBuildResult if context was successfully retrieved and injected,
-        or None if retrieval was skipped or failed.
-        """
-        if not self._context_builder.should_retrieve(phase):
-            logger.debug(
-                "[CONTEXT_BUILDER] Skipping — phase=%s not active", phase.value
-            )
-            return None
-
-        try:
-            context_result = await self._context_builder.build_context_with_metadata(
-                messages=request.messages,
-                phase=phase,
-                subject_token=subject_token,
-                tenant_config=tenant_config,
-                transaction_id=transaction_id,
-                product_caller=product_caller,
-                skip_em_sources=skip_em_sources,
-                allowed_context_sources=allowed_context_sources,
-            )
-            if context_result.formatted_context:
-                DocumentProcessor.inject_journey_context(
-                    request, context_result.formatted_context
-                )
-                logger.info(
-                    "[CONTEXT_BUILDER] Journey context injected — phase=%s, chars=%d, has_sa_plan=%s",
-                    phase.value,
-                    len(context_result.formatted_context),
-                    context_result.has_sa_plan,
-                )
-                return context_result
-
-            logger.info(
-                "[CONTEXT_BUILDER] No context returned for phase=%s", phase.value
-            )
-            return context_result
-
-        except Exception as exc:
-            logger.error(
-                "[CONTEXT_BUILDER] Failed for phase=%s: %s",
-                phase.value,
-                exc,
-                exc_info=True,
-            )
-            if not self._context_builder.config.fallback_to_llm_only:
-                raise
-            logger.warning("[CONTEXT_BUILDER] Falling back to LLM-only (no EM context)")
-            return None
 
     async def chat_completion(
         self,

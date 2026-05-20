@@ -1,9 +1,8 @@
 """
 Intent Classifier — single LLM call that returns a structured IntentSchema.
 
-Replaces the two-step flow:
-  1. scope_router  → S2 or S3  (Nitin — unchanged)
-  2. detect_gwp_task_type() → one word  (replaced by this service)
+Called from GWPJourneyHandler.classify() once scope_router has locked scope to S3.
+Extracts the full GWPSchema (task_type + detail fields) in one LLM call.
 
 This service is called from GWPJourneyHandler.classify() once scope is locked
 to S3. It extracts the full GWPSchema (task_type + detail fields) in one call

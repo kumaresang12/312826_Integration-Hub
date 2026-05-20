@@ -15,10 +15,8 @@ Design principles:
   - `ask_mode` is NOT in this schema — it is a frontend toggle on
     ChatCompletionRequest (like Cursor's Ask/Agent switch).
 
-Capability matching (S2/S3 gate) is already handled by:
-  context_builder_service._matches_method1_capabilities()
-  context_builder_service._matches_gen_wizard_proxy_capabilities()
-Those run before routing and use the tenant config capability lists directly.
+Capability matching (S2/S3 gate) is handled by the scope classifier (scope_router.py).
+The scope session locks to S2 or S3 before any planning handler is invoked.
 M1Schema.matched_capabilities is separate — it is the LLM's classification
 output used to enrich the Enterprise Memory search query in M1PlanningHandler.
 GWP detail models have no matched_capabilities; routing is already done.

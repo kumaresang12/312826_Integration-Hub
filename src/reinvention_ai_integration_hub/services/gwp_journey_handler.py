@@ -5,7 +5,7 @@ Owns the S3 (GWP) path from classification through context preparation:
 
   Gate 2 — classify():
     If scope bucket is S3 and workflow is not yet stamped GENWIZARD_PROXY,
-    call intent_detector.detect_gwp_task_type(), stamp the workflow, and save.
+    call intent_classifier.classify_gwp(), stamp the workflow, and save.
     Returns the (possibly updated) workflow object.
 
   Gate 3 — resolve_workspace():

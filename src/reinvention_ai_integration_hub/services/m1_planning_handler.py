@@ -105,7 +105,13 @@ class M1PlanningHandler:
                     "[SCOPING] Injected context block (%d chars, %d Q&A turns) — wf=%s",
                     len(_ctx_block), len(scope_session.qa_turns), wf.id,
                 )
-            _enriched_query = scope_session.enrich_search_query(last_user_msg)
+            # Use routing_reason as the EM search base when available — it contains
+            # the scope router's clean intent summary (e.g. "vulnerability management
+            # maturity assessment for GSK"), which is far more descriptive than the
+            # current turn message (which may be a short confirmation like "yes" or
+            # "build me a journey for this").
+            _em_base = scope_session.routing_reason.strip() or last_user_msg
+            _enriched_query = scope_session.enrich_search_query(_em_base)
             if _enriched_query != last_user_msg:
                 request.messages.append(
                     ChatMessage(role="user", content=_enriched_query)
@@ -170,52 +176,32 @@ class M1PlanningHandler:
         self._context_result = _context_result
 
         # ── EM signal detection ───────────────────────────────────────────────
+        # CB is always called with skip_em_sources=False on the M1 path, so
+        # only "em_unreachable" and "no_match" reasons can be returned here.
+        # "not_entitled" only comes from the skip_em_sources=True (S3) path and
+        # is handled upstream in gwp_handler.classify() before prepare_context()
+        # is ever called — it is unreachable here and is not checked.
         _em_signal: str | None = None
-        _not_entitled: bool = False
         if _journey_phase == JourneyPhase.INDICATIVE_JOURNEY and _context_result is not None:
             if _context_result.retrieval_failed:
                 reason = _context_result.retrieval_failure_reason
-                if reason == "not_entitled":
-                    _not_entitled = True
-                elif reason == "generic_query":
-                    logger.info(
-                        "[CONTEXT_BUILDER] Generic query — skipping EM signal, "
-                        "LLM answers from client context"
-                    )
-                else:
-                    _em_signal = (
-                        "[EM_UNAVAILABLE]"
-                        if reason == "em_unreachable"
-                        else "[EM_NO_MATCH]"
-                    )
-                    logger.warning(
-                        "[CONTEXT_BUILDER] EM retrieval failed for indicative_journey "
-                        "(reason=%s) — injecting %s signal",
-                        reason,
-                        _em_signal,
-                    )
+                _em_signal = (
+                    "[EM_UNAVAILABLE]"
+                    if reason == "em_unreachable"
+                    else "[EM_NO_MATCH]"
+                )
+                logger.warning(
+                    "[CONTEXT_BUILDER] EM retrieval failed for indicative_journey "
+                    "(reason=%s) — injecting %s signal",
+                    reason,
+                    _em_signal,
+                )
             elif _context_result.method_one_retrieval and not _context_result.has_sa_plan:
                 _em_signal = "[EM_NO_MATCH]"
                 logger.warning(
                     "[CONTEXT_BUILDER] Method1 returned no sa_plan for indicative_journey "
                     "— injecting [EM_NO_MATCH]"
                 )
-
-        if _not_entitled:
-            logger.warning(
-                "[CONTEXT_BUILDER] Tenant not entitled to matched capability — "
-                "emitting graceful content response"
-            )
-            _entitlement_msg = (
-                "I'm sorry, but this capability is not available for your current client "
-                "engagement. The requested functionality requires access that has not been "
-                "provisioned for this engagement. Please contact your engagement lead to "
-                "request access, or try a different type of request."
-            )
-            yield f"data: {json.dumps({'type': 'content', 'content': _entitlement_msg})}\n\n"
-            yield "data: [DONE]\n\n"
-            self._abort = True
-            return
 
         if _em_signal is not None:
             await self._doc_processor.process_documents(request, tenant_config, subject_token)

@@ -59,16 +59,18 @@ Do NOT attempt to answer even partially. STOP.
 LAYER 2 — WHICH CONTEXT SOURCE MATCHED?
 ───────────────────────────────────────────────────────────────────
 
-For technical queries that pass Layer 1, the backend classifies the query
-against two supported context sources:
+For technical queries that pass Layer 1, the backend has already locked the
+scope to either S2 (enterprise transformation) or S3 (code engineering) via the
+scope router before this turn was handed to you. It then retrieves context from
+the appropriate source and signals the result via a marker in your system context:
 
-1. **GenWizardProxy** — code generation, code migration, greenfield builds, enhancements/evolution
-2. **method1** — enterprise transformation methodologies (cloud migration, SAP, mainframe, managed services, etc.)
+- **S2 / Method1**: enterprise transformation request → EM retrieval runs against
+  the Method1 knowledge base. Result is injected as `[PRE-SYNTHESIZED PLAN - USE THIS EXACTLY]`.
+- **S3 / GenWizardProxy**: code engineering request → GWP synthesizer runs.
+  Result is injected as `[GenWizardProxy CONTEXT]`.
 
-Construct is checked first. If it matches, the backend injects `[GenWizardProxy CONTEXT]`.
-If it does not match, method1 is checked. If method1 matches, the backend
-injects `[PRE-SYNTHESIZED PLAN - USE THIS EXACTLY]`.
-If NEITHER matches, the backend injects `[EM_NO_MATCH]`.
+If S2 EM retrieval finds nothing: `[EM_NO_MATCH]`.
+If S2 EM is unreachable: `[EM_UNAVAILABLE]`.
 
 The result is signalled to you by one of these markers in your system context:
 
