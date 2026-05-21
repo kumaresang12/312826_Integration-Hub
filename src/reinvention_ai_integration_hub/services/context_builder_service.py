@@ -376,6 +376,7 @@ class ContextBuilderService:
         tenant_config: Optional[TenantConfig] = None,
         transaction_id: str | None = None,
         product_caller: str | None = None,
+        trace_id: str | None = None,
     ) -> ContextBuildResult:
         """Retrieve and format journey context from Enterprise Memory with metadata.
 
@@ -459,6 +460,7 @@ class ContextBuilderService:
                     em_token,
                     transaction_id,
                     product_caller,
+                    trace_id=trace_id,
                 )
             elif strategy == RetrievalStrategy.SEQUENTIAL_FALLBACK:
                 results += await self._retrieve_sequential(
@@ -467,6 +469,7 @@ class ContextBuilderService:
                     em_token,
                     transaction_id,
                     product_caller,
+                    trace_id=trace_id,
                 )
             else:
                 results += await self._retrieve_priority(
@@ -475,6 +478,7 @@ class ContextBuilderService:
                     em_token,
                     transaction_id,
                     product_caller,
+                    trace_id=trace_id,
                 )
 
         # Retrieve from Method1 sources with the generic (client-free) query
@@ -486,6 +490,7 @@ class ContextBuilderService:
                     em_token,
                     transaction_id,
                     product_caller,
+                    trace_id=trace_id,
                 )
             elif strategy == RetrievalStrategy.SEQUENTIAL_FALLBACK:
                 results += await self._retrieve_sequential(
@@ -494,6 +499,7 @@ class ContextBuilderService:
                     em_token,
                     transaction_id,
                     product_caller,
+                    trace_id=trace_id,
                 )
             else:
                 results += await self._retrieve_priority(
@@ -502,6 +508,7 @@ class ContextBuilderService:
                     em_token,
                     transaction_id,
                     product_caller,
+                    trace_id=trace_id,
                 )
 
         if not results:
@@ -555,6 +562,7 @@ class ContextBuilderService:
         product_caller: str | None = None,
         tenant_config: Optional["TenantConfig"] = None,
         exclude_sources: list[str] | None = None,
+        trace_id: str | None = None,
     ) -> AskModeResult:
         """Retrieve context from ask-mode sources for simple Q&A.
 
@@ -659,18 +667,18 @@ class ContextBuilderService:
         strategy = self._config.retrieval_strategy
         if strategy == RetrievalStrategy.UNION:
             results = await self._retrieve_union(
-                sources, search_query, em_token, transaction_id, product_caller
+                sources, search_query, em_token, transaction_id, product_caller, trace_id=trace_id
             )
         elif strategy == RetrievalStrategy.SEQUENTIAL_FALLBACK:
             results = await self._retrieve_sequential(
-                sources, search_query, em_token, transaction_id, product_caller
+                sources, search_query, em_token, transaction_id, product_caller, trace_id=trace_id
             )
         else:
             # Ask-mode priority with knowledge-gap fallback:
             # Try sources in priority order. If a Method1 source returns chunks
             # but no llm_response (knowledge gap), skip it and try the next source.
             results = await self._retrieve_ask_mode_priority(
-                sources, search_query, em_token, transaction_id, product_caller
+                sources, search_query, em_token, transaction_id, product_caller, trace_id=trace_id
             )
 
         if not results:
@@ -1556,6 +1564,7 @@ class ContextBuilderService:
         transaction_id: str | None = None,
         product_caller: str | None = None,
         tenant_config: Optional["TenantConfig"] = None,
+        trace_id: str | None = None,
     ) -> str:
         """Retrieve chat-uploaded document context from Enterprise Memory.
 
@@ -1628,6 +1637,7 @@ class ContextBuilderService:
             transaction_id,
             product_caller,
             ingestion_id=ingestion_ids,
+            trace_id=trace_id,
         )
 
         if not result or (not result.llm_response and not result.chunks):
@@ -1684,6 +1694,7 @@ class ContextBuilderService:
         subject_token: str | None = None,
         transaction_id: str | None = None,
         product_caller: str | None = None,
+        trace_id: str | None = None,
     ) -> str:
         """Retrieve project document context from Enterprise Memory using ingestion IDs.
 
@@ -1765,6 +1776,7 @@ class ContextBuilderService:
             product_caller,
             ingestion_id=ingestion_ids,
             source_id=project_context.project_id or None,
+            trace_id=trace_id,
         )
 
         if not result or (not result.llm_response and not result.chunks):
@@ -1846,11 +1858,12 @@ class ContextBuilderService:
         token: str | None,
         transaction_id: str | None,
         product_caller: str | None,
+        trace_id: str | None = None,
     ) -> list[RetrievedContext]:
         """Priority strategy: return results from the first source that succeeds."""
         for source in sources:
             result = await self._retrieve_from_source(
-                source, query, token, transaction_id, product_caller
+                source, query, token, transaction_id, product_caller, trace_id=trace_id
             )
             if result and result.chunks:
                 return [result]
@@ -1863,6 +1876,7 @@ class ContextBuilderService:
         token: str | None,
         transaction_id: str | None,
         product_caller: str | None,
+        trace_id: str | None = None,
     ) -> list[RetrievedContext]:
         """Ask-mode priority with knowledge-gap fallback.
 
@@ -1878,7 +1892,7 @@ class ContextBuilderService:
 
         for source in sources:
             result = await self._retrieve_from_source(
-                source, query, token, transaction_id, product_caller
+                source, query, token, transaction_id, product_caller, trace_id=trace_id
             )
             if result and result.chunks:
                 logger.info(
@@ -1985,11 +1999,12 @@ class ContextBuilderService:
         token: str | None,
         transaction_id: str | None,
         product_caller: str | None,
+        trace_id: str | None = None,
     ) -> list[RetrievedContext]:
         """Sequential fallback: try each source in order, stop at first success."""
         for source in sources:
             result = await self._retrieve_from_source(
-                source, query, token, transaction_id, product_caller
+                source, query, token, transaction_id, product_caller, trace_id=trace_id
             )
             if result and result.chunks:
                 return [result]
@@ -2002,10 +2017,11 @@ class ContextBuilderService:
         token: str | None,
         transaction_id: str | None,
         product_caller: str | None,
+        trace_id: str | None = None,
     ) -> list[RetrievedContext]:
         """Union strategy: query all sources in parallel, merge all results."""
         tasks = [
-            self._retrieve_from_source(s, query, token, transaction_id, product_caller)
+            self._retrieve_from_source(s, query, token, transaction_id, product_caller, trace_id=trace_id)
             for s in sources
         ]
         all_results = await asyncio.gather(*tasks, return_exceptions=True)
@@ -2034,6 +2050,7 @@ class ContextBuilderService:
         product_caller: str | None,
         ingestion_id: str | list[str] | None = None,
         source_id: str | None = None,
+        trace_id: str | None = None,
     ) -> RetrievedContext | None:
         """Call Enterprise Memory ``POST /v1/retrieval`` for a single source.
 
@@ -2052,8 +2069,8 @@ class ContextBuilderService:
             "classification-context": em.classification_context,
             "language": em.language,
             "x-productCaller": product_caller or "integration-hub",
-            "x-transactionId": transaction_id or str(uuid.uuid4()),
-            "trace_id": str(uuid.uuid4()),
+            "x-transactionId": str(uuid.uuid4()),
+            "trace-id": trace_id or str(uuid.uuid4()),
         }
         if token:
             headers["authorization"] = f"Bearer {token}"
@@ -2083,6 +2100,14 @@ class ContextBuilderService:
             payload["source_id"] = source_id
 
         # Log API request in debug mode for Method One calls
+        logger.info(
+            "[CONTEXT_BUILDER] EM API call — api=POST /v1/retrieval, source='%s', url=%s, trace_id=%s, x_transaction_id=%s, x_product_caller=%s",
+            source.name,
+            url,
+            headers.get("trace-id"),
+            headers.get("x-transactionId"),
+            headers.get("x-productCaller"),
+        )
         if em.method_one_retrieval:
             logger.debug(
                 "[CONTEXT_BUILDER][METHOD1] API Request — url=%s, headers=%s, payload=%s",
@@ -2095,8 +2120,9 @@ class ContextBuilderService:
             )
         else:
             logger.info(
-                "[CONTEXT_BUILDER] Retrieving from '%s' — url=%s, tenant=%s, "
-                "context=%s, chunk_limit=%d, similarity_pct=%d, auth=%s",
+                "[CONTEXT_BUILDER] Retrieving from '%s' — api=POST /v1/retrieval, url=%s, tenant=%s, "
+                "context=%s, chunk_limit=%d, similarity_pct=%d, auth=%s, "
+                "trace_id=%s, x_transaction_id=%s, x_product_caller=%s",
                 source.name,
                 url,
                 em.tenant_id,
@@ -2104,6 +2130,9 @@ class ContextBuilderService:
                 em.chunk_limit,
                 em.similarity_percentage,
                 "Bearer ***" if token else "none",
+                headers.get("trace-id"),
+                headers.get("x-transactionId"),
+                headers.get("x-productCaller"),
             )
             logger.info(
                 "[CONTEXT_BUILDER] Search query for '%s': %s",

@@ -433,6 +433,7 @@ class JourneyBuilderService:
         tenant_config: Optional["TenantConfig"] = None,
         transaction_id: str | None = None,
         product_caller: str | None = None,
+        trace_id: str | None = None,
     ) -> ContextBuildResult | None:
         """Retrieve journey context from Enterprise Memory and inject into the request.
 
@@ -466,6 +467,7 @@ class JourneyBuilderService:
                 tenant_config=tenant_config,
                 transaction_id=transaction_id,
                 product_caller=product_caller,
+                trace_id=trace_id,
             )
             if context_result.formatted_context:
                 DocumentProcessor.inject_journey_context(
@@ -511,6 +513,7 @@ class JourneyBuilderService:
         transaction_id: str | None = None,
         product_caller: str | None = None,
         subject_token: str | None = None,
+        trace_id: str | None = None,
     ) -> ChatCompletionResponse:
         """
         Create chat completion using tenant-specific config with MCP backend.
@@ -580,6 +583,7 @@ class JourneyBuilderService:
                             subject_token=subject_token,
                             transaction_id=transaction_id,
                             product_caller=product_caller,
+                            trace_id=trace_id,
                         )
                     )
                     if _proj_doc_ctx:
@@ -607,6 +611,7 @@ class JourneyBuilderService:
                         transaction_id=transaction_id,
                         product_caller=product_caller,
                         tenant_config=tenant_config,
+                        trace_id=trace_id,
                     )
                     if _chat_doc_ctx:
                         _domain_hint = ContextBuilderService.build_doc_domain_hint(
@@ -689,6 +694,7 @@ class JourneyBuilderService:
         product_caller: str | None = None,
         custom_metadata: dict | None = None,
         subject_token: str | None = None,
+        trace_id: str | None = None,
     ) -> AsyncIterator[str]:
         """
         Create streaming chat completion with MCP backend
@@ -1201,6 +1207,7 @@ class JourneyBuilderService:
                                 transaction_id=transaction_id,
                                 product_caller=product_caller,
                                 tenant_config=tenant_config,
+                                trace_id=trace_id,
                             )
                         )
                         if _chat_doc_context:
@@ -1286,6 +1293,7 @@ class JourneyBuilderService:
                     transaction_id=transaction_id,
                     product_caller=product_caller,
                     tenant_config=tenant_config,
+                    trace_id=trace_id,
                 )
 
                 # ── Fallback to next priority source ──────────────────────
@@ -1329,6 +1337,7 @@ class JourneyBuilderService:
                         product_caller=product_caller,
                         tenant_config=tenant_config,
                         exclude_sources=_excluded,
+                        trace_id=trace_id,
                     )
                     # Re-evaluate after retry
                     _search_tried = _ask_result.search_attempted
@@ -1630,6 +1639,7 @@ class JourneyBuilderService:
                         product_caller=product_caller,
                         tenant_config=tenant_config,
                         exclude_sources=_refused_sources,
+                        trace_id=trace_id,
                     )
                     # Swap skill based on new source (or fall back to ask_mode)
                     if _ask_result.has_context and _ask_result.resolved_skill:
@@ -4171,6 +4181,7 @@ class JourneyBuilderService:
                                 subject_token=subject_token,
                                 transaction_id=transaction_id,
                                 product_caller=product_caller,
+                                trace_id=trace_id,
                             )
                         )
                         if _proj_doc_ctx:
@@ -4205,6 +4216,7 @@ class JourneyBuilderService:
                                 transaction_id=transaction_id,
                                 product_caller=product_caller,
                                 tenant_config=tenant_config,
+                                trace_id=trace_id,
                             )
                         )
                         if _chat_doc_ctx:
@@ -4322,6 +4334,7 @@ class JourneyBuilderService:
                         tenant_config=tenant_config,
                         transaction_id=transaction_id,
                         product_caller=product_caller,
+                        trace_id=trace_id,
                     )
                 logger.info(
                     "[CONTEXT_BUILDER_FLOW] Retrieval complete — phase=%s, "

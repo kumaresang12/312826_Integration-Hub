@@ -95,6 +95,9 @@ async def get_workflow_context(
     journey_id: str,
     token_claims: TokenClaims = Depends(get_token_claims),
     tenant_id: str = Header(..., alias="tenant-id"),
+    trace_id: str | None = Header(None, alias="trace-id", description="Trace ID for distributed tracing"),
+    x_transaction_id: str | None = Header(None, alias="x-transactionId", description="Transaction ID"),
+    x_product_caller: str | None = Header(None, alias="x-productCaller", description="Product caller identifier"),
 ) -> dict[str, Any]:
     """
     Return the full workflow context for Workflow Ask Mode Q&A.
@@ -102,6 +105,10 @@ async def get_workflow_context(
     Aggregates state, payload, and step results into one response so the
     caller can build a rich LLM context without multiple round-trips.
     """
+    logger.info(
+        "Get workflow context - api=GET /v1/journeys/{journey_id}/context, journey: %s, tenant: %s, trace_id: %s, x_transaction_id: %s, x_product_caller: %s",
+        journey_id, tenant_id, trace_id, x_transaction_id, x_product_caller,
+    )
     store = _get_journey_store()
 
     try:

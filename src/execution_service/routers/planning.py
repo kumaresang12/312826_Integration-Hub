@@ -33,6 +33,9 @@ async def attach_plan(
     body: dict[str, Any],
     token_claims: TokenClaims = Depends(get_token_claims),
     tenant_id: str = Header(..., alias="tenant-id"),
+    trace_id: str | None = Header(None, alias="trace-id", description="Trace ID for distributed tracing"),
+    x_transaction_id: str | None = Header(None, alias="x-transactionId", description="Transaction ID"),
+    x_product_caller: str | None = Header(None, alias="x-productCaller", description="Product caller identifier"),
 ) -> dict[str, Any]:
     """
     Attach plan + execution payload to the journey and advance to PLAN_READY.
@@ -41,6 +44,10 @@ async def attach_plan(
       plan: dict          — validated plan object
       execution_payload:  — agent-matching payload (matches list)
     """
+    logger.info(
+        "Attach plan - api=POST /v1/journeys/{journey_id}/plan, journey: %s, tenant: %s, trace_id: %s, x_transaction_id: %s, x_product_caller: %s",
+        journey_id, tenant_id, trace_id, x_transaction_id, x_product_caller,
+    )
     client = _get_execution_client()
     store = _get_journey_store()
 
@@ -64,8 +71,15 @@ async def approve_plan(
     journey_id: str,
     token_claims: TokenClaims = Depends(get_token_claims),
     tenant_id: str = Header(..., alias="tenant-id"),
+    trace_id: str | None = Header(None, alias="trace-id", description="Trace ID for distributed tracing"),
+    x_transaction_id: str | None = Header(None, alias="x-transactionId", description="Transaction ID"),
+    x_product_caller: str | None = Header(None, alias="x-productCaller", description="Product caller identifier"),
 ) -> dict[str, Any]:
     """Approve the plan — advance from THINKING/PLAN_READY to APPROVED."""
+    logger.info(
+        "Approve plan - api=POST /v1/journeys/{journey_id}/plan/approve, journey: %s, tenant: %s, trace_id: %s, x_transaction_id: %s, x_product_caller: %s",
+        journey_id, tenant_id, trace_id, x_transaction_id, x_product_caller,
+    )
     client = _get_execution_client()
     store = _get_journey_store()
 
@@ -113,8 +127,15 @@ async def reject_plan(
     journey_id: str,
     token_claims: TokenClaims = Depends(get_token_claims),
     tenant_id: str = Header(..., alias="tenant-id"),
+    trace_id: str | None = Header(None, alias="trace-id", description="Trace ID for distributed tracing"),
+    x_transaction_id: str | None = Header(None, alias="x-transactionId", description="Transaction ID"),
+    x_product_caller: str | None = Header(None, alias="x-productCaller", description="Product caller identifier"),
 ) -> dict[str, Any]:
     """Reject the plan — revert from PLAN_READY to THINKING."""
+    logger.info(
+        "Reject plan - api=POST /v1/journeys/{journey_id}/plan/reject, journey: %s, tenant: %s, trace_id: %s, x_transaction_id: %s, x_product_caller: %s",
+        journey_id, tenant_id, trace_id, x_transaction_id, x_product_caller,
+    )
     client = _get_execution_client()
     store = _get_journey_store()
 
@@ -138,6 +159,9 @@ async def reject_for_replan(
     body: dict[str, Any],
     token_claims: TokenClaims = Depends(get_token_claims),
     tenant_id: str = Header(..., alias="tenant-id"),
+    trace_id: str | None = Header(None, alias="trace-id", description="Trace ID for distributed tracing"),
+    x_transaction_id: str | None = Header(None, alias="x-transactionId", description="Transaction ID"),
+    x_product_caller: str | None = Header(None, alias="x-productCaller", description="Product caller identifier"),
 ) -> dict[str, Any]:
     """
     Reject plan with clarification notes — revert to THINKING.
@@ -148,6 +172,10 @@ async def reject_for_replan(
       clarification_round: int
       notes: str
     """
+    logger.info(
+        "Replan - api=POST /v1/journeys/{journey_id}/plan/replan, journey: %s, tenant: %s, trace_id: %s, x_transaction_id: %s, x_product_caller: %s",
+        journey_id, tenant_id, trace_id, x_transaction_id, x_product_caller,
+    )
     client = _get_execution_client()
     store = _get_journey_store()
 
@@ -173,6 +201,9 @@ async def update_thinking_state(
     body: dict[str, Any],
     token_claims: TokenClaims = Depends(get_token_claims),
     tenant_id: str = Header(..., alias="tenant-id"),
+    trace_id: str | None = Header(None, alias="trace-id", description="Trace ID for distributed tracing"),
+    x_transaction_id: str | None = Header(None, alias="x-transactionId", description="Transaction ID"),
+    x_product_caller: str | None = Header(None, alias="x-productCaller", description="Product caller identifier"),
 ) -> dict[str, Any]:
     """
     Update clarification metadata without changing status.
@@ -182,6 +213,10 @@ async def update_thinking_state(
       clarification_answers: str
       clarification_round: int
     """
+    logger.info(
+        "Update thinking state - api=POST /v1/journeys/{journey_id}/plan/thinking-state, journey: %s, tenant: %s, trace_id: %s, x_transaction_id: %s, x_product_caller: %s",
+        journey_id, tenant_id, trace_id, x_transaction_id, x_product_caller,
+    )
     client = _get_execution_client()
     store = _get_journey_store()
 
@@ -208,8 +243,15 @@ async def complete_planning(
     journey_id: str,
     token_claims: TokenClaims = Depends(get_token_claims),
     tenant_id: str = Header(..., alias="tenant-id"),
+    trace_id: str | None = Header(None, alias="trace-id", description="Trace ID for distributed tracing"),
+    x_transaction_id: str | None = Header(None, alias="x-transactionId", description="Transaction ID"),
+    x_product_caller: str | None = Header(None, alias="x-productCaller", description="Product caller identifier"),
 ) -> dict[str, Any]:
     """Mark planning as COMPLETE after all execution steps finish."""
+    logger.info(
+        "Complete planning - api=POST /v1/journeys/{journey_id}/plan/complete, journey: %s, tenant: %s, trace_id: %s, x_transaction_id: %s, x_product_caller: %s",
+        journey_id, tenant_id, trace_id, x_transaction_id, x_product_caller,
+    )
     client = _get_execution_client()
     store = _get_journey_store()
 

@@ -171,6 +171,9 @@ async def execute_journey_stream(
     request: ExecuteJourneyRequest | None = Body(None),
     token_claims: TokenClaims = Depends(get_token_claims),
     tenant_id: str = Header(..., alias="tenant-id"),
+    trace_id: str | None = Header(None, alias="trace-id", description="Trace ID for distributed tracing"),
+    x_transaction_id: str | None = Header(None, alias="x-transactionId", description="Transaction ID"),
+    x_product_caller: str | None = Header(None, alias="x-productCaller", description="Product caller identifier"),
 ):
     """
     Execute a journey with real-time SSE event streaming.
@@ -180,6 +183,10 @@ async def execute_journey_stream(
     - Phase-filtered (phase_ids)
     - Step-filtered (step_ids)
     """
+    logger.info(
+        "Execute journey stream - api=POST /v1/journeys/{journey_id}/execute/stream, journey: %s, tenant: %s, trace_id: %s, x_transaction_id: %s, x_product_caller: %s",
+        journey_id, tenant_id, trace_id, x_transaction_id, x_product_caller,
+    )
     store = _get_journey_store()
     client = _get_execution_client()
 
