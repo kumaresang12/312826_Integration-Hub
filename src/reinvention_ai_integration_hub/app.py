@@ -93,10 +93,29 @@ for _exec_router in get_execution_routers():
 # ---------------------------------------------------------------------------
 
 
+def _run_migrations() -> None:
+    """Run Alembic migrations to bring the database schema up to date."""
+    from alembic import command
+    from alembic.config import Config
+
+    project_root = Path(__file__).resolve().parent.parent.parent
+    alembic_ini = project_root / "alembic.ini"
+    alembic_cfg = Config(str(alembic_ini))
+    alembic_cfg.set_main_option("sqlalchemy.url", os.environ["DATABASE_URL"])
+
+    logger.info("Running Alembic migrations (upgrade head)...")
+    command.upgrade(alembic_cfg, "head")
+    logger.info("Alembic migrations completed successfully.")
+
+
 @app.on_event("startup")
 async def startup_event():
     """Initialize resources on startup"""
     logger.info("Starting Journey Builder API...")
+
+    # Apply pending database migrations before anything else
+    _run_migrations()
+
     logger.info("Connecting to PostgreSQL for tenant configuration...")
 
     # Bootstrap Execution Service (Temporal connection on ``execution`` namespace)

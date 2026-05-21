@@ -78,6 +78,9 @@ class TenantConfigTable(Base):
         String, nullable=True
     )  # JSON array string of allowed model IDs
 
+    # Workflow ask mode configuration
+    workflow_ask_mode_config = Column(JSONB, nullable=True)
+
 
 class AgentRegistryTable(Base):
     """
