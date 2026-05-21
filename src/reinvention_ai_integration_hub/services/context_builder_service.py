@@ -2574,18 +2574,24 @@ Return ONLY a JSON array, no other text:
                 _user_goal[:120],
             )
 
-        # ── Journey size limits: max 20 total steps ───────────────────────────────
-        # 5 phases × 3 subphases × 2 steps = 30 theoretical max
-        # Typical 3-phase journey: 3 × 3 × 2 = 18 steps
+        # ── Journey size limits ────────────────────────────────────────────────────
         MAX_PHASES = 5
-        MAX_SUBPHASES_PER_PHASE = 3
-        MAX_STEPS_PER_SUBPHASE = (
-            2  # default cap per sub-phase (may be overridden below)
-        )
+
+        # Lifecycle stage ordering for consistent phase placement
+        _LIFECYCLE_STAGES = ["Discover & Envision", "Design & Implement", "Run & Evolve"]
+
+        def _phase_sort_key(phase: str) -> int:
+            for i, stage in enumerate(_LIFECYCLE_STAGES):
+                if stage in phase:
+                    return i
+            return 999
 
         # Group by phase, then by methodGroup within each phase.
         # Plans use deduplicated format with a "phases" array per step.
         # Falls back to singular "phase" for backward compatibility.
+        # Multi-phase methods are placed in their earliest lifecycle phase
+        # rather than duplicated across all phases — the phase relevance
+        # filter already handles intent-aware selection upstream.
         phase_groups: dict[str, dict[str, list[dict]]] = {}
         phase_order: list[str] = []
         for step in sa_plan:
@@ -2593,13 +2599,35 @@ Return ONLY a JSON array, no other text:
             method_group = (
                 step.get("methodGroup") or step.get("method_group") or "General"
             )
-            for phase in phases:
-                if phase not in phase_groups:
-                    phase_groups[phase] = {}
-                    phase_order.append(phase)
-                if method_group not in phase_groups[phase]:
-                    phase_groups[phase][method_group] = []
-                phase_groups[phase][method_group].append(step)
+
+            placed = phases[0] if len(phases) == 1 else sorted(phases, key=_phase_sort_key)[0]
+
+            if placed not in phase_groups:
+                phase_groups[placed] = {}
+                phase_order.append(placed)
+            if method_group not in phase_groups[placed]:
+                phase_groups[placed][method_group] = []
+            phase_groups[placed][method_group].append(step)
+
+        # ── Dynamic synthesis limits ──────────────────────────────────────────────
+        # When the plan has been pre-filtered (dedup format with phases arrays),
+        # adjust subphase and step caps based on the actual group count so that
+        # narrower filters get richer per-group representation. Unfiltered plans
+        # fall back to the previous 3-subphase / 2-step defaults.
+        _is_dedup = any(isinstance(s.get("phases"), list) for s in sa_plan)
+        if _is_dedup:
+            _total_groups = sum(len(mg) for mg in phase_groups.values())
+            _target_steps = 18
+            _steps_per_group = max(1, _target_steps // _total_groups) if _total_groups > 0 else 2
+            MAX_SUBPHASES_PER_PHASE = min(5, max(1, _total_groups))
+            MAX_STEPS_PER_SUBPHASE = min(5, max(2, _steps_per_group))
+            logger.info(
+                "[SYNTHESIS] Dynamic limits: max_subphases=%d, max_steps=%d (from %d groups)",
+                MAX_SUBPHASES_PER_PHASE, MAX_STEPS_PER_SUBPHASE, _total_groups,
+            )
+        else:
+            MAX_SUBPHASES_PER_PHASE = 3
+            MAX_STEPS_PER_SUBPHASE = 2
 
         # ── Enforce max 5 phases by merging the smallest tail phases ───────
         if len(phase_order) > MAX_PHASES:
@@ -3030,13 +3058,16 @@ Return ONLY a JSON array, no other text:
                             or _fb_step.get("method_group")
                             or "General"
                         )
-                        for _fb_phase in _fb_phases:
-                            if _fb_phase not in _fb_phase_groups:
-                                _fb_phase_groups[_fb_phase] = {}
-                                _fb_phase_order.append(_fb_phase)
-                            if _fb_mg not in _fb_phase_groups[_fb_phase]:
-                                _fb_phase_groups[_fb_phase][_fb_mg] = []
-                            _fb_phase_groups[_fb_phase][_fb_mg].append(_fb_step)
+                        # Place multi-phase methods in earliest phase
+                        # (phases are ordered chronologically in the plan data)
+                        _fb_placed = _fb_phases[0]
+
+                        if _fb_placed not in _fb_phase_groups:
+                            _fb_phase_groups[_fb_placed] = {}
+                            _fb_phase_order.append(_fb_placed)
+                        if _fb_mg not in _fb_phase_groups[_fb_placed]:
+                            _fb_phase_groups[_fb_placed][_fb_mg] = []
+                        _fb_phase_groups[_fb_placed][_fb_mg].append(_fb_step)
 
                     # Enforce 5-5-5: cap phases, subphases, steps
                     _fb_phase_order = _fb_phase_order[:5]
