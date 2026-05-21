@@ -1273,11 +1273,17 @@ class JourneyBuilderService:
                     _ask_result.has_context
                     and "[Synthesized Answer]" in _ask_result.formatted_context
                 )
+                # Confidence gate uses max_similarity rather than avg_similarity.
+                # max answers "did we find anything relevant?" — a single strong
+                # match among weaker ones should pass the gate. avg would reject
+                # results where one good chunk is diluted by several poor ones.
+                # (RIAI-4565 spike finding: avg_similarity caused false rejections
+                # when one strong result was surrounded by weak filler chunks.)
                 _low_confidence = (
                     _search_tried
                     and _ask_result.has_context
                     and not _has_synthesized_answer
-                    and _ask_result.avg_similarity < _ask_min_similarity
+                    and _ask_result.max_similarity < _ask_min_similarity
                 )
 
                 if (
@@ -1313,7 +1319,7 @@ class JourneyBuilderService:
                         _search_tried
                         and _ask_result.has_context
                         and not _has_synthesized_answer
-                        and _ask_result.avg_similarity < _ask_min_similarity
+                        and _ask_result.max_similarity < _ask_min_similarity
                     )
                     # If a new source returned context, update skill/event_source
                     if _ask_result.has_context:
@@ -1374,7 +1380,7 @@ class JourneyBuilderService:
                     _reason = (
                         "no matching context"
                         if _no_context
-                        else f"low confidence (avg similarity {_ask_result.avg_similarity:.1f}%)"
+                        else f"low confidence (max similarity {_ask_result.max_similarity:.1f}%)"
                     )
                     logger.info(
                         "[ASK_MODE] No enterprise memory match (%s) — "

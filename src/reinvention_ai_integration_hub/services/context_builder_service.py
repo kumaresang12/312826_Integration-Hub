@@ -1909,6 +1909,12 @@ class ContextBuilderService:
                     return [result]
 
                 # ── Secondary fallback: similarity-based (no llm_response) ────
+                # This per-source gate deliberately uses avg_similarity, not
+                # max_similarity.  The outer gate in journey_builder_service.py
+                # uses max (did we find *anything* relevant?).  Here we're asking
+                # whether this specific source is worth using — a single high
+                # chunk among mostly irrelevant ones suggests the source is noisy,
+                # and falling through to the next source is preferable.
                 avg_sim = self._compute_result_avg_similarity(result)
                 if avg_sim > 0 and avg_sim < _min_sim:
                     logger.info(
@@ -2577,20 +2583,23 @@ Return ONLY a JSON array, no other text:
             2  # default cap per sub-phase (may be overridden below)
         )
 
-        # Group by phase, then by methodGroup within each phase
+        # Group by phase, then by methodGroup within each phase.
+        # Plans use deduplicated format with a "phases" array per step.
+        # Falls back to singular "phase" for backward compatibility.
         phase_groups: dict[str, dict[str, list[dict]]] = {}
         phase_order: list[str] = []
         for step in sa_plan:
-            phase = step.get("phase", "Unknown Phase")
+            phases = step.get("phases") or [step.get("phase", "Unknown Phase")]
             method_group = (
                 step.get("methodGroup") or step.get("method_group") or "General"
             )
-            if phase not in phase_groups:
-                phase_groups[phase] = {}
-                phase_order.append(phase)
-            if method_group not in phase_groups[phase]:
-                phase_groups[phase][method_group] = []
-            phase_groups[phase][method_group].append(step)
+            for phase in phases:
+                if phase not in phase_groups:
+                    phase_groups[phase] = {}
+                    phase_order.append(phase)
+                if method_group not in phase_groups[phase]:
+                    phase_groups[phase][method_group] = []
+                phase_groups[phase][method_group].append(step)
 
         # ── Enforce max 5 phases by merging the smallest tail phases ───────
         if len(phase_order) > MAX_PHASES:
@@ -3013,18 +3022,21 @@ Return ONLY a JSON array, no other text:
                     _fb_phase_groups: dict[str, dict[str, list[dict]]] = {}
                     _fb_phase_order: list[str] = []
                     for _fb_step in result.sa_plan:
-                        _fb_phase = _fb_step.get("phase", "Unknown Phase")
+                        _fb_phases = _fb_step.get("phases") or [
+                            _fb_step.get("phase", "Unknown Phase")
+                        ]
                         _fb_mg = (
                             _fb_step.get("methodGroup")
                             or _fb_step.get("method_group")
                             or "General"
                         )
-                        if _fb_phase not in _fb_phase_groups:
-                            _fb_phase_groups[_fb_phase] = {}
-                            _fb_phase_order.append(_fb_phase)
-                        if _fb_mg not in _fb_phase_groups[_fb_phase]:
-                            _fb_phase_groups[_fb_phase][_fb_mg] = []
-                        _fb_phase_groups[_fb_phase][_fb_mg].append(_fb_step)
+                        for _fb_phase in _fb_phases:
+                            if _fb_phase not in _fb_phase_groups:
+                                _fb_phase_groups[_fb_phase] = {}
+                                _fb_phase_order.append(_fb_phase)
+                            if _fb_mg not in _fb_phase_groups[_fb_phase]:
+                                _fb_phase_groups[_fb_phase][_fb_mg] = []
+                            _fb_phase_groups[_fb_phase][_fb_mg].append(_fb_step)
 
                     # Enforce 5-5-5: cap phases, subphases, steps
                     _fb_phase_order = _fb_phase_order[:5]
