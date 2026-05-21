@@ -919,6 +919,15 @@ class JourneyBuilderService:
                             self._steps_completed_per_workflow.pop(_old_wf_id, None)
                             self._total_payload_steps_per_workflow.pop(_old_wf_id, None)
                         self._active_temporal_workflows.pop(tenant_id, None)
+                        # Reset the scoping session so the NEXT journey is scoped fresh.
+                        # Without this, routing_reason + qa_turns from the completed journey
+                        # persist into the next request, causing the wrong EM query / bucket.
+                        _explore_conv_id = request.conversation_id or request.chat_id
+                        self._scoping_sessions.delete(tenant_id, _explore_conv_id)
+                        logger.info(
+                            "[SCOPING] Scoping session deleted for tenant %s / conv %s after explore-yes",
+                            tenant_id, _explore_conv_id,
+                        )
                         logger.info(
                             f"State cleared for tenant {tenant_id} - starting fresh journey"
                         )
@@ -1953,6 +1962,54 @@ class JourneyBuilderService:
                 _scope_session = self._scoping_sessions.get_or_create(
                     tenant_id, _scoping_conv_id
                 )
+
+                # ── Prior-journey reset (safety-net) ─────────────────────────────
+                # Primary reset happens in the explore-yes branch above (scoping session
+                # deleted when the user accepts a new journey prompt).
+                #
+                # This safety-net covers two cases where the session is locked but
+                # the prior journey is done:
+                #   Case A — No active workflow in map (explore-yes already cleared it
+                #             but scoping session survived, e.g. race / old server state).
+                #   Case B — Workflow IS in the map but is COMPLETE. Happens when the
+                #             user bypasses the explore-yes prompt and types a new topic
+                #             directly (e.g. after answering the PPT question without
+                #             clicking "Yes, Start New Journey").
+                _active_wf_for_conv = self._active_planning_workflows.get(
+                    self._wf_key(tenant_id, request)
+                )
+                _should_reset_scope = False
+                if (
+                    _scope_session is not None
+                    and _scope_session.locked
+                    and _scope_session.bucket in (ScopeBucket.S2, ScopeBucket.S3)
+                ):
+                    if not _active_wf_for_conv:
+                        # Case A: no active workflow entry — prior journey was cleared.
+                        _should_reset_scope = True
+                    else:
+                        # Case B: entry present — check if the workflow has completed.
+                        try:
+                            _active_wf_obj = _planning_svc.get_workflow(_active_wf_for_conv)
+                            if _active_wf_obj.state == WorkflowState.COMPLETE:
+                                _should_reset_scope = True
+                        except Exception:
+                            pass  # Non-fatal — if state is unreadable, don't reset
+
+                if _should_reset_scope:
+                    _stale_bucket = _scope_session.bucket
+                    _scope_session.bucket = ScopeBucket.S0
+                    _scope_session.locked = False
+                    _scope_session.routing_reason = ""
+                    _scope_session.qa_turns = []
+                    logger.info(
+                        "[SCOPING] Safety-net reset: prior wf=%s (%s) is done — "
+                        "session %s reset to S0 for fresh journey scoping",
+                        _active_wf_for_conv or "none",
+                        _stale_bucket,
+                        _scoping_conv_id,
+                    )
+
                 _skill_already_injected = False
                 if _scope_session is not None and not _scope_session.locked:
                     _was_awaiting = _scope_session.awaiting_confirmation
@@ -1968,13 +2025,18 @@ class JourneyBuilderService:
                         # (Case C — clarifying question) leaves a clean S0 rather than the
                         # stale S2/S3 from the previous turn, which would cause a false lock.
                         _scope_session.bucket = ScopeBucket.S0
-                    self._inject_passthrough_prompt(request)
-                    _skill_already_injected = True
-                    # Buffer chunks so we can decide after the run whether to yield them.
-                    # On a confirmation re-run (_was_awaiting=True) the LLM emits another
-                    # Case A summary sentence for S2/S3 — we suppress that (user already
-                    # saw it). For S0 (clarifying question) or S1 (decline) we must still
-                    # stream — the user needs to see those responses.
+                        # Do NOT inject the full JB skill for confirmation turns.
+                        # The scoping preamble alone is sufficient — injecting the 58K-char
+                        # skill causes the LLM to build a plan instead of emitting the JSON
+                        # classification, leaving the bucket at S0 and bypassing M1/GWP.
+                        # _skill_already_injected stays False so the planning handler injects
+                        # the skill fresh after locking.
+                    else:
+                        self._inject_passthrough_prompt(request)
+                        _skill_already_injected = True
+                    # Buffer ALL chunks so entitlement can be checked before any
+                    # scope-specific language is shown to the user. Prevents non-entitled
+                    # clients from seeing S3-flavoured confirmation text before rejection.
                     _scoping_chunks: list[str] = []
                     async for chunk in scope_router.run_scoping_turn(
                         _scope_session,
@@ -1983,21 +2045,34 @@ class JourneyBuilderService:
                         transaction_id=transaction_id,
                         product_caller=product_caller,
                     ):
-                        if _was_awaiting:
-                            _scoping_chunks.append(chunk)
-                        else:
-                            yield chunk
-                    if _was_awaiting:
-                        # Only suppress the buffered chunks when the LLM re-confirmed S2/S3.
-                        # For S0 (clarifying question) or S1 (decline), yield them — the user
-                        # needs to see the response.
-                        if _scope_session.bucket not in (ScopeBucket.S2, ScopeBucket.S3):
-                            for chunk in _scoping_chunks:
-                                yield chunk
+                        _scoping_chunks.append(chunk)
                     if _scope_session.bucket in (ScopeBucket.S2, ScopeBucket.S3):
+                        # Entitlement check — before any content is streamed or session locked.
+                        if (
+                            _scope_session.bucket == ScopeBucket.S3
+                            and not self._is_source_allowed(request, "GenWizardProxy")
+                        ):
+                            _scope_session.mark_out_of_domain(
+                                "Code migration and modernisation capabilities are not enabled "
+                                "for your organisation. Please contact your administrator if "
+                                "you believe this is incorrect, or try rephrasing your request "
+                                "around a supported area such as cloud migration, mainframe "
+                                "modernisation, or SAP implementation."
+                            )
+                            logger.info(
+                                "[SCOPING] Session %s → S3 but not entitled to GenWizardProxy "
+                                "— blocking at scoping stage",
+                                _scoping_conv_id,
+                            )
+                            _reason = _scope_session.routing_reason
+                            yield f"data: {json.dumps({'type': 'content', 'content': _reason})}\n\n"
+                            yield "data: [DONE]\n\n"
+                            return
+                        # Entitled (or S2, which requires no additional entitlement check).
                         if _was_awaiting:
                             # User confirmed (or re-confirmed after context change).
                             # Lock immediately — no second confirmation round needed.
+                            # Suppress buffered chunks — user already saw confirmation text.
                             _scope_session.lock(
                                 _scope_session.bucket, _scope_session.routing_reason
                             )
@@ -2008,8 +2083,10 @@ class JourneyBuilderService:
                             )
                             # Fall through — workflow creation and planning happen below.
                         else:
-                            # First S2/S3 decision — LLM streamed confirmation text.
-                            # Mark session as awaiting user reply; do not lock yet.
+                            # First S2/S3 decision — stream confirmation text and wait for
+                            # user to confirm before locking.
+                            for chunk in _scoping_chunks:
+                                yield chunk
                             _scope_session.awaiting_confirmation = True
                             logger.info(
                                 "[SCOPING] Session %s → %s; awaiting user confirmation",
@@ -2018,7 +2095,9 @@ class JourneyBuilderService:
                             )
                             return
                     else:
-                        # S0 (still gathering) or S1 (out of domain).
+                        # S0 (clarifying question) or S1 (decline) — always stream.
+                        for chunk in _scoping_chunks:
+                            yield chunk
                         return
                 elif _scope_session is not None and _scope_session.bucket == ScopeBucket.S1:
                     # Subsequent turn on a locked S1 session — re-run the scoping LLM so
@@ -2029,6 +2108,9 @@ class JourneyBuilderService:
                     )
                     self._inject_passthrough_prompt(request)
                     _skill_already_injected = True
+                    # Buffer chunks — entitlement must be checked before streaming
+                    # any scope-specific language to the user.
+                    _s1_chunks: list[str] = []
                     async for chunk in scope_router.run_scoping_turn(
                         _scope_session,
                         request,
@@ -2036,14 +2118,34 @@ class JourneyBuilderService:
                         transaction_id=transaction_id,
                         product_caller=product_caller,
                     ):
-                        yield chunk
+                        _s1_chunks.append(chunk)
                     # If the scoping LLM upgraded to S2/S3 the user has shifted to an
-                    # in-scope topic, but we cannot trust the intent is strong enough to
-                    # trigger planning immediately — the LLM may be pattern-matching on
-                    # conversation history rather than an explicit planning request.
-                    # Reset to S0 (unlocked) so the *next* turn goes through the normal
-                    # scoping loop fresh. This turn already streamed whatever the LLM said.
-                    if _scope_session.bucket in (ScopeBucket.S2, ScopeBucket.S3):
+                    # in-scope topic. Check entitlement before showing them anything.
+                    if (
+                        _scope_session.bucket == ScopeBucket.S3
+                        and not self._is_source_allowed(request, "GenWizardProxy")
+                    ):
+                        # S3 but not entitled — reject without streaming GWP-flavoured text.
+                        _scope_session.mark_out_of_domain(
+                            "Code migration and modernisation capabilities are not enabled "
+                            "for your organisation. Please contact your administrator if "
+                            "you believe this is incorrect, or try rephrasing your request "
+                            "around a supported area such as cloud migration, mainframe "
+                            "modernisation, or SAP implementation."
+                        )
+                        logger.info(
+                            "[SCOPING] S1 session %s — LLM suggested S3 but not entitled "
+                            "to GenWizardProxy — suppressing confirmation, rejecting",
+                            _scoping_conv_id,
+                        )
+                        _reason = _scope_session.routing_reason
+                        yield f"data: {json.dumps({'type': 'content', 'content': _reason})}\n\n"
+                        yield "data: [DONE]\n\n"
+                    elif _scope_session.bucket in (ScopeBucket.S2, ScopeBucket.S3):
+                        # Entitled and in-scope — stream the LLM's response and reset to
+                        # S0 so the next turn goes through the scoping loop fresh.
+                        for chunk in _s1_chunks:
+                            yield chunk
                         _scope_session.bucket = ScopeBucket.S0
                         _scope_session.locked = False
                         logger.info(
@@ -2051,6 +2153,9 @@ class JourneyBuilderService:
                             _scoping_conv_id,
                         )
                     else:
+                        # S1 remains — stream the decline.
+                        for chunk in _s1_chunks:
+                            yield chunk
                         _scope_session.bucket = ScopeBucket.S1
                         _scope_session.locked = True
                     return
