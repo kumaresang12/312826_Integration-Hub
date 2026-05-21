@@ -71,6 +71,16 @@ class TenantConfigTable(Base):
     max_secondary_agents = Column(
         Integer, default=3, nullable=False
     )  # Max secondary agents per step
+    # Agentic workflow settings
+    agentic_mode_enabled = Column(
+        Boolean, default=True, nullable=False
+    )  # Enable agentic orchestration mode
+    max_agentic_iterations = Column(
+        Integer, default=10, nullable=False
+    )  # Max iteration count for agentic loop
+    tools_requiring_approval = Column(
+        String, nullable=True
+    )  # JSON array string of tools that require explicit approval
 
     # Model selection (RIAI-2581)
     # NULL means fall back to LiteLLM proxy list; populated = use this allowlist

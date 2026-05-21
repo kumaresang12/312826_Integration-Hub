@@ -114,7 +114,7 @@ async def startup_event():
     logger.info("Starting Journey Builder API...")
 
     # Apply pending database migrations before anything else
-    _run_migrations()
+    # _run_migrations()
 
     logger.info("Connecting to PostgreSQL for tenant configuration...")
 
