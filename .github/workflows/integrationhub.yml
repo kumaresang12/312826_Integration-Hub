@@ -222,7 +222,7 @@ jobs:
         KEYCLOAK_TOKEN_AUDIENCE=/riai/integration_hub/keycloak/backend_client_id
         TOKEN_EXCHANGE_AUDIENCES=/riai/enterprise_memory/keycloak/backend_client_id
         KEYCLOAK_CLIENT_SECRET=/riai/canvas/keycloak/backend_client_secret
-        IH_IRSA_ROLE_ARN=/riai/integration-hub/irsa/role_arn
+        IH_IRSA_ROLE_ARN=/riai/integration_hub/irsa/role_arn
       # Whether to fail the workflow if an SSM parameter is not found
       # Default: false (missing parameters are skipped with a warning)
       # ssm-fail-on-missing: false

@@ -28,7 +28,7 @@ class WorkflowORM(Base):
     tenant_id = Column(String(100), nullable=False)
     goal = Column(Text, nullable=False)
     state = Column(String(50), nullable=False)
-    workflow_type = Column(String(50), nullable=False, default="STANDARD")
+    workflow_type = Column(String(50), nullable=False, default="METHOD1")
     plan = Column(JSONB, nullable=True)
     pending_questions_xml = Column(Text, nullable=True)
     clarification_answers = Column(Text, nullable=True)
@@ -161,7 +161,7 @@ class SQLAlchemyWorkflowRepository:
                     "tenant_id": obj.tenant_id,
                     "goal": obj.goal,
                     "state": obj.state,
-                    "workflow_type": getattr(obj, "workflow_type", None) or WorkflowType.STANDARD,
+                    "workflow_type": getattr(obj, "workflow_type", None) or WorkflowType.METHOD1,
                     "plan": obj.plan,
                     "pending_questions_xml": obj.pending_questions_xml,
                     "clarification_answers": obj.clarification_answers,
