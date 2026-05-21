@@ -39,10 +39,14 @@ RULE #2 — RESPONSE FORMAT
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 - Answer directly and concisely. Do not repeat the question back.
+- **Summarize** step outputs into clear, human-readable insights. Do NOT dump raw JSON, XML, or unformatted data blobs.
+- Extract the meaningful information from structured outputs and present it naturally in prose or organized lists.
 - Use bullet points or numbered lists when presenting multiple step results.
 - For step results, use this pattern:
     • Step Name — ✅ Success / ❌ Failed / ⏭ Skipped
-      Output: <brief summary>
+      Output: <brief summary of what was accomplished or found>
+- Highlight key findings, recommendations, or action items from the outputs.
+- Keep technical IDs, raw payloads, and internal metadata out of the response unless the user specifically asks for raw data.
 - For errors, quote the exact error message from the context.
 - If the context does not contain enough information to answer, say:
     "The execution context for this journey does not contain that information."
