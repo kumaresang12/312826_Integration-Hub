@@ -58,13 +58,41 @@ _ENV_VAR_PATTERN = re.compile(r"\$\{(\w+)\}")
 
 
 def _interpolate_env_vars(raw: str) -> str:
-    """Replace ``${VAR_NAME}`` placeholders with environment variable values."""
+    """Replace ``${VAR_NAME}`` placeholders with environment variable values.
+
+    When a referenced variable is **not** set in the process environment the
+    placeholder is left untouched (preserving the historical fail-loud
+    contract), but a single ``WARNING`` is emitted listing every unresolved
+    variable.  Without this hint, the downstream pydantic error surfaces as
+    a cryptic type-mismatch (e.g. ``unable to parse string as an integer,
+    input_value='${ASK_MODE_MIN_SIMILARITY}'``) and gives the operator no
+    clue which variable to define.
+    """
+
+    _unresolved: set[str] = set()
 
     def _replacer(match: re.Match) -> str:
         var = match.group(1)
-        return os.getenv(var, match.group(0))
+        value = os.getenv(var)
+        if value is None:
+            _unresolved.add(var)
+            return match.group(0)
+        return value
 
-    return _ENV_VAR_PATTERN.sub(_replacer, raw)
+    interpolated = _ENV_VAR_PATTERN.sub(_replacer, raw)
+
+    if _unresolved:
+        logger.warning(
+            "[CONTEXT_BUILDER] %d environment variable placeholder(s) "
+            "could not be resolved while loading the config: %s. "
+            "Set them in .env (see .env.example for defaults) or the JSON "
+            "schema validation step that runs next will fail with a "
+            "confusing type error.",
+            len(_unresolved),
+            sorted(_unresolved),
+        )
+
+    return interpolated
 
 
 def load_context_builder_config() -> ContextBuilderConfig:

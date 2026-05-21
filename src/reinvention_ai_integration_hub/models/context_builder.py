@@ -161,9 +161,13 @@ class ContextSourceConfig(BaseModel):
     skill: str | None = Field(
         default=None,
         description=(
-            "Skill file name (without .md) to use as system prompt when this "
-            "source returns context in ask mode. E.g. 'ask_sap'. "
-            "If None, falls back to the default ask_mode.md skill."
+            "Deprecated.  Historically pointed at a per-source skill file "
+            "(e.g. legacy 'ask_sap') that REPLACED the system prompt when "
+            "this source returned context in ask mode.  The unified base "
+            "architecture pins ``ask_mode.md`` as the system prompt for "
+            "every ask-mode turn; this value is now read for telemetry / "
+            "logging only and is never used to swap the system prompt.  "
+            "Leave None for new sources."
         ),
     )
     event_source: str | None = Field(
