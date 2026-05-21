@@ -52,7 +52,7 @@ class WorkflowType(str, Enum):
                        directly through the GWP pipeline for every turn.
     """
 
-    STANDARD = "STANDARD"
+    METHOD1 = "METHOD1"
     GENWIZARD_PROXY = "GENWIZARD_PROXY"
 
 
@@ -154,7 +154,7 @@ class Workflow(BaseModel):
     tenant_id: str
     goal: str  # The user's original natural-language goal
     state: WorkflowState = WorkflowState.THINKING
-    workflow_type: WorkflowType = WorkflowType.STANDARD
+    workflow_type: WorkflowType = WorkflowType.METHOD1
     plan: Plan | None = None
     # Stage B — clarification sub-phase (both live inside THINKING state)
     # pending_questions_xml: raw <metadata>...</metadata> XML block returned by the LLM,

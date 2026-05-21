@@ -257,186 +257,6 @@ class ContextBuilderService:
         )
         return result.formatted_context
 
-    async def _is_technical_query(self, query: str, tenant_config: Optional["TenantConfig"] = None) -> bool:
-        """Use an LLM call to determine if a query is a technical/transformation-focused
-        request that warrants Enterprise Memory retrieval, or a generic/meta question
-        (greeting, capability inquiry, small talk) that should skip Method1.
-
-        Falls back to True (allow retrieval) if no tenant_config is available.
-        """
-        if not tenant_config:
-            logger.debug(
-                "[CONTEXT_BUILDER] No tenant_config for query classification — defaulting to TECHNICAL"
-            )
-            return True
-
-        prompt = """You are a query classifier for an enterprise business transformation and software engineering planning assistant.
-
-Classify the user query below as either TECHNICAL or GENERIC.
-
-TECHNICAL: The user is describing a real business, technology, or software engineering goal. This includes:
-  Enterprise transformation goals:
-  - "migrate our SAP ERP to S/4HANA"
-  - "move our on-prem infrastructure to AWS"
-  - "develop a transformation strategy with an integrated roadmap across technology, operations, and business"
-  - "implement a PLM system for our manufacturing division"
-  - "digitise our finance processes"
-  - "build a cloud-first strategy for our enterprise"
-  - "we need a roadmap for our digital transformation"
-  - "help us modernise our supply chain operations"
-  Code migration goals (source code between languages or frameworks):
-  - "migrate this Java Spring Boot app to Python FastAPI"
-  - "port our Node.js service to Go"
-  - "convert this Angular project to React"
-  Green field implementation goals (build new software from scratch):
-  - "build me a REST API in Python"
-  - "create a complete microservices backend for order processing"
-  - "generate a full-stack web app with React and Node.js"
-  - "scaffold a new Go service from scratch"
-  Enhancements and evolution goals (modify or improve existing code):
-  - "add TypeScript support to our React app"
-  - "implement authentication in this API"
-  - "refactor this codebase for better performance"
-  - "add unit tests to this module"
-  The query expresses intent to plan, build, transform, migrate, implement, or generate something — as long as a real actionable goal is present.
-
-GENERIC: The query contains no actionable goal whatsoever. This is strictly limited to:
-  - Pure greetings / small talk: "Hi", "Hello", "How are you?", "Good morning"
-  - Pure capability or offer questions: "Can you help me?", "What can you do?", "Do you support X?", "Can you assist with migration tasks?"
-  - Pure identity or meta questions: "Who are you?", "What is this tool?", "What are your capabilities?"
-  - Acknowledgements / filler: "Okay", "Got it", "Thanks", "Sure"
-
-When in doubt, classify as GENERIC. If the goal is unclear or could be interpreted either way, prefer GENERIC so the assistant can ask the user to rephrase with more detail.
-
-User query: \"{query}\"
-
-Respond with ONLY one word — TECHNICAL or GENERIC. No explanation."""
-
-        response = await self._call_llm_for_synthesis(
-            prompt.format(query=query[:300]), tenant_config
-        )
-
-        classification = response.strip().upper()
-        is_technical = classification.startswith("TECHNICAL")
-        logger.info(
-            "[CONTEXT_BUILDER] Query classification → %s | query: %s",
-            classification,
-            query[:120],
-        )
-        return is_technical
-
-    async def _matches_method1_capabilities(
-        self, query: str, tenant_config: Optional["TenantConfig"] = None
-    ) -> bool:
-        """Check if query matches Method1 capabilities before making the retrieval call.
-
-        This prevents unnecessary Method1 API calls for queries outside its scope.
-        Returns True if query aligns with Method1 capabilities, False otherwise.
-        """
-        if not tenant_config:
-            logger.debug(
-                "[CONTEXT_BUILDER] No tenant_config — skipping capability check, defaulting to True"
-            )
-            return True
-
-        # Get capabilities from config
-        capabilities = self._config.method1_capabilities
-        if not capabilities or not capabilities.get("enabled", False):
-            logger.debug("[CONTEXT_BUILDER] Method1 capability check disabled")
-            return True
-
-        capability_list = capabilities.get("capabilities", [])
-        if not capability_list:
-            logger.debug("[CONTEXT_BUILDER] No capabilities defined in config")
-            return True
-
-        capabilities_str = "\n".join([f"- {cap}" for cap in capability_list])
-
-        prompt = f"""You are a capability matcher for an enterprise transformation service.
-
-Below is a list of topics Method1 can handle:
-
-{capabilities_str}
-
-User query: "{query}"
-
-Determine if the user's query is related to ANY of the capabilities above.
-
-Respond with ONLY one word: MATCH or NO_MATCH
-- MATCH: Query is related to one or more listed capabilities
-- NO_MATCH: Query is outside the scope of listed capabilities"""
-
-        response = await self._call_llm_for_synthesis(prompt, tenant_config)
-
-        result = response.strip().upper()
-        is_match = result.startswith("MATCH")
-
-        logger.info(
-            "[CONTEXT_BUILDER] Method1 capability check → %s | query: %s",
-            result,
-            query[:120],
-        )
-        return is_match
-
-    async def _matches_gen_wizard_proxy_capabilities(
-        self, query: str, tenant_config: Optional["TenantConfig"] = None
-    ) -> bool:
-        """Check if query matches GenWizardProxy capabilities before routing to the static source.
-
-        Returns True if query aligns with GenWizardProxy capabilities (code/tech tasks),
-        False otherwise.
-        """
-        if not tenant_config:
-            logger.debug(
-                "[CONTEXT_BUILDER] No tenant_config — skipping GenWizardProxy capability check, defaulting to True"
-            )
-            return True
-
-        capabilities = self._config.gen_wizard_proxy_capabilities
-        if not capabilities or not capabilities.get("enabled", False):
-            logger.debug("[CONTEXT_BUILDER] GenWizardProxy capability check disabled")
-            return True
-
-        capability_list = capabilities.get("capabilities", [])
-        if not capability_list:
-            logger.debug("[CONTEXT_BUILDER] No GenWizardProxy capabilities defined in config")
-            return True
-
-        capabilities_str = "\n".join([f"- {cap}" for cap in capability_list])
-
-        # Mask URLs so the LLM judges intent from what the user asks, not from
-        # words embedded in a URL (e.g. "modernize-legacy-cobol-app").
-        import re as _re
-        query_for_check = _re.sub(r"https?://\S+", "<url>", query)
-
-        prompt = f"""You are a capability matcher for a code generation and transformation service.
-
-Below is a list of topics GenWizardProxy can handle:
-
-{capabilities_str}
-
-User query: "{query_for_check}"
-
-Determine if the user's query is related to ANY of the capabilities above.
-Judge only what the user is ASKING TO DO — ignore any URLs or repository names in the query.
-
-Respond with ONLY one word: MATCH or NO_MATCH
-- MATCH: Query is related to one or more listed capabilities
-- NO_MATCH: Query is outside the scope of listed capabilities
-- NO_MATCH: User is only asking to clone, share, or view a repository without requesting code generation or migration"""
-
-        response = await self._call_llm_for_synthesis(prompt, tenant_config)
-
-        result = response.strip().upper()
-        is_match = result.startswith("MATCH")
-
-        logger.info(
-            "[CONTEXT_BUILDER] GenWizardProxy capability check → %s | query: %s",
-            result,
-            query[:120],
-        )
-        return is_match
-
     async def build_context_with_metadata(
         self,
         *,
@@ -487,65 +307,26 @@ Respond with ONLY one word: MATCH or NO_MATCH
                 if not sources:
                     logger.info("[CONTEXT_BUILDER] No static sources available after skip_em_sources — returning no_match")
                     return ContextBuildResult(retrieval_failed=True, retrieval_failure_reason="no_match")
-                if latest_message and not await self._matches_gen_wizard_proxy_capabilities(latest_message, tenant_config):
-                    logger.info(
-                        "[CONTEXT_BUILDER] Query outside GenWizardProxy capabilities — returning no_match: %s",
-                        latest_message[:120],
-                    )
-                    return ContextBuildResult(retrieval_failed=True, retrieval_failure_reason="no_match")
-                # GWP capability confirmed — verify tenant is entitled to this source.
+                # Scope router already confirmed S3 — trust the decision, skip
+                # redundant capability re-check (latest_message may be a short
+                # confirmation reply that would fail a capability check).
+                # Verify tenant is entitled to this source.
                 if allowed_context_sources is not None and "GenWizardProxy" not in allowed_context_sources:
                     logger.warning(
-                        "[CONTEXT_BUILDER] GenWizardProxy capability matched but tenant is not entitled "
+                        "[CONTEXT_BUILDER] GenWizardProxy source requested but tenant is not entitled "
                         "— returning not_entitled: %s",
                         latest_message[:120] if latest_message else "",
                     )
                     return ContextBuildResult(retrieval_failed=True, retrieval_failure_reason="not_entitled")
-                if latest_message:
-                    search_query = latest_message
-            elif latest_message and not await self._is_technical_query(latest_message, tenant_config):
-                logger.info(
-                    "[CONTEXT_BUILDER] Generic query detected — skipping retrieval, letting LLM answer from client context: %s",
-                    latest_message[:120],
-                )
-                # Use "generic_query" reason so journey_builder skips [EM_NO_MATCH] signal
-                # and lets the LLM respond freely from the injected client_context system message.
-                return ContextBuildResult(retrieval_failed=True, retrieval_failure_reason="generic_query")
-            
-            # Check if query matches Method1 capabilities before calling EM sources.
-            # If it does NOT match, remove EM-backed sources from the list so the
-            # priority loop falls through to static sources (e.g. 'GenWizardProxy').
-            # Static sources are never gated by Method1 capability matching.
-            if latest_message and not await self._matches_method1_capabilities(latest_message, tenant_config):
-                logger.info(
-                    "[CONTEXT_BUILDER] Query outside Method1 capabilities — removing EM sources, "
-                    "falling through to static sources: %s",
-                    latest_message[:120],
-                )
-                sources = [s for s in sources if s.enterprise_memory is None]
+            else:
+                # M1/S2 path — keep only EM-backed sources so that a static source
+                # (e.g. GenWizardProxy) is never a silent fallback when EM is down.
+                # If EM fails, usable_results will be empty → em_unreachable signal
+                # is injected and the LLM degrades gracefully from model knowledge.
+                sources = [s for s in sources if s.enterprise_memory is not None]
                 if not sources:
-                    logger.info(
-                        "[CONTEXT_BUILDER] No static sources available — returning no_match"
-                    )
+                    logger.info("[CONTEXT_BUILDER] No EM sources available for M1 path — returning no_match")
                     return ContextBuildResult(retrieval_failed=True, retrieval_failure_reason="no_match")
-
-                # Static sources remain (e.g. GenWizardProxy) — check if the query actually
-                # matches GenWizardProxy capabilities before routing to it.
-                if latest_message and not await self._matches_gen_wizard_proxy_capabilities(latest_message, tenant_config):
-                    logger.info(
-                        "[CONTEXT_BUILDER] Query outside GenWizardProxy capabilities — returning no_match: %s",
-                        latest_message[:120],
-                    )
-                    return ContextBuildResult(retrieval_failed=True, retrieval_failure_reason="no_match")
-                # GWP capability confirmed — verify tenant is entitled to this source.
-                if allowed_context_sources is not None and "GenWizardProxy" not in allowed_context_sources:
-                    logger.warning(
-                        "[CONTEXT_BUILDER] GenWizardProxy capability matched but tenant is not entitled "
-                        "— returning not_entitled: %s",
-                        latest_message[:120] if latest_message else "",
-                    )
-                    return ContextBuildResult(retrieval_failed=True, retrieval_failure_reason="not_entitled")
-            
             if latest_message:
                 logger.info(
                     "[CONTEXT_BUILDER] Using latest user message as EM search query (dropping prior generic turns): %s",
