@@ -865,15 +865,13 @@ class ContextBuilderService:
 
         logger.info(
             "[ASK_MODE] Context ready — %d source(s), %d chunks, %d entities, "
-            "%d chars, avg_similarity=%.1f%%, max_similarity=%.1f%%, "
-            "resolved_skill=%s",
+            "%d chars, avg_similarity=%.1f%%, max_similarity=%.1f%%",
             len(results),
             total_chunks,
             len(all_raw_entities),
             len(formatted),
             avg_sim,
             max_sim,
-            _resolved_skill,
         )
         return AskModeResult(
             formatted_context=formatted,

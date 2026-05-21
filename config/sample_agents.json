@@ -3090,15 +3090,15 @@
     "display_name": "ITSM Orchestrator Agent",
     "agent_type": "a2a",
     "provider": "universal_provider",
-    "url": "http://localhost:8082",
+    "url": "https://dev01.riai-le.accenture.com/riai/ih-agent/itsm-agent-a2a",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "ITSM Orchestrator Agent",
       "description": "A2A orchestrator agent for ITSM incident resolution. Analyzes ServiceNow tickets, finds similar past resolutions from enterprise knowledge, identifies code fixes, and applies them via GitHub with user approval.",
       "provider": "Integration Hub",
-      "url": "http://localhost:8082",
+      "url": "https://dev01.riai-le.accenture.com/riai/ih-agent/itsm-agent-a2a",
       "version": "1.0.0",
-      "documentationUrl": "http://localhost:8082/docs",
+      "documentationUrl": "https://dev01.riai-le.accenture.com/riai/ih-agent/itsm-agent-a2a/docs",
       "model": {
         "name": "Claude 3.5 Sonnet",
         "version": "20241022",

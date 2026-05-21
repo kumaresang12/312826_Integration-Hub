@@ -389,7 +389,7 @@ The EXECUTION_PAYLOAD JSON triggers real backend agent matching. Output as a
 - `"PhaseDescription"`: A concise description (1-2 sentences) explaining the purpose and scope of the phase. Provide this for every step in the payload.
 - `"SubPhase"`: the method group or logical grouping name this step belongs to (e.g. `"Blueprint"`, `"Design"`, `"Quality Engineering"`, `"Discovery"`, `"Planning"`). Always provide a meaningful SubPhase value for every step. **CRITICAL: the SubPhase name MUST NOT be the same as (or a subset of) the Phase name. For example, if the Phase is `"Phase 2: Architecture & Design"`, the SubPhase MUST NOT be `"Architecture & Design"`. Instead use a specific grouping like `"Technical Blueprint"` or `"Security & Compliance"`. If you cannot think of a distinct grouping, use the Step Name as the SubPhase value. Each step within the same phase SHOULD have a unique SubPhase.**
 - `"SubPhaseDescription"`: A concise description (1-2 sentences) explaining the activities and focus of the sub-phase. Provide this for every step in the payload.
-- `"Pre-Requisite"`: `null` for Step 1, `"Step: N"` for subsequent steps
+- `"Pre-Requisite"`: `null` for all steps — execution order is determined automatically by step numbering (sequential). Do not specify step dependencies.
 - `Execution_Mode`: `"agent"` (default) or `"mcp"` (when sourced from MCP tool)
 - `Tool_Chain`: empty array `[]` — backend populates at runtime
 - Do NOT include `"Agent"`, `"Model"`, or `"Runtime"` — backend assigns from
@@ -1326,7 +1326,7 @@ Here is your indicative journey plan — 4 phases, 5 steps:
     "SubPhase": "Target State Design",
     "Step Name": "Target Architecture Design",
     "Description": "Design the target cloud architecture and evaluate modernization approaches. Produce architecture decision records with technology stack recommendations.",
-    "Pre-Requisite": "Step: 1"
+    "Pre-Requisite": null
   },
   {
     "Step No.": "Step: 3",
@@ -1334,7 +1334,7 @@ Here is your indicative journey plan — 4 phases, 5 steps:
     "SubPhase": "Migration Planning",
     "Step Name": "Migration Strategy Planning",
     "Description": "Develop a wave-sequenced migration roadmap with cutover planning. Define rollback procedures and validation checkpoints per wave.",
-    "Pre-Requisite": "Step: 2"
+    "Pre-Requisite": null
   },
   {
     "Step No.": "Step: 4",
@@ -1342,7 +1342,7 @@ Here is your indicative journey plan — 4 phases, 5 steps:
     "SubPhase": "Pipeline Automation",
     "Step Name": "Migration Execution Framework",
     "Description": "Configure the migration toolchain and establish automated deployment pipelines. Deliver a repeatable migration framework for wave-based execution.",
-    "Pre-Requisite": "Step: 3"
+    "Pre-Requisite": null
   },
   {
     "Step No.": "Step: 5",
@@ -1350,7 +1350,7 @@ Here is your indicative journey plan — 4 phases, 5 steps:
     "SubPhase": "Validation & Sign-off",
     "Step Name": "Post-Migration Validation",
     "Description": "Verify migrated workloads against acceptance criteria and performance baselines. Produce a go-live readiness report with optimization recommendations.",
-    "Pre-Requisite": "Step: 4"
+    "Pre-Requisite": null
   }
 ]
 ```
@@ -1451,7 +1451,7 @@ Here is your indicative journey plan — 5 phases, 6 steps:
     "SubPhase": "Technical Blueprint",
     "Step Name": "Solution Architecture Design",
     "Description": "Define the proposed cloud architecture and map services to business requirements. Deliver an architecture blueprint with component justifications.",
-    "Pre-Requisite": "Step: 1"
+    "Pre-Requisite": null
   },
   {
     "Step No.": "Step: 3",
@@ -1459,7 +1459,7 @@ Here is your indicative journey plan — 5 phases, 6 steps:
     "SubPhase": "Technology Evaluation",
     "Step Name": "Technology Stack Evaluation",
     "Description": "Evaluate cloud platforms and tooling against defined selection criteria. Produce a scored comparison matrix with recommendations.",
-    "Pre-Requisite": "Step: 2"
+    "Pre-Requisite": null
   },
   {
     "Step No.": "Step: 4",
@@ -1467,7 +1467,7 @@ Here is your indicative journey plan — 5 phases, 6 steps:
     "SubPhase": "Market Intelligence",
     "Step Name": "Market Differentiator Analysis",
     "Description": "Research competitor offerings and identify unique value propositions. Deliver a competitive positioning document highlighting key differentiators.",
-    "Pre-Requisite": "Step: 3"
+    "Pre-Requisite": null
   },
   {
     "Step No.": "Step: 5",
@@ -1475,7 +1475,7 @@ Here is your indicative journey plan — 5 phases, 6 steps:
     "SubPhase": "Financial Modelling",
     "Step Name": "Pricing Model Development",
     "Description": "Build cost models and define pricing tiers aligned with client budget expectations. Produce a commercial framework with ROI projections.",
-    "Pre-Requisite": "Step: 4"
+    "Pre-Requisite": null
   },
   {
     "Step No.": "Step: 6",
@@ -1483,7 +1483,7 @@ Here is your indicative journey plan — 5 phases, 6 steps:
     "SubPhase": "Document Compilation",
     "Step Name": "Proposal Document Compilation",
     "Description": "Assemble all deliverables into a cohesive proposal with executive summary. Deliver a review-ready proposal document for stakeholder sign-off.",
-    "Pre-Requisite": "Step: 5"
+    "Pre-Requisite": null
   }
 ]
 ```
@@ -1559,7 +1559,7 @@ Here is your indicative journey plan — 2 phases, 3 steps:
     "SubPhase": "Barrier Assessment",
     "Step Name": "Adoption Barrier Analysis",
     "Description": "Investigate regulatory, technical, and organisational barriers slowing AI uptake. Deliver a barrier assessment with severity rankings and mitigation paths.",
-    "Pre-Requisite": "Step: 1"
+    "Pre-Requisite": null
   },
   {
     "Step No.": "Step: 3",
@@ -1567,7 +1567,7 @@ Here is your indicative journey plan — 2 phases, 3 steps:
     "SubPhase": "Strategic Advisory",
     "Step Name": "Strategic Opportunity Report",
     "Description": "Synthesize findings into actionable recommendations for AI investment priorities. Deliver an executive briefing document with a prioritised opportunity roadmap.",
-    "Pre-Requisite": "Step: 2"
+    "Pre-Requisite": null
   }
 ]
 ```
@@ -1836,7 +1836,7 @@ Here is your indicative journey plan — 4 phases, 5 steps:
     "SubPhase": "Target State Design",
     "Step Name": "Target Architecture Design",
     "Description": "Design the target cloud architecture and evaluate modernization approaches. Produce architecture decision records with technology stack recommendations.",
-    "Pre-Requisite": "Step: 1"
+    "Pre-Requisite": null
   },
   {
     "Step No.": "Step: 3",
@@ -1844,7 +1844,7 @@ Here is your indicative journey plan — 4 phases, 5 steps:
     "SubPhase": "Migration Planning",
     "Step Name": "Migration Strategy Planning",
     "Description": "Develop a wave-sequenced migration roadmap with cutover planning. Define rollback procedures and validation checkpoints per wave.",
-    "Pre-Requisite": "Step: 2"
+    "Pre-Requisite": null
   },
   {
     "Step No.": "Step: 4",
@@ -1852,7 +1852,7 @@ Here is your indicative journey plan — 4 phases, 5 steps:
     "SubPhase": "Pipeline Automation",
     "Step Name": "Migration Execution Framework",
     "Description": "Configure the migration toolchain and establish automated deployment pipelines. Deliver a repeatable migration framework for wave-based execution.",
-    "Pre-Requisite": "Step: 3"
+    "Pre-Requisite": null
   },
   {
     "Step No.": "Step: 5",
@@ -1860,7 +1860,7 @@ Here is your indicative journey plan — 4 phases, 5 steps:
     "SubPhase": "Validation & Sign-off",
     "Step Name": "Post-Migration Validation",
     "Description": "Verify migrated workloads against acceptance criteria and performance baselines. Produce a go-live readiness report with optimization recommendations.",
-    "Pre-Requisite": "Step: 4"
+    "Pre-Requisite": null
   }
 ]
 ```
@@ -1965,11 +1965,11 @@ Assessment.
 ```json
 [
   { "Step No.": "Step: 1", "Phase": "Phase 1: Discovery & Assessment", "PhaseDescription": "Conduct discovery activities to understand current state and identify transformation objectives.", "SubPhase": "Baseline Analysis", "SubPhaseDescription": "Assess current state, identify gaps, and establish baseline metrics.", "Step Name": "Legacy Application Assessment", "Description": "Analyze the mainframe architecture and document all application dependencies. Produce a baseline inventory for migration scoping.", "Pre-Requisite": null },
-  { "Step No.": "Step: 2", "Phase": "Phase 2: Strategy & Design", "PhaseDescription": "Design the target state architecture and develop the transformation strategy.", "SubPhase": "Target State Design", "SubPhaseDescription": "Design solutions and architectures to meet requirements.", "Step Name": "Target Architecture Design", "Description": "Design the target cloud architecture and evaluate modernization approaches. Produce architecture decision records with technology stack recommendations.", "Pre-Requisite": "Step: 1" },
-  { "Step No.": "Step: 3", "Phase": "Phase 2: Strategy & Design", "PhaseDescription": "Design the target state architecture and develop the transformation strategy.", "SubPhase": "Migration Planning", "SubPhaseDescription": "Develop detailed plans, schedules, and resource allocations for execution.", "Step Name": "Migration Strategy Planning", "Description": "Develop a wave-sequenced migration roadmap with cutover planning. Define rollback procedures and validation checkpoints per wave.", "Pre-Requisite": "Step: 2" },
-  { "Step No.": "Step: 4", "Phase": "Phase 3: Implementation & Build", "PhaseDescription": "Execute implementation activities including development, configuration, and integration.", "SubPhase": "Pipeline Automation", "SubPhaseDescription": "Implement automation frameworks and deployment pipelines.", "Step Name": "Migration Execution Framework", "Description": "Configure the migration toolchain and establish automated deployment pipelines. Deliver a repeatable migration framework for wave-based execution.", "Pre-Requisite": "Step: 3" },
-  { "Step No.": "Step: 5", "Phase": "Phase 4: Delivery & Review", "PhaseDescription": "Validate deliverables, conduct reviews, and ensure readiness for go-live.", "SubPhase": "Validation & Sign-off", "SubPhaseDescription": "Validate deliverables against requirements and acceptance criteria.", "Step Name": "Post-Migration Validation", "Description": "Verify migrated workloads against acceptance criteria and performance baselines. Produce a go-live readiness report with optimization recommendations.", "Pre-Requisite": "Step: 4" },
-  { "Step No.": "Step: 6", "Phase": "Phase 5: Vendor Assessment", "PhaseDescription": "Evaluate vendors and technologies to support the transformation initiative.", "SubPhase": "Technology Assessment", "SubPhaseDescription": "Assess current state, identify gaps, and recommend improvements.", "Step Name": "Vendor Technology Evaluation", "Description": "Assess modernization platform vendors and tooling against defined criteria. Produce a scored comparison matrix for stakeholder decision-making.", "Pre-Requisite": "Step: 5" }
+  { "Step No.": "Step: 2", "Phase": "Phase 2: Strategy & Design", "PhaseDescription": "Design the target state architecture and develop the transformation strategy.", "SubPhase": "Target State Design", "SubPhaseDescription": "Design solutions and architectures to meet requirements.", "Step Name": "Target Architecture Design", "Description": "Design the target cloud architecture and evaluate modernization approaches. Produce architecture decision records with technology stack recommendations.", "Pre-Requisite": null },
+  { "Step No.": "Step: 3", "Phase": "Phase 2: Strategy & Design", "PhaseDescription": "Design the target state architecture and develop the transformation strategy.", "SubPhase": "Migration Planning", "SubPhaseDescription": "Develop detailed plans, schedules, and resource allocations for execution.", "Step Name": "Migration Strategy Planning", "Description": "Develop a wave-sequenced migration roadmap with cutover planning. Define rollback procedures and validation checkpoints per wave.", "Pre-Requisite": null },
+  { "Step No.": "Step: 4", "Phase": "Phase 3: Implementation & Build", "PhaseDescription": "Execute implementation activities including development, configuration, and integration.", "SubPhase": "Pipeline Automation", "SubPhaseDescription": "Implement automation frameworks and deployment pipelines.", "Step Name": "Migration Execution Framework", "Description": "Configure the migration toolchain and establish automated deployment pipelines. Deliver a repeatable migration framework for wave-based execution.", "Pre-Requisite": null },
+  { "Step No.": "Step: 5", "Phase": "Phase 4: Delivery & Review", "PhaseDescription": "Validate deliverables, conduct reviews, and ensure readiness for go-live.", "SubPhase": "Validation & Sign-off", "SubPhaseDescription": "Validate deliverables against requirements and acceptance criteria.", "Step Name": "Post-Migration Validation", "Description": "Verify migrated workloads against acceptance criteria and performance baselines. Produce a go-live readiness report with optimization recommendations.", "Pre-Requisite": null },
+  { "Step No.": "Step: 6", "Phase": "Phase 5: Vendor Assessment", "PhaseDescription": "Evaluate vendors and technologies to support the transformation initiative.", "SubPhase": "Technology Assessment", "SubPhaseDescription": "Assess current state, identify gaps, and recommend improvements.", "Step Name": "Vendor Technology Evaluation", "Description": "Assess modernization platform vendors and tooling against defined criteria. Produce a scored comparison matrix for stakeholder decision-making.", "Pre-Requisite": null }
 ]
 ```
 

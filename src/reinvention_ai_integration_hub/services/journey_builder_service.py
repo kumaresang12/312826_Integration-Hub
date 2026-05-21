@@ -1022,6 +1022,9 @@ class JourneyBuilderService:
             # When an active form is present, the classifier is even more
             # conservative — only clear standalone questions return "general".
             #
+            # When an active form is present, the classifier is even more
+            # conservative — only clear standalone questions return "general".
+            #
             # Skipped when ask_mode is already set by the client OR when
             # prompt-based routing is disabled.
             if (
@@ -1101,6 +1104,31 @@ class JourneyBuilderService:
             # When ask_mode=True the entire journey planning pipeline is bypassed.
             # We retrieve context from ask-mode sources (sorted by priority),
             # inject the ask_mode.md skill, and stream the LLM answer directly.
+            #
+            # Guard: if the conversation has a context-gathering form, use
+            # the LLM classifier with form-awareness to determine if the user
+            # is answering the form or asking a genuine general question.
+            # Runs regardless of _has_workflow — the first form response may
+            # not have a workflow_id marker yet.
+            if getattr(request, "ask_mode", False):
+                _guard_has_form = self._conversation_has_context_form(
+                    request.messages
+                )
+                if _guard_has_form:
+                    _form_intent = await self._detect_mid_journey_intent(
+                        request, tenant_config, has_workflow=True,
+                        has_active_form=True,
+                    )
+                    if _form_intent == "journey":
+                        logger.info(
+                            "[ASK_MODE] Redirecting to journey builder — "
+                            "mid_journey_intent='journey' (active form detected)"
+                        )
+                        try:
+                            request.ask_mode = False
+                        except Exception:
+                            pass
+
             if getattr(request, "ask_mode", False):
                 import time as _ask_time
 
@@ -1401,37 +1429,6 @@ class JourneyBuilderService:
 
                 # Inject EM context into system prompt (only when retrieval succeeded)
                 if _ask_result.has_context:
-                    # ── Per-source skill swap ──────────────────────────────
-                    # If the source that returned context has a custom skill
-                    # configured, replace the current system prompt with it.
-                    if _ask_result.resolved_skill:
-                        try:
-                            _source_skill = ClaudeSkillLoader.load_skill(
-                                _ask_result.resolved_skill
-                            )
-                            request.messages = [
-                                _msg
-                                for _msg in request.messages
-                                if _msg.role != "system"
-                            ]
-                            request.messages.insert(
-                                0,
-                                ChatMessage(role="system", content=_source_skill),
-                            )
-                            _ask_skill_name = _ask_result.resolved_skill
-                            logger.info(
-                                "🧩 [ASK_MODE] Source-specific skill '%s' injected — %d chars",
-                                _ask_skill_name,
-                                len(_source_skill),
-                            )
-                        except Exception as _src_skill_err:
-                            logger.warning(
-                                "[ASK_MODE] Failed to load source skill '%s', "
-                                "keeping current skill: %s",
-                                _ask_result.resolved_skill,
-                                _src_skill_err,
-                            )
-
                     DocumentProcessor.inject_journey_context(
                         request, _ask_result.formatted_context
                     )

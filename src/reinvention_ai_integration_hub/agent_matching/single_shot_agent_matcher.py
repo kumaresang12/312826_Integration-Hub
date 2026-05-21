@@ -396,18 +396,10 @@ class SingleShotAgentMatcher:
         skills = step_data.get("skills", [])
         step_justification = step_data.get("justification", "")
 
-        # Override step dependencies with LLM-inferred data-flow dependencies
-        llm_depends_on = step_data.get("depends_on")
-        if llm_depends_on is not None:
-            if isinstance(llm_depends_on, list):
-                step.depends_on = llm_depends_on if llm_depends_on else None
-            elif isinstance(llm_depends_on, str):
-                step.depends_on = [
-                    s.strip() for s in llm_depends_on.split(",") if s.strip()
-                ] or None
-            logger.info(
-                f"[SingleShotMatcher] Step {step.step_number}: LLM-inferred depends_on={step.depends_on}"
-            )
+        # Execution order is determined by sequential step numbering only.
+        # LLM-inferred depends_on is ignored to prevent circular dependency
+        # errors at execution time.
+        step.depends_on = None
 
         ranked = self._validate_and_build_ranked_list(
             step.step_number, raw_ranked, agents_by_id
