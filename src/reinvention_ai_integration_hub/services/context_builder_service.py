@@ -523,6 +523,7 @@ class ContextBuilderService:
         sa_plan = []
         method_one_retrieval = False
         source_name = None
+        filter_metadata = None
 
         for result in results:
             if result.method_one_retrieval:
@@ -532,6 +533,7 @@ class ContextBuilderService:
                     has_sa_plan = True
                     selected_sa = result.selected_sa
                     sa_plan = result.sa_plan
+                    filter_metadata = result.filter_metadata
                     break
 
         return ContextBuildResult(
@@ -542,6 +544,7 @@ class ContextBuilderService:
             condensed_sa_plan=_condensed,
             method_one_retrieval=method_one_retrieval,
             source_name=source_name,
+            filter_metadata=filter_metadata,
         )
 
     # -- ask mode entry ------------------------------------------------------
@@ -2161,6 +2164,8 @@ class ContextBuilderService:
                     llm_response = data.get("llm_response")
                     selected_sa = data.get("selected_sa")
                     sa_plan = data.get("sa_plan", [])
+                    _em_metadata = data.get("metadata", {})
+                    filter_metadata = _em_metadata.get("filter_metadata")
 
                     logger.info(
                         "[CONTEXT_BUILDER] '%s' returned %d chunk(s) (total_results=%d)",
@@ -2234,6 +2239,7 @@ class ContextBuilderService:
                         selected_sa=selected_sa,
                         sa_plan=sa_plan if isinstance(sa_plan, list) else [],
                         method_one_retrieval=em.method_one_retrieval,
+                        filter_metadata=filter_metadata,
                     )
 
         except asyncio.TimeoutError:

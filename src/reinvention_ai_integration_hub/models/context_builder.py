@@ -404,6 +404,7 @@ class RetrievedContext(BaseModel):
     selected_sa: str | None = None
     sa_plan: list[dict[str, Any]] = Field(default_factory=list)
     method_one_retrieval: bool = False
+    filter_metadata: dict[str, Any] | None = None
 
 
 class ContextBuildResult(BaseModel):
@@ -416,6 +417,7 @@ class ContextBuildResult(BaseModel):
     condensed_sa_plan: list[dict[str, Any]] = Field(default_factory=list)
     method_one_retrieval: bool = False
     source_name: str | None = None
+    filter_metadata: dict[str, Any] | None = None
 
 
 class AskModeResult(BaseModel):
