@@ -43,8 +43,7 @@ Fill the following details:
 | Field | Value |
 |---|---|
 | Provider | openrouter |
-| Public Model Name | openrouter/openai/gpt-oss-20b |
-| LiteLLM Model Name | openrouter/openai/gpt-oss-20b |
+| Public Model Name | openrouter/openrouter/auto |
 | API Key | <OPENROUTER_API_KEY> |
 
 ---
@@ -66,7 +65,7 @@ curl -s http://localhost:4000/v1/models \
   -H "Authorization: Bearer <litellm_master_key>"
 ```
 
-You should see `openrouter/openai/gpt-oss-20b` in the models list.
+You should see `openrouter/openrouter/auto` in the models list.
 
 ### 2) Run a chat completion through LiteLLM
 
@@ -75,7 +74,7 @@ curl -s http://localhost:4000/v1/chat/completions \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer <litellm_master_key>" \
   -d '{
-    "model": "openrouter/auto",
+    "model": "openrouter/openrouter/auto",
     "messages": [
       {"role": "user", "content": "Say hello from OpenRouter via LiteLLM"}
     ]
