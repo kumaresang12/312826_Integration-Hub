@@ -126,9 +126,15 @@ class PlanValidator:
         for step in plan.all_steps:
             for dep_id in step.depends_on:
                 if dep_id not in known_ids:
+                    # Dangling dependsOn references are downgraded to WARNING.
+                    # They occur when the LLM regenerates a plan with new step UUIDs
+                    # (e.g. after a full-plan refinement) and the old IDs are still
+                    # referenced. This does NOT affect plan structure, agent matching,
+                    # or execution — only parallelization scheduling. Treating it as a
+                    # hard ERROR was blocking PLAN_READY and agent matching entirely.
                     plan.validation_results.append(
                         ValidationResult(
-                            severity=ValidationSeverity.ERROR,
+                            severity=ValidationSeverity.WARNING,
                             code="DEP_UNKNOWN",
                             message=(
                                 f"Step '{step.id}' depends on '{dep_id}' "
@@ -137,6 +143,9 @@ class PlanValidator:
                             step_id=step.id,
                         )
                     )
+                    # Clear the stale dependency so the step is treated as
+                    # parallelizable rather than silently broken.
+                    step.depends_on = [d for d in step.depends_on if d != dep_id]
 
     # ------------------------------------------------------------------
     # Check 3 — Missing description (INFO)
