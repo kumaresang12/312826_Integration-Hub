@@ -36,6 +36,15 @@ data:
   # true  = legacy/dev: auto-route based on prompt content.
   ENABLE_PROMPT_BASED_ROUTING: "false"
 
+  # Dynamic subskill loading for Ask Mode (master kill-switch).
+  # false = disabled in production until full rollout — base ask-mode skill
+  #         is the only thing loaded; classifier never runs.
+  # true  = enabled — classifier may compose a subskill from
+  #         skills/subskills/*.md on top of the base ask-mode skill.
+  # Even when true, fine-grained control lives in
+  # skills/subskills/_config.json (per-base allow/deny, threshold, timeout).
+  ENABLE_DYNAMIC_SUBSKILLS: "false"
+
   # Authentication
   ENABLE_API_KEY_AUTH: "true"
 

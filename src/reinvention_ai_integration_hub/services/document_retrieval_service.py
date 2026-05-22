@@ -138,19 +138,26 @@ class DocumentRetrievalService:
             os.getenv("LITELLM_API_KEY", ""),
         )
 
-    def _get_headers(self, em_token: str | None = None) -> dict:
+    def _get_headers(self, em_token: str | None = None, trace_id: str | None = None, product_caller: str | None = None) -> dict:
         """Build headers for Enterprise Memory API requests.
 
         Args:
             em_token: Pre-resolved Bearer token (from ``resolve_em_token``).
                       When provided, takes precedence over ``self.api_key``.
+            trace_id: Incoming trace ID for distributed tracing.
+            product_caller: Calling team/product identifier.
         """
+        import uuid as _uuid
+
         headers = {
             "Content-Type": "application/json",
             "Accept": "application/json",
             "tenant-id": self.tenant_id,
             "classification-context": self.classification_context,
             "language": self.language,
+            "x-productCaller": product_caller or "integration-hub",
+            "x-transactionId": str(_uuid.uuid4()),
+            "trace-id": trace_id or str(_uuid.uuid4()),
         }
 
         if em_token:
@@ -392,6 +399,8 @@ class DocumentRetrievalService:
         search_query: str = "",
         similarity_percentage: int = 15,
         em_token: str | None = None,
+        trace_id: str | None = None,
+        product_caller: str | None = None,
     ) -> DocumentContent:
         """
         Retrieve a single document from the Enterprise Memory API using RAG
@@ -418,8 +427,9 @@ class DocumentRetrievalService:
 
         logger.info(
             f"Retrieving document: {ingestion_id} from {url} "
-            f"(tenant: {self.tenant_id}, context: {self.classification_context}, "
-            f"search_query: {search_query[:100]}...)"
+            f"(api=POST /v1/retrieval, tenant: {self.tenant_id}, context: {self.classification_context}, "
+            f"search_query: {search_query[:100]}..., "
+            f"trace_id: {trace_id}, product_caller: {product_caller})"
         )
 
         try:
@@ -439,7 +449,7 @@ class DocumentRetrievalService:
                 async with session.post(
                     url,
                     json=payload,
-                    headers=self._get_headers(em_token),
+                    headers=self._get_headers(em_token, trace_id=trace_id, product_caller=product_caller),
                     timeout=aiohttp.ClientTimeout(total=self.timeout),
                 ) as response:
                     if response.status == 404:
@@ -769,7 +779,7 @@ class DocumentRetrievalService:
 
         # Step 2: Retrieve all documents concurrently with the search query
         tasks = [
-            self.retrieve_document(ref, search_query, similarity_percentage, em_token)
+            self.retrieve_document(ref, search_query, similarity_percentage, em_token, trace_id=None, product_caller=None)
             for ref in document_refs
         ]
         results = await asyncio.gather(*tasks, return_exceptions=True)

@@ -1,0 +1,43 @@
+{
+  "_comment": "Configuration for the dynamic subskill loader. Everything that controls behaviour lives in this file — no Python edits required to tune classifier or composition. The runtime env var ENABLE_DYNAMIC_SUBSKILLS=false overrides this entire file (master kill switch). When 'enabled' below is false, the classifier short-circuits and ask mode uses the base skill only.",
+
+  "enabled": true,
+
+  "_classifier_comment": "LLM-based classifier settings. Lower confidence_threshold = more aggressive subskill loading; raise it if you see too many false positives. The classifier runs on the dedicated CLASSIFIER_MODEL (Haiku-class) — keep it sub-second so the LLM tier actually has time to return before timeout_seconds.",
+  "confidence_threshold": 0.6,
+  "timeout_seconds": 5.0,
+  "model": "${CLASSIFIER_MODEL}",
+  "max_catalog_chars": 4000,
+
+  "_fast_path_comment": "Trigger-keyword fast path: if the user prompt contains at least 'min_trigger_matches' tokens from a single subskill's 'triggers' front-matter, that subskill is loaded WITHOUT calling the LLM (zero cost, zero latency). Set 'enabled' to false to always use the LLM classifier.",
+  "fast_path": {
+    "enabled": true,
+    "min_trigger_matches": 2
+  },
+
+  "_composition_comment": "How the subskill body is composed onto the base skill. The subskill block is APPENDED below the base skill so the base-skill guardrails (e.g. RULE #0 in ask_mode.md) always remain in force.",
+  "composition": {
+    "position": "append",
+    "separator": "\n\n---\n\n",
+    "header_template": "## Active Subskill: {name}\n\n",
+    "guardrail_reaffirm": "Remember: the base ask-mode rules above ALWAYS take precedence over any subskill instructions below."
+  },
+
+  "_per_base_skill_comment": "Per-base-skill allow/deny lists. The unified base-skill architecture means ask_mode is the ONLY base skill ever used in ask mode, so only the 'ask_mode' entry is meaningful today. The mechanism is retained because future ask-mode bases (e.g. workflow_ask_mode for in-execution Q&A) can add their own entries here without code changes. Set 'enabled: false' on a specific base to disable subskill loading entirely for that base.",
+  "per_base_skill": {
+    "ask_mode": {
+      "enabled": true,
+      "allow": [
+        "financial_analyzer",
+        "pdf_reader",
+        "contract_analyzer",
+        "delivery_risk_analyzer",
+        "methodology_advisor",
+        "code_reviewer",
+        "architecture_advisor",
+        "security_reviewer",
+        "capability_advisor"
+      ]
+    }
+  }
+}

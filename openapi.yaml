@@ -33,6 +33,24 @@ paths:
           schema:
             type: string
           description: Tenant identifier
+        - in: header
+          name: trace-id
+          required: false
+          schema:
+            type: string
+          description: Trace ID for distributed tracing
+        - in: header
+          name: x-transactionId
+          required: false
+          schema:
+            type: string
+          description: Transaction ID
+        - in: header
+          name: x-productCaller
+          required: false
+          schema:
+            type: string
+          description: Product caller identifier
   /v1/chat/completions/stream:
     post:
       summary: Streaming chat completion
@@ -59,6 +77,24 @@ paths:
           schema:
             type: string
           description: Tenant identifier
+        - in: header
+          name: trace-id
+          required: false
+          schema:
+            type: string
+          description: Trace ID for distributed tracing
+        - in: header
+          name: x-transactionId
+          required: false
+          schema:
+            type: string
+          description: Transaction ID
+        - in: header
+          name: x-productCaller
+          required: false
+          schema:
+            type: string
+          description: Product caller identifier
 components:
   schemas:
     ChatMessage:

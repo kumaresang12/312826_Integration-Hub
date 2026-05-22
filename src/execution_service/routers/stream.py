@@ -25,6 +25,9 @@ async def stream_journey_events(
     journey_id: str,
     token_claims: TokenClaims = Depends(get_token_claims),
     tenant_id: str = Header(..., alias="tenant-id"),
+    trace_id: str | None = Header(None, alias="trace-id", description="Trace ID for distributed tracing"),
+    x_transaction_id: str | None = Header(None, alias="x-transactionId", description="Transaction ID"),
+    x_product_caller: str | None = Header(None, alias="x-productCaller", description="Product caller identifier"),
 ):
     """
     Connect to a real-time journey event stream (read-only observer).
@@ -32,6 +35,10 @@ async def stream_journey_events(
     This endpoint does NOT start execution — it attaches to an already-running
     execution workflow and streams its events.
     """
+    logger.info(
+        "Stream journey events - api=GET /v1/journeys/{journey_id}/stream, journey: %s, tenant: %s, trace_id: %s, x_transaction_id: %s, x_product_caller: %s",
+        journey_id, tenant_id, trace_id, x_transaction_id, x_product_caller,
+    )
     store = _get_journey_store()
     client = _get_execution_client()
 
