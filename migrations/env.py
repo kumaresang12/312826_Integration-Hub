@@ -19,6 +19,12 @@ load_dotenv()
 # Add project root to sys.path so model imports resolve
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
+sys.path.insert(
+    0,
+    os.path.join(
+        os.path.dirname(__file__), "..", "src", "reinvention_ai_integration_hub"
+    ),
+)
 
 # Alembic Config object
 config = context.config

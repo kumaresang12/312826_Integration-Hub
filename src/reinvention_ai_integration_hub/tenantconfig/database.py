@@ -88,9 +88,6 @@ class TenantConfigTable(Base):
         String, nullable=True
     )  # JSON array string of allowed model IDs
 
-    # Workflow ask mode configuration
-    workflow_ask_mode_config = Column(JSONB, nullable=True)
-
 
 class AgentRegistryTable(Base):
     """
@@ -133,6 +130,7 @@ class AgentRegistryTable(Base):
     description = Column(Text, nullable=True)
     version = Column(String(50), default="1.0.0")
     tags = Column(ARRAY(Text), nullable=True)  # Tags for categorization
+    namespace = Column(String(100), nullable=True)  # Optional logical namespace
     dependencies = Column(
         ARRAY(Text), nullable=True, default=[]
     )  # agent_ids that must be assigned to a preceding step before this agent can be used

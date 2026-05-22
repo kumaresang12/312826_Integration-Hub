@@ -42,7 +42,6 @@ def upgrade() -> None:
             server_default='["journey.run", "journey.delete", "email.send"]',
         ),
         sa.Column("allowed_models", sa.Text(), nullable=True),
-        sa.Column("workflow_ask_mode_config", postgresql.JSONB(), nullable=True),
     )
     op.create_index(
         "idx_tenant_configs_tenant_id", "ih_tenant_configs", ["tenant_id"]
@@ -71,6 +70,7 @@ def upgrade() -> None:
         sa.Column("description", sa.Text(), nullable=True),
         sa.Column("version", sa.String(50), server_default="1.0.0"),
         sa.Column("tags", postgresql.ARRAY(sa.Text()), nullable=True),
+        sa.Column("namespace", sa.String(100), nullable=True),
         sa.Column("dependencies", postgresql.ARRAY(sa.Text()), nullable=True),
         sa.Column("agent_metadata", postgresql.JSONB(), server_default="{}"),
         sa.Column("marketplace_info", postgresql.JSONB(), nullable=True),
