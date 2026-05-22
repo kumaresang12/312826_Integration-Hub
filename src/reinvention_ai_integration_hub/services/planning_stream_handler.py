@@ -1,7 +1,7 @@
 """
 Planning Stream Handler
 
-Drives the shared LLM streaming core used by both M1 and GWP planning paths.
+Drives the shared LLM streaming core for the M1 planning path.
 
 Owns:
 - MCPConnector setup (MCP tools on/off decision)
@@ -82,7 +82,7 @@ def _sa_slug_to_title(slug: str) -> str:
 
 
 class PlanningStreamHandler:
-    """Shared LLM streaming core for M1 and GWP planning paths.
+    """Shared LLM streaming core for the M1 planning path.
 
     Construct once per JourneyBuilderService instance and call ``stream()``
     per planning turn.  After the async-for loop completes, read evaluation
@@ -118,7 +118,6 @@ class PlanningStreamHandler:
         planning_svc: PlanningService,
         raw_eval_messages: list,
         eval_model: str,
-        gwp_entitled: bool,
     ) -> AsyncIterator[str]:
         """Stream the LLM planning response and run post-stream state detection.
 
@@ -271,9 +270,7 @@ class PlanningStreamHandler:
         async def _run_agent_matching_and_embed(plan_steps):
             """Run agent matching and return (payload_dict, hidden_comment_str)."""
             # Use workflow_type as the authoritative signal for namespace selection.
-            # context_result.source_name is unreliable for GWP — it is None when
-            # the capability check returns no_match (e.g. short confirmation replies).
-            _ns_filter = "gen_wizard_proxy" if wf.workflow_type == WorkflowType.GENWIZARD_PROXY else None
+            _ns_filter = None
             return await self._plan_parser.run_agent_matching_and_embed(
                 plan_steps=plan_steps,
                 workflow_id=wf.id,
@@ -434,7 +431,7 @@ class PlanningStreamHandler:
                     elif context_result is not None and context_result.conversation_title:
                         _conv_title = context_result.conversation_title
                         logger.info(
-                            "[CONV_TITLE] Workflow %s — title from GWP context steps: %r",
+                            "[CONV_TITLE] Workflow %s — title from context steps: %r",
                             wf.id,
                             _conv_title,
                         )

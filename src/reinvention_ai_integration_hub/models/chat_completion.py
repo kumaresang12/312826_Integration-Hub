@@ -154,7 +154,7 @@ class FileAttachment(BaseModel):
     Either ``content`` (inline text, Phase 1 fallback) or ``s3_key`` + ``s3_bucket``
     (Phase 2, fetched from S3 by IH) must be present.
     """
-
+    
     filename: str = Field(..., description="Original file name (e.g. 'instructions.txt')")
     content_type: str = Field(
         default="text/plain",
@@ -248,14 +248,6 @@ class ChatCompletionRequest(BaseModel):
     target_plan_version: int | None = Field(
         None,
         description="1-based plan version to execute.  If supplied the backend fetches that snapshot from the workflow's plan_versions list.",
-    )
-
-    # Source code uploaded by the frontend for GenWizardProxy (migration/evolve)
-    # workflows.  Keyed by relative file path, values are raw file text.
-    # e.g. { "src/App.jsx": "...", "package.json": "..." }
-    source_code: dict[str, str] | None = Field(
-        None,
-        description="Map of relative file paths to file contents for the existing codebase. Used by the GWP planner agent as the 'files' input.",
     )
 
     # Small in-memory file attachment sent directly via the chat payload.

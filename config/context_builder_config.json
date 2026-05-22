@@ -36,24 +36,6 @@
       "IT operations modernization and reinvention"
     ]
   },
-  "gen_wizard_proxy_capabilities": {
-    "enabled": true,
-    "require_capability_match": true,
-    "capabilities": [
-      "Code migration between programming languages or frameworks",
-      "Green field application development from scratch",
-      "Application enhancements, feature additions, and refactoring",
-      "Bug fixes and code optimisation",
-      "API or microservice development and implementation",
-      "Database schema design and implementation",
-      "Application containerisation and Docker deployment",
-      "CI/CD pipeline setup and automation",
-      "Frontend or backend application development",
-      "Code generation, scaffolding, and boilerplate creation",
-      "Software modernisation and legacy code transformation",
-      "Integration development between systems or services"
-    ]
-  },
   "retrieval_triggers": {
     "indicative_journey": true,
     "context_gathering": false,
@@ -116,16 +98,6 @@
         "chunk_limit": 15,
         "timeout": 30
       }
-    },
-    {
-      "name": "GenWizardProxy",
-      "enabled": true,
-      "priority": 3,
-      "applicable_phases": [
-        "indicative_journey"
-      ],
-      "requires_synthesis": false,
-      "static_context": "[GenWizardProxy CONTEXT]"
     }
   ]
 }

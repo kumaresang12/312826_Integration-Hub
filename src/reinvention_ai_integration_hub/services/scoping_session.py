@@ -7,11 +7,9 @@ Lifecycle:
   S0: GENERAL      — greeting / ambiguous — loop continues
   S1: OUT_OF_DOMAIN — substantive but outside platform scope — stop
   S2: M1           — enterprise transformation — hand off to M1 path
-  S3: GWP          — code build/migrate/enhance — hand off to GWP path
 
 A ScopingSession is created on the first message of a conversation (keyed
-by (tenant_id, conversation_id)) and lives until the scope is locked to S2
-or S3. At that point the caller creates the workflow and transfers the
+by (tenant_id, conversation_id)) and lives until the scope is locked to S2. At that point the caller creates the workflow and transfers the
 accumulated doc_content to _workflow_doc_context[wf.id]. The session object
 is retained as a read-only reference so the [SCOPING CONTEXT] block can be
 injected into the system context on the planning turn.
@@ -40,12 +38,11 @@ class ScopeBucket(str, Enum):
     """Classification bucket for a scoping session.
 
     S0 is the default (no decision yet). The loop continues while bucket is S0.
-    S1 is a terminal stop. S2 and S3 are handoff points to the existing paths.
+    S1 is a terminal stop. S2 is the handoff point to the M1 path.
     """
     S0 = "S0"   # GENERAL — greeting, ambiguous, no classifiable intent yet
     S1 = "S1"   # OUT_OF_DOMAIN — definitively outside platform scope
     S2 = "S2"   # M1 — enterprise transformation / methodology
-    S3 = "S3"   # GWP — code generation / migration / greenfield / enhancement
 
 
 # ---------------------------------------------------------------------------
@@ -101,7 +98,7 @@ class ScopingSession:
         Should only be called after entitlement has been confirmed by the
         caller. S1 does not lock — it terminates the session.
         """
-        assert bucket in (ScopeBucket.S2, ScopeBucket.S3), (
+        assert bucket == ScopeBucket.S2, (
             f"lock() called with non-handoff bucket {bucket}"
         )
         self.bucket = bucket
