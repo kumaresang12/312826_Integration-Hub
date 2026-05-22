@@ -190,3 +190,103 @@ class TestExcludedCapabilitiesSection:
         result = _format_refinement_context([], excl)
         assert "  - No Desc Step" in result
         assert "No Desc Step:" not in result
+
+
+# ── _find_excluded_capabilities_in_history tests ─────────────────────────────
+
+import json
+import re
+
+# Extract the function the same way as _format_refinement_context
+_find_func_source = None
+for _node in ast.walk(_tree):
+    if isinstance(_node, ast.FunctionDef) and _node.name == "_find_excluded_capabilities_in_history":
+        _find_func_source = ast.get_source_segment(_src.read_text(), _node)
+        break
+
+assert _find_func_source is not None, "_find_excluded_capabilities_in_history not found in source"
+_find_func_source = _find_func_source.replace("@staticmethod\n", "")
+exec(compile(_find_func_source, "<test>", "exec"))
+_find_excluded_capabilities_in_history = locals()["_find_excluded_capabilities_in_history"]
+
+
+class _FakeMessage:
+    """Minimal message object for testing."""
+    def __init__(self, role: str, content: str):
+        self.role = role
+        self.content = content
+
+
+class TestFindExcludedCapabilitiesInHistory:
+
+    def test_finds_excluded_in_older_payload(self):
+        """Recovers excluded_capabilities from an older payload when the newest lacks them."""
+        excl = {
+            "selected_sa": "sap-core",
+            "all_groups": ["Data Migration", "Change Mgmt"],
+            "excluded_steps": [
+                {"stepName": "Define Change Strategy", "methodGroup": "Change Mgmt", "stepDescription": "Develop..."},
+            ],
+        }
+        old_payload = {"matches": [{"step_name": "x"}], "excluded_capabilities": excl}
+        new_payload = {"matches": [{"step_name": "y"}]}  # no excluded_capabilities
+
+        messages = [
+            _FakeMessage("user", "help with SAP"),
+            _FakeMessage("assistant", f"Plan here\n\n<!-- EXECUTION_PAYLOAD ```json\n{json.dumps(old_payload)}\n``` -->"),
+            _FakeMessage("user", "approve"),
+            _FakeMessage("assistant", f"Approved\n\n<!-- EXECUTION_PAYLOAD ```json\n{json.dumps(new_payload)}\n``` -->"),
+        ]
+
+        result = _find_excluded_capabilities_in_history(messages)
+        assert result is not None
+        assert result["selected_sa"] == "sap-core"
+        assert len(result["excluded_steps"]) == 1
+
+    def test_returns_newest_excluded(self):
+        """When multiple payloads have excluded_capabilities, returns the newest."""
+        excl_old = {
+            "selected_sa": "old-sa",
+            "excluded_steps": [{"stepName": "Old Step", "methodGroup": "G"}],
+        }
+        excl_new = {
+            "selected_sa": "new-sa",
+            "excluded_steps": [{"stepName": "New Step", "methodGroup": "G"}],
+        }
+
+        messages = [
+            _FakeMessage("assistant", f"<!-- EXECUTION_PAYLOAD ```json\n{json.dumps({'matches': [], 'excluded_capabilities': excl_old})}\n``` -->"),
+            _FakeMessage("assistant", f"<!-- EXECUTION_PAYLOAD ```json\n{json.dumps({'matches': [], 'excluded_capabilities': excl_new})}\n``` -->"),
+        ]
+
+        result = _find_excluded_capabilities_in_history(messages)
+        assert result is not None
+        assert result["selected_sa"] == "new-sa"
+
+    def test_returns_none_when_no_excluded(self):
+        """Returns None when no payload has excluded_capabilities."""
+        payload = {"matches": [{"step_name": "x"}]}
+        messages = [
+            _FakeMessage("assistant", f"<!-- EXECUTION_PAYLOAD ```json\n{json.dumps(payload)}\n``` -->"),
+        ]
+        result = _find_excluded_capabilities_in_history(messages)
+        assert result is None
+
+    def test_returns_none_for_empty_history(self):
+        """Returns None for empty message list."""
+        result = _find_excluded_capabilities_in_history([])
+        assert result is None
+
+    def test_skips_malformed_json(self):
+        """Skips payloads with unparseable JSON without crashing."""
+        excl = {
+            "selected_sa": "good-sa",
+            "excluded_steps": [{"stepName": "Step", "methodGroup": "G"}],
+        }
+        messages = [
+            _FakeMessage("assistant", "<!-- EXECUTION_PAYLOAD ```json\n{broken json\n``` -->"),
+            _FakeMessage("assistant", f"<!-- EXECUTION_PAYLOAD ```json\n{json.dumps({'excluded_capabilities': excl})}\n``` -->"),
+        ]
+        result = _find_excluded_capabilities_in_history(messages)
+        assert result is not None
+        assert result["selected_sa"] == "good-sa"

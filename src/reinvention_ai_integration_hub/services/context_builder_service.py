@@ -100,7 +100,18 @@ def load_context_builder_config() -> ContextBuilderConfig:
         )
         return ContextBuilderConfig()
 
-    config = ContextBuilderConfig(**data)
+    try:
+        config = ContextBuilderConfig(**data)
+    except Exception as exc:
+        logger.error(
+            "[CONTEXT_BUILDER] Config validation failed in %s: %s — using defaults. "
+            "Check that all ${VAR} placeholders resolve to values compatible with "
+            "their field types (e.g. similarity_percentage must be numeric).",
+            path,
+            exc,
+        )
+        return ContextBuilderConfig()
+
     logger.info(
         "[CONTEXT_BUILDER] Config loaded — enabled=%s, strategy=%s, sources=%d",
         config.enabled,
@@ -3064,9 +3075,13 @@ Return ONLY a JSON array, no other text:
                             or _fb_step.get("method_group")
                             or "General"
                         )
-                        # Place multi-phase methods in earliest phase
-                        # (phases are ordered chronologically in the plan data)
-                        _fb_placed = _fb_phases[0]
+                        # Place multi-phase methods in earliest lifecycle phase,
+                        # consistent with the main synthesis path (~line 2609).
+                        _fb_placed = (
+                            _fb_phases[0]
+                            if len(_fb_phases) == 1
+                            else sorted(_fb_phases, key=_phase_sort_key)[0]
+                        )
 
                         if _fb_placed not in _fb_phase_groups:
                             _fb_phase_groups[_fb_placed] = {}

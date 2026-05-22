@@ -4341,6 +4341,25 @@ class JourneyBuilderService:
                         _excl = _prev_payload.get("excluded_capabilities")
                         if _excl:
                             _carry_forward_excluded = _excl
+                        else:
+                            # The most recent payload with matches doesn't have
+                            # excluded_capabilities — search older payloads so
+                            # the data isn't permanently lost across turns.
+                            _carry_forward_excluded = (
+                                self._find_excluded_capabilities_in_history(
+                                    request.messages
+                                )
+                            )
+                            if _carry_forward_excluded:
+                                _excl = _carry_forward_excluded
+                                logger.info(
+                                    "[CONTEXT_BUILDER_FLOW] Recovered "
+                                    "excluded_capabilities from older payload "
+                                    "(%d excluded steps)",
+                                    len(_carry_forward_excluded.get(
+                                        "excluded_steps", []
+                                    )),
+                                )
 
                         # Remove EXECUTION_PAYLOAD HTML comments from
                         # conversation history before the LLM call.  These
@@ -6321,6 +6340,38 @@ class JourneyBuilderService:
     def _extract_matching_payload(self, messages) -> dict | None:
         """Extract agent-matching payload from any message."""
         return self._form_extractor.extract_matching_payload(messages)
+
+    @staticmethod
+    def _find_excluded_capabilities_in_history(messages) -> dict | None:
+        """Search all EXECUTION_PAYLOADs for excluded_capabilities.
+
+        Unlike ``_extract_matching_payload`` which returns the newest payload
+        with non-empty matches, this searches newest→oldest for ANY payload
+        that contains ``excluded_capabilities`` regardless of whether its
+        ``matches`` array is populated. This recovers excluded_capabilities
+        when the most recent payload was written by a code path that didn't
+        carry them forward.
+        """
+        _payload_re = re.compile(
+            r"<!--\s*EXECUTION_PAYLOAD\s*```(?:json)?\s*([\s\S]*?)```\s*-->"
+        )
+        for msg in reversed(messages):
+            content = (
+                msg.text_content
+                if hasattr(msg, "text_content")
+                else (msg.content or "")
+            )
+            if "EXECUTION_PAYLOAD" not in content:
+                continue
+            for match in _payload_re.finditer(content):
+                try:
+                    payload = json.loads(match.group(1).strip())
+                    excl = payload.get("excluded_capabilities")
+                    if excl and excl.get("excluded_steps"):
+                        return excl
+                except (json.JSONDecodeError, AttributeError):
+                    continue
+        return None
 
     @staticmethod
     def _format_refinement_context(
