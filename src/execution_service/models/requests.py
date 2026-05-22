@@ -14,6 +14,17 @@ class CreateJourneyRequest(BaseModel):
         default_factory=list,
         description="Journey phases with steps, agents, skills, and dependencies. Empty for initial creation.",
     )
+    metadata: dict[str, Any] = Field(
+        default_factory=dict,
+        description=(
+            "Optional journey-level metadata. Persisted alongside phases "
+            "and propagated to each step's execution context (via "
+            "`StepContext.metadata`). Used to flow values like the ITSM "
+            "project repository URL/branch/token (parsed from "
+            "PROJECT_CONTEXT) end-to-end without echoing them into "
+            "chat-visible step descriptions."
+        ),
+    )
 
 
 class UpdateJourneyRequest(BaseModel):
@@ -22,6 +33,14 @@ class UpdateJourneyRequest(BaseModel):
     phases: list[dict[str, Any]] = Field(
         ...,
         description="Updated journey phases",
+    )
+    metadata: dict[str, Any] = Field(
+        default_factory=dict,
+        description=(
+            "Optional journey-level metadata (same semantics as on "
+            "create). Merged into the stored payload so it survives "
+            "across PATCH calls and reaches the executor."
+        ),
     )
 
 

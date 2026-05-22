@@ -123,6 +123,64 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+def _summarize_structured_output(data, max_chars: int = 1000) -> str:
+    """Convert structured output (dict/list) into a readable text summary.
+
+    Extracts key fields and flattens nested structures so the LLM receives
+    a human-readable digest rather than raw JSON.
+    """
+    if isinstance(data, dict):
+        # Extract common meaningful keys first
+        _priority_keys = [
+            "summary", "result", "findings", "recommendation", "recommendations",
+            "conclusion", "conclusions", "output", "answer", "description",
+            "analysis", "assessment", "status", "message", "content", "text",
+        ]
+        parts = []
+        for key in _priority_keys:
+            if key in data and data[key]:
+                val = data[key]
+                if isinstance(val, str):
+                    parts.append(f"{key}: {val[:500]}")
+                elif isinstance(val, list):
+                    items = [str(i)[:200] for i in val[:10]]
+                    parts.append(f"{key}: " + "; ".join(items))
+                elif isinstance(val, dict):
+                    parts.append(f"{key}: {json.dumps(val, default=str)[:400]}")
+        # Add remaining keys briefly
+        for key, val in data.items():
+            if key in _priority_keys or key.startswith("_"):
+                continue
+            if len("\n".join(parts)) > max_chars:
+                break
+            if isinstance(val, str) and val:
+                parts.append(f"{key}: {val[:300]}")
+            elif isinstance(val, (int, float, bool)):
+                parts.append(f"{key}: {val}")
+            elif isinstance(val, list) and val:
+                parts.append(f"{key}: [{len(val)} items]")
+        result = "\n".join(parts)
+        return result[:max_chars] if result else json.dumps(data, default=str)[:max_chars]
+    elif isinstance(data, list):
+        if not data:
+            return "(empty list)"
+        parts = []
+        for i, item in enumerate(data[:15]):
+            if isinstance(item, dict):
+                summary_fields = item.get("summary") or item.get("name") or item.get("title") or item.get("result")
+                if summary_fields:
+                    parts.append(f"  {i+1}. {summary_fields}")
+                else:
+                    parts.append(f"  {i+1}. {json.dumps(item, default=str)[:200]}")
+            else:
+                parts.append(f"  {i+1}. {str(item)[:200]}")
+        if len(data) > 15:
+            parts.append(f"  ... and {len(data) - 15} more items")
+        result = "\n".join(parts)
+        return result[:max_chars]
+    return str(data)[:max_chars]
+
+
 def _format_workflow_context(ctx: dict, max_chars: int = 8000) -> str:
     """
     Format a workflow context dict into a structured text block for the LLM.
@@ -189,7 +247,12 @@ def _format_workflow_context(ctx: dict, max_chars: int = 8000) -> str:
                 )
             )
             if result.get("output"):
-                output_str = str(result["output"])[:500]
+                output_raw = result["output"]
+                # Sanitize structured outputs into readable text for the LLM
+                if isinstance(output_raw, (dict, list)):
+                    output_str = _summarize_structured_output(output_raw)
+                else:
+                    output_str = str(output_raw)[:1500]
                 lines.append(f"   Output  : {output_str}")
             if result.get("error"):
                 lines.append(f"   Error   : {result['error']}")
@@ -1141,37 +1204,20 @@ class JourneyBuilderService:
                 _ask_start = _ask_time.time()
                 logger.info("[ASK_MODE] Ask mode activated for tenant=%s", tenant_id)
 
-                # LLM-only fallback prompt — used whenever all enterprise
-                # sources are exhausted or refuse the question.
-                _llm_fallback_prompt = (
-                    "You are Reinvention AI. "
-                    "No specific enterprise knowledge base entry was found for "
-                    "the user's question, so answer using your general knowledge. "
-                    "Answer ANY question that falls into these categories:\n"
-                    "- Enterprise products, solutions, assets, and services\n"
-                    "- Industry trends and technology strategies\n"
-                    "- Professional and business topics\n"
-                    "- ANY programming, software engineering, or technology topic "
-                    "(including but not limited to: frontend frameworks like React, "
-                    "Redux, Angular, Vue; backend technologies like Node.js, Python, "
-                    "Java, .NET; cloud platforms; databases; DevOps; APIs; "
-                    "architecture patterns; or any other technical subject)\n"
-                    "- Learning, training, or upskilling questions on any technical "
-                    "or professional topic\n\n"
-                    "For learning or training questions, answer with practical steps "
-                    "and include a short 'Relevant resources' section with official "
-                    "documentation links when available and 3 relevant YouTube video "
-                    "learning links for that topic.\n\n"
-                    "ONLY refuse if the question is clearly personal and completely "
-                    "unrelated to work or technology (e.g. cooking recipes, celebrity "
-                    "gossip, relationship advice). For such questions respond EXACTLY: "
-                    '"I am Reinvention AI. I can help with topics like enterprise products, '
-                    "solutions, assets, services, technology, and learning. "
-                    'Could you rephrase your question around one of these areas?"\n\n'
-                    "Be clear, concise, and professionally toned. "
-                    "Do not mention that enterprise memory was unavailable. "
-                    "Do not use emojis or decorative characters."
-                )
+                # NOTE: Previously this block defined ``_llm_fallback_prompt`` —
+                # a permissive system prompt that REPLACED ``ask_mode.md`` when
+                # EM had no matching context, or when a specialized skill
+                # emitted a SCOPE_REFUSAL marker.  That mechanism has been
+                # retired together with ``ask_sap.md`` and per-source skill
+                # swaps.  The new contract is simple and unconditional:
+                #
+                #   base system prompt  ==  ask_mode.md  (always)
+                #   optional addition   ==  one domain subskill (appended)
+                #
+                # No alternate prompts are ever swapped in.  Restoration of
+                # general-knowledge UX is now a content concern owned by
+                # ``ask_mode.md`` itself and the subskills under
+                # ``skills/subskills/``.
 
                 # Resolve model
                 model_from_env = os.getenv("CHAT_MODEL", "auto")
@@ -1234,45 +1280,39 @@ class JourneyBuilderService:
                                 )
                             )
 
-                # ── Inject ask mode skill (dynamic registry with fallback) ──
+                # ── Inject ask mode skill (unified base — ask_mode.md only) ──
                 # REPLACE any existing system message entirely so the
                 # journey-builder instructions are not visible to the model
                 # in ask mode.
+                #
+                # Unified base-skill architecture: ``ask_mode.md`` is ALWAYS
+                # the base skill in ask mode. Any domain specialisation
+                # (formerly handled by per-source skills like ``ask_sap.md``)
+                # now comes from a subskill composed on top below — never
+                # from a base-skill swap. This keeps the LLM's core
+                # contract (RULE #0..#6 in ``ask_mode.md``) constant across
+                # every ask-mode turn regardless of which EM source matched
+                # or which classifier picked the request.
+                #
+                # NOTE: ``request.active_skill`` may still be set by the
+                # top-level routing layer (e.g. when
+                # ``ENABLE_PROMPT_BASED_ROUTING=true`` and the classifier
+                # chose ``ask_sap``). We honour it for downstream telemetry
+                # but DO NOT use it to swap the base skill.
                 _ask_skill_name = "ask_mode"
-                if not getattr(request, "active_skill", None):
-                    try:
-                        _detected_ask_skill = (
-                            await self._doc_processor.detect_skill_for_request(
-                                request, tenant_config
-                            )
-                        )
-                        if _detected_ask_skill:
-                            request.active_skill = _detected_ask_skill
-                    except Exception as _ask_skill_detect_err:
-                        logger.warning(
-                            "[ASK_MODE][SKILL_ROUTING] Skill detection failed, using ask_mode.md: %s",
-                            _ask_skill_detect_err,
-                        )
-
-                if getattr(request, "active_skill", None):
-                    try:
-                        _ask_skill_name = str(request.active_skill)
-                        _ask_skill = ClaudeSkillLoader.load_skill(_ask_skill_name)
-                        logger.info(
-                            "🧩 [ASK_MODE][SKILL_ROUTING] Loaded specialized skill '%s' - %d chars",
-                            _ask_skill_name,
-                            len(_ask_skill),
-                        )
-                    except Exception as _ask_skill_load_err:
-                        logger.warning(
-                            "[ASK_MODE][SKILL_ROUTING] Failed to load specialized skill '%s', using ask_mode.md: %s",
-                            request.active_skill,
-                            _ask_skill_load_err,
-                        )
-                        _ask_skill_name = "ask_mode"
-                        _ask_skill = load_ask_mode_skill()
-                else:
-                    _ask_skill = load_ask_mode_skill()
+                _ask_skill = load_ask_mode_skill()
+                _legacy_requested_skill = getattr(request, "active_skill", None)
+                if (
+                    _legacy_requested_skill
+                    and _legacy_requested_skill != "ask_mode"
+                ):
+                    logger.info(
+                        "[ASK_MODE] request.active_skill='%s' — keeping "
+                        "ask_mode.md as base (legacy per-source skill "
+                        "behaviour is disabled; subskill composition will "
+                        "handle domain specialisation)",
+                        _legacy_requested_skill,
+                    )
 
                 request.messages = [
                     _msg for _msg in request.messages if _msg.role != "system"
@@ -1316,97 +1356,24 @@ class JourneyBuilderService:
                     and _ask_result.avg_similarity < _ask_min_similarity
                 )
 
-                if (
-                    (_no_context or _low_confidence)
-                    and _ask_result.source_names
-                    and _ask_skill_name != "ask_mode"
-                ):
-                    # The specialized source didn't have a useful answer —
-                    # try remaining sources before falling back to LLM-only.
-                    _excluded = list(_ask_result.source_names)
-                    logger.info(
-                        "[ASK_MODE] Specialized source(s) %s returned %s — "
-                        "retrying with next priority source",
-                        _excluded,
-                        "no context" if _no_context else "low confidence",
-                    )
-                    _ask_result = await self._context_builder.build_ask_mode_context(
-                        messages=request.messages,
-                        subject_token=subject_token,
-                        transaction_id=transaction_id,
-                        product_caller=product_caller,
-                        tenant_config=tenant_config,
-                        exclude_sources=_excluded,
-                        trace_id=trace_id,
-                    )
-                    # Re-evaluate after retry
-                    _search_tried = _ask_result.search_attempted
-                    _no_context = _search_tried and not _ask_result.has_context
-                    _has_synthesized_answer = (
-                        _ask_result.has_context
-                        and "[Synthesized Answer]" in _ask_result.formatted_context
-                    )
-                    _low_confidence = (
-                        _search_tried
-                        and _ask_result.has_context
-                        and not _has_synthesized_answer
-                        and _ask_result.avg_similarity < _ask_min_similarity
-                    )
-                    # If a new source returned context, update skill/event_source
-                    if _ask_result.has_context:
-                        if _ask_result.resolved_skill:
-                            try:
-                                _ask_skill_name = _ask_result.resolved_skill
-                                _ask_skill = ClaudeSkillLoader.load_skill(
-                                    _ask_skill_name
-                                )
-                                request.messages = [
-                                    _msg
-                                    for _msg in request.messages
-                                    if _msg.role != "system"
-                                ]
-                                request.messages.insert(
-                                    0,
-                                    ChatMessage(role="system", content=_ask_skill),
-                                )
-                                logger.info(
-                                    "[ASK_MODE] Switched to fallback skill '%s'",
-                                    _ask_skill_name,
-                                )
-                            except Exception:
-                                _ask_skill_name = "ask_mode"
-                                _ask_skill = load_ask_mode_skill()
-                                request.messages = [
-                                    _msg
-                                    for _msg in request.messages
-                                    if _msg.role != "system"
-                                ]
-                                request.messages.insert(
-                                    0,
-                                    ChatMessage(role="system", content=_ask_skill),
-                                )
-                        else:
-                            _ask_skill_name = "ask_mode"
-                            _ask_skill = load_ask_mode_skill()
-                            request.messages = [
-                                _msg
-                                for _msg in request.messages
-                                if _msg.role != "system"
-                            ]
-                            request.messages.insert(
-                                0,
-                                ChatMessage(role="system", content=_ask_skill),
-                            )
+                # NOTE: A fallback-retry block used to live here.  It re-ran
+                # ``build_ask_mode_context`` with ``exclude_sources`` whenever
+                # a specialized per-source skill (e.g. ``ask_sap``) returned
+                # no/low-confidence context, and then swapped the system
+                # prompt to the next source's skill.  With the unified base
+                # architecture there are no per-source skills any longer, so
+                # the retry is removed.  EM gets a single shot per turn.
 
                 # ── Confidence gate: no context or low similarity ─────────
                 # When enterprise memory has no matching context or low
-                # confidence, proceed directly to the LLM with just the
-                # ask_mode.md skill (no EM context injected).  The response
-                # will be emitted with journey_source "LLM" so the UI can
-                # badge it accordingly.
-                # NOTE: If a synthesized answer (llm_response) was returned by
-                # the source, skip the similarity gate — the source already
-                # confirmed it has a useful answer.
+                # confidence we used to swap ``messages[0]`` with a permissive
+                # ``_llm_fallback_prompt``.  That violated the new contract
+                # (base must always be ``ask_mode.md``) and has been removed.
+                # We now keep ``ask_mode.md`` in place and let the LLM answer
+                # within the skill's own rules; the response is still tagged
+                # with ``journey_source="LLM"`` downstream so the UI can badge
+                # it.  We do, however, clear the EM result so no empty/weak
+                # context block is injected into the prompt.
                 if (_no_context or _low_confidence) and _ask_skill_name == "ask_mode":
                     _reason = (
                         "no matching context"
@@ -1415,19 +1382,12 @@ class JourneyBuilderService:
                     )
                     logger.info(
                         "[ASK_MODE] No enterprise memory match (%s) — "
-                        "proceeding with LLM-only answer",
+                        "answering with ask_mode.md (+ optional subskill) only",
                         _reason,
                     )
-                    # Replace the restrictive ask_mode.md skill with the
-                    # permissive LLM fallback prompt defined at block top.
-                    request.messages = [
-                        _msg for _msg in request.messages if _msg.role != "system"
-                    ]
-                    request.messages.insert(
-                        0, ChatMessage(role="system", content=_llm_fallback_prompt)
-                    )
-                    # Clear the AskModeResult so the downstream path treats
-                    # this as conversational / LLM-only (no EM context injected).
+                    # Suppress EM context injection while preserving telemetry
+                    # fields (similarity, chunk counts, source names) for the
+                    # ``ask_mode_context`` event.
                     _ask_result = AskModeResult(
                         search_attempted=True,
                         avg_similarity=_ask_result.avg_similarity,
@@ -1438,6 +1398,29 @@ class JourneyBuilderService:
 
                 # Inject EM context into system prompt (only when retrieval succeeded)
                 if _ask_result.has_context:
+                    # ── Per-source skill swap DISABLED (unified base) ─────
+                    # Previously, when an EM source resolved to a custom
+                    # skill (e.g. ``ask_sap``), we would replace the entire
+                    # system prompt with that skill. That mechanism has
+                    # been retired — the base remains ``ask_mode.md`` for
+                    # every ask-mode turn, and the subskill classifier
+                    # (below, before chat-doc injection) handles domain
+                    # specialisation by APPENDING a subskill block. We
+                    # still log the resolved skill name when present so
+                    # the change is observable in production logs and the
+                    # downstream ``selected_skill`` telemetry remains
+                    # accurate for source-attribution dashboards.
+                    if (
+                        _ask_result.resolved_skill
+                        and _ask_result.resolved_skill != "ask_mode"
+                    ):
+                        logger.info(
+                            "[ASK_MODE] EM source resolved skill='%s' — "
+                            "keeping ask_mode.md as base (unified base "
+                            "architecture; subskill composition will run)",
+                            _ask_result.resolved_skill,
+                        )
+
                     DocumentProcessor.inject_journey_context(
                         request, _ask_result.formatted_context
                     )
@@ -1453,6 +1436,58 @@ class JourneyBuilderService:
                         "[ASK_MODE] No search attempted (greeting/short message) — "
                         "proceeding with skill instructions only"
                     )
+
+                # ── Dynamic subskill composition ───────────────────────────
+                # Config-driven: env ENABLE_DYNAMIC_SUBSKILLS=false (master
+                # off-switch) → skip entirely. Otherwise, ask the classifier
+                # whether a domain subskill from skills/subskills/ should be
+                # composed on top of whatever base skill is currently in the
+                # system message. The classifier is fail-safe — any error,
+                # timeout, or low-confidence result leaves messages[0] alone.
+                if os.getenv("ENABLE_DYNAMIC_SUBSKILLS", "true").lower() == "true":
+                    try:
+                        from reinvention_ai_integration_hub.services.subskill_classifier import (
+                            SubskillClassifier,
+                        )
+
+                        _latest_user_msg = next(
+                            (
+                                (
+                                    _m.content
+                                    if isinstance(_m.content, str)
+                                    else " ".join(
+                                        _b.get("text", "")
+                                        for _b in (_m.content or [])
+                                        if isinstance(_b, dict)
+                                    )
+                                )
+                                for _m in reversed(request.messages)
+                                if _m.role == "user"
+                            ),
+                            "",
+                        )
+                        _subskill_classifier = SubskillClassifier.shared()
+                        _chosen_subskill = await _subskill_classifier.classify(
+                            user_prompt=_latest_user_msg,
+                            base_skill=_ask_skill_name,
+                            tenant_config=tenant_config,
+                        )
+                        if _chosen_subskill:
+                            for _sys_msg in request.messages:
+                                if _sys_msg.role == "system":
+                                    _existing = _sys_msg.content or ""
+                                    if isinstance(_existing, str):
+                                        _sys_msg.content = (
+                                            _subskill_classifier.compose(
+                                                _existing, _chosen_subskill
+                                            )
+                                        )
+                                    break
+                    except Exception as _subskill_err:
+                        logger.warning(
+                            "[ASK_MODE] Subskill composition failed (non-fatal): %s",
+                            _subskill_err,
+                        )
 
                 # Inject chat document context (user-attached files via CHAT_CONTEXT).
                 # Injected after EM context so it appears closest to the user's question.
@@ -1538,269 +1573,22 @@ class JourneyBuilderService:
                 _full = _response_builder.get_full_content()
                 _elapsed = int((_ask_time.time() - _ask_start) * 1000)
 
-                # ── Post-response scope refusal detection ─────────────────
-                # If the specialized skill (e.g. ask_sap) emitted a
-                # SCOPE_REFUSAL marker, the question is outside that
-                # skill's domain.  Discard the response and retry with the
-                # next priority source so the user gets a real answer
-                # instead of a confusing refusal.
-                _SCOPE_REFUSAL_MARKER = "<!-- SCOPE_REFUSAL -->"
-                if _SCOPE_REFUSAL_MARKER in _full and not _ask_result.source_names:
-                    # No sources were queried (e.g. NO_SEARCH classification)
-                    # but the skill still refused — go straight to LLM fallback.
+                # ── Post-response scope refusal detection (observability only) ──
+                # Previously this block re-queried EM with the failing source
+                # excluded, swapped the system prompt to the next per-source
+                # skill (e.g. ``ask_sap`` → next source), and on second
+                # refusal dropped to a permissive ``_llm_fallback_prompt``.
+                # All three branches violated the new unified-base contract
+                # (``ask_mode.md`` must always remain ``messages[0]``) and
+                # were per-source-skill specific, so they have been removed.
+                # We still detect the marker for logging — the actual strip
+                # happens in the next block below as defense in depth.
+                if "<!-- SCOPE_REFUSAL -->" in _full:
                     logger.info(
-                        "[ASK_MODE] SCOPE_REFUSAL detected (no sources queried) "
-                        "from skill '%s' — falling back to LLM-only",
+                        "[ASK_MODE] SCOPE_REFUSAL marker present in response "
+                        "from skill '%s' — stripping silently (no retry; "
+                        "unified base architecture)",
                         _ask_skill_name,
-                    )
-                    request.messages = [
-                        _msg for _msg in request.messages if _msg.role != "system"
-                    ]
-                    request.messages.insert(
-                        0, ChatMessage(role="system", content=_llm_fallback_prompt)
-                    )
-                    # Remove any injected context
-                    request.messages = [
-                        _msg for _msg in request.messages
-                        if not (
-                            _msg.role == "user"
-                            and isinstance(_msg.content, str)
-                            and "[ENTERPRISE MEMORY CONTEXT START]" in _msg.content
-                        )
-                    ]
-                    _response_builder = StreamResponseBuilder(
-                        tenant_id=tenant_id,
-                        transaction_id=transaction_id,
-                        product_caller=product_caller,
-                        model=request.model,
-                        chat_id=request.chat_id,
-                    )
-                    _buffered_formatted = []
-                    _raw_stream = _connector.chat_completion_stream(request)
-                    try:
-                        async for _chunk in _raw_stream:
-                            if not _chunk or _chunk.strip() == "":
-                                continue
-                            if _chunk.startswith("data: "):
-                                _data_str = _chunk[6:].strip()
-                                if _data_str == "[DONE]":
-                                    continue
-                                try:
-                                    _data = json.loads(_data_str)
-                                    _formatted = (
-                                        _response_builder.format_for_client(_data)
-                                    )
-                                    if _formatted:
-                                        _buffered_formatted.append(_formatted)
-                                except json.JSONDecodeError:
-                                    continue
-                    except Exception as _llm_err:
-                        logger.error(
-                            "[ASK_MODE] LLM-only fallback stream error: %s",
-                            _llm_err,
-                            exc_info=True,
-                        )
-                    _full = _response_builder.get_full_content()
-                    _elapsed = int((_ask_time.time() - _ask_start) * 1000)
-                    _ask_skill_name = "llm_general"
-                    _ask_context_event = {
-                        "type": "event",
-                        "eventName": "ask_mode_context",
-                        "data": {
-                            "answer_source": "conversational",
-                            "search_attempted": False,
-                            "sources": [],
-                            "avg_similarity": 0.0,
-                            "max_similarity": 0.0,
-                            "total_chunks": 0,
-                            "entities": [],
-                            "selected_skill": _ask_skill_name,
-                        },
-                    }
-                    logger.info(
-                        "[ASK_MODE] LLM-only fallback complete — %d chars",
-                        len(_full),
-                    )
-
-                elif _SCOPE_REFUSAL_MARKER in _full and _ask_result.source_names:
-                    _refused_sources = list(_ask_result.source_names)
-                    logger.info(
-                        "[ASK_MODE] SCOPE_REFUSAL detected from skill '%s' "
-                        "(sources=%s) — discarding response and retrying "
-                        "with next priority source",
-                        _ask_skill_name,
-                        _refused_sources,
-                    )
-                    # Re-query excluding the source that caused the refusal
-                    _ask_result = await self._context_builder.build_ask_mode_context(
-                        messages=request.messages,
-                        subject_token=subject_token,
-                        transaction_id=transaction_id,
-                        product_caller=product_caller,
-                        tenant_config=tenant_config,
-                        exclude_sources=_refused_sources,
-                        trace_id=trace_id,
-                    )
-                    # Swap skill based on new source (or fall back to ask_mode)
-                    if _ask_result.has_context and _ask_result.resolved_skill:
-                        try:
-                            _ask_skill_name = _ask_result.resolved_skill
-                            _ask_skill = ClaudeSkillLoader.load_skill(_ask_skill_name)
-                        except Exception:
-                            _ask_skill_name = "ask_mode"
-                            _ask_skill = load_ask_mode_skill()
-                    else:
-                        _ask_skill_name = "ask_mode"
-                        _ask_skill = load_ask_mode_skill()
-
-                    # Rebuild messages with new skill + context
-                    request.messages = [
-                        _msg for _msg in request.messages if _msg.role != "system"
-                    ]
-                    request.messages.insert(
-                        0, ChatMessage(role="system", content=_ask_skill)
-                    )
-                    if _ask_result.has_context:
-                        DocumentProcessor.inject_journey_context(
-                            request, _ask_result.formatted_context
-                        )
-                    elif not _ask_result.has_context and _ask_result.search_attempted:
-                        # No source has an answer — use LLM-only fallback prompt
-                        request.messages = [
-                            _msg for _msg in request.messages if _msg.role != "system"
-                        ]
-                        request.messages.insert(
-                            0, ChatMessage(role="system", content=_llm_fallback_prompt)
-                        )
-
-                    # Re-stream LLM with new context
-                    _response_builder = StreamResponseBuilder(
-                        tenant_id=tenant_id,
-                        transaction_id=transaction_id,
-                        product_caller=product_caller,
-                        model=request.model,
-                        chat_id=request.chat_id,
-                    )
-                    _buffered_formatted = []
-                    _raw_stream = _connector.chat_completion_stream(request)
-                    try:
-                        async for _chunk in _raw_stream:
-                            if not _chunk or _chunk.strip() == "":
-                                continue
-                            if _chunk.startswith("data: "):
-                                _data_str = _chunk[6:].strip()
-                                if _data_str == "[DONE]":
-                                    continue
-                                try:
-                                    _data = json.loads(_data_str)
-                                    _formatted = _response_builder.format_for_client(
-                                        _data
-                                    )
-                                    if _formatted:
-                                        _buffered_formatted.append(_formatted)
-                                except json.JSONDecodeError:
-                                    continue
-                    except Exception as _retry_err:
-                        logger.error(
-                            "[ASK_MODE] Retry LLM stream error: %s",
-                            _retry_err,
-                            exc_info=True,
-                        )
-
-                    _full = _response_builder.get_full_content()
-                    _elapsed = int((_ask_time.time() - _ask_start) * 1000)
-
-                    # ── Second-pass refusal detection ─────────────────
-                    # If the fallback skill (ask_mode) also refuses, drop
-                    # to pure LLM general-knowledge mode — reuse the same
-                    # _llm_fallback_prompt used by the confidence gate.
-                    if _SCOPE_REFUSAL_MARKER in _full:
-                        logger.info(
-                            "[ASK_MODE] Second SCOPE_REFUSAL from skill '%s' "
-                            "— falling back to LLM-only general knowledge",
-                            _ask_skill_name,
-                        )
-                        request.messages = [
-                            _msg for _msg in request.messages
-                            if _msg.role != "system"
-                        ]
-                        request.messages.insert(
-                            0, ChatMessage(role="system", content=_llm_fallback_prompt)
-                        )
-                        # Remove any injected context
-                        request.messages = [
-                            _msg for _msg in request.messages
-                            if not (
-                                _msg.role == "user"
-                                and isinstance(_msg.content, str)
-                                and "[ENTERPRISE MEMORY CONTEXT START]" in _msg.content
-                            )
-                        ]
-                        _response_builder = StreamResponseBuilder(
-                            tenant_id=tenant_id,
-                            transaction_id=transaction_id,
-                            product_caller=product_caller,
-                            model=request.model,
-                            chat_id=request.chat_id,
-                        )
-                        _buffered_formatted = []
-                        _raw_stream = _connector.chat_completion_stream(request)
-                        try:
-                            async for _chunk in _raw_stream:
-                                if not _chunk or _chunk.strip() == "":
-                                    continue
-                                if _chunk.startswith("data: "):
-                                    _data_str = _chunk[6:].strip()
-                                    if _data_str == "[DONE]":
-                                        continue
-                                    try:
-                                        _data = json.loads(_data_str)
-                                        _formatted = (
-                                            _response_builder.format_for_client(_data)
-                                        )
-                                        if _formatted:
-                                            _buffered_formatted.append(_formatted)
-                                    except json.JSONDecodeError:
-                                        continue
-                        except Exception as _llm_err:
-                            logger.error(
-                                "[ASK_MODE] LLM-only fallback stream error: %s",
-                                _llm_err,
-                                exc_info=True,
-                            )
-                        _full = _response_builder.get_full_content()
-                        _elapsed = int((_ask_time.time() - _ask_start) * 1000)
-                        _ask_skill_name = "llm_general"
-                        logger.info(
-                            "[ASK_MODE] LLM-only fallback complete — %d chars",
-                            len(_full),
-                        )
-
-                    # Update ask_mode_context event with new source info
-                    _ask_context_event = {
-                        "type": "event",
-                        "eventName": "ask_mode_context",
-                        "data": {
-                            "answer_source": (
-                                "enterprise_memory"
-                                if _ask_result.has_context
-                                else "conversational"
-                            ),
-                            "search_attempted": _ask_result.search_attempted,
-                            "sources": _ask_result.source_names,
-                            "avg_similarity": round(_ask_result.avg_similarity, 1),
-                            "max_similarity": round(_ask_result.max_similarity, 1),
-                            "total_chunks": _ask_result.total_chunks,
-                            "entities": _ask_result.entities,
-                            "selected_skill": _ask_skill_name,
-                        },
-                    }
-                    logger.info(
-                        "[ASK_MODE] Retry complete — new sources=%s, "
-                        "skill=%s, %d chars",
-                        _ask_result.source_names,
-                        _ask_skill_name,
-                        len(_full),
                     )
 
                 # ── Strip SCOPE_REFUSAL marker from outgoing content ─────────
@@ -2687,10 +2475,20 @@ class JourneyBuilderService:
                                 "You are an AI assistant helping users understand the outputs of their "
                                 "workflow execution. Below is the full execution data from all phases and steps, "
                                 "sourced directly from the Temporal workflow engine.\n\n"
-                                "Answer the user's question about phase or step outputs accurately and concisely. "
-                                "Use the exact data provided — do not make up information. "
-                                "If a step has not been executed yet, say so clearly. "
-                                "Format your response with clear headers and structure.\n\n"
+                                "CRITICAL RESPONSE RULES:\n"
+                                "- NEVER include raw JSON, XML, or code blocks in your response.\n"
+                                "- NEVER copy-paste output text verbatim. Always rephrase into natural language.\n"
+                                "- Do NOT use markdown headers (#, ##, ###). Do NOT use bullet points or numbered lists.\n"
+                                "- Write in natural, flowing prose — like you are explaining to a colleague in conversation.\n"
+                                "- Be precise and concise. Every sentence should carry information.\n"
+                                "- Do not pad with filler phrases or repeat what the user asked.\n\n"
+                                "RESPONSE STYLE:\n"
+                                "- Write bullet points grouped by topic (one paragraph per phase or logical unit).\n"
+                                "- Use plain sentences to convey findings, results, and recommendations.\n"
+                                "- Mention specific numbers, service names, and outcomes naturally within sentences.\n"
+                                "- If a step failed, say what went wrong in one clear sentence.\n"
+                                "- If a step has not run yet, mention it briefly.\n"
+                                "- Do not fabricate information — only use what is in the execution data below.\n\n"
                                 f"--- EXECUTION DATA (from Temporal) ---\n"
                                 f"Journey Status: {str(_j_status).upper()}\n"
                                 f"Progress: {_completed}/{_total} steps completed"
@@ -2721,7 +2519,7 @@ class JourneyBuilderService:
                                         role="user", content=_latest_user_text_raw
                                     ),
                                 ],
-                                temperature=0.2,
+                                temperature=0.3,
                                 max_tokens=2000,
                                 stream=False,
                             )
@@ -4156,6 +3954,40 @@ class JourneyBuilderService:
                 _project_ctx = ContextBuilderService.parse_project_context(
                     request.messages
                 )
+
+                # ── ITSM journey-level metadata for executor consumption ──
+                # When PROJECT_CONTEXT carries ``type: "itsm"`` we build a
+                # compact dict of repo coordinates that travels with the
+                # journey payload all the way down into each step's
+                # ``StepContext.metadata``.  The activity layer then
+                # auto-populates ``data_part`` from this metadata (see
+                # ``activity.py``'s ``elif field_name in context.metadata``
+                # branch), so the ITSM orchestrator receives ``repo_url``,
+                # ``branch``, and ``github_token`` cleanly — no chat-visible
+                # echo, no regex scraping, and the token never appears in
+                # any step description.
+                _journey_metadata: dict[str, Any] = {}
+                if _project_ctx and _project_ctx.has_itsm_repo():
+                    _branch = _project_ctx.github_branch or "main"
+                    # Field names match the ITSM orchestrator's input_schema
+                    # aliases in config/sample_agents.json so the executor's
+                    # deterministic mapping (input_schema → data_part) picks
+                    # them up automatically without further plumbing.
+                    _journey_metadata = {
+                        "repo_url": _project_ctx.github_url,
+                        "branch": _branch,
+                    }
+                    if _project_ctx.github_token:
+                        _journey_metadata["github_token"] = _project_ctx.github_token
+                    logger.info(
+                        "[ITSM] Captured journey-level metadata from "
+                        "PROJECT_CONTEXT: repo_url=%s, branch=%s, "
+                        "github_token=%s",
+                        _project_ctx.github_url,
+                        _branch,
+                        "<set>" if _project_ctx.github_token else "<unset>",
+                    )
+
                 if _project_ctx:
                     # Clean PROJECT_CONTEXT block from user messages so it
                     # does not pollute search queries or LLM input.
@@ -4997,7 +4829,11 @@ class JourneyBuilderService:
                         )
                         if _draft_payload:
                             try:
-                                # Update the already-created journey with the draft payload
+                                # Update the already-created journey with the draft payload.
+                                # ``_journey_metadata`` is non-empty for ITSM
+                                # PROJECT_CONTEXT (carries repo_url/branch/
+                                # github_token); empty dict for all other
+                                # journeys, in which case it is omitted.
                                 _draft_matches = _draft_payload.get("matches", [])
                                 if _draft_matches:
                                     await _planning_svc.update_journey(
@@ -5005,10 +4841,12 @@ class JourneyBuilderService:
                                         journey_id=wf.id,
                                         phases=_draft_matches,
                                         token=_planning_token,
+                                        metadata=_journey_metadata or None,
                                     )
                                     logger.info(
-                                        "[PLANNING] Workflow %s — draft payload updated via PATCH",
+                                        "[PLANNING] Workflow %s — draft payload updated via PATCH (metadata_keys=%s)",
                                         wf.id,
+                                        list(_journey_metadata.keys()) if _journey_metadata else [],
                                     )
                             except Exception as _update_exc:
                                 logger.warning(
@@ -5088,7 +4926,12 @@ class JourneyBuilderService:
                         _is_review_gate = "Your plan has been approved" in _full_content
 
                         if _final_payload:
-                            # Update the already-created journey with the final payload
+                            # Update the already-created journey with the final payload.
+                            # Re-attach the same journey-level metadata so
+                            # the final stored payload also carries the
+                            # ITSM repo coordinates (without it, an
+                            # earlier draft's metadata could be clobbered
+                            # by this PATCH on the same journey).
                             try:
                                 _final_matches = _final_payload.get("matches", [])
                                 if _final_matches:
@@ -5097,10 +4940,12 @@ class JourneyBuilderService:
                                         journey_id=wf.id,
                                         phases=_final_matches,
                                         token=_planning_token,
+                                        metadata=_journey_metadata or None,
                                     )
                                     logger.info(
-                                        "[PLANNING] Workflow %s — final payload updated via PATCH",
+                                        "[PLANNING] Workflow %s — final payload updated via PATCH (metadata_keys=%s)",
                                         wf.id,
+                                        list(_journey_metadata.keys()) if _journey_metadata else [],
                                     )
                             except Exception as _update_exc:
                                 logger.warning(
@@ -5110,6 +4955,23 @@ class JourneyBuilderService:
                                 )
 
                             _total_steps = len(_final_payload.get("matches", []))
+                            # Embed journey-level metadata directly inside
+                            # the execution_payload posted to attach_plan.
+                            # The JourneyStoreWorkflow.attach_plan signal
+                            # replaces ``self._payload`` with this dict,
+                            # so any metadata we previously PATCHed via
+                            # update_journey would otherwise be lost.
+                            # (Belt-and-braces: the workflow signal also
+                            # preserves prior metadata defensively, but we
+                            # set it explicitly here so the value lands on
+                            # the first store of the final payload.)
+                            _final_payload_for_attach: dict[str, Any] = dict(_final_payload)
+                            if _journey_metadata:
+                                _existing_meta = _final_payload_for_attach.get("metadata") or {}
+                                _final_payload_for_attach["metadata"] = {
+                                    **_journey_metadata,
+                                    **_existing_meta,
+                                }
                             await _planning_svc.attach_plan(
                                 tenant_id=_planning_tenant_id,
                                 journey_id=wf.id,
@@ -5119,7 +4981,7 @@ class JourneyBuilderService:
                                         if hasattr(_validated_plan, "model_dump")
                                         else {}
                                     ),
-                                    "execution_payload": _final_payload,
+                                    "execution_payload": _final_payload_for_attach,
                                 },
                                 token=_planning_token,
                             )
