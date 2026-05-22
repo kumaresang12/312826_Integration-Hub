@@ -14,7 +14,7 @@ from __future__ import annotations
 from enum import Enum
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 # ---------------------------------------------------------------------------
 # Journey phase enum — determines when context retrieval fires
@@ -362,7 +362,22 @@ class ProjectDocument(BaseModel):
 
 
 class ProjectContext(BaseModel):
-    """Parsed project context from the UI/client ``<!-- PROJECT_CONTEXT -->`` block."""
+    """Parsed project context from the UI/client ``<!-- PROJECT_CONTEXT -->`` block.
+
+    The optional top-level ``type`` field lets the client signal the *kind* of
+    project being worked on so the backend can specialise behaviour without
+    re-deriving intent from chat content. Currently recognised values:
+
+    - ``""`` / unset → generic project (default; existing behaviour).
+    - ``"itsm"``    → ITSM engineering project. When set, the canvas also
+      passes ``github_url``, ``github_branch``, and ``github_token`` at the
+      top level so the ITSM journey can skip the in-step ``Collect GitHub
+      Repository`` HITL pause and use the supplied repo end-to-end.
+
+    GitHub fields are kept at the top level (mirroring the wire format the
+    canvas already emits) rather than being nested under ``project_context``
+    so that adding new project types in the future is non-breaking.
+    """
 
     project_name: str = Field(default="", description="Name of the project.")
     project_id: str = Field(
@@ -376,6 +391,93 @@ class ProjectContext(BaseModel):
         default_factory=list,
         description="Documents attached to the project (with ingestion IDs).",
     )
+
+    # ── Project type & ITSM-specific repository fields ───────────────────
+    # These are supplied by the canvas at the top level of the
+    # PROJECT_CONTEXT payload (alongside ``project_context``) so they can
+    # be evolved independently from the project metadata block.
+    type: str = Field(
+        default="",
+        description=(
+            "Optional project type tag from the canvas. Recognised values: "
+            "'' (generic) or 'itsm' (enables ITSM repo pre-fill)."
+        ),
+    )
+    github_url: str = Field(
+        default="",
+        description=(
+            "Pre-supplied GitHub repository URL (HTTPS or git@). When "
+            "``type == 'itsm'`` this skips the in-step Collect GitHub "
+            "Repository HITL pause."
+        ),
+    )
+    github_branch: str = Field(
+        default="",
+        description=(
+            "Pre-supplied GitHub branch (e.g. 'main'). Defaults to 'main' "
+            "downstream when only ``github_url`` is provided."
+        ),
+    )
+    github_token: str = Field(
+        default="",
+        description=(
+            "Pre-supplied GitHub personal access token. Treated as a "
+            "secret: never logged or echoed back into the chat-visible "
+            "step plan, but forwarded to the ITSM orchestrator as "
+            "step-execution metadata."
+        ),
+    )
+
+    def has_itsm_repo(self) -> bool:
+        """True when this context carries pre-supplied ITSM GitHub info."""
+        return (
+            (self.type or "").strip().lower() == "itsm"
+            and bool(self.github_url)
+        )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _flatten_nested_project_context(cls, data: Any) -> Any:
+        """Accept both the legacy flat payload and the new ITSM envelope.
+
+        Two wire formats are supported:
+
+        1) Legacy flat — all fields at the top level::
+
+               {"project_name": "...", "project_id": "...", ...}
+
+        2) New ITSM envelope — project metadata nested under
+           ``project_context`` alongside top-level ``type`` and ``github_*``
+           fields::
+
+               {
+                 "type": "itsm",
+                 "github_url": "...",
+                 "github_branch": "main",
+                 "github_token": "...",
+                 "project_context": {
+                   "project_id": "...",
+                   "project_name": "...",
+                   ...
+                 }
+               }
+
+        When the new envelope shape is detected, the nested dict is shallow-
+        merged into the top level so existing fields (``project_name``,
+        ``project_id``, ``documents``…) populate correctly. Top-level keys
+        win over nested keys to avoid silent overrides.
+        """
+        if not isinstance(data, dict):
+            return data
+        nested = data.get("project_context")
+        if isinstance(nested, dict):
+            merged: dict[str, Any] = dict(nested)
+            for k, v in data.items():
+                if k == "project_context":
+                    continue
+                merged[k] = v
+            return merged
+        return data
 
 
 class ChatContext(BaseModel):

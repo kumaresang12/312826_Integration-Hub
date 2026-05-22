@@ -71,8 +71,13 @@ async def create_journey(
     )
     store = _get_journey_store()
     try:
-        # Store phases format directly (may be empty for initial creation)
-        payload = {"phases": request.phases or []}
+        # Store phases format directly (may be empty for initial creation).
+        # Journey-level metadata travels alongside phases inside the same
+        # opaque payload dict so it is persisted by the store with no
+        # schema change and surfaces verbatim on later GET payload calls.
+        payload: dict[str, Any] = {"phases": request.phases or []}
+        if request.metadata:
+            payload["metadata"] = request.metadata
 
         result = await store.create_journey(
             tenant_id=tenant_id,
@@ -180,10 +185,18 @@ async def update_journey(
         pass  # If state query fails, let update proceed
 
     try:
+        # Build the payload with phases + (optional) journey-level metadata.
+        # When ``metadata`` is empty we deliberately omit the key to avoid
+        # clobbering a previously-stored metadata block on a phases-only
+        # update (the merge-on-key behaviour of the store keeps prior keys
+        # intact for any field we don't supply).
+        payload: dict[str, Any] = {"phases": request.phases}
+        if request.metadata:
+            payload["metadata"] = request.metadata
         await store.update_journey(
             tenant_id=tenant_id,
             journey_id=journey_id,
-            payload={"phases": request.phases},
+            payload=payload,
         )
         return UpdateJourneyResponse(journey_id=journey_id)
     except Exception as e:

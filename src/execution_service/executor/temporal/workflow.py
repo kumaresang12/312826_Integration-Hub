@@ -138,6 +138,38 @@ class JourneyExecutionWorkflow:
         # Store for signal handler resolution (mid-run signals still supported)
         self._hitl.all_steps = steps
 
+        # ── Carry journey-level metadata onto every step_dict ────────────────
+        # The normalizer puts journey-wide values (e.g. ITSM repo_url /
+        # branch / github_token from PROJECT_CONTEXT) onto
+        # ``NormalizedPlan.metadata`` which serialises into
+        # ``plan_dict["metadata"]``.  We attach a sanitised copy onto each
+        # step_dict under the reserved private key ``_plan_metadata`` so
+        # the Temporal activity can merge it into ``StepContext.metadata``
+        # without changing the activity's positional argument signature
+        # (which would break in-flight workflow histories).  Internal
+        # bookkeeping keys are filtered out — only journey-level values
+        # surface to the step context.
+        _plan_metadata_raw = plan_dict.get("metadata") or {}
+        _INTERNAL_METADATA_KEYS = {
+            "original_matches",
+            "original_unassigned",
+        }
+        _plan_metadata = {
+            k: v
+            for k, v in _plan_metadata_raw.items()
+            if k not in _INTERNAL_METADATA_KEYS
+        }
+        if _plan_metadata:
+            for _s in steps:
+                # Use a private-prefixed key so it never collides with a
+                # legitimate NormalizedStep field; the activity pops it
+                # before validating the step dict against the model.
+                _s["_plan_metadata"] = _plan_metadata
+            workflow.logger.info(
+                f"Attached plan-level metadata to {len(steps)} step(s): "
+                f"keys={list(_plan_metadata.keys())}"
+            )
+
         max_concurrent = MAX_CONCURRENT_ACTIVITIES
 
         workflow.logger.info(

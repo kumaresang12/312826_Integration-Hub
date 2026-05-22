@@ -177,7 +177,15 @@ class JourneyStoreWorkflow:
 
     @workflow.signal
     async def attach_plan(self, data: dict[str, Any]) -> None:
-        """Attach plan + execution payload and advance to PLAN_READY."""
+        """Attach plan + execution payload and advance to PLAN_READY.
+
+        Preserves the prior payload's top-level ``metadata`` block when
+        overwriting with ``execution_payload`` so journey-level state
+        (e.g. ITSM ``repo_url`` / ``branch`` / ``github_token`` set via
+        an earlier ``update_payload`` signal) is not silently dropped on
+        plan attach.  Caller-supplied metadata on ``execution_payload``
+        always wins on key conflict so the caller can still override.
+        """
         if self._status not in (_STATUS_THINKING, _STATUS_APPROVED, _STATUS_PLAN_READY):
             workflow.logger.warning(
                 f"attach_plan called in status={self._status}, expected THINKING/APPROVED — ignoring"
@@ -185,7 +193,21 @@ class JourneyStoreWorkflow:
             return
         self._plan = data.get("plan")
         if "execution_payload" in data:
-            self._payload = data["execution_payload"]
+            _prev_metadata: dict[str, Any] = (
+                self._payload.get("metadata") if isinstance(self._payload, dict) else {}
+            ) or {}
+            self._payload = data["execution_payload"] or {}
+            if _prev_metadata and isinstance(self._payload, dict):
+                # Merge: new payload's metadata (if any) wins on key
+                # conflict; preserved keys fill in the rest.
+                _new_metadata = self._payload.get("metadata") or {}
+                _merged_metadata = {**_prev_metadata, **_new_metadata}
+                if _merged_metadata:
+                    self._payload["metadata"] = _merged_metadata
+                    workflow.logger.info(
+                        "attach_plan preserved metadata keys: %s",
+                        list(_merged_metadata.keys()),
+                    )
         self._status = _STATUS_PLAN_READY
         self._updated_at = workflow.now().isoformat()
         workflow.logger.info("Plan attached — status: PLAN_READY")

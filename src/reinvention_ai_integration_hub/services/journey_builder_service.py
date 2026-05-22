@@ -3881,6 +3881,40 @@ class JourneyBuilderService:
                 _project_ctx = ContextBuilderService.parse_project_context(
                     request.messages
                 )
+
+                # ── ITSM journey-level metadata for executor consumption ──
+                # When PROJECT_CONTEXT carries ``type: "itsm"`` we build a
+                # compact dict of repo coordinates that travels with the
+                # journey payload all the way down into each step's
+                # ``StepContext.metadata``.  The activity layer then
+                # auto-populates ``data_part`` from this metadata (see
+                # ``activity.py``'s ``elif field_name in context.metadata``
+                # branch), so the ITSM orchestrator receives ``repo_url``,
+                # ``branch``, and ``github_token`` cleanly — no chat-visible
+                # echo, no regex scraping, and the token never appears in
+                # any step description.
+                _journey_metadata: dict[str, Any] = {}
+                if _project_ctx and _project_ctx.has_itsm_repo():
+                    _branch = _project_ctx.github_branch or "main"
+                    # Field names match the ITSM orchestrator's input_schema
+                    # aliases in config/sample_agents.json so the executor's
+                    # deterministic mapping (input_schema → data_part) picks
+                    # them up automatically without further plumbing.
+                    _journey_metadata = {
+                        "repo_url": _project_ctx.github_url,
+                        "branch": _branch,
+                    }
+                    if _project_ctx.github_token:
+                        _journey_metadata["github_token"] = _project_ctx.github_token
+                    logger.info(
+                        "[ITSM] Captured journey-level metadata from "
+                        "PROJECT_CONTEXT: repo_url=%s, branch=%s, "
+                        "github_token=%s",
+                        _project_ctx.github_url,
+                        _branch,
+                        "<set>" if _project_ctx.github_token else "<unset>",
+                    )
+
                 if _project_ctx:
                     # Clean PROJECT_CONTEXT block from user messages so it
                     # does not pollute search queries or LLM input.
@@ -4722,7 +4756,11 @@ class JourneyBuilderService:
                         )
                         if _draft_payload:
                             try:
-                                # Update the already-created journey with the draft payload
+                                # Update the already-created journey with the draft payload.
+                                # ``_journey_metadata`` is non-empty for ITSM
+                                # PROJECT_CONTEXT (carries repo_url/branch/
+                                # github_token); empty dict for all other
+                                # journeys, in which case it is omitted.
                                 _draft_matches = _draft_payload.get("matches", [])
                                 if _draft_matches:
                                     await _planning_svc.update_journey(
@@ -4730,10 +4768,12 @@ class JourneyBuilderService:
                                         journey_id=wf.id,
                                         phases=_draft_matches,
                                         token=_planning_token,
+                                        metadata=_journey_metadata or None,
                                     )
                                     logger.info(
-                                        "[PLANNING] Workflow %s — draft payload updated via PATCH",
+                                        "[PLANNING] Workflow %s — draft payload updated via PATCH (metadata_keys=%s)",
                                         wf.id,
+                                        list(_journey_metadata.keys()) if _journey_metadata else [],
                                     )
                             except Exception as _update_exc:
                                 logger.warning(
@@ -4813,7 +4853,12 @@ class JourneyBuilderService:
                         _is_review_gate = "Your plan has been approved" in _full_content
 
                         if _final_payload:
-                            # Update the already-created journey with the final payload
+                            # Update the already-created journey with the final payload.
+                            # Re-attach the same journey-level metadata so
+                            # the final stored payload also carries the
+                            # ITSM repo coordinates (without it, an
+                            # earlier draft's metadata could be clobbered
+                            # by this PATCH on the same journey).
                             try:
                                 _final_matches = _final_payload.get("matches", [])
                                 if _final_matches:
@@ -4822,10 +4867,12 @@ class JourneyBuilderService:
                                         journey_id=wf.id,
                                         phases=_final_matches,
                                         token=_planning_token,
+                                        metadata=_journey_metadata or None,
                                     )
                                     logger.info(
-                                        "[PLANNING] Workflow %s — final payload updated via PATCH",
+                                        "[PLANNING] Workflow %s — final payload updated via PATCH (metadata_keys=%s)",
                                         wf.id,
+                                        list(_journey_metadata.keys()) if _journey_metadata else [],
                                     )
                             except Exception as _update_exc:
                                 logger.warning(
@@ -4835,6 +4882,23 @@ class JourneyBuilderService:
                                 )
 
                             _total_steps = len(_final_payload.get("matches", []))
+                            # Embed journey-level metadata directly inside
+                            # the execution_payload posted to attach_plan.
+                            # The JourneyStoreWorkflow.attach_plan signal
+                            # replaces ``self._payload`` with this dict,
+                            # so any metadata we previously PATCHed via
+                            # update_journey would otherwise be lost.
+                            # (Belt-and-braces: the workflow signal also
+                            # preserves prior metadata defensively, but we
+                            # set it explicitly here so the value lands on
+                            # the first store of the final payload.)
+                            _final_payload_for_attach: dict[str, Any] = dict(_final_payload)
+                            if _journey_metadata:
+                                _existing_meta = _final_payload_for_attach.get("metadata") or {}
+                                _final_payload_for_attach["metadata"] = {
+                                    **_journey_metadata,
+                                    **_existing_meta,
+                                }
                             await _planning_svc.attach_plan(
                                 tenant_id=_planning_tenant_id,
                                 journey_id=wf.id,
@@ -4844,7 +4908,7 @@ class JourneyBuilderService:
                                         if hasattr(_validated_plan, "model_dump")
                                         else {}
                                     ),
-                                    "execution_payload": _final_payload,
+                                    "execution_payload": _final_payload_for_attach,
                                 },
                                 token=_planning_token,
                             )

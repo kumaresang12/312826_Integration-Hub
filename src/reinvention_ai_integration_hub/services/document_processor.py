@@ -739,6 +739,14 @@ class DocumentProcessor:
         message so the LLM is aware of project-level information on every turn.
         When a client name is present the block instructs the LLM to skip
         asking for it during context gathering.
+
+        For ITSM projects (``project_context.type == 'itsm'``) the GitHub
+        repository URL and branch are surfaced so the ITSM skill can embed
+        them directly in step descriptions
+        (``Repository: <url> | Branch: <name>``) and skip the in-step
+        Collect GitHub Repository HITL pause. The GitHub token is
+        intentionally NOT placed into the LLM-visible system prompt
+        (treated as a secret) — it flows separately via execution metadata.
         """
         parts: list[str] = [
             "[PROJECT CONTEXT START]",
@@ -751,6 +759,32 @@ class DocumentProcessor:
             parts.append(f"Client: {project_context.client}")
         if project_context.industry:
             parts.append(f"Industry: {', '.join(project_context.industry)}")
+
+        # ── ITSM-specific repository fields ───────────────────────────────
+        # When the canvas tags the project as ITSM and pre-supplies the
+        # repository coordinates, surface them here so the ITSM skill can
+        # inject them into step descriptions and skip the Step 4 HITL.
+        if project_context.has_itsm_repo():
+            parts.append("Project Type: itsm")
+            parts.append(f"GitHub Repository: {project_context.github_url}")
+            branch = project_context.github_branch or "main"
+            parts.append(f"GitHub Branch: {branch}")
+            parts.append(
+                "NOTE: This is an ITSM engineering project and the GitHub "
+                "repository URL and branch are pre-supplied above. Do NOT "
+                "ask the user for the repository URL, branch, or access "
+                "token at any point. Use the values above directly when "
+                "composing step descriptions: append "
+                f"`Repository: {project_context.github_url} | Branch: {branch}.` "
+                "as a second sentence after the existing "
+                "`Context: incident=<INC...>.` sentence in every step "
+                "description. The incident ID MUST be terminated by a "
+                "period (NEVER a semicolon — the orchestrator's parser "
+                "would capture the punctuation as part of the ticket ID). "
+                "The access token is held securely server-side and "
+                "forwarded to the orchestrator at execution time."
+            )
+
         # When client AND industry are already known, instruct the LLM to skip
         # context-gathering questions that duplicate this information.
         known_fields: list[str] = []

@@ -59,7 +59,12 @@ _TICKET_ID_PATTERNS = [
 # Exclude example/placeholder patterns
 _PLACEHOLDER_HINTS = ("e.g.", "example", "for instance", "such as", "like ", "e.g ")
 
-_CONTEXT_LINE_RE = re.compile(r"Context:\s*(\w+)\s*=\s*(.+?)\.?\s*$", re.MULTILINE)
+# Match a single `key=value` pair on a Context: line.  The value is bounded
+# to ID-safe characters so it stops at the first `.`, `;`, `|`, or whitespace —
+# this prevents capturing trailing punctuation (e.g. `INC0010001;`) or
+# downstream fields (e.g. ` Repository: ...`) from the new multi-sentence
+# Context format `Context: incident=INC0010001. Repository: <url> | Branch: <b>.`
+_CONTEXT_LINE_RE = re.compile(r"Context:\s*(\w+)\s*=\s*([^\s.;|,]+)", re.MULTILINE)
 
 
 def _extract_ticket_ids_from_text(text: str) -> dict[str, str]:
