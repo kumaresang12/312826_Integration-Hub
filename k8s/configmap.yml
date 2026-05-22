@@ -43,7 +43,7 @@ data:
   #         skills/subskills/*.md on top of the base ask-mode skill.
   # Even when true, fine-grained control lives in
   # skills/subskills/_config.json (per-base allow/deny, threshold, timeout).
-  ENABLE_DYNAMIC_SUBSKILLS: "false"
+  ENABLE_DYNAMIC_SUBSKILLS: "true"
 
   # Authentication
   ENABLE_API_KEY_AUTH: "true"

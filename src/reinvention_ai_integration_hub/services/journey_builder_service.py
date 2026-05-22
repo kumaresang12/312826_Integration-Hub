@@ -1204,20 +1204,37 @@ class JourneyBuilderService:
                 _ask_start = _ask_time.time()
                 logger.info("[ASK_MODE] Ask mode activated for tenant=%s", tenant_id)
 
-                # NOTE: Previously this block defined ``_llm_fallback_prompt`` —
-                # a permissive system prompt that REPLACED ``ask_mode.md`` when
-                # EM had no matching context, or when a specialized skill
-                # emitted a SCOPE_REFUSAL marker.  That mechanism has been
-                # retired together with ``ask_sap.md`` and per-source skill
-                # swaps.  The new contract is simple and unconditional:
-                #
-                #   base system prompt  ==  ask_mode.md  (always)
-                #   optional addition   ==  one domain subskill (appended)
-                #
-                # No alternate prompts are ever swapped in.  Restoration of
-                # general-knowledge UX is now a content concern owned by
-                # ``ask_mode.md`` itself and the subskills under
-                # ``skills/subskills/``.
+                # LLM-only fallback prompt — used whenever all enterprise
+                # sources are exhausted or refuse the question.
+                _llm_fallback_prompt = (
+                    "You are Reinvention AI. "
+                    "No specific enterprise knowledge base entry was found for "
+                    "the user's question, so answer using your general knowledge. "
+                    "Answer ANY question that falls into these categories:\n"
+                    "- Enterprise products, solutions, assets, and services\n"
+                    "- Industry trends and technology strategies\n"
+                    "- Professional and business topics\n"
+                    "- ANY programming, software engineering, or technology topic "
+                    "(including but not limited to: frontend frameworks like React, "
+                    "Redux, Angular, Vue; backend technologies like Node.js, Python, "
+                    "Java, .NET; cloud platforms; databases; DevOps; APIs; "
+                    "architecture patterns; or any other technical subject)\n"
+                    "- Learning, training, or upskilling questions on any technical "
+                    "or professional topic\n\n"
+                    "For learning or training questions, answer with practical steps "
+                    "and include a short 'Relevant resources' section with official "
+                    "documentation links when available and 3 relevant YouTube video "
+                    "learning links for that topic.\n\n"
+                    "ONLY refuse if the question is clearly personal and completely "
+                    "unrelated to work or technology (e.g. cooking recipes, celebrity "
+                    "gossip, relationship advice). For such questions respond EXACTLY: "
+                    '"I am Reinvention AI. I can help with topics like enterprise products, '
+                    "solutions, assets, services, technology, and learning. "
+                    'Could you rephrase your question around one of these areas?"\n\n'
+                    "Be clear, concise, and professionally toned. "
+                    "Do not mention that enterprise memory was unavailable. "
+                    "Do not use emojis or decorative characters."
+                )
 
                 # Resolve model
                 model_from_env = os.getenv("CHAT_MODEL", "auto")
@@ -1366,14 +1383,9 @@ class JourneyBuilderService:
 
                 # ── Confidence gate: no context or low similarity ─────────
                 # When enterprise memory has no matching context or low
-                # confidence we used to swap ``messages[0]`` with a permissive
-                # ``_llm_fallback_prompt``.  That violated the new contract
-                # (base must always be ``ask_mode.md``) and has been removed.
-                # We now keep ``ask_mode.md`` in place and let the LLM answer
-                # within the skill's own rules; the response is still tagged
-                # with ``journey_source="LLM"`` downstream so the UI can badge
-                # it.  We do, however, clear the EM result so no empty/weak
-                # context block is injected into the prompt.
+                # confidence, swap the system prompt to a permissive LLM
+                # fallback that allows general-knowledge answers for
+                # learning/training/technology topics.
                 if (_no_context or _low_confidence) and _ask_skill_name == "ask_mode":
                     _reason = (
                         "no matching context"
@@ -1382,8 +1394,17 @@ class JourneyBuilderService:
                     )
                     logger.info(
                         "[ASK_MODE] No enterprise memory match (%s) — "
-                        "answering with ask_mode.md (+ optional subskill) only",
+                        "switching to LLM fallback prompt",
                         _reason,
+                    )
+                    # Replace the restrictive ask_mode.md skill with the
+                    # permissive LLM fallback prompt so the LLM can answer
+                    # learning/training/technology questions from general knowledge.
+                    request.messages = [
+                        _msg for _msg in request.messages if _msg.role != "system"
+                    ]
+                    request.messages.insert(
+                        0, ChatMessage(role="system", content=_llm_fallback_prompt)
                     )
                     # Suppress EM context injection while preserving telemetry
                     # fields (similarity, chunk counts, source names) for the
@@ -1573,28 +1594,73 @@ class JourneyBuilderService:
                 _full = _response_builder.get_full_content()
                 _elapsed = int((_ask_time.time() - _ask_start) * 1000)
 
-                # ── Post-response scope refusal detection (observability only) ──
-                # Previously this block re-queried EM with the failing source
-                # excluded, swapped the system prompt to the next per-source
-                # skill (e.g. ``ask_sap`` → next source), and on second
-                # refusal dropped to a permissive ``_llm_fallback_prompt``.
-                # All three branches violated the new unified-base contract
-                # (``ask_mode.md`` must always remain ``messages[0]``) and
-                # were per-source-skill specific, so they have been removed.
-                # We still detect the marker for logging — the actual strip
-                # happens in the next block below as defense in depth.
-                if "<!-- SCOPE_REFUSAL -->" in _full:
+                # ── Post-response scope refusal detection ─────────────────────
+                # If the LLM emitted SCOPE_REFUSAL with ask_mode.md, retry
+                # with the permissive LLM fallback prompt so learning/training
+                # questions get answered from general knowledge.
+                _SCOPE_REFUSAL_MARKER_TAG = "<!-- SCOPE_REFUSAL -->"
+                if _SCOPE_REFUSAL_MARKER_TAG in _full:
                     logger.info(
-                        "[ASK_MODE] SCOPE_REFUSAL marker present in response "
-                        "from skill '%s' — stripping silently (no retry; "
-                        "unified base architecture)",
+                        "[ASK_MODE] SCOPE_REFUSAL from skill '%s' — "
+                        "retrying with LLM fallback prompt",
                         _ask_skill_name,
+                    )
+                    request.messages = [
+                        _msg for _msg in request.messages if _msg.role != "system"
+                    ]
+                    request.messages.insert(
+                        0, ChatMessage(role="system", content=_llm_fallback_prompt)
+                    )
+                    # Remove any injected EM context from user messages
+                    request.messages = [
+                        _msg for _msg in request.messages
+                        if not (
+                            _msg.role == "user"
+                            and isinstance(_msg.content, str)
+                            and "[ENTERPRISE MEMORY CONTEXT START]" in _msg.content
+                        )
+                    ]
+                    _response_builder = StreamResponseBuilder(
+                        tenant_id=tenant_id,
+                        transaction_id=transaction_id,
+                        product_caller=product_caller,
+                        model=request.model,
+                        chat_id=request.chat_id,
+                    )
+                    _buffered_formatted = []
+                    _raw_stream = _connector.chat_completion_stream(request)
+                    try:
+                        async for _chunk in _raw_stream:
+                            if not _chunk or _chunk.strip() == "":
+                                continue
+                            if _chunk.startswith("data: "):
+                                _data_str = _chunk[6:].strip()
+                                if _data_str == "[DONE]":
+                                    continue
+                                try:
+                                    _data = json.loads(_data_str)
+                                    _formatted = _response_builder.format_for_client(_data)
+                                    if _formatted:
+                                        _buffered_formatted.append(_formatted)
+                                except json.JSONDecodeError:
+                                    continue
+                    except Exception as _llm_err:
+                        logger.error(
+                            "[ASK_MODE] LLM-only fallback stream error: %s",
+                            _llm_err,
+                            exc_info=True,
+                        )
+                    _full = _response_builder.get_full_content()
+                    _elapsed = int((_ask_time.time() - _ask_start) * 1000)
+                    _ask_skill_name = "llm_general"
+                    logger.info(
+                        "[ASK_MODE] LLM-only fallback complete — %d chars",
+                        len(_full),
                     )
 
                 # ── Strip SCOPE_REFUSAL marker from outgoing content ─────────
                 # The marker is used internally for detection only and must
                 # never be visible to the end user.
-                _SCOPE_REFUSAL_MARKER_TAG = "<!-- SCOPE_REFUSAL -->"
                 _full = _full.replace(_SCOPE_REFUSAL_MARKER_TAG, "").strip()
                 _buffered_formatted = [
                     _fmt for _fmt in _buffered_formatted
@@ -1603,6 +1669,27 @@ class JourneyBuilderService:
                         and _SCOPE_REFUSAL_MARKER_TAG in (_fmt.get("content") or "")
                     )
                 ]
+
+                # Rebuild ask_mode_context event after potential fallback
+                # so selected_skill reflects actual skill used.
+                _ask_context_event = {
+                    "type": "event",
+                    "eventName": "ask_mode_context",
+                    "data": {
+                        "answer_source": (
+                            "enterprise_memory"
+                            if _ask_result.has_context
+                            else "conversational"
+                        ),
+                        "search_attempted": _search_tried,
+                        "sources": _ask_result.source_names,
+                        "avg_similarity": round(_ask_result.avg_similarity, 1),
+                        "max_similarity": round(_ask_result.max_similarity, 1),
+                        "total_chunks": _ask_result.total_chunks,
+                        "entities": _ask_result.entities,
+                        "selected_skill": _ask_skill_name,
+                    },
+                }
 
                 # ── Emit stream_start, journey_source, context event, content ───
                 yield _response_builder.build_stream_start_event()
