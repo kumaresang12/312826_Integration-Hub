@@ -123,6 +123,64 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+def _summarize_structured_output(data, max_chars: int = 1000) -> str:
+    """Convert structured output (dict/list) into a readable text summary.
+
+    Extracts key fields and flattens nested structures so the LLM receives
+    a human-readable digest rather than raw JSON.
+    """
+    if isinstance(data, dict):
+        # Extract common meaningful keys first
+        _priority_keys = [
+            "summary", "result", "findings", "recommendation", "recommendations",
+            "conclusion", "conclusions", "output", "answer", "description",
+            "analysis", "assessment", "status", "message", "content", "text",
+        ]
+        parts = []
+        for key in _priority_keys:
+            if key in data and data[key]:
+                val = data[key]
+                if isinstance(val, str):
+                    parts.append(f"{key}: {val[:500]}")
+                elif isinstance(val, list):
+                    items = [str(i)[:200] for i in val[:10]]
+                    parts.append(f"{key}: " + "; ".join(items))
+                elif isinstance(val, dict):
+                    parts.append(f"{key}: {json.dumps(val, default=str)[:400]}")
+        # Add remaining keys briefly
+        for key, val in data.items():
+            if key in _priority_keys or key.startswith("_"):
+                continue
+            if len("\n".join(parts)) > max_chars:
+                break
+            if isinstance(val, str) and val:
+                parts.append(f"{key}: {val[:300]}")
+            elif isinstance(val, (int, float, bool)):
+                parts.append(f"{key}: {val}")
+            elif isinstance(val, list) and val:
+                parts.append(f"{key}: [{len(val)} items]")
+        result = "\n".join(parts)
+        return result[:max_chars] if result else json.dumps(data, default=str)[:max_chars]
+    elif isinstance(data, list):
+        if not data:
+            return "(empty list)"
+        parts = []
+        for i, item in enumerate(data[:15]):
+            if isinstance(item, dict):
+                summary_fields = item.get("summary") or item.get("name") or item.get("title") or item.get("result")
+                if summary_fields:
+                    parts.append(f"  {i+1}. {summary_fields}")
+                else:
+                    parts.append(f"  {i+1}. {json.dumps(item, default=str)[:200]}")
+            else:
+                parts.append(f"  {i+1}. {str(item)[:200]}")
+        if len(data) > 15:
+            parts.append(f"  ... and {len(data) - 15} more items")
+        result = "\n".join(parts)
+        return result[:max_chars]
+    return str(data)[:max_chars]
+
+
 def _format_workflow_context(ctx: dict, max_chars: int = 8000) -> str:
     """
     Format a workflow context dict into a structured text block for the LLM.
@@ -189,7 +247,12 @@ def _format_workflow_context(ctx: dict, max_chars: int = 8000) -> str:
                 )
             )
             if result.get("output"):
-                output_str = str(result["output"])[:500]
+                output_raw = result["output"]
+                # Sanitize structured outputs into readable text for the LLM
+                if isinstance(output_raw, (dict, list)):
+                    output_str = _summarize_structured_output(output_raw)
+                else:
+                    output_str = str(output_raw)[:1500]
                 lines.append(f"   Output  : {output_str}")
             if result.get("error"):
                 lines.append(f"   Error   : {result['error']}")
@@ -2412,10 +2475,20 @@ class JourneyBuilderService:
                                 "You are an AI assistant helping users understand the outputs of their "
                                 "workflow execution. Below is the full execution data from all phases and steps, "
                                 "sourced directly from the Temporal workflow engine.\n\n"
-                                "Answer the user's question about phase or step outputs accurately and concisely. "
-                                "Use the exact data provided — do not make up information. "
-                                "If a step has not been executed yet, say so clearly. "
-                                "Format your response with clear headers and structure.\n\n"
+                                "CRITICAL RESPONSE RULES:\n"
+                                "- NEVER include raw JSON, XML, or code blocks in your response.\n"
+                                "- NEVER copy-paste output text verbatim. Always rephrase into natural language.\n"
+                                "- Do NOT use markdown headers (#, ##, ###). Do NOT use bullet points or numbered lists.\n"
+                                "- Write in natural, flowing prose — like you are explaining to a colleague in conversation.\n"
+                                "- Be precise and concise. Every sentence should carry information.\n"
+                                "- Do not pad with filler phrases or repeat what the user asked.\n\n"
+                                "RESPONSE STYLE:\n"
+                                "- Write bullet points grouped by topic (one paragraph per phase or logical unit).\n"
+                                "- Use plain sentences to convey findings, results, and recommendations.\n"
+                                "- Mention specific numbers, service names, and outcomes naturally within sentences.\n"
+                                "- If a step failed, say what went wrong in one clear sentence.\n"
+                                "- If a step has not run yet, mention it briefly.\n"
+                                "- Do not fabricate information — only use what is in the execution data below.\n\n"
                                 f"--- EXECUTION DATA (from Temporal) ---\n"
                                 f"Journey Status: {str(_j_status).upper()}\n"
                                 f"Progress: {_completed}/{_total} steps completed"
@@ -2446,7 +2519,7 @@ class JourneyBuilderService:
                                         role="user", content=_latest_user_text_raw
                                     ),
                                 ],
-                                temperature=0.2,
+                                temperature=0.3,
                                 max_tokens=2000,
                                 stream=False,
                             )
