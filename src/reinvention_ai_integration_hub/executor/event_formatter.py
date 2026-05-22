@@ -246,6 +246,21 @@ def format_step_event_as_sse(event: StepEvent, tenant_id: str) -> str:
                 "matched_agent_name": step.matched_agent_name,
             }
 
+            # For failed steps: surface the error reason in eventMessage so the
+            # frontend/UI board can display it directly without parsing data.error.
+            if event_type == "step_failed":
+                _err_brief = ""
+                if event.result and event.result.error:
+                    _err_brief = event.result.error[:150]
+                elif event.message:
+                    _err_brief = event.message[:150]
+                lifecycle_event["eventMessage"] = (
+                    f"Step {step_num or step.step_id} ({step.name}): failed"
+                    + (f" — {_err_brief}" if _err_brief else "")
+                )
+                # Always include a top-level `error` field for easy frontend access
+                lifecycle_event["error"] = _err_brief or "Step execution failed"
+
             # Result sub-object + convenience `step_output` field
             if event.result:
                 result_status = (

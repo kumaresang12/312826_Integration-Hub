@@ -136,8 +136,12 @@ class TemporalExecutionStreamHelper:
             # If the user selected a specific subset of steps and that subset has
             # unmet DAG dependencies, pause and show a structured choice card
             # instead of silently auto-expanding.
+            # Before running the check, fetch step IDs already completed in any
+            # previous partial run of this canvas workflow so they are excluded
+            # from the "missing deps" calculation.
             if step_selection:
-                discrepancy = self._check_selection_discrepancy(plan, step_selection)
+                already_completed_ids = await self._get_completed_step_ids(execution_id)
+                discrepancy = self._check_selection_discrepancy(plan, step_selection, already_completed_ids)
                 if discrepancy:
                     logger.info(
                         "HITL: step selection discrepancy — missing deps: %s",
@@ -197,18 +201,71 @@ class TemporalExecutionStreamHelper:
                 )
 
             if existing:
-                # A workflow is already running (or recently completed) with this ID.
-                # Reconnect: skip start_execution() entirely; expose the known workflow ID
-                # for HITL routing and jump straight to the polling / replay loop.
+                existing_status = existing.get("status", "running")
                 workflow_id = existing["workflow_id"]
-                is_reconnect = True
                 self.last_workflow_id = workflow_id
-                logger.info(
-                    f"SSE reconnect: attaching to existing Temporal workflow {workflow_id} "
-                    f"(status={existing.get('status')})"
-                )
-            else:
-                # 4a. Fresh execution — start a new Temporal workflow
+
+                if existing_status in ("success", "failed"):
+                    # ── History replay vs. fresh execution decision ────────
+                    # Compare the incoming step_selection against what the
+                    # completed workflow originally ran.  If they differ this is
+                    # a NEW execution request (different phase/step), not a
+                    # reconnect — fall through to start_execution() below.
+                    def _canonical_sel(sel: dict | None) -> str:
+                        if not sel:
+                            return ""
+                        return json.dumps(
+                            {
+                                "phases": sorted(str(p) for p in (sel.get("phases") or [])),
+                                "step_ids": sorted(str(s) for s in (sel.get("step_ids") or [])),
+                            },
+                            sort_keys=True,
+                        )
+
+                    incoming_canon = _canonical_sel(step_selection)
+                    stored_canon = _canonical_sel(existing.get("stored_step_selection"))
+
+                    if incoming_canon != stored_canon:
+                        logger.info(
+                            f"SSE history replay skipped for {workflow_id}: "
+                            f"incoming step_selection {incoming_canon!r} differs from "
+                            f"stored {stored_canon!r} — starting fresh execution"
+                        )
+                        existing = None  # handled by if not existing block below
+                    else:
+                        # ── History replay path ────────────────────────────────
+                        # Workflow already COMPLETED in Temporal.  Emit all stored
+                        # step-lifecycle events as an instant burst so the frontend
+                        # board catches up, then send a final stream_lifecycle event
+                        # and close — no polling loop required.
+                        _stored_events = existing.get("events", [])
+                        logger.info(
+                            f"SSE history replay: workflow {workflow_id} already "
+                            f"{existing_status}, replaying {len(_stored_events)} events"
+                        )
+                        for _ev in _stored_events:
+                            sse_str = self._format_event_as_sse(_ev)
+                            if sse_str:
+                                yield sse_str
+
+                        # Final stream_lifecycle so the frontend knows the replay ended
+                        import datetime as _dt
+                        yield (
+                            f"data: {json.dumps({'type': 'event', 'eventName': 'stream_lifecycle', 'eventStatus': 'completed', 'eventMessage': 'Execution history replayed', 'journey_status': existing_status, 'steps_completed': existing.get('steps_completed', 0), 'steps_failed': existing.get('steps_failed', 0), 'steps_skipped': existing.get('steps_skipped', 0), 'total_steps': existing.get('total_steps', 0), 'is_history_replay': True, 'timestamp': _dt.datetime.utcnow().isoformat()})}\n\n"
+                        )
+                        return  # ← no polling loop, stream closes here
+
+                else:
+                    # ── Live reconnect path (RUNNING) ──────────────────────
+                    is_reconnect = True
+                    logger.info(
+                        f"SSE reconnect: attaching to existing Temporal workflow {workflow_id} "
+                        f"(status={existing_status})"
+                    )
+
+            if not existing:
+                # Fresh execution — covers both "never existed" and the mismatch
+                # case above where existing was reset to None.
                 workflow_id = await self.temporal_client.start_execution(
                     plan_dict=plan_dict,
                     tenant_id=self.tenant_id,
@@ -320,14 +377,52 @@ class TemporalExecutionStreamHelper:
             }
             yield f"data: {json.dumps(error_event)}\n\n"
 
+    async def _get_completed_step_ids(self, execution_id: str | None) -> set[str]:
+        """
+        Return the set of step_ids already completed in any previous partial run
+        of this canvas workflow (identified by execution_id / canvas workflow_id).
+
+        Queries the last completed Temporal run via handle.result() and extracts
+        step_ids from step_completed events.  Returns an empty set if the workflow
+        has never run or the query fails — the pre-flight check then falls back to
+        the standard full-dependency check.
+        """
+        if not execution_id or not self.temporal_client or not self.temporal_client.is_connected:
+            return set()
+        try:
+            workflow_id = self.temporal_client._get_workflow_id(self.tenant_id, execution_id)
+            client = self.temporal_client._get_client()
+            handle = client.get_workflow_handle(workflow_id)
+            desc = await handle.describe()
+            if desc.status.name != "COMPLETED":
+                return set()
+            result = await handle.result()
+            completed: set[str] = set()
+            for ev in result.get("events", []):
+                if ev.get("type") == "step_completed":
+                    sid = ev.get("step_id") or (ev.get("step") or {}).get("step_id")
+                    if sid:
+                        completed.add(sid)
+            logger.debug(
+                "_get_completed_step_ids: %d already-completed steps for %s",
+                len(completed),
+                workflow_id,
+            )
+            return completed
+        except Exception as exc:
+            logger.debug("_get_completed_step_ids: could not fetch history (%s)", exc)
+            return set()
+
     @staticmethod
     def _check_selection_discrepancy(
         plan: Any,
         step_selection: dict[str, Any] | None,
+        already_completed_ids: set[str] | None = None,
     ) -> dict[str, Any] | None:
         """
         Pre-flight DAG check: detect if any selected step has dependencies
-        that were NOT included in the selection.
+        that were NOT included in the selection AND have not already been
+        completed in a previous partial run.
 
         Mirrors the phase-matching logic in JourneyExecutionWorkflow._resolve_selection
         so the pre-flight result is consistent with what the workflow would do.
@@ -428,7 +523,11 @@ class TemporalExecutionStreamHelper:
             if not step:
                 continue
             for dep_id in step.depends_on:
-                if dep_id not in selected_ids and dep_id in all_step_ids:
+                if (
+                    dep_id not in selected_ids
+                    and dep_id in all_step_ids
+                    and dep_id not in (already_completed_ids or set())
+                ):
                     missing_dep_ids.add(dep_id)
 
         if not missing_dep_ids:

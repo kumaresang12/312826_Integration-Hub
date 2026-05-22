@@ -339,14 +339,24 @@ class JourneyExecutionWorkflow:
                     return step_result
 
                 except Exception as e:
-                    # Activity failed after all retries
+                    # Activity failed after all retries.
+                    # Unwrap Temporal's ActivityError wrapper to surface the clean
+                    # application-level error message to the frontend instead of
+                    # the verbose "Activity error: NonRetryableStepError: ..." string.
+                    clean_error = str(e)
+                    cause = getattr(e, "cause", None)
+                    if cause is not None:
+                        # Peel one more layer if the cause itself wraps another error
+                        inner = getattr(cause, "cause", None)
+                        clean_error = str(inner) if inner is not None else str(cause)
+
                     self._steps_failed += 1
                     self._abort_flag = True
                     error_result = StepResult(
                         step_id=step_id,
                         status=ExecutionStatus.FAILED,
                         output=None,
-                        error=str(e),
+                        error=clean_error,
                         duration_ms=0,
                         agent_used=step_dict.get("matched_agent_id"),
                         metadata={"error_type": type(e).__name__},
@@ -357,11 +367,11 @@ class JourneyExecutionWorkflow:
                             type=StepEventType.STEP_FAILED,
                             step=NormalizedStep.model_validate(step_dict),
                             result=error_result,
-                            message=f"Step failed after retries: {e}",
+                            message=f"Step failed: {clean_error}",
                         )
                     )
 
-                    workflow.logger.error(f"Step {step_id} failed after all retries: {e}")
+                    workflow.logger.error(f"Step {step_id} failed after all retries: {clean_error}")
 
                     return error_result.model_dump(mode="json")
 
@@ -561,7 +571,12 @@ class JourneyExecutionWorkflow:
                 "steps_completed": self._steps_completed,
                 "steps_failed": self._steps_failed,
                 "steps_skipped": self._steps_skipped,
+                "total_steps": self._total_steps,
                 "error": error_msg,
+                # Include the full step-lifecycle event log so Temporal's stored
+                # return value is the single source of truth for history replay.
+                # handle.result() on a completed workflow returns this dict intact.
+                "events": list(self._events),
                 "metadata": {
                     "executor_backend": "temporal",
                     "execution_mode": "dag_ordered",
@@ -570,6 +585,9 @@ class JourneyExecutionWorkflow:
                     "model": model,
                     "tenant_id": tenant_id,
                     "execution_id": execution_id,
+                    # Stored so reconnect logic can compare against an incoming
+                    # step_selection and decide replay vs. fresh execution.
+                    "initial_step_selection": initial_step_selection,
                 },
             }
 
@@ -597,16 +615,14 @@ class JourneyExecutionWorkflow:
                 f"duration={total_duration_ms}ms"
             )
 
-            if overall_status == "failed":
-                raise ApplicationError(
-                    f"Journey execution failed: {error_msg} — "
-                    f"{self._steps_failed} step(s) failed, "
-                    f"{self._steps_completed} completed successfully. "
-                    f"See workflow event history for per-step details.",
-                    non_retryable=True,
-                    type="JourneyExecutionFailed",
-                )
-
+            # Always return execution_result — whether success or failed steps.
+            # A journey where some steps failed is a valid business outcome, not
+            # an infrastructure crash.  Returning (not raising) means:
+            #   1. Temporal marks the workflow as COMPLETED (not FAILED).
+            #   2. handle.result() can retrieve the full execution_result + events
+            #      even after the workflow closes, enabling history replay.
+            # Infrastructure crashes (unexpected exceptions) still propagate via
+            # the outer except block and Temporal marks those as FAILED.
             return execution_result
 
         except Exception as e:

@@ -167,6 +167,31 @@ class ConversationIntentDetector:
             last_user_msg[:100],
         )
 
+        # ── Pre-LLM: structured Canvas action intercept ──────────────────────
+        # The Canvas UI sends structured JSON for button-triggered actions such
+        # as the "Run" / "Re-run" button: {"action":"execute_workflow",...}.
+        # The LLM misclassifies these as "use_version" when it sees "plan_version"
+        # in the payload.  Intercept here before the LLM call.
+        try:
+            _action_json = json.loads(last_user_msg)
+            if isinstance(_action_json, dict) and _action_json.get("action") == "execute_workflow":
+                _phases = [str(p) for p in (_action_json.get("phases") or [])]
+                _step_ids = [str(s) for s in (_action_json.get("step_ids") or [])]
+                logger.info(
+                    "[UNIFIED_INTENT] Canvas execute_workflow action intercepted — "
+                    "returning approve_and_execute (phases=%r, step_ids=%r)",
+                    _phases,
+                    _step_ids,
+                )
+                return UnifiedIntentResult(
+                    intent="approve_and_execute",
+                    phases=_phases,
+                    step_ids=_step_ids,
+                )
+        except (json.JSONDecodeError, ValueError):
+            pass
+        # ── End Canvas action intercept ──────────────────────────────────────
+
         # ── LLM classification (single call) ────────────────────────────────
         logger.info(
             "[UNIFIED_INTENT] Attempting LLM classification (tenant_config=%s)",

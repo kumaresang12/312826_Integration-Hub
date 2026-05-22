@@ -66,10 +66,14 @@ class ExecutorTemporalClient(TemporalClientWrapper):
         """
         Check whether a Temporal workflow already exists for this execution.
 
-        Used by TemporalExecutionStreamHelper to detect SSE-reconnect scenarios:
-        if the workflow is already running (or recently completed), the helper
-        can skip start_execution() and replay events instead of spawning a
-        duplicate run.
+        Used by TemporalExecutionStreamHelper to detect SSE-reconnect scenarios.
+        Returns a status dict with ``workflow_id`` key on three possible paths:
+
+        - RUNNING   → {"workflow_id": ..., "status": "running", ...live query data}
+                      stream_helper will reconnect + live-poll.
+        - COMPLETED → {"workflow_id": ..., "status": "success"|"failed", "events": [...], ...}
+                      stream_helper will replay stored events as a burst and close.
+        - not found → None — stream_helper starts a fresh execution.
 
         Args:
             tenant_id: Tenant identifier
@@ -80,21 +84,68 @@ class ExecutorTemporalClient(TemporalClientWrapper):
             or ``None`` if it has never been started.
         """
         workflow_id = self._get_workflow_id(tenant_id, execution_id)
+        client = self._get_client()
+        handle = client.get_workflow_handle(workflow_id)
+
+        # Step 1: describe() works for both running AND completed workflows within
+        # the Temporal namespace retention window.  Use it to branch without making
+        # a query call (which only works on RUNNING workflows).
         try:
-            status = await self.query_status(workflow_id)
-            # Only reconnect to workflows that are still actively RUNNING.
-            # Completed (success) or failed workflows should not block a fresh
-            # re-run — in those cases we return None so start_execution() spawns
-            # a new run (Temporal's ALLOW_DUPLICATE reuse policy handles it).
-            if status.get("status") == "running":
-                logger.info(
-                    f"check_existing_execution: found RUNNING workflow {workflow_id}"
-                )
-                return {"workflow_id": workflow_id, **status}
+            desc = await handle.describe()
+            status_name = desc.status.name  # "RUNNING", "COMPLETED", "FAILED", etc.
         except Exception as exc:
             logger.debug(
                 f"check_existing_execution: no existing workflow {workflow_id}: {exc}"
             )
+            return None
+
+        if status_name == "RUNNING":
+            # Live reconnect: query for current status (includes HITL state)
+            try:
+                status = await self.query_status(workflow_id)
+                logger.info(
+                    f"check_existing_execution: found RUNNING workflow {workflow_id}"
+                )
+                return {"workflow_id": workflow_id, **status}
+            except Exception as exc:
+                logger.warning(
+                    f"check_existing_execution: failed to query RUNNING workflow {workflow_id}: {exc}"
+                )
+                return None
+
+        if status_name == "COMPLETED":
+            # History replay: workflow finished — retrieve its return value from
+            # Temporal's DB.  execution_result now includes "events" (Change 1).
+            # This only works because we return instead of raise for failed journeys
+            # (Change 2); Temporal marks those as COMPLETED, not FAILED.
+            try:
+                result = await handle.result()
+                logger.info(
+                    f"check_existing_execution: found COMPLETED workflow {workflow_id}, "
+                    f"status={result.get('status')}, events={len(result.get('events', []))}"
+                )
+                return {
+                    "workflow_id": workflow_id,
+                    "status": result.get("status", "success"),  # "success" or "failed"
+                    "events": result.get("events", []),
+                    "steps_completed": result.get("steps_completed", 0),
+                    "steps_failed": result.get("steps_failed", 0),
+                    "steps_skipped": result.get("steps_skipped", 0),
+                    "total_steps": result.get("total_steps", 0),
+                    # Stored so stream_helper can compare against the incoming
+                    # step_selection to decide replay vs. fresh execution.
+                    "stored_step_selection": (result.get("metadata") or {}).get("initial_step_selection"),
+                }
+            except Exception as exc:
+                logger.warning(
+                    f"check_existing_execution: failed to fetch result for {workflow_id}: {exc}"
+                )
+                return None
+
+        # FAILED (actual crash), CANCELED, TIMED_OUT, etc. — don't replay, allow fresh run
+        logger.debug(
+            f"check_existing_execution: workflow {workflow_id} is {status_name}, skipping"
+        )
         return None
 
     async def start_execution(
