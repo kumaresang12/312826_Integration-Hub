@@ -450,7 +450,25 @@ class ExecuteStepActivity(Activity):
                         f"[Tier-2 AGENT] Executing step {step.step_id} via agent API: "
                         f"{agent.agent_id} -> {api_endpoint}"
                     )
-                    output = await self._call_agent_api_directly(context)
+                    # GWP pipeline agents use SSE-streaming endpoints and require a
+                    # `plan` wrapper payload — the generic _call_agent_api_directly
+                    # sends the wrong shape (input_schema field) AND cannot parse SSE
+                    # responses. Delegate to GenwizardExecutorService which already
+                    # handles both the correct payload construction and SSE parsing.
+                    _GWP_AGENT_IDS = {
+                        "planner-gwp-001",
+                        "codegen-gwp-002",
+                        "builder-gwp-003",
+                        "tester-gwp-004",
+                    }
+                    if agent.agent_id in _GWP_AGENT_IDS:
+                        from .genwizard_executor_service import GenwizardExecutorService
+                        gwp = GenwizardExecutorService(self.tenant_config, context.tenant_id)
+                        output = await gwp._call_gwp_agent(
+                            step=step, execution_id=context.execution_id
+                        )
+                    else:
+                        output = await self._call_agent_api_directly(context)
                     model_used = f"direct-api:{api_endpoint}"
                 else:
                     # Fallback to Tier 3 if http_config is incomplete
