@@ -1207,34 +1207,33 @@ class JourneyBuilderService:
                 # LLM-only fallback prompt — used whenever all enterprise
                 # sources are exhausted or refuse the question.
                 _llm_fallback_prompt = (
-                    "You are Reinvention AI. "
+                    "You are an AI assistant for Accenture Reinvention Console. "
                     "No specific enterprise knowledge base entry was found for "
-                    "the user's question, so answer using your general knowledge. "
-                    "Answer ANY question that falls into these categories:\n"
-                    "- Enterprise products, solutions, assets, and services\n"
-                    "- Industry trends and technology strategies\n"
-                    "- Professional and business topics\n"
-                    "- ANY programming, software engineering, or technology topic "
-                    "(including but not limited to: frontend frameworks like React, "
-                    "Redux, Angular, Vue; backend technologies like Node.js, Python, "
-                    "Java, .NET; cloud platforms; databases; DevOps; APIs; "
-                    "architecture patterns; or any other technical subject)\n"
-                    "- Learning, training, or upskilling questions on any technical "
-                    "or professional topic\n\n"
-                    "For learning or training questions, answer with practical steps "
-                    "and include a short 'Relevant resources' section with official "
-                    "documentation links when available and 3 relevant YouTube video "
-                    "learning links for that topic.\n\n"
-                    "ONLY refuse if the question is clearly personal and completely "
-                    "unrelated to work or technology (e.g. cooking recipes, celebrity "
-                    "gossip, relationship advice). For such questions respond EXACTLY: "
+                    "the user's question, so answer using your general knowledge "
+                    "about Accenture solutions, Reinvention Console capabilities, "
+                    "enterprise technology, and business topics. "
+                    "You MUST only answer business-related questions — including "
+                    "enterprise products, solutions, assets, industry trends, "
+                    "technology strategies, professional topics, and technical "
+                    "learning or training questions about enterprise software, "
+                    "cloud, data, AI, integration, workflow orchestration, and "
+                    "software engineering. "
+                    "If the user asks a learning or training question, answer "
+                    "with practical steps and include a short 'Relevant resources' "
+                    "section that includes official documentation links when "
+                    "available and ALWAYS includes 3 relevant YouTube video "
+                    "learning links for that topic. "
+                    "If the user asks a personal, off-topic, or non-business question "
+                    "(e.g. cooking, weather, entertainment, personal advice, geography "
+                    "trivia, or general knowledge unrelated to professional work), respond: "
                     '"I am Reinvention AI. I can help with topics like enterprise products, '
                     "solutions, assets, services, technology, and learning. "
                     'Could you rephrase your question around one of these areas?"\n\n'
                     "Be clear, concise, and professionally toned. "
                     "Do not mention that enterprise memory was unavailable. "
-                    "Do not use emojis or decorative characters."
+                    "Do not use emojis or decorative characters."    
                 )
+ 
 
                 # Resolve model
                 model_from_env = os.getenv("CHAT_MODEL", "auto")
