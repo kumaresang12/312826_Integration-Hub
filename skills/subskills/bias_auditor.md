@@ -1,5 +1,5 @@
 ---
-name: audit-bias
+name: bias_auditor
 description: Scan content for biased language — gender, age, race / ethnicity, disability, socioeconomic, geographic, ideological — and other inclusion / equity issues. Use for JDs, marketing, public statements, policies, training material, internal comms. Surfaces patterns + specific fixes; not a one-pass purify.
 ---
 

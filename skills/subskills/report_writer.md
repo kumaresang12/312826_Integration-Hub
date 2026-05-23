@@ -1,5 +1,5 @@
 ---
-name: write-report
+name: report_writer
 description: Produce long-form business reports in standard formats — quarterly business reviews, market analyses, post-mortems, audit reports, white papers, annual reports. Use when the user wants a multi-section document with executive summary, structured findings, supporting evidence, and recommendations. Outputs Markdown, DOCX, or PDF.
 ---
 

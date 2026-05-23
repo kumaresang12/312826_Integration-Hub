@@ -1,5 +1,5 @@
 ---
-name: explain-concept
+name: concept_explainer
 description: Explain any concept at a chosen level — from "I'm 12 and curious" to "graduate seminar" — with the right pace, analogies, examples, and depth. Use for onboarding, executive briefings, technical deep-dives, customer explanations, classroom teaching. Different from [[write-summary]] (compression) — this is constructive teaching.
 ---
 

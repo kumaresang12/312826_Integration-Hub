@@ -1,5 +1,5 @@
 ---
-name: translate-language
+name: language_translator
 description: Cross-language translation with business context preserved — emails, contracts, marketing, technical docs, support content. Handles formal/informal register, regional variants, glossary preservation, named-entity handling, and bidirectional formatting. Use when text needs to land in another language with the right tone and the right terms.
 ---
 

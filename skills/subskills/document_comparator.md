@@ -1,5 +1,5 @@
 ---
-name: compare-documents
+name: document_comparator
 description: Semantic diff between two versions of a document — what changed in meaning, not just in characters. Surfaces additions, deletions, clause moves, materiality of changes, and changes that may need legal/comms/SME review. Use for contract redlines, policy revisions, spec changes, draft iterations.
 ---
 

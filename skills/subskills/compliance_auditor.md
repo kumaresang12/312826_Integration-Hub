@@ -1,5 +1,5 @@
 ---
-name: audit-compliance
+name: compliance_auditor
 description: Check a document, system, process, or vendor artifact against a compliance checklist — SOC 2, ISO 27001, HIPAA, PCI-DSS, GDPR, internal policy. Produces a control-by-control verdict (met / partial / not met / not applicable) with evidence pointers and remediation actions. Use for pre-audit readiness, ongoing control monitoring, and third-party assessment.
 ---
 

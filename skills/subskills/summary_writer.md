@@ -1,5 +1,5 @@
 ---
-name: write-summary
+name: summary_writer
 description: Executive summaries and TL;DRs at configurable depth — from one-line to multi-page. Compress reports, decks, meetings, threads, papers, or transcripts faithfully. Use when the user asks to "summarize", "give me the TL;DR", "shorten", or "extract the key points". Different depths for different readers (skim / inform / brief).
 ---
 

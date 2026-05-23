@@ -1,5 +1,5 @@
 ---
-name: plan-rollout
+name: rollout_planner
 description: Phased rollout plans for change initiatives — product launches, system migrations, policy changes, reorgs, M&A integration, regulation adoption. Designs waves, pilots, comms cadence, success metrics, kill criteria, and rollback. Use when change has many users/systems to land and the risk of big-bang is unacceptable.
 ---
 

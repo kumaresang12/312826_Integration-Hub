@@ -1,5 +1,5 @@
 ---
-name: compare-vendors
+name: vendor_comparator
 description: Side-by-side analysis of vendor proposals — capabilities, pricing, terms, references, risk, fit. Produces a structured comparison matrix with weighted scoring, gap analysis, and a recommendation. Use after [[analyze-rfp]] when proposals come in, or for ad-hoc vendor evaluation outside RFP processes.
 ---
 

@@ -1,5 +1,5 @@
 ---
-name: analyze-contract
+name: contract_term_extractor
 description: Extract terms, obligations, risks, and red flags from contracts — MSAs, SOWs, NDAs, licenses, employment agreements, leases, vendor contracts. Produces a structured digest (parties, term, fees, IP, liability, termination, etc.), flags missing or unusual clauses, and surfaces deviations from playbook standards. Not legal advice.
 ---
 

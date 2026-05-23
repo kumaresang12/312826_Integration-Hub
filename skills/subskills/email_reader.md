@@ -1,5 +1,5 @@
 ---
-name: read-email
+name: email_reader
 description: Parse email files and threads (.eml, .msg, .mbox, IMAP exports). Extract headers, body (text + HTML), attachments, signatures, quoted history, and thread structure. Use when the user provides email content and wants it cleaned, summarized, threaded, or its attachments processed.
 ---
 

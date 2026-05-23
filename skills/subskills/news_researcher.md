@@ -1,5 +1,5 @@
 ---
-name: research-news
+name: news_researcher
 description: Topic-scoped news monitoring and summarization — set up a watch on a company, person, market, regulation, technology, or event; pull and de-duplicate stories across sources; cluster into themes; surface what's material vs. noise. Use for daily/weekly briefings, competitive monitoring, deal/event tracking, and crisis horizon-scanning.
 ---
 

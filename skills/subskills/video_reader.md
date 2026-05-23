@@ -1,5 +1,5 @@
 ---
-name: read-video
+name: video_reader
 description: Transcribe video plus extract key moments and visual context — scene changes, on-screen text (OCR of frames), slides, faces (anonymized), and chapters. Use when the user provides .mp4/.mov/.mkv/.webm/.avi or a video URL and wants a navigable transcript with visual highlights.
 ---
 

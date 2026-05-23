@@ -1,5 +1,5 @@
 ---
-name: write-press-release
+name: press_release_writer
 description: Press releases in standard wire-service format — product launches, funding announcements, partnerships, executive appointments, M&A, milestones, awards. Use when the user needs an externally-distributable announcement with headline, dateline, lede, body, boilerplate, and media contact. Follows AP style and embargo conventions.
 ---
 

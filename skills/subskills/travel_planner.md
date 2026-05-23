@@ -1,5 +1,5 @@
 ---
-name: plan-travel
+name: travel_planner
 description: Itineraries with logistics — flights, ground transport, hotels, meetings, meals, visa/insurance, expense codes. Use for business travel (single trip or multi-city), customer-visit tours, conference attendance, and executive travel. Produces a per-day plan with backups and policy compliance.
 ---
 

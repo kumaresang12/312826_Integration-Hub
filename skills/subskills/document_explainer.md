@@ -1,5 +1,5 @@
 ---
-name: explain-document
+name: document_explainer
 description: Walk through a complex document section by section — contracts, technical specs, regulations, research papers, financial filings. Calls out what each section means, why it matters, how it connects, and what to watch for. Use to help someone navigate a document they need to understand but lack the context for.
 ---
 

@@ -1,5 +1,5 @@
 ---
-name: analyze-resume
+name: resume_analyzer
 description: Score CVs / resumes against role requirements — skills match, experience depth, trajectory, education, certifications, gaps, and signals. Use to triage applicant pools, prepare interview prep notes, or assess a single candidate against a [[write-job-description]]. Bias-aware; recommends fair-hiring practices.
 ---
 

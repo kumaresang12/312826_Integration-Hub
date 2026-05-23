@@ -1,5 +1,5 @@
 ---
-name: decide-vendor
+name: vendor_advisor
 description: Vendor selection scoring — pick a winner from a short list, with weighted multi-stakeholder scoring, conditions on the recommendation, and an audit-defensible decision record. Use after [[compare-vendors]] has produced the analysis and the decision team needs to score and select.
 ---
 

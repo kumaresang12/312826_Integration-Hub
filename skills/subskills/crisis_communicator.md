@@ -1,5 +1,5 @@
 ---
-name: communicate-crisis
+name: crisis_communicator
 description: Crisis comms drafts — outages, breaches, safety incidents, data exposure, legal events, reputational crises, executive misconduct. Produces holding statements, internal comms, customer/regulator notifications, media statements, and follow-up cadence. Use when something has gone wrong and the org must communicate under pressure. Coordinates with legal, comms, security.
 ---
 

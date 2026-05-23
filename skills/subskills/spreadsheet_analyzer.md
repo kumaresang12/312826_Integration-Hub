@@ -1,5 +1,5 @@
 ---
-name: analyze-spreadsheet
+name: spreadsheet_analyzer
 description: Find patterns, anomalies, and insights in tabular data — from .xlsx/.csv exports, GL dumps, sales data, ops logs, time series, A/B tests. Profiles structure, validates data quality, detects outliers, finds correlations, segments populations, and explains the most important changes. Different from [[read-xlsx]] (which just parses) — this skill interprets.
 ---
 

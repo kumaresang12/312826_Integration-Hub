@@ -1,5 +1,5 @@
 ---
-name: audit-pii
+name: pii_auditor
 description: Find PII (personal data, PHI, financial identifiers, secrets) in documents and datasets — names, contacts, government IDs, payment data, health info, credentials, IP addresses. Produces a redaction map and recommended actions. Use before sharing externally, before training data prep, in privacy reviews, and during incident scope assessment.
 ---
 

@@ -1,5 +1,5 @@
 ---
-name: audit-workpaper-draft
+name: audit_workpaper_drafter
 description: Draft audit workpapers from source data — risk assessment, test of controls, substantive testing, lead schedules, tickmarks, evidence references. Use for internal audit, external assurance preparation, and SOX testing. Produces draft workpapers ready for auditor review and sign-off; not the formal audit opinion.
 ---
 

@@ -1,5 +1,5 @@
 ---
-name: research-topic
+name: topic_researcher
 description: Deep research on any subject with citations — academic, technical, policy, scientific, historical, or business. Produces a structured literature review with claims tied to sources, weighing evidence quality, surfacing disagreements, and identifying gaps. Use when the user asks an open-ended research question that needs more than a single search.
 ---
 

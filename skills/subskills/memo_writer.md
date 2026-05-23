@@ -1,5 +1,5 @@
 ---
-name: write-memo
+name: memo_writer
 description: Executive memos and briefing notes — short, decision-focused, BLUF-style documents for senior readers. Use when the user wants a 1–3 page memo: recommendation memo, briefing note, decision memo, policy memo, board update, or one-pager. Optimized for skim-then-decide reading.
 ---
 

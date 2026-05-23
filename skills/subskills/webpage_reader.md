@@ -1,5 +1,5 @@
 ---
-name: read-webpage
+name: webpage_reader
 description: Scrape and structure content from URLs — articles, docs, product pages, SPAs, paywalled previews, login-required pages (with credentials). Returns clean Markdown plus extracted metadata, links, images, tables, and JSON-LD. Use when the user provides a URL or asks "what does this page say?".
 ---
 

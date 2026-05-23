@@ -1,5 +1,5 @@
 ---
-name: banking-kyc-check
+name: banking_kyc_checker
 description: KYC document verification — identity, address, ultimate beneficial owner, sanctions / PEP screening, source-of-funds plausibility, document authenticity signals. Use for onboarding individuals and entities, periodic refresh, enhanced due diligence (EDD), and remediation. Surfaces findings; does not adjudicate.
 ---
 

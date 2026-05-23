@@ -1,5 +1,5 @@
 ---
-name: write-presentation
+name: presentation_writer
 description: Generate slide decks from notes, specs, reports, or transcripts. Produces structured, audience-tuned decks for executive readouts, sales pitches, training, all-hands, conference talks. Use when the user asks for a "deck", "slides", "presentation", or wants a doc converted into one. Outputs .pptx or Markdown (Marp / Reveal.js).
 ---
 

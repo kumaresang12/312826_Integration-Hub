@@ -1,5 +1,5 @@
 ---
-name: transform-length
+name: length_transformer
 description: Expand or compress content while preserving meaning — shorten a 20-page report to 2 pages, expand a 3-line brief into a full memo, fit content into a specific word/char limit, or fit a tweet thread. Different from [[write-summary]] (compression to insight) and [[transform-style]] (tone change) — this skill changes size while keeping intent and voice.
 ---
 

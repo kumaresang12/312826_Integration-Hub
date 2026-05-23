@@ -1,5 +1,5 @@
 ---
-name: research-market
+name: market_researcher
 description: Synthesize market size (TAM/SAM/SOM), growth, segmentation, value chain, key trends, and player landscape for a defined market. Use for go-to-market planning, investment theses, board education, strategic planning, and entry-decision support. Triangulates multiple analyst sources; surfaces uncertainty rather than fake precision.
 ---
 

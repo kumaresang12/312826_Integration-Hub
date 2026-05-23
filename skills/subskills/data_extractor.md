@@ -1,5 +1,5 @@
 ---
-name: extract-data
+name: data_extractor
 description: Pull structured data from unstructured documents into tables — invoices, contracts, resumes, reports, web pages, emails. Define a schema, and the skill extracts matching fields with provenance and confidence. Use to turn a stack of documents into a queryable dataset.
 ---
 

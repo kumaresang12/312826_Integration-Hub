@@ -1,5 +1,5 @@
 ---
-name: transform-style
+name: style_transformer
 description: Rewrite content in a different tone or for a different audience — formal ↔ casual, technical ↔ executive, internal ↔ external, dry ↔ persuasive, verbose ↔ direct, marketing-speak ↔ honest. Preserves meaning; changes register, framing, and voice. Use when content is correct but doesn't land for its reader.
 ---
 

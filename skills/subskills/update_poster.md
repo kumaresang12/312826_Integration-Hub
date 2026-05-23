@@ -1,5 +1,5 @@
 ---
-name: post-update
+name: update_poster
 description: Post to Slack / Microsoft Teams / Discord / Mattermost channels — formatted messages, threaded replies, mentions, attachments, scheduled posts. Use for status updates, announcements, automated digests, alerts, cross-team coordination. Coordinates with other skills (status → post; alert → post; recap → post).
 ---
 

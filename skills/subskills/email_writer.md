@@ -1,5 +1,5 @@
 ---
-name: write-email
+name: email_writer
 description: Professional emails with calibrated tone — outreach, follow-ups, internal updates, customer responses, escalations, declines, apologies, intros. Controls register (formal/neutral/warm), length, and call-to-action clarity. Use when the user asks to "write an email", "reply to this", or "send an update".
 ---
 

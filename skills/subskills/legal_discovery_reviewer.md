@@ -1,5 +1,5 @@
 ---
-name: legal-discovery-review
+name: legal_discovery_reviewer
 description: First-pass document review for litigation / investigations / regulatory — relevance, privilege, responsiveness, key-document identification, redaction needs. Designed to make human reviewers (attorneys / paralegals) faster, not to replace them. Surfaces signal; final calls remain with counsel.
 ---
 

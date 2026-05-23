@@ -1,5 +1,5 @@
 ---
-name: tax-document-extract
+name: tax_document_extractor
 description: Pull tax-relevant data from source documents — W-2, 1099 family, K-1, foreign tax statements, receipts, invoices, depreciation schedules, payroll registers, bank/brokerage statements. Use to populate tax return preparation, audit support, and tax-provision computations. Outputs structured records with provenance. Not tax advice.
 ---
 

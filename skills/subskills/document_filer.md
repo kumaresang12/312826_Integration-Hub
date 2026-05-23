@@ -1,5 +1,5 @@
 ---
-name: file-document
+name: document_filer
 description: File documents to SharePoint / OneDrive / Google Drive / Box / DMS with proper folder placement, naming, metadata, permissions, and version handling. Use to systematize knowledge: every important document lives in the right place with the right tags and access. Coordinates with [[extract-data]] for metadata derivation.
 ---
 

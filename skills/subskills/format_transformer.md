@@ -1,5 +1,5 @@
 ---
-name: transform-format
+name: format_transformer
 description: Convert documents between formats — PDF → Word, slides → doc, doc → slides, Markdown → Confluence, spreadsheet → narrative, web page → PDF, etc. Preserves structure, citations, tables, and images appropriate to the target format. Use when content is in the wrong shape for its next reader.
 ---
 

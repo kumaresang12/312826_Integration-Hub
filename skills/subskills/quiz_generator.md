@@ -1,5 +1,5 @@
 ---
-name: quiz-generate
+name: quiz_generator
 description: Generate assessments from learning material — multiple choice, true/false, short answer, scenario-based, free-response. Calibrated to learning objectives and difficulty levels. Use for training validation, certification exams, knowledge checks, hiring assessments, study aids. Outputs question bank + answer key + rubric.
 ---
 

@@ -1,5 +1,5 @@
 ---
-name: read-audio
+name: audio_reader
 description: Transcribe and diarize audio — meetings, calls, voice notes, podcasts, interviews. Produce speaker-labeled transcripts with timestamps, plus summaries, action items, and key quotes. Use when the user provides .mp3/.wav/.m4a/.flac/.ogg/.opus/.aac or links to audio.
 ---
 

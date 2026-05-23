@@ -1,5 +1,5 @@
 ---
-name: verify-claims
+name: claim_verifier
 description: Fact-check a document against sources — verify every quantitative and factual claim, cross-reference with primary sources, flag unsupported or contradicted assertions, and produce a verification report. Use before publishing reports, decks, press releases, or testimony where being wrong is costly.
 ---
 

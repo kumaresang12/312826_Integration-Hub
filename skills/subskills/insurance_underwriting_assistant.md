@@ -1,5 +1,5 @@
 ---
-name: insurance-underwriting-assist
+name: insurance_underwriting_assistant
 description: Pull facts for underwriter review — applications, declarations, exposures, prior claims, inspections, loss runs, financials. Structures the file so underwriters can make pricing / accept / decline decisions efficiently. Does not underwrite or price; assists.
 ---
 

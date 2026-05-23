@@ -1,5 +1,5 @@
 ---
-name: decide-buy-vs-build
+name: buy_vs_build_advisor
 description: Structured buy-vs-build (or build-vs-buy-vs-partner-vs-OSS) analysis — frames the choice, quantifies cost and risk, weights strategic factors, and produces a recommendation. Use when an org is deciding whether to build internal capability or procure / partner / adopt OSS for it.
 ---
 

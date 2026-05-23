@@ -1,5 +1,5 @@
 ---
-name: research-person
+name: person_researcher
 description: Profile an executive, prospect, candidate, board member, or public figure from public sources — current role, background, achievements, publications, speaking, network, recent activity, and conversation hooks. Use for sales call prep, candidate sourcing, board diligence, journalism background, and pre-meeting briefings. Privacy-aware by default.
 ---
 

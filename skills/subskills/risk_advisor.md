@@ -1,5 +1,5 @@
 ---
-name: decide-risk
+name: risk_advisor
 description: Risk scoring against a framework — identify, score (likelihood × impact), prioritize, assign mitigations, and produce a risk register. Use for project risk, operational risk, vendor risk, security risk, change risk, and integrated enterprise risk. Defaults align with ISO 31000 / COSO ERM.
 ---
 

@@ -1,5 +1,5 @@
 ---
-name: read-docx
+name: docx_reader
 description: Parse Word documents (.docx, .doc) preserving structure — headings, lists, tables, footnotes, tracked changes, comments, embedded images, and styles. Use when the user supplies a Word document and wants the content extracted, summarized, converted, or analyzed. Preserves logical hierarchy so downstream tasks can reason about sections.
 ---
 

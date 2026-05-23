@@ -1,5 +1,5 @@
 ---
-name: clinical-trial-protocol-review
+name: clinical_trial_protocol_reviewer
 description: Review clinical trial protocols against regulatory and scientific standards — ICH-GCP, SPIRIT, regulatory guidance (FDA / EMA / PMDA), institutional / sponsor SOPs. Identifies gaps, ambiguities, ethical considerations, statistical/operational risks, and inclusion/diversity concerns. Not clinical or regulatory adjudication.
 ---
 

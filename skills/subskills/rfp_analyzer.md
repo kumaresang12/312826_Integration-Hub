@@ -1,5 +1,5 @@
 ---
-name: analyze-rfp
+name: rfp_analyzer
 description: Decompose RFPs (or RFIs/RFQs) into a structured requirements matrix — mandatory vs. preferred, evaluation criteria, format/format requirements, deadlines, and Q&A obligations. Use when the user supplies an RFP document and needs to plan a bid response. Produces a compliance matrix that drives [[write-proposal]].
 ---
 

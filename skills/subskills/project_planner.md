@@ -1,5 +1,5 @@
 ---
-name: plan-project
+name: project_planner
 description: Project plans with milestones, dependencies, risks, RACI, and resource needs. Produces a phase/workstream breakdown, schedule, critical path, risk register, and stakeholder map. Use for new initiatives, change programs, implementations, migrations, product launches.
 ---
 

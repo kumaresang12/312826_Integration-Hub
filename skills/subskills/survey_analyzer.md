@@ -1,5 +1,5 @@
 ---
-name: analyze-survey
+name: survey_analyzer
 description: Synthesize open-ended survey responses into themes, sentiment, representative quotes, and prioritized insights. Combines qualitative coding with quantitative sentiment and frequency. Use for employee engagement surveys, customer NPS verbatims, product research, post-mortems, exit interviews — anywhere free-text responses need to become structured findings.
 ---
 

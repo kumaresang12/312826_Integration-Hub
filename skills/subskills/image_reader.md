@@ -1,5 +1,5 @@
 ---
-name: read-image
+name: image_reader
 description: OCR plus visual understanding of images — screenshots, scanned documents, photos, diagrams, charts, whiteboards, UI mocks. Extract text, identify structure (tables, forms), describe content, and produce alt-text. Use when the user provides .png/.jpg/.heic/.tiff/.webp/.gif or a screenshot URL.
 ---
 

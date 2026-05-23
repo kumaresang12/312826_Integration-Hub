@@ -1,5 +1,5 @@
 ---
-name: send-email
+name: email_sender
 description: Draft and send via connected email — Gmail, Outlook/M365, or SMTP — with attachments, scheduling, threading, and tracking. Use when a drafted email needs actual delivery, not just composition. Coordinates with [[write-email]] for content; this skill handles the send layer.
 ---
 

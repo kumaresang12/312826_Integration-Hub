@@ -1,5 +1,5 @@
 ---
-name: healthcare-claim-review
+name: healthcare_claim_reviewer
 description: Review medical / healthcare insurance claims for completeness, coding accuracy, documentation support, payer rules, and likely denial drivers. Use for pre-submission review, denial-management triage, and audit. Surfaces missing documentation, code mismatches, and policy conflicts; does not adjudicate or provide medical advice.
 ---
 

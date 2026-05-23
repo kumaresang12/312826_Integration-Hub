@@ -1,5 +1,5 @@
 ---
-name: communicate-status
+name: status_communicator
 description: Status updates to leadership — project, program, function, or business unit. Produces concise, BLUF-style updates with metrics vs plan, achievements, risks, asks, and next steps. Use for weekly leadership digests, monthly business reviews, quarterly board updates, or one-off escalation updates.
 ---
 

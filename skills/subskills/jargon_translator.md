@@ -1,5 +1,5 @@
 ---
-name: translate-jargon
+name: jargon_translator
 description: Translate within a language — technical jargon ↔ plain language, legal-ese ↔ everyday English, medical-ese ↔ patient-facing, corporate-speak ↔ candid. Use when the meaning is right but the language doesn't match the audience. Different from [[translate-language]] (cross-language) and [[transform-style]] (full tone rewrite).
 ---
 

@@ -1,5 +1,5 @@
 ---
-name: research-competitor
+name: competitor_researcher
 description: Build a competitive teardown — product, pricing, positioning, customers, GTM, technology, hiring, financial health, and strategic vulnerabilities — against a named competitor (or set). Use for win/loss prep, battlecards, product positioning, board competitive reviews, and competitive strategy. Produces a head-to-head view, not a generic company profile.
 ---
 

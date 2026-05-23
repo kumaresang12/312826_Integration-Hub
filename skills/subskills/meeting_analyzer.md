@@ -1,5 +1,5 @@
 ---
-name: analyze-meeting
+name: meeting_analyzer
 description: Pull decisions, action items, risks, open questions, and dynamics from meeting content (transcripts, recordings, sparse notes). Different from [[write-meeting-notes]] (which produces a recap) — this skill extracts analytical signal across one meeting or a series, including commitment tracking, risk surfacing, and engagement patterns.
 ---
 

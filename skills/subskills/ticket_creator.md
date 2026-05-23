@@ -1,5 +1,5 @@
 ---
-name: create-ticket
+name: ticket_creator
 description: Open tickets in Jira / ServiceNow / Linear / Asana / GitHub Issues / Zendesk — with appropriate fields, labels, assignees, priority, links. Use to spawn follow-up work from any other skill (e.g. analysis findings → tickets, meeting actions → tickets). Handles bulk creation with templating.
 ---
 

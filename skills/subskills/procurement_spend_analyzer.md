@@ -1,5 +1,5 @@
 ---
-name: procurement-spend-analysis
+name: procurement_spend_analyzer
 description: Categorize and analyze spend data — by category, vendor, business unit, geography, contract status — to identify consolidation opportunities, maverick spend, contract leakage, supplier concentration risk, and category strategy inputs. Use for annual spend cubes, savings opportunity identification, category strategy, and vendor consolidation initiatives.
 ---
 

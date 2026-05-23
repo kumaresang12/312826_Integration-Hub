@@ -1,5 +1,5 @@
 ---
-name: clean-data
+name: data_cleaner
 description: Standardize messy spreadsheets and lists — fix encodings, normalize cases, parse dates, dedupe, resolve entity variants, handle missing values, validate against rules. Use when raw data needs to become trustworthy before analysis. Produces a cleaned dataset plus a transformation log so changes are reversible and auditable.
 ---
 

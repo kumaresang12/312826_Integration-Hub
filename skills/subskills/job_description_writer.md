@@ -1,5 +1,5 @@
 ---
-name: write-job-description
+name: job_description_writer
 description: Generate job descriptions (JDs) from role briefs — title, responsibilities, qualifications, compensation, location, EEO statement, application instructions. Use when a hiring manager provides a brief and needs a polished, inclusive, legally-considered posting for careers site, LinkedIn, or job boards.
 ---
 

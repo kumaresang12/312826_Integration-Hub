@@ -1,5 +1,5 @@
 ---
-name: read-pptx
+name: pptx_reader
 description: Extract slides, speaker notes, embedded data, charts, tables, and images from PowerPoint decks (.pptx, .ppt). Use when the user supplies a presentation and wants slide-by-slide content, transcripts of speaker notes, data backing charts, or a Markdown digest of the deck.
 ---
 

@@ -1,5 +1,5 @@
 ---
-name: compare-options
+name: option_comparator
 description: Decision matrix from a set of choices — products, strategies, designs, hires, locations, anything. User defines criteria + weights; this skill scores each option, surfaces trade-offs, and produces a defensible recommendation. Use for any "which of these should we pick" decision that benefits from structured comparison.
 ---
 

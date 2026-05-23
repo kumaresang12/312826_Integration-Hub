@@ -1,5 +1,5 @@
 ---
-name: read-xlsx
+name: xlsx_reader
 description: Parse spreadsheets across multiple sheets — values, formulas, named ranges, data validations, pivot tables, charts, and conditional formatting. Use when the user supplies .xlsx/.xlsm/.xls/.csv/.tsv/.ods and wants the data extracted, summarized, or transformed. Preserves formulas and calculation context so downstream tools can recompute.
 ---
 

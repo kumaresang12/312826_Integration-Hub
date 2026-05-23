@@ -1,5 +1,5 @@
 ---
-name: plan-onboarding
+name: onboarding_planner
 description: New-hire onboarding plans — 30-60-90 day plan, week-1 schedule, learning curriculum, intro list, access provisioning, success metrics. Tailored to role, level, function, and team context. Use to give a new hire (or their manager) a clear ramp from day 1 to "fully ramped".
 ---
 

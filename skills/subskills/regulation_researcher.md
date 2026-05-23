@@ -1,5 +1,5 @@
 ---
-name: research-regulation
+name: regulation_researcher
 description: Find and summarize applicable regulations for an activity, product, jurisdiction, or industry — locate primary text, capture amendments and effective dates, surface enforcement history and guidance, and identify cross-jurisdictional overlaps. Use when the user needs to know "what rules apply to X?" or "what regulations affect Y?". Hands off to [[analyze-policy]] for control mapping.
 ---
 

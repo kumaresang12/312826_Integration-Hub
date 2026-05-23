@@ -1,5 +1,5 @@
 ---
-name: communicate-announcement
+name: announcement_communicator
 description: Internal announcements — product launches (internal), org changes, policy updates, exec hires/departures, M&A, system rollouts. Produces well-staged comms (pre-brief, all-hands message, FAQ, manager talking points). Use to land any internal news that requires consistent messaging across an org.
 ---
 

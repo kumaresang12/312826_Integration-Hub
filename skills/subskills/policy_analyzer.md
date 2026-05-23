@@ -1,5 +1,5 @@
 ---
-name: analyze-policy
+name: policy_analyzer
 description: Map regulatory documents, standards, and frameworks (GDPR, HIPAA, SOX, PCI-DSS, ISO 27001, NIST 800-53, DORA, AI Act) to internal controls and policies. Produces a requirements register, control mapping, gap analysis, and remediation plan. Use for compliance readiness, audit prep, and new regulation impact assessment.
 ---
 

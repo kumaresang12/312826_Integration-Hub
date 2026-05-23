@@ -1,5 +1,5 @@
 ---
-name: read-pdf
+name: pdf_content_extractor
 description: Pull structured content out of any PDF — text, tables, figures, form fields, metadata, and bookmarks. Use when the user provides a PDF and wants the contents extracted, summarized, or transformed into structured data (JSON, CSV, Markdown). Handles native-text PDFs and scanned/image PDFs (delegates OCR to read-image when needed).
 ---
 

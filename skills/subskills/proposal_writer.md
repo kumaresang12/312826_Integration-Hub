@@ -1,5 +1,5 @@
 ---
-name: write-proposal
+name: proposal_writer
 description: Client proposals, Statements of Work (SOWs), RFP responses, and project proposals. Use when the user needs to pitch a scope of work to a client or stakeholder — including problem statement, approach, deliverables, timeline, pricing, terms, and acceptance criteria. Outputs Markdown, DOCX, or PDF with a defensible structure.
 ---
 

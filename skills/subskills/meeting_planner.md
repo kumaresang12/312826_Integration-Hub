@@ -1,5 +1,5 @@
 ---
-name: plan-meeting
+name: meeting_planner
 description: Meeting agendas with timing, prep materials, attendee guidance, and explicit outcomes. Use to design meetings that produce decisions — from quick standups to multi-day offsites. Generates pre-reads, agenda flow, role assignments, and recap template.
 ---
 

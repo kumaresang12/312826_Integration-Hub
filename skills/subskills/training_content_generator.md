@@ -1,5 +1,5 @@
 ---
-name: train-content
+name: training_content_generator
 description: Generate training content from source material — curriculum design, lesson modules, exercises, instructor notes, learner handbook. Use for onboarding programs, product training, compliance training, sales enablement, internal upskilling. Output is ready to deliver or to hand to an instructional designer for polish.
 ---
 

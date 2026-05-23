@@ -1,5 +1,5 @@
 ---
-name: analyze-feedback
+name: feedback_analyzer
 description: Cluster customer feedback into themes — from support tickets, app reviews, NPS verbatims, sales-loss notes, social mentions, in-product feedback widgets, community posts. Produces a prioritized theme tree with frequency, severity, sentiment, drivers, and quotable examples. Different from [[analyze-survey]] (formal surveys) — this is for continuous, multi-channel signal.
 ---
 

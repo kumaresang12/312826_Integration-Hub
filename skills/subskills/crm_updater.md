@@ -1,5 +1,5 @@
 ---
-name: update-crm
+name: crm_updater
 description: Log activity to Salesforce / HubSpot / Pipedrive / Dynamics — accounts, contacts, opportunities, activities, notes, tasks. Use to capture meeting outcomes, email exchanges, deal updates, and contact additions automatically. Coordinates with other skills (write-meeting-notes → activity log; send-email → email activity).
 ---
 

@@ -1,5 +1,5 @@
 ---
-name: compare-pricing
+name: pricing_comparator
 description: Pricing teardowns across competitors — list price, effective price, packaging, tiers, discount patterns, hidden costs, TCO at multiple usage scenarios. Use for competitive pricing intelligence, deal benchmarking, packaging design, and price-positioning decisions. Distinct from [[compare-vendors]] (full vendor eval); this skill drills into pricing.
 ---
 

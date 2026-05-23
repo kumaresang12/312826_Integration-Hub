@@ -4,10 +4,10 @@
   "enabled": true,
 
   "_classifier_comment": "LLM-based classifier settings. Lower confidence_threshold = more aggressive subskill loading; raise it if you see too many false positives. The classifier runs on the dedicated CLASSIFIER_MODEL (Haiku-class) — keep it sub-second so the LLM tier actually has time to return before timeout_seconds.",
-  "confidence_threshold": 0.6,
+  "confidence_threshold": 0.45,
   "timeout_seconds": 5.0,
   "model": "${CLASSIFIER_MODEL}",
-  "max_catalog_chars": 4000,
+  "max_catalog_chars": 32000,
 
   "_fast_path_comment": "Trigger-keyword fast path: if the user prompt contains at least 'min_trigger_matches' tokens from a single subskill's 'triggers' front-matter, that subskill is loaded WITHOUT calling the LLM (zero cost, zero latency). Set 'enabled' to false to always use the LLM classifier.",
   "fast_path": {

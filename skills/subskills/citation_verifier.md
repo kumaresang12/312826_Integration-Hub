@@ -1,5 +1,5 @@
 ---
-name: verify-citations
+name: citation_verifier
 description: Validate citations actually support the claim — pulls each cited source, confirms the citation says what the document claims it says, flags mis-citation, citation laundering, and dead links. Use for academic papers, white papers, regulatory submissions, research reports — anywhere citations carry weight.
 ---
 

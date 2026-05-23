@@ -1,5 +1,5 @@
 ---
-name: write-meeting-notes
+name: meeting_notes_writer
 description: Generate structured meeting notes from transcripts, recordings, or live notes — decisions, action items, discussion summary, attribution, and follow-ups. Use when the user provides a transcript (or has [[read-audio]]/[[read-video]] produce one) and wants notes suitable for sharing with attendees and absentees.
 ---
 

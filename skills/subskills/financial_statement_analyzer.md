@@ -1,5 +1,5 @@
 ---
-name: analyze-financials
+name: financial_statement_analyzer
 description: Parse financial statements (income statement, balance sheet, cash flow), compute standard ratios and metrics, detect anomalies, and produce a financial health summary. Use when the user supplies 10-K/10-Q/annual reports, management accounts, board packs, or raw GL exports. Not investment advice.
 ---
 

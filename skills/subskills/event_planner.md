@@ -1,5 +1,5 @@
 ---
-name: plan-event
+name: event_planner
 description: Event runbooks with vendor coordination — conferences, summits, customer events, internal kickoffs, offsites, webinars. Produces full runbook (timeline, ownership, vendors, run-of-show, contingencies) and pre/during/post-event checklists. Use 4–12 weeks before for in-person; 2–6 weeks for virtual.
 ---
 

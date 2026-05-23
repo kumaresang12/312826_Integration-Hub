@@ -1,5 +1,5 @@
 ---
-name: research-company
+name: company_researcher
 description: Build a structured company profile from public sources — overview, business model, financials, leadership, products, customers, competitors, recent news, hiring signals, technology stack, and risks. Use when the user names a company and wants a defensible briefing for sales, M&A diligence, partnership evaluation, investment screening, or competitive intelligence.
 ---
 

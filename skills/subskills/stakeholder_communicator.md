@@ -1,5 +1,5 @@
 ---
-name: communicate-stakeholder
+name: stakeholder_communicator
 description: Stakeholder-specific communications — tailored messages for each audience around a change, decision, project, or event. Produces a stakeholder map + per-stakeholder message (medium, framing, key asks). Use when one piece of news has very different implications and emotional landings across audiences.
 ---
 

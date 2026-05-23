@@ -1,5 +1,5 @@
 ---
-name: decide-prioritization
+name: prioritization_advisor
 description: Prioritize a backlog by configurable criteria — RICE, MoSCoW, weighted shortest job first (WSJF), impact/effort, ICE, or custom. Use for product roadmaps, project portfolios, work queues, support backlogs. Produces a ranked list with rationale and surfaces the trade-offs of the chosen criteria.
 ---
 
