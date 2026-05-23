@@ -192,6 +192,24 @@ async def resolve_and_execute_step(
     Returns:
         Serialized StepResult as dict
     """
+    # Strip transport-only keys before validating against NormalizedStep.
+    # ``_plan_metadata`` carries journey-level values (e.g. ITSM repo_url /
+    # branch / github_token from PROJECT_CONTEXT) that the workflow
+    # attached to every step_dict.  We pop it here so NormalizedStep's
+    # schema isn't surprised by an unknown key, then merge it into
+    # ``StepContext.metadata`` further down.
+    _plan_metadata: dict[str, Any] = step_dict.pop("_plan_metadata", None) or {}
+    if _plan_metadata:
+        # Mask any token-shaped values before logging so secrets do not
+        # leak into Temporal history / log shipping.
+        _redacted = {
+            k: ("<set>" if "token" in k.lower() or "secret" in k.lower() else v)
+            for k, v in _plan_metadata.items()
+        }
+        activity.logger.info(
+            f"[ACTIVITY] Received plan-level metadata for step "
+            f"{step_dict.get('step_id', '?')}: {_redacted}"
+        )
     step = NormalizedStep(**step_dict)
     step_display_name = f"🔷 {step.name} (#{step.step_id})"
 
@@ -243,6 +261,14 @@ async def resolve_and_execute_step(
             previous_results=deserialized_previous,
             metadata={
                 "executor_backend": "temporal",
+                # Journey-level metadata first (lowest precedence) so
+                # any per-step internal keys below can override if needed.
+                # The activity layer (``activity.py`` line ~1924) maps
+                # ``context.metadata[field_name]`` into ``data_part``
+                # whenever ``field_name`` is in the agent's input_schema —
+                # this is the deterministic, parser-free path for fields
+                # like ITSM ``repo_url`` / ``branch`` / ``github_token``.
+                **_plan_metadata,
                 **(
                     {"injected_hitl_response": injected_hitl_response}
                     if injected_hitl_response

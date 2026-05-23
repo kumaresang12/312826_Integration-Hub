@@ -321,37 +321,37 @@ sequenceDiagram
     ESC->>TE: POST /v1/journeys/{id}/execute/stream
     Note over TE: Start JourneyExecutionWorkflow<br/>Normalize plan → DAG → step order
 
-    loop For each step (1-10)
+    loop For each step (1-7)
         TE->>TE: Resolve agent from AgentRegistry
         Note over TE: 3-Tier: MCP Tool → A2A Agent → LLM Fallback
 
         TE->>A2A: POST / (JSON-RPC 2.0)<br/>{method: "message/send", params: {input: prompt}}
         A2A->>A2A: Route by step_name
 
-        alt Step 1: Collect Ticket Details
+        alt Step 1: Collect Ticket Details & History
+            Note over A2A: Single round-trip:<br/>incident + KB + similar +<br/>work notes + comments.
             A2A->>SN: GET /api/now/table/incident
-            SN-->>A2A: Incident data
-        else Step 4: Collect GitHub Repo (HITL)
-            A2A-->>TE: HITL_request (missing_input: repo_url, branch)
-            TE-->>ESC: SSE: HITL_request event
-            ESC-->>JBS: SSE line
-            JBS-->>UI: data: {eventName: HITL_request, scenario: missing_input}\n\n
-            UI->>JBS: User provides repo_url + branch
-            JBS->>ESC: send_journey_input(signal=resume, payload)
-            ESC->>TE: signal: hitl_tool_response_signal
-            TE->>A2A: Retry with provided inputs
+            A2A->>SN: GET /api/now/table/sys_journal_field (work notes)
+            SN-->>A2A: Incident + journal data (merged)
+        else Step 3: Analyze Repository & Generate Fix Plan
+            Note over A2A: repo_url + branch + github_token come from<br/>PROJECT_CONTEXT (type=itsm) via<br/>journey metadata. No in-step HITL pause.
             A2A->>GH: GET /repos/{owner}/{repo}
-            GH-->>A2A: Repo validated
-        else Step 8: Confirm Fix (HITL)
+            GH-->>A2A: Repo contents + fix plan
+        else Step 4: Confirm Fix Execution (HITL approval)
             A2A-->>TE: HITL_request (approval)
             TE-->>UI: SSE: HITL_request
             UI->>TE: User approves
-        else Step 9: Apply Code Fix
+        else Step 5: Implement Fix
             A2A->>GH: Create branch + commit + PR
             GH-->>A2A: PR URL
-        else Step 10: Update ServiceNow
-            A2A->>SN: PATCH /api/now/table/incident/{sys_id}<br/>state=6, close_code=Solution provided
-            SN-->>A2A: 200 OK
+        else Step 6: Resolve Ticket (HITL approval)
+            A2A-->>TE: HITL_request (approval to resolve)
+            TE-->>UI: SSE: HITL_request
+            UI->>TE: User approves
+            A2A->>SN: PATCH /api/now/table/incident/{sys_id}<br/>state=6, close_code=Solution provided,<br/>work_notes=PR URL
+            SN-->>A2A: 200 OK<br/>(message: "Incident is now resolved.")
+        else Step 7: Summarize Resolution
+            Note over A2A: Deterministic closure report —<br/>synthesises incident + plan + PR +<br/>resolution into a single markdown report.<br/>No external calls.
         end
 
         A2A-->>TE: TaskResult {state: completed, output}

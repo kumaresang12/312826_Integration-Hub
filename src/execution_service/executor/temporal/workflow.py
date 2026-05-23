@@ -130,6 +130,10 @@ class JourneyExecutionWorkflow:
                 f"from store workflow"
             )
 
+        # Ensure prior_step_results is always a dict for downstream checks
+        if not prior_step_results:
+            prior_step_results = {}
+
         steps = plan_dict.get("steps", [])
         strategy = plan_dict.get("strategy")
         model = plan_dict.get("model")
@@ -137,6 +141,38 @@ class JourneyExecutionWorkflow:
         self._status = "running"
         # Store for signal handler resolution (mid-run signals still supported)
         self._hitl.all_steps = steps
+
+        # ── Carry journey-level metadata onto every step_dict ────────────────
+        # The normalizer puts journey-wide values (e.g. ITSM repo_url /
+        # branch / github_token from PROJECT_CONTEXT) onto
+        # ``NormalizedPlan.metadata`` which serialises into
+        # ``plan_dict["metadata"]``.  We attach a sanitised copy onto each
+        # step_dict under the reserved private key ``_plan_metadata`` so
+        # the Temporal activity can merge it into ``StepContext.metadata``
+        # without changing the activity's positional argument signature
+        # (which would break in-flight workflow histories).  Internal
+        # bookkeeping keys are filtered out — only journey-level values
+        # surface to the step context.
+        _plan_metadata_raw = plan_dict.get("metadata") or {}
+        _INTERNAL_METADATA_KEYS = {
+            "original_matches",
+            "original_unassigned",
+        }
+        _plan_metadata = {
+            k: v
+            for k, v in _plan_metadata_raw.items()
+            if k not in _INTERNAL_METADATA_KEYS
+        }
+        if _plan_metadata:
+            for _s in steps:
+                # Use a private-prefixed key so it never collides with a
+                # legitimate NormalizedStep field; the activity pops it
+                # before validating the step dict against the model.
+                _s["_plan_metadata"] = _plan_metadata
+            workflow.logger.info(
+                f"Attached plan-level metadata to {len(steps)} step(s): "
+                f"keys={list(_plan_metadata.keys())}"
+            )
 
         max_concurrent = MAX_CONCURRENT_ACTIVITIES
 
@@ -193,22 +229,93 @@ class JourneyExecutionWorkflow:
                 dag_for_expand, self._hitl.selected_step_ids, steps
             )
             if auto_added:
-                self._hitl.selected_step_ids = expanded
-                steps = [
-                    s for s in self._hitl.all_steps if self._hitl.is_step_selected(s)
+                # ── Validate prerequisites exist in prior results ─────────
+                # If an auto-added dependency was never executed (not in
+                # prior_step_results with status "success"), the user is
+                # trying to skip ahead. Block execution entirely.
+                missing_prereqs = [
+                    dep_id
+                    for dep_id in auto_added
+                    if dep_id not in prior_step_results
+                    or prior_step_results.get(dep_id, {}).get("status") != "success"
                 ]
-                self._total_steps = len(steps)
-                self._emit_event(
-                    StepEvent(
-                        type=StepEventType.EXECUTION_AWAITING_SELECTION,
-                        message=(
-                            f"⚠️ Auto-added missing dependency steps: {auto_added}. "
-                            "Execution will include these to maintain a valid DAG."
-                        ),
-                        hitl_context={"auto_added_deps": auto_added},
+                if missing_prereqs:
+                    # Determine which step(s) the user actually requested
+                    requested = sorted(
+                        self._hitl.selected_step_ids - set(auto_added)
                     )
-                )
-                workflow.logger.info(f"Auto-expanded selection with deps: {auto_added}")
+                    err_msg = (
+                        f"Cannot execute {requested} — prerequisite step(s) "
+                        f"{missing_prereqs} have not been executed. "
+                        "Execution must be sequential."
+                    )
+                    self._status = "failed"
+                    self._emit_event(
+                        StepEvent(
+                            type=StepEventType.EXECUTION_FAILED,
+                            message=err_msg,
+                            execution_summary={
+                                "steps_completed": 0,
+                                "steps_failed": 0,
+                                "steps_skipped": 0,
+                                "total_steps": 0,
+                            },
+                        )
+                    )
+                    raise ApplicationError(
+                        err_msg,
+                        non_retryable=True,
+                        type="MissingPrerequisiteError",
+                    )
+
+                # ── Filter out already-completed prerequisite steps ───────
+                # Auto-added deps that already succeeded in a prior run are
+                # removed from the execution set entirely — no tasks, no
+                # events. Their done-events will be pre-set below so
+                # downstream steps resolve their dependency waits immediately.
+                already_completed_deps = [
+                    dep_id
+                    for dep_id in auto_added
+                    if dep_id in prior_step_results
+                    and prior_step_results[dep_id].get("status") == "success"
+                ]
+
+                if already_completed_deps:
+                    # Remove already-completed deps from the execution steps
+                    steps = [
+                        s
+                        for s in self._hitl.all_steps
+                        if self._hitl.is_step_selected(s)
+                        and s.get("step_id") not in already_completed_deps
+                    ]
+                    self._total_steps = len(steps)
+                    workflow.logger.info(
+                        f"Filtered out already-completed prerequisite steps: "
+                        f"{already_completed_deps} — only executing {len(steps)} step(s)"
+                    )
+                else:
+                    # All auto-added deps are missing (should not reach here
+                    # since missing_prereqs check above would have fired)
+                    self._hitl.selected_step_ids = expanded
+                    steps = [
+                        s
+                        for s in self._hitl.all_steps
+                        if self._hitl.is_step_selected(s)
+                    ]
+                    self._total_steps = len(steps)
+                    self._emit_event(
+                        StepEvent(
+                            type=StepEventType.EXECUTION_AWAITING_SELECTION,
+                            message=(
+                                f"⚠️ Auto-added missing dependency steps: {auto_added}. "
+                                "Execution will include these to maintain a valid DAG."
+                            ),
+                            hitl_context={"auto_added_deps": auto_added},
+                        )
+                    )
+                    workflow.logger.info(
+                        f"Auto-expanded selection with deps: {auto_added}"
+                    )
 
         # ── Pure sequential ordering ─────────────────────────────────────────
         # Clear any LLM-generated depends_on to avoid cycles, then inject
@@ -247,6 +354,18 @@ class JourneyExecutionWorkflow:
 
         # Initialise per-step done-events for dependency waiting
         self._step_done_events = {s.get("step_id", ""): asyncio.Event() for s in steps}
+
+        # ── Pre-set done-events for already-completed prerequisite steps ─────
+        # These steps were filtered out of the execution set above but
+        # downstream steps may still reference them in depends_on.  Mark
+        # them as resolved so dependency waits pass through immediately.
+        if prior_step_results and initial_step_selection:
+            for prior_id, prior_result in prior_step_results.items():
+                if prior_result.get("status") == "success" and prior_id not in self._step_done_events:
+                    ev = asyncio.Event()
+                    ev.set()
+                    self._step_done_events[prior_id] = ev
+                    self._step_results[prior_id] = "success"
 
         # Emit execution start event
         self._emit_event(
