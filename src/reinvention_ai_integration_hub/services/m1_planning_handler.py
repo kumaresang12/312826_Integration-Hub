@@ -109,7 +109,14 @@ class M1PlanningHandler:
             # maturity assessment for GSK"), which is far more descriptive than the
             # current turn message (which may be a short confirmation like "yes" or
             # "build me a journey for this").
-            _em_base = scope_session.routing_reason.strip() or last_user_msg
+            # However, if the user has sent a new substantive message (> 30 chars),
+            # prefer it over a stale routing_reason from a previous EM_NO_MATCH attempt.
+            _routing_reason = scope_session.routing_reason.strip()
+            _em_base = (
+                last_user_msg
+                if len(last_user_msg.strip()) > 30
+                else _routing_reason or last_user_msg
+            )
             _enriched_query = scope_session.enrich_search_query(_em_base)
             if _enriched_query != last_user_msg:
                 request.messages.append(
