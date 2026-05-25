@@ -27,6 +27,7 @@ from helpers.event_builder import (
     EventBuilder,
     StepEventType as BuilderStepEventType,
 )
+from utils.control_team_event_emitter import emit_control_team_event
 
 from .models import ExecutionStatus, StepEvent, StepEventType
 
@@ -90,6 +91,7 @@ def format_step_event_as_sse(event: StepEvent, tenant_id: str) -> str:
                 "workflow_id": event.workflow_id or "",
             },
         }
+        emit_control_team_event(lifecycle_event)
         return EventBuilder.format_as_sse(lifecycle_event)
 
     if event_type in ("execution_complete", "execution_failed"):
@@ -120,6 +122,7 @@ def format_step_event_as_sse(event: StepEvent, tenant_id: str) -> str:
             "eventMessage": event.message or "Journey Run Completed",
             "data": event_data,
         }
+        emit_control_team_event(lifecycle_event)
         return EventBuilder.format_as_sse(lifecycle_event)
 
     # ── HITL events ────────────────────────────────────────────────────────
@@ -304,6 +307,7 @@ def format_step_event_as_sse(event: StepEvent, tenant_id: str) -> str:
                 if image_url:
                     lifecycle_event["image_url"] = image_url
 
+            emit_control_team_event(lifecycle_event)
             return EventBuilder.format_as_sse(lifecycle_event)
 
     # ── Fallback for unrecognized / journal events ─────────────────────────

@@ -25,6 +25,7 @@ with workflow.unsafe.imports_passed_through():
         StepResult,
     )
     from execution_service.executor.temporal.activities import resolve_and_execute_step
+from utils.control_team_event_emitter import emit_control_team_event
 
 
 def _sanitize_activity_id(step_dict: dict[str, Any]) -> str:
@@ -390,6 +391,23 @@ class ToolExecutionHandler:
                     workflow.logger.info(
                         f"[HITL-TOOL] User chose 'retry' for '{tool_name}' "
                         f"in step {step_id} — re-running activity"
+                    )
+                    emit_control_team_event(
+                        {
+                            "type": "event",
+                            "eventName": "step_lifecycle",
+                            "eventStatus": "retry",
+                            "eventMessage": f"Step retry triggered: {step_name}",
+                            "data": {
+                                "step_id": step_id,
+                                "step_number": step_dict.get("step_number"),
+                                "step_name": step_name,
+                                "tool_name": tool_name,
+                                "scenario": scenario,
+                                "decision": decision,
+                                "error": hitl_ctx.get("error"),
+                            },
+                        }
                     )
                     _current_step_dict = {
                         k: v

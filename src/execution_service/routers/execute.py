@@ -20,6 +20,9 @@ from execution_service.routers.journeys import _get_journey_store
 from execution_service.core.temporal_client import ExecutionServiceTemporalClient
 from execution_service.executor.models import StepEvent
 from execution_service.executor.event_formatter import format_step_event_as_sse
+from utils.control_team_event_emitter import (
+    emit_control_team_event,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -281,26 +284,29 @@ async def execute_journey_stream(
     # Stream events via SSE polling with proper formatting
     async def event_stream():
         """Poll execution workflow for events, format as canonical SSE, and emit."""
-        # Emit a synthetic lifecycle event up-front so clients can correlate
-        # the execution workflow ID back to the journey_id (needed for HITL
-        # signals routed via /v1/journeys/{journey_id}/input).
-        bootstrap_event = {
-            "type": "event",
-            "eventName": "journey_lifecycle",
-            "eventStatus": "journey_run_started",
-            "eventMessage": "Journey Run Started",
-            "data": {
-                "journey_id": journey_id,
-                "workflow_id": exec_workflow_id,
-                "tenant_id": tenant_id,
-            },
-        }
-        yield f"data: {json.dumps(bootstrap_event)}\n\n"
-
-        seen_events = 0
-        terminal_states = {"success", "failed", "cancelled"}
-
         try:
+            # Emit a synthetic lifecycle event up-front so clients can correlate
+            # the execution workflow ID back to the journey_id (needed for HITL
+            # signals routed via /v1/journeys/{journey_id}/input).
+            bootstrap_event = {
+                "type": "event",
+                "eventName": "journey_lifecycle",
+                "eventStatus": "journey_run_started",
+                "eventMessage": "Journey Run Started",
+                "trace_id": trace_id,
+                "authorization": f"Bearer {token_claims.token_str}" if token_claims and token_claims.token_str else None,
+                "data": {
+                    "journey_id": journey_id,
+                    "workflow_id": exec_workflow_id,
+                    "tenant_id": tenant_id,
+                },
+            }
+            emit_control_team_event(bootstrap_event)
+            yield f"data: {json.dumps(bootstrap_event)}\n\n"
+
+            seen_events = 0
+            terminal_states = {"success", "failed", "cancelled"}
+
             while True:
                 await asyncio.sleep(2)
 
