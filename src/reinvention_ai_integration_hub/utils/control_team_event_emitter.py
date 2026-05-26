@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
+import os
 import sys
 import threading
 import uuid
@@ -97,6 +97,14 @@ _STATUS_MAP: dict[str, str] = {
 
 _AUTH_FIELD_KEYS = ("authorization", "access_token", "bearer_token", "token", "jwt", "jwt_token")
 _BEARER_PREFIX = "bearer "
+_CT_EVENTS_ENABLED_ENV = "CT_EVENTS_ENABLED"
+
+
+def _ct_events_enabled() -> bool:
+    raw_value = os.getenv(_CT_EVENTS_ENABLED_ENV)
+    if raw_value is None:
+        return True
+    return raw_value.strip().lower() == "true"
 
 
 def _iter_mapping_with_metadata(source: Mapping[str, Any] | None) -> list[Mapping[str, Any]]:
@@ -358,6 +366,21 @@ def _extract_step_mapping(payload: Mapping[str, Any], key: str) -> Any:
     return None
 
 
+def _extract_step_completed_model(payload: Mapping[str, Any]) -> str | None:
+    result_data = payload.get("result") if isinstance(payload, Mapping) else None
+    if isinstance(result_data, Mapping):
+        result_metadata = result_data.get("metadata")
+        if isinstance(result_metadata, Mapping):
+            metadata_model = result_metadata.get("model")
+            if isinstance(metadata_model, str) and metadata_model.strip():
+                return metadata_model.strip()
+
+    model = _extract_step_mapping(payload, "model")
+    if isinstance(model, str) and model.strip():
+        return model.strip()
+    return None
+
+
 def _sanitize_step_started_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
     metadata = payload.get("metadata") if isinstance(payload.get("metadata"), Mapping) else {}
     return {
@@ -394,11 +417,7 @@ def _sanitize_step_completed_payload(payload: Mapping[str, Any]) -> dict[str, An
             step_description = result_data.get("step_description") or result_data.get("description")
     duration_ms = _extract_step_mapping(payload, "duration_ms")
     latency_ms = duration_ms if duration_ms is not None else _extract_step_mapping(payload, "latency_ms")
-    model = _extract_step_mapping(payload, "model")
-    if model is None:
-        result_data = payload.get("result")
-        if isinstance(result_data, Mapping):
-            model = result_data.get("agent_used")
+    model = _extract_step_completed_model(payload)
     metadata = payload.get("metadata") if isinstance(payload.get("metadata"), Mapping) else {}
     return {
         "description": payload.get("description") or "Step execution completed",
@@ -529,17 +548,13 @@ async def emit_event(
     payload: dict[str, Any],
     key: str | None = None,
 ) -> None:
+    if not _ct_events_enabled():
+        return
+
     try:
         logger.info(
-            "[HUB_EVENT_BRIDGE] %s",
-            json.dumps(
-                {
-                    "event_type": event_type,
-                    "context": _build_logged_context(event_type, context, payload),
-                    "payload": payload,
-                },
-                default=str,
-            ),
+            "[HUB_EVENT_BRIDGE] event_type : %s is emmitted ",  
+            event_type
         )
         await send_event(
             event_type=event_type,
@@ -564,6 +579,9 @@ async def _emit_hub_lifecycle_event(
     actor_type: str,
     payload: dict[str, Any],
 ) -> None:
+    if not _ct_events_enabled():
+        return
+
     session_id = _extract_session_id_from_payload(payload) or get_event_session_id()
     chat_id = _extract_field_from_payload(payload, "chat_id") or get_event_chat_id()
     trace_id = _EVENT_TRACE_ID.get() or _extract_trace_id_from_payload(payload) or str(uuid.uuid4())
@@ -948,6 +966,9 @@ async def _emit_from_canvas_event_async(event: Mapping[str, Any]) -> None:
 
 
 def emit_control_team_event(event: Mapping[str, Any]) -> None:
+    if not _ct_events_enabled():
+        return
+
     if str(event.get("eventName", "")) not in _SUPPORTED_EVENTS:
         return
 
