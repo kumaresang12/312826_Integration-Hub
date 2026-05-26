@@ -1,0 +1,168 @@
+====================================================================================================
+COMPREHENSIVE CODE ANALYSIS REPORT
+====================================================================================================
+
+📊 Files analyzed: 119
+📊 Functions analyzed: 781
+📊 Code smells found: 292
+📊 Duplication clusters: 50
+
+====================================================================================================
+CYCLOMATIC COMPLEXITY DISTRIBUTION
+====================================================================================================
+  1-5 (Low)           :  560 functions ( 71.7%)
+  6-10 (Moderate)     :  117 functions ( 15.0%)
+  11-20 (High)        :   73 functions (  9.3%)
+  21-30 (Very High)   :   15 functions (  1.9%)
+  30+ (Critical)      :   16 functions (  2.0%)
+
+====================================================================================================
+TOP 30 MOST COMPLEX FUNCTIONS (CRITICAL)
+====================================================================================================
+ 1. CC=221 | services/journey_builder_service.py:410 | chat_completion_stream()
+    Decision points: if:113, and:31, or:24
+ 2. CC= 73 | services/context_builder_service.py:418 | build_ask_mode_context()
+    Decision points: if:29, or:19, for:7
+ 3. CC= 56 | executor/event_formatter.py:60 | format_step_event_as_sse()
+    Decision points: if:25, ternary:14, or:11
+ 4. CC= 56 | services/workflow_plan_parser.py:968 | run_agent_matching_and_embed()
+    Decision points: if:26, for:9, comprehension:6
+ 5. CC= 53 | services/planning_stream_handler.py:105 | stream()
+    Decision points: if:28, and:12, or:3
+ 6. CC= 53 | services/m1_planning_handler.py:69 | prepare_context()
+    Decision points: if:24, for:9, and:8
+ 7. CC= 50 | executor/temporal/stream_helper.py:241 | _check_selection_discrepancy()
+    Decision points: comprehension:13, or:12, if:9
+ 8. CC= 41 | helpers/stream_response_builder.py:718 | format_for_client()
+    Decision points: if:25, and:8, or:4
+ 9. CC= 40 | services/workflow_plan_parser.py:298 | build_validated_plan()
+    Decision points: or:16, if:9, for:6
+10. CC= 40 | services/workflow_plan_parser.py:648 | parse_workflow_plan_from_content()
+    Decision points: if:21, comprehension:5, except:5
+11. CC= 34 | agent_matching/single_shot_agent_matcher.py:729 | plan()
+    Decision points: if:15, comprehension:7, comprehension_if:4
+12. CC= 33 | helpers/stream_response_builder.py:951 | wrap_stream_with_context_tracking()
+    Decision points: if:15, and:7, comprehension:2
+13. CC= 32 | services/document_retrieval_service.py:408 | _extract_content()
+    Decision points: if:14, and:7, for:4
+14. CC= 32 | services/conversation_intent_detector.py:130 | classify_intent()
+    Decision points: if:12, or:7, and:5
+15. CC= 31 | services/form_metadata_extractor.py:443 | extract_matching_payload()
+    Decision points: if:11, and:8, except:5
+16. CC= 31 | services/scope_router.py:210 | run_scoping_turn()
+    Decision points: if:15, or:6, and:5
+17. CC= 30 | executor/execution_orchestrator.py:224 | _format_event_as_sse_UNUSED()
+    Decision points: if:15, ternary:11, except:2
+18. CC= 30 | services/context_builder_service.py:260 | build_context_with_metadata()
+    Decision points: if:14, comprehension:6, comprehension_if:3
+19. CC= 30 | services/context_builder_service.py:1355 | _format_context()
+    Decision points: if:15, for:6, or:5
+20. CC= 30 | services/form_metadata_extractor.py:24 | extract_context_gathering()
+    Decision points: if:15, for:5, or:4
+21. CC= 30 | services/journey_builder_service.py:2219 | execute_workflow_stream()
+    Decision points: if:15, except:8, and:5
+22. CC= 27 | services/document_processor.py:118 | inject_passthrough_prompt()
+    Decision points: if:11, comprehension:4, ternary:4
+23. CC= 26 | core/agentic_orchestrator.py:147 | _agentic_loop()
+    Decision points: if:8, ternary:6, for:4
+24. CC= 24 | executor/step_executor.py:347 | _resolve_step_agent()
+    Decision points: or:17, if:4, and:2
+25. CC= 22 | executor/activity.py:744 | _call_agent_api_directly()
+    Decision points: if:14, or:2, comprehension:2
+26. CC= 21 | agent_matching/litellm_agent_source.py:65 | _adapt_a2a_card()
+    Decision points: or:11, if:7, for:2
+27. CC= 21 | executor/step_executor.py:72 | execute()
+    Decision points: if:5, comprehension:4, comprehension_if:4
+28. CC= 21 | services/context_builder_service.py:950 | _retrieve_from_source()
+    Decision points: if:9, ternary:5, or:2
+29. CC= 21 | services/litellm_service/test/testtenantrestrictions.py:250 | print_summary()
+    Decision points: comprehension:8, comprehension_if:8, for:2
+30. CC= 21 | executor/temporal/workflow.py:343 | throttled_execute()
+    Decision points: if:10, or:3, and:2
+
+====================================================================================================
+CODE SMELLS SUMMARY
+====================================================================================================
+  Brain Method             : 239 occurrences
+  Long Parameter List      :  37 occurrences
+  God Class                :  16 occurrences
+
+====================================================================================================
+GOD CLASSES (> 10 methods)
+====================================================================================================
+ 1. core/mcp_connector.py:201 | MCPConnector - Class has 11 methods (threshold: 10)
+ 2. core/agentic_orchestrator.py:50 | AgenticOrchestrator - Class has 13 methods (threshold: 10)
+ 3. core/planning_orchestrator.py:130 | AgentActivityEmitter - Class has 17 methods (threshold: 10)
+ 4. repositories/agent_registry_repository.py:79 | AgentRegistryRepository - Class has 19 methods (threshold: 10)
+ 5. agent_matching/single_shot_agent_matcher.py:78 | SingleShotAgentMatcher - Class has 14 methods (threshold: 10)
+ 6. executor/activity.py:382 | ExecuteStepActivity - Class has 24 methods (threshold: 10)
+ 7. helpers/stream_response_builder.py:231 | StreamResponseBuilder - Class has 33 methods (threshold: 10)
+ 8. services/document_retrieval_service.py:38 | DocumentRetrievalService - Class has 11 methods (threshold: 10)
+ 9. services/context_builder_service.py:204 | ContextBuilderService - Class has 20 methods (threshold: 10)
+10. services/planning_service.py:42 | PlanningService - Class has 18 methods (threshold: 10)
+11. services/agent_registry_service.py:17 | AgentRegistryService - Class has 21 methods (threshold: 10)
+12. services/workflow_plan_parser.py:137 | WorkflowPlanParser - Class has 18 methods (threshold: 10)
+13. services/journey_builder_service.py:102 | JourneyBuilderService - Class has 36 methods (threshold: 10)
+14. executor/temporal/workflow.py:72 | JourneyExecutionWorkflow - Class has 11 methods (threshold: 10)
+15. agent_matching/a2a/a2a_sdk_adapter.py:55 | A2ASDKAdapter - Class has 12 methods (threshold: 10)
+16. agent_matching/a2a/a2a_client_agent.py:189 | A2AClientAgent - Class has 16 methods (threshold: 10)
+
+====================================================================================================
+BRAIN METHODS - TOP 20 (Functions > 30 lines)
+====================================================================================================
+ 1. routers/models.py:23 | list_models() - Function has 65 lines (threshold: 30)
+ 2. routers/execute.py:19 | execute_stream() - Function has 44 lines (threshold: 30)
+ 3. routers/chat.py:33 | chat_completions() - Function has 68 lines (threshold: 30)
+ 4. routers/chat.py:104 | chat_completions_stream() - Function has 78 lines (threshold: 30)
+ 5. core/temporal_bootstrapper.py:29 | bootstrap() - Function has 62 lines (threshold: 30)
+ 6. core/mcp_connector.py:115 | _sanitize_messages_for_llm() - Function has 76 lines (threshold: 30)
+ 7. core/mcp_connector.py:204 | __init__() - Function has 31 lines (threshold: 30)
+ 8. core/mcp_connector.py:253 | _fetch_mcp_tools() - Function has 122 lines (threshold: 30)
+ 9. core/mcp_connector.py:416 | _build_thinking_config() - Function has 31 lines (threshold: 30)
+10. core/mcp_connector.py:448 | _build_payload() - Function has 112 lines (threshold: 30)
+11. core/mcp_connector.py:561 | chat_completion() - Function has 109 lines (threshold: 30)
+12. core/mcp_connector.py:671 | _retry_with_backoff() - Function has 117 lines (threshold: 30)
+13. core/mcp_connector.py:789 | _make_streaming_request() - Function has 79 lines (threshold: 30)
+14. core/workflow_state_machine.py:83 | transition() - Function has 40 lines (threshold: 30)
+15. core/agentic_orchestrator.py:67 | __init__() - Function has 58 lines (threshold: 30)
+16. core/agentic_orchestrator.py:147 | _agentic_loop() - Function has 200 lines (threshold: 30)
+17. core/agentic_orchestrator.py:348 | _handle_user_selection() - Function has 61 lines (threshold: 30)
+18. core/agentic_orchestrator.py:523 | _ensure_system_prompt() - Function has 32 lines (threshold: 30)
+19. core/tool_call_handler.py:83 | create_decision_response() - Function has 38 lines (threshold: 30)
+20. core/skills_loader.py:49 | __init__() - Function has 44 lines (threshold: 30)
+
+====================================================================================================
+LONG PARAMETER LISTS - TOP 20 (> 5 parameters)
+====================================================================================================
+ 1. routers/chat.py:33 | chat_completions() - Function has 7 parameters (threshold: 5)
+ 2. routers/chat.py:104 | chat_completions_stream() - Function has 7 parameters (threshold: 5)
+ 3. agent_matching/single_shot_agent_matcher.py:252 | _call_llm() - Function has 6 parameters (threshold: 5)
+ 4. agent_matching/single_shot_agent_matcher.py:495 | _build_step_match() - Function has 8 parameters (threshold: 5)
+ 5. agent_matching/hybrid_agent_matcher.py:247 | _match_with_a2a() - Function has 6 parameters (threshold: 5)
+ 6. executor/step_executor.py:72 | execute() - Function has 6 parameters (threshold: 5)
+ 7. helpers/metadata_builder.py:53 | __init__() - Function has 6 parameters (threshold: 5)
+ 8. helpers/metadata_builder.py:255 | create_streaming_metadata() - Function has 7 parameters (threshold: 5)
+ 9. helpers/metadata_builder.py:299 | create_execution_metadata() - Function has 6 parameters (threshold: 5)
+10. helpers/event_builder.py:88 | create_journey_event() - Function has 9 parameters (threshold: 5)
+11. helpers/event_builder.py:152 | create_step_event() - Function has 15 parameters (threshold: 5)
+12. helpers/event_builder.py:245 | create_stream_start_event() - Function has 9 parameters (threshold: 5)
+13. helpers/event_builder.py:316 | create_stream_end_event() - Function has 18 parameters (threshold: 5)
+14. helpers/stream_response_builder.py:248 | __init__() - Function has 10 parameters (threshold: 5)
+15. services/document_retrieval_service.py:60 | __init__() - Function has 8 parameters (threshold: 5)
+16. services/document_retrieval_service.py:619 | retrieve_documents() - Function has 6 parameters (threshold: 5)
+17. services/context_builder_service.py:235 | build_context() - Function has 7 parameters (threshold: 5)
+18. services/context_builder_service.py:260 | build_context_with_metadata() - Function has 9 parameters (threshold: 5)
+19. services/context_builder_service.py:872 | _retrieve_priority() - Function has 6 parameters (threshold: 5)
+20. services/context_builder_service.py:896 | _retrieve_sequential() - Function has 6 parameters (threshold: 5)
+
+====================================================================================================
+KEY RECOMMENDATIONS
+====================================================================================================
+1. CRITICAL: Refactor chat_completion_stream() (CC=221) - extract methods
+2. HIGH: Break down large functions with CC > 30 into smaller units
+3. MEDIUM: Address God Classes by extracting responsibilities
+4. MEDIUM: Reduce long parameter lists using parameter objects/dataclasses
+5. LOW: Review and consolidate duplicate code patterns
+
+Full JSON report available at: code_analysis_report.json
+====================================================================================================
