@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import sys
 import threading
@@ -71,7 +72,7 @@ _DESCRIPTION_MAP: dict[tuple[str, str], str] = {
     ("step_lifecycle", "started"): "Step execution started",
     ("step_lifecycle", "completed"): "Step execution completed",
     ("step_lifecycle", "failed"): "Step execution failed",
-    ("step_lifecycle", "retry"): "Step execution retry",
+    ("step_lifecycle", "retry"): "Step retry started",
 }
 
 _SEVERITY_MAP: dict[tuple[str, str], str] = {
@@ -338,6 +339,86 @@ def _sanitize_stream_completed_payload(payload: Mapping[str, Any]) -> dict[str, 
     })
 
 
+def _extract_step_mapping(payload: Mapping[str, Any], key: str) -> Any:
+    if not isinstance(payload, Mapping):
+        return None
+    value = payload.get(key)
+    if value is not None:
+        return value
+    step_data = payload.get("step")
+    if isinstance(step_data, Mapping):
+        step_value = step_data.get(key)
+        if step_value is not None:
+            return step_value
+    result_data = payload.get("result")
+    if isinstance(result_data, Mapping):
+        result_value = result_data.get(key)
+        if result_value is not None:
+            return result_value
+    return None
+
+
+def _sanitize_step_started_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
+    metadata = payload.get("metadata") if isinstance(payload.get("metadata"), Mapping) else {}
+    return {
+        "description": payload.get("description") or "Step execution started",
+        "severity": payload.get("severity") or "info",
+        "eventMessage": payload.get("eventMessage") or payload.get("event_message") or "Step started",
+        "step_id": _extract_step_mapping(payload, "step_id"),
+        "step_number": _extract_step_mapping(payload, "step_number"),
+        "agent_used": _extract_step_mapping(payload, "agent_used") or _extract_step_mapping(payload, "agent_id"),
+        "step_name": _extract_step_mapping(payload, "step_name") or _extract_step_mapping(payload, "name"),
+        "agent_id": _extract_step_mapping(payload, "agent_id") or _extract_step_mapping(payload, "matched_agent_id"),
+        "matched_agent_name": _extract_step_mapping(payload, "matched_agent_name"),
+        "mcp_tool_name": _extract_step_mapping(payload, "mcp_tool_name"),
+        "tool_chain": _extract_step_mapping(payload, "tool_chain"),
+        "timestamp": payload.get("timestamp") or metadata.get("timestamp"),
+    }
+
+
+def _sanitize_step_completed_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
+    output_length = _extract_step_mapping(payload, "output_length")
+    if output_length is None:
+        output = _extract_step_mapping(payload, "output")
+        if isinstance(output, str):
+            output_length = len(output)
+    step_description = None
+    step_data = payload.get("step")
+    if isinstance(step_data, Mapping):
+        step_description = step_data.get("step_description") or step_data.get("description")
+    if step_description is None:
+        step_description = payload.get("step_description")
+    if step_description is None:
+        result_data = payload.get("result")
+        if isinstance(result_data, Mapping):
+            step_description = result_data.get("step_description") or result_data.get("description")
+    duration_ms = _extract_step_mapping(payload, "duration_ms")
+    latency_ms = duration_ms if duration_ms is not None else _extract_step_mapping(payload, "latency_ms")
+    model = _extract_step_mapping(payload, "model")
+    if model is None:
+        result_data = payload.get("result")
+        if isinstance(result_data, Mapping):
+            model = result_data.get("agent_used")
+    metadata = payload.get("metadata") if isinstance(payload.get("metadata"), Mapping) else {}
+    return {
+        "description": payload.get("description") or "Step execution completed",
+        "severity": payload.get("severity") or "info",
+        "eventMessage": payload.get("eventMessage") or payload.get("event_message") or "Step completed",
+        "step_number": _extract_step_mapping(payload, "step_number"),
+        "step_name": _extract_step_mapping(payload, "step_name") or _extract_step_mapping(payload, "name"),
+        "step_description": step_description,
+        "agent_id": _extract_step_mapping(payload, "agent_id") or _extract_step_mapping(payload, "matched_agent_id"),
+        "output_length": output_length,
+        "error": _extract_step_mapping(payload, "error"),
+        "duration_ms": duration_ms,
+        "latency_ms": latency_ms,
+        "timestamp": payload.get("timestamp") or metadata.get("timestamp"),
+        "mcp_tool_name": _extract_step_mapping(payload, "mcp_tool_name"),
+        "tool_chain": _extract_step_mapping(payload, "tool_chain"),
+        "model": model,
+    }
+
+
 def set_event_jwt_token(jwt_token: str | None) -> ContextToken:
     normalized_jwt = jwt_token.strip() if isinstance(jwt_token, str) and jwt_token.strip() else None
     _remember_jwt_for_stream(normalized_jwt, get_event_trace_id(), get_event_session_id(), get_event_chat_id())
@@ -449,6 +530,17 @@ async def emit_event(
     key: str | None = None,
 ) -> None:
     try:
+        logger.info(
+            "[HUB_EVENT_BRIDGE] %s",
+            json.dumps(
+                {
+                    "event_type": event_type,
+                    "context": _build_logged_context(event_type, context, payload),
+                    "payload": payload,
+                },
+                default=str,
+            ),
+        )
         await send_event(
             event_type=event_type,
             context=context,
@@ -797,10 +889,18 @@ def build_control_team_payload(event: Mapping[str, Any]) -> dict[str, Any] | Non
     }))
 
     if _EVENT_TYPE_MAP.get(key) == _HUB_STREAM_STARTED:
-        return _sanitize_stream_started_payload(built_payload)
+        stream_started_payload = _sanitize_stream_started_payload(built_payload)
+        stream_started_payload.setdefault("status", _STATUS_MAP.get(event_status.lower(), "started"))
+        return stream_started_payload
 
     if _EVENT_TYPE_MAP.get(key) == _HUB_STREAM_COMPLETED:
         return _sanitize_stream_completed_payload(built_payload)
+
+    if event_name == "step_lifecycle" and event_status.lower() == "started":
+        return _sanitize_step_started_payload(built_payload)
+
+    if event_name == "step_lifecycle" and event_status.lower() == "completed":
+        return _sanitize_step_completed_payload(built_payload)
 
     return built_payload
 
@@ -831,6 +931,12 @@ async def _emit_from_canvas_event_async(event: Mapping[str, Any]) -> None:
     trace_id = context.trace_id
     try:
         mapped_event_type = _get_kafka_event_type(event_name, event_status)
+        logger.debug(
+            "Emitting event from canvas event: event_type=%s context=%s payload=%s",
+            mapped_event_type,
+            context,
+            payload,
+        )
         await emit_event(
             event_type=mapped_event_type,
             context=context,

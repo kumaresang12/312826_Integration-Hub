@@ -103,6 +103,102 @@ def test_build_control_team_payload_for_step_retry():
     assert payload["step_id"] == "step-1"
 
 
+def test_build_control_team_payload_for_step_started_strips_extra_result_fields():
+    """Step started bridge payload should only include required compact fields."""
+    payload = build_control_team_payload({
+        "eventName": "step_lifecycle",
+        "eventStatus": "started",
+        "data": {
+            "eventMessage": "Step 1: started",
+            "step": {
+                "step_id": "Step: 1",
+                "step_number": 1,
+                "name": "Food Delivery Market Research",
+                "matched_agent_id": "analyst-003",
+                "matched_agent_name": "Value Analyst",
+                "mcp_tool_name": "tavily_search",
+                "tool_chain": ["tavily_search"],
+            },
+            "result": {
+                "output": "this should never pass to step started payload",
+                "output_data": {"a": 1},
+                "metadata": {"b": 2},
+            },
+            "agent_used": "analyst-003",
+            "timestamp": 1778757571.663496,
+            "step_output": "verbose data",
+            "image_url": "https://example.test/image.png",
+        },
+    })
+
+    assert payload is not None
+    assert payload == {
+        "description": "Step execution started",
+        "severity": "info",
+        "eventMessage": "Step 1: started",
+        "step_id": "Step: 1",
+        "step_number": 1,
+        "agent_used": "analyst-003",
+        "step_name": "Food Delivery Market Research",
+        "agent_id": "analyst-003",
+        "matched_agent_name": "Value Analyst",
+        "mcp_tool_name": "tavily_search",
+        "tool_chain": ["tavily_search"],
+        "timestamp": 1778757571.663496,
+    }
+
+
+def test_build_control_team_payload_for_step_completed_strips_extra_metadata():
+    """Step completed bridge payload should include only required compact keys."""
+    payload = build_control_team_payload({
+        "eventName": "step_lifecycle",
+        "eventStatus": "completed",
+        "data": {
+            "eventMessage": "Step 1: completed",
+            "step": {
+                "step_id": "Step: 1",
+                "step_number": 1,
+                "step_name": "Food Delivery Market Research",
+                "description": "Survey 5+ Tier 2 and Tier 3 cities...",
+                "matched_agent_id": "analyst-003",
+                "mcp_tool_name": "tavily_search",
+                "tool_chain": ["tavily_search"],
+            },
+            "result": {
+                "status": "completed",
+                "output": "x" * 100,
+                "error": None,
+                "duration_ms": 2436,
+                "metadata": {"internal": "ignore"},
+                "output_data": {"internal": "ignore"},
+            },
+            "model": "mcp:tavily_search",
+            "timestamp": 1778757573.6804974,
+            "step_output": "very large text",
+            "image_url": "https://example.test/image.png",
+        },
+    })
+
+    assert payload is not None
+    assert payload == {
+        "description": "Step execution completed",
+        "severity": "info",
+        "eventMessage": "Step 1: completed",
+        "step_number": 1,
+        "step_name": "Food Delivery Market Research",
+        "step_description": "Survey 5+ Tier 2 and Tier 3 cities...",
+        "agent_id": "analyst-003",
+        "output_length": 100,
+        "error": None,
+        "duration_ms": 2436,
+        "latency_ms": 2436,
+        "timestamp": 1778757573.6804974,
+        "mcp_tool_name": "tavily_search",
+        "tool_chain": ["tavily_search"],
+        "model": "mcp:tavily_search",
+    }
+
+
 def test_build_control_team_payload_returns_none_for_unsupported():
     """Test that unsupported event types return None."""
     # Unsupported event name

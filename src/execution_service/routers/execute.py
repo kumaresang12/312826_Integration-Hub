@@ -293,15 +293,12 @@ async def execute_journey_stream(
                 "eventName": "journey_lifecycle",
                 "eventStatus": "journey_run_started",
                 "eventMessage": "Journey Run Started",
-                "trace_id": trace_id,
-                "authorization": f"Bearer {token_claims.token_str}" if token_claims and token_claims.token_str else None,
                 "data": {
                     "journey_id": journey_id,
                     "workflow_id": exec_workflow_id,
                     "tenant_id": tenant_id,
                 },
             }
-            emit_control_team_event(bootstrap_event)
             yield f"data: {json.dumps(bootstrap_event)}\n\n"
 
             seen_events = 0
