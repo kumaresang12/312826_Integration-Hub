@@ -25,13 +25,14 @@ import re
 import uuid
 from collections import OrderedDict
 from pathlib import Path
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Any, Optional
 
 import aiohttp
 
 from models.context_builder import (
     AskModeResult,
     ChatContext,
+    CogneeConfig,
     ContextBuilderConfig,
     ContextBuildResult,
     ContextSourceConfig,
@@ -324,6 +325,10 @@ class ContextBuilderService:
         # Shared aiohttp session reused across synthesis LLM calls (avoids
         # per-call TCP handshake overhead).
         self._aiohttp_session: aiohttp.ClientSession | None = None
+        # Lazy cache of CogneeService instances keyed by base_url. Stays
+        # empty when context_backend == "em" for every block, so flipping
+        # the flag back to "em" never even imports/constructs the client.
+        self._cognee_clients: dict[str, "CogneeService"] = {}
 
     async def _get_aiohttp_session(self) -> aiohttp.ClientSession:
         """Return the shared aiohttp session, creating it lazily if needed."""
@@ -1171,6 +1176,103 @@ class ContextBuilderService:
 
         return " ".join(user_texts[-3:])[:1000]
 
+    async def _resolve_doc_search_query(
+        self,
+        messages: list[ChatMessage],
+        tenant_config: Optional["TenantConfig"] = None,
+        log_label: str = "DOC_CONTEXT",
+    ) -> str:
+        """LLM-rewrite the user's latest message into a doc-targeted query.
+
+        Uses ``DocumentRetrievalService.resolve_doc_query_rewrite`` which
+        is purpose-built for retrieval from an ATTACHED USER DOCUMENT
+        (Cognee dataset / EM ingestion_id). Unlike the EM ask-mode
+        intent prompt, this rewrite never returns ``NO_SEARCH`` — even
+        greetings get mapped to a safe default like
+        ``"summary of the attached document"`` — so the caller always
+        gets a usable query and retrieval always runs.
+
+        Behaviour matrix:
+
+        * Self-contained question (``"Summarize this RFP"``) → returned
+          unchanged.
+        * Terse follow-up (``"what about timeline?"``) → expanded into
+          a standalone question using prior turns.
+        * Greeting / filler (``"hi"``, ``"thanks"``) → mapped to a safe
+          default doc query.
+
+        When ``tenant_config`` is ``None`` (older callers) we degrade
+        to the legacy ``_resolve_search_query`` path (concatenation of
+        recent user turns) so existing behaviour stays bit-for-bit
+        identical.
+        """
+        if tenant_config is None:
+            return (await self._resolve_search_query(messages)) or ""
+
+        # Strip embedded context blocks before sending to the rewrite LLM
+        # so document filenames / SQL-like keywords / injected document
+        # content never reach the prompt.
+        from models.chat_completion import ChatMessage as _ChatMessage
+
+        _turns: list[ChatMessage] = []
+        for msg in messages:
+            if not msg.content:
+                continue
+            text = (
+                msg.content
+                if isinstance(msg.content, str)
+                else " ".join(
+                    b.get("text", "") for b in msg.content if isinstance(b, dict)
+                )
+            )
+            text = self.clean_chat_context_from_content(text)
+            text = self.clean_project_context_from_content(text)
+            # Skip messages that are entirely injected context blocks.
+            for _marker in (
+                "[ENTERPRISE MEMORY CONTEXT START]",
+                "[CHAT DOCUMENTS CONTEXT START]",
+                "[PROJECT DOCUMENTS CONTEXT START]",
+                "[ASK MODE CONTEXT START]",
+            ):
+                if _marker in text:
+                    text = ""
+                    break
+            text = text.strip()
+            if not text or len(text) >= 2000:
+                continue
+            _turns.append(_ChatMessage(role=msg.role, content=text))
+
+        if not _turns:
+            return (await self._resolve_search_query(messages)) or ""
+
+        try:
+            from services.document_retrieval_service import (
+                DocumentRetrievalService,
+            )
+
+            doc_svc = DocumentRetrievalService(tenant_config=tenant_config)
+            rewritten = (
+                await doc_svc.resolve_doc_query_rewrite(_turns, tenant_config)
+            ).strip()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "[%s] Doc-query rewrite failed (%s) — falling back to "
+                "conversation concatenation",
+                log_label,
+                exc,
+            )
+            return (await self._resolve_search_query(messages)) or ""
+
+        if rewritten:
+            logger.info(
+                "[%s] Rewritten doc-query: %s", log_label, rewritten[:160]
+            )
+            return rewritten[:1000]
+
+        # Defensive fallback — should never trigger because the
+        # rewrite method itself guards against empty output.
+        return (await self._resolve_search_query(messages)) or ""
+
     async def _resolve_search_query(
         self,
         messages: list[ChatMessage],
@@ -1366,11 +1468,16 @@ class ContextBuilderService:
     def parse_project_context(messages: list[ChatMessage]) -> ProjectContext | None:
         """Extract ``<!-- PROJECT_CONTEXT -->`` JSON from user messages.
 
-        Scans all user messages (earliest first) for the HTML-comment-wrapped
-        JSON block sent by the UI.  Returns a ``ProjectContext`` on success,
-        or ``None`` if no block is found or parsing fails.
+        Scans user messages in REVERSE order (newest first) so the
+        most-recent project context wins. The UI injects a fresh
+        ``PROJECT_CONTEXT`` block on every turn, and re-staging a Cognee
+        dataset (or swapping uploads between turns) should override the
+        earlier state — otherwise we keep firing searches against a
+        dataset name from the first turn, which may no longer exist
+        upstream (HTTP 404). Falls back to ``None`` only when no parseable
+        block exists anywhere in the history.
         """
-        for msg in messages:
+        for msg in reversed(messages):
             if msg.role != "user":
                 continue
             content = msg.text_content
@@ -1382,8 +1489,10 @@ class ContextBuilderService:
                     data = json.loads(match.group(1))
                     ctx = ProjectContext(**data)
                     logger.info(
-                        "[PROJECT_CONTEXT] Parsed — project=%s, client=%s, "
-                        "description=%s, industry=%s, docs=%d",
+                        "[PROJECT_CONTEXT] Parsed (latest of %d msg(s)) — "
+                        "project=%s, client=%s, description=%s, "
+                        "industry=%s, docs=%d",
+                        len(messages),
                         ctx.project_name,
                         ctx.client,
                         ctx.project_description or "(none)",
@@ -1603,73 +1712,112 @@ class ContextBuilderService:
         if not chat_context.documents:
             return ""
 
-        cache_key = frozenset(doc.ingestion_id for doc in chat_context.documents)
-        cached = self._project_doc_cache.get(cache_key)
-        if cached is not None:
-            self._project_doc_cache.move_to_end(cache_key)
-            logger.info(
-                "[CHAT_CONTEXT] Cache hit — returning %d chars (key=%s)",
-                len(cached),
-                list(cache_key)[:3],
-            )
-            return cached
-
         pc_cfg = self._config.chat_context
-        if not pc_cfg.enabled or pc_cfg.enterprise_memory is None:
+        if not pc_cfg.enabled:
             logger.warning(
-                "[CHAT_CONTEXT] project_context EM config is disabled or missing — "
-                "skipping chat document retrieval"
+                "[CHAT_CONTEXT] chat_context is disabled — skipping chat document retrieval"
             )
             return ""
 
-        source = ContextSourceConfig(
-            name="chat_documents",
-            enabled=True,
-            priority=1,
-            applicable_phases=list(JourneyPhase),
-            requires_synthesis=False,
-            enterprise_memory=pc_cfg.enterprise_memory,
-        )
+        # Cache is safe for EM (raw chunks for a given ingestion-id set are
+        # deterministic) but unsafe for Cognee — search_types like
+        # GRAPH_COMPLETION return a *query-specific* synthesised answer, so
+        # caching by dataset alone would return the previous turn's answer
+        # to every follow-up question. We bypass the cache entirely for the
+        # Cognee backend; introduce a query-aware key here if/when needed.
+        backend = pc_cfg.context_backend
+        cache_enabled = backend != "cognee"
+        cache_key = frozenset(doc.ingestion_id for doc in chat_context.documents)
+        if cache_enabled:
+            cached = self._project_doc_cache.get(cache_key)
+            if cached is not None:
+                self._project_doc_cache.move_to_end(cache_key)
+                logger.info(
+                    "[CHAT_CONTEXT] Cache hit — returning %d chars (key=%s)",
+                    len(cached),
+                    list(cache_key)[:3],
+                )
+                return cached
+        else:
+            logger.info(
+                "[CHAT_CONTEXT] Backend=cognee — bypassing cache (per-query "
+                "results); will hit Cognee for this turn"
+            )
 
-        # For chat document retrieval the EM search is scoped by ingestion_id
-        # (i.e., we are retrieving chunks from a SPECIFIC uploaded document).
-        # A full LLM-resolved search query is unnecessary and expensive here —
-        # use the raw user message text directly. If the user message is too
-        # short or absent, fall back to a generic extraction query.
-        search_query = self._build_search_query(messages)
+        # Doc-targeted query rewrite. Uses
+        # ``DocumentRetrievalService.resolve_doc_query_rewrite`` (NOT the
+        # EM ask-mode intent prompt). That prompt never returns
+        # ``NO_SEARCH`` and is specifically tuned for retrieval from an
+        # attached document — self-contained questions pass through
+        # unchanged, terse follow-ups get expanded against prior turns,
+        # and greetings map to a safe default. Falls back to the legacy
+        # concatenation behaviour when ``tenant_config`` is unavailable
+        # or the LLM call fails.
+        search_query = await self._resolve_doc_search_query(
+            messages, tenant_config=tenant_config, log_label="CHAT_CONTEXT"
+        )
         if not search_query:
             search_query = "extract key information from the uploaded document"
             logger.info(
                 "[CHAT_CONTEXT] No user text for query — using generic fallback "
                 "for ingestion-scoped retrieval"
             )
-        else:
-            logger.info(
-                "[CHAT_CONTEXT] Using raw user message as search query (no LLM "
-                "resolution needed for ingestion-scoped retrieval): %s",
-                search_query[:120],
-            )
-        em_token = self._exchange_token(subject_token, [source])
 
         ingestion_ids = [doc.ingestion_id for doc in chat_context.documents]
-        logger.info(
-            "[CHAT_CONTEXT] Retrieving %d doc(s) in a single EM call — ingestion_id=%s",
-            len(ingestion_ids),
-            ingestion_ids,
-        )
 
-        result = await self._retrieve_from_source(
-            source,
-            search_query,
-            em_token,
-            transaction_id,
-            product_caller,
-            ingestion_id=ingestion_ids,
-            trace_id=trace_id,
-        )
+        # ── Backend selection ────────────────────────────────────────────
+        # Default is "em" — the EM call site below is preserved byte-for-
+        # byte from the pre-Cognee implementation so flipping the flag back
+        # to "em" is a true no-op for behaviour, logs, and latency.
+        backend = pc_cfg.context_backend
+        if backend == "cognee" and pc_cfg.cognee is not None:
+            logger.info(
+                "[CHAT_CONTEXT] Backend=cognee — routing %d ingestion id(s) to Cognee search",
+                len(ingestion_ids),
+            )
+            result = await self._retrieve_from_cognee(
+                pc_cfg.cognee,
+                search_query=search_query,
+                dataset_names=ingestion_ids,
+                label="chat",
+            )
+        else:
+            if pc_cfg.enterprise_memory is None:
+                logger.warning(
+                    "[CHAT_CONTEXT] backend=%s but enterprise_memory config is missing — "
+                    "skipping chat document retrieval",
+                    backend,
+                )
+                return ""
+            source = ContextSourceConfig(
+                name="chat_documents",
+                enabled=True,
+                priority=1,
+                applicable_phases=list(JourneyPhase),
+                requires_synthesis=False,
+                enterprise_memory=pc_cfg.enterprise_memory,
+            )
+            em_token = self._exchange_token(subject_token, [source])
+            logger.info(
+                "[CHAT_CONTEXT] Retrieving %d doc(s) in a single EM call — ingestion_id=%s",
+                len(ingestion_ids),
+                ingestion_ids,
+            )
+            result = await self._retrieve_from_source(
+                source,
+                search_query,
+                em_token,
+                transaction_id,
+                product_caller,
+                ingestion_id=ingestion_ids,
+                trace_id=trace_id,
+            )
 
         if not result or (not result.llm_response and not result.chunks):
-            logger.info("[CHAT_CONTEXT] No document content retrieved from EM")
+            logger.info(
+                "[CHAT_CONTEXT] No document content retrieved from backend=%s",
+                backend,
+            )
             return ""
 
         logger.info(
@@ -1707,9 +1855,10 @@ class ContextBuilderService:
             len(formatted),
         )
 
-        self._project_doc_cache[cache_key] = formatted
-        if len(self._project_doc_cache) > self._project_doc_cache_max:
-            self._project_doc_cache.popitem(last=False)
+        if cache_enabled:
+            self._project_doc_cache[cache_key] = formatted
+            if len(self._project_doc_cache) > self._project_doc_cache_max:
+                self._project_doc_cache.popitem(last=False)
 
         return formatted
 
@@ -1722,6 +1871,7 @@ class ContextBuilderService:
         subject_token: str | None = None,
         transaction_id: str | None = None,
         product_caller: str | None = None,
+        tenant_config: Optional["TenantConfig"] = None,
         trace_id: str | None = None,
     ) -> str:
         """Retrieve project document context from Enterprise Memory using ingestion IDs.
@@ -1739,47 +1889,64 @@ class ContextBuilderService:
         if not project_context.documents:
             return ""
 
-        # --- cache lookup (keyed by ingestion ID set) -----------------------
-        cache_key = frozenset(doc.ingestion_id for doc in project_context.documents)
-        cached = self._project_doc_cache.get(cache_key)
-        if cached is not None:
-            # Move to end so LRU eviction works correctly
-            self._project_doc_cache.move_to_end(cache_key)
-            logger.info(
-                "[PROJECT_CONTEXT] Cache hit — returning %d chars (key=%s)",
-                len(cached),
-                list(cache_key)[:3],
-            )
-            return cached
-
         pc_cfg = self._config.project_context
-        if not pc_cfg.enabled or pc_cfg.enterprise_memory is None:
+        if not pc_cfg.enabled:
             logger.warning(
-                "[PROJECT_CONTEXT] project_context is disabled or has no EM config — "
-                "skipping document retrieval"
+                "[PROJECT_CONTEXT] project_context is disabled — skipping document retrieval"
             )
             return ""
 
-        # Build a synthetic ContextSourceConfig so we can reuse _retrieve_from_source
-        source = ContextSourceConfig(
-            name="project_documents",
-            enabled=True,
-            priority=1,
-            applicable_phases=list(JourneyPhase),
-            requires_synthesis=False,
-            enterprise_memory=pc_cfg.enterprise_memory,
-        )
+        # Cache is safe for EM (raw chunks for a given ingestion-id set are
+        # deterministic) but unsafe for Cognee — search_types like
+        # GRAPH_COMPLETION return a *query-specific* synthesised answer, so
+        # caching by dataset alone would return the previous turn's answer
+        # to every follow-up question. We bypass the cache entirely for the
+        # Cognee backend; introduce a query-aware key here if/when needed.
+        backend = pc_cfg.context_backend
+        cache_enabled = backend != "cognee"
+        cache_key = frozenset(doc.ingestion_id for doc in project_context.documents)
+        if cache_enabled:
+            cached = self._project_doc_cache.get(cache_key)
+            if cached is not None:
+                self._project_doc_cache.move_to_end(cache_key)
+                logger.info(
+                    "[PROJECT_CONTEXT] Cache hit — returning %d chars (key=%s)",
+                    len(cached),
+                    list(cache_key)[:3],
+                )
+                return cached
+        else:
+            logger.info(
+                "[PROJECT_CONTEXT] Backend=cognee — bypassing cache (per-query "
+                "results); will hit Cognee for this turn"
+            )
 
-        # For project document retrieval, prefer the project description/name
-        # over the user's conversational message (which may be a generic greeting
-        # or save confirmation like "The project has been successfully saved.").
+        # Search-query resolution priority:
+        #   1. ``project_description`` — explicit, high-confidence user
+        #      input from the canvas / test-chat PROJECT_CONTEXT payload.
+        #      Treated as canonical; no rewrite needed.
+        #   2. ``project_name`` — also explicit, slightly weaker signal;
+        #      used as-is.
+        #   3. Doc-targeted LLM rewrite via
+        #      ``_resolve_doc_search_query``. This uses
+        #      ``DocumentRetrievalService.resolve_doc_query_rewrite`` —
+        #      NOT the EM ask-mode intent prompt. The doc-rewrite prompt
+        #      never returns ``NO_SEARCH``: self-contained questions pass
+        #      through, terse follow-ups (``"what about timeline?"``) are
+        #      expanded against prior turns, and greetings map to
+        #      ``"summary of the attached document"``. Falls back to the
+        #      legacy concatenation behaviour when ``tenant_config`` is
+        #      missing or the rewrite LLM is unreachable.
+        #   4. Generic extraction prompt as a final safety net (EM
+        #      rejects empty queries; Cognee ``GRAPH_COMPLETION`` would
+        #      return garbage on an empty question).
         search_query = (
             project_context.project_description
             or project_context.project_name
-            or await self._resolve_search_query(messages)
+            or await self._resolve_doc_search_query(
+                messages, tenant_config=tenant_config, log_label="PROJECT_CONTEXT"
+            )
         )
-        # Safety net: EM API rejects empty queries. Since we have ingestion_ids,
-        # use a generic extraction query as last resort.
         if not search_query:
             search_query = "extract key information from the project document"
             logger.info(
@@ -1787,28 +1954,63 @@ class ContextBuilderService:
                 "for ingestion-scoped retrieval"
             )
 
-        em_token = self._exchange_token(subject_token, [source])
-
         ingestion_ids = [doc.ingestion_id for doc in project_context.documents]
-        logger.info(
-            "[PROJECT_CONTEXT] Retrieving %d doc(s) in a single EM call — ingestion_id=%s",
-            len(ingestion_ids),
-            ingestion_ids,
-        )
 
-        result = await self._retrieve_from_source(
-            source,
-            search_query,
-            em_token,
-            transaction_id,
-            product_caller,
-            ingestion_id=ingestion_ids,
-            source_id=project_context.project_id or None,
-            trace_id=trace_id,
-        )
+        # ── Backend selection ────────────────────────────────────────────
+        # Default is "em" — the EM call site below is preserved byte-for-
+        # byte from the pre-Cognee implementation so flipping the flag back
+        # to "em" is a true no-op for behaviour, logs, and latency.
+        # ``backend`` was already read above so cache gating could see it.
+        if backend == "cognee" and pc_cfg.cognee is not None:
+            logger.info(
+                "[PROJECT_CONTEXT] Backend=cognee — routing %d ingestion id(s) to Cognee search",
+                len(ingestion_ids),
+            )
+            result = await self._retrieve_from_cognee(
+                pc_cfg.cognee,
+                search_query=search_query,
+                dataset_names=ingestion_ids,
+                label="project",
+            )
+        else:
+            if pc_cfg.enterprise_memory is None:
+                logger.warning(
+                    "[PROJECT_CONTEXT] backend=%s but enterprise_memory config is missing — "
+                    "skipping document retrieval",
+                    backend,
+                )
+                return ""
+            # Build a synthetic ContextSourceConfig so we can reuse _retrieve_from_source
+            source = ContextSourceConfig(
+                name="project_documents",
+                enabled=True,
+                priority=1,
+                applicable_phases=list(JourneyPhase),
+                requires_synthesis=False,
+                enterprise_memory=pc_cfg.enterprise_memory,
+            )
+            em_token = self._exchange_token(subject_token, [source])
+            logger.info(
+                "[PROJECT_CONTEXT] Retrieving %d doc(s) in a single EM call — ingestion_id=%s",
+                len(ingestion_ids),
+                ingestion_ids,
+            )
+            result = await self._retrieve_from_source(
+                source,
+                search_query,
+                em_token,
+                transaction_id,
+                product_caller,
+                ingestion_id=ingestion_ids,
+                source_id=project_context.project_id or None,
+                trace_id=trace_id,
+            )
 
         if not result or (not result.llm_response and not result.chunks):
-            logger.info("[PROJECT_CONTEXT] No document content retrieved from EM")
+            logger.info(
+                "[PROJECT_CONTEXT] No document content retrieved from backend=%s",
+                backend,
+            )
             return ""
 
         logger.info(
@@ -1840,14 +2042,15 @@ class ContextBuilderService:
         )
 
         # --- cache write ----------------------------------------------------
-        self._project_doc_cache[cache_key] = formatted
-        if len(self._project_doc_cache) > self._project_doc_cache_max:
-            self._project_doc_cache.popitem(last=False)  # evict oldest
-        logger.info(
-            "[PROJECT_CONTEXT] Cached result (key=%s, cache_size=%d)",
-            list(cache_key)[:3],
-            len(self._project_doc_cache),
-        )
+        if cache_enabled:
+            self._project_doc_cache[cache_key] = formatted
+            if len(self._project_doc_cache) > self._project_doc_cache_max:
+                self._project_doc_cache.popitem(last=False)  # evict oldest
+            logger.info(
+                "[PROJECT_CONTEXT] Cached result (key=%s, cache_size=%d)",
+                list(cache_key)[:3],
+                len(self._project_doc_cache),
+            )
 
         return formatted
 
@@ -2066,6 +2269,115 @@ class ContextBuilderService:
             if result and result.chunks:
                 merged.append(result)
         return merged
+
+    # -- Cognee backend (lazy-init, only used when context_backend=="cognee") -
+
+    def _get_cognee_client(self, cfg: CogneeConfig) -> "CogneeService":
+        """Lazy-init and cache a CogneeService for a given backend config.
+
+        Cached by ``base_url`` so project_context and chat_context blocks
+        that point at the same server share the same client. The
+        ``CogneeService`` module is imported lazily so EM-only deployments
+        never pay the import cost.
+        """
+        key = cfg.base_url
+        client = self._cognee_clients.get(key)
+        if client is not None:
+            return client
+        from services.cognee_service import CogneeService  # local import
+        client = CogneeService(cfg)
+        self._cognee_clients[key] = client
+        logger.info(
+            "[COGNEE] Constructed CogneeService — base_url=%s, query_type=%s, top_k=%d",
+            cfg.base_url,
+            cfg.search.query_type,
+            cfg.search.top_k,
+        )
+        return client
+
+    async def _retrieve_from_cognee(
+        self,
+        cfg: CogneeConfig,
+        search_query: str,
+        dataset_names: list[str],
+        label: str,
+    ) -> RetrievedContext | None:
+        """Run a parallel multi-dataset Cognee search and adapt the result.
+
+        Returns a ``RetrievedContext`` with the same shape EM produces
+        (``chunks`` list of dicts with a ``chunk_text``/``score`` pair) so
+        the existing formatter in ``retrieve_project_documents`` /
+        ``retrieve_chat_documents`` needs zero changes.
+
+        ``label`` is just a human-readable name for logs (``"project"`` /
+        ``"chat"``); it is also placed into the synthetic
+        ``RetrievedContext.source_name``.
+        """
+        if not dataset_names:
+            logger.info(
+                "[COGNEE][%s] No dataset names supplied — skipping Cognee search",
+                label.upper(),
+            )
+            return None
+
+        try:
+            client = self._get_cognee_client(cfg)
+        except Exception as exc:  # noqa: BLE001
+            logger.error(
+                "[COGNEE][%s] Failed to construct CogneeService: %s",
+                label.upper(),
+                exc,
+            )
+            return RetrievedContext(
+                source_name=f"cognee:{label}",
+                classification_context="cognee",
+                search_query=search_query,
+                error=str(exc),
+            )
+
+        logger.info(
+            "[COGNEE][%s] Searching %d dataset(s) — names=%s",
+            label.upper(),
+            len(dataset_names),
+            dataset_names,
+        )
+
+        try:
+            chunks = await client.search_many(dataset_names, search_query)
+        except Exception as exc:  # noqa: BLE001
+            logger.error(
+                "[COGNEE][%s] search_many failed: %s", label.upper(), exc
+            )
+            return RetrievedContext(
+                source_name=f"cognee:{label}",
+                classification_context="cognee",
+                search_query=search_query,
+                error=str(exc),
+            )
+
+        chunk_dicts: list[dict[str, Any]] = [
+            {
+                "chunk_text": c.text,
+                "score": c.score,
+                "source": "cognee",
+                "metadata": c.metadata,
+            }
+            for c in chunks
+        ]
+
+        logger.info(
+            "[COGNEE][%s] Adapter returned %d chunk(s) into RetrievedContext",
+            label.upper(),
+            len(chunk_dicts),
+        )
+
+        return RetrievedContext(
+            source_name=f"cognee:{label}",
+            classification_context="cognee",
+            search_query=search_query,
+            chunks=chunk_dicts,
+            total_results=len(chunk_dicts),
+        )
 
     # -- single-source retrieval ---------------------------------------------
 

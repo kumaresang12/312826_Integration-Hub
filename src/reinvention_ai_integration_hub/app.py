@@ -30,6 +30,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from routers.chat import router as chat_router
+from routers.cognee import router as cognee_router
 from routers.evaluation import router as evaluation_router
 from routers.health import router as health_router
 from routers.models import router as models_router
@@ -81,6 +82,7 @@ app.include_router(chat_router)
 app.include_router(evaluation_router)
 app.include_router(models_router)
 app.include_router(agents_router)
+app.include_router(cognee_router)
 
 # Include routers — Execution Service (co-located)
 for _exec_router in get_execution_routers():

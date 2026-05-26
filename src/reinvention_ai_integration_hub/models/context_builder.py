@@ -12,7 +12,7 @@ add/remove/reorder sources in ``context_builder_config.json`` without code chang
 from __future__ import annotations
 
 from enum import Enum
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -222,6 +222,60 @@ class RetrievalTriggers(BaseModel):
 
 
 # ---------------------------------------------------------------------------
+# Cognee backend connection settings (alternative to EM for project/chat docs)
+# ---------------------------------------------------------------------------
+
+
+class CogneeAuthConfig(BaseModel):
+    """Auth settings for the Cognee HTTP API."""
+
+    type: Literal["bearer", "none"] = Field(
+        default="bearer",
+        description="Auth mechanism. 'bearer' loads the token from env at startup; 'none' skips the Authorization header.",
+    )
+    token_env: str = Field(
+        default="COGNEE_API_KEY",
+        description="Name of the environment variable that holds the bearer token.",
+    )
+
+
+class CogneeSearchConfig(BaseModel):
+    """Search-time parameters passed to Cognee's /api/v1/search endpoint."""
+
+    query_type: str = Field(
+        default="GRAPH_COMPLETION",
+        description="Cognee search mode (e.g. GRAPH_COMPLETION, CHUNKS, SUMMARIES).",
+    )
+    top_k: int = Field(
+        default=10,
+        ge=1,
+        description="Maximum number of chunks to return per dataset.",
+    )
+
+
+class CogneeConfig(BaseModel):
+    """Connection + retrieval settings for a remote Cognee server."""
+
+    base_url: str = Field(
+        default="",
+        description="Cognee server base URL (e.g. http://localhost:8090).",
+    )
+    auth: CogneeAuthConfig = Field(
+        default_factory=CogneeAuthConfig,
+        description="Auth mechanism for the Cognee API.",
+    )
+    search: CogneeSearchConfig = Field(
+        default_factory=CogneeSearchConfig,
+        description="Default search parameters.",
+    )
+    timeout: int = Field(
+        default=60,
+        ge=1,
+        description="HTTP request timeout in seconds.",
+    )
+
+
+# ---------------------------------------------------------------------------
 # Top-level config
 # ---------------------------------------------------------------------------
 
@@ -232,17 +286,64 @@ class ProjectContextConfig(BaseModel):
     Unlike strategy-based ``context_sources``, the project context is not
     subject to the retrieval strategy or phase triggers.  When a project
     context block is present in the user's message, this config governs
-    how the associated project documents are retrieved from Enterprise Memory.
+    how the associated project documents are retrieved.
+
+    The backend is selectable via ``context_backend``:
+
+    - ``"em"``     — default. Uses the existing Enterprise Memory
+      ``/v1/retrieval`` path. ``enterprise_memory`` must be present.
+    - ``"cognee"`` — uses a remote Cognee server. ``cognee.base_url`` must
+      be set; ``enterprise_memory`` is still optional so flipping back to
+      ``"em"`` is a one-line config change.
     """
 
     enabled: bool = Field(
         default=True,
         description="Toggle project context handling on/off.",
     )
-    enterprise_memory: EnterpriseMemorySourceConfig = Field(
+    context_backend: Literal["em", "cognee"] = Field(
+        default="em",
+        description=(
+            "Which retrieval backend to use for project-level documents. "
+            "Defaults to 'em' so existing tenants are untouched. Flip to "
+            "'cognee' to route the same wire payload to a Cognee server."
+        ),
+    )
+    enterprise_memory: EnterpriseMemorySourceConfig | None = Field(
         default=None,
         description="Enterprise Memory settings for retrieving project documents.",
     )
+    cognee: CogneeConfig | None = Field(
+        default=None,
+        description=(
+            "Cognee server settings. Required when context_backend='cognee'. "
+            "Ignored otherwise."
+        ),
+    )
+
+    @model_validator(mode="after")
+    def _validate_backend(self) -> "ProjectContextConfig":
+        """Ensure the selected backend has the matching connection block.
+
+        Only enforces presence checks on the *selected* backend so flipping
+        the flag back to 'em' never requires the Cognee block to exist
+        (and vice-versa).
+        """
+        if not self.enabled:
+            return self
+        if self.context_backend == "cognee":
+            if self.cognee is None or not self.cognee.base_url:
+                raise ValueError(
+                    "context_backend='cognee' requires 'cognee.base_url' to be set "
+                    "on this context block."
+                )
+        elif self.context_backend == "em":
+            if self.enterprise_memory is None:
+                raise ValueError(
+                    "context_backend='em' requires an 'enterprise_memory' block "
+                    "on this context block."
+                )
+        return self
 
 
 class ContextBuilderConfig(BaseModel):

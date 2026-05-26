@@ -646,6 +646,7 @@ class JourneyBuilderService:
                             subject_token=subject_token,
                             transaction_id=transaction_id,
                             product_caller=product_caller,
+                            tenant_config=tenant_config,
                             trace_id=trace_id,
                         )
                     )
@@ -1280,6 +1281,64 @@ class JourneyBuilderService:
                                 )
                             )
 
+                # ── Project Context: parse, retrieve content, then strip block ──
+                # Mirrors the CHAT_CONTEXT path above but for PROJECT_CONTEXT
+                # blocks sent by the canvas / test-chat.html. When configured,
+                # ``retrieve_project_documents`` dispatches to the Cognee
+                # backend (using ``ingestion_id`` as the dataset name) instead
+                # of Enterprise Memory. Without this, ask-mode would ignore the
+                # PROJECT_CONTEXT block entirely and fall back to the EM
+                # ``ask_mode_sources`` priority chain — which is exactly the
+                # symptom we were debugging (EM 401s, then the LLM
+                # hallucinating from no context).
+                _project_ctx_ask = ContextBuilderService.parse_project_context(
+                    request.messages
+                )
+                _project_doc_context: str = ""
+                if _project_ctx_ask and _project_ctx_ask.documents:
+                    try:
+                        _project_doc_context = (
+                            await self._context_builder.retrieve_project_documents(
+                                project_context=_project_ctx_ask,
+                                messages=request.messages,
+                                subject_token=subject_token,
+                                transaction_id=transaction_id,
+                                product_caller=product_caller,
+                                tenant_config=tenant_config,
+                                trace_id=trace_id,
+                            )
+                        )
+                        if _project_doc_context:
+                            logger.info(
+                                "[ASK_MODE] Project document context retrieved — %d chars, %d doc(s)",
+                                len(_project_doc_context),
+                                len(_project_ctx_ask.documents),
+                            )
+                        else:
+                            logger.info(
+                                "[ASK_MODE] Project document retrieval returned empty content "
+                                "for %d document(s)",
+                                len(_project_ctx_ask.documents),
+                            )
+                    except Exception as _project_doc_err:
+                        logger.warning(
+                            "[ASK_MODE] Failed to retrieve project document context: %s",
+                            _project_doc_err,
+                        )
+                    # Strip the PROJECT_CONTEXT block from user messages after
+                    # retrieval so it is not re-sent to the LLM as raw markup.
+                    for _msg in request.messages:
+                        if (
+                            _msg.role == "user"
+                            and isinstance(_msg.content, str)
+                            and "<!-- PROJECT_CONTEXT" in _msg.content
+                        ):
+                            _msg.content = (
+                                ContextBuilderService.clean_project_context_from_content(
+                                    _msg.content
+                                )
+                            )
+
                 # ── Inject ask mode skill (unified base — ask_mode.md only) ──
                 # REPLACE any existing system message entirely so the
                 # journey-builder instructions are not visible to the model
@@ -1488,6 +1547,20 @@ class JourneyBuilderService:
                             "[ASK_MODE] Subskill composition failed (non-fatal): %s",
                             _subskill_err,
                         )
+
+                # Inject project document context (PROJECT_CONTEXT — canvas /
+                # test-chat datasets routed through Cognee or EM depending on
+                # ``project_context.context_backend``). Injected before the
+                # chat-attached files so user-uploaded chat docs (which are
+                # usually more turn-specific) remain closest to the question.
+                if _project_doc_context:
+                    DocumentProcessor.inject_journey_context(
+                        request, _project_doc_context
+                    )
+                    logger.info(
+                        "[ASK_MODE] Project document context injected — %d chars",
+                        len(_project_doc_context),
+                    )
 
                 # Inject chat document context (user-attached files via CHAT_CONTEXT).
                 # Injected after EM context so it appears closest to the user's question.
@@ -4013,6 +4086,7 @@ class JourneyBuilderService:
                                 subject_token=subject_token,
                                 transaction_id=transaction_id,
                                 product_caller=product_caller,
+                                tenant_config=tenant_config,
                                 trace_id=trace_id,
                             )
                         )

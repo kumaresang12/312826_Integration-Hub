@@ -88,6 +88,7 @@
   ],
   "project_context": {
     "enabled": true,
+    "context_backend": "cognee",
     "enterprise_memory": {
       "base_url": "${DOCUMENT_API_BASE_URL}",
       "tenant_id": "emtenant1",
@@ -97,10 +98,23 @@
       "similarity_percentage": 15,
       "chunk_limit": 20,
       "timeout": 60
+    },
+    "cognee": {
+      "base_url": "${COGNEE_BASE_URL}",
+      "auth": {
+        "type": "bearer",
+        "token_env": "COGNEE_API_KEY"
+      },
+      "search": {
+        "query_type": "GRAPH_COMPLETION",
+        "top_k": 10
+      },
+      "timeout": 300
     }
   },
   "chat_context": {
     "enabled": true,
+    "context_backend": "cognee",
     "enterprise_memory": {
       "base_url": "${DOCUMENT_API_BASE_URL}",
       "tenant_id": "emtenant1",
@@ -110,6 +124,18 @@
       "similarity_percentage": 15,
       "chunk_limit": 20,
       "timeout": 60
+    },
+    "cognee": {
+      "base_url": "${COGNEE_BASE_URL}",
+      "auth": {
+        "type": "bearer",
+        "token_env": "COGNEE_API_KEY"
+      },
+      "search": {
+        "query_type": "GRAPH_COMPLETION",
+        "top_k": 10
+      },
+      "timeout": 300
     }
   }
 }

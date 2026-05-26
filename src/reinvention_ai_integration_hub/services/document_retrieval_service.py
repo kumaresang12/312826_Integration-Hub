@@ -354,6 +354,127 @@ class DocumentRetrievalService:
             logger.error("[ASK_MODE_INTENT] Error: %s", e, exc_info=True)
             return self._fallback_search_query(messages)
 
+    async def resolve_doc_query_rewrite(
+        self,
+        messages: List[ChatMessage],
+        tenant_config: Optional["TenantConfig"] = None,
+    ) -> str:
+        """Rewrite the latest user message into a doc-targeted retrieval query.
+
+        Unlike :meth:`resolve_ask_mode_query` — which decides whether to
+        hit an enterprise *general-knowledge* store and can return
+        ``"NO_SEARCH"`` for greetings or questions clearly answered from
+        an attached document — this method assumes the caller has already
+        decided to retrieve from an attached document (Cognee dataset or
+        EM ingestion_id) and only asks: *what is the best query string to
+        send?*.
+
+        Key properties (encoded in ``DOC_QUERY_REWRITE_PROMPT``):
+
+        * Never returns ``NO_SEARCH``. Even for greetings, the LLM falls
+          back to ``"summary of the attached document"`` so retrieval
+          always produces *some* context; the downstream answer LLM is
+          free to ignore it.
+        * Self-contained questions are returned unchanged (the user's
+          natural phrasing embeds better than a stripped-down version).
+        * Terse follow-ups (``"what about timeline?"``) are expanded
+          using the prior conversation into a standalone question.
+
+        Falls back to ``_fallback_search_query`` when the LLM is
+        unreachable or returns empty output, so this method never
+        returns an empty string.
+        """
+        if not messages:
+            return ""
+
+        from prompts.doc_query_rewrite import DOC_QUERY_REWRITE_PROMPT
+
+        # Build a trimmed conversation transcript (user + assistant turns).
+        # We keep the role labels so the rewrite LLM can resolve terse
+        # follow-ups against earlier turns.
+        turns: list[str] = []
+        for msg in messages:
+            if msg.content:
+                content = (
+                    msg.content
+                    if isinstance(msg.content, str)
+                    else " ".join(
+                        b.get("text", "") for b in msg.content if isinstance(b, dict)
+                    )
+                ).strip()[:500]
+                if content:
+                    role_label = "User" if msg.role == "user" else "Assistant"
+                    turns.append(f"[{role_label}] {content}")
+
+        if not turns:
+            return ""
+
+        conversation_text = "\n".join(turns[-10:])
+        prompt = DOC_QUERY_REWRITE_PROMPT.format(conversation=conversation_text)
+
+        logger.info(
+            "[DOC_QUERY_REWRITE] Rewriting doc query for %d turn(s)", len(turns)
+        )
+
+        try:
+            litellm_url, litellm_api_key = self._get_litellm_config(tenant_config)
+            url = f"{litellm_url}/chat/completions"
+            headers = {"Content-Type": "application/json"}
+            if litellm_api_key:
+                headers["Authorization"] = f"Bearer {litellm_api_key}"
+
+            payload = {
+                "model": self.summarization_model,
+                "messages": [{"role": "user", "content": prompt}],
+                "max_tokens": 200,
+                "temperature": 0.1,
+            }
+
+            loop = asyncio.get_event_loop()
+            response = await loop.run_in_executor(
+                None,
+                lambda: requests.post(url, json=payload, headers=headers, timeout=30),
+            )
+
+            if response.status_code != 200:
+                logger.warning(
+                    "[DOC_QUERY_REWRITE] LLM call failed: %d — %s",
+                    response.status_code,
+                    response.text[:200],
+                )
+                return self._fallback_search_query(messages)
+
+            result = response.json()
+            output = (
+                result.get("choices", [{}])[0]
+                .get("message", {})
+                .get("content", "")
+                .strip()
+                # Strip wrapping quotes/backticks the LLM sometimes adds.
+                .strip("\"'`")
+            )
+
+            # Guard against the LLM accidentally returning NO_SEARCH despite
+            # the prompt's explicit prohibition — fall back to a safe default
+            # so callers never see an empty / sentinel query.
+            if not output or output.upper() == "NO_SEARCH":
+                logger.warning(
+                    "[DOC_QUERY_REWRITE] LLM returned empty/NO_SEARCH — "
+                    "using fallback search query"
+                )
+                fb = self._fallback_search_query(messages)
+                return fb or "summary of the attached document"
+
+            logger.info("[DOC_QUERY_REWRITE] LLM output: %s", output[:160])
+            return output
+
+        except Exception as e:  # noqa: BLE001
+            logger.error("[DOC_QUERY_REWRITE] Error: %s", e, exc_info=True)
+            return (
+                self._fallback_search_query(messages)
+                or "summary of the attached document"
+            )
+
     def _fallback_search_query(self, messages: List[ChatMessage]) -> str:
         """
         Fallback method to create search query from user messages
