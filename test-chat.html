@@ -6521,7 +6521,7 @@
                 if (askMsgEl) askMsgEl.innerHTML = formatContent(fullContent);
                 chatContainer.scrollTop = chatContainer.scrollHeight;
               }
-            } catch (_) {}
+            } catch (_) { }
           }
         }
 
@@ -6639,7 +6639,7 @@
                 }
                 log(`❌ In-flight execution error: ${ev.error}`, 'error');
               }
-            } catch (_) {}
+            } catch (_) { }
           }
         }
 
@@ -6887,14 +6887,14 @@
               </button>
             </div>`
           : missingList.map((p, i) => {
-              const type = p.type === 'number' || p.type === 'integer' ? 'number' : 'text';
-              return `<div style="margin-bottom:0.9rem;">
+            const type = p.type === 'number' || p.type === 'integer' ? 'number' : 'text';
+            return `<div style="margin-bottom:0.9rem;">
                 <label style="display:block;margin-bottom:0.3rem;font-size:0.85rem;font-weight:600;color:#555;">${p.description || p.name}${p.type ? ` <span style="opacity:0.6;font-size:0.75rem;">(${p.type})</span>` : ''}</label>
                 ${p.enum && p.enum.length
-                  ? `<select id="hitl-mi-${i}-${uid}" style="width:100%;padding:0.6rem;border:1px solid #d97706;border-radius:6px;font-size:0.88rem;"><option value="">-- select --</option>${p.enum.map(v => `<option value="${v}">${v}</option>`).join('')}</select>`
-                  : `<input id="hitl-mi-${i}-${uid}" type="${type}" placeholder="Enter ${p.name}…" style="width:100%;padding:0.6rem;border:1px solid #d97706;border-radius:6px;font-size:0.88rem;">`}
+                ? `<select id="hitl-mi-${i}-${uid}" style="width:100%;padding:0.6rem;border:1px solid #d97706;border-radius:6px;font-size:0.88rem;"><option value="">-- select --</option>${p.enum.map(v => `<option value="${v}">${v}</option>`).join('')}</select>`
+                : `<input id="hitl-mi-${i}-${uid}" type="${type}" placeholder="Enter ${p.name}…" style="width:100%;padding:0.6rem;border:1px solid #d97706;border-radius:6px;font-size:0.88rem;">`}
               </div>`;
-            }).join('');
+          }).join('');
 
         const card = document.createElement('div');
         card.id = `hitl-missing-${uid}`;
@@ -7099,6 +7099,51 @@
             await sendHITLToolResponse(null, { step_id: stepId, tool_name: toolName, scenario: 'tool_failure', decision: opt });
           });
         });
+        return;
+      }
+
+      // ── Async Agent Response Review ────────────────────────────────────────
+      if (evType === 'tool_awaiting_async_agent') {
+        const toolName = json.tool_name || json.agent_id || 'Agent';
+        const stepId = json.step?.step_id || 'unknown';
+        const agentResponse = json.agent_response || '';
+        const uid = `${stepId.replace(/[^a-zA-Z0-9]/g, '_')}-async-agent`;
+
+        // Deduplicate
+        if (document.getElementById(`hitl-async-agent-${uid}`)) {
+          log(`⚠️ HITL async-agent card for ${uid} already rendered — skipping duplicate`, 'data');
+          return;
+        }
+
+        log(`🤖 HITL async-agent response: ${toolName} — review required`, 'event');
+        const card = document.createElement('div');
+        card.id = `hitl-async-agent-${uid}`;
+        card.style.cssText = 'background:#f0f9ff;border:2px solid #2563eb;border-radius:12px;padding:1.25rem 1.5rem;margin:1rem 0;font-family:inherit;';
+
+        // Truncate display if response is very long
+        const displayResp = agentResponse.length > 2000 ? agentResponse.substring(0, 2000) + '\n...[truncated]' : agentResponse;
+        card.innerHTML = `
+          <div style="font-weight:700;font-size:1rem;color:#1e40af;margin-bottom:0.5rem;">🤖 Agent Response — ${toolName}</div>
+          <div style="font-size:0.85rem;color:#555;margin-bottom:0.75rem;">${json.message || 'Async agent execution requires user intervention to proceed.'}</div>
+          <pre style="font-size:0.78rem;color:#333;background:#fff;border:1px solid #93c5fd;border-radius:6px;padding:0.75rem;max-height:300px;overflow-y:auto;white-space:pre-wrap;word-break:break-all;margin-bottom:1rem;">${displayResp}</pre>
+          <div style="display:flex;gap:0.75rem;">
+            <button id="hitl-async-accept-${uid}" style="background:#16a34a;color:#fff;border:none;border-radius:8px;padding:0.55rem 1.25rem;font-size:0.9rem;cursor:pointer;font-weight:600;">▶ Resume</button>
+            <button id="hitl-async-reject-${uid}" style="background:#dc2626;color:#fff;border:none;border-radius:8px;padding:0.55rem 1.25rem;font-size:0.9rem;cursor:pointer;font-weight:600;">✖ Reject</button>
+          </div>`;
+        if (currentAssistantMessage) { currentAssistantMessage.appendChild(card); chatContainer.scrollTop = chatContainer.scrollHeight; }
+
+        const _sendAsyncDecision = async (decision) => {
+          card.style.opacity = '0.5'; card.style.pointerEvents = 'none';
+          await sendHITLToolResponse(null, {
+            step_id: stepId,
+            tool_name: toolName,
+            scenario: 'async_agent_polling',
+            decision: decision,
+            output: agentResponse,
+          });
+        };
+        card.querySelector(`#hitl-async-accept-${uid}`).addEventListener('click', () => _sendAsyncDecision('resume'));
+        card.querySelector(`#hitl-async-reject-${uid}`).addEventListener('click', () => _sendAsyncDecision('reject'));
         return;
       }
     }

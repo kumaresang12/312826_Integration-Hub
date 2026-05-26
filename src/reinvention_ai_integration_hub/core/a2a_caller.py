@@ -176,8 +176,9 @@ async def call_a2a_jsonrpc(
     if headers:
         request_headers.update(headers)
 
-    # A2A spec: POST to the agent's base URL root
-    url = agent_base_url.rstrip("/") + "/"
+    # POST to the agent URL — do NOT append trailing slash as some
+    # agents (e.g. O2C tasks/send) return 307 when called with trailing /
+    url = agent_base_url.rstrip("/")
 
     own_client = client is None
     if own_client:
@@ -185,7 +186,8 @@ async def call_a2a_jsonrpc(
 
     try:
         logger.info(f"[A2A-RPC] POST {url} method={method} id={rpc_id}")
-        logger.debug(f"[A2A-RPC] Payload: {json.dumps(payload, default=str)}")
+        logger.info(f"[A2A-RPC] Headers: {json.dumps(request_headers, default=str)}")
+        logger.info(f"[A2A-RPC] Body: {json.dumps(payload, default=str)}")
 
         resp = await client.post(url, json=payload, headers=request_headers)
         resp.raise_for_status()
@@ -283,6 +285,45 @@ def build_message_params(
             "role": "user",
             "messageId": message_id or f"msg-{uuid.uuid4().hex[:12]}",
             "parts": parts,
+        },
+    }
+    return params
+
+
+def build_task_params(
+    user_input: Optional[str] = None,
+    *,
+    data: Optional[Dict[str, Any]] = None,
+    task_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Build ``tasks/send`` params from user input or structured data.
+
+    The A2A ``tasks/send`` params structure is::
+
+        {
+            "id": "<task_id>",
+            "metadata": {
+                "params": { ... }
+            }
+        }
+
+    The ``metadata.params`` dict contains the agent's input fields
+    (matching its input_schema). When only ``user_input`` is provided,
+    it is placed in a ``text`` field.
+    """
+    tid = task_id or f"task-{uuid.uuid4().hex[:12]}"
+
+    if data:
+        input_params = data
+    elif user_input:
+        input_params = {"text": user_input}
+    else:
+        raise ValueError("Either user_input or data must be provided")
+
+    params: Dict[str, Any] = {
+        "id": tid,
+        "metadata": {
+            "params": input_params,
         },
     }
     return params
@@ -397,20 +438,30 @@ class A2ACaller:
         if not agent_card:
             agent_card = await self.discover(agent_base_url)
 
-        # Layer 3 — Build params
-        params = build_message_params(
-            user_input=user_input,
-            data=data,
-            message_id=message_id,
-        )
+        # Layer 3 — Build params based on method type
+        rpc_method = method or self.method
+
+        if rpc_method == "tasks/send":
+            # tasks/send uses: {"id": "<task_id>", "metadata": {"params": {...}}}
+            params = build_task_params(
+                user_input=user_input,
+                data=data,
+            )
+            log_id = params["id"]
+        else:
+            # message/send uses: {"message": {"role": "user", "parts": [...]}}
+            params = build_message_params(
+                user_input=user_input,
+                data=data,
+                message_id=message_id,
+            )
+            log_id = params["message"]["messageId"]
 
         # Layer 2 — JSON-RPC dispatch
-        rpc_method = method or self.method
         result = await self.call_rpc(agent_base_url, rpc_method, params)
 
         logger.info(
             f"[A2A-CALLER] Message sent to {agent_base_url} "
-            f"(method={rpc_method}, "
-            f"msg_id={params['message']['messageId']})"
+            f"(method={rpc_method}, id={log_id})"
         )
         return result

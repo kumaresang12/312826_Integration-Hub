@@ -3475,7 +3475,8 @@
           "token_field": "token",
           "header_name": "apitoken",
           "prefix": ""
-        }
+        },
+        "async_execution": true
       },
       "input_schema": {
         "team_id": {
