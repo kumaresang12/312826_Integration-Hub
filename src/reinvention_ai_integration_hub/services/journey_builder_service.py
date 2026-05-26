@@ -53,6 +53,7 @@ from services.conversation_intent_detector import (
     ConversationIntentDetector,
     ExecutionIntentResult,
     UnifiedIntentResult,
+    UnifiedRoutingResult,
 )
 from services.context_builder_service import (
     ContextBuilderService,
@@ -1080,121 +1081,164 @@ class JourneyBuilderService:
                     os.getenv("SKILL_SET", "nond_journey_builder"),
                 )
 
-            # ── Dynamic ask_mode routing ─────────────────────────────────
-            # Classifies whether the user's message is a journey-building
-            # request or a general/enterprise knowledge question.
+            # ── Unified Intent Routing (Single LLM Call) ─────────────────────
+            # Replaces 3 separate LLM classifiers with ONE call that decides:
+            # - general → Ask Mode (RAG)
+            # - workflow_query → Workflow Ask Mode (Temporal context)
+            # - approve/approve_and_execute/execute/modify/review → Planning actions
+            # - ppt_request/journey_status/phase_output_query → Mid-journey queries
+            # - new_journey → Start fresh
+            # - neither → Fall through to LLM streaming
             #
-            # With active workflow:  conservative — short/ambiguous messages
-            #                        default to "journey" so the workflow
-            #                        isn't disrupted.
-            # Without workflow:      determines if the user wants to BUILD
-            #                        a journey vs. ask a knowledge question
-            #                        (products, solutions, training, SOPs).
-            #
-            # When an active form is present, the classifier is even more
-            # conservative — only clear standalone questions return "general".
-            #
-            # When an active form is present, the classifier is even more
-            # conservative — only clear standalone questions return "general".
-            #
-            # Skipped when ask_mode is already set by the client OR when
-            # prompt-based routing is disabled.
+            # The unified classifier receives workflow_state + has_execution_data
+            # so it can enforce state constraints (e.g., PPT is invalid when
+            # no execution data exists).
+            _unified_routing: UnifiedRoutingResult | None = None
+
             if (
-                _prompt_routing_enabled
-                and not getattr(request, "ask_mode", False)
+                not getattr(request, "ask_mode", False)
                 and tenant_config
             ):
+                # ── Pre-fetch workflow state for unified classifier ──────────
+                _early_planning_svc = get_execution_service_client()
+                _early_wf_id = self._extract_workflow_id_from_context(
+                    request, tenant_id, request.conversation_id
+                )
+                if not _early_wf_id and getattr(request, "workflow_id", None):
+                    _early_wf_id = request.workflow_id
+                if not _early_wf_id and active_wf_id:
+                    _early_wf_id = active_wf_id
+
+                _early_wf_state: str | None = None
+                _early_has_execution_data = False
+                _early_exec_progress: str | None = None
+
+                if _early_wf_id:
+                    try:
+                        _early_state_dict = await _early_planning_svc.get_journey_state(
+                            tenant_id=tenant_id,
+                            journey_id=_early_wf_id,
+                            token=subject_token,
+                        )
+                        _early_wf_obj = _state_dict_to_workflow(
+                            _early_state_dict, journey_id=_early_wf_id
+                        )
+                        _early_wf_state = _early_wf_obj.state.value if _early_wf_obj.state else None
+
+                        # Determine if execution data exists
+                        _early_status = _early_state_dict.get("status", "").lower()
+                        _early_completed = int(_early_state_dict.get("steps_completed", 0) or 0)
+                        _early_failed = int(_early_state_dict.get("steps_failed", 0) or 0)
+                        _early_running = int(_early_state_dict.get("steps_running", 0) or 0)
+                        _early_total = int(_early_state_dict.get("total_steps", 0) or 0)
+                        _early_has_execution_data = (
+                            _early_status in ("running", "success", "failed", "paused", "cancelled")
+                            or _early_completed > 0
+                            or _early_failed > 0
+                            or _early_running > 0
+                        )
+                        if _early_has_execution_data and _early_total > 0:
+                            _early_exec_progress = (
+                                f"{_early_completed}/{_early_total} steps completed"
+                                f"{f', {_early_running} running' if _early_running else ''}"
+                                f"{f', {_early_failed} failed' if _early_failed else ''}"
+                            )
+                    except Exception as _early_err:
+                        logger.debug(
+                            "[UNIFIED_ROUTING] Early state fetch failed for %s: %s",
+                            _early_wf_id,
+                            _early_err,
+                        )
+                        # Safe default: assume APPROVED (same as existing behavior)
+                        _early_wf_state = "APPROVED"
+
                 _dynamic_has_form = self._conversation_has_context_form(
                     request.messages
                 )
-                _mid_intent = await self._detect_mid_journey_intent(
-                    request,
-                    tenant_config,
-                    has_workflow=_has_workflow,
-                    has_active_form=_dynamic_has_form,
+
+                logger.info(
+                    "\n############################################# UNIFIED ROUTING CALL ########################################\n"
+                    "  wf_id=%s  |  wf_state=%s  |  has_exec_data=%s\n"
+                    "  exec_progress=%s  |  has_form=%s\n"
+                    "#############################################################################################################",
+                    _early_wf_id,
+                    _early_wf_state,
+                    _early_has_execution_data,
+                    _early_exec_progress,
+                    _dynamic_has_form,
                 )
-                if _mid_intent == "general":
+
+                _unified_routing = (
+                    await self._intent_detector.classify_unified_intent(
+                        messages=request.messages,
+                        tenant_config=tenant_config,
+                        workflow_state=_early_wf_state,
+                        has_execution_data=_early_has_execution_data,
+                        execution_progress=_early_exec_progress,
+                        has_active_form=_dynamic_has_form,
+                    )
+                )
+
+                logger.info(
+                    "[UNIFIED_ROUTING] Result: intent=%s  |  wf_state=%s",
+                    _unified_routing.intent if _unified_routing else None,
+                    _early_wf_state,
+                )
+
+                # ── Route based on unified result ────────────────────────────
+                # "general" → ask_mode routing is ONLY active when
+                # ENABLE_PROMPT_BASED_ROUTING is true. All other intents
+                # (approve, execute, ppt_request, etc.) always apply.
+                if _unified_routing and _unified_routing.is_ask_mode:
+                    if _prompt_routing_enabled:
+                        logger.info(
+                            "[UNIFIED_ROUTING] General/knowledge question detected — routing to ask_mode"
+                        )
+                        try:
+                            request.ask_mode = True
+                        except Exception:
+                            pass
+                    else:
+                        logger.info(
+                            "[UNIFIED_ROUTING] General question detected but "
+                            "ENABLE_PROMPT_BASED_ROUTING=false — staying in journey mode"
+                        )
+                elif _unified_routing and _unified_routing.is_workflow_ask_mode:
                     logger.info(
-                        "[MID_JOURNEY_INTENT] General/knowledge question detected "
-                        "(has_workflow=%s) — routing to ask_mode",
-                        _has_workflow,
+                        "[UNIFIED_ROUTING] Workflow query detected — routing to workflow_ask_mode"
                     )
                     try:
-                        request.ask_mode = True
+                        request.workflow_ask_mode = True
+                        request.workflow_journey_id = _early_wf_id
+                        request.ask_mode = False
                     except Exception:
                         pass
 
-            # ── Auto-detect Ask Mode from Agent Mode ─────────────────────────
-            # When the frontend doesn't explicitly set ask_mode (canvas doesn't
-            # switch modes), detect if the user's prompt is a question/Q&A that
-            # should be handled by ask_mode.md rather than journey planning.
-            # Only runs when ask_mode is NOT already set, no active workflow
-            # is in progress, AND prompt-based routing is enabled.
-            if (
-                _prompt_routing_enabled
-                and not getattr(request, "ask_mode", False)
-                and not getattr(request, "workflow_ask_mode", False)
-            ):
-                _has_active_workflow = bool(
-                    self._active_temporal_workflows.get(_skey)
-                    or any(
-                        "<!-- workflow_id:" in (msg.content or "")
-                        for msg in request.messages
-                        if msg.role == "assistant"
-                    )
-                )
-                if not _has_active_workflow:
-                    try:
-                        _auto_skill = (
-                            await self._doc_processor.detect_skill_for_request(
-                                request, tenant_config
-                            )
-                        )
-                        if _auto_skill == "ask_mode":
-                            logger.info(
-                                "[SKILL_ROUTING] Auto-detected ask_mode from agent mode — switching to Ask Mode"
-                            )
-                            request.ask_mode = True
-                        elif _auto_skill:
-                            # Store the detected journey skill (ump/nond/itsm)
-                            # so inject_passthrough_prompt uses the right .md file
-                            logger.info(
-                                "[SKILL_ROUTING] Auto-detected skill '%s' from agent mode",
-                                _auto_skill,
-                            )
-                            try:
-                                request.active_skill = _auto_skill
-                            except Exception:
-                                pass
-                    except Exception as _auto_detect_err:
-                        logger.warning(
-                            "[SKILL_ROUTING] Auto-detect failed, continuing with agent mode: %s",
-                            _auto_detect_err,
-                        )
-
-            # ── Ask Mode: simple Q&A from enterprise memory ──────────────────
-            # When ask_mode=True the entire journey planning pipeline is bypassed.
-            # We retrieve context from ask-mode sources (sorted by priority),
-            # inject the ask_mode.md skill, and stream the LLM answer directly.
-            #
-            # Guard: if the conversation has a context-gathering form, use
-            # the LLM classifier with form-awareness to determine if the user
-            # is answering the form or asking a genuine general question.
-            # Runs regardless of _has_workflow — the first form response may
-            # not have a workflow_id marker yet.
-            if getattr(request, "ask_mode", False):
+            # ── Form guard: if ask_mode was set but there's an active form ────
+            # Prevent form answers from being routed to Ask Mode.
+            # The unified classifier already handles has_active_form, but if
+            # ask_mode was set by the CLIENT (not by our classifier), we need
+            # this guard to catch form answers.
+            if getattr(request, "ask_mode", False) and not _unified_routing:
                 _guard_has_form = self._conversation_has_context_form(
                     request.messages
                 )
                 if _guard_has_form:
-                    _form_intent = await self._detect_mid_journey_intent(
-                        request, tenant_config, has_workflow=True,
-                        has_active_form=True,
+                    # Client set ask_mode but there's a form — re-classify with form context
+                    _form_routing = (
+                        await self._intent_detector.classify_unified_intent(
+                            messages=request.messages,
+                            tenant_config=tenant_config,
+                            workflow_state=None,
+                            has_execution_data=False,
+                            has_active_form=True,
+                        )
                     )
-                    if _form_intent == "journey":
+                    if _form_routing and _form_routing.intent == "neither":
+                        # "neither" with active form = form answer, redirect back to journey
                         logger.info(
-                            "[ASK_MODE] Redirecting to journey builder — "
-                            "mid_journey_intent='journey' (active form detected)"
+                            "[UNIFIED_ROUTING] Redirecting to journey builder — "
+                            "form answer detected (client set ask_mode)"
                         )
                         try:
                             request.ask_mode = False
@@ -1988,13 +2032,11 @@ class JourneyBuilderService:
                         )
                         _mid_conv_wf_state = WorkflowState.APPROVED  # safe default
                 if _mid_conv_wf_id and _mid_conv_wf_state:
-                    # Generated by GitHub Copilot
-                    # Detect mid-conversation PPT requests or status queries
-                    _mid_conv_intent = (
-                        await self._intent_detector.detect_mid_conversation_intent(
-                            request, tenant_config
-                        )
-                    )
+                    # Use the unified routing result (already computed earlier)
+                    # instead of a separate detect_mid_conversation_intent call.
+                    _mid_conv_intent: str | None = None
+                    if _unified_routing and _unified_routing.is_mid_journey_query:
+                        _mid_conv_intent = _unified_routing.intent
                     if _mid_conv_intent in (
                         "ppt_request",
                         "journey_status",
@@ -2743,8 +2785,88 @@ class JourneyBuilderService:
                                 return
 
                             if _completed == _total and _total > 0:
-                                # All steps done — treat as normal PPT generation
-                                pass  # Fall through to COMPLETE handler below
+                                # All steps done — directly emit PPT or Word generation
+                                # Simple keyword check to distinguish PPT vs Word
+                                _word_indicators = {
+                                    "word", "doc", "document", "docx",
+                                    "generate word", "generate document",
+                                    "create word", "create document",
+                                    "word doc", "word document", "ms word",
+                                    "microsoft word", "make word", "make document",
+                                }
+                                _is_word = _latest_user_text in _word_indicators or any(
+                                    w in _latest_user_text for w in ("word", "docx", "document")
+                                )
+                                _gen_task = "generate_word" if _is_word else "generate_ppt"
+                                _gen_resp = "word" if _is_word else "ppt"
+                                yield _mc_emitter.thinking_started(
+                                    message="Fetching Execution Status"
+                                )
+                                # Build execution_context for frontend
+                                _ppt_exec_ctx_complete = []
+                                for _ppt_sc in _steps:
+                                    if not isinstance(_ppt_sc, dict):
+                                        continue
+                                    _ppt_sidc = (
+                                        _ppt_sc.get("step_id")
+                                        or _ppt_sc.get("id")
+                                        or ""
+                                    )
+                                    _ppt_snamec = (
+                                        _ppt_sc.get("name")
+                                        or _ppt_sc.get("step_name")
+                                        or str(_ppt_sidc)
+                                    )
+                                    _ppt_sphasec = (
+                                        _ppt_sc.get("phase")
+                                        or _ppt_sc.get("phase_name")
+                                        or "Unknown Phase"
+                                    )
+                                    _ppt_resultc = _result_by_key.get(
+                                        str(_ppt_sidc).strip().lower(), {}
+                                    ) or _result_by_key.get(
+                                        str(_ppt_snamec).strip().lower(), {}
+                                    )
+                                    _ppt_exec_ctx_complete.append(
+                                        {
+                                            "step_id": _ppt_sidc,
+                                            "step_name": _ppt_snamec,
+                                            "phase": _ppt_sphasec,
+                                            "status": _ppt_resultc.get(
+                                                "status", "pending"
+                                            ),
+                                            "output": _ppt_resultc.get("output", ""),
+                                            "error": _ppt_resultc.get("error", ""),
+                                            "duration_ms": _ppt_resultc.get(
+                                                "duration_ms"
+                                            ),
+                                        }
+                                    )
+                                _ppt_meta_complete = {
+                                    "type": "mid_journey_ppt_offer",
+                                    "action": "generate",
+                                    "format": _gen_resp,
+                                    "workflow_id": _mid_conv_wf_id,
+                                    "completed_steps": _completed_ids,
+                                    "pending_steps": _pending_ids,
+                                    "total_steps": _total,
+                                    "steps_completed": _completed,
+                                    "steps_failed": _failed,
+                                    "execution_context": _ppt_exec_ctx_complete,
+                                    "timestamp": datetime.utcnow().isoformat(),
+                                }
+                                _complete_reply = (
+                                    f"All {_total} steps have completed. "
+                                    f"Generating your {'document' if _is_word else 'presentation'} now..."
+                                )
+                                yield f"data: {json.dumps({'type': 'content', 'content': _complete_reply})}\n\n"
+                                yield f"data: {json.dumps(_ppt_meta_complete)}\n\n"
+                                yield _mc_emitter.thinking_completed(
+                                    message="Generation Started"
+                                )
+                                yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name=_gen_task, task_response=_gen_resp, total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(_complete_reply), completed_steps=_completed_ids, pending_steps=_pending_ids))}\n\n"
+                                yield "data: [DONE]\n\n"
+                                return
                             elif not _ctx_has_execution_started:
                                 _ppt_pending_reason = (
                                     "Execution has not started yet. Step results are not available, so the PPT "
@@ -2874,86 +2996,6 @@ class JourneyBuilderService:
                                 yield "data: [DONE]\n\n"
                                 return
 
-                # ── PPT / Explore responses (only after COMPLETE) ─────────────────
-                # These must NOT run at PLAN_READY or APPROVED — otherwise
-                # the LLM misclassifies plan-review answers (e.g. "nope am good")
-                # as PPT/explore responses and hijacks the approval flow.
-                if _prefetch_wf_state == WorkflowState.COMPLETE:
-                    # Detect PPT/Word/No response
-                    ppt_word_resp = await self._detect_ppt_word_response(
-                        request, tenant_config
-                    )
-                    # Also check if user typed 'ppt' or 'word' directly (case-insensitive)
-                    last_user_msg = ""
-                    for msg in reversed(request.messages):
-                        if msg.role == "user" and msg.content:
-                            last_user_msg = msg.content.strip().lower()
-                            break
-                    ppt_keywords = {
-                        "ppt",
-                        "generate ppt",
-                        "presentation",
-                        "powerpoint",
-                        "create ppt",
-                        "make ppt",
-                        "pptx",
-                        "slide",
-                        "slides",
-                        "presentation deck",
-                        "0",
-                        "generate presentation",
-                        "create presentation",
-                        "make presentation",
-                    }
-                    word_keywords = {
-                        "word",
-                        "generate word",
-                        "doc",
-                        "document",
-                        "word doc",
-                        "word document",
-                        "create word",
-                        "make word",
-                        "docx",
-                        "ms word",
-                        "microsoft word",
-                        "1",
-                        "generate document",
-                        "create document",
-                        "make document",
-                    }
-                    direct_ppt = last_user_msg in ppt_keywords
-                    direct_word = last_user_msg in word_keywords
-                    if ppt_word_resp is not None or direct_ppt or direct_word:
-                        resp = ppt_word_resp or (
-                            "ppt" if direct_ppt else ("word" if direct_word else None)
-                        )
-                        # Generated by GitHub Copilot
-                        # When journey is COMPLETE, treat partial_ppt as full PPT
-                        if resp == "partial_ppt":
-                            resp = "ppt"
-                        if resp == "ppt":
-                            task_name = "generate_ppt"
-                            yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name=task_name, task_response='ppt', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=0))}\n\n"
-                            yield "data: [DONE]\n\n"
-                            return
-                        elif resp == "word":
-                            task_name = "generate_word"
-                            yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name=task_name, task_response='word', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=0))}\n\n"
-                            yield "data: [DONE]\n\n"
-                            return
-                        else:
-                            # Restore earlier wrap-up content for 'no'/'thank you'
-                            reply = (
-                                "Understood — wrapping up here. ✅\n\n"
-                                "It's been great working through this journey with you! "
-                                "Come back any time you're ready to tackle the next one."
-                            )
-                            yield f"data: {json.dumps({'type': 'content', 'content': reply})}\n\n"
-                            yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='wrap_up', task_response=resp or ppt_word_resp, total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(reply)))}\n\n"
-                            yield "data: [DONE]\n\n"
-                            return
-
                 # ── Approval / modification request for an existing workflow ───────
                 # Only attempt approval detection when the active workflow is PLAN_READY.
                 # During THINKING, any user message (including form responses) should
@@ -3013,30 +3055,25 @@ class JourneyBuilderService:
                             _appr_lookup_err,
                         )
 
-                # Single unified LLM call replaces the old separate
-                # detect_plan_approval_intent + detect_execution_intent sequence.
+                # ── APPROVAL GATE ─────────────────────────────────────────────
+                # Uses the unified routing result (already computed early in the
+                # flow) instead of making a separate classify_intent LLM call.
                 _unified: UnifiedIntentResult | None = None
                 logger.info(
                     "\n############################################# APPROVAL GATE #############################################\n"
                     "  approval_wf_id=%s  |  approval_wf_state=%s\n"
-                    "  Will call classify_intent? %s\n"
+                    "  unified_routing_intent=%s\n"
                     "#############################################################################################################",
                     _approval_wf_id,
                     _approval_wf_state.value if _approval_wf_state else None,
-                    _approval_wf_state
-                    in (WorkflowState.PLAN_READY, WorkflowState.APPROVED),
+                    _unified_routing.intent if _unified_routing else None,
                 )
                 if _approval_wf_state in (
                     WorkflowState.PLAN_READY,
                     WorkflowState.APPROVED,
-                ):
-                    _unified = await self._classify_intent(
-                        request,
-                        tenant_config,
-                        workflow_state=(
-                            _approval_wf_state.value if _approval_wf_state else None
-                        ),
-                    )
+                ) and _unified_routing and _unified_routing.is_planning_action:
+                    # Convert unified routing result to legacy UnifiedIntentResult
+                    _unified = _unified_routing.to_unified_intent_result()
 
                 approval_intent: str | None = None
                 _approve_and_execute = False
@@ -3350,17 +3387,15 @@ class JourneyBuilderService:
                     WorkflowState.PLAN_READY,
                 ):
                     try:
-                        # Re-use unified result from the PLAN_READY block above if
-                        # available; otherwise make a single classify_intent call.
+                        # Use unified routing result (already computed early).
+                        # Convert to legacy UnifiedIntentResult for compatibility.
                         _exec_unified = (
                             _unified
                             if _unified is not None
                             else (
-                                await self._classify_intent(
-                                    request,
-                                    tenant_config,
-                                    workflow_state=_guard_wf_state.value,
-                                )
+                                _unified_routing.to_unified_intent_result()
+                                if _unified_routing
+                                else UnifiedIntentResult(intent="neither")
                             )
                         )
                         logger.info(
@@ -3815,18 +3850,12 @@ class JourneyBuilderService:
                     _last_intent = None
                     if _unified is not None:
                         _last_intent = _unified.intent
+                    elif _unified_routing is not None:
+                        # Use the unified routing result from early classification
+                        _last_intent = _unified_routing.intent
                     else:
-                        # Call classify_intent if not already called
-                        _classify_result = await self._classify_intent(
-                            request,
-                            tenant_config,
-                            workflow_state=(
-                                _fallback_guard_state.value
-                                if _fallback_guard_state
-                                else None
-                            ),
-                        )
-                        _last_intent = _classify_result.intent
+                        # No classification available — safe default
+                        _last_intent = "neither"
                     # If the last intent is 'review', do not block LLM
                     # Also allow through when the assistant's last message
                     # asked a question — the user is likely providing

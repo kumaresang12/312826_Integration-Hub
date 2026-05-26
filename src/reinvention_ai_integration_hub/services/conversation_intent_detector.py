@@ -102,6 +102,103 @@ class UnifiedIntentResult:
         )
 
 
+@dataclass
+class UnifiedRoutingResult:
+    """Result of the single unified LLM routing classifier.
+
+    Replaces 3 separate LLM calls (_detect_mid_journey_intent,
+    detect_mid_conversation_intent, classify_intent) with one decision.
+    """
+
+    intent: str
+    phases: list[str] = field(default_factory=list)
+    step_ids: list[str] = field(default_factory=list)
+
+    VALID_INTENTS = {
+        # Routing intents (from _detect_mid_journey_intent)
+        "general",           # route to Ask Mode (RAG)
+        "workflow_query",    # route to Workflow Ask Mode (Temporal context)
+        # Planning intents (from classify_intent)
+        "approve",           # approve the plan (PLAN_READY only)
+        "approve_and_execute",  # approve + execute (PLAN_READY only)
+        "execute",           # execute already-approved plan (APPROVED only)
+        "modify",            # change the plan (PLAN_READY/APPROVED)
+        "review",            # review/inspect plan details (PLAN_READY/APPROVED)
+        "new_journey",       # start a brand new journey
+        # Mid-journey intents (from detect_mid_conversation_intent)
+        "ppt_request",       # generate PPT mid-journey (only if execution data exists)
+        "journey_status",    # check execution status (only if execution data exists)
+        "phase_output_query",  # ask about phase/step results (only if execution data exists)
+        # Fallback
+        "neither",           # unclear — fall through to LLM streaming
+    }
+
+    @property
+    def is_ask_mode(self) -> bool:
+        return self.intent == "general"
+
+    @property
+    def is_workflow_ask_mode(self) -> bool:
+        return self.intent == "workflow_query"
+
+    @property
+    def is_approve(self) -> bool:
+        return self.intent in ("approve", "approve_and_execute")
+
+    @property
+    def is_execute(self) -> bool:
+        return self.intent in ("execute", "approve_and_execute")
+
+    @property
+    def is_modify(self) -> bool:
+        return self.intent == "modify"
+
+    @property
+    def is_review(self) -> bool:
+        return self.intent == "review"
+
+    @property
+    def is_new_journey(self) -> bool:
+        return self.intent == "new_journey"
+
+    @property
+    def is_ppt_request(self) -> bool:
+        return self.intent == "ppt_request"
+
+    @property
+    def is_journey_status(self) -> bool:
+        return self.intent == "journey_status"
+
+    @property
+    def is_phase_output_query(self) -> bool:
+        return self.intent == "phase_output_query"
+
+    @property
+    def is_mid_journey_query(self) -> bool:
+        return self.intent in ("ppt_request", "journey_status", "phase_output_query")
+
+    @property
+    def is_planning_action(self) -> bool:
+        return self.intent in (
+            "approve", "approve_and_execute", "execute", "modify", "review"
+        )
+
+    def to_unified_intent_result(self) -> "UnifiedIntentResult":
+        """Convert to legacy UnifiedIntentResult for backward compatibility."""
+        return UnifiedIntentResult(
+            intent=self.intent if self.intent in UnifiedIntentResult.VALID_INTENTS else "neither",
+            phases=self.phases,
+            step_ids=self.step_ids,
+        )
+
+    def to_execution_result(self) -> "ExecutionIntentResult":
+        return ExecutionIntentResult(
+            should_execute=self.is_execute,
+            phases=self.phases,
+            step_ids=self.step_ids,
+        )
+
+
 def _extract_last_n_messages(
     messages: list[ChatMessage], n: int = _MAX_CONTEXT_MESSAGES
 ) -> list[dict]:
@@ -1100,3 +1197,363 @@ class ConversationIntentDetector:
             request, tenant_config, workflow_state="APPROVED"
         )
         return result.to_execution_result()
+
+    # ── Unified Routing Classifier ─────────────────────────────────────────
+
+    async def classify_unified_intent(
+        self,
+        messages: list[ChatMessage],
+        tenant_config,
+        workflow_state: str | None = None,
+        has_execution_data: bool = False,
+        execution_progress: str | None = None,
+        has_active_form: bool = False,
+    ) -> UnifiedRoutingResult:
+        """Single LLM call that replaces 3 separate classifiers.
+
+        Combines the logic of:
+        - _detect_mid_journey_intent (journey vs general routing)
+        - detect_mid_conversation_intent (ppt_request, journey_status, phase_output_query)
+        - classify_intent (approve, execute, modify, review, new_journey)
+
+        The LLM receives workflow state + execution context so it can make
+        state-aware decisions. Explicit constraints in the prompt prevent
+        invalid intents for the current state.
+
+        Args:
+            messages: Full conversation messages (last 5 used for context).
+            tenant_config: Tenant configuration for LLM access.
+            workflow_state: Current workflow state (PLAN_READY, APPROVED, COMPLETE, etc.) or None.
+            has_execution_data: Whether execution has started (steps running/completed).
+            execution_progress: Human-readable progress string (e.g., "3/10 steps completed").
+            has_active_form: Whether a context-gathering form is active in conversation.
+
+        Returns:
+            UnifiedRoutingResult with intent from the combined intent space.
+        """
+        if not messages:
+            return UnifiedRoutingResult(intent="neither")
+
+        if not tenant_config:
+            logger.warning(
+                "[UNIFIED_ROUTING] No tenant_config — returning 'neither' as safe default"
+            )
+            return UnifiedRoutingResult(intent="neither")
+
+        # Extract the last user message for logging
+        last_user_msg = ""
+        for msg in reversed(messages):
+            if msg.role == "user" and msg.content:
+                last_user_msg = msg.content.strip()
+                break
+
+        if not last_user_msg:
+            return UnifiedRoutingResult(intent="neither")
+
+        logger.info(
+            "\n############################################# UNIFIED_ROUTING START #############################################\n"
+            "  user_message   = '%s'\n"
+            "  workflow_state  = %s\n"
+            "  has_execution   = %s\n"
+            "  exec_progress   = %s\n"
+            "  has_active_form = %s\n"
+            "#############################################################################################################",
+            last_user_msg[:100],
+            workflow_state,
+            has_execution_data,
+            execution_progress,
+            has_active_form,
+        )
+
+        # ── Build state constraints ────────────────────────────────────────
+        state_constraints = self._build_unified_state_constraints(
+            workflow_state=workflow_state,
+            has_execution_data=has_execution_data,
+            execution_progress=execution_progress,
+            has_active_form=has_active_form,
+        )
+
+        system_prompt = self._build_unified_system_prompt(state_constraints)
+
+        valid_intents = UnifiedRoutingResult.VALID_INTENTS
+
+        try:
+            parsed = await self._llm_classify(
+                messages, system_prompt, tenant_config, valid_intents
+            )
+            if parsed:
+                intent = parsed.get("intent", "neither")
+                phases = [str(p) for p in (parsed.get("phases") or [])]
+                step_ids = [str(s) for s in (parsed.get("step_ids") or [])]
+
+                # Validate intent against current state constraints
+                intent = self._validate_intent_for_state(
+                    intent, workflow_state, has_execution_data
+                )
+
+                logger.info(
+                    "\n############################################# UNIFIED_ROUTING RESULT ########################################\n"
+                    "  intent          = %s\n"
+                    "  workflow_state   = %s\n"
+                    "  phases           = %r\n"
+                    "  step_ids         = %r\n"
+                    "#############################################################################################################",
+                    intent,
+                    workflow_state,
+                    phases,
+                    step_ids,
+                )
+                return UnifiedRoutingResult(
+                    intent=intent, phases=phases, step_ids=step_ids
+                )
+        except Exception as e:
+            logger.error("[UNIFIED_ROUTING] LLM classification failed: %s", e)
+
+        logger.warning(
+            "[UNIFIED_ROUTING] Returning 'neither' as safe fallback  |  state=%s",
+            workflow_state,
+        )
+        return UnifiedRoutingResult(intent="neither")
+
+    def _build_unified_state_constraints(
+        self,
+        workflow_state: str | None,
+        has_execution_data: bool,
+        execution_progress: str | None,
+        has_active_form: bool,
+    ) -> str:
+        """Build state-specific constraint block for the unified prompt."""
+        lines = []
+
+        # Current state description
+        if not workflow_state:
+            lines.append("CURRENT STATE: No active workflow exists.")
+            lines.append("VALID INTENTS: general, new_journey, neither")
+            lines.append(
+                "INVALID INTENTS: approve, approve_and_execute, execute, modify, "
+                "review, ppt_request, journey_status, phase_output_query, workflow_query"
+            )
+            lines.append(
+                "RULE: The user either wants to ask a general question OR start a new journey."
+            )
+        elif workflow_state == "PLAN_READY":
+            lines.append(
+                "CURRENT STATE: A plan has been generated and is awaiting user review/approval. "
+                "Execution has NOT started."
+            )
+            lines.append(
+                "VALID INTENTS: approve, approve_and_execute, modify, review, "
+                "new_journey, general, neither"
+            )
+            lines.append(
+                "INVALID INTENTS: execute, ppt_request, journey_status, phase_output_query, workflow_query"
+            )
+            lines.append(
+                "RULES:\n"
+                "- If user agrees/approves the plan without asking to run → 'approve'\n"
+                "- If user agrees AND wants to run it now (proceed, go ahead, execute, run it) → 'approve_and_execute'\n"
+                "- If user wants to change/add/remove steps → 'modify'\n"
+                "- If user wants to see details or walk through steps → 'review'\n"
+                "- If user describes a completely new project/goal → 'new_journey'\n"
+                "- If user asks a knowledge question unrelated to the plan → 'general'\n"
+                "- PPT/status intents are FORBIDDEN — execution has not started, no data exists"
+            )
+            if has_active_form:
+                lines.append(
+                    "\nFORM CONTEXT: A context-gathering form is active. "
+                    "If the user's message looks like a form answer (short text, "
+                    "option selection, value entry), treat it as part of the journey "
+                    "building flow → 'neither' (let it fall through to the form handler)."
+                )
+        elif workflow_state == "APPROVED":
+            lines.append(
+                "CURRENT STATE: The plan is approved and ready for execution."
+            )
+            if has_execution_data:
+                lines.append(
+                    f"Execution is IN PROGRESS. {execution_progress or ''}"
+                )
+                lines.append(
+                    "VALID INTENTS: execute, modify, review, new_journey, general, "
+                    "ppt_request, journey_status, phase_output_query, neither"
+                )
+                lines.append("INVALID INTENTS: approve, approve_and_execute, workflow_query")
+                lines.append(
+                    "RULES:\n"
+                    "- If user asks for PPT/presentation generation → 'ppt_request'\n"
+                    "- If user asks about current status/progress → 'journey_status'\n"
+                    "- If user asks about output/results of a specific phase or step → 'phase_output_query'\n"
+                    "- If user says execute/run/go/proceed → 'execute'\n"
+                    "- If user wants to change the plan → 'modify'\n"
+                    "- If user asks a general knowledge question → 'general'"
+                )
+            else:
+                lines.append("Execution has NOT started yet.")
+                lines.append(
+                    "VALID INTENTS: execute, modify, review, new_journey, general, neither"
+                )
+                lines.append(
+                    "INVALID INTENTS: approve, approve_and_execute, ppt_request, "
+                    "journey_status, phase_output_query, workflow_query"
+                )
+                lines.append(
+                    "RULES:\n"
+                    "- If user says execute/run/go/proceed/yes → 'execute'\n"
+                    "- If user says no/nope/no changes/nothing/I'm good (declining amendments) → 'execute' "
+                    "(they have no amendments, so proceed with execution)\n"
+                    "- If user wants to change the plan → 'modify'\n"
+                    "- If user wants to review/inspect → 'review'\n"
+                    "- If user asks for PPT → DO NOT use 'ppt_request'. No execution data exists. "
+                    "Return 'neither' and the system will inform the user.\n"
+                    "- If user asks a general knowledge question → 'general'"
+                )
+            if has_active_form:
+                lines.append(
+                    "\nFORM CONTEXT: A context-gathering form is active. "
+                    "Short form-like answers should be 'neither' (form handler will process them)."
+                )
+        elif workflow_state == "COMPLETE":
+            lines.append(
+                "CURRENT STATE: The workflow execution is COMPLETE."
+            )
+            if execution_progress:
+                lines.append(f"Execution summary: {execution_progress}")
+            lines.append(
+                "VALID INTENTS: general, workflow_query, ppt_request, "
+                "journey_status, phase_output_query, new_journey, neither"
+            )
+            lines.append(
+                "INVALID INTENTS: approve, approve_and_execute, execute, modify, review"
+            )
+            lines.append(
+                "RULES:\n"
+                "- If user asks about execution results, what happened, outputs → 'workflow_query'\n"
+                "- If user asks for PPT/presentation → 'ppt_request'\n"
+                "- If user asks about status/progress → 'journey_status'\n"
+                "- If user asks about a specific phase/step output → 'phase_output_query'\n"
+                "- If user asks a general knowledge question unrelated to the execution → 'general'\n"
+                "- If user wants to start a new project/journey → 'new_journey'\n"
+                "- If user says hello/greeting → 'general'"
+            )
+        else:
+            # Unknown/other state (PAUSED, LIVE, THINKING, etc.)
+            lines.append(f"CURRENT STATE: Workflow is in {workflow_state} state.")
+            if has_execution_data:
+                lines.append(
+                    f"Execution data available. {execution_progress or ''}"
+                )
+                lines.append(
+                    "VALID INTENTS: general, workflow_query, ppt_request, "
+                    "journey_status, phase_output_query, new_journey, neither"
+                )
+            else:
+                lines.append(
+                    "VALID INTENTS: general, new_journey, neither"
+                )
+            lines.append(
+                "INVALID INTENTS: approve, approve_and_execute, execute, modify, review"
+            )
+
+        return "\n".join(lines)
+
+    def _build_unified_system_prompt(self, state_constraints: str) -> str:
+        """Build the full system prompt for the unified classifier."""
+        return (
+            "You are a SINGLE unified intent classifier for a journey/workflow planning and execution system.\n"
+            "You will receive the recent conversation as [User] and [Assistant] messages.\n"
+            "Analyse the full conversation context — especially the assistant's last question —\n"
+            "to understand the user's LATEST message intent.\n\n"
+            "Reply with ONLY a compact JSON object — no extra text, no markdown fences.\n\n"
+            "JSON schema:\n"
+            '{"intent": "<value>", "phases": [], "step_ids": []}\n\n'
+            "IMPORTANT RULES:\n"
+            "- Focus on the USER'S INTENT, not exact spelling. Users often make typos.\n"
+            "- Interpret misspellings like 'exeute', 'excute', 'exicute' as 'execute'.\n"
+            "- Understand negation: 'no changes needed' after approval prompt means they want to proceed.\n"
+            "- Use the conversation context to understand what the assistant last asked.\n"
+            "- RESPECT STATE CONSTRAINTS — never return an intent marked as INVALID.\n\n"
+            "INTENT DEFINITIONS:\n\n"
+            '"general" — user is asking a knowledge question unrelated to the current workflow.\n'
+            '    Examples: "what is cloud migration?", "tell me about microservices", "hello", greetings\n\n'
+            '"workflow_query" — user is asking about results/outputs/details of a COMPLETED workflow execution.\n'
+            '    Examples: "what was the output of phase 1?", "summarize the execution", "what errors occurred?"\n\n'
+            '"approve" — user approves/agrees with the plan but is NOT explicitly asking to run it.\n'
+            '    Examples: "looks good", "approved", "lgtm", "I agree", "that works"\n\n'
+            '"approve_and_execute" — user approves AND wants to run it right now.\n'
+            '    Examples: "execute", "run it", "let\'s go", "ship it", "proceed", "go ahead", "yes"\n\n'
+            '"execute" — user wants to run an already-approved workflow.\n'
+            '    Examples: "execute", "run", "go", "start", "yes", "do it"\n\n'
+            '"modify" — user wants to change the existing plan.\n'
+            '    Examples: "add a step", "remove phase 3", "change the order", "update the plan"\n\n'
+            '"review" — user wants to review, inspect, or see details of the plan.\n'
+            '    Examples: "review", "show me step 3", "walk me through", "step by step"\n\n'
+            '"new_journey" — user is describing a brand new goal/project, NOT acting on current plan.\n'
+            '    Examples: "I want to build a new e-commerce platform", "help me create a mobile app"\n\n'
+            '"ppt_request" — user wants to generate a PPT/presentation from execution data.\n'
+            '    Examples: "generate ppt", "create presentation", "can you make a ppt?"\n\n'
+            '"journey_status" — user is asking about current execution progress/status.\n'
+            '    Examples: "what\'s the status?", "how far along?", "which steps completed?"\n\n'
+            '"phase_output_query" — user asks about output/results of a specific phase or step.\n'
+            '    Examples: "what was the output of phase 1?", "show me step 3 results"\n\n'
+            '"neither" — unclear intent, form answer, or does not match any above.\n\n'
+            "─── STATE CONSTRAINTS (CRITICAL — MUST FOLLOW) ───\n\n"
+            f"{state_constraints}\n\n"
+            '─── ADDITIONAL RULES ───\n\n'
+            'Populate "phases" and "step_ids" ONLY when intent involves execution '
+            "and the user specified particular phases or steps. Otherwise leave as empty arrays.\n\n"
+            "If the user expresses positive agreement or an instruction "
+            "to proceed — even casually — choose the most action-oriented valid intent "
+            "(approve_and_execute over approve, execute over neither).\n"
+        )
+
+    @staticmethod
+    def _validate_intent_for_state(
+        intent: str,
+        workflow_state: str | None,
+        has_execution_data: bool,
+    ) -> str:
+        """Post-validation: ensure LLM didn't return an invalid intent for the state.
+
+        If the intent is invalid for the current state, falls back to 'neither'.
+        """
+        if not workflow_state:
+            # No workflow — only general, new_journey, neither are valid
+            if intent not in ("general", "new_journey", "neither"):
+                logger.warning(
+                    "[UNIFIED_ROUTING] LLM returned '%s' but no workflow exists — forcing 'neither'",
+                    intent,
+                )
+                return "neither"
+        elif workflow_state == "PLAN_READY":
+            # No execution intents allowed
+            if intent in ("execute", "ppt_request", "journey_status", "phase_output_query", "workflow_query"):
+                logger.warning(
+                    "[UNIFIED_ROUTING] LLM returned '%s' but state=PLAN_READY — forcing 'neither'",
+                    intent,
+                )
+                return "neither"
+        elif workflow_state == "APPROVED" and not has_execution_data:
+            # No execution-query intents if execution hasn't started
+            if intent in ("ppt_request", "journey_status", "phase_output_query", "workflow_query"):
+                logger.warning(
+                    "[UNIFIED_ROUTING] LLM returned '%s' but no execution data — forcing 'neither'",
+                    intent,
+                )
+                return "neither"
+            # No approve intents — already approved
+            if intent in ("approve", "approve_and_execute"):
+                logger.warning(
+                    "[UNIFIED_ROUTING] LLM returned '%s' but state=APPROVED — forcing 'execute'",
+                    intent,
+                )
+                return "execute"
+        elif workflow_state == "COMPLETE":
+            # No planning intents for completed workflow
+            if intent in ("approve", "approve_and_execute", "execute", "modify", "review"):
+                logger.warning(
+                    "[UNIFIED_ROUTING] LLM returned '%s' but state=COMPLETE — forcing 'workflow_query'",
+                    intent,
+                )
+                return "workflow_query"
+
+        return intent
