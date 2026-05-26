@@ -29,13 +29,42 @@ sys.path.insert(
 # Alembic Config object
 config = context.config
 
-# Set sqlalchemy.url from environment variable
-database_url = os.environ.get("DATABASE_URL")
-if not database_url:
-    raise RuntimeError(
-        "DATABASE_URL environment variable is required for Alembic migrations"
+
+# Robust DB URL resolution: prefer DB_URL, else build from DB_USER, DB_PASSWORD, DB_HOST, DB_PORT, DB_NAME
+from urllib.parse import quote_plus
+
+def _resolve_db_url() -> str:
+    explicit_url = os.getenv("DB_URL")
+    if explicit_url:
+        return explicit_url
+    db_user = os.getenv("DB_USER")
+    db_password = os.getenv("DB_PASSWORD")
+    db_host = os.getenv("DB_HOST")
+    db_port = os.getenv("DB_PORT")
+    db_name = os.getenv("DB_NAME")
+    missing = [
+        name for name, val in [
+            ("DB_USER", db_user),
+            ("DB_PASSWORD", db_password),
+            ("DB_HOST", db_host),
+            ("DB_PORT", db_port),
+            ("DB_NAME", db_name),
+        ] if not val
+    ]
+    if missing:
+        raise RuntimeError(
+            "Alembic cannot determine the database URL. "
+            "Either set DB_URL or provide all of: DB_USER, DB_PASSWORD, "
+            f"DB_HOST, DB_PORT, DB_NAME. Missing: {', '.join(missing)}"
+        )
+    encoded_password = quote_plus(db_password)
+    return (
+        f"postgresql+psycopg2://{db_user}:{encoded_password}"
+        f"@{db_host}:{db_port}/{db_name}"
     )
-config.set_main_option("sqlalchemy.url", database_url)
+
+_db_url = _resolve_db_url()
+config.set_main_option("sqlalchemy.url", _db_url)
 
 # Logging configuration
 if config.config_file_name is not None:
@@ -47,37 +76,29 @@ from reinvention_ai_integration_hub.tenantconfig.database import Base  # noqa: E
 target_metadata = Base.metadata
 
 
-def run_migrations_offline() -> None:
-    """Run migrations in 'offline' mode.
 
-    Generates SQL scripts without connecting to the database.
-    """
-    url = config.get_main_option("sqlalchemy.url")
+def run_migrations_offline() -> None:
+    """Run migrations in 'offline' mode (emit SQL without a live connection)."""
     context.configure(
-        url=url,
+        url=_db_url,
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
     )
-
     with context.begin_transaction():
         context.run_migrations()
 
 
+
 def run_migrations_online() -> None:
-    """Run migrations in 'online' mode.
-
-    Connects to the database and applies migrations within a transaction.
-    """
-    connectable = engine_from_config(
-        config.get_section(config.config_ini_section, {}),
-        prefix="sqlalchemy.",
-        poolclass=pool.NullPool,
-    )
-
+    """Run migrations in 'online' mode (with a live database connection)."""
+    from sqlalchemy import create_engine
+    connectable = create_engine(_db_url, poolclass=pool.NullPool)
     with connectable.connect() as connection:
-        context.configure(connection=connection, target_metadata=target_metadata)
-
+        context.configure(
+            connection=connection,
+            target_metadata=target_metadata,
+        )
         with context.begin_transaction():
             context.run_migrations()
 
