@@ -36,6 +36,9 @@ from helpers.claude_skill_loader import (
 from helpers.event_builder import EventBuilder, TaskResponse, TaskType
 from helpers.metadata_builder import MetadataBuilder
 from helpers.stream_response_builder import StreamResponseBuilder, summarize_thinking
+from utils.control_team_event_emitter import (
+    emit_control_team_event,
+)
 from models.chat_completion import (
     AgenticState,
     ChatCompletionRequest,
@@ -3595,7 +3598,26 @@ class JourneyBuilderService:
                                     execution_failed = True
 
                                 # Emit stream_lifecycle completion event
-                                yield f"data: {json.dumps({'type': 'event', 'eventName': 'stream_lifecycle', 'eventStatus': 'completed', 'eventMessage': 'Execution stream ended', 'task_name': 'execution', 'task_response': 'EXECUTOR', 'is_task_complete': not execution_failed, 'journey_status': 'failed' if execution_failed else 'success', 'steps_completed': execution_counts['steps_completed'], 'steps_failed': execution_counts['steps_failed'], 'steps_skipped': execution_counts['steps_skipped'], 'total_steps': execution_counts['total_steps'], 'total_time_ms': int((_exec_time.time() - _exec_start) * 1000), 'total_chunks': 0, 'total_characters': 0, 'timestamp': datetime.utcnow().isoformat()})}\n\n"
+                                _stream_end_event = {
+                                    'type': 'event',
+                                    'eventName': 'stream_lifecycle',
+                                    'eventStatus': 'completed',
+                                    'eventMessage': 'Execution stream ended',
+                                    'task_name': 'execution',
+                                    'task_response': 'EXECUTOR',
+                                    'is_task_complete': not execution_failed,
+                                    'journey_status': 'failed' if execution_failed else 'success',
+                                    'steps_completed': execution_counts['steps_completed'],
+                                    'steps_failed': execution_counts['steps_failed'],
+                                    'steps_skipped': execution_counts['steps_skipped'],
+                                    'total_steps': execution_counts['total_steps'],
+                                    'total_time_ms': int((_exec_time.time() - _exec_start) * 1000),
+                                    'total_chunks': 0,
+                                    'total_characters': 0,
+                                    'timestamp': datetime.utcnow().isoformat(),
+                                }
+                                emit_control_team_event(_stream_end_event)
+                                yield f"data: {json.dumps(_stream_end_event)}\n\n"
 
                                 if execution_failed:
                                     yield _exec_emitter.executing_completed(
@@ -5768,7 +5790,26 @@ class JourneyBuilderService:
                 logger.error("Execution stream failed: %s", _exec_err, exc_info=True)
                 execution_failed = True
 
-            yield f"data: {json.dumps({'type': 'event', 'eventName': 'stream_lifecycle', 'eventStatus': 'completed', 'eventMessage': 'Execution stream ended', 'task_name': 'execution', 'task_response': 'EXECUTOR', 'is_task_complete': not execution_failed, 'journey_status': 'failed' if execution_failed else 'success', 'steps_completed': execution_counts['steps_completed'], 'steps_failed': execution_counts['steps_failed'], 'steps_skipped': execution_counts['steps_skipped'], 'total_steps': execution_counts['total_steps'], 'total_time_ms': int((_exec_time.time() - _exec_start) * 1000), 'total_chunks': 0, 'total_characters': 0, 'timestamp': datetime.utcnow().isoformat()})}\n\n"
+            _stream_end_event = {
+                'type': 'event',
+                'eventName': 'stream_lifecycle',
+                'eventStatus': 'completed',
+                'eventMessage': 'Execution stream ended',
+                'task_name': 'execution',
+                'task_response': 'EXECUTOR',
+                'is_task_complete': not execution_failed,
+                'journey_status': 'failed' if execution_failed else 'success',
+                'steps_completed': execution_counts['steps_completed'],
+                'steps_failed': execution_counts['steps_failed'],
+                'steps_skipped': execution_counts['steps_skipped'],
+                'total_steps': execution_counts['total_steps'],
+                'total_time_ms': int((_exec_time.time() - _exec_start) * 1000),
+                'total_chunks': 0,
+                'total_characters': 0,
+                'timestamp': datetime.utcnow().isoformat(),
+            }
+            emit_control_team_event(_stream_end_event)
+            yield f"data: {json.dumps(_stream_end_event)}\n\n"
 
             if execution_failed:
                 yield _exec_emitter.executing_completed(

@@ -21,9 +21,10 @@ Usage in an endpoint::
 """
 
 import logging
+from importlib import import_module
 from dataclasses import dataclass, field
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from .keycloak import (
@@ -76,7 +77,36 @@ def _extract_realm(payload: dict) -> str:
 _bearer_optional = HTTPBearer(auto_error=False)
 
 
+def _load_hub_emitter_modules() -> list[object]:
+    """Load all known emitter module aliases so context is seeded in each instance."""
+    modules: list[object] = []
+    for module_name in (
+        "utils.control_team_event_emitter",
+        "reinvention_ai_integration_hub.utils.control_team_event_emitter",
+    ):
+        try:
+            modules.append(import_module(module_name))
+        except Exception:
+            continue
+    return modules
+
+
+def _seed_hub_event_context(*, token: str, request: Request, payload: dict) -> None:
+    """Seed request-scoped hub event context so downstream emitters inherit JWT token."""
+    try:
+        modules = _load_hub_emitter_modules()
+        if not modules:
+            raise RuntimeError("No control_team_event_emitter module could be imported")
+
+        for module in modules:
+            module.set_event_jwt_token(token)
+            module.remember_event_jwt_context(jwt_token=token)
+    except Exception:
+        logger.warning("[AUTH] Hub event context seeding failed", exc_info=True)
+
+
 def get_token_claims(
+    request: Request,
     credentials: HTTPAuthorizationCredentials | None = Depends(
         _bearer if KEYCLOAK_ENABLED else _bearer_optional
     ),
@@ -181,4 +211,5 @@ def get_token_claims(
         realm_id,
         user_id,
     )
+    _seed_hub_event_context(token=token, request=request, payload=payload)
     return TokenClaims(realm_id=realm_id, user_id=user_id, token_str=token, raw=payload)

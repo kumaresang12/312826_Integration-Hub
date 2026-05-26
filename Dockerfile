@@ -4,6 +4,10 @@ FROM python:3.13-slim
 # Set work directory
 WORKDIR /app
 
+# Install event-library
+COPY event-library /event-library
+RUN pip install --no-cache-dir /event-library
+
 # Install system dependencies
 RUN apt-get update && apt-get install -y \
     build-essential \
