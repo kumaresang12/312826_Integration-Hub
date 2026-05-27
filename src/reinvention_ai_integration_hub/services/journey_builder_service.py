@@ -1081,9 +1081,47 @@ class JourneyBuilderService:
                     os.getenv("SKILL_SET", "nond_journey_builder"),
                 )
 
+            # ── Ask Mode Routing (dedicated LLM call — runs FIRST) ────────────
+            # Determines if the user is asking a general knowledge question
+            # vs building a journey. If "general" → sets ask_mode=True and
+            # skips the unified classifier entirely (no need to classify
+            # planning/ppt intents for a general question).
+            # Gated by ENABLE_PROMPT_BASED_ROUTING. This will be migrated to
+            # a separate service in the future.
+            if (
+                _prompt_routing_enabled
+                and not getattr(request, "ask_mode", False)
+                and tenant_config
+            ):
+                _has_wf_for_intent = bool(
+                    self._extract_workflow_id_from_context(
+                        request, tenant_id, request.conversation_id
+                    )
+                    or getattr(request, "workflow_id", None)
+                    or active_wf_id
+                )
+                _has_form_for_intent = self._conversation_has_context_form(
+                    request.messages
+                )
+                _mid_intent_result = await self._detect_mid_journey_intent(
+                    request,
+                    tenant_config,
+                    has_workflow=_has_wf_for_intent,
+                    has_active_form=_has_form_for_intent,
+                )
+                if _mid_intent_result == "general":
+                    logger.info(
+                        "[MID_JOURNEY_INTENT] General question detected — routing to ask_mode"
+                    )
+                    try:
+                        request.ask_mode = True
+                    except Exception:
+                        pass
+
             # ── Unified Intent Routing (Single LLM Call) ─────────────────────
+            # Handles planning/mid-journey intents. Skipped if ask_mode is
+            # already set (general questions don't need planning classification).
             # Replaces 3 separate LLM classifiers with ONE call that decides:
-            # - general → Ask Mode (RAG)
             # - workflow_query → Workflow Ask Mode (Temporal context)
             # - approve/approve_and_execute/execute/modify/review → Planning actions
             # - ppt_request/journey_status/phase_output_query → Mid-journey queries
@@ -1186,24 +1224,11 @@ class JourneyBuilderService:
                 )
 
                 # ── Route based on unified result ────────────────────────────
-                # "general" → ask_mode routing is ONLY active when
-                # ENABLE_PROMPT_BASED_ROUTING is true. All other intents
-                # (approve, execute, ppt_request, etc.) always apply.
-                if _unified_routing and _unified_routing.is_ask_mode:
-                    if _prompt_routing_enabled:
-                        logger.info(
-                            "[UNIFIED_ROUTING] General/knowledge question detected — routing to ask_mode"
-                        )
-                        try:
-                            request.ask_mode = True
-                        except Exception:
-                            pass
-                    else:
-                        logger.info(
-                            "[UNIFIED_ROUTING] General question detected but "
-                            "ENABLE_PROMPT_BASED_ROUTING=false — staying in journey mode"
-                        )
-                elif _unified_routing and _unified_routing.is_workflow_ask_mode:
+                # The unified classifier handles planning/mid-journey intents.
+                # "general" → ask_mode is handled BEFORE this block via
+                # _detect_mid_journey_intent (will be moved to a separate
+                # service later).
+                if _unified_routing and _unified_routing.is_workflow_ask_mode:
                     logger.info(
                         "[UNIFIED_ROUTING] Workflow query detected — routing to workflow_ask_mode"
                     )
