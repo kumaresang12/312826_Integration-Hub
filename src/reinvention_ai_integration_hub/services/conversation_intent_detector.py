@@ -341,6 +341,17 @@ class ConversationIntentDetector:
             "get the ppt", "get a ppt", "show me the ppt",
             "want a ppt", "want the ppt", "want a presentation",
             "need a ppt", "need the ppt", "need a presentation",
+            # Word document keywords
+            "generate word", "create word", "make word",
+            "generate document", "create document", "make document",
+            "generate a word document", "create a word document",
+            "generate word doc", "create word doc", "make word doc",
+            "can you generate word", "can you generate a document",
+            "word document", "word doc", "generate doc", "create doc",
+            "need a word document", "need a document", "want a document",
+            "make a document", "build a document", "get a document",
+            "generate the document", "create the document",
+            "ms word", "microsoft word", "docx",
         }
         _STATUS_KEYWORDS = {
             "what's the status", "whats the status", "journey status",
@@ -410,7 +421,7 @@ class ConversationIntentDetector:
 
         # LLM fallback for nuanced phrasing
         system_prompt = (
-            "You are classifying whether the user is asking for a PPT/presentation "
+            "You are classifying whether the user is asking for a PPT/presentation/Word document "
             "generation, asking about the current journey execution status, or asking "
             "about the output/results of a specific phase or step.\n"
             "You will receive the recent conversation as [User] and [Assistant] messages.\n"
@@ -422,9 +433,10 @@ class ConversationIntentDetector:
             '    Examples: "what was the output of phase 1?", "show me the results of the Discovery phase", '
             '"what did step 3 produce?", "tell me about the output of phase 2", '
             '"summarize the results of phase 1", "what happened in step 2?"\n'
-            '"ppt_request" — user wants to generate a PPT or presentation NOW (mid-journey or post-journey).\n'
+            '"ppt_request" — user wants to generate a PPT/presentation or Word document NOW (mid-journey or post-journey).\n'
             '    Examples: "can you generate the ppt now?", "give me a partial ppt", '
-            '"make a presentation of what we have so far"\n'
+            '"make a presentation of what we have so far", "generate word document", '
+            '"create a document", "can you make a word doc?"\n'
             '"journey_status" — user is asking about the current progress or status of their journey.\n'
             '    Examples: "what\'s the status?", "how far along is my journey?", '
             '"which steps have completed?", "what step are we on?"\n'
@@ -1328,13 +1340,15 @@ class ConversationIntentDetector:
         # Current state description
         if not workflow_state:
             lines.append("CURRENT STATE: No active workflow exists.")
-            lines.append("VALID INTENTS: general, new_journey, neither")
+            lines.append("VALID INTENTS: general, new_journey, ppt_request, neither")
             lines.append(
                 "INVALID INTENTS: approve, approve_and_execute, execute, modify, "
-                "review, ppt_request, journey_status, phase_output_query, workflow_query"
+                "review, journey_status, phase_output_query, workflow_query"
             )
             lines.append(
-                "RULE: The user either wants to ask a general question OR start a new journey."
+                "RULES:\n"
+                "- If user asks for PPT/presentation/Word document generation → 'ppt_request'\n"
+                "- Otherwise the user either wants to ask a general question OR start a new journey."
             )
         elif workflow_state == "PLAN_READY":
             lines.append(
@@ -1343,10 +1357,10 @@ class ConversationIntentDetector:
             )
             lines.append(
                 "VALID INTENTS: approve, approve_and_execute, modify, review, "
-                "new_journey, general, neither"
+                "new_journey, general, ppt_request, neither"
             )
             lines.append(
-                "INVALID INTENTS: execute, ppt_request, journey_status, phase_output_query, workflow_query"
+                "INVALID INTENTS: execute, journey_status, phase_output_query, workflow_query"
             )
             lines.append(
                 "RULES:\n"
@@ -1356,7 +1370,8 @@ class ConversationIntentDetector:
                 "- If user wants to see details or walk through steps → 'review'\n"
                 "- If user describes a completely new project/goal → 'new_journey'\n"
                 "- If user asks a knowledge question unrelated to the plan → 'general'\n"
-                "- PPT/status intents are FORBIDDEN — execution has not started, no data exists"
+                "- If user asks for PPT/presentation/Word document generation → 'ppt_request'\n"
+                "- Status/output intents are FORBIDDEN — execution has not started, no data exists"
             )
             if has_active_form:
                 lines.append(
@@ -1380,7 +1395,7 @@ class ConversationIntentDetector:
                 lines.append("INVALID INTENTS: approve, approve_and_execute, workflow_query")
                 lines.append(
                     "RULES:\n"
-                    "- If user asks for PPT/presentation generation → 'ppt_request'\n"
+                    "- If user asks for PPT/presentation/Word document generation → 'ppt_request'\n"
                     "- If user asks about current status/progress → 'journey_status'\n"
                     "- If user asks about output/results of a specific phase or step → 'phase_output_query'\n"
                     "- If user says execute/run/go/proceed → 'execute'\n"
@@ -1390,10 +1405,10 @@ class ConversationIntentDetector:
             else:
                 lines.append("Execution has NOT started yet.")
                 lines.append(
-                    "VALID INTENTS: execute, modify, review, new_journey, general, neither"
+                    "VALID INTENTS: execute, modify, review, new_journey, general, ppt_request, neither"
                 )
                 lines.append(
-                    "INVALID INTENTS: approve, approve_and_execute, ppt_request, "
+                    "INVALID INTENTS: approve, approve_and_execute, "
                     "journey_status, phase_output_query, workflow_query"
                 )
                 lines.append(
@@ -1403,8 +1418,7 @@ class ConversationIntentDetector:
                     "(they have no amendments, so proceed with execution)\n"
                     "- If user wants to change the plan → 'modify'\n"
                     "- If user wants to review/inspect → 'review'\n"
-                    "- If user asks for PPT → DO NOT use 'ppt_request'. No execution data exists. "
-                    "Return 'neither' and the system will inform the user.\n"
+                    "- If user asks for PPT/presentation/Word document generation → 'ppt_request'\n"
                     "- If user asks a general knowledge question → 'general'"
                 )
             if has_active_form:
@@ -1448,11 +1462,27 @@ class ConversationIntentDetector:
                 )
             else:
                 lines.append(
-                    "VALID INTENTS: general, new_journey, neither"
+                    "VALID INTENTS: general, new_journey, ppt_request, journey_status, neither"
+                )
+                lines.append(
+                    "RULES:\n"
+                    "- If user asks for PPT/presentation/Word document generation or asks about PPT/document capability → 'ppt_request'\n"
+                    "- If user asks about current status/progress → 'journey_status'\n"
+                    "- If user asks a general knowledge question → 'general'\n"
+                    "- If user describes a new goal/project → 'new_journey'\n"
+                    "- NOTE: Execution has not started yet, but the system will inform the user appropriately."
                 )
             lines.append(
                 "INVALID INTENTS: approve, approve_and_execute, execute, modify, review"
             )
+            if has_active_form:
+                lines.append(
+                    "\nFORM CONTEXT: A context-gathering form is active. "
+                    "If the user's message looks like a form answer (short text, "
+                    "option selection, value entry), treat it as 'neither' (form handler). "
+                    "However, if the user explicitly asks about PPT generation, status, or "
+                    "a new journey, classify it as the appropriate intent — NOT as a form answer."
+                )
 
         return "\n".join(lines)
 
@@ -1489,8 +1519,13 @@ class ConversationIntentDetector:
             '    Examples: "review", "show me step 3", "walk me through", "step by step"\n\n'
             '"new_journey" — user is describing a brand new goal/project, NOT acting on current plan.\n'
             '    Examples: "I want to build a new e-commerce platform", "help me create a mobile app"\n\n'
-            '"ppt_request" — user wants to generate a PPT/presentation from execution data.\n'
-            '    Examples: "generate ppt", "create presentation", "can you make a ppt?"\n\n'
+            '"ppt_request" — user wants to generate a PPT/presentation OR a Word document, asks about '
+            'PPT/Word generation capability, or inquires whether PPT/document can be generated.\n'
+            '    Examples: "generate ppt", "create presentation", "can you make a ppt?", '
+            '"will you be able to generate ppt?", "can I get a ppt?", "is ppt generation available?", '
+            '"generate ppt at this moment", "I need a presentation", "make me a ppt", '
+            '"generate word document", "create a document", "can you make a word doc?", '
+            '"generate doc", "I need a word document", "create word", "make document"\n\n'
             '"journey_status" — user is asking about current execution progress/status.\n'
             '    Examples: "what\'s the status?", "how far along?", "which steps completed?"\n\n'
             '"phase_output_query" — user asks about output/results of a specific phase or step.\n'
@@ -1517,24 +1552,24 @@ class ConversationIntentDetector:
         If the intent is invalid for the current state, falls back to 'neither'.
         """
         if not workflow_state:
-            # No workflow — only general, new_journey, neither are valid
-            if intent not in ("general", "new_journey", "neither"):
+            # No workflow — only general, new_journey, ppt_request, neither are valid
+            if intent not in ("general", "new_journey", "ppt_request", "neither"):
                 logger.warning(
                     "[UNIFIED_ROUTING] LLM returned '%s' but no workflow exists — forcing 'neither'",
                     intent,
                 )
                 return "neither"
         elif workflow_state == "PLAN_READY":
-            # No execution intents allowed
-            if intent in ("execute", "ppt_request", "journey_status", "phase_output_query", "workflow_query"):
+            # No execution-query intents allowed, but ppt_request is permitted
+            if intent in ("execute", "journey_status", "phase_output_query", "workflow_query"):
                 logger.warning(
                     "[UNIFIED_ROUTING] LLM returned '%s' but state=PLAN_READY — forcing 'neither'",
                     intent,
                 )
                 return "neither"
         elif workflow_state == "APPROVED" and not has_execution_data:
-            # No execution-query intents if execution hasn't started
-            if intent in ("ppt_request", "journey_status", "phase_output_query", "workflow_query"):
+            # No execution-query intents if execution hasn't started (but ppt_request is allowed)
+            if intent in ("journey_status", "phase_output_query", "workflow_query"):
                 logger.warning(
                     "[UNIFIED_ROUTING] LLM returned '%s' but no execution data — forcing 'neither'",
                     intent,
