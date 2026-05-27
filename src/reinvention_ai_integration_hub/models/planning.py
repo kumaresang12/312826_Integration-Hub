@@ -46,14 +46,10 @@ class WorkflowType(str, Enum):
     Classifies the kind of workflow, used to route it through the correct
     processing path.
 
-    STANDARD         — normal M1 planning + EM retrieval + agent-matching flow.
-    GENWIZARD_PROXY  — GenWizardProxy request (migration, greenfield, or
-                       enhance/evolve); bypasses EM/planning and routes
-                       directly through the GWP pipeline for every turn.
+    STANDARD — normal M1 planning + EM retrieval + agent-matching flow.
     """
 
     METHOD1 = "METHOD1"
-    GENWIZARD_PROXY = "GENWIZARD_PROXY"
 
 
 class ValidationSeverity(str, Enum):
@@ -167,8 +163,6 @@ class Workflow(BaseModel):
     retry_count: int = 0
     clarification_round: int = 0  # Tracks how many Q&A rounds have completed (capped at 2)
     execution_payload: dict[str, Any] | None = None  # Agent-matching payload stored at PLAN_READY; used by execute endpoint
-    source_code: dict[str, str] | None = None  # Source files attached during planning (GWP); forwarded to planner at execution time
-    gwp_task_type: str | None = None  # GWP sub-type: "migration", "greenfield", or "enhancement"
     # Version history — every call to store_execution_payload appends a new PlanSnapshot.
     # Version numbers are 1-based.  The latest version is plan_versions[-1] when non-empty.
     plan_versions: list[PlanSnapshot] = Field(default_factory=list)

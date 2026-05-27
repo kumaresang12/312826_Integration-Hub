@@ -7,11 +7,9 @@ Lifecycle:
   S0: GENERAL      — greeting / ambiguous — loop continues
   S1: OUT_OF_DOMAIN — substantive but outside platform scope — stop
   S2: M1           — enterprise transformation — hand off to M1 path
-  S3: GWP          — code build/migrate/enhance — hand off to GWP path
 
 A ScopingSession is created on the first message of a conversation (keyed
-by (tenant_id, conversation_id)) and lives until the scope is locked to S2
-or S3. At that point the caller creates the workflow and transfers the
+by (tenant_id, conversation_id)) and lives until the scope is locked to S2. At that point the caller creates the workflow and transfers the
 accumulated doc_content to _workflow_doc_context[wf.id]. The session object
 is retained as a read-only reference so the [SCOPING CONTEXT] block can be
 injected into the system context on the planning turn.
@@ -40,12 +38,11 @@ class ScopeBucket(str, Enum):
     """Classification bucket for a scoping session.
 
     S0 is the default (no decision yet). The loop continues while bucket is S0.
-    S1 is a terminal stop. S2 and S3 are handoff points to the existing paths.
+    S1 is a terminal stop. S2 is the handoff point to the M1 path.
     """
     S0 = "S0"   # GENERAL — greeting, ambiguous, no classifiable intent yet
     S1 = "S1"   # OUT_OF_DOMAIN — definitively outside platform scope
     S2 = "S2"   # M1 — enterprise transformation / methodology
-    S3 = "S3"   # GWP — code generation / migration / greenfield / enhancement
 
 
 # ---------------------------------------------------------------------------
@@ -60,7 +57,7 @@ class ScopingSession:
         tenant_id:      Tenant this session belongs to.
         conv_key:       Stable conversation identifier (conversation_id or chat_id).
         bucket:         Current classification. S0 until locked.
-        locked:         True once bucket is S2 or S3 and entitlement confirmed.
+        locked:         True once bucket is S2 and entitlement confirmed.
         qa_turns:       (question, answer) pairs from scoping turns in order.
         doc_content:    Uploaded document text captured during scoping (≤8k chars).
         routing_reason: Free-text explanation from the LLM decision JSON — for logging.
@@ -72,7 +69,7 @@ class ScopingSession:
     conv_key: str
     bucket: ScopeBucket = ScopeBucket.S0
     locked: bool = False
-    awaiting_confirmation: bool = False  # True after first S2/S3 decision; cleared when user confirms
+    awaiting_confirmation: bool = False  # True after first S2 decision; cleared when user confirms
     qa_turns: list[tuple[str, str]] = field(default_factory=list)
     doc_content: str = ""
     routing_reason: str = ""
@@ -96,12 +93,12 @@ class ScopingSession:
         self.last_updated = time.time()
 
     def lock(self, bucket: ScopeBucket, routing_reason: str = "") -> None:
-        """Lock the session to a final bucket (S2 or S3).
+        """Lock the session to a final bucket (S2).
 
         Should only be called after entitlement has been confirmed by the
         caller. S1 does not lock — it terminates the session.
         """
-        assert bucket in (ScopeBucket.S2, ScopeBucket.S3), (
+        assert bucket == ScopeBucket.S2, (
             f"lock() called with non-handoff bucket {bucket}"
         )
         self.bucket = bucket

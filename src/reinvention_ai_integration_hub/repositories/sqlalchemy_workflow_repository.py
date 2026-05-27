@@ -36,8 +36,6 @@ class WorkflowORM(Base):
     retry_count = Column(Integer, nullable=False, default=0)
     clarification_round = Column(Integer, nullable=False, default=0)
     execution_payload = Column(JSONB, nullable=True)
-    source_code = Column(JSONB, nullable=True)
-    gwp_task_type = Column(String(50), nullable=True)
     created_at = Column(TIMESTAMP, nullable=False)
     updated_at = Column(TIMESTAMP, nullable=False)
 
@@ -112,8 +110,6 @@ class SQLAlchemyWorkflowRepository:
                     retry_count=workflow.retry_count,
                     clarification_round=workflow.clarification_round,
                     execution_payload=exec_payload_obj,
-                    source_code=payload_serialized.get("source_code"),
-                    gwp_task_type=workflow.gwp_task_type,
                     created_at=workflow.created_at,
                     updated_at=workflow.updated_at or now,
                 )
@@ -134,8 +130,6 @@ class SQLAlchemyWorkflowRepository:
                 obj.retry_count = workflow.retry_count
                 obj.clarification_round = workflow.clarification_round
                 obj.execution_payload = exec_payload_obj
-                obj.source_code = payload_serialized.get("source_code")
-                obj.gwp_task_type = workflow.gwp_task_type
                 obj.updated_at = workflow.updated_at or now
             session.commit()
         finally:
@@ -169,8 +163,6 @@ class SQLAlchemyWorkflowRepository:
                     "retry_count": obj.retry_count or 0,
                     "clarification_round": obj.clarification_round or 0,
                     "execution_payload": obj.execution_payload,
-                    "source_code": getattr(obj, "source_code", None),
-                    "gwp_task_type": getattr(obj, "gwp_task_type", None),
                     "created_at": obj.created_at,
                     "updated_at": obj.updated_at,
                 }

@@ -450,10 +450,13 @@ class MCPConnector:
     ) -> dict:
         """Build request payload, injecting dynamically discovered MCP tools."""
         # Exclude IH-internal fields that must not be forwarded to the LLM provider.
-        # source_code / github_url are consumed by journey_builder_service before
-        # the LLM call — leaking them causes Bedrock's additionalModelRequestFields
-        # validation to reject the request (HTTP 400) and produce 0 output tokens.
-        _IH_INTERNAL_FIELDS = {"documents", "source_code", "github_url"}
+        # github_url is consumed by journey_builder_service before the LLM call —
+        # leaking it causes Bedrock's additionalModelRequestFields validation to
+        # reject the request (HTTP 400) and produce 0 output tokens.
+        # presigned_url was part of the GWP flow (now removed) — it must still be
+        # stripped here because it remains a field on ChatCompletionRequest and
+        # Bedrock would reject an unknown parameter with HTTP 400.
+        _IH_INTERNAL_FIELDS = {"documents", "github_url", "presigned_url"}
         payload = request.model_dump(exclude_none=True, exclude=_IH_INTERNAL_FIELDS)
         payload["stream"] = stream
 
@@ -471,8 +474,7 @@ class MCPConnector:
         payload.pop("client_context", None)          # IH-internal field — injected into system prompt, not forwarded to LLM
         payload.pop("allowed_context_sources", None)  # IH-internal field — entitlement list, not a valid LiteLLM/Bedrock param
         payload.pop("target_plan_version", None)      # IH-internal field — not a valid LiteLLM/Bedrock param
-        payload.pop("source_code", None)              # IH-internal field — GWP source upload, injected into agent payload separately, not forwarded to LLM
-        payload.pop("presigned_url", None)            # IH-internal field — GWP presigned URL, used by executor, not forwarded to LLM
+
 
         # Model-specific parameter filtering
         # Claude/Anthropic models don't support several OpenAI-specific parameters.

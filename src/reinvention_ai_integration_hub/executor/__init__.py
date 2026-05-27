@@ -17,7 +17,6 @@ from .normalizer import PlanNormalizer
 from .activity import Activity, ExecuteStepActivity
 from .step_executor import StepExecutor
 from .execution_orchestrator import ExecutionOrchestrator
-from .genwizard_executor_service import GenwizardExecutorService
 
 __all__ = [
     "NormalizedStep",
@@ -33,5 +32,4 @@ __all__ = [
     "ExecuteStepActivity",
     "StepExecutor",
     "ExecutionOrchestrator",
-    "GenwizardExecutorService",
 ]
