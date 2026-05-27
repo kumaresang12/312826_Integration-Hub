@@ -1407,6 +1407,7 @@ class ExecuteStepActivity(Activity):
                     step=step,
                     previous_results=augmented_prev,
                     model=agent_model,
+                    context_metadata=context.metadata if context else None,
                 )
                 base_data = analysis.get("arguments", {})
                 missing_fields = analysis.get("missing_fields", [])
@@ -2095,6 +2096,7 @@ class ExecuteStepActivity(Activity):
                         step=step,
                         previous_results=_augmented_prev,
                         model=_agent_model,
+                        context_metadata=context.metadata,
                     )
                     _llm_args = _analysis.get("arguments", {})
                     # Only merge fields NOT already in data_part to preserve
@@ -2763,6 +2765,7 @@ class ExecuteStepActivity(Activity):
                     step=step,
                     previous_results=chain_context,
                     selected_value=selected_value,
+                    context_metadata=context.metadata if context else None,
                 )
                 preliminary_args = payload_result["arguments"]
                 llm_missing_fields = payload_result.get("missing_fields", [])
@@ -3641,6 +3644,7 @@ class ExecuteStepActivity(Activity):
         previous_results: list,
         selected_value: Any = None,
         model: str | None = None,
+        context_metadata: dict[str, Any] | None = None,
     ) -> dict:
         """
         LLM-driven tool payload analysis and generation.
@@ -3697,6 +3701,25 @@ class ExecuteStepActivity(Activity):
                     f"Selected: {json.dumps(selected_value, default=str)}",
                 ]
             )
+
+        if context_metadata:
+            # Filter out internal keys and secrets before exposing to LLM
+            _safe_metadata = {
+                k: ("<redacted>" if "token" in k.lower() or "secret" in k.lower() else v)
+                for k, v in context_metadata.items()
+                if not k.startswith("_") and k not in ("executor_backend",)
+            }
+            if _safe_metadata:
+                user_parts.extend(
+                    [
+                        "",
+                        "## Journey/execution metadata (available runtime values)",
+                        "Use these values when the schema references them "
+                        "(e.g. via source or description hints like 'execution_id', "
+                        "'analysis_period', 'application').",
+                        json.dumps(_safe_metadata, indent=2, default=str),
+                    ]
+                )
 
         if raw_outputs:
             user_parts.extend(

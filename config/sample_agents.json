@@ -3325,7 +3325,7 @@
     "is_active": true,
     "enabled": true
   },
-    {
+  {
     "agent_id": "rca-cross-signal-001",
     "agent_name": "RCA Cross Signal Analyzer",
     "display_name": "RCA Cross Signal Analyzer",
@@ -3494,7 +3494,42 @@
         "input_messages": {
           "type": "array",
           "required": true,
-          "description": "Array of message objects with content field containing the RCA query"
+          "description": "Array with a single message object. The 'content' field is a JSON-encoded string containing: atr_canvas_conversation_id (auto-populated from execution_id), description (RCA query built from step prompt), analysis_period (default: 'last 24 hours'), application (target service name, default: 'payment-service')",
+          "items": {
+            "type": "object",
+            "properties": {
+              "content": {
+                "type": "string",
+                "required": true,
+                "description": "JSON-encoded string with the following keys embedded inside: atr_canvas_conversation_id (string, auto-populated from execution/session ID), description (string, the full RCA query including topics like anomaly_attribution, alert_prioritisation, composite_health, incident_risk, causal_discovery), analysis_period (string, default 'last 24 hours'), application (string, target service name, default 'payment-service')"
+              }
+            }
+          },
+          "content_schema": {
+            "atr_canvas_conversation_id": {
+              "type": "string",
+              "required": true,
+              "description": "Canvas conversation/session ID for tracking the RCA execution. Provided via journey metadata."
+            },
+            "description": {
+              "type": "string",
+              "required": true,
+              "source": "prompt",
+              "description": "Full RCA query including analysis topics (anomaly_attribution, alert_prioritisation, composite_health, incident_risk, causal_discovery)"
+            },
+            "analysis_period": {
+              "type": "string",
+              "required": false,
+              "default": "last 72 hours",
+              "description": "Time window for the RCA analysis (e.g. 'last 24 hours', 'last 7 days')"
+            },
+            "application": {
+              "type": "string",
+              "required": false,
+              "default": "payment-service",
+              "description": "Target application/service name to analyze (e.g. 'payment-service', 'Active Directory')"
+            }
+          }
         },
         "timeout_seconds": {
           "type": "integer",
