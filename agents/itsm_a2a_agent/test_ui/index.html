@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ITSM A2A Agent Test Interface</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>🔧 ITSM A2A Agent Test Interface</h1>
+            <div class="header-info">
+                <span id="agent-status" class="status-badge">● Connected</span>
+                <span id="task-count">Tasks: 0</span>
+            </div>
+        </header>
+
+        <div class="main-content">
+            <!-- Task State Timeline -->
+            <section class="state-timeline">
+                <h3>Task State Timeline</h3>
+                <div id="timeline" class="timeline-container">
+                    <div class="timeline-placeholder">No active task</div>
+                </div>
+            </section>
+
+            <!-- Chat Interface -->
+            <section class="chat-section">
+                <div id="conversation" class="conversation">
+                    <div class="welcome-message">
+                        <h2>Welcome to ITSM A2A Agent</h2>
+                        <p>Send a message to analyze a ServiceNow incident. Example:</p>
+                        <code>Analyze incident INC0010001</code>
+                    </div>
+                </div>
+
+                <!-- Approval Panel (hidden by default) -->
+                <div id="approval-panel" class="approval-panel" style="display: none;">
+                    <div class="approval-header">
+                        <h4>⚠️ Approval Required</h4>
+                        <p id="approval-prompt"></p>
+                    </div>
+                    <div class="approval-actions">
+                        <button id="btn-approve" class="btn btn-approve">✓ Approve</button>
+                        <button id="btn-reject" class="btn btn-reject">✗ Reject</button>
+                        <button id="btn-request-changes" class="btn btn-request-changes">↻ Request Changes</button>
+                    </div>
+                    <div id="comment-section" style="display: none;">
+                        <label for="approval-comment">Comment (required for changes):</label>
+                        <textarea id="approval-comment" rows="3" placeholder="Explain what needs to be changed..."></textarea>
+                        <button id="btn-submit-comment" class="btn btn-primary">Submit</button>
+                        <button id="btn-cancel-comment" class="btn btn-secondary">Cancel</button>
+                    </div>
+                </div>
+
+                <!-- Message Input -->
+                <div class="input-area">
+                    <textarea id="message-input" placeholder="Enter message (e.g., 'Analyze incident INC0010001')" rows="3"></textarea>
+                    <button id="btn-send" class="btn btn-primary">Send Message</button>
+                    <button id="btn-new-task" class="btn btn-secondary">New Task</button>
+                </div>
+            </section>
+
+            <!-- API Logs Panel -->
+            <section class="api-logs-section">
+                <h3>ServiceNow API Logs</h3>
+                <div id="api-logs" class="api-logs-container">
+                    <div class="logs-placeholder">No API calls yet</div>
+                </div>
+            </section>
+        </div>
+    </div>
+
+    <script src="app.js"></script>
+</body>
+</html>

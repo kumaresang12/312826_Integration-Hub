@@ -1,0 +1,463 @@
+/* ITSM A2A Agent Test UI Styles */
+
+:root {
+    --primary-color: #2563eb;
+    --success-color: #10b981;
+    --warning-color: #f59e0b;
+    --danger-color: #ef4444;
+    --gray-100: #f3f4f6;
+    --gray-200: #e5e7eb;
+    --gray-300: #d1d5db;
+    --gray-600: #4b5563;
+    --gray-800: #1f2937;
+    --gray-900: #111827;
+}
+
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+    background: var(--gray-100);
+    color: var(--gray-900);
+    line-height: 1.6;
+}
+
+.container {
+    max-width: 1400px;
+    margin: 0 auto;
+    padding: 20px;
+}
+
+header {
+    background: white;
+    padding: 20px 30px;
+    border-radius: 12px;
+    margin-bottom: 20px;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+
+header h1 {
+    font-size: 24px;
+    color: var(--gray-900);
+}
+
+.header-info {
+    display: flex;
+    gap: 20px;
+    align-items: center;
+}
+
+.status-badge {
+    padding: 6px 12px;
+    border-radius: 20px;
+    font-size: 14px;
+    background: var(--success-color);
+    color: white;
+    font-weight: 500;
+}
+
+#task-count {
+    font-size: 14px;
+    color: var(--gray-600);
+}
+
+.main-content {
+    display: grid;
+    grid-template-columns: 1fr 2fr 1fr;
+    gap: 20px;
+    grid-template-rows: auto 1fr;
+}
+
+/* State Timeline */
+.state-timeline {
+    background: white;
+    padding: 20px;
+    border-radius: 12px;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+    grid-column: 1 / -1;
+}
+
+.state-timeline h3 {
+    font-size: 18px;
+    margin-bottom: 15px;
+    color: var(--gray-800);
+}
+
+.timeline-container {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    overflow-x: auto;
+    padding: 10px 0;
+}
+
+.timeline-placeholder {
+    color: var(--gray-600);
+    font-style: italic;
+}
+
+.timeline-step {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 16px;
+    border-radius: 8px;
+    background: var(--gray-100);
+    white-space: nowrap;
+    font-size: 14px;
+}
+
+.timeline-step.active {
+    background: var(--primary-color);
+    color: white;
+    font-weight: 500;
+}
+
+.timeline-step.completed {
+    background: var(--success-color);
+    color: white;
+}
+
+.timeline-step.failed {
+    background: var(--danger-color);
+    color: white;
+}
+
+.timeline-step.input-required {
+    background: var(--warning-color);
+    color: white;
+    animation: pulse 2s infinite;
+}
+
+@keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.7; }
+}
+
+.timeline-arrow {
+    color: var(--gray-400);
+    font-size: 20px;
+}
+
+/* Chat Section */
+.chat-section {
+    background: white;
+    padding: 20px;
+    border-radius: 12px;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+    display: flex;
+    flex-direction: column;
+    grid-column: 1 / 3;
+}
+
+.conversation {
+    flex: 1;
+    overflow-y: auto;
+    margin-bottom: 20px;
+    padding: 10px;
+    max-height: 600px;
+    border: 1px solid var(--gray-200);
+    border-radius: 8px;
+}
+
+.welcome-message {
+    text-align: center;
+    padding: 40px 20px;
+    color: var(--gray-600);
+}
+
+.welcome-message h2 {
+    margin-bottom: 10px;
+    color: var(--gray-800);
+}
+
+.welcome-message code {
+    display: inline-block;
+    margin-top: 10px;
+    padding: 8px 16px;
+    background: var(--gray-100);
+    border-radius: 6px;
+    font-family: 'Courier New', monospace;
+}
+
+.message {
+    margin: 15px 0;
+    padding: 15px;
+    border-radius: 8px;
+    max-width: 85%;
+}
+
+.message.user {
+    background: var(--primary-color);
+    color: white;
+    margin-left: auto;
+    text-align: right;
+}
+
+.message.assistant {
+    background: var(--gray-100);
+    color: var(--gray-900);
+}
+
+.message strong {
+    display: block;
+    margin-bottom: 5px;
+    font-size: 12px;
+    opacity: 0.8;
+}
+
+.message pre {
+    white-space: pre-wrap;
+    word-wrap: break-word;
+    margin-top: 10px;
+    padding: 10px;
+    background: rgba(0, 0, 0, 0.05);
+    border-radius: 4px;
+    font-size: 13px;
+}
+
+/* Approval Panel */
+.approval-panel {
+    background: #fff3cd;
+    border: 2px solid var(--warning-color);
+    border-radius: 8px;
+    padding: 20px;
+    margin-bottom: 20px;
+}
+
+.approval-header h4 {
+    color: var(--gray-900);
+    margin-bottom: 10px;
+}
+
+.approval-header p {
+    color: var(--gray-700);
+    margin-bottom: 15px;
+}
+
+.approval-actions {
+    display: flex;
+    gap: 10px;
+    margin-bottom: 10px;
+}
+
+#comment-section {
+    margin-top: 15px;
+}
+
+#comment-section label {
+    display: block;
+    margin-bottom: 8px;
+    font-weight: 500;
+    color: var(--gray-800);
+}
+
+#approval-comment {
+    width: 100%;
+    padding: 10px;
+    border: 1px solid var(--gray-300);
+    border-radius: 6px;
+    font-family: inherit;
+    resize: vertical;
+    margin-bottom: 10px;
+}
+
+/* Input Area */
+.input-area {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+#message-input {
+    flex: 1;
+    min-width: 300px;
+    padding: 12px;
+    border: 1px solid var(--gray-300);
+    border-radius: 8px;
+    font-family: inherit;
+    resize: vertical;
+}
+
+/* Buttons */
+.btn {
+    padding: 10px 20px;
+    border: none;
+    border-radius: 6px;
+    font-size: 14px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.2s;
+}
+
+.btn:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+}
+
+.btn:active {
+    transform: translateY(0);
+}
+
+.btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.btn-primary {
+    background: var(--primary-color);
+    color: white;
+}
+
+.btn-primary:hover {
+    background: #1d4ed8;
+}
+
+.btn-secondary {
+    background: var(--gray-300);
+    color: var(--gray-800);
+}
+
+.btn-secondary:hover {
+    background: var(--gray-400);
+}
+
+.btn-approve {
+    background: var(--success-color);
+    color: white;
+}
+
+.btn-approve:hover {
+    background: #059669;
+}
+
+.btn-reject {
+    background: var(--danger-color);
+    color: white;
+}
+
+.btn-reject:hover {
+    background: #dc2626;
+}
+
+.btn-request-changes {
+    background: var(--warning-color);
+    color: white;
+}
+
+.btn-request-changes:hover {
+    background: #d97706;
+}
+
+/* API Logs Section */
+.api-logs-section {
+    background: white;
+    padding: 20px;
+    border-radius: 12px;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+    max-height: 700px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+}
+
+.api-logs-section h3 {
+    font-size: 18px;
+    margin-bottom: 15px;
+    color: var(--gray-800);
+}
+
+.api-logs-container {
+    flex: 1;
+    overflow-y: auto;
+    font-size: 13px;
+    font-family: 'Courier New', monospace;
+}
+
+.logs-placeholder {
+    color: var(--gray-600);
+    font-style: italic;
+    text-align: center;
+    padding: 20px;
+}
+
+.log-entry {
+    padding: 8px;
+    margin-bottom: 5px;
+    border-left: 3px solid var(--gray-300);
+    background: var(--gray-100);
+    border-radius: 4px;
+}
+
+.log-entry.success {
+    border-left-color: var(--success-color);
+}
+
+.log-entry.error {
+    border-left-color: var(--danger-color);
+    background: #fee;
+}
+
+.log-time {
+    color: var(--gray-600);
+    font-size: 11px;
+}
+
+.log-method {
+    font-weight: bold;
+    color: var(--primary-color);
+}
+
+.log-endpoint {
+    color: var(--gray-700);
+}
+
+.log-status {
+    color: var(--success-color);
+}
+
+.log-status.error {
+    color: var(--danger-color);
+}
+
+.log-duration {
+    color: var(--gray-600);
+    font-size: 11px;
+}
+
+/* Responsive Design */
+@media (max-width: 1200px) {
+    .main-content {
+        grid-template-columns: 1fr 1fr;
+    }
+    
+    .chat-section {
+        grid-column: 1 / -1;
+    }
+}
+
+@media (max-width: 768px) {
+    .main-content {
+        grid-template-columns: 1fr;
+    }
+    
+    header {
+        flex-direction: column;
+        gap: 10px;
+    }
+    
+    .input-area {
+        flex-direction: column;
+    }
+    
+    .approval-actions {
+        flex-direction: column;
+    }
+}
