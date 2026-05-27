@@ -166,7 +166,8 @@ JSON — MUST be EXACTLY 2 sentences. Each sentence MUST be 15-20 words maximum.
 Sentence 1: What the step does (the action).
 Sentence 2: The key outcome or deliverable.
 
-CORRECT: "Analyse the C++ codebase and map all module dependencies and risks. Produce a structured analysis report for migration planning."
+CORRECT: "Research the competitive landscape and identify key market trends and gaps. Produce a structured analysis report for strategic positioning."
+
 WRONG: Long paragraphs, more than 2 sentences, or run-on descriptions.
 
 This rule applies to ALL turns — initial plan, refined plan, step updates, and review presentations.

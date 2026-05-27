@@ -144,7 +144,6 @@ class M1PlanningHandler:
                     tenant_config=tenant_config,
                     transaction_id=transaction_id,
                     product_caller=product_caller,
-                    skip_em_sources=False,  # S2/M1 always uses EM sources
                     allowed_context_sources=request.allowed_context_sources,
                 )
                 if _context_result.formatted_context:
@@ -182,11 +181,9 @@ class M1PlanningHandler:
         self._context_result = _context_result
 
         # ── EM signal detection ───────────────────────────────────────────────
-        # CB is always called with skip_em_sources=False on the M1 path, so
-        # only "em_unreachable" and "no_match" reasons can be returned here.
-        # "not_entitled" only comes from the skip_em_sources=True path and
-        # is handled upstream in the classification gate before prepare_context()
-        # is ever called — it is unreachable here and is not checked.
+        # Only "em_unreachable" and "no_match" reasons can be returned here.
+        # "not_entitled" is handled upstream in the classification gate before
+        # prepare_context() is ever called — it is unreachable here.
         _em_signal: str | None = None
         if _journey_phase == JourneyPhase.INDICATIVE_JOURNEY and _context_result is not None:
             if _context_result.retrieval_failed:
@@ -244,6 +241,7 @@ class M1PlanningHandler:
                 yield _sse_event
             for _flush_event in _rb.flush_content_buffer():
                 yield _flush_event
+            yield _rb.build_stream_end_event()
             yield "data: [DONE]\n\n"
             self._abort = True
             return

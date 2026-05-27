@@ -517,7 +517,6 @@ class WorkflowPlanParser:
             return None, 0, 0
 
         # All flows use the default agent pool (no namespace filter).
-        from models.workflow import WorkflowType
         namespace_filter = None
         logger.info(
             "[WorkflowPlanParser] run_agent_matching_for_workflow: workflow_type=%s → namespace_filter=%s",

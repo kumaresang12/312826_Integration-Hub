@@ -453,7 +453,10 @@ class MCPConnector:
         # github_url is consumed by journey_builder_service before the LLM call —
         # leaking it causes Bedrock's additionalModelRequestFields validation to
         # reject the request (HTTP 400) and produce 0 output tokens.
-        _IH_INTERNAL_FIELDS = {"documents", "github_url"}
+        # presigned_url was part of the GWP flow (now removed) — it must still be
+        # stripped here because it remains a field on ChatCompletionRequest and
+        # Bedrock would reject an unknown parameter with HTTP 400.
+        _IH_INTERNAL_FIELDS = {"documents", "github_url", "presigned_url"}
         payload = request.model_dump(exclude_none=True, exclude=_IH_INTERNAL_FIELDS)
         payload["stream"] = stream
 

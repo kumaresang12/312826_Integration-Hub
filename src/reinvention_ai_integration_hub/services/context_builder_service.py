@@ -266,7 +266,6 @@ class ContextBuilderService:
         tenant_config: Optional[TenantConfig] = None,
         transaction_id: str | None = None,
         product_caller: str | None = None,
-        skip_em_sources: bool = False,
         allowed_context_sources: list[str] | None = None,
     ) -> ContextBuildResult:
         """Retrieve and format journey context from Enterprise Memory with metadata.

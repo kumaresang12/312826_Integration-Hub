@@ -57,7 +57,7 @@ class ScopingSession:
         tenant_id:      Tenant this session belongs to.
         conv_key:       Stable conversation identifier (conversation_id or chat_id).
         bucket:         Current classification. S0 until locked.
-        locked:         True once bucket is S2 or S3 and entitlement confirmed.
+        locked:         True once bucket is S2 and entitlement confirmed.
         qa_turns:       (question, answer) pairs from scoping turns in order.
         doc_content:    Uploaded document text captured during scoping (≤8k chars).
         routing_reason: Free-text explanation from the LLM decision JSON — for logging.
@@ -69,7 +69,7 @@ class ScopingSession:
     conv_key: str
     bucket: ScopeBucket = ScopeBucket.S0
     locked: bool = False
-    awaiting_confirmation: bool = False  # True after first S2/S3 decision; cleared when user confirms
+    awaiting_confirmation: bool = False  # True after first S2 decision; cleared when user confirms
     qa_turns: list[tuple[str, str]] = field(default_factory=list)
     doc_content: str = ""
     routing_reason: str = ""
@@ -93,7 +93,7 @@ class ScopingSession:
         self.last_updated = time.time()
 
     def lock(self, bucket: ScopeBucket, routing_reason: str = "") -> None:
-        """Lock the session to a final bucket (S2 or S3).
+        """Lock the session to a final bucket (S2).
 
         Should only be called after entitlement has been confirmed by the
         caller. S1 does not lock — it terminates the session.
