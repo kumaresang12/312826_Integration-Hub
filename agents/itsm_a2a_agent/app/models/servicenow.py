@@ -1,8 +1,8 @@
 """ServiceNow data models."""
 
 from datetime import datetime
-from typing import Optional
-from pydantic import BaseModel
+from typing import Optional, Union, Any
+from pydantic import BaseModel, field_validator
 
 
 class Incident(BaseModel):
@@ -17,6 +17,16 @@ class Incident(BaseModel):
     sys_created_on: str
     sys_updated_on: str
     sys_id: Optional[str] = None
+    
+    @field_validator('assigned_to', mode='before')
+    @classmethod
+    def extract_display_value(cls, v: Any) -> Optional[str]:
+        """Extract display_value from ServiceNow reference fields."""
+        if v is None:
+            return None
+        if isinstance(v, dict):
+            return v.get('display_value') or v.get('value')
+        return str(v)
 
 
 class KBArticle(BaseModel):

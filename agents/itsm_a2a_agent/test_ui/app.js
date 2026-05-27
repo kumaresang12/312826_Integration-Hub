@@ -3,6 +3,7 @@
 const AGENT_URL = 'http://localhost:8082';
 let currentTaskId = null;
 let pollingInterval = null;
+let displayedMessageCount = 0;  // Track how many messages we've displayed
 
 // DOM Elements
 const conversationDiv = document.getElementById('conversation');
@@ -86,6 +87,7 @@ async function sendMessage() {
     // Add user message to UI
     addMessageToUI('user', message);
     messageInput.value = '';
+    displayedMessageCount = 1; // Reset counter (user message is the first)
     
     try {
         const payload = {
@@ -362,6 +364,15 @@ async function refreshTask() {
     try {
         const response = await fetch(`${AGENT_URL}/tasks/${currentTaskId}`);
         if (!response.ok) {
+            // Task not found - stop polling and show error
+            if (response.status === 404) {
+                console.warn('Task not found, stopping polling');
+                stopPolling();
+                currentTaskId = null;  // Clear the stale task ID
+                displayedMessageCount = 0;  // Reset message counter
+                addMessageToUI('assistant', 'Task was deleted or expired. Please start a new task.');
+                return;
+            }
             throw new Error('Failed to refresh task');
         }
         
@@ -370,17 +381,16 @@ async function refreshTask() {
         // Update timeline
         updateTimeline(task.state);
         
-        // Check for new assistant messages
-        if (task.messages && task.messages.length > 0) {
-            const lastMessage = task.messages[task.messages.length - 1];
-            if (lastMessage.role === 'assistant') {
-                // Check if we already displayed this message
-                const messages = conversationDiv.querySelectorAll('.message.assistant');
-                const lastDisplayed = messages[messages.length - 1];
-                if (!lastDisplayed || !lastDisplayed.textContent.includes(lastMessage.content.substring(0, 50))) {
-                    addMessageToUI('assistant', lastMessage.content);
+        // Check for new messages (only add messages we haven't displayed yet)
+        if (task.messages && task.messages.length > displayedMessageCount) {
+            // Display only new messages
+            for (let i = displayedMessageCount; i < task.messages.length; i++) {
+                const message = task.messages[i];
+                if (message.role === 'assistant') {
+                    addMessageToUI('assistant', message.content);
                 }
             }
+            displayedMessageCount = task.messages.length;
         }
         
         // Update approval panel
@@ -462,6 +472,7 @@ function stopPolling() {
 
 function startNewTask() {
     currentTaskId = null;
+    displayedMessageCount = 0;  // Reset message counter
     stopPolling();
     
     // Clear UI

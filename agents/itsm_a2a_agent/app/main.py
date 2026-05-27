@@ -269,48 +269,59 @@ async def handle_message_send_sdk(sdk_request: SendMessageRequest, raw_params: D
     3. Route to appropriate handler based on task state
     4. Return A2A result using SDK models
     """
-    message = sdk_request.message
-    # Get task_id from message (SDK stores it there) or fallback to raw params
-    task_id = message.task_id if message and message.task_id else raw_params.get("taskId", "")
-    
-    # Extract text from message parts (SDK format)
-    message_text = ""
-    if message and message.parts:
-        for part in message.parts:
-            if part.text:  # SDK Part has text field directly
-                message_text = part.text
-                break
-    
-    if not message_text:
-        return build_a2a_result_sdk(None, error="No text content in message")
-    
-    # Load or create task
-    if task_id:
-        task = task_store.load_task(task_id)
-        if not task:
-            return build_a2a_result_sdk(None, error=f"Task {task_id} not found")
-        # Add user message
-        task.add_message("user", message_text)
-    else:
-        # Create new task
-        task_id = str(uuid.uuid4())
-        task = A2ATask(
-            id=task_id,
-            agentId=settings.agent_id,
-            state=TaskState.SUBMITTED,
-        )
-        task.add_state_transition(TaskState.SUBMITTED, reason="Task created", triggered_by="user")
-        task.add_message("user", message_text)
+    try:
+        message = sdk_request.message
+        # Get task_id from message (SDK stores it there) or fallback to raw params
+        task_id = message.task_id if message and message.task_id else raw_params.get("taskId", "")
+        
+        # Extract text from message parts (SDK format)
+        message_text = ""
+        if message and message.parts:
+            for part in message.parts:
+                if part.text:  # SDK Part has text field directly
+                    message_text = part.text
+                    break
+        
+        if not message_text:
+            return build_a2a_result_sdk(None, error="No text content in message")
+        
+        # Load or create task
+        if task_id:
+            task = task_store.load_task(task_id)
+            if not task:
+                return build_a2a_result_sdk(None, error=f"Task {task_id} not found")
+            # Add user message
+            task.add_message("user", message_text)
+        else:
+            # Create new task
+            task_id = str(uuid.uuid4())
+            task = A2ATask(
+                id=task_id,
+                agentId=settings.agent_id,
+                state=TaskState.SUBMITTED,
+            )
+            task.add_state_transition(TaskState.SUBMITTED, reason="Task created", triggered_by="user")
+            task.add_message("user", message_text)
+            task_store.save_task(task)
+        
+        # Route to appropriate handler based on state
+        task = await route_task(task, message_text)
+        
+        # Save updated task
         task_store.save_task(task)
+        
+        # Build A2A response using SDK models
+        return build_a2a_result_sdk(task)
     
-    # Route to appropriate handler based on state
-    task = await route_task(task, message_text)
-    
-    # Save updated task
-    task_store.save_task(task)
-    
-    # Build A2A response using SDK models
-    return build_a2a_result_sdk(task)
+    except Exception as e:
+        # Log the full error to console for debugging
+        import traceback
+        print(f"\n{'='*80}")
+        print(f"ERROR in handle_message_send_sdk:")
+        print(f"{'='*80}")
+        traceback.print_exc()
+        print(f"{'='*80}\n")
+        return build_a2a_result_sdk(None, error=str(e))
 
 
 def build_a2a_result_sdk(task: Optional[A2ATask], error: Optional[str] = None) -> Dict[str, Any]:
