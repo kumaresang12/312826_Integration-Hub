@@ -26,6 +26,9 @@ async def send_journey_input(
     request: SendJourneyInputRequest,
     token_claims: TokenClaims = Depends(get_token_claims),
     tenant_id: str = Header(..., alias="tenant-id"),
+    trace_id: str | None = Header(None, alias="trace-id", description="Trace ID for distributed tracing"),
+    x_transaction_id: str | None = Header(None, alias="x-transactionId", description="Transaction ID"),
+    x_product_caller: str | None = Header(None, alias="x-productCaller", description="Product caller identifier"),
 ):
     """
     Send input/approval to a running journey execution.
@@ -34,6 +37,10 @@ async def send_journey_input(
     The signal is forwarded to the execution workflow as a step approval
     or HITL tool response depending on the payload content.
     """
+    logger.info(
+        "Send journey input - api=POST /v1/journeys/{journey_id}/input, journey: %s, tenant: %s, trace_id: %s, x_transaction_id: %s, x_product_caller: %s",
+        journey_id, tenant_id, trace_id, x_transaction_id, x_product_caller,
+    )
     store = _get_journey_store()
     client = _get_execution_client()
 

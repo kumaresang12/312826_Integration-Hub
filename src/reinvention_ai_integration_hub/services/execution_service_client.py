@@ -137,12 +137,24 @@ class ExecutionServiceClient:
         journey_id: str,
         phases: list[dict[str, Any]],
         token: str | None = None,
+        metadata: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """PATCH /v1/journeys/{journey_id} — update journey payload."""
+        """PATCH /v1/journeys/{journey_id} — update journey payload.
+
+        ``metadata`` (optional) is persisted alongside ``phases`` inside
+        the stored payload.  It is later surfaced as ``NormalizedPlan.
+        metadata`` by the executor and forwarded into each step's
+        ``StepContext.metadata`` so agent input-schema fields can be
+        auto-populated (e.g. ITSM ``repo_url`` / ``branch`` /
+        ``github_token`` parsed from PROJECT_CONTEXT).
+        """
         client = await self._get_client()
+        body: dict[str, Any] = {"phases": phases}
+        if metadata:
+            body["metadata"] = metadata
         resp = await client.patch(
             f"/v1/journeys/{journey_id}",
-            json={"phases": phases},
+            json=body,
             headers=self._headers(tenant_id, token),
         )
         resp.raise_for_status()

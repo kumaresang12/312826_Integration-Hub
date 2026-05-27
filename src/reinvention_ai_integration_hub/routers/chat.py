@@ -27,12 +27,16 @@ async def chat_completions(
     x_transaction_id: str | None = Header(
         None, alias="x-transactionId", description="Transaction ID"
     ),
+    trace_id: str | None = Header(
+        None, alias="trace-id", description="Trace ID for distributed tracing"
+    ),
 ):
     """Create chat completion with MCP backend."""
     try:
         logger.info(
-            f"Chat completion request - tenant: {tenant_id}, "
-            f"product: {x_product_caller}, txn: {x_transaction_id}"
+            f"Chat completion request - api=POST /v1/chat/completions, tenant: {tenant_id}, "
+            f"product: {x_product_caller}, txn: {x_transaction_id}, "
+            f"trace_id: {trace_id}"
         )
 
         response = await _journey_builder_service.chat_completion(
@@ -41,6 +45,7 @@ async def chat_completions(
             transaction_id=x_transaction_id,
             product_caller=x_product_caller,
             subject_token=token_claims.token_str,
+            trace_id=trace_id,
         )
 
         return response
@@ -63,12 +68,16 @@ async def chat_completions_stream(
     x_transaction_id: str | None = Header(
         None, alias="x-transactionId", description="Transaction ID"
     ),
+    trace_id: str | None = Header(
+        None, alias="trace-id", description="Trace ID for distributed tracing"
+    ),
 ):
     """Create streaming chat completion with MCP backend (Server-Sent Events)."""
     try:
         logger.info(
-            f"Streaming chat request - tenant: {tenant_id}, "
-            f"product: {x_product_caller}, txn: {x_transaction_id}"
+            f"Streaming chat request - api=POST /v1/chat/completions/stream, tenant: {tenant_id}, "
+            f"product: {x_product_caller}, txn: {x_transaction_id}, "
+            f"trace_id: {trace_id}"
         )
 
         request.stream = True
@@ -79,6 +88,7 @@ async def chat_completions_stream(
             transaction_id=x_transaction_id,
             product_caller=x_product_caller,
             subject_token=token_claims.token_str,
+            trace_id=trace_id,
         )
 
         return StreamingResponse(

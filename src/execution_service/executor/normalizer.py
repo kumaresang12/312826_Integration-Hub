@@ -84,6 +84,15 @@ class PlanNormalizer:
         if not payload:
             raise ValueError("Payload cannot be empty")
 
+        # ── Capture journey-level metadata up-front ──────────────────────────
+        # The stored payload may carry a top-level ``metadata`` dict (e.g.
+        # ITSM repo coordinates from PROJECT_CONTEXT).  We must preserve it
+        # across the legacy-wrapper-unwrap and phases→matches transforms
+        # below so it lands on the resulting ``NormalizedPlan.metadata``.
+        _journey_metadata: dict[str, Any] = (
+            payload.get("metadata") or {}
+        ) if isinstance(payload, dict) else {}
+
         # ── Unwrap legacy {"matching_payload": {...}} wrapper ─────────────────
         # Old temporal_client._normalize_journey_payload() wrapped matches-format
         # payloads as {"matching_payload": {...}} before our standardization.
@@ -97,6 +106,12 @@ class PlanNormalizer:
                 "[NORMALIZER] Detected legacy matching_payload wrapper — unwrapping"
             )
             payload = payload["matching_payload"]
+            # Inner payload may also carry metadata — prefer outer (already
+            # captured) but fall back to inner so legacy callers still work.
+            if not _journey_metadata:
+                _journey_metadata = (
+                    payload.get("metadata") or {}
+                ) if isinstance(payload, dict) else {}
 
         # ── Detect and convert phases format ──────────────────────────────────
         if "phases" in payload and "matches" not in payload:
@@ -171,12 +186,23 @@ class PlanNormalizer:
 
         logger.info(f"Normalized {len(steps)} steps total")
 
+        # Merge journey-level metadata captured from the stored payload
+        # alongside our internal counters.  Stored values win on key
+        # conflict so callers can override defaults if they ever need to.
+        _plan_metadata: dict[str, Any] = {
+            "original_matches": len(matches),
+            "original_unassigned": len(unassigned),
+        }
+        if _journey_metadata:
+            _plan_metadata.update(_journey_metadata)
+            logger.info(
+                "[NORMALIZER] Carried journey-level metadata onto NormalizedPlan: keys=%s",
+                list(_journey_metadata.keys()),
+            )
+
         return NormalizedPlan(
             steps=steps,
-            metadata={
-                "original_matches": len(matches),
-                "original_unassigned": len(unassigned),
-            },
+            metadata=_plan_metadata,
         )
 
     def _normalize_matched_step(self, match: dict[str, Any]) -> NormalizedStep:

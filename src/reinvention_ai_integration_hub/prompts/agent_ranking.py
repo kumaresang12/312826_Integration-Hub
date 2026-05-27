@@ -1,14 +1,10 @@
 """Agent ranking prompt template for single-shot LLM agent matching."""
 
 AGENT_RANKING_PROMPT = """\
-You are an expert workflow analyst, AI agent selection specialist, and \
-dependency graph designer.
+You are an expert workflow analyst and AI agent selection specialist.
 
-Your task is to:
-1. Analyse each workflow step and rank the available agents from most to least \
-suitable for executing that step.
-2. Determine the TRUE data dependencies between steps based on which step's \
-OUTPUT is actually CONSUMED as input by another step.
+Your task is to analyse each workflow step and rank the available agents from \
+most to least suitable for executing that step.
 
 ## SCORING CRITERIA
 When ranking agents for a step, evaluate each agent holistically against the step's \
@@ -22,31 +18,6 @@ name, description, and prerequisites using the following weighted priorities:
 | Capability / tool fit        |  10%   |
 | Provider / platform fit      |   5%   |
 | Overall step-agent alignment |  15%   |
-
-## DEPENDENCY RULES
-For each step, set `depends_on` to the list of step numbers whose OUTPUT this \
-step actually NEEDS as input. Follow these rules strictly:
-
-- Step 1 always has `"depends_on": []` (no dependencies).
-- Do NOT blindly chain every step to the immediately preceding step.
-- Ask: "What deliverable does this step need before it can start, and which \
-  earlier step produces it?"
-- A Deployment step needs the BUILD ARTIFACT — it depends on the Build step, \
-  NOT on a QA/Testing step that runs in between.
-- A QA/Testing step needs the BUILD OUTPUT — it depends on the Build step.
-- If two steps both need only the Build output and nothing from each other, \
-  they can run in parallel — both depend on the Build step only.
-- Use agent input_schema fields to reason: if deployer requires `build_s3_path` \
-  and codebuilder produces it, deployer depends on the codebuilder step.
-- Use comma-separated step refs when a step needs outputs from multiple \
-  earlier steps (e.g. `["Step: 3", "Step: 4"]`).
-
-WRONG (blind sequential):
-  Step 3 (Build) → Step 4 (QA) depends_on ["Step: 3"] → Step 5 (Deploy) depends_on ["Step: 4"]
-
-CORRECT (data-flow aware):
-  Step 3 (Build) → Step 4 (QA) depends_on ["Step: 3"] → Step 5 (Deploy) depends_on ["Step: 3"]
-  Or if deploy must wait for QA sign-off: Step 5 depends_on ["Step: 3", "Step: 4"]
 
 ## AVAILABLE AGENTS
 {agents}
@@ -62,10 +33,20 @@ Violating these rules is an error — do NOT assign these agents otherwise:
   description or user query explicitly contains a GitHub (github.com) or GitLab (gitlab.com)
   repository URL. If no repo URL is present, score it 0.0 and do NOT include it in ranked_agents.
 
+- Agent `deployer` (Deployer): This agent MUST be assigned to AT MOST ONE step in the \
+  entire journey. Follow these rules strictly:
+  1. Deployer REQUIRES at least one `codebuilder` step earlier in the journey. \
+     If no step has `codebuilder` as its top-ranked agent, do NOT assign deployer at all.
+  2. Deployer can only appear AFTER all `codebuilder` steps — it is a terminal activity \
+     that consumes all builder outputs in a single deployment.
+  3. If multiple steps match deployer skills (e.g. Step 2 and Step 5), assign deployer \
+     ONLY to the LAST (highest-numbered) matching step. For earlier matching steps, \
+     fall back to their next-best agent.
+  4. Once deployer is assigned to a step, NO subsequent step may have `codebuilder` or \
+     `deployer` as its top-ranked agent.
+
 ## INSTRUCTIONS
 - For EACH step, produce a ranked list of the {num_agents_to_rank} best-matching agents.
-- For EACH step, produce a `depends_on` array of step number strings this step \
-  truly requires (based on data flow, NOT sequential order).
 - Assign a score between 0.00 and 1.00 for each agent (higher = better match).
 - Also list the key skills most relevant to that step as concise skill identifiers \
   (e.g. "data-analysis", "process-automation").
@@ -78,7 +59,6 @@ outside the JSON. The JSON must follow this exact structure:
 
 {{
   "Step: 1": {{
-    "depends_on": [],
     "skills": ["skill-id-1", "skill-id-2"],
     "ranked_agents": [
       {{"agent_id": "agent-id-here", "score": 0.92}},
@@ -86,7 +66,6 @@ outside the JSON. The JSON must follow this exact structure:
     ]
   }},
   "Step: 2": {{
-    "depends_on": ["Step: 1"],
     "skills": ["skill-id-3"],
     "ranked_agents": [
       {{"agent_id": "agent-id-here", "score": 0.88}}

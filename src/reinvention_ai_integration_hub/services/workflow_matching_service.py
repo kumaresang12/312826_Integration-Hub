@@ -124,6 +124,7 @@ class WorkflowMatchingService:
     @staticmethod
     def _get_pinned_agent_map() -> Dict[str, str]:
         from services.document_processor import DocumentProcessor
+
         return DocumentProcessor.get_pinned_agent_map()
 
     async def get_serialised_matches_from_json_hybrid(
@@ -227,9 +228,7 @@ class WorkflowMatchingService:
         # known orchestrator agent, override every step's primaryAgent
         # so the single-shot LLM matcher cannot drift to a generic agent.
         pinned_primary_id = (
-            self._get_pinned_agent_map().get(active_skill)
-            if active_skill
-            else None
+            self._get_pinned_agent_map().get(active_skill) if active_skill else None
         )
         if pinned_primary_id:
             logger.info(
@@ -258,13 +257,11 @@ class WorkflowMatchingService:
                     "step_description": match.step.description,
                     "skills": match.skills,
                     "justification": match.justification,
-                    "dependsOn": match.step.depends_on or [],
+                    "dependsOn": [],  # Sequential ordering handled by execution service
                     "isParallelizable": match.step.is_parallelizable,
                     # Slim payload: only carry agentId; full details hydrated from
                     # registry at execution time or via GET /v1/agents/{agent_id}
-                    "primaryAgent": {
-                        "agentId": primary_agent_id_for(match)
-                    },
+                    "primaryAgent": {"agentId": primary_agent_id_for(match)},
                     "primaryScore": (
                         match.agent_match.match_score if match.agent_match else None
                     ),

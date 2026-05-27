@@ -17,6 +17,7 @@ from typing import Any
 from helpers.event_builder import EventBuilder, EventMapper
 from helpers.journey_context_tracker import JourneyContextTracker
 from helpers.metadata_builder import MetadataBuilder
+from utils.control_team_event_emitter import emit_control_team_event
 
 logger = logging.getLogger(__name__)
 
@@ -272,6 +273,7 @@ class StreamResponseBuilder:
             timestamp=self.context.start_time,
             **self.context.custom_metadata,
         )
+        emit_control_team_event(event)
         return self.format_sse_event(event)
 
     def build_stream_end_event(self) -> str:
@@ -318,6 +320,7 @@ class StreamResponseBuilder:
             total_characters=len(self.context.total_content),
             **self.context.custom_metadata,
         )
+        emit_control_team_event(event)
         return self.format_sse_event(event)
 
     def build_journey_detected_event(self) -> str:

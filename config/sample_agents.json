@@ -3090,15 +3090,15 @@
     "display_name": "ITSM Orchestrator Agent",
     "agent_type": "a2a",
     "provider": "universal_provider",
-    "url": "http://localhost:8082",
+    "url": "https://dev01.riai-le.accenture.com/riai/ih-agent/itsm-agent-a2a",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "ITSM Orchestrator Agent",
-      "description": "A2A orchestrator agent for ITSM incident resolution. Analyzes ServiceNow tickets, finds similar past resolutions from enterprise knowledge, identifies code fixes, and applies them via GitHub with user approval.",
+      "description": "A2A orchestrator agent for ITSM incident resolution. Pulls ServiceNow ticket details and history together, finds similar past resolutions, analyses the supplied GitHub repository to generate a fix plan, applies the approved fix via a pull request, resolves the ticket automatically, and emits a final resolution summary for audit.",
       "provider": "Integration Hub",
-      "url": "http://localhost:8082",
+      "url": "https://dev01.riai-le.accenture.com/riai/ih-agent/itsm-agent-a2a",
       "version": "1.0.0",
-      "documentationUrl": "http://localhost:8082/docs",
+      "documentationUrl": "https://dev01.riai-le.accenture.com/riai/ih-agent/itsm-agent-a2a/docs",
       "model": {
         "name": "Claude 3.5 Sonnet",
         "version": "20241022",
@@ -3124,7 +3124,7 @@
         {
           "id": "itsm-ticket-analysis",
           "name": "ITSM Ticket Analysis",
-          "description": "Analyze ITSM tickets from ServiceNow and search enterprise knowledge base for similar past incidents and their resolutions.",
+          "description": "Retrieve the ITSM ticket details and full prior history (work notes, comments, resolution notes) from ServiceNow in a single consolidated fetch, and surface similar past incidents and their resolutions to inform a fix.",
           "inputModes": [
             "text"
           ],
@@ -3132,15 +3132,15 @@
             "text"
           ],
           "examples": [
-            "Find similar tickets to INC0012345",
-            "Analyze incident resolution patterns",
-            "Search enterprise knowledge for fix approaches"
+            "Collect ticket details and history for INC0012345",
+            "Find similar tickets and prior work notes for INC0012345",
+            "Analyze incident resolution patterns from history"
           ]
         },
         {
           "id": "code-fix-planning",
           "name": "Code Fix Planning",
-          "description": "Generate detailed fix plans by analyzing similar ticket resolutions and repository code structure. Identifies specific files and changes needed.",
+          "description": "Inspect the supplied GitHub repository and generate a detailed fix plan with specific files, changes, risks, and a rollback strategy.",
           "inputModes": [
             "text"
           ],
@@ -3148,15 +3148,15 @@
             "text"
           ],
           "examples": [
-            "Generate fix plan for authentication bug",
-            "Identify code changes from similar resolutions",
+            "Analyze repository and generate fix plan for authentication bug",
+            "Identify code changes for INC0012345 in the supplied repo",
             "Create rollback strategy for code fix"
           ]
         },
         {
           "id": "code-fix-execution",
           "name": "Code Fix Execution",
-          "description": "Apply approved code fixes by creating branches, making changes, committing, and creating pull requests on GitHub.",
+          "description": "Implement the approved fix by creating a feature branch, applying changes, committing with the ticket reference, and opening a pull request.",
           "inputModes": [
             "text"
           ],
@@ -3164,7 +3164,7 @@
             "text"
           ],
           "examples": [
-            "Apply fix and create PR",
+            "Implement approved fix and open PR",
             "Commit code changes with ticket reference",
             "Create feature branch for incident fix"
           ]
@@ -3183,6 +3183,22 @@
             "Read repository file structure",
             "Create branch and push changes",
             "Open pull request with description"
+          ]
+        },
+        {
+          "id": "resolution-summary",
+          "name": "Resolution Summary",
+          "description": "Synthesize all prior step outputs (incident details, fix plan, pull request reference, ServiceNow resolution) into a single end-to-end closure report for audit and stakeholder communication.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text"
+          ],
+          "examples": [
+            "Summarize the resolution journey for INC0012345",
+            "Produce a closure report covering fix plan, PR, and ticket resolution",
+            "Generate a stakeholder-ready summary of all steps"
           ]
         }
       ],
@@ -3218,7 +3234,7 @@
         "input": {
           "type": "string",
           "required": true,
-          "description": "Step instruction / synthesized prompt for the ITSM orchestrator. The agent infers the ITSM step (Collect Ticket Details, Search Enterprise Knowledge, Apply Code Fix, etc.) from this text and extracts the incident number, repository URL, branch and other parameters from the prompt and upstream step output."
+          "description": "Step instruction / synthesized prompt for the ITSM orchestrator. The agent infers the ITSM step (Collect Ticket Details & History, Identify Fix Patterns, Analyze Repository & Generate Fix Plan, Confirm Fix Execution, Implement Fix, Resolve Ticket, Summarize Resolution) from this text and extracts the incident number from the prompt and upstream step output."
         },
         "session_id": {
           "type": "string",
@@ -3230,6 +3246,21 @@
           "required": false,
           "default": false,
           "description": "Whether to reset agent-side session state before processing."
+        },
+        "repo_url": {
+          "type": "string",
+          "required": false,
+          "description": "GitHub repository URL pre-supplied by the canvas via PROJECT_CONTEXT (type=itsm). Auto-populated from journey metadata when present; not asked from the user."
+        },
+        "branch": {
+          "type": "string",
+          "required": false,
+          "description": "GitHub branch pre-supplied by the canvas via PROJECT_CONTEXT (type=itsm). Defaults to 'main' when omitted."
+        },
+        "github_token": {
+          "type": "string",
+          "required": false,
+          "description": "GitHub personal access token pre-supplied by the canvas via PROJECT_CONTEXT (type=itsm). Treated as a secret; injected via journey metadata and never echoed in chat-visible text."
         }
       },
       "output_schema": {
@@ -3247,7 +3278,7 @@
       {
         "id": "itsm-ticket-analysis",
         "name": "ITSM Ticket Analysis",
-        "description": "Requires ticket number, for example INC0000011. Analyze ITSM tickets and find similar resolutions from enterprise knowledge."
+        "description": "Requires ticket number, for example INC0000011. Retrieve ITSM ticket details and prior history together, and find similar resolutions from enterprise knowledge."
       },
       {
         "id": "code-fix-planning",
@@ -3263,6 +3294,11 @@
         "id": "github-integration",
         "name": "GitHub Integration",
         "description": "Requires ticket number, for example INC0000011. Full GitHub workflow: read files, create branches, commit, push, open PRs."
+      },
+      {
+        "id": "resolution-summary",
+        "name": "Resolution Summary",
+        "description": "Requires ticket number, for example INC0000011. Compile a final end-to-end resolution summary from all prior step outputs (incident, fix plan, PR, ticket resolution) as a closure report."
       }
     ],
     "supported_input_modes": [
@@ -3271,7 +3307,7 @@
     "supported_output_modes": [
       "text"
     ],
-    "description": "A2A orchestrator agent for ITSM incident resolution. Coordinates ticket analysis, similar resolution search, fix identification, code analysis, and automated PR creation with human-in-the-loop approval gates.",
+    "description": "A2A orchestrator agent for ITSM incident resolution. Coordinates: (1) consolidated ticket details + history retrieval, (2) similar-resolution search and fix-pattern identification, (3) repository analysis with fix-plan generation, (4) HITL approval gate, (5) automated PR creation, (6) ServiceNow ticket resolution with PR reference, and (7) final closure summary across all steps.",
     "version": "1.0.0",
     "tags": [
       "itsm",

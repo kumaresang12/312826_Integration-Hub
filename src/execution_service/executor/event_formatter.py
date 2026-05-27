@@ -27,6 +27,7 @@ from helpers.event_builder import (
     EventBuilder,
     StepEventType as BuilderStepEventType,
 )
+from utils.control_team_event_emitter import emit_control_team_event
 
 from .models import ExecutionStatus, StepEvent, StepEventType
 
@@ -90,6 +91,7 @@ def format_step_event_as_sse(event: StepEvent, tenant_id: str) -> str:
                 "workflow_id": event.workflow_id or "",
             },
         }
+        emit_control_team_event(lifecycle_event)
         return EventBuilder.format_as_sse(lifecycle_event)
 
     if event_type in ("execution_complete", "execution_failed"):
@@ -120,6 +122,7 @@ def format_step_event_as_sse(event: StepEvent, tenant_id: str) -> str:
             "eventMessage": event.message or "Journey Run Completed",
             "data": event_data,
         }
+        emit_control_team_event(lifecycle_event)
         return EventBuilder.format_as_sse(lifecycle_event)
 
     # ── HITL events ────────────────────────────────────────────────────────
@@ -274,6 +277,7 @@ def format_step_event_as_sse(event: StepEvent, tenant_id: str) -> str:
                 "step_id": step.step_id,
                 "step_number": step.step_number,
                 "name": step.name,
+                "step_description": step.description,
                 "matched_agent_id": step.matched_agent_id,
                 "matched_agent_name": step.matched_agent_name,
                 "mcp_tool_name": getattr(step, "mcp_tool_name", None),
@@ -295,6 +299,7 @@ def format_step_event_as_sse(event: StepEvent, tenant_id: str) -> str:
                     "output_data": event.result.output_data or {},
                     "duration_ms": event.result.duration_ms,
                     "agent_used": event.result.agent_used,
+                    "model": event.result.agent_used,
                     "metadata": event.result.metadata,
                 }
                 if event.result.output:
@@ -304,6 +309,7 @@ def format_step_event_as_sse(event: StepEvent, tenant_id: str) -> str:
                 if image_url:
                     lifecycle_event["image_url"] = image_url
 
+            emit_control_team_event(lifecycle_event)
             return EventBuilder.format_as_sse(lifecycle_event)
 
     # ── Fallback for unrecognized / journal events ─────────────────────────
