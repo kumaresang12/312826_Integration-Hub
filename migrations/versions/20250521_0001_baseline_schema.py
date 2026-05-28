@@ -29,7 +29,6 @@ def upgrade() -> None:
         sa.Column("litellm_proxy_url", sa.String(500), nullable=False),
         sa.Column("litellm_api_key", sa.String(255), nullable=True),
         sa.Column("mcp_server_urls", sa.Text(), nullable=False),
-        sa.Column("mcp_allowed_tools", sa.String(), nullable=True),
         sa.Column("enable_fallback_agent", sa.Boolean(), server_default="true"),
         sa.Column("fallback_agent_id", sa.String(100), nullable=True),
         sa.Column("enable_secondary_agents", sa.Boolean(), server_default="true"),
@@ -42,6 +41,8 @@ def upgrade() -> None:
             server_default='["journey.run", "journey.delete", "email.send"]',
         ),
         sa.Column("allowed_models", sa.Text(), nullable=True),
+        sa.Column("mcp_allowed_tools", sa.Text(), nullable=True)
+
     )
     op.create_index(
         "idx_tenant_configs_tenant_id", "ih_tenant_configs", ["tenant_id"]
