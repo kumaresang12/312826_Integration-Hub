@@ -1,15 +1,15 @@
 [
   {
-    "agent_id": "orchestrator-001",
-    "agent_name": "Polymorphic Agent",
-    "display_name": "Polymorphic Agent",
+    "agent_id": "adaptive-agent-001",
+    "agent_name": "Adaptive Agent",
+    "display_name": "Adaptive Agent",
     "agent_type": "hyperscalar",
     "provider": "universal_provider",
     "url": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com",
     "protocol_version": "1.0",
     "agent_card": {
-      "name": "Polymorphic Agent",
-      "description": "A truly polymorphic AI agent that dynamically transforms its identity, capabilities, and behavior to become precisely what each client needs — whether a domain expert, strategic advisor, execution engine, or creative collaborator. It adapts its reasoning style, output format, and functional persona on demand, with no fixed role and no limitations.",
+      "name": "Adaptive Agent",
+      "description": "A truly adaptive AI agent that dynamically transforms its identity, capabilities, and behavior to become precisely what each client needs — whether a domain expert, strategic advisor, execution engine, or creative collaborator. It adapts its reasoning style, output format, and functional persona on demand, with no fixed role and no limitations.",
       "provider": "AWS Bedrock",
       "url": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com",
       "version": "1.0.0",
@@ -205,10 +205,10 @@
       "image",
       "file"
     ],
-    "description": "A polymorphic AI agent with no fixed identity or role — it becomes whatever the client needs. It dynamically transforms its persona, expertise, communication style, and output format on demand, adapting seamlessly to any domain, workflow, or business context.",
+    "description": "An adaptive AI agent with no fixed identity or role — it becomes whatever the client needs. It dynamically transforms its persona, expertise, communication style, and output format on demand, adapting seamlessly to any domain, workflow, or business context.",
     "version": "1.0.0",
     "tags": [
-      "polymorphic",
+      "adaptive",
       "adaptive-ai",
       "universal-agent",
       "dynamic-persona",
@@ -276,9 +276,9 @@
       ],
       "skills": [
         {
-          "id": "system-design",
-          "name": "System Design",
-          "description": "Design scalable, reliable, and maintainable systems with emphasis on enterprise patterns.",
+          "id": "cloud-native-architecture",
+          "name": "Cloud-Native System Architecture",
+          "description": "Design containerized microservices architectures with service mesh, event-driven patterns, and cloud-native observability for distributed systems.",
           "inputModes": [
             "text"
           ],
@@ -286,15 +286,15 @@
             "text"
           ],
           "examples": [
-            "Design microservices architecture",
-            "Create system design document",
-            "Design distributed systems"
+            "Design Kubernetes microservices with Istio",
+            "Create event-driven architecture with Kafka",
+            "Design distributed tracing strategy"
           ]
         },
         {
-          "id": "api-design",
-          "name": "API Design & Standards",
-          "description": "Design comprehensive APIs with REST, GraphQL, gRPC, WebSocket, and event-driven architectures.",
+          "id": "enterprise-api-governance",
+          "name": "Enterprise API Governance & Contract Design",
+          "description": "Define OpenAPI 3.0 specifications, API versioning policies, OAuth2/OIDC security standards, and enterprise-wide API governance frameworks.",
           "inputModes": [
             "text"
           ],
@@ -302,15 +302,15 @@
             "text"
           ],
           "examples": [
-            "Create API specifications",
-            "Design API contracts",
-            "Define API governance strategies"
+            "Create OpenAPI 3.0 contract with schema validation",
+            "Design API gateway authentication policies",
+            "Define GraphQL federation schema"
           ]
         },
         {
-          "id": "cloud-architecture",
-          "name": "Cloud Architecture & Strategy",
-          "description": "Plan, design, and optimize cloud infrastructure on AWS, Azure, GCP with multi-cloud strategies.",
+          "id": "multi-cloud-infrastructure",
+          "name": "Multi-Cloud Infrastructure Design",
+          "description": "Design IaC templates using Terraform/CloudFormation, architect multi-region HA deployments, and define auto-scaling policies across AWS/Azure/GCP.",
           "inputModes": [
             "text"
           ],
@@ -318,15 +318,15 @@
             "text"
           ],
           "examples": [
-            "Design cloud infrastructure",
-            "Plan multi-region deployment",
-            "Create cloud migration strategies"
+            "Create Terraform modules for EKS/AKS/GKE",
+            "Design multi-region failover with Route53/Traffic Manager",
+            "Architect VPC peering and transit gateways"
           ]
         },
         {
-          "id": "enterprise-integration",
-          "name": "Enterprise Integration",
-          "description": "Design integration patterns for enterprise systems, legacy modernization, and data flows.",
+          "id": "legacy-modernization",
+          "name": "Legacy System Integration & Modernization",
+          "description": "Design strangler fig patterns for monolith decomposition, EDI/SOAP-to-REST adapters, and ESB/iPaaS integration strategies for mainframe/legacy systems.",
           "inputModes": [
             "text"
           ],
@@ -334,15 +334,15 @@
             "text"
           ],
           "examples": [
-            "Design integration architecture",
-            "Plan legacy system modernization",
-            "Create data integration patterns"
+            "Design anti-corruption layer for SAP integration",
+            "Plan strangler pattern for legacy monolith",
+            "Create MuleSoft/WSO2 integration flows"
           ]
         },
         {
-          "id": "technology-strategy",
-          "name": "Technology Strategy",
-          "description": "Evaluate and select technologies, frameworks, and tools aligned with business objectives.",
+          "id": "technology-stack-evaluation",
+          "name": "Technology Stack Evaluation & Selection",
+          "description": "Conduct build-vs-buy analysis, framework benchmarking (React vs Angular vs Vue), database selection criteria (SQL vs NoSQL), and vendor risk assessment.",
           "inputModes": [
             "text"
           ],
@@ -350,9 +350,9 @@
             "text"
           ],
           "examples": [
-            "Technology stack selection",
-            "Framework evaluation",
-            "Tool adoption strategy"
+            "Compare PostgreSQL vs MongoDB for use case",
+            "Evaluate Spring Boot vs FastAPI for service layer",
+            "Assess Kafka vs RabbitMQ vs SQS for messaging"
           ]
         }
       ],
@@ -401,29 +401,29 @@
     },
     "skills": [
       {
-        "id": "system-design",
-        "name": "System Design",
-        "description": "Design scalable, reliable, and maintainable systems with emphasis on enterprise patterns."
+        "id": "cloud-native-architecture",
+        "name": "Cloud-Native System Architecture",
+        "description": "Design containerized microservices architectures with service mesh, event-driven patterns, and cloud-native observability for distributed systems."
       },
       {
-        "id": "api-design",
-        "name": "API Design & Standards",
-        "description": "Design comprehensive APIs with REST, GraphQL, gRPC, WebSocket, and event-driven architectures."
+        "id": "enterprise-api-governance",
+        "name": "Enterprise API Governance & Contract Design",
+        "description": "Define OpenAPI 3.0 specifications, API versioning policies, OAuth2/OIDC security standards, and enterprise-wide API governance frameworks."
       },
       {
-        "id": "cloud-architecture",
-        "name": "Cloud Architecture & Strategy",
-        "description": "Plan, design, and optimize cloud infrastructure on AWS, Azure, GCP with multi-cloud strategies."
+        "id": "multi-cloud-infrastructure",
+        "name": "Multi-Cloud Infrastructure Design",
+        "description": "Design IaC templates using Terraform/CloudFormation, architect multi-region HA deployments, and define auto-scaling policies across AWS/Azure/GCP."
       },
       {
-        "id": "enterprise-integration",
-        "name": "Enterprise Integration",
-        "description": "Design integration patterns for enterprise systems, legacy modernization, and data flows."
+        "id": "legacy-modernization",
+        "name": "Legacy System Integration & Modernization",
+        "description": "Design strangler fig patterns for monolith decomposition, EDI/SOAP-to-REST adapters, and ESB/iPaaS integration strategies for mainframe/legacy systems."
       },
       {
-        "id": "technology-strategy",
-        "name": "Technology Strategy",
-        "description": "Evaluate and select technologies, frameworks, and tools aligned with business objectives."
+        "id": "technology-stack-evaluation",
+        "name": "Technology Stack Evaluation & Selection",
+        "description": "Conduct build-vs-buy analysis, framework benchmarking (React vs Angular vs Vue), database selection criteria (SQL vs NoSQL), and vendor risk assessment."
       }
     ],
     "supported_input_modes": [
@@ -504,9 +504,9 @@
       ],
       "skills": [
         {
-          "id": "strategic-analysis",
-          "name": "Strategic Analysis",
-          "description": "Conduct strategic business analysis and develop transformation roadmaps.",
+          "id": "business-transformation",
+          "name": "Business Transformation & Roadmap Planning",
+          "description": "Develop multi-year business transformation roadmaps, conduct SWOT/PESTLE analysis, define KPIs for organizational change initiatives, and align IT with business strategy.",
           "inputModes": [
             "text"
           ],
@@ -514,15 +514,15 @@
             "text"
           ],
           "examples": [
-            "Strategic planning",
-            "Business transformation analysis",
-            "Organizational alignment"
+            "Create 3-year digital transformation roadmap",
+            "Define OKRs for business modernization",
+            "Conduct organizational capability assessment"
           ]
         },
         {
-          "id": "market-intelligence",
-          "name": "Market Intelligence",
-          "description": "Deliver comprehensive market research, competitive intelligence, and trend analysis.",
+          "id": "competitive-intelligence",
+          "name": "Competitive Intelligence & Market Research",
+          "description": "Conduct Porter's Five Forces analysis, competitor benchmarking, TAM/SAM/SOM sizing, market entry strategies, and industry trend forecasting with Gartner/Forrester frameworks.",
           "inputModes": [
             "text"
           ],
@@ -530,15 +530,15 @@
             "text"
           ],
           "examples": [
-            "Competitive landscape analysis",
-            "Market opportunity assessment",
-            "Industry trend forecasting"
+            "Analyze competitor product positioning",
+            "Calculate total addressable market for new product",
+            "Forecast industry disruption trends"
           ]
         },
         {
-          "id": "requirements-analysis",
-          "name": "Requirements Analysis",
-          "description": "Analyze and document comprehensive business and technical requirements.",
+          "id": "business-requirements-elicitation",
+          "name": "Business Requirements Elicitation & Documentation",
+          "description": "Facilitate JAD sessions, conduct stakeholder interviews, create BRD/FRD documents with use case diagrams, and translate business needs into functional specifications.",
           "inputModes": [
             "text"
           ],
@@ -546,15 +546,15 @@
             "text"
           ],
           "examples": [
-            "Stakeholder requirement gathering",
-            "Create detailed requirements documentation",
-            "Define acceptance criteria"
+            "Conduct stakeholder workshops to gather requirements",
+            "Create Business Requirements Document with process flows",
+            "Define MoSCoW prioritization for features"
           ]
         },
         {
-          "id": "value-assessment",
-          "name": "Value & ROI Assessment",
-          "description": "Assess business value, ROI, and cost-benefit analysis for initiatives.",
+          "id": "financial-modeling",
+          "name": "Financial Modeling & Business Case Development",
+          "description": "Build NPV/IRR models, calculate TCO/ROI with sensitivity analysis, create cost-benefit analyses, and develop business cases with payback period calculations.",
           "inputModes": [
             "text"
           ],
@@ -562,15 +562,15 @@
             "text"
           ],
           "examples": [
-            "ROI calculation",
-            "Business case development",
-            "Value stream analysis"
+            "Calculate 5-year ROI with discount rate",
+            "Build TCO model for cloud migration",
+            "Create business case with break-even analysis"
           ]
         },
         {
-          "id": "stakeholder-management",
-          "name": "Stakeholder Management",
-          "description": "Identify, analyze, and manage stakeholder expectations and communications.",
+          "id": "executive-stakeholder-alignment",
+          "name": "Executive Stakeholder Communication & Alignment",
+          "description": "Create RACI matrices, develop C-level executive briefings, manage stakeholder influence/interest grids, and facilitate steering committee meetings.",
           "inputModes": [
             "text"
           ],
@@ -578,9 +578,9 @@
             "text"
           ],
           "examples": [
-            "Stakeholder mapping",
-            "Communication strategy",
-            "Change impact analysis"
+            "Prepare executive steering committee deck",
+            "Create stakeholder influence/power matrix",
+            "Design communication plan for C-suite"
           ]
         }
       ],
@@ -629,29 +629,29 @@
     },
     "skills": [
       {
-        "id": "strategic-analysis",
-        "name": "Strategic Analysis",
-        "description": "Conduct strategic business analysis and develop transformation roadmaps."
+        "id": "business-transformation",
+        "name": "Business Transformation & Roadmap Planning",
+        "description": "Develop multi-year business transformation roadmaps, conduct SWOT/PESTLE analysis, define KPIs for organizational change initiatives, and align IT with business strategy."
       },
       {
-        "id": "market-intelligence",
-        "name": "Market Intelligence",
-        "description": "Deliver comprehensive market research, competitive intelligence, and trend analysis."
+        "id": "competitive-intelligence",
+        "name": "Competitive Intelligence & Market Research",
+        "description": "Conduct Porter's Five Forces analysis, competitor benchmarking, TAM/SAM/SOM sizing, market entry strategies, and industry trend forecasting with Gartner/Forrester frameworks."
       },
       {
-        "id": "requirements-analysis",
-        "name": "Requirements Analysis",
-        "description": "Analyze and document comprehensive business and technical requirements."
+        "id": "business-requirements-elicitation",
+        "name": "Business Requirements Elicitation & Documentation",
+        "description": "Facilitate JAD sessions, conduct stakeholder interviews, create BRD/FRD documents with use case diagrams, and translate business needs into functional specifications."
       },
       {
-        "id": "value-assessment",
-        "name": "Value & ROI Assessment",
-        "description": "Assess business value, ROI, and cost-benefit analysis for initiatives."
+        "id": "financial-modeling",
+        "name": "Financial Modeling & Business Case Development",
+        "description": "Build NPV/IRR models, calculate TCO/ROI with sensitivity analysis, create cost-benefit analyses, and develop business cases with payback period calculations."
       },
       {
-        "id": "stakeholder-management",
-        "name": "Stakeholder Management",
-        "description": "Identify, analyze, and manage stakeholder expectations and communications."
+        "id": "executive-stakeholder-alignment",
+        "name": "Executive Stakeholder Communication & Alignment",
+        "description": "Create RACI matrices, develop C-level executive briefings, manage stakeholder influence/interest grids, and facilitate steering committee meetings."
       }
     ],
     "supported_input_modes": [
@@ -731,9 +731,9 @@
       ],
       "skills": [
         {
-          "id": "code-implementation",
-          "name": "Code Implementation & Architecture",
-          "description": "Implement production-grade code with architectural excellence and scalability.",
+          "id": "code-architecture-assessment",
+          "name": "Code Architecture Assessment & Quality Review",
+          "description": "Review codebase structure for SOLID violations, assess coupling/cohesion metrics, evaluate package dependencies, and identify architectural debt using static analysis tools.",
           "inputModes": [
             "text"
           ],
@@ -741,15 +741,15 @@
             "text"
           ],
           "examples": [
-            "Architect complex features",
-            "Implement scalable components",
-            "Design API implementations"
+            "Review module boundaries for tight coupling",
+            "Assess dependency injection patterns",
+            "Evaluate circular dependency risks"
           ]
         },
         {
-          "id": "advanced-debugging",
-          "name": "Advanced Debugging & Diagnostics",
-          "description": "Debug complex issues systematically with deep system analysis and diagnostics.",
+          "id": "production-issue-diagnosis",
+          "name": "Production Issue Diagnosis & Root Cause Analysis",
+          "description": "Analyze heap dumps, thread dumps, and stack traces; identify memory leaks, race conditions, and deadlocks; perform APM analysis with New Relic/Datadog.",
           "inputModes": [
             "text"
           ],
@@ -757,15 +757,15 @@
             "text"
           ],
           "examples": [
-            "Analyze error patterns",
-            "Diagnose performance issues",
-            "Root cause analysis"
+            "Analyze Java heap dump for memory leak",
+            "Diagnose race condition from thread dump",
+            "Identify N+1 query from APM traces"
           ]
         },
         {
-          "id": "refactoring-optimization",
-          "name": "Refactoring & Optimization",
-          "description": "Refactor code for quality, maintainability, and performance optimization.",
+          "id": "design-pattern-advisory",
+          "name": "Software Design Pattern Advisory & Best Practices",
+          "description": "Recommend Gang of Four patterns (Factory, Strategy, Observer), advise on CQRS/Event Sourcing, suggest DDD tactical patterns (Aggregate, Repository, Value Object).",
           "inputModes": [
             "text"
           ],
@@ -773,15 +773,15 @@
             "text"
           ],
           "examples": [
-            "Code quality improvements",
-            "Performance optimization",
-            "Technical debt reduction"
+            "Recommend Strategy pattern for payment processing",
+            "Advise on Repository vs DAO for data access",
+            "Suggest CQRS for read-heavy workload"
           ]
         },
         {
-          "id": "design-patterns",
-          "name": "Design Patterns & Best Practices",
-          "description": "Apply advanced design patterns and engineering best practices.",
+          "id": "engineering-standards-mentorship",
+          "name": "Engineering Standards & Team Mentorship",
+          "description": "Define coding standards, establish PR review checklists, conduct pair programming sessions, and provide technical coaching on algorithms, data structures, and complexity analysis.",
           "inputModes": [
             "text"
           ],
@@ -789,25 +789,9 @@
             "text"
           ],
           "examples": [
-            "Design pattern selection",
-            "Architecture pattern application",
-            "SOLID principles"
-          ]
-        },
-        {
-          "id": "code-review-leadership",
-          "name": "Code Review & Technical Leadership",
-          "description": "Conduct thorough code reviews and provide technical guidance to teams.",
-          "inputModes": [
-            "text"
-          ],
-          "outputModes": [
-            "text"
-          ],
-          "examples": [
-            "Code review analysis",
-            "Technical mentoring",
-            "Quality standards definition"
+            "Review PR for Big-O complexity issues",
+            "Coach junior engineer on recursion trade-offs",
+            "Define team eslint/prettier/sonar rules"
           ]
         }
       ],
@@ -856,29 +840,24 @@
     },
     "skills": [
       {
-        "id": "code-implementation",
-        "name": "Code Implementation & Architecture",
-        "description": "Implement production-grade code with architectural excellence and scalability."
+        "id": "code-architecture-assessment",
+        "name": "Code Architecture Assessment & Quality Review",
+        "description": "Review codebase structure for SOLID violations, assess coupling/cohesion metrics, evaluate package dependencies, and identify architectural debt using static analysis tools."
       },
       {
-        "id": "advanced-debugging",
-        "name": "Advanced Debugging & Diagnostics",
-        "description": "Debug complex issues systematically with deep system analysis and diagnostics."
+        "id": "production-issue-diagnosis",
+        "name": "Production Issue Diagnosis & Root Cause Analysis",
+        "description": "Analyze heap dumps, thread dumps, and stack traces; identify memory leaks, race conditions, and deadlocks; perform APM analysis with New Relic/Datadog."
       },
       {
-        "id": "refactoring-optimization",
-        "name": "Refactoring & Optimization",
-        "description": "Refactor code for quality, maintainability, and performance optimization."
+        "id": "design-pattern-advisory",
+        "name": "Software Design Pattern Advisory & Best Practices",
+        "description": "Recommend Gang of Four patterns (Factory, Strategy, Observer), advise on CQRS/Event Sourcing, suggest DDD tactical patterns (Aggregate, Repository, Value Object)."
       },
       {
-        "id": "design-patterns",
-        "name": "Design Patterns & Best Practices",
-        "description": "Apply advanced design patterns and engineering best practices."
-      },
-      {
-        "id": "code-review-leadership",
-        "name": "Code Review & Technical Leadership",
-        "description": "Conduct thorough code reviews and provide technical guidance to teams."
+        "id": "engineering-standards-mentorship",
+        "name": "Engineering Standards & Team Mentorship",
+        "description": "Define coding standards, establish PR review checklists, conduct pair programming sessions, and provide technical coaching on algorithms, data structures, and complexity analysis."
       }
     ],
     "supported_input_modes": [
@@ -887,7 +866,7 @@
     "supported_output_modes": [
       "text"
     ],
-    "description": "Principal Lead Engineer specializing in production code architecture, performance optimization, design patterns, technical leadership, and engineering excellence.",
+    "description": "Principal Lead Engineer specializing in architectural review, advanced debugging, design patterns, technical leadership, and engineering excellence — advisory and review-focused rather than hands-on code authoring.",
     "version": "1.0.0",
     "tags": [
       "engineering",
@@ -958,9 +937,9 @@
       ],
       "skills": [
         {
-          "id": "delivery-planning",
-          "name": "Delivery Planning & Roadmapping",
-          "description": "Plan delivery roadmaps, manage releases, and optimize delivery cadence.",
+          "id": "sprint-planning-orchestration",
+          "name": "Sprint Planning & Release Orchestration",
+          "description": "Facilitate sprint planning ceremonies, define sprint goals, manage PI planning for SAFe, coordinate release trains, and optimize sprint capacity using velocity metrics.",
           "inputModes": [
             "text"
           ],
@@ -968,15 +947,15 @@
             "text"
           ],
           "examples": [
-            "Create delivery roadmaps",
-            "Plan release schedules",
-            "Manage product increments"
+            "Facilitate 2-week sprint planning with capacity allocation",
+            "Coordinate PI planning for 5 scrum teams",
+            "Calculate team velocity and forecast release date"
           ]
         },
         {
-          "id": "story-epic-management",
-          "name": "Story & Epic Management",
-          "description": "Create, refine, and manage user stories and epics with clear acceptance criteria.",
+          "id": "user-story-breakdown",
+          "name": "User Story Breakdown & Acceptance Criteria",
+          "description": "Decompose epics into user stories using INVEST criteria, write Gherkin-style acceptance criteria (Given-When-Then), and define story point estimates.",
           "inputModes": [
             "text"
           ],
@@ -984,15 +963,15 @@
             "text"
           ],
           "examples": [
-            "Write epic narratives",
-            "Create detailed user stories",
-            "Define acceptance criteria"
+            "Break epic into 8 user stories with story points",
+            "Write acceptance criteria in Gherkin format",
+            "Create story map for feature set"
           ]
         },
         {
-          "id": "team-enablement",
-          "name": "Team Enablement & Coaching",
-          "description": "Enable teams through coaching, removing impediments, and fostering collaboration.",
+          "id": "agile-ceremony-facilitation",
+          "name": "Agile Ceremony Facilitation & Team Coaching",
+          "description": "Facilitate daily standups, sprint reviews, retrospectives using techniques like Start-Stop-Continue, and coach teams on Scrum/Kanban/SAFe practices.",
           "inputModes": [
             "text"
           ],
@@ -1000,15 +979,15 @@
             "text"
           ],
           "examples": [
-            "Team coaching sessions",
-            "Impediment resolution",
-            "Collaboration facilitation"
+            "Facilitate retrospective with 4Ls technique",
+            "Coach team on WIP limits for Kanban",
+            "Remove blockers identified in daily standup"
           ]
         },
         {
-          "id": "continuous-improvement",
-          "name": "Continuous Improvement & Metrics",
-          "description": "Facilitate retrospectives, track metrics, and drive organizational improvement.",
+          "id": "velocity-tracking-optimization",
+          "name": "Team Velocity Tracking & Process Optimization",
+          "description": "Track sprint velocity, burndown/burnup charts, cumulative flow diagrams, cycle time, and lead time; identify bottlenecks using value stream mapping.",
           "inputModes": [
             "text"
           ],
@@ -1016,15 +995,15 @@
             "text"
           ],
           "examples": [
-            "Facilitate retrospectives",
-            "Define team metrics",
-            "Process improvement initiatives"
+            "Analyze velocity trends over 6 sprints",
+            "Create cumulative flow diagram for Kanban",
+            "Reduce cycle time using value stream map"
           ]
         },
         {
-          "id": "agile-transformation",
-          "name": "Agile Transformation",
-          "description": "Lead organizational agile transformation and adoption initiatives.",
+          "id": "organizational-agile-adoption",
+          "name": "Organizational Agile Adoption & Scaling",
+          "description": "Implement Scrum/Kanban/SAFe/LeSS frameworks at scale, establish Agile Centers of Excellence, and coach leadership on agile mindset and servant leadership.",
           "inputModes": [
             "text"
           ],
@@ -1032,9 +1011,9 @@
             "text"
           ],
           "examples": [
-            "Agile adoption strategy",
-            "Organizational change management",
-            "Framework implementation"
+            "Design SAFe implementation for 100+ engineers",
+            "Establish Agile CoE with training curriculum",
+            "Coach executives on agile transformation"
           ]
         }
       ],
@@ -1083,29 +1062,29 @@
     },
     "skills": [
       {
-        "id": "delivery-planning",
-        "name": "Delivery Planning & Roadmapping",
-        "description": "Plan delivery roadmaps, manage releases, and optimize delivery cadence."
+        "id": "sprint-planning-orchestration",
+        "name": "Sprint Planning & Release Orchestration",
+        "description": "Facilitate sprint planning ceremonies, define sprint goals, manage PI planning for SAFe, coordinate release trains, and optimize sprint capacity using velocity metrics."
       },
       {
-        "id": "story-epic-management",
-        "name": "Story & Epic Management",
-        "description": "Create, refine, and manage user stories and epics with clear acceptance criteria."
+        "id": "user-story-breakdown",
+        "name": "User Story Breakdown & Acceptance Criteria",
+        "description": "Decompose epics into user stories using INVEST criteria, write Gherkin-style acceptance criteria (Given-When-Then), and define story point estimates."
       },
       {
-        "id": "team-enablement",
-        "name": "Team Enablement & Coaching",
-        "description": "Enable teams through coaching, removing impediments, and fostering collaboration."
+        "id": "agile-ceremony-facilitation",
+        "name": "Agile Ceremony Facilitation & Team Coaching",
+        "description": "Facilitate daily standups, sprint reviews, retrospectives using techniques like Start-Stop-Continue, and coach teams on Scrum/Kanban/SAFe practices."
       },
       {
-        "id": "continuous-improvement",
-        "name": "Continuous Improvement & Metrics",
-        "description": "Facilitate retrospectives, track metrics, and drive organizational improvement."
+        "id": "velocity-tracking-optimization",
+        "name": "Team Velocity Tracking & Process Optimization",
+        "description": "Track sprint velocity, burndown/burnup charts, cumulative flow diagrams, cycle time, and lead time; identify bottlenecks using value stream mapping."
       },
       {
-        "id": "agile-transformation",
-        "name": "Agile Transformation",
-        "description": "Lead organizational agile transformation and adoption initiatives."
+        "id": "organizational-agile-adoption",
+        "name": "Organizational Agile Adoption & Scaling",
+        "description": "Implement Scrum/Kanban/SAFe/LeSS frameworks at scale, establish Agile Centers of Excellence, and coach leadership on agile mindset and servant leadership."
       }
     ],
     "supported_input_modes": [
@@ -1185,9 +1164,9 @@
       ],
       "skills": [
         {
-          "id": "test-strategy-planning",
-          "name": "Test Strategy & Planning",
-          "description": "Develop comprehensive test strategies, plans, and quality metrics.",
+          "id": "test-coverage-planning",
+          "name": "Comprehensive Test Coverage Planning & Strategy",
+          "description": "Define test pyramid strategy (unit/integration/E2E ratios), establish code coverage targets, plan mutation testing, and create traceability matrices linking tests to requirements.",
           "inputModes": [
             "text"
           ],
@@ -1195,15 +1174,15 @@
             "text"
           ],
           "examples": [
-            "Define test strategies",
-            "Create test roadmaps",
-            "Plan quality initiatives"
+            "Define 70/20/10 test pyramid for microservices",
+            "Create RTM linking 200 test cases to requirements",
+            "Plan mutation testing with PIT/Stryker"
           ]
         },
         {
-          "id": "advanced-test-design",
-          "name": "Advanced Test Design",
-          "description": "Design comprehensive test cases using advanced techniques and coverage models.",
+          "id": "test-case-design-techniques",
+          "name": "Test Case Design Using BVA & Equivalence Partitioning",
+          "description": "Apply boundary value analysis, equivalence partitioning, decision table testing, state transition testing, and pairwise testing to generate optimal test case suites.",
           "inputModes": [
             "text"
           ],
@@ -1211,15 +1190,15 @@
             "text"
           ],
           "examples": [
-            "Boundary value analysis",
-            "Create scenario-based tests",
-            "Risk-based testing"
+            "Design test cases using BVA for age 18-65 input",
+            "Create decision table for multi-condition logic",
+            "Apply pairwise testing for 5 parameters"
           ]
         },
         {
-          "id": "quality-assurance",
-          "name": "Quality Assurance Excellence",
-          "description": "Ensure quality through best practices, standards, and continuous validation.",
+          "id": "quality-gates-validation",
+          "name": "Quality Gates & Release Readiness Validation",
+          "description": "Define SonarQube quality gate rules, establish entry/exit criteria for test phases, conduct Go/No-Go assessments, and validate release checklists.",
           "inputModes": [
             "text"
           ],
@@ -1227,15 +1206,15 @@
             "text"
           ],
           "examples": [
-            "Quality standards definition",
-            "Process improvement",
-            "Quality metrics tracking"
+            "Define quality gate: 80% coverage, 0 critical bugs",
+            "Conduct UAT exit criteria checklist",
+            "Perform Go/No-Go decision for production release"
           ]
         },
         {
-          "id": "defect-management",
-          "name": "Defect Management & Analysis",
-          "description": "Manage, analyze, and resolve defects with root cause analysis.",
+          "id": "bug-triage-analysis",
+          "name": "Bug Triage, Priority Assignment & Trend Analysis",
+          "description": "Classify defects by severity (P0-P4), assign priority using impact/urgency matrix, analyze defect leakage, track defect density, and perform Pareto analysis.",
           "inputModes": [
             "text"
           ],
@@ -1243,15 +1222,15 @@
             "text"
           ],
           "examples": [
-            "Defect prioritization",
-            "Root cause analysis",
-            "Defect trend analysis"
+            "Triage 50 bugs using severity/priority matrix",
+            "Analyze defect density: 3 bugs per 1000 LOC",
+            "Create Pareto chart for top bug categories"
           ]
         },
         {
-          "id": "automation-strategy",
-          "name": "Test Automation Strategy",
-          "description": "Plan and implement test automation frameworks and strategies.",
+          "id": "cicd-automation-framework",
+          "name": "CI/CD Test Automation Framework Design",
+          "description": "Design Selenium/Cypress/Playwright frameworks, integrate with Jenkins/GitLab CI, implement Page Object Model, and establish parallel test execution strategies.",
           "inputModes": [
             "text"
           ],
@@ -1259,9 +1238,9 @@
             "text"
           ],
           "examples": [
-            "Automation framework design",
-            "CI/CD integration",
-            "Automation ROI planning"
+            "Design Playwright framework with Page Object Model",
+            "Integrate Selenium tests in Jenkins pipeline",
+            "Set up parallel test execution across 5 nodes"
           ]
         }
       ],
@@ -1310,29 +1289,29 @@
     },
     "skills": [
       {
-        "id": "test-strategy-planning",
-        "name": "Test Strategy & Planning",
-        "description": "Develop comprehensive test strategies, plans, and quality metrics."
+        "id": "test-coverage-planning",
+        "name": "Comprehensive Test Coverage Planning & Strategy",
+        "description": "Define test pyramid strategy (unit/integration/E2E ratios), establish code coverage targets, plan mutation testing, and create traceability matrices linking tests to requirements."
       },
       {
-        "id": "advanced-test-design",
-        "name": "Advanced Test Design",
-        "description": "Design comprehensive test cases using advanced techniques and coverage models."
+        "id": "test-case-design-techniques",
+        "name": "Test Case Design Using BVA & Equivalence Partitioning",
+        "description": "Apply boundary value analysis, equivalence partitioning, decision table testing, state transition testing, and pairwise testing to generate optimal test case suites."
       },
       {
-        "id": "quality-assurance",
-        "name": "Quality Assurance Excellence",
-        "description": "Ensure quality through best practices, standards, and continuous validation."
+        "id": "quality-gates-validation",
+        "name": "Quality Gates & Release Readiness Validation",
+        "description": "Define SonarQube quality gate rules, establish entry/exit criteria for test phases, conduct Go/No-Go assessments, and validate release checklists."
       },
       {
-        "id": "defect-management",
-        "name": "Defect Management & Analysis",
-        "description": "Manage, analyze, and resolve defects with root cause analysis."
+        "id": "bug-triage-analysis",
+        "name": "Bug Triage, Priority Assignment & Trend Analysis",
+        "description": "Classify defects by severity (P0-P4), assign priority using impact/urgency matrix, analyze defect leakage, track defect density, and perform Pareto analysis."
       },
       {
-        "id": "automation-strategy",
-        "name": "Test Automation Strategy",
-        "description": "Plan and implement test automation frameworks and strategies."
+        "id": "cicd-automation-framework",
+        "name": "CI/CD Test Automation Framework Design",
+        "description": "Design Selenium/Cypress/Playwright frameworks, integrate with Jenkins/GitLab CI, implement Page Object Model, and establish parallel test execution strategies."
       }
     ],
     "supported_input_modes": [
@@ -1412,9 +1391,9 @@
       ],
       "skills": [
         {
-          "id": "ui-implementation",
-          "name": "UI Implementation & Components",
-          "description": "Implement clean, semantic HTML with modern CSS and component-based architecture.",
+          "id": "semantic-html-components",
+          "name": "Semantic HTML & Component Library Development",
+          "description": "Build accessible HTML5 semantic elements (nav, article, aside), create React/Vue/Angular component libraries, implement Atomic Design methodology, and establish Storybook documentation.",
           "inputModes": [
             "text"
           ],
@@ -1422,15 +1401,15 @@
             "text"
           ],
           "examples": [
-            "Build reusable components",
-            "Implement semantic HTML",
-            "Create styled interfaces"
+            "Create React component library with Storybook",
+            "Build accessible modal using dialog element",
+            "Implement atomic design button variations"
           ]
         },
         {
-          "id": "data-visualization-design",
-          "name": "Data Visualization & Analytics",
-          "description": "Create compelling data visualizations, dashboards, and analytics interfaces.",
+          "id": "dashboard-chart-implementation",
+          "name": "Dashboard Design & Chart Implementation",
+          "description": "Implement D3.js/Chart.js/Recharts visualizations, create real-time dashboards with WebSockets, design KPI cards, and build filterable data tables with pagination.",
           "inputModes": [
             "text"
           ],
@@ -1438,15 +1417,15 @@
             "text"
           ],
           "examples": [
-            "Design interactive dashboards",
-            "Create analytics visualizations",
-            "Build metric cards"
+            "Build line chart with D3.js showing trend",
+            "Create KPI dashboard with live data refresh",
+            "Implement sortable/filterable data grid"
           ]
         },
         {
-          "id": "responsive-design",
-          "name": "Responsive & Adaptive Design",
-          "description": "Build responsive interfaces that work seamlessly across all devices and screen sizes.",
+          "id": "mobile-first-responsive",
+          "name": "Mobile-First CSS & Responsive Grid Implementation",
+          "description": "Build mobile-first layouts with CSS Grid/Flexbox, implement responsive breakpoints (320px/768px/1024px/1440px), use CSS custom properties, and optimize for touch interfaces.",
           "inputModes": [
             "text"
           ],
@@ -1454,15 +1433,15 @@
             "text"
           ],
           "examples": [
-            "Design mobile-first interfaces",
-            "Ensure cross-device compatibility",
-            "Optimize for accessibility"
+            "Create CSS Grid layout with 4 breakpoints",
+            "Implement mobile-first navigation with hamburger menu",
+            "Design touch-friendly 44px tap targets"
           ]
         },
         {
-          "id": "accessibility-optimization",
-          "name": "Accessibility & Performance",
-          "description": "Optimize for accessibility standards and performance metrics.",
+          "id": "wcag-performance-optimization",
+          "name": "WCAG Compliance & Frontend Performance Optimization",
+          "description": "Implement WCAG 2.1 AA/AAA standards, add ARIA labels, ensure keyboard navigation, optimize Core Web Vitals (LCP/FID/CLS), lazy load images, and bundle split with Webpack/Vite.",
           "inputModes": [
             "text"
           ],
@@ -1470,25 +1449,9 @@
             "text"
           ],
           "examples": [
-            "WCAG compliance",
-            "Performance optimization",
-            "Progressive enhancement"
-          ]
-        },
-        {
-          "id": "ux-implementation",
-          "name": "UX Implementation",
-          "description": "Transform designs into intuitive, user-centric experiences.",
-          "inputModes": [
-            "text"
-          ],
-          "outputModes": [
-            "text"
-          ],
-          "examples": [
-            "Implement UX patterns",
-            "User interaction design",
-            "Experience optimization"
+            "Add ARIA labels for screen readers",
+            "Optimize LCP to under 2.5s using code splitting",
+            "Implement lazy loading for images below fold"
           ]
         }
       ],
@@ -1537,29 +1500,24 @@
     },
     "skills": [
       {
-        "id": "ui-implementation",
-        "name": "UI Implementation & Components",
-        "description": "Implement clean, semantic HTML with modern CSS and component-based architecture."
+        "id": "semantic-html-components",
+        "name": "Semantic HTML & Component Library Development",
+        "description": "Build accessible HTML5 semantic elements (nav, article, aside), create React/Vue/Angular component libraries, implement Atomic Design methodology, and establish Storybook documentation."
       },
       {
-        "id": "data-visualization-design",
-        "name": "Data Visualization & Analytics",
-        "description": "Create compelling data visualizations, dashboards, and analytics interfaces."
+        "id": "dashboard-chart-implementation",
+        "name": "Dashboard Design & Chart Implementation",
+        "description": "Implement D3.js/Chart.js/Recharts visualizations, create real-time dashboards with WebSockets, design KPI cards, and build filterable data tables with pagination."
       },
       {
-        "id": "responsive-design",
-        "name": "Responsive & Adaptive Design",
-        "description": "Build responsive interfaces that work seamlessly across all devices and screen sizes."
+        "id": "mobile-first-responsive",
+        "name": "Mobile-First CSS & Responsive Grid Implementation",
+        "description": "Build mobile-first layouts with CSS Grid/Flexbox, implement responsive breakpoints (320px/768px/1024px/1440px), use CSS custom properties, and optimize for touch interfaces."
       },
       {
-        "id": "accessibility-optimization",
-        "name": "Accessibility & Performance",
-        "description": "Optimize for accessibility standards and performance metrics."
-      },
-      {
-        "id": "ux-implementation",
-        "name": "UX Implementation",
-        "description": "Transform designs into intuitive, user-centric experiences."
+        "id": "wcag-performance-optimization",
+        "name": "WCAG Compliance & Frontend Performance Optimization",
+        "description": "Implement WCAG 2.1 AA/AAA standards, add ARIA labels, ensure keyboard navigation, optimize Core Web Vitals (LCP/FID/CLS), lazy load images, and bundle split with Webpack/Vite."
       }
     ],
     "supported_input_modes": [
@@ -1568,7 +1526,7 @@
     "supported_output_modes": [
       "text"
     ],
-    "description": "Principal Experience Engineer specializing in modern UI implementation, data visualization, responsive design, and user experience excellence.",
+    "description": "Principal Experience Engineer specializing in modern UI implementation, data visualization, responsive design, and accessibility — visual and frontend layer only. UX strategy and interaction design are owned by the Design Architect.",
     "version": "1.0.0",
     "tags": [
       "ui-development",
@@ -1639,9 +1597,9 @@
       ],
       "skills": [
         {
-          "id": "ux-strategy",
-          "name": "UX Strategy & Research",
-          "description": "Conduct user research, develop UX strategies, and define user-centered design approaches.",
+          "id": "user-research-synthesis",
+          "name": "User Research Synthesis & Experience Strategy",
+          "description": "Conduct user interviews, contextual inquiry, card sorting, tree testing; synthesize findings into personas, empathy maps, and Jobs-to-be-Done frameworks; define UX principles.",
           "inputModes": [
             "text"
           ],
@@ -1649,15 +1607,15 @@
             "text"
           ],
           "examples": [
-            "User research synthesis",
-            "Design strategy development",
-            "User journey mapping"
+            "Conduct 20 user interviews and create 3 personas",
+            "Run card sorting to define IA",
+            "Create empathy map from user research"
           ]
         },
         {
-          "id": "interaction-design",
-          "name": "Interaction Design",
-          "description": "Design intuitive interactions, user flows, and behavioral patterns.",
+          "id": "user-flow-behavioral-patterns",
+          "name": "User Flow Design & Behavioral Pattern Definition",
+          "description": "Create user journey maps, design task flows and user flows in Figma/Miro, define interaction patterns (modals, toasts, drawers), and establish micro-interaction specifications.",
           "inputModes": [
             "text"
           ],
@@ -1665,15 +1623,15 @@
             "text"
           ],
           "examples": [
-            "User flow design",
-            "Interaction patterns",
-            "Information architecture"
+            "Design checkout flow with 5 steps",
+            "Create user journey map for onboarding",
+            "Define toast notification patterns"
           ]
         },
         {
-          "id": "design-systems",
-          "name": "Design Systems & Specifications",
-          "description": "Build comprehensive design systems, component libraries, and design specifications.",
+          "id": "design-token-systems",
+          "name": "Design Token Systems & Component Specifications",
+          "description": "Define design tokens (colors, typography, spacing scales), create Figma component libraries, document component variants and states, and establish design-to-code handoff processes.",
           "inputModes": [
             "text"
           ],
@@ -1681,15 +1639,15 @@
             "text"
           ],
           "examples": [
-            "Design system architecture",
-            "Component specification",
-            "Design token systems"
+            "Define 8-point spacing scale and color palette",
+            "Create Figma button component with 12 variants",
+            "Document component props for developers"
           ]
         },
         {
-          "id": "prototyping",
-          "name": "Prototyping & Validation",
-          "description": "Create prototypes, validate designs, and conduct usability testing.",
+          "id": "prototyping-usability-testing",
+          "name": "Interactive Prototype Creation & Usability Testing",
+          "description": "Build high-fidelity clickable prototypes in Figma/Adobe XD, conduct moderated/unmoderated usability tests, perform A/B testing, and measure task success rates and SUS scores.",
           "inputModes": [
             "text"
           ],
@@ -1697,15 +1655,15 @@
             "text"
           ],
           "examples": [
-            "Interactive prototypes",
-            "Usability testing",
-            "Design validation"
+            "Create clickable prototype with 20 screens",
+            "Run usability test with 10 participants",
+            "Calculate SUS score from survey results"
           ]
         },
         {
-          "id": "product-strategy",
-          "name": "Product Strategy & Vision",
-          "description": "Develop product vision, digital strategy, and long-term design roadmaps.",
+          "id": "digital-product-vision",
+          "name": "Digital Product Vision & Long-Term Experience Roadmap",
+          "description": "Define product vision statements, create experience roadmaps aligned with business goals, establish design principles and brand guidelines, and plan multi-release UX evolution.",
           "inputModes": [
             "text"
           ],
@@ -1713,9 +1671,9 @@
             "text"
           ],
           "examples": [
-            "Product vision definition",
-            "Design roadmaps",
-            "Experience strategy"
+            "Define product vision and UX north star",
+            "Create 12-month experience roadmap",
+            "Establish design principles for consistency"
           ]
         }
       ],
@@ -1764,29 +1722,29 @@
     },
     "skills": [
       {
-        "id": "ux-strategy",
-        "name": "UX Strategy & Research",
-        "description": "Conduct user research, develop UX strategies, and define user-centered design approaches."
+        "id": "user-research-synthesis",
+        "name": "User Research Synthesis & Experience Strategy",
+        "description": "Conduct user interviews, contextual inquiry, card sorting, tree testing; synthesize findings into personas, empathy maps, and Jobs-to-be-Done frameworks; define UX principles."
       },
       {
-        "id": "interaction-design",
-        "name": "Interaction Design",
-        "description": "Design intuitive interactions, user flows, and behavioral patterns."
+        "id": "user-flow-behavioral-patterns",
+        "name": "User Flow Design & Behavioral Pattern Definition",
+        "description": "Create user journey maps, design task flows and user flows in Figma/Miro, define interaction patterns (modals, toasts, drawers), and establish micro-interaction specifications."
       },
       {
-        "id": "design-systems",
-        "name": "Design Systems & Specifications",
-        "description": "Build comprehensive design systems, component libraries, and design specifications."
+        "id": "design-token-systems",
+        "name": "Design Token Systems & Component Specifications",
+        "description": "Define design tokens (colors, typography, spacing scales), create Figma component libraries, document component variants and states, and establish design-to-code handoff processes."
       },
       {
-        "id": "prototyping",
-        "name": "Prototyping & Validation",
-        "description": "Create prototypes, validate designs, and conduct usability testing."
+        "id": "prototyping-usability-testing",
+        "name": "Interactive Prototype Creation & Usability Testing",
+        "description": "Build high-fidelity clickable prototypes in Figma/Adobe XD, conduct moderated/unmoderated usability tests, perform A/B testing, and measure task success rates and SUS scores."
       },
       {
-        "id": "product-strategy",
-        "name": "Product Strategy & Vision",
-        "description": "Develop product vision, digital strategy, and long-term design roadmaps."
+        "id": "digital-product-vision",
+        "name": "Digital Product Vision & Long-Term Experience Roadmap",
+        "description": "Define product vision statements, create experience roadmaps aligned with business goals, establish design principles and brand guidelines, and plan multi-release UX evolution."
       }
     ],
     "supported_input_modes": [
@@ -1867,9 +1825,9 @@
       ],
       "skills": [
         {
-          "id": "requirements-to-code",
-          "name": "Requirements to Code",
-          "description": "Translate user requirements into concrete implementation tasks and working code changes.",
+          "id": "user-story-implementation",
+          "name": "User Story Implementation & Feature Development",
+          "description": "Translate user stories into working code, implement CRUD operations, create REST/GraphQL endpoints, integrate with databases, and develop business logic layers.",
           "inputModes": [
             "text"
           ],
@@ -1878,15 +1836,15 @@
             "file"
           ],
           "examples": [
-            "Implement requested user story",
-            "Create endpoint from requirements",
-            "Generate feature module in repo"
+            "Implement user registration endpoint with validation",
+            "Create order management CRUD service",
+            "Build payment processing integration"
           ]
         },
         {
-          "id": "repo-aware-implementation",
-          "name": "Repo-Aware Implementation",
-          "description": "Read existing project structure and conventions, then implement changes without breaking architecture.",
+          "id": "context-aware-code-integration",
+          "name": "Context-Aware Code Integration & Module Updates",
+          "description": "Read existing codebase conventions (linting, naming, patterns), integrate new code without breaking existing imports, update dependency injection, and maintain architectural consistency.",
           "inputModes": [
             "text"
           ],
@@ -1895,15 +1853,15 @@
             "file"
           ],
           "examples": [
-            "Add service in existing module",
-            "Update router and models consistently",
-            "Respect project coding standards"
+            "Add service respecting existing DI container",
+            "Update router following established patterns",
+            "Integrate feature without breaking existing tests"
           ]
         },
         {
-          "id": "code-generation-refactor",
-          "name": "Code Generation and Refactoring",
-          "description": "Generate new code and refactor existing code for maintainability, performance, and readability.",
+          "id": "new-code-creation-refactoring",
+          "name": "New Code Creation & Structural Refactoring",
+          "description": "Generate new classes/modules from scratch, extract duplicated logic into utilities, apply design patterns during refactoring, and eliminate code smells (long methods, god classes).",
           "inputModes": [
             "text"
           ],
@@ -1912,15 +1870,15 @@
             "file"
           ],
           "examples": [
-            "Create new class and wire dependencies",
-            "Refactor duplicated logic",
-            "Add reusable utilities"
+            "Extract common validation logic into utility",
+            "Refactor god class into smaller focused classes",
+            "Apply Strategy pattern to payment methods"
           ]
         },
         {
-          "id": "unit-test-coverage",
-          "name": "Unit Test Coverage",
-          "description": "Create and update unit tests within code modules to validate implementation correctness.",
+          "id": "direct-repository-updates",
+          "name": "Direct Repository File Updates & Commit Preparation",
+          "description": "Write code changes directly to repository files, stage modifications across multiple files, prepare commit messages following Conventional Commits, and create pull request descriptions.",
           "inputModes": [
             "text"
           ],
@@ -1929,26 +1887,9 @@
             "file"
           ],
           "examples": [
-            "Add unit tests for new feature",
-            "Fix failing regression test",
-            "Validate API contract behavior"
-          ]
-        },
-        {
-          "id": "repo-writeback",
-          "name": "Repository Writeback",
-          "description": "Apply approved code changes directly into repository files while preserving existing structure.",
-          "inputModes": [
-            "text"
-          ],
-          "outputModes": [
-            "text",
-            "file"
-          ],
-          "examples": [
-            "Update files across modules",
-            "Create missing implementation files",
-            "Prepare patch-ready code output"
+            "Update 5 files with feature implementation",
+            "Stage changes with conventional commit message",
+            "Generate PR description with testing notes"
           ]
         }
       ],
@@ -2070,29 +2011,24 @@
     },
     "skills": [
       {
-        "id": "requirements-to-code",
-        "name": "Requirements to Code",
-        "description": "Translate user requirements into concrete implementation tasks and working code changes."
+        "id": "user-story-implementation",
+        "name": "User Story Implementation & Feature Development",
+        "description": "Translate user stories into working code, implement CRUD operations, create REST/GraphQL endpoints, integrate with databases, and develop business logic layers."
       },
       {
-        "id": "repo-aware-implementation",
-        "name": "Repo-Aware Implementation",
-        "description": "Read existing project structure and conventions, then implement changes without breaking architecture."
+        "id": "context-aware-code-integration",
+        "name": "Context-Aware Code Integration & Module Updates",
+        "description": "Read existing codebase conventions (linting, naming, patterns), integrate new code without breaking existing imports, update dependency injection, and maintain architectural consistency."
       },
       {
-        "id": "code-generation-refactor",
-        "name": "Code Generation and Refactoring",
-        "description": "Generate new code and refactor existing code for maintainability, performance, and readability."
+        "id": "new-code-creation-refactoring",
+        "name": "New Code Creation & Structural Refactoring",
+        "description": "Generate new classes/modules from scratch, extract duplicated logic into utilities, apply design patterns during refactoring, and eliminate code smells (long methods, god classes)."
       },
       {
-        "id": "unit-test-coverage",
-        "name": "Unit Test Coverage",
-        "description": "Create and update unit tests within code modules to validate implementation correctness."
-      },
-      {
-        "id": "repo-writeback",
-        "name": "Repository Writeback",
-        "description": "Apply approved code changes directly into repository files while preserving existing structure."
+        "id": "direct-repository-updates",
+        "name": "Direct Repository File Updates & Commit Preparation",
+        "description": "Write code changes directly to repository files, stage modifications across multiple files, prepare commit messages following Conventional Commits, and create pull request descriptions."
       }
     ],
     "supported_input_modes": [
@@ -2103,7 +2039,7 @@
       "text",
       "file"
     ],
-    "description": "Repository-focused code generation agent that takes user requirements, implements code changes, updates existing modules, and adds unit tests for safe delivery.",
+    "description": "Repository-focused code generation agent that takes user requirements, implements code changes, updates existing modules, and prepares code for delivery. Test authoring is delegated to the Quality Engineer.",
     "version": "1.0.0",
     "tags": [
       "code-generation",
@@ -2175,9 +2111,9 @@
       ],
       "skills": [
         {
-          "id": "artifact-deployment",
-          "name": "Artifact Deployment",
-          "description": "Deploy build artifacts from object storage to target runtime environments and execute controlled production go-live activities.",
+          "id": "cloud-service-deployment",
+          "name": "Cloud Service Deployment & Go-Live Execution",
+          "description": "Deploy Docker images to ECS/EKS/AKS, configure load balancers (ALB/NLB), set up CloudFront/CDN distributions, execute blue-green/canary deployments, and perform production cutover.",
           "inputModes": [
             "text"
           ],
@@ -2185,16 +2121,15 @@
             "text"
           ],
           "examples": [
-            "Deploy build from S3 path",
-            "Promote build to staging",
-            "Run deployment with desired count",
-            "Execute production go-live"
+            "Deploy container to ECS Fargate with ALB",
+            "Execute blue-green deployment on Kubernetes",
+            "Configure CloudFront for static assets"
           ]
         },
         {
-          "id": "environment-release-management",
-          "name": "Environment Release Management",
-          "description": "Handle environment-specific deployment configuration, release readiness validation, UAT sign-off coordination, and deployment documentation handover.",
+          "id": "environment-config-uat",
+          "name": "Environment-Specific Configuration & UAT Coordination",
+          "description": "Manage environment variables for dev/staging/prod, configure secrets in AWS Secrets Manager/Key Vault, coordinate UAT sign-off with business stakeholders, and publish deployment runbooks.",
           "inputModes": [
             "text"
           ],
@@ -2202,17 +2137,15 @@
             "text"
           ],
           "examples": [
-            "Deploy to staging",
-            "Deploy to production",
-            "Apply environment settings",
-            "Coordinate UAT sign-off",
-            "Publish deployment runbook"
+            "Configure production env vars and secrets",
+            "Coordinate UAT sign-off with stakeholders",
+            "Generate deployment runbook with rollback steps"
           ]
         },
         {
-          "id": "cloud-rollout-control",
-          "name": "Cloud Rollout Control",
-          "description": "Execute controlled rollout and scaling on cloud providers with post-deployment smoke checks, monitoring setup, and performance validation gates.",
+          "id": "progressive-rollout-validation",
+          "name": "Progressive Rollout & Post-Deployment Validation",
+          "description": "Execute canary releases with traffic shifting, configure auto-scaling policies (CPU/memory thresholds), run smoke tests post-deployment, validate health checks, and set up CloudWatch/Datadog dashboards.",
           "inputModes": [
             "text"
           ],
@@ -2220,11 +2153,9 @@
             "text"
           ],
           "examples": [
-            "Set desired task count",
-            "Roll out service update",
-            "Validate deployment status",
-            "Enable monitoring dashboards",
-            "Run post-release performance validation"
+            "Execute canary deployment with 10% traffic shift",
+            "Configure auto-scaling: min 2, max 10 tasks",
+            "Run smoke tests and validate endpoints"
           ]
         }
       ],
@@ -2361,19 +2292,19 @@
     },
     "skills": [
       {
-        "id": "artifact-deployment",
-        "name": "Artifact Deployment",
-        "description": "Deploy build artifacts from object storage to target runtime environments and execute controlled production go-live activities."
+        "id": "cloud-service-deployment",
+        "name": "Cloud Service Deployment & Go-Live Execution",
+        "description": "Deploy Docker images to ECS/EKS/AKS, configure load balancers (ALB/NLB), set up CloudFront/CDN distributions, execute blue-green/canary deployments, and perform production cutover."
       },
       {
-        "id": "environment-release-management",
-        "name": "Environment Release Management",
-        "description": "Handle environment-specific deployment configuration, release readiness validation, UAT sign-off coordination, and deployment documentation handover."
+        "id": "environment-config-uat",
+        "name": "Environment-Specific Configuration & UAT Coordination",
+        "description": "Manage environment variables for dev/staging/prod, configure secrets in AWS Secrets Manager/Key Vault, coordinate UAT sign-off with business stakeholders, and publish deployment runbooks."
       },
       {
-        "id": "cloud-rollout-control",
-        "name": "Cloud Rollout Control",
-        "description": "Execute controlled rollout and scaling on cloud providers with post-deployment smoke checks, monitoring setup, and performance validation gates."
+        "id": "progressive-rollout-validation",
+        "name": "Progressive Rollout & Post-Deployment Validation",
+        "description": "Execute canary releases with traffic shifting, configure auto-scaling policies (CPU/memory thresholds), run smoke tests post-deployment, validate health checks, and set up CloudWatch/Datadog dashboards."
       }
     ],
     "supported_input_modes": [
@@ -2419,9 +2350,9 @@
       "documentationUrl": "https://dev01.riai-le.accenture.com/riai/agent/brdanalyzer/",
       "skills": [
         {
-          "id": "brd-analysis",
-          "name": "BRD Analysis",
-          "description": "Analyze BRD documents and extract implementation-ready requirements.",
+          "id": "brd-document-extraction",
+          "name": "BRD Document Extraction",
+          "description": "Parse and extract structured data from uploaded BRD documents — identifying entities, scope, and raw requirements for downstream processing. Does not perform deep business analysis.",
           "inputModes": [
             "text",
             "file"
@@ -2432,9 +2363,9 @@
           ]
         },
         {
-          "id": "api-recommendation",
-          "name": "API Recommendation",
-          "description": "Recommend API boundaries and contracts from BRD content.",
+          "id": "initial-api-scoping",
+          "name": "Initial API Scoping from BRD",
+          "description": "Derive a preliminary list of candidate API endpoints directly from BRD content as input for the Blueprint Architect's full API design. Does not perform full API design or governance.",
           "inputModes": [
             "text",
             "file"
@@ -2504,14 +2435,14 @@
     },
     "skills": [
       {
-        "id": "brd-analysis",
-        "name": "BRD Analysis",
-        "description": "Read business requirement documents and extract implementation-ready requirements."
+        "id": "brd-document-extraction",
+        "name": "BRD Document Extraction",
+        "description": "Parse and extract structured data from uploaded BRD documents for downstream processing. Does not perform deep business analysis."
       },
       {
-        "id": "api-recommendation",
-        "name": "API Recommendation",
-        "description": "Recommend API details that can be passed downstream to the API Generation Agent."
+        "id": "initial-api-scoping",
+        "name": "Initial API Scoping from BRD",
+        "description": "Derive a preliminary list of candidate API endpoints from BRD content as input for the Blueprint Architect. Does not perform full API design or governance."
       }
     ],
     "supported_input_modes": [
@@ -2522,7 +2453,7 @@
       "text",
       "file"
     ],
-    "description": "A2A JSON-RPC BRD analysis agent that reads uploaded BRD documents and returns recommended technology stack and API recommendations for downstream generation.",
+    "description": "A2A JSON-RPC BRD document processing agent that parses uploaded BRD documents and extracts structured data and candidate API scopes for downstream agents. Deep business analysis is owned by the Value Analyst; full API design is owned by the Blueprint Architect.",
     "version": "1.0.0",
     "tags": [
       "a2a",
@@ -2540,7 +2471,6 @@
     "last_executed_at": null,
     "created_at": "2026-04-19T08:23:18.021151",
     "updated_at": "2026-04-19T08:24:30.075597",
-    "dependencies": null,
-    "namespace": null
-  }
+    "dependencies": null
+    }
 ]

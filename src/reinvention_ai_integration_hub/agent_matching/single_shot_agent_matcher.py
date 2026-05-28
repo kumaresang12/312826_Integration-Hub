@@ -577,13 +577,83 @@ class SingleShotAgentMatcher:
                 reason="No valid agents in LLM ranking after registry validation",
             )
 
-        # Primary = highest-ranked validated agent
-        primary = ranked[0]
+        # Check primary agent threshold
+        primary_threshold = getattr(tenant_config, "primary_agent_threshold", 0.9)
+        primary_score = ranked[0].score
 
-        # Secondaries: skip primary, apply tenant limits
-        secondary_ranked: list[RankedAgent] = []
-        if include_secondary and len(ranked) > 1:
-            secondary_ranked = ranked[1 : max_secondary + 1]
+        if primary_score >= primary_threshold:
+            # Score meets threshold - use highest-ranked as primary
+            logger.info(
+                "[SingleShotMatcher] Step %s: Primary agent '%s' score %.2f >= threshold %.2f",
+                step.step_number,
+                ranked[0].agent.agent_id,
+                primary_score,
+                primary_threshold,
+            )
+            primary = ranked[0]
+
+            # Secondaries: skip primary, apply tenant limits
+            secondary_ranked: list[RankedAgent] = []
+            if include_secondary and len(ranked) > 1:
+                secondary_ranked = ranked[1 : max_secondary + 1]
+
+        else:
+            # Score below threshold - use fallback as primary
+            logger.warning(
+                "[SingleShotMatcher] Step %s: Highest score %.2f < threshold %.2f — using fallback agent as primary",
+                step.step_number,
+                primary_score,
+                primary_threshold,
+            )
+
+            enable_fallback = getattr(tenant_config, "enable_fallback_agent", True)
+            fallback_agent_id = getattr(tenant_config, "fallback_agent_id", None)
+
+            fallback_agent: AgentRegistry | None = None
+            if enable_fallback and fallback_agent_id:
+                fallback_agent = agents_by_id.get(fallback_agent_id)
+                if fallback_agent is None:
+                    logger.warning(
+                        f"[SingleShotMatcher] Step {step.step_number}: Fallback agent "
+                        f"'{fallback_agent_id}' not found in registry — primaryAgent will be None."
+                    )
+
+            if fallback_agent:
+                # Use fallback agent as primary
+                fallback_justification = (
+                    f"Fallback agent assigned: highest LLM score {primary_score:.2f} "
+                    f"below threshold {primary_threshold}"
+                )
+                fallback_agent_match = AgentMatch(
+                    agent_card=None,
+                    match_score=1.0,
+                    matched_skills=[],
+                    justification=fallback_justification,
+                    score_breakdown={},
+                )
+                primary = RankedAgent(
+                    agent=fallback_agent,
+                    agent_match=fallback_agent_match,
+                    score=1.0,
+                )
+
+                # Secondaries: top N LLM-ranked agents become secondary
+                secondary_ranked: list[RankedAgent] = []
+                if include_secondary and ranked:
+                    secondary_ranked = ranked[0 : max_secondary]
+            else:
+                # No fallback agent available - use highest-ranked despite low score
+                logger.warning(
+                    "[SingleShotMatcher] Step %s: No fallback agent configured — "
+                    "using highest-ranked agent despite low score",
+                    step.step_number,
+                )
+                primary = ranked[0]
+
+                # Secondaries: skip primary, apply tenant limits
+                secondary_ranked: list[RankedAgent] = []
+                if include_secondary and len(ranked) > 1:
+                    secondary_ranked = ranked[1 : max_secondary + 1]
 
         # Use the primary agent's configured skills
         agent_skills = []
