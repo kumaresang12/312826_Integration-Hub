@@ -493,7 +493,7 @@ def _patch_cognee_run_migrations() -> None:
 
 
 def _apply_litellm_dimensions_patch() -> None:
-    """Wrap ``litellm.aembedding`` to drop the unsupported ``dimensions`` kwarg.
+    """Wrap ``litellm.aembedding`` to normalize unsupported embedding kwargs.
 
     Idempotent: re-applying is harmless because we attach a marker
     attribute and bail out if it's already present.
@@ -516,6 +516,34 @@ def _apply_litellm_dimensions_patch() -> None:
     async def _patched_aembedding(*args: Any, **kwargs: Any) -> Any:
         if "dimensions" in kwargs:
             kwargs.pop("dimensions", None)
+
+        model_name = str(kwargs.get("model") or "")
+
+        # LiteLLM proxy + Bedrock Cohere expects embedding_types as JSON array.
+        # Through OpenAI-compatible embedding calls, a scalar encoding_format
+        # can become scalar embedding_types and Bedrock rejects it. For this
+        # model route, force the OpenAI field into an array-like shape so the
+        # proxy maps it correctly.
+        if model_name == "openai/cohere.embed-multilingual-v3":
+            encoding_format = kwargs.get("encoding_format")
+            if isinstance(encoding_format, str):
+                normalized = encoding_format.strip()
+                kwargs["encoding_format"] = [normalized] if normalized else ["float"]
+            elif encoding_format is None:
+                kwargs["encoding_format"] = ["float"]
+
+        # Bedrock Cohere expects embedding_types as a JSON array.
+        # Some call paths provide a scalar string (e.g. "float"),
+        # which Bedrock rejects with:
+        #   Malformed input request: #/embedding_types expected JSONArray
+        embedding_types = kwargs.get("embedding_types")
+        if isinstance(embedding_types, str):
+            normalized = embedding_types.strip()
+            if normalized:
+                kwargs["embedding_types"] = [normalized]
+            else:
+                kwargs.pop("embedding_types", None)
+
         return await _original_aembedding(*args, **kwargs)
 
     _patched_aembedding._dim_strip_patched = True  # type: ignore[attr-defined]
@@ -524,6 +552,59 @@ def _apply_litellm_dimensions_patch() -> None:
     litellm.aembedding = _patched_aembedding
     print(
         "[run_upstream_cognee] applied dimensions-strip patch on litellm.aembedding"
+    )
+
+
+def _apply_litellm_bedrock_cohere_embedding_types_patch() -> None:
+    """Normalize Bedrock Cohere ``embedding_types`` to array form.
+
+    LiteLLM's Bedrock Cohere transformer currently maps OpenAI
+    ``encoding_format`` straight to ``embedding_types`` as-is. If that
+    value is a scalar string (e.g. ``"float"``), Bedrock rejects the
+    request because it expects a JSON array for ``embedding_types``.
+
+    This wraps the transformer's ``map_openai_params`` and coerces any
+    scalar ``embedding_types`` into a one-item list.
+
+    Idempotent: marker attribute prevents double-application.
+    """
+    try:
+        from litellm.llms.bedrock.embed.cohere_transformation import (  # type: ignore
+            BedrockCohereEmbeddingConfig,
+        )
+    except ImportError:
+        print(
+            "[run_upstream_cognee] Bedrock Cohere transformer not importable — "
+            "skipping embedding_types patch",
+            file=sys.stderr,
+        )
+        return
+
+    _original = BedrockCohereEmbeddingConfig.map_openai_params
+    if getattr(_original, "_embedding_types_list_patched", False):
+        return
+
+    def _patched_map_openai_params(
+        self: Any,
+        non_default_params: dict,
+        optional_params: dict,
+    ) -> dict:
+        mapped = _original(self, non_default_params, optional_params)
+        embedding_types = mapped.get("embedding_types")
+        if isinstance(embedding_types, str):
+            normalized = embedding_types.strip()
+            if normalized:
+                mapped["embedding_types"] = [normalized]
+            else:
+                mapped.pop("embedding_types", None)
+        return mapped
+
+    _patched_map_openai_params._embedding_types_list_patched = True  # type: ignore[attr-defined]
+    _patched_map_openai_params.__wrapped__ = _original  # type: ignore[attr-defined]
+
+    BedrockCohereEmbeddingConfig.map_openai_params = _patched_map_openai_params
+    print(
+        "[run_upstream_cognee] applied Bedrock Cohere embedding_types list patch"
     )
 
 
@@ -730,6 +811,39 @@ def _force_unbuffered_stdout() -> None:
     os.environ.setdefault("PYTHONUNBUFFERED", "1")
 
 
+def _apply_structlog_plain_traceback_patch() -> None:
+    """Force plain traceback rendering to avoid Rich MemoryError spikes.
+
+    Cognee configures ``structlog.dev.ConsoleRenderer`` for console logs.
+    With very large exception trees, Rich traceback rendering can raise
+    ``MemoryError`` while formatting, masking the real failure.
+
+    This patch sets ``exception_formatter`` to ``plain_traceback`` for all
+    new ``ConsoleRenderer`` instances created after patch application.
+    """
+    try:
+        import structlog.dev as _structlog_dev  # type: ignore[import-not-found]
+    except ImportError:
+        return
+
+    _original_init = _structlog_dev.ConsoleRenderer.__init__
+    if getattr(_original_init, "_plain_tb_patched", False):
+        return
+
+    def _patched_init(self: Any, *args: Any, **kwargs: Any) -> None:
+        kwargs.setdefault("exception_formatter", _structlog_dev.plain_traceback)
+        return _original_init(self, *args, **kwargs)
+
+    _patched_init._plain_tb_patched = True  # type: ignore[attr-defined]
+    _patched_init.__wrapped__ = _original_init  # type: ignore[attr-defined]
+    _structlog_dev.ConsoleRenderer.__init__ = _patched_init  # type: ignore[method-assign]
+
+    print(
+        "[run_upstream_cognee] forced structlog plain traceback formatter "
+        "(memory-safe fallback)"
+    )
+
+
 def main() -> None:
     # Order matters: .env first → os.environ correct → storage paths
     # resolve to the configured locations, not the defaults. Alembic
@@ -737,11 +851,13 @@ def main() -> None:
     # FastAPI lifespan wrapper must be applied before FastAPI() runs
     # (i.e. before cognee.api.client imports).
     _force_unbuffered_stdout()
+    _apply_structlog_plain_traceback_patch()
     _load_upstream_env()
     _ensure_storage_directories()
     _apply_lifespan_tracing_patch()
     _apply_alembic_acl_migration_patch()
     _apply_litellm_dimensions_patch()
+    _apply_litellm_bedrock_cohere_embedding_types_patch()
 
     # Uvicorn 0.47.0 on Python 3.14.3 has a confirmed-broken ASGI
     # lifespan handler — the lifespan reaches ``yield`` (verified by
