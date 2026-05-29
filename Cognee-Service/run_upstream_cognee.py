@@ -492,6 +492,161 @@ def _patch_cognee_run_migrations() -> None:
     )
 
 
+def _apply_sqlite_concurrency_patch() -> None:
+    """Force every aiosqlite connection cognee opens into WAL mode +
+    a long ``busy_timeout`` so concurrent writers never trip
+    ``OperationalError: database is locked``.
+
+    Why the patch?
+    ==============
+
+    Cognee 1.1 defaults to SQLite (via aiosqlite) for the relational
+    store. SQLite serialises writes — only one writer can hold the
+    write lock at a time. The cognee SQLAlchemy adapter
+    (``cognee/infrastructure/databases/relational/sqlalchemy/SqlAlchemyAdapter.py``)
+    creates the engine with::
+
+        create_async_engine(
+            connection_string,
+            poolclass=NullPool,
+            connect_args={**{"timeout": 30}, **final_connect_args},
+        )
+
+    That sets aiosqlite's connect-level ``timeout`` (which Python's
+    sqlite3 driver maps to ``busy_timeout`` in milliseconds × 1000),
+    but does NOT enable WAL mode and does NOT change
+    ``synchronous``. The default rollback-journal mode means *any*
+    write transaction blocks every reader AND every other writer for
+    its whole duration, and cognify's internal pipelines fan out
+    writes onto multiple aiosqlite connections — so the second
+    writer just sees ``database is locked`` instantly.
+
+    Observed symptom (with the per-file serialised ``cognee.add``
+    workaround in Cognee-CodeGraph already in place)::
+
+        OperationalError: database is locked
+        [SQL: UPDATE data SET token_count=?, updated_at=? WHERE data.id = ?]
+
+    That ``token_count`` UPDATE is emitted by tasks inside
+    ``cognee.cognify`` (extract_chunks → write back token counts),
+    which runs intra-pipeline concurrency that the CodeGraph
+    serialisation cannot reach.
+
+    How the patch works
+    ===================
+
+    We wrap ``SQLAlchemyAdapter.__init__`` so that for every NEW
+    adapter instance whose connection string targets sqlite, we
+    register a SQLAlchemy ``connect`` event listener on the
+    underlying ``engine.sync_engine``. The listener runs four
+    PRAGMAs on every fresh aiosqlite connection — including those
+    cognee opens lazily long after this launcher exits:
+
+      * ``journal_mode=WAL`` — Write-Ahead Logging. Concurrent
+        readers don't block the writer (and vice-versa); only
+        writer-vs-writer still serialises.
+      * ``busy_timeout=60000`` — when a writer DOES collide with
+        another writer, sleep up to 60 seconds for the lock instead
+        of erroring out immediately. 60s easily covers normal
+        cognify batches (the actual write transactions are short;
+        the LLM calls happen OUTSIDE the open transaction).
+      * ``synchronous=NORMAL`` — safe under WAL, much faster than
+        ``FULL`` because it doesn't fsync after every transaction.
+        SQLite still survives OS crashes, only loses the very last
+        in-flight transaction on a HARD power loss.
+      * ``temp_store=MEMORY`` — keep temp tables / sort buffers in
+        RAM. Trivial speed-up for cognify's many small JOINs.
+
+    Idempotent: the wrapper carries a marker attribute and bails
+    if re-applied. The PRAGMAs themselves are also idempotent.
+
+    Removing the patch in the future
+    ================================
+
+    Once upstream cognee tunes SQLite itself (target: set
+    ``PRAGMA journal_mode=WAL`` + ``PRAGMA busy_timeout=...`` in
+    ``SQLAlchemyAdapter.__init__``'s connect event), delete this
+    function and the ``_apply_sqlite_concurrency_patch()`` call in
+    ``main()``. Switching the upstream to PostgreSQL also makes
+    this patch a no-op (the wrapper only acts on sqlite engines).
+    """
+    try:
+        from cognee.infrastructure.databases.relational.sqlalchemy.SqlAlchemyAdapter import (  # type: ignore[import-not-found]
+            SQLAlchemyAdapter,
+        )
+        from sqlalchemy import event  # type: ignore[import-not-found]
+    except ImportError:
+        print(
+            "[run_upstream_cognee] cognee SQLAlchemyAdapter not importable — "
+            "skipping SQLite concurrency patch",
+            file=sys.stderr,
+        )
+        return
+
+    if getattr(SQLAlchemyAdapter.__init__, "_sqlite_concurrency_patched", False):
+        return
+
+    _original_adapter_init = SQLAlchemyAdapter.__init__
+
+    def _patched_adapter_init(
+        self: Any,
+        connection_string: str,
+        connect_args: Any = None,
+        pool_args: Any = None,
+    ) -> None:
+        # Let cognee build the engine normally first.
+        _original_adapter_init(
+            self,
+            connection_string,
+            connect_args=connect_args,
+            pool_args=pool_args,
+        )
+
+        # Only sqlite needs PRAGMA tuning. Other dialects (postgres,
+        # mysql, ...) ignore this block entirely.
+        if "sqlite" not in connection_string:
+            return
+
+        engine = getattr(self, "engine", None)
+        if engine is None:
+            return
+
+        # For async engines, SQLAlchemy exposes the sync facade
+        # via ``.sync_engine``; that's what event hooks attach to.
+        sync_engine = getattr(engine, "sync_engine", engine)
+
+        @event.listens_for(sync_engine, "connect")
+        def _set_sqlite_pragmas(dbapi_connection: Any, _record: Any) -> None:
+            # ``dbapi_connection`` here is the AsyncAdapt wrapper
+            # around aiosqlite. Its ``cursor()``/``execute()`` are
+            # sync facades that internally bridge to the running
+            # asyncio loop via SQLAlchemy's greenlet shim, so we
+            # can issue PRAGMAs as if this were a regular DB-API
+            # connection.
+            cursor = dbapi_connection.cursor()
+            try:
+                cursor.execute("PRAGMA journal_mode=WAL")
+                cursor.execute("PRAGMA busy_timeout=60000")
+                cursor.execute("PRAGMA synchronous=NORMAL")
+                cursor.execute("PRAGMA temp_store=MEMORY")
+            finally:
+                cursor.close()
+
+        print(
+            f"[run_upstream_cognee] applied SQLite concurrency PRAGMAs "
+            f"(WAL + busy_timeout=60s + synchronous=NORMAL) on "
+            f"{connection_string}"
+        )
+
+    _patched_adapter_init._sqlite_concurrency_patched = True  # type: ignore[attr-defined]
+    SQLAlchemyAdapter.__init__ = _patched_adapter_init  # type: ignore[method-assign]
+    print(
+        "[run_upstream_cognee] installed SQLite concurrency patch on "
+        "SQLAlchemyAdapter.__init__ (PRAGMAs apply to every new aiosqlite "
+        "connection)"
+    )
+
+
 def _apply_litellm_dimensions_patch() -> None:
     """Wrap ``litellm.aembedding`` to drop the unsupported ``dimensions`` kwarg.
 
@@ -591,12 +746,21 @@ def _apply_uvicorn_lifespan_bypass_patch() -> None:
                     f"starting uvicorn on {host}:{port}",
                     flush=True,
                 )
+                # NOTE: do NOT pass ``log_config=None``. That suppresses
+                # uvicorn's own logger entirely, including the startup
+                # banner (``Uvicorn running on http://0.0.0.0:8091``)
+                # AND all per-request access lines. The result is a
+                # silent process that looks dead from the outside even
+                # though it's serving traffic fine. We let uvicorn use
+                # its default LOGGING_CONFIG so operators see the
+                # banner + access log as usual; ``access_log=True`` is
+                # explicit for clarity.
                 config = _uvicorn.Config(
                     app,
                     host=host,
                     port=port,
                     lifespan="off",
-                    log_config=None,
+                    access_log=True,
                 )
                 server = _uvicorn.Server(config)
                 await server.serve()
@@ -741,6 +905,7 @@ def main() -> None:
     _ensure_storage_directories()
     _apply_lifespan_tracing_patch()
     _apply_alembic_acl_migration_patch()
+    _apply_sqlite_concurrency_patch()
     _apply_litellm_dimensions_patch()
 
     # Uvicorn 0.47.0 on Python 3.14.3 has a confirmed-broken ASGI
