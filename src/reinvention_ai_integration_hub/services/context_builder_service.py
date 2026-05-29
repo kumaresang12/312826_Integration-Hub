@@ -128,18 +128,7 @@ def load_context_builder_config() -> ContextBuilderConfig:
         )
         return ContextBuilderConfig()
 
-    try:
-        config = ContextBuilderConfig(**data)
-    except Exception as exc:
-        logger.error(
-            "[CONTEXT_BUILDER] Config validation failed in %s: %s — using defaults. "
-            "Check that all ${VAR} placeholders resolve to values compatible with "
-            "their field types (e.g. similarity_percentage must be numeric).",
-            path,
-            exc,
-        )
-        return ContextBuilderConfig()
-
+    config = ContextBuilderConfig(**data)
     logger.info(
         "[CONTEXT_BUILDER] Config loaded — enabled=%s, strategy=%s, sources=%d",
         config.enabled,
@@ -569,7 +558,6 @@ class ContextBuilderService:
         sa_plan = []
         method_one_retrieval = False
         source_name = None
-        filter_metadata = None
 
         for result in results:
             if result.method_one_retrieval:
@@ -579,7 +567,6 @@ class ContextBuilderService:
                     has_sa_plan = True
                     selected_sa = result.selected_sa
                     sa_plan = result.sa_plan
-                    filter_metadata = result.filter_metadata
                     break
 
         return ContextBuildResult(
@@ -590,7 +577,6 @@ class ContextBuilderService:
             condensed_sa_plan=_condensed,
             method_one_retrieval=method_one_retrieval,
             source_name=source_name,
-            filter_metadata=filter_metadata,
         )
 
     # -- ask mode entry ------------------------------------------------------
@@ -1963,12 +1949,6 @@ class ContextBuilderService:
                     return [result]
 
                 # ── Secondary fallback: similarity-based (no llm_response) ────
-                # This per-source gate deliberately uses avg_similarity, not
-                # max_similarity.  The outer gate in journey_builder_service.py
-                # uses max (did we find *anything* relevant?).  Here we're asking
-                # whether this specific source is worth using — a single high
-                # chunk among mostly irrelevant ones suggests the source is noisy,
-                # and falling through to the next source is preferable.
                 avg_sim = self._compute_result_avg_similarity(result)
                 if avg_sim > 0 and avg_sim < _min_sim:
                     logger.info(
@@ -2230,8 +2210,6 @@ class ContextBuilderService:
                     llm_response = data.get("llm_response")
                     selected_sa = data.get("selected_sa")
                     sa_plan = data.get("sa_plan", [])
-                    _em_metadata = data.get("metadata", {})
-                    filter_metadata = _em_metadata.get("filter_metadata")
 
                     logger.info(
                         "[CONTEXT_BUILDER] '%s' returned %d chunk(s) (total_results=%d)",
@@ -2305,7 +2283,6 @@ class ContextBuilderService:
                         selected_sa=selected_sa,
                         sa_plan=sa_plan if isinstance(sa_plan, list) else [],
                         method_one_retrieval=em.method_one_retrieval,
-                        filter_metadata=filter_metadata,
                     )
 
         except asyncio.TimeoutError:
@@ -2646,60 +2623,29 @@ Return ONLY a JSON array, no other text:
                 _user_goal[:120],
             )
 
-        # ── Journey size limits ────────────────────────────────────────────────────
+        # ── Journey size limits: max 20 total steps ───────────────────────────────
+        # 5 phases × 3 subphases × 2 steps = 30 theoretical max
+        # Typical 3-phase journey: 3 × 3 × 2 = 18 steps
         MAX_PHASES = 5
+        MAX_SUBPHASES_PER_PHASE = 3
+        MAX_STEPS_PER_SUBPHASE = (
+            2  # default cap per sub-phase (may be overridden below)
+        )
 
-        # Lifecycle stage ordering for consistent phase placement
-        _LIFECYCLE_STAGES = ["Discover & Envision", "Design & Implement", "Run & Evolve"]
-
-        def _phase_sort_key(phase: str) -> int:
-            for i, stage in enumerate(_LIFECYCLE_STAGES):
-                if stage in phase:
-                    return i
-            return 999
-
-        # Group by phase, then by methodGroup within each phase.
-        # Plans use deduplicated format with a "phases" array per step.
-        # Falls back to singular "phase" for backward compatibility.
-        # Multi-phase methods are placed in their earliest lifecycle phase
-        # rather than duplicated across all phases — the phase relevance
-        # filter already handles intent-aware selection upstream.
+        # Group by phase, then by methodGroup within each phase
         phase_groups: dict[str, dict[str, list[dict]]] = {}
         phase_order: list[str] = []
         for step in sa_plan:
-            phases = step.get("phases") or [step.get("phase", "Unknown Phase")]
+            phase = step.get("phase", "Unknown Phase")
             method_group = (
                 step.get("methodGroup") or step.get("method_group") or "General"
             )
-
-            placed = phases[0] if len(phases) == 1 else sorted(phases, key=_phase_sort_key)[0]
-
-            if placed not in phase_groups:
-                phase_groups[placed] = {}
-                phase_order.append(placed)
-            if method_group not in phase_groups[placed]:
-                phase_groups[placed][method_group] = []
-            phase_groups[placed][method_group].append(step)
-
-        # ── Dynamic synthesis limits ──────────────────────────────────────────────
-        # When the plan has been pre-filtered (dedup format with phases arrays),
-        # adjust subphase and step caps based on the actual group count so that
-        # narrower filters get richer per-group representation. Unfiltered plans
-        # fall back to the previous 3-subphase / 2-step defaults.
-        _is_dedup = any(isinstance(s.get("phases"), list) for s in sa_plan)
-        if _is_dedup:
-            _total_groups = sum(len(mg) for mg in phase_groups.values())
-            _target_steps = 18
-            _steps_per_group = max(1, _target_steps // _total_groups) if _total_groups > 0 else 2
-            MAX_SUBPHASES_PER_PHASE = min(5, max(1, _total_groups))
-            MAX_STEPS_PER_SUBPHASE = min(5, max(2, _steps_per_group))
-            logger.info(
-                "[SYNTHESIS] Dynamic limits: max_subphases=%d, max_steps=%d (from %d groups)",
-                MAX_SUBPHASES_PER_PHASE, MAX_STEPS_PER_SUBPHASE, _total_groups,
-            )
-        else:
-            MAX_SUBPHASES_PER_PHASE = 3
-            MAX_STEPS_PER_SUBPHASE = 2
+            if phase not in phase_groups:
+                phase_groups[phase] = {}
+                phase_order.append(phase)
+            if method_group not in phase_groups[phase]:
+                phase_groups[phase][method_group] = []
+            phase_groups[phase][method_group].append(step)
 
         # ── Enforce max 5 phases by merging the smallest tail phases ───────
         if len(phase_order) > MAX_PHASES:
@@ -3122,28 +3068,18 @@ Return ONLY a JSON array, no other text:
                     _fb_phase_groups: dict[str, dict[str, list[dict]]] = {}
                     _fb_phase_order: list[str] = []
                     for _fb_step in result.sa_plan:
-                        _fb_phases = _fb_step.get("phases") or [
-                            _fb_step.get("phase", "Unknown Phase")
-                        ]
+                        _fb_phase = _fb_step.get("phase", "Unknown Phase")
                         _fb_mg = (
                             _fb_step.get("methodGroup")
                             or _fb_step.get("method_group")
                             or "General"
                         )
-                        # Place multi-phase methods in earliest lifecycle phase,
-                        # consistent with the main synthesis path (~line 2609).
-                        _fb_placed = (
-                            _fb_phases[0]
-                            if len(_fb_phases) == 1
-                            else sorted(_fb_phases, key=_phase_sort_key)[0]
-                        )
-
-                        if _fb_placed not in _fb_phase_groups:
-                            _fb_phase_groups[_fb_placed] = {}
-                            _fb_phase_order.append(_fb_placed)
-                        if _fb_mg not in _fb_phase_groups[_fb_placed]:
-                            _fb_phase_groups[_fb_placed][_fb_mg] = []
-                        _fb_phase_groups[_fb_placed][_fb_mg].append(_fb_step)
+                        if _fb_phase not in _fb_phase_groups:
+                            _fb_phase_groups[_fb_phase] = {}
+                            _fb_phase_order.append(_fb_phase)
+                        if _fb_mg not in _fb_phase_groups[_fb_phase]:
+                            _fb_phase_groups[_fb_phase][_fb_mg] = []
+                        _fb_phase_groups[_fb_phase][_fb_mg].append(_fb_step)
 
                     # Enforce 5-5-5: cap phases, subphases, steps
                     _fb_phase_order = _fb_phase_order[:5]

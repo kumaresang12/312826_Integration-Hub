@@ -1436,17 +1436,11 @@ class JourneyBuilderService:
                     _ask_result.has_context
                     and "[Synthesized Answer]" in _ask_result.formatted_context
                 )
-                # Confidence gate uses max_similarity rather than avg_similarity.
-                # max answers "did we find anything relevant?" — a single strong
-                # match among weaker ones should pass the gate. avg would reject
-                # results where one good chunk is diluted by several poor ones.
-                # (RIAI-4565 spike finding: avg_similarity caused false rejections
-                # when one strong result was surrounded by weak filler chunks.)
                 _low_confidence = (
                     _search_tried
                     and _ask_result.has_context
                     and not _has_synthesized_answer
-                    and _ask_result.max_similarity < _ask_min_similarity
+                    and _ask_result.avg_similarity < _ask_min_similarity
                 )
 
                 # NOTE: A fallback-retry block used to live here.  It re-ran
@@ -1466,7 +1460,7 @@ class JourneyBuilderService:
                     _reason = (
                         "no matching context"
                         if _no_context
-                        else f"low confidence (max similarity {_ask_result.max_similarity:.1f}%)"
+                        else f"low confidence (avg similarity {_ask_result.avg_similarity:.1f}%)"
                     )
                     logger.info(
                         "[ASK_MODE] No enterprise memory match (%s) — "
@@ -4564,13 +4558,6 @@ class JourneyBuilderService:
                 _skip_retrieval_itsm_skill = (
                     getattr(request, "active_skill", None) == "itsm_engineering"
                 )
-                # Populated in the _skip_retrieval_plan_exists branch below
-                # and consumed later (~1300 lines down) when the new
-                # execution_payload is constructed — carries excluded
-                # capabilities forward across refinement turns so they
-                # aren't lost when EM is not re-called.
-                _carry_forward_excluded = None
-
                 if _skip_retrieval_itsm_skill:
                     logger.info(
                         "[CONTEXT_BUILDER_FLOW] SKIPPING retrieval — active_skill "
@@ -4586,79 +4573,10 @@ class JourneyBuilderService:
                 elif _skip_retrieval_plan_exists:
                     logger.info(
                         "[CONTEXT_BUILDER_FLOW] SKIPPING retrieval — wf_state=%s "
-                        "for wf_id=%s, plan already exists.",
+                        "for wf_id=%s, plan already exists. No Method1 needed.",
                         wf.state.value,
                         wf.id,
                     )
-                    # Extract the current plan and excluded capabilities from
-                    # the most recent EXECUTION_PAYLOAD in conversation history.
-                    # _extract_matching_payload searches newest→oldest and
-                    # returns the first payload that has a non-empty matches
-                    # array, so it always reflects the latest plan version.
-                    _prev_payload = self._extract_matching_payload(request.messages)
-                    if _prev_payload and _prev_payload.get("matches"):
-                        _current_matches = _prev_payload["matches"]
-                        _excl = _prev_payload.get("excluded_capabilities")
-                        if _excl:
-                            _carry_forward_excluded = _excl
-                        else:
-                            # The most recent payload with matches doesn't have
-                            # excluded_capabilities — search older payloads so
-                            # the data isn't permanently lost across turns.
-                            _carry_forward_excluded = (
-                                self._find_excluded_capabilities_in_history(
-                                    request.messages
-                                )
-                            )
-                            if _carry_forward_excluded:
-                                _excl = _carry_forward_excluded
-                                logger.info(
-                                    "[CONTEXT_BUILDER_FLOW] Recovered "
-                                    "excluded_capabilities from older payload "
-                                    "(%d excluded steps)",
-                                    len(_carry_forward_excluded.get(
-                                        "excluded_steps", []
-                                    )),
-                                )
-
-                        # Remove EXECUTION_PAYLOAD HTML comments from
-                        # conversation history before the LLM call.  These
-                        # contain raw JSON plan data from every previous turn
-                        # — stale versions that compete with the structured
-                        # reference we inject below.  The extraction above
-                        # already captured the data we need.
-                        # Pattern: <!-- EXECUTION_PAYLOAD ```json ... ``` -->
-                        _payload_comment_re = re.compile(
-                            r"\s*<!--\s*EXECUTION_PAYLOAD\s*"
-                            r"```(?:json)?\s*[\s\S]*?```\s*-->\s*"
-                        )
-                        for _msg in request.messages:
-                            if getattr(_msg, "role", None) == "assistant":
-                                _content = (
-                                    _msg.content
-                                    if isinstance(_msg.content, str)
-                                    else getattr(_msg, "text_content", None) or ""
-                                )
-                                if "EXECUTION_PAYLOAD" in _content:
-                                    _msg.content = _payload_comment_re.sub(
-                                        "", _content
-                                    )
-
-                        # Inject two reference blocks into the system prompt:
-                        # 1. [CURRENT PLAN] — the exact steps the user sees,
-                        #    so the LLM copies them verbatim for unchanged steps
-                        # 2. [ADDITIONAL CAPABILITIES] — method groups excluded
-                        #    by the filter, available if the user expands scope
-                        _ref_ctx = self._format_refinement_context(
-                            _current_matches, _excl
-                        )
-                        DocumentProcessor.inject_journey_context(request, _ref_ctx)
-                        logger.info(
-                            "[CONTEXT_BUILDER_FLOW] Injected refinement context: "
-                            "%d current steps, %d excluded capabilities",
-                            len(_current_matches),
-                            len(_excl.get("excluded_steps", [])) if _excl else 0,
-                        )
                 else:
                     _context_result = await self._retrieve_and_inject_journey_context(
                         request,
@@ -5938,28 +5856,7 @@ class JourneyBuilderService:
                         f"Replaced LLM content with constructed narrative including {total_matched} real agents"
                     )
 
-                    # Attach excluded capabilities to the execution_payload so
-                    # they persist in the EXECUTION_PAYLOAD HTML comment stored
-                    # in conversation history.  On subsequent refinement turns,
-                    # _extract_matching_payload retrieves them and they're
-                    # injected as [ADDITIONAL CAPABILITIES] context (see the
-                    # _skip_retrieval_plan_exists branch ~1300 lines above).
-                    #
-                    # Turn 1: fresh from EM's filter_metadata (_context_result)
-                    # Turn 2+: carried forward from previous payload
-                    #          (_carry_forward_excluded, set above)
-                    if (
-                        _context_result is not None
-                        and _context_result.filter_metadata
-                        and _context_result.filter_metadata.get("excluded_steps")
-                    ):
-                        execution_payload["excluded_capabilities"] = {
-                            "selected_sa": _context_result.selected_sa,
-                            "all_groups": _context_result.filter_metadata.get("all_groups", []),
-                            "excluded_steps": _context_result.filter_metadata["excluded_steps"],
-                        }
-                    elif _carry_forward_excluded is not None:
-                        execution_payload["excluded_capabilities"] = _carry_forward_excluded
+                    # Attach to agentic_metadata for downstream embedding
                     if response.agentic_metadata:
                         response.agentic_metadata.execution_payload = execution_payload
                     # Store payload on the workflow for retrieval by the execute endpoint
@@ -6650,153 +6547,6 @@ class JourneyBuilderService:
     def _extract_matching_payload(self, messages) -> dict | None:
         """Extract agent-matching payload from any message."""
         return self._form_extractor.extract_matching_payload(messages)
-
-    @staticmethod
-    def _find_excluded_capabilities_in_history(messages) -> dict | None:
-        """Search all EXECUTION_PAYLOADs for excluded_capabilities.
-
-        Unlike ``_extract_matching_payload`` which returns the newest payload
-        with non-empty matches, this searches newest→oldest for ANY payload
-        that contains ``excluded_capabilities`` regardless of whether its
-        ``matches`` array is populated. This recovers excluded_capabilities
-        when the most recent payload was written by a code path that didn't
-        carry them forward.
-        """
-        _payload_re = re.compile(
-            r"<!--\s*EXECUTION_PAYLOAD\s*```(?:json)?\s*([\s\S]*?)```\s*-->"
-        )
-        for msg in reversed(messages):
-            content = (
-                msg.text_content
-                if hasattr(msg, "text_content")
-                else (msg.content or "")
-            )
-            if "EXECUTION_PAYLOAD" not in content:
-                continue
-            for match in _payload_re.finditer(content):
-                try:
-                    payload = json.loads(match.group(1).strip())
-                    excl = payload.get("excluded_capabilities")
-                    if excl and excl.get("excluded_steps"):
-                        return excl
-                except (json.JSONDecodeError, AttributeError):
-                    continue
-        return None
-
-    @staticmethod
-    def _format_refinement_context(
-        current_matches: list[dict],
-        excluded: dict | None = None,
-    ) -> str:
-        """Format the current plan and excluded capabilities for refinement.
-
-        Provides the LLM with:
-        1. The exact current plan to copy unchanged steps verbatim from
-        2. Excluded capabilities to draw from if the user expands scope
-        """
-        lines: list[str] = []
-
-        # ── Current plan reference ────────────────────────────────────────
-        if current_matches:
-            lines.extend([
-                "[CURRENT PLAN - PRESERVE EXACTLY]",
-                "The following steps are the plan currently shown to the user.",
-                "Do not rename, reword, reorder, or remove any of these steps",
-                "unless the user explicitly asks. Copy them exactly into your",
-                "updated plan.",
-                "",
-            ])
-            # The execution_payload matches use different field names
-            # depending on the code path that produced them:
-            #   workflow_matching_service → phase, sub_phase, step_name
-            #   condensed_sa_plan direct  → Phase, SubPhase, Step Name
-            #   LLM output               → phaseName, SubPhase, stepName
-            # The fallback chains handle all variants.
-            current_phase = ""
-            current_subphase = ""
-            for match in current_matches:
-                phase = (
-                    match.get("phase")
-                    or match.get("phaseName")
-                    or match.get("Phase")
-                    or ""
-                )
-                subphase = (
-                    match.get("SubPhase")
-                    or match.get("sub_phase")
-                    or match.get("subPhase")
-                    or ""
-                )
-                step_name = (
-                    match.get("step_name")
-                    or match.get("stepName")
-                    or match.get("Step Name")
-                    or ""
-                )
-                description = (
-                    match.get("step_description")
-                    or match.get("description")
-                    or match.get("Description")
-                    or ""
-                )
-
-                if phase and phase != current_phase:
-                    current_phase = phase
-                    current_subphase = ""
-                    lines.append(f"**{phase}**")
-                if subphase and subphase != current_subphase:
-                    current_subphase = subphase
-                    lines.append(f"  {subphase}:")
-                lines.append(f"    - {step_name}: {description}")
-
-            lines.append("")
-
-        # ── Excluded capabilities ─────────────────────────────────────────
-        if excluded:
-            sa_name = excluded.get("selected_sa", "Standard Approach")
-            all_groups = excluded.get("all_groups", [])
-            excluded_steps = excluded.get("excluded_steps", [])
-
-            if excluded_steps:
-                # Group by methodGroup
-                groups: dict[str, list[dict]] = {}
-                for step in excluded_steps:
-                    mg = step.get("methodGroup", "General")
-                    groups.setdefault(mg, []).append(step)
-
-                lines.extend([
-                    f"[ADDITIONAL CAPABILITIES IN {sa_name.upper()}]",
-                    "The following method groups are available in this Standard",
-                    "Approach but were not included in the current plan.",
-                    "",
-                    "How to use this data:",
-                    "- If the user asks to ADD capabilities, incorporate the",
-                    "  relevant methods as new steps in the plan.",
-                    "- If the user asks WHAT ELSE IS AVAILABLE, describe these",
-                    "  method groups and what they cover.",
-                    "- If the user asks for something not covered by the current",
-                    "  plan or the capabilities below, acknowledge that this",
-                    "  Standard Approach does not include specific methods for it,",
-                    "  then provide a reasonable response based on the conversation",
-                    "  context and your own knowledge.",
-                    "",
-                ])
-                for group_name in sorted(groups.keys()):
-                    methods = groups[group_name]
-                    lines.append(f"{group_name} ({len(methods)} methods):")
-                    for step in methods:
-                        desc = step.get("stepDescription", "")
-                        if desc:
-                            lines.append(f"  - {step.get('stepName', '')}: {desc}")
-                        else:
-                            lines.append(f"  - {step.get('stepName', '')}")
-                    lines.append("")
-
-            if all_groups:
-                lines.append(f"Complete list of method groups in {sa_name}:")
-                lines.append(", ".join(all_groups))
-
-        return "\n".join(lines)
 
     def _try_extract_plan_steps(self, content: str) -> list[dict] | None:
         """Detect if the LLM output looks like a structured plan with phases/steps."""
