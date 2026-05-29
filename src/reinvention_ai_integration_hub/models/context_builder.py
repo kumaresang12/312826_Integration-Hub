@@ -88,11 +88,11 @@ class EnterpriseMemorySourceConfig(BaseModel):
         default="enterprise-memory-backend-core",
         description="Keycloak audience for OBO token exchange.",
     )
-    similarity_percentage: int = Field(
-        default=50,
-        ge=0,
-        le=100,
-        description="Minimum cosine-similarity threshold (0-100).",
+    similarity_percentage: float = Field(
+        default=50.0,
+        ge=0.0,
+        le=100.0,
+        description="Minimum cosine-similarity threshold (0-100). Matches EM's FilterCriteria type.",
     )
     chunk_limit: int = Field(
         default=10,
@@ -510,6 +510,7 @@ class RetrievedContext(BaseModel):
     selected_sa: str | None = None
     sa_plan: list[dict[str, Any]] = Field(default_factory=list)
     method_one_retrieval: bool = False
+    filter_metadata: dict[str, Any] | None = None
 
 
 class ContextBuildResult(BaseModel):
@@ -522,6 +523,7 @@ class ContextBuildResult(BaseModel):
     condensed_sa_plan: list[dict[str, Any]] = Field(default_factory=list)
     method_one_retrieval: bool = False
     source_name: str | None = None
+    filter_metadata: dict[str, Any] | None = None
 
 
 class AskModeResult(BaseModel):
