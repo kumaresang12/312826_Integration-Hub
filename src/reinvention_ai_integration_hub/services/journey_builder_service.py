@@ -31,7 +31,6 @@ from helpers.claude_skill_loader import (
     ClaudeSkillLoader,
     load_journey_builder_skill,
     load_ask_mode_skill,
-    load_workflow_ask_mode_skill,
 )
 from helpers.event_builder import EventBuilder, TaskResponse, TaskType
 from helpers.metadata_builder import MetadataBuilder
@@ -1815,8 +1814,7 @@ class JourneyBuilderService:
             # ── Workflow Ask Mode: Q&A on executed workflow data ──────────────────────
             # When workflow_ask_mode=True, bypass planning entirely.
             # Fetch Temporal workflow context (state + plan + step results) from the
-            # configured source, inject it as a structured context block, and stream
-            # the LLM answer back.  Source type is configurable per-tenant.
+            # configured source, summarize with LLM in 4-5 lines, and return.
             if getattr(request, "workflow_ask_mode", False):
                 import time as _wfask_time
 
@@ -1837,7 +1835,7 @@ class JourneyBuilderService:
                     yield "data: [DONE]\n\n"
                     return
 
-                # ── Resolve model ─────────────────────────────────────────────
+                # ── Resolve model & config ────────────────────────────────────
                 _wfask_cfg = getattr(tenant_config, "workflow_ask_mode_config", None)
                 _wfask_enabled = getattr(_wfask_cfg, "enabled", True)
                 if not _wfask_enabled:
@@ -1845,29 +1843,13 @@ class JourneyBuilderService:
                     yield "data: [DONE]\n\n"
                     return
 
-                _wfask_model_override = getattr(_wfask_cfg, "model", None)
                 _wfask_model = (
-                    _wfask_model_override
+                    getattr(_wfask_cfg, "model", None)
                     or os.getenv("SUMMARIZATION_MODEL", "bedrock-claude-haiku-4-5")
                 )
                 _wfask_max_ctx = getattr(_wfask_cfg, "max_context_chars", 8000)
                 _wfask_source_type = getattr(_wfask_cfg, "source_type", "temporal")
                 _wfask_source_cfg = getattr(_wfask_cfg, "source_config", {})
-                request.model = _wfask_model
-                request.max_tokens = 600
-
-                # ── Inject workflow_ask_mode.md skill ─────────────────────────
-                _wfask_skill = load_workflow_ask_mode_skill()
-                request.messages = [
-                    _msg for _msg in request.messages if _msg.role != "system"
-                ]
-                request.messages.insert(
-                    0, ChatMessage(role="system", content=_wfask_skill)
-                )
-                logger.info(
-                    "🧩 [WF_ASK_MODE] workflow_ask_mode.md skill injected — %d chars",
-                    len(_wfask_skill),
-                )
 
                 # ── Fetch workflow context from configured source ──────────────
                 _wfask_context: dict = {}
@@ -1897,82 +1879,91 @@ class JourneyBuilderService:
                         "[WF_ASK_MODE] Failed to fetch context: %s", _wfask_src_err
                     )
 
-                # ── Format context block and inject into messages ─────────────
+                # ── Format context block ──────────────────────────────────────
                 _wfask_formatted = _format_workflow_context(
                     _wfask_context, max_chars=_wfask_max_ctx
                 )
-                if _wfask_formatted:
-                    DocumentProcessor.inject_journey_context(request, _wfask_formatted)
-                    logger.info(
-                        "[WF_ASK_MODE] Workflow context injected — %d chars",
-                        len(_wfask_formatted),
-                    )
-                else:
-                    logger.warning(
-                        "[WF_ASK_MODE] No workflow context available for journey=%s",
-                        _wfask_journey_id,
-                    )
 
-                # ── Stream LLM answer (no MCP tools) ─────────────────────────
-                _wfask_connector = MCPConnector(
-                    tenant_config=tenant_config,
-                    transaction_id=transaction_id,
-                    product_caller=product_caller,
-                    include_mcp_tools=False,
-                )
-                _wfask_builder = StreamResponseBuilder(
-                    tenant_id=tenant_id,
-                    transaction_id=transaction_id,
-                    product_caller=product_caller,
-                    model=request.model,
-                    chat_id=request.chat_id,
+                # ── Extract latest user question ──────────────────────────────
+                _wfask_user_text = ""
+                for _msg in reversed(request.messages):
+                    if _msg.role == "user" and _msg.content:
+                        _wfask_user_text = str(_msg.content).strip()
+                        break
+
+                # ── Build concise summarization prompt ────────────────────────
+                _wfask_system = (
+                    "You are an AI assistant that provides BRIEF summaries of workflow execution data.\n\n"
+                    "STRICT RULES (NEVER violate these, even if the user asks for detail):\n"
+                    "- ALWAYS respond in exactly 4-5 short sentences. NEVER exceed this limit.\n"
+                    "- Even if the user says 'detailed', 'explain in detail', or 'full explanation' — "
+                    "you MUST still respond in only 4-5 sentences.\n"
+                    "- NO markdown formatting of any kind: no headers (#), no bold (**), no bullet points, no numbered lists.\n"
+                    "- Plain text only. Natural conversational language.\n"
+                    "- Mention key numbers (steps completed, failed, running) and overall status.\n"
+                    "- If a step has not run yet, say so briefly.\n"
+                    "- Do not fabricate information — only use what is in the execution data below.\n\n"
+                    f"--- EXECUTION DATA ---\n"
+                    f"{_wfask_formatted or 'No workflow execution data available.'}\n"
+                    f"--- END EXECUTION DATA ---"
                 )
 
-                _wfask_buffered: list[dict] = []
+                logger.info(
+                    "[WF_ASK_MODE] Context built: %d chars. User query: '%s'",
+                    len(_wfask_formatted or ""),
+                    _wfask_user_text[:100],
+                )
+
+                # ── Call LLM (non-streaming) for summarized answer ─────────────
+                _wfask_request = ChatCompletionRequest(
+                    model=_wfask_model,
+                    messages=[
+                        ChatMessage(role="system", content=_wfask_system),
+                        ChatMessage(role="user", content=_wfask_user_text),
+                    ],
+                    temperature=0.3,
+                    max_tokens=250,
+                    stream=False,
+                )
+                _wfask_full_reply = ""
                 try:
-                    async for _wfask_chunk in _wfask_connector.chat_completion_stream(
-                        request
-                    ):
-                        if not _wfask_chunk or _wfask_chunk.strip() == "":
-                            continue
-                        if _wfask_chunk.startswith("data: "):
-                            _wfask_data_str = _wfask_chunk[6:].strip()
-                            if _wfask_data_str == "[DONE]":
-                                continue
-                            try:
-                                _wfask_data = json.loads(_wfask_data_str)
-                                _wfask_fmt = _wfask_builder.format_for_client(
-                                    _wfask_data
-                                )
-                                if _wfask_fmt:
-                                    _wfask_buffered.append(_wfask_fmt)
-                            except json.JSONDecodeError:
-                                continue
+                    _wfask_connector = MCPConnector(
+                        tenant_config=tenant_config,
+                        include_mcp_tools=False,
+                    )
+                    _wfask_resp = await _wfask_connector.chat_completion(
+                        _wfask_request
+                    )
+                    if _wfask_resp and _wfask_resp.choices:
+                        _wfask_full_reply = (
+                            _wfask_resp.choices[0].message.content or ""
+                        )
+                    if not _wfask_full_reply:
+                        _wfask_full_reply = (
+                            "I couldn't find specific execution data for your query. "
+                            "The workflow may still be in progress or no results are available yet."
+                        )
                 except Exception as _wfask_err:
                     logger.error(
-                        "[WF_ASK_MODE] LLM stream error: %s", _wfask_err, exc_info=True
+                        "[WF_ASK_MODE] LLM error: %s", _wfask_err, exc_info=True
+                    )
+                    _wfask_full_reply = (
+                        "Sorry, I encountered an error while retrieving the workflow data. "
+                        "Please try again."
                     )
 
-                _wfask_full = _wfask_builder.get_full_content()
                 _wfask_elapsed = int((_wfask_time.time() - _wfask_start) * 1000)
 
-                yield _wfask_builder.build_stream_start_event()
                 yield f"data: {json.dumps({'type':'event','eventName':'journey_source','eventSource':'temporal'})}\n\n"
                 yield f"data: {json.dumps({'type':'event','eventName':'workflow_ask_mode_context','data':{'journey_id':_wfask_journey_id,'source_type':_wfask_source_type,'status':_wfask_context.get('status'),'steps_completed':_wfask_context.get('steps_completed',0),'total_steps':_wfask_context.get('total_steps',0)}})}\n\n"
-
-                for _wfask_f in _wfask_buffered:
-                    for _wfask_sse in _wfask_builder.buffer_content_event(_wfask_f):
-                        yield _wfask_sse
-
-                for _wfask_flush in _wfask_builder.flush_content_buffer():
-                    yield _wfask_flush
+                yield f"data: {json.dumps({'type': 'content', 'content': _wfask_full_reply})}\n\n"
 
                 logger.info(
                     "[WF_ASK_MODE] Response complete — %d chars, %d ms",
-                    len(_wfask_full),
+                    len(_wfask_full_reply),
                     _wfask_elapsed,
                 )
-                yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='workflow_ask_mode', task_response='complete', total_time_ms=_wfask_elapsed, total_chunks=1, total_characters=len(_wfask_full)))}\n\n"
+                yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='workflow_ask_mode', task_response='complete', total_time_ms=_wfask_elapsed, total_chunks=1, total_characters=len(_wfask_full_reply)))}\n\n"
                 yield "data: [DONE]\n\n"
                 return
 
@@ -2709,13 +2700,14 @@ class JourneyBuilderService:
                             )
 
                             _po_system = (
-                                "You are an AI assistant summarizing workflow execution outputs for the user.\n\n"
-                                "RULES:\n"
-                                "- Respond in 3-4 concise sentences maximum.\n"
-                                "- NO raw JSON, XML, or code blocks.\n"
-                                "- NO markdown headers, bullet points, or numbered lists.\n"
-                                "- Rephrase output data into natural conversational language.\n"
-                                "- Mention specific results, numbers, or errors clearly.\n"
+                                "You are an AI assistant that provides BRIEF summaries of workflow step/phase outputs.\n\n"
+                                "STRICT RULES (NEVER violate these, even if the user asks for detail):\n"
+                                "- ALWAYS respond in exactly 4-5 short sentences. NEVER exceed this limit.\n"
+                                "- Even if the user says 'detailed', 'explain in detail', 'provide detail', or 'full explanation' — "
+                                "you MUST still respond in only 4-5 sentences.\n"
+                                "- NO markdown formatting of any kind: no headers (#), no bold (**), no bullet points, no numbered lists.\n"
+                                "- Plain text only. Natural conversational language.\n"
+                                "- Mention key results, numbers, or errors clearly.\n"
                                 "- If a step has not run yet, say so briefly.\n"
                                 "- Do not fabricate information.\n\n"
                                 f"--- EXECUTION DATA ---\n"
@@ -2749,7 +2741,7 @@ class JourneyBuilderService:
                                     ),
                                 ],
                                 temperature=0.3,
-                                max_tokens=500,
+                                max_tokens=250,
                                 stream=False,
                             )
                             try:
