@@ -330,6 +330,20 @@ class PlanningStreamHandler:
                 self._result.eval_pending = True
                 self._result.eval_with_context = _full_content
                 if _draft_payload:
+                    # Check for adaptive agent assignments FIRST, before emitting any events
+                    adaptive_agent_steps = []
+                    for match in _draft_payload.get("matches", []):
+                        primary_agent = match.get("primaryAgent") or {}
+                        agent_id = primary_agent.get("agentId", "")
+                        if agent_id and "adaptive-agent" in agent_id.lower():
+                            step_number = match.get("stepNumber", "")
+                            step_name = match.get("stepName", "")
+                            adaptive_agent_steps.append({
+                                "stepNumber": step_number,
+                                "stepName": step_name
+                            })
+                    
+                    # Emit indicative_journey_ready event
                     _ij_event: dict = {
                         "type": "event",
                         "eventName": "indicative_journey_ready",
@@ -346,6 +360,44 @@ class PlanningStreamHandler:
                         wf.id,
                         len(_draft_payload.get("matches", [])),
                     )
+
+                    # Immediately emit adaptive agent notification if needed (while stream is guaranteed open)
+                    if adaptive_agent_steps:
+                        if len(adaptive_agent_steps) == 1:
+                            step = adaptive_agent_steps[0]
+                            info_message = (
+                                f"ℹ️ **Adaptive Agent Assignment**: The system has assigned an adaptive agent "
+                                f"to **Step {step['stepNumber']}: {step['stepName']}**. "
+                                f"For optimal performance, we recommend creating a specialized agent tailored "
+                                f"to this step's requirements. Click the agent icon to begin building your custom agent."
+                            )
+                            step_summary = f"Step {step['stepNumber']}"
+                        else:
+                            step_list = ", ".join([f"Step {s['stepNumber']}" for s in adaptive_agent_steps])
+                            info_message = (
+                                f"ℹ️ **Adaptive Agent Assignment**: The system has assigned adaptive agents "
+                                f"to {len(adaptive_agent_steps)} steps ({step_list}). "
+                                f"For optimal performance, we recommend creating specialized agents tailored "
+                                f"to each step's requirements. Click the agent icon on each step to begin building your custom agents."
+                            )
+                            step_summary = step_list
+                        
+                        _adaptive_info_event = {
+                            "type": "event",
+                            "eventName": "adaptive_agent_notification",
+                            "eventStatus": "info",
+                            "eventMessage": info_message,
+                            "data": {
+                                "workflow_id": wf.id,
+                                "adaptive_agent_steps": adaptive_agent_steps
+                            }
+                        }
+                        yield f"data: {json.dumps(_adaptive_info_event)}\n\n"
+                        logger.info(
+                            "[PLANNING] Adaptive agent notification sent for steps: %s",
+                            step_summary
+                        )
+                    
                     _agent_hint = _build_agent_assignment_hint(_draft_payload)
                     if _agent_hint:
                         yield _response_builder.format_sse_event(
@@ -394,9 +446,61 @@ class PlanningStreamHandler:
                         {"type": "content", "content": _final_comment}
                     )
                 if _final_payload:
+                    # Check for adaptive agent assignments FIRST, before emitting events
+                    adaptive_agent_steps = []
+                    for match in _final_payload.get("matches", []):
+                        primary_agent = match.get("primaryAgent") or {}
+                        agent_id = primary_agent.get("agentId", "")
+                        if agent_id and "adaptive-agent" in agent_id.lower():
+                            step_number = match.get("stepNumber", "")
+                            step_name = match.get("stepName", "")
+                            adaptive_agent_steps.append({
+                                "stepNumber": step_number,
+                                "stepName": step_name
+                            })
+                    
+                    # Emit matching_completed event
                     yield emitter.matching_completed(
                         step_count=len(_final_payload.get("matches", []))
                     )
+                    
+                    # Immediately emit adaptive agent notification if needed (while stream is guaranteed open)
+                    if adaptive_agent_steps:
+                        if len(adaptive_agent_steps) == 1:
+                            step = adaptive_agent_steps[0]
+                            info_message = (
+                                f"ℹ️ **Adaptive Agent Assignment**: The system has assigned an adaptive agent "
+                                f"to **Step {step['stepNumber']}: {step['stepName']}**. "
+                                f"For optimal performance, we recommend creating a specialized agent tailored "
+                                f"to this step's requirements. Click the agent icon to begin building your custom agent."
+                            )
+                            step_summary = f"Step {step['stepNumber']}"
+                        else:
+                            step_list = ", ".join([f"Step {s['stepNumber']}" for s in adaptive_agent_steps])
+                            info_message = (
+                                f"ℹ️ **Adaptive Agent Assignment**: The system has assigned adaptive agents "
+                                f"to {len(adaptive_agent_steps)} steps ({step_list}). "
+                                f"For optimal performance, we recommend creating specialized agents tailored "
+                                f"to each step's requirements. Click the agent icon on each step to begin building your custom agents."
+                            )
+                            step_summary = step_list
+                        
+                        _adaptive_info_event = {
+                            "type": "event",
+                            "eventName": "adaptive_agent_notification",
+                            "eventStatus": "info",
+                            "eventMessage": info_message,
+                            "data": {
+                                "workflow_id": wf.id,
+                                "adaptive_agent_steps": adaptive_agent_steps
+                            }
+                        }
+                        yield f"data: {json.dumps(_adaptive_info_event)}\n\n"
+                        logger.info(
+                            "[PLANNING] Adaptive agent notification sent for steps: %s",
+                            step_summary
+                        )
+                    
                     _agent_hint = _build_agent_assignment_hint(_final_payload)
                     if _agent_hint:
                         yield _response_builder.format_sse_event(

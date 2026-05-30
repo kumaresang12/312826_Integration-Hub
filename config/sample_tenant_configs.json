@@ -9,7 +9,7 @@
     ],
     "enable_fallback_agent": true,
     "fallback_agent_id": "adaptive-agent-001",
-    "primary_agent_threshold": 0.76,
+    "primary_agent_threshold": 0.65,
     "enable_secondary_agents": true,
     "max_secondary_agents": 3,
     "excluded_agent_ids": [
