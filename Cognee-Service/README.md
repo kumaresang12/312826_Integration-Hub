@@ -72,6 +72,154 @@ migration isolated IH from raw LLM-SDK risk.
 
 Swagger UI: <http://localhost:8090/docs>.
 
+### 4.1 API data flow (layman view)
+
+What each proxy endpoint actually does from the moment a caller
+hits it to the moment a response is shipped back. The proxy is
+intentionally thin — every business-grade operation ends with a
+forward call to upstream cognee on 8091. (For the full end-to-end
+sequence including the JWT handshake, see section 14.)
+
+Every request below funnels through the same middleware stack
+before it touches the router:
+
+```
+request_id → access_log → auth → throttle → router → cognee_client → upstream
+```
+
+The `x-request-id` stamp is the single string you grep for in both
+the proxy log and the upstream cognee log when debugging "I called
+X and it never returned" — same ID on both sides, you can see
+exactly where it stalled.
+
+#### `GET /health`
+
+- **What you ask**: "Is the proxy up?"
+- **What it does**: returns `{"status":"ok"}`. **Does NOT** probe
+  upstream cognee — that's deliberate, because liveness should
+  stay 200 even during a controlled upstream restart so the
+  process supervisor doesn't reap the proxy.
+- **Use when**: load-balancer health check; smoke test that this
+  port is bound at all.
+
+#### `GET /api/v1/datasets`
+
+- **What you ask**: "Which datasets does upstream cognee know about?"
+- **What it does**:
+  1. Pulls the cached service-account JWT, or runs the cold-start
+     `register → login` handshake if there isn't one (see section
+     13).
+  2. Forwards `GET /api/v1/datasets` to upstream with the JWT.
+  3. Returns upstream's response verbatim: a list of `{id, name}`
+     dicts.
+  4. If upstream returns 401, the proxy drops the cached JWT,
+     re-logs in once, and retries the call — invisibly.
+- **Use when**: confirming the staging surface is clean before a
+  search. Stops the classic "wrong document answered" failure
+  where two unrelated uploads landed in one dataset.
+
+#### `POST /api/v1/add?datasetName=…`
+
+- **What you send**: a multipart body with one or more
+  `data=<file>` parts. Files can be any cognee-supported type
+  (PDF, MD, TXT, DOCX, …).
+- **What it does**:
+  1. Counts total upload bytes against `COGNEE_MAX_UPLOAD_MB`;
+     rejects with 413 *before* forwarding so upstream never
+     wastes work on a payload it would also reject.
+  2. Re-packages each upload as a fresh multipart part for the
+     forward (part name is always `data=…`, matching cognee's
+     contract).
+  3. Forwards `POST /api/v1/add?datasetName=…` with the JWT.
+     Connection-pool reuse and transient-error retry
+     (408 / 502 / 503 / 504 / `ConnectError` / `ReadTimeout`) are
+     handled inside `cognee_client.py` with exponential backoff
+     + jitter — invisible to the caller.
+  4. Wraps upstream's response into the proxy's stable
+     `AddResponse` shape: `{dataset, files_ingested, detail}`.
+- **What it does NOT do**: no parsing, no embedding, no graph
+  build. `add` just stages the raw files inside cognee's
+  relational store for `cognify` to consume next.
+- **Use when**: any time a new document needs to enter the
+  knowledge base. Cognee de-duplicates on file content hash so
+  re-uploading the same file is a no-op.
+
+#### `POST /api/v1/cognify`
+
+- **What you send**: `{"dataset_name": "<name>"}`.
+- **What it does**:
+  1. Forwards `POST /api/v1/cognify` to upstream with the JWT.
+  2. Upstream cognee then runs its full ingestion pipeline on
+     every file in the dataset:
+     - Chunk each file into semantic segments.
+     - Embed every chunk via the configured `EMBEDDING_MODEL`
+       (in this stack: routed through LiteLLM → Bedrock Cohere).
+     - Upsert vectors into LanceDB (or pgvector / Qdrant /
+       whichever vector backend upstream was configured for).
+     - Extract entities + relations with the configured LLM.
+     - Write nodes + edges into KuzuDB (or Neo4j).
+     - Mark the dataset as `cognified` in the relational store.
+  3. Returns `CognifyResponse` once upstream finishes.
+- **Idempotent**: re-running the same dataset name picks up newly
+  added files without rebuilding the existing graph — that's how
+  incremental uploads work.
+- **Cost**: every cognify embeds + entity-extracts every chunk.
+  Watch usage on the LiteLLM endpoint.
+- **Use when**: right after `/add` for the first time, and after
+  every incremental `/add` to fold new files into the graph.
+
+#### `POST /api/v1/search`
+
+- **What you send**: `{dataset_name, query, query_type, top_k}`.
+  `query_type` controls upstream's retrieval strategy:
+  - `GRAPH_COMPLETION` — vector top-k + graph neighbourhood
+    expansion + LLM-composed answer (richest; also the
+    expensive one).
+  - `RAG_COMPLETION` — vector top-k + LLM-composed answer.
+  - `SUMMARIES` — return `TextSummary` nodes only.
+  - `CHUNKS` — return raw chunks only (no LLM composition).
+  - `CODE` — code-aware retrieval.
+- **What it does**:
+  1. Forwards `POST /api/v1/search` to upstream with the JWT and
+     `datasets=[dataset_name]`. Passing the dataset name is what
+     makes upstream's ACL-scoped query only look inside the
+     staged dataset — this is the mechanism that stops the
+     cross-document contamination bug.
+  2. Upstream runs the chosen retrieval mode, composes an answer
+     where applicable, and returns its per-dataset
+     `search_result` envelope.
+  3. `_coerce_chunks` normalises that envelope into the chunk
+     shape IH already understands — `[{text, score, metadata}]`.
+     Without this normaliser, `GRAPH_COMPLETION` answers would
+     silently surface as "0 chunks" even when cognee answered
+     correctly.
+  4. 401 → refresh JWT → retry once is transparent to the caller.
+- **What you get back**: `SearchResponse{dataset, query, chunks}`.
+- **Use when**: IH chat / canvas / test-chat answers user
+  questions against staged documents.
+
+#### `GET /api/v1/graph?dataset_name=…`
+
+- **What you ask**: "Render the dataset's knowledge graph for me
+  to look at."
+- **What it does**:
+  1. Resolves the human-readable dataset name to upstream's UUID
+     via the dataset list.
+  2. Calls upstream's `cognee_network_visualization` endpoint
+     with that UUID and the JWT.
+  3. Receives a self-contained HTML page (inline CSS + JS,
+     D3 force-directed) and returns it verbatim as `text/html`.
+- **Error contract**:
+  - Unknown dataset name → `404 Not Found` (clearer than the
+    generic 502 you'd otherwise see for transport failures).
+  - Upstream auth / transport / render failure → `502 Bad
+    Gateway` with the underlying reason in `detail`, so operators
+    don't have to diff two server logs to find out why the
+    iframe is blank.
+- **Use when**: dropping a "View this dataset's graph" iframe
+  into test-chat or canvas. The HTML is fully self-contained —
+  no XHR fetch needed on the consumer side.
+
 ## 5. Service layout
 
 ```
