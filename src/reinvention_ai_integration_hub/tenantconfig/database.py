@@ -29,10 +29,24 @@ load_dotenv()
 logger = logging.getLogger(__name__)
 
 # Database URL from environment variable
-DATABASE_URL = os.getenv(
-    "DATABASE_URL",
-    "postgresql://postgres:postgres123@localhost:5432/integration_hub_rak",
-)
+# Note: os.getenv returns an empty string as-is, which breaks SQLAlchemy URL parsing.
+_raw_database_url = (os.getenv("DATABASE_URL") or "").strip()
+_mock_config_enabled = (os.getenv("MOCK_CONFIG") or "").strip().lower() == "true"
+
+if _raw_database_url:
+    DATABASE_URL = _raw_database_url
+elif _mock_config_enabled:
+    # Mock mode should not require an external DB just to import application modules.
+    DATABASE_URL = "sqlite+pysqlite:///:memory:"
+    logger.info(
+        "DATABASE_URL not set; using in-memory sqlite because MOCK_CONFIG=true"
+    )
+else:
+    DATABASE_URL = "postgresql://postgres:postgres123@localhost:5432/integration_hub_rak"
+    logger.warning(
+        "DATABASE_URL not set; falling back to default postgres URL. "
+        "Set DATABASE_URL explicitly for production."
+    )
 
 # Create SQLAlchemy engine
 engine = create_engine(DATABASE_URL, pool_pre_ping=True, echo=False)

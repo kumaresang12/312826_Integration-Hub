@@ -93,7 +93,17 @@ class CogneeService:
             resp = await client.post(
                 self.ADD_PATH, params={"datasetName": dataset}, files=multipart
             )
-            resp.raise_for_status()
+            if resp.status_code >= 400:
+                body = (resp.text or "")[:800]
+                logger.error(
+                    "[COGNEE] add_documents failed: status=%s dataset=%s body=%s",
+                    resp.status_code,
+                    dataset,
+                    body,
+                )
+                raise RuntimeError(
+                    f"Cognee add failed (HTTP {resp.status_code}): {body}"
+                )
             return resp.json() if _is_json(resp) else {"raw": resp.text}
 
     async def cognify(self, dataset: str) -> dict[str, Any]:
@@ -101,7 +111,17 @@ class CogneeService:
             resp = await client.post(
                 self.COGNIFY_PATH, json={"dataset_name": dataset}
             )
-            resp.raise_for_status()
+            if resp.status_code >= 400:
+                body = (resp.text or "")[:800]
+                logger.error(
+                    "[COGNEE] cognify failed: status=%s dataset=%s body=%s",
+                    resp.status_code,
+                    dataset,
+                    body,
+                )
+                raise RuntimeError(
+                    f"Cognee cognify failed (HTTP {resp.status_code}): {body}"
+                )
             return resp.json() if _is_json(resp) else {"raw": resp.text}
 
     async def search(

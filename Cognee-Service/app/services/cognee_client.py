@@ -477,7 +477,17 @@ class CogneeClient:
             )
 
         resp = await self._run(_do_post)
-        resp.raise_for_status()
+        if resp.status_code >= 400:
+            body = (resp.text or "")[:1200]
+            logger.error(
+                "[FORWARD/add] upstream HTTP %s dataset=%s body=%s",
+                resp.status_code,
+                dataset,
+                body,
+            )
+            raise RuntimeError(
+                f"upstream add failed (HTTP {resp.status_code}): {body}"
+            )
         payload = _safe_json(resp)
 
         return {
@@ -508,7 +518,17 @@ class CogneeClient:
             )
 
         resp = await self._run(_do_post)
-        resp.raise_for_status()
+        if resp.status_code >= 400:
+            body = (resp.text or "")[:1200]
+            logger.error(
+                "[FORWARD/cognify] upstream HTTP %s dataset=%s body=%s",
+                resp.status_code,
+                dataset,
+                body,
+            )
+            raise RuntimeError(
+                f"upstream cognify failed (HTTP {resp.status_code}): {body}"
+            )
         payload = _safe_json(resp)
         return {"dataset": dataset, "status": "ok", "detail": payload}
 

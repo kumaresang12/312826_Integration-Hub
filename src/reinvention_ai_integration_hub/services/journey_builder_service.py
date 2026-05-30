@@ -5624,13 +5624,24 @@ class JourneyBuilderService:
                     f"time: {stats['elapsed_ms']}ms"
                 )
 
-        except HTTPException:
-            raise
+        except HTTPException as e:
+            logger.error(f"Error in streaming: {e!s}", exc_info=True)
+            payload = {
+                "type": "stream_error",
+                "status_code": e.status_code,
+                "error": str(e.detail),
+            }
+            yield f"data: {json.dumps(payload)}\n\n"
+            return
         except Exception as e:
             logger.error(f"Error in streaming: {e!s}", exc_info=True)
-            raise HTTPException(
-                status_code=500, detail=f"Error processing stream: {e!s}"
-            )
+            payload = {
+                "type": "stream_error",
+                "status_code": 500,
+                "error": f"Error processing stream: {e!s}",
+            }
+            yield f"data: {json.dumps(payload)}\n\n"
+            return
 
     async def execute_workflow_stream(
         self,

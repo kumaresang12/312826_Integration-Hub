@@ -99,6 +99,31 @@ def _load_upstream_env() -> Path:
     return cwd_env
 
 
+def _normalize_llm_env_secrets() -> None:
+    """Normalize LLM key env vars across docker and dotenv parsing variants."""
+    key_vars = (
+        "LITELLM_API_KEY",
+        "LLM_API_KEY",
+        "EMBEDDING_API_KEY",
+        "OPENAI_API_KEY",
+    )
+
+    for name in key_vars:
+        raw = os.environ.get(name)
+        if raw is None:
+            continue
+
+        value = raw.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in {'"', "'"}:
+            value = value[1:-1]
+        if "$$" in value:
+            value = value.replace("$$", "$")
+
+        if value != raw:
+            os.environ[name] = value
+            print(f"[run_upstream_cognee] normalized env var {name}")
+
+
 def _ensure_storage_directories() -> None:
     """Pre-create the storage roots cognee writes into.
 
@@ -853,6 +878,7 @@ def main() -> None:
     _force_unbuffered_stdout()
     _apply_structlog_plain_traceback_patch()
     _load_upstream_env()
+    _normalize_llm_env_secrets()
     _ensure_storage_directories()
     _apply_lifespan_tracing_patch()
     _apply_alembic_acl_migration_patch()
