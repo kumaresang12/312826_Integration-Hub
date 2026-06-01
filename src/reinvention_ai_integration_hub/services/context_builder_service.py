@@ -1247,9 +1247,8 @@ class ContextBuilderService:
 
         # Prepend conversation summary when available for richer context
         if conversation_summary:
-            _truncated_summary = conversation_summary[:2000]
             conversation_text = (
-                f"[Conversation Summary]\n{_truncated_summary}\n\n"
+                f"[Conversation Summary]\n{conversation_summary}\n\n"
                 f"{conversation_text}"
             )
 

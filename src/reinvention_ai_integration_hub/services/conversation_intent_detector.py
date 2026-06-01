@@ -228,8 +228,7 @@ def _build_context_block(
 
     # Inject conversation summary if available
     if conversation_summary:
-        _truncated = conversation_summary[:2000]
-        parts.append(f"[Conversation Summary]\n{_truncated}")
+        parts.append(f"[Conversation Summary]\n{conversation_summary}")
 
     recent = _extract_last_n_messages(messages)
     if not recent:

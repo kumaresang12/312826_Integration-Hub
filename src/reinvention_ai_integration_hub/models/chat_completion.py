@@ -177,8 +177,7 @@ class ConversationSummary(BaseModel):
         """Build a single context string from summary + recent_messages.
 
         Returns the combined text suitable for injection into LLM prompts,
-        or None if no meaningful content is present. The result is truncated
-        to 2000 characters.
+        or None if no meaningful content is present.
         """
         parts: list[str] = []
 
@@ -189,14 +188,14 @@ class ConversationSummary(BaseModel):
             _role_map = {"user": "User", "assistant": "Assistant", "system": "System"}
             for msg in self.recent_messages:
                 role = _role_map.get(msg.get("role", ""), msg.get("role", "").capitalize())
-                content = (msg.get("content") or "")[:600]
+                content = msg.get("content") or ""
                 if content:
                     parts.append(f"[{role}] {content}")
 
         if not parts:
             return None
 
-        return "\n".join(parts)[:2000]
+        return "\n".join(parts)
 
 
 class ChatCompletionRequest(BaseModel):
