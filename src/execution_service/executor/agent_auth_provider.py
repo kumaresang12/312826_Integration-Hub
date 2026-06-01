@@ -190,7 +190,7 @@ class AgentAuthProvider:
             data["scope"] = scope
 
         try:
-            async with httpx.AsyncClient(verify=False, timeout=15) as client:
+            async with httpx.AsyncClient(timeout=15) as client:
                 response = await client.post(
                     token_endpoint,
                     data=data,
