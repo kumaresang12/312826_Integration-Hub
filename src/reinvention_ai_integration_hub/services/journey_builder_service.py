@@ -1091,6 +1091,64 @@ class JourneyBuilderService:
 
                 approval_intent: str | None = None
                 if _unified is not None:
+                    # Handle CONFIGURE_ADAPTIVE_AGENT command
+                    if _unified.is_configure_adaptive_agent:
+                        logger.info(
+                            "[ADAPTIVE_AGENT] Detected configure_adaptive_agent intent - invoking adapter"
+                        )
+                        from services.adaptive_agent_service.a2a_adapter import configure_adaptive_agent
+                        
+                        result = configure_adaptive_agent(_unified.adaptive_agent_config)
+                        
+                        response_msg = result.get("message", "Configuration processed.")
+                        if result.get("status") == "error":
+                            response_msg = f"⚠️ Error: {response_msg}"
+                        else:
+                            response_msg = f"✅ {response_msg}"
+                        
+                        logger.info(
+                            "[ADAPTIVE_AGENT] Configuration result: %s",
+                            result.get("status"),
+                        )
+                        
+                        # Yield the result as SSE events
+                        # 1. Status message
+                        content_event = {"type": "content", "content": response_msg}
+                        yield f"data: {json.dumps(content_event)}\n\n"
+                        
+                        # 2. AgentCard data event (if successful)
+                        if result.get("status") == "success" and result.get("agent_card"):
+                            agent_card_event = {
+                                "type": "agent_card",
+                                "eventName": "adaptive_agent_configured",
+                                "data": result["agent_card"],
+                                "agent_name": result.get("agent_name"),
+                                "agent_description": result.get("agent_description"),
+                            }
+                            yield f"data: {json.dumps(agent_card_event)}\n\n"
+                            logger.info(
+                                "[ADAPTIVE_AGENT] Emitted AgentCard for '%s' with %d skills",
+                                result.get("agent_name"),
+                                len(result["agent_card"].get("skills", [])),
+                            )
+                        
+                        # 3. Stream end event
+                        end_event = EventBuilder.create_stream_end_event(
+                            tenant_id=tenant_id,
+                            transaction_id=transaction_id,
+                            session_id=getattr(request, 'session_id', None),
+                            product_caller=product_caller,
+                            is_task_complete=True,
+                            task_name='adaptive_agent_config',
+                            task_response='completed',
+                            total_time_ms=100,
+                            total_chunks=2 if result.get("agent_card") else 1,
+                            total_characters=len(response_msg)
+                        )
+                        yield f"data: {json.dumps(end_event)}\n\n"
+                        yield "data: [DONE]\n\n"
+                        return
+                    
                     if _unified.is_approve:
                         if not _approval_wf_has_plan:
                             logger.warning(

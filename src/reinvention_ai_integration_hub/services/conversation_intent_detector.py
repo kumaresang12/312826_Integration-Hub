@@ -39,10 +39,11 @@ class UnifiedIntentResult:
     single LLM round-trip.
     """
 
-    intent: str  # "approve_and_execute", "approve", "modify", "use_version", "neither"
+    intent: str  # "approve_and_execute", "approve", "modify", "use_version", "configure_adaptive_agent", "neither"
     phases: list[str] = field(default_factory=list)
     step_ids: list[str] = field(default_factory=list)
     version_number: int | None = None  # populated when intent == "use_version"
+    adaptive_agent_config: dict | None = None  # populated when intent == "configure_adaptive_agent"
 
     @property
     def is_approve(self) -> bool:
@@ -62,6 +63,10 @@ class UnifiedIntentResult:
     @property
     def is_use_version(self) -> bool:
         return self.intent == "use_version"
+
+    @property
+    def is_configure_adaptive_agent(self) -> bool:
+        return self.intent == "configure_adaptive_agent"
 
     def to_execution_result(self) -> "ExecutionIntentResult":
         return ExecutionIntentResult(
@@ -166,6 +171,35 @@ class ConversationIntentDetector:
             workflow_state,
             last_user_msg[:100],
         )
+
+        # ── Early detection: CONFIGURE_ADAPTIVE_AGENT command ──────────────
+        if "CONFIGURE_ADAPTIVE_AGENT" in last_user_msg:
+            logger.info(
+                "[UNIFIED_INTENT] Detected CONFIGURE_ADAPTIVE_AGENT command"
+            )
+            # Extract the JSON config from the message
+            adaptive_config = None
+            try:
+                # Try to parse JSON from the message after the command
+                import json as json_module
+                json_start = last_user_msg.find("{")
+                if json_start != -1:
+                    json_str = last_user_msg[json_start:]
+                    # Try to find matching closing brace
+                    adaptive_config = json_module.loads(json_str)
+                    logger.info(
+                        "[UNIFIED_INTENT] Parsed adaptive agent config: %s keys",
+                        len(adaptive_config) if adaptive_config else 0,
+                    )
+            except Exception as e:
+                logger.warning(
+                    "[UNIFIED_INTENT] Failed to parse adaptive agent config: %s",
+                    e,
+                )
+            return UnifiedIntentResult(
+                intent="configure_adaptive_agent",
+                adaptive_agent_config=adaptive_config,
+            )
 
         # ── LLM classification (single call) ────────────────────────────────
         logger.info(
