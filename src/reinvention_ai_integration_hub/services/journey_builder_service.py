@@ -4544,6 +4544,17 @@ class JourneyBuilderService:
                         "<set>" if _project_ctx.github_token else "<unset>",
                     )
 
+                # ── RCA / generic journey-level metadata ──
+                # Fields consumed by agents via content_schema (nested inside
+                # input_messages).  The LLM extraction in activity.py receives
+                # context.metadata and uses these values when building payloads.
+                if _project_ctx and getattr(_project_ctx, "atr_canvas_conversation_id", None):
+                    _journey_metadata["atr_canvas_conversation_id"] = _project_ctx.atr_canvas_conversation_id
+                if _project_ctx and getattr(_project_ctx, "analysis_period", None):
+                    _journey_metadata["analysis_period"] = _project_ctx.analysis_period
+                if _project_ctx and getattr(_project_ctx, "application", None):
+                    _journey_metadata["application"] = _project_ctx.application
+
                 if _project_ctx:
                     # Clean PROJECT_CONTEXT block from user messages so it
                     # does not pollute search queries or LLM input.

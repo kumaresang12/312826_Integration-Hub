@@ -62,8 +62,25 @@ async def send_journey_input(
 
     try:
         if request.signal == "resume":
-            # Check if this is a tool-level HITL response or step approval
-            if request.payload and "tool_name" in request.payload:
+            # Check if this is a tool-level HITL response or step approval.
+            # Tool-level responses always carry tool_name; async_agent_polling
+            # may also carry scenario without tool_name — detect both.
+            _is_tool_hitl = (
+                request.payload
+                and (
+                    "tool_name" in request.payload
+                    or request.payload.get("scenario") in (
+                        "async_agent_polling",
+                        "tool_failure",
+                        "list_selection",
+                        "missing_input",
+                        "file_upload",
+                        "conversational",
+                        "approval",
+                    )
+                )
+            )
+            if _is_tool_hitl:
                 # Tool-level HITL response
                 hitl_payload: dict[str, Any] = {
                     "step_id": request.step_id,
