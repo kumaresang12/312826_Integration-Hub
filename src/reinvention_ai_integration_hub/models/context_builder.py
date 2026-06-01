@@ -428,6 +428,32 @@ class ProjectContext(BaseModel):
         ),
     )
 
+    # ── RCA / generic agent metadata fields ──────────────────────────────
+    # Passed by the canvas alongside ITSM fields.  These flow into
+    # _journey_metadata → context.metadata and are consumed by agents
+    # (e.g. RCA Cross Signal Analyzer) via the LLM extraction path.
+    atr_canvas_conversation_id: str = Field(
+        default="",
+        description=(
+            "Canvas conversation/session ID for tracking agent executions "
+            "(e.g. RCA). Passed through as journey metadata."
+        ),
+    )
+    analysis_period: str = Field(
+        default="",
+        description=(
+            "Time window for analysis (e.g. 'last 24 hours', 'last 7 days'). "
+            "Used by RCA and similar analytical agents."
+        ),
+    )
+    application: str = Field(
+        default="",
+        description=(
+            "Target application/service name to analyze "
+            "(e.g. 'payment-service', 'Active Directory')."
+        ),
+    )
+
     def has_itsm_repo(self) -> bool:
         """True when this context carries pre-supplied ITSM GitHub info."""
         return (

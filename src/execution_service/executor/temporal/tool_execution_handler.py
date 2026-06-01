@@ -25,6 +25,7 @@ with workflow.unsafe.imports_passed_through():
         StepResult,
     )
     from execution_service.executor.temporal.activities import resolve_and_execute_step
+from utils.control_team_event_emitter import emit_control_team_event
 
 
 def _sanitize_activity_id(step_dict: dict[str, Any]) -> str:
@@ -263,6 +264,7 @@ class ToolExecutionHandler:
                     "conversational": StepEventType.TOOL_AWAITING_CONVERSATIONAL,
                     "approval": StepEventType.TOOL_AWAITING_APPROVAL,
                     "tool_failure": StepEventType.TOOL_AWAITING_FAILURE_ACTION,
+                    "async_agent_polling": StepEventType.TOOL_AWAITING_ASYNC_AGENT,
                 }
                 sse_event_type = event_type_map.get(
                     scenario, StepEventType.TOOL_AWAITING_FAILURE_ACTION
@@ -391,6 +393,23 @@ class ToolExecutionHandler:
                         f"[HITL-TOOL] User chose 'retry' for '{tool_name}' "
                         f"in step {step_id} — re-running activity"
                     )
+                    emit_control_team_event(
+                        {
+                            "type": "event",
+                            "eventName": "step_lifecycle",
+                            "eventStatus": "retry",
+                            "eventMessage": f"Step retry triggered: {step_name}",
+                            "data": {
+                                "step_id": step_id,
+                                "step_number": step_dict.get("step_number"),
+                                "step_name": step_name,
+                                "tool_name": tool_name,
+                                "scenario": scenario,
+                                "decision": decision,
+                                "error": hitl_ctx.get("error"),
+                            },
+                        }
+                    )
                     _current_step_dict = {
                         k: v
                         for k, v in _current_step_dict.items()
@@ -420,6 +439,55 @@ class ToolExecutionHandler:
                     workflow.logger.info(
                         f"[HITL-TOOL] User provided 'skill' response for '{tool_name}' "
                         f"in step {step_id} — injecting as skip to advance tool chain"
+                    )
+                    continue
+
+                # ── Async agent polling: user reviewed agent response ──────────
+                if scenario == "async_agent_polling":
+                    if decision == "reject":
+                        # User rejected the agent response — abort the step
+                        wf._steps_failed += 1
+                        wf._abort_flag = True
+                        reject_result = StepResult(
+                            step_id=step_id,
+                            status=ExecutionStatus.FAILED,
+                            output=None,
+                            error=f"Step '{step_name}' — agent response rejected by user",
+                            duration_ms=0,
+                        ).model_dump(mode="json")
+                        wf._emit_event(
+                            StepEvent(
+                                type=StepEventType.STEP_FAILED,
+                                step=NormalizedStep.model_validate(_current_step_dict),
+                                message=f"Agent response rejected: {step_name}",
+                            )
+                        )
+                        return reject_result
+
+                    # "accept" or any other decision — use the agent response
+                    # as the step output. The user may also provide modified
+                    # output via the "output" field in their response.
+                    user_output = (
+                        response.get("output")
+                        if isinstance(response, dict)
+                        else None
+                    )
+                    # Fall back to the original agent_response from hitl_ctx
+                    final_output = user_output or hitl_ctx.get("agent_response", "")
+                    _current_step_dict = dict(_current_step_dict)
+                    _current_step_dict["_hitl_response"] = {
+                        "scenario": "async_agent_polling",
+                        "output": final_output,
+                        "output_data": (
+                            response.get("output_data", {})
+                            if isinstance(response, dict)
+                            else {}
+                        ),
+                        "decision": decision or "accept",
+                    }
+                    workflow.logger.info(
+                        f"[HITL-TOOL] User accepted async agent response for step {step_id}. "
+                        f"Injecting output (len={len(str(final_output))}) and re-running."
                     )
                     continue
 

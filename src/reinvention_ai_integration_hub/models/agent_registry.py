@@ -35,6 +35,13 @@ class AgentProtocol(str, Enum):
     A2A = "a2a"
 
 
+class ManifestType(str, Enum):
+    """Manifest type for agent upload"""
+
+    MARKETPLACE = "marketplace"
+    STANDARD = "standard"
+
+
 class AuthType(str, Enum):
     """Authentication type enumeration"""
 
@@ -221,6 +228,9 @@ class AgentRegistryCreate(BaseModel):
     metadata: Optional[Dict[str, Any]] = Field(
         default_factory=dict, description="Additional metadata"
     )
+    marketplace_info: Optional[Dict[str, Any]] = Field(
+        default_factory=dict, description="Raw marketplace manifest data"
+    )
 
     # Status
     status: Optional[str] = Field(default="active", description="Agent status")
@@ -282,3 +292,15 @@ class AgentRegistryUpdate(BaseModel):
 
     class Config:
         use_enum_values = True
+
+
+class AgentUploadResponse(BaseModel):
+    """Response model for agent upload/registration"""
+
+    agent_id: str = Field(..., description="Registered agent identifier")
+    agent_name: str = Field(..., description="Agent name")
+    status: str = Field(..., description="Registration status")
+    message: str = Field(..., description="Status message")
+    agent_card_fetched: bool = Field(
+        default=False, description="Whether agent card was fetched dynamically"
+    )
