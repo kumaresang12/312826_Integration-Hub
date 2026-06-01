@@ -115,8 +115,7 @@ class UnifiedRoutingResult:
     step_ids: list[str] = field(default_factory=list)
 
     VALID_INTENTS = {
-        # Routing intents (from _detect_mid_journey_intent)
-        "general",           # route to Ask Mode (RAG)
+        # Routing intents
         "workflow_query",    # route to Workflow Ask Mode (Temporal context)
         # Planning intents (from classify_intent)
         "approve",           # approve the plan (PLAN_READY only)
@@ -132,10 +131,6 @@ class UnifiedRoutingResult:
         # Fallback
         "neither",           # unclear — fall through to LLM streaming
     }
-
-    @property
-    def is_ask_mode(self) -> bool:
-        return self.intent == "general"
 
     @property
     def is_workflow_ask_mode(self) -> bool:
@@ -1363,7 +1358,7 @@ class ConversationIntentDetector:
         # Current state description
         if not workflow_state:
             lines.append("CURRENT STATE: No active workflow exists.")
-            lines.append("VALID INTENTS: general, new_journey, ppt_request, neither")
+            lines.append("VALID INTENTS: new_journey, ppt_request, neither")
             lines.append(
                 "INVALID INTENTS: approve, approve_and_execute, execute, modify, "
                 "review, journey_status, phase_output_query, workflow_query"
@@ -1371,7 +1366,8 @@ class ConversationIntentDetector:
             lines.append(
                 "RULES:\n"
                 "- If user asks for PPT/presentation/Word document generation → 'ppt_request'\n"
-                "- Otherwise the user either wants to ask a general question OR start a new journey."
+                "- If user describes a new goal/project → 'new_journey'\n"
+                "- For any other message (questions, greetings, etc.) → 'neither' (fallback LLM will handle)"
             )
         elif workflow_state == "PLAN_READY":
             lines.append(
@@ -1380,7 +1376,7 @@ class ConversationIntentDetector:
             )
             lines.append(
                 "VALID INTENTS: approve, approve_and_execute, modify, review, "
-                "new_journey, general, ppt_request, neither"
+                "new_journey, ppt_request, neither"
             )
             lines.append(
                 "INVALID INTENTS: execute, journey_status, phase_output_query, workflow_query"
@@ -1392,8 +1388,8 @@ class ConversationIntentDetector:
                 "- If user wants to change/add/remove steps → 'modify'\n"
                 "- If user wants to see details or walk through steps → 'review'\n"
                 "- If user describes a completely new project/goal → 'new_journey'\n"
-                "- If user asks a knowledge question unrelated to the plan → 'general'\n"
                 "- If user asks for PPT/presentation/Word document generation → 'ppt_request'\n"
+                "- For any other message (questions, greetings, contextual queries) → 'neither' (fallback LLM will handle)\n"
                 "- Status/output intents are FORBIDDEN — execution has not started, no data exists"
             )
             if has_active_form:
@@ -1412,7 +1408,7 @@ class ConversationIntentDetector:
                     f"Execution is IN PROGRESS. {execution_progress or ''}"
                 )
                 lines.append(
-                    "VALID INTENTS: execute, modify, review, new_journey, general, "
+                    "VALID INTENTS: execute, modify, review, new_journey, "
                     "ppt_request, journey_status, phase_output_query, neither"
                 )
                 lines.append("INVALID INTENTS: approve, approve_and_execute, workflow_query")
@@ -1423,12 +1419,12 @@ class ConversationIntentDetector:
                     "- If user asks about output/results of a specific phase or step → 'phase_output_query'\n"
                     "- If user says execute/run/go/proceed → 'execute'\n"
                     "- If user wants to change the plan → 'modify'\n"
-                    "- If user asks a general knowledge question → 'general'"
+                    "- For any other message (questions, contextual queries) → 'neither' (fallback LLM will handle)"
                 )
             else:
                 lines.append("Execution has NOT started yet.")
                 lines.append(
-                    "VALID INTENTS: execute, modify, review, new_journey, general, ppt_request, neither"
+                    "VALID INTENTS: execute, modify, review, new_journey, ppt_request, neither"
                 )
                 lines.append(
                     "INVALID INTENTS: approve, approve_and_execute, "
@@ -1442,7 +1438,7 @@ class ConversationIntentDetector:
                     "- If user wants to change the plan → 'modify'\n"
                     "- If user wants to review/inspect → 'review'\n"
                     "- If user asks for PPT/presentation/Word document generation → 'ppt_request'\n"
-                    "- If user asks a general knowledge question → 'general'"
+                    "- For any other message (questions, contextual queries) → 'neither' (fallback LLM will handle)"
                 )
             if has_active_form:
                 lines.append(
@@ -1456,7 +1452,7 @@ class ConversationIntentDetector:
             if execution_progress:
                 lines.append(f"Execution summary: {execution_progress}")
             lines.append(
-                "VALID INTENTS: general, workflow_query, ppt_request, "
+                "VALID INTENTS: workflow_query, ppt_request, "
                 "journey_status, phase_output_query, new_journey, neither"
             )
             lines.append(
@@ -1468,9 +1464,8 @@ class ConversationIntentDetector:
                 "- If user asks for PPT/presentation → 'ppt_request'\n"
                 "- If user asks about status/progress → 'journey_status'\n"
                 "- If user asks about a specific phase/step output → 'phase_output_query'\n"
-                "- If user asks a general knowledge question unrelated to the execution → 'general'\n"
                 "- If user wants to start a new project/journey → 'new_journey'\n"
-                "- If user says hello/greeting → 'general'"
+                "- For any other message (greetings, unrelated questions) → 'neither' (fallback LLM will handle)"
             )
         else:
             # Unknown/other state (PAUSED, LIVE, THINKING, etc.)
@@ -1480,23 +1475,24 @@ class ConversationIntentDetector:
                     f"Execution data available. {execution_progress or ''}"
                 )
                 lines.append(
-                    "VALID INTENTS: general, workflow_query, ppt_request, "
+                    "VALID INTENTS: workflow_query, ppt_request, "
                     "journey_status, phase_output_query, new_journey, neither"
                 )
             else:
                 lines.append(
-                    "VALID INTENTS: general, new_journey, ppt_request, journey_status, neither"
+                    "VALID INTENTS: new_journey, ppt_request, journey_status, execute, approve, approve_and_execute, modify, neither"
                 )
                 lines.append(
                     "RULES:\n"
+                    "- If user says execute/run/proceed/go ahead/approve → 'execute' or 'approve_and_execute'\n"
+                    "- If user wants to change/add/remove steps or modify the plan → 'modify'\n"
                     "- If user asks for PPT/presentation/Word document generation or asks about PPT/document capability → 'ppt_request'\n"
                     "- If user asks about current status/progress → 'journey_status'\n"
-                    "- If user asks a general knowledge question → 'general'\n"
                     "- If user describes a new goal/project → 'new_journey'\n"
-                    "- NOTE: Execution has not started yet, but the system will inform the user appropriately."
+                    "- For any other message (questions, contextual follow-ups) → 'neither' (fallback LLM will handle)"
                 )
             lines.append(
-                "INVALID INTENTS: approve, approve_and_execute, execute, modify, review"
+                "INVALID INTENTS: review"
             )
             if has_active_form:
                 lines.append(
@@ -1526,8 +1522,6 @@ class ConversationIntentDetector:
             "- Use the conversation context to understand what the assistant last asked.\n"
             "- RESPECT STATE CONSTRAINTS — never return an intent marked as INVALID.\n\n"
             "INTENT DEFINITIONS:\n\n"
-            '"general" — user is asking a knowledge question unrelated to the current workflow.\n'
-            '    Examples: "what is cloud migration?", "tell me about microservices", "hello", greetings\n\n'
             '"workflow_query" — user is asking about results/outputs/details of a COMPLETED workflow execution.\n'
             '    Examples: "what was the output of phase 1?", "summarize the execution", "what errors occurred?"\n\n'
             '"approve" — user approves/agrees with the plan but is NOT explicitly asking to run it.\n'
@@ -1575,24 +1569,24 @@ class ConversationIntentDetector:
         If the intent is invalid for the current state, falls back to 'neither'.
         """
         if not workflow_state:
-            # No workflow — only general, new_journey, ppt_request, neither are valid
-            if intent not in ("general", "new_journey", "ppt_request", "neither"):
+            # No workflow — only new_journey, ppt_request, neither are valid
+            if intent not in ("new_journey", "ppt_request", "neither"):
                 logger.warning(
                     "[UNIFIED_ROUTING] LLM returned '%s' but no workflow exists — forcing 'neither'",
                     intent,
                 )
                 return "neither"
         elif workflow_state == "PLAN_READY":
-            # No execution-query intents allowed, but ppt_request is permitted
-            if intent in ("execute", "journey_status", "phase_output_query", "workflow_query"):
+            # No execution-query intents allowed; general is not a valid unified intent
+            if intent in ("execute", "journey_status", "phase_output_query", "workflow_query", "general"):
                 logger.warning(
                     "[UNIFIED_ROUTING] LLM returned '%s' but state=PLAN_READY — forcing 'neither'",
                     intent,
                 )
                 return "neither"
         elif workflow_state == "APPROVED" and not has_execution_data:
-            # No execution-query intents if execution hasn't started (but ppt_request is allowed)
-            if intent in ("journey_status", "phase_output_query", "workflow_query"):
+            # No execution-query intents if execution hasn't started; general is not valid
+            if intent in ("journey_status", "phase_output_query", "workflow_query", "general"):
                 logger.warning(
                     "[UNIFIED_ROUTING] LLM returned '%s' but no execution data — forcing 'neither'",
                     intent,
@@ -1606,12 +1600,23 @@ class ConversationIntentDetector:
                 )
                 return "execute"
         elif workflow_state == "COMPLETE":
-            # No planning intents for completed workflow
-            if intent in ("approve", "approve_and_execute", "execute", "modify", "review"):
+            # No planning intents for completed workflow; general is not a valid unified intent
+            if intent in ("approve", "approve_and_execute", "execute", "modify", "review", "general"):
                 logger.warning(
                     "[UNIFIED_ROUTING] LLM returned '%s' but state=COMPLETE — forcing 'workflow_query'",
                     intent,
                 )
                 return "workflow_query"
+        elif workflow_state == "THINKING":
+            # THINKING = plan is still being built/refined.
+            # LLM correctly identifies execute/approve intent, but we override
+            # to 'neither' so the journey refinement continues before execution.
+            if intent in ("execute", "approve", "approve_and_execute"):
+                logger.info(
+                    "[UNIFIED_ROUTING] LLM returned '%s' but state=THINKING — "
+                    "overriding to 'neither' (journey refinement must complete first)",
+                    intent,
+                )
+                return "neither"
 
         return intent
