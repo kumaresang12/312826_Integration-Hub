@@ -231,11 +231,17 @@ class AgentAuthProvider:
         body = {"username": username, "password": password}
 
         try:
-            async with httpx.AsyncClient(verify=False, timeout=15) as client:
+            async with httpx.AsyncClient(timeout=15) as client:
                 if "json" in content_type:
                     response = await client.post(
                         token_url,
                         json=body,
+                        headers={"Content-Type": content_type},
+                    )
+                else:
+                    response = await client.post(
+                        token_url,
+                        data=body,
                         headers={"Content-Type": content_type},
                     )
                 else:
