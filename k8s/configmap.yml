@@ -45,12 +45,12 @@ data:
 
 
   # Document API Configuration
-  DOCUMENT_API_BASE_URL: "https://devops11.riai-le.accenture.com/riai/enterprise-memory"
+  DOCUMENT_API_BASE_URL: "https://dev01.riai-le.accenture.com/riai/enterprise-memory"
   DOCUMENT_API_LANGUAGE: "en"
   DOCUMENT_API_CLASSIFICATION_CONTEXT: "method1"
   DOCUMENT_API_TENANT_ID: "emtenant1"
 
-  KEYCLOAK_URL: "https://devops11.riai-le.accenture.com/keycloak"
+  KEYCLOAK_URL: "https://dev01.riai-le.accenture.com/keycloak"
   KEYCLOAK_REALM: "riai-sec"
   KEYCLOAK_TOKEN_AUDIENCE: "integration-hub-backend-core"
 
@@ -100,4 +100,4 @@ data:
   DOCUMENT_API_KEY: "APIkey"
 
   # ASL URL
-  ASL_URL: "https://dev01.riai-le.accenture.com/riai/canvas-auxiliary-services"
+  ASL_URL: "https://dev01.riai-le.accenture.com/riai/construct-auxiliary-services"
