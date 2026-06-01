@@ -1227,9 +1227,9 @@ class JourneyBuilderService:
 
                 # ── Route based on unified result ────────────────────────────
                 # The unified classifier handles planning/mid-journey intents.
-                # "general" → ask_mode is handled BEFORE this block via
-                # _detect_mid_journey_intent (will be moved to a separate
-                # service later).
+                # "general" routing is handled by _detect_mid_journey_intent
+                # (gated by ENABLE_PROMPT_BASED_ROUTING) — unified routing
+                # never returns "general".
                 if _unified_routing and _unified_routing.is_workflow_ask_mode:
                     logger.info(
                         "[UNIFIED_ROUTING] Workflow query detected — routing to workflow_ask_mode"
