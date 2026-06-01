@@ -41,18 +41,11 @@ def _make_messages(*user_messages: str, assistant_messages: list[str] | None = N
 class TestUnifiedRoutingResultProperties:
     """Tests for UnifiedRoutingResult helper properties."""
 
-    def test_general_properties(self):
-        r = UnifiedRoutingResult(intent="general")
-        assert r.is_ask_mode is True
-        assert r.is_workflow_ask_mode is False
-        assert r.is_mid_journey_query is False
-        assert r.is_planning_action is False
-
     def test_workflow_query_properties(self):
         r = UnifiedRoutingResult(intent="workflow_query")
-        assert r.is_ask_mode is False
         assert r.is_workflow_ask_mode is True
         assert r.is_mid_journey_query is False
+        assert r.is_planning_action is False
 
     def test_execute_properties(self):
         r = UnifiedRoutingResult(intent="execute")
@@ -95,9 +88,9 @@ class TestUnifiedRoutingResultProperties:
         assert legacy.step_ids == ["s1"]
 
     def test_to_unified_intent_result_maps_unknown(self):
-        r = UnifiedRoutingResult(intent="general")
+        r = UnifiedRoutingResult(intent="workflow_query")
         legacy = r.to_unified_intent_result()
-        # "general" is not in UnifiedIntentResult.VALID_INTENTS → "neither"
+        # "workflow_query" is not in UnifiedIntentResult.VALID_INTENTS → "neither"
         assert legacy.intent == "neither"
 
 
@@ -110,17 +103,17 @@ class TestValidateIntentForState:
         )
         assert result == "neither"
 
-    def test_no_workflow_allows_general(self):
-        result = ConversationIntentDetector._validate_intent_for_state(
-            "general", workflow_state=None, has_execution_data=False
-        )
-        assert result == "general"
-
     def test_no_workflow_allows_new_journey(self):
         result = ConversationIntentDetector._validate_intent_for_state(
             "new_journey", workflow_state=None, has_execution_data=False
         )
         assert result == "new_journey"
+
+    def test_no_workflow_blocks_general(self):
+        result = ConversationIntentDetector._validate_intent_for_state(
+            "general", workflow_state=None, has_execution_data=False
+        )
+        assert result == "neither"
 
     def test_plan_ready_blocks_execute(self):
         result = ConversationIntentDetector._validate_intent_for_state(
@@ -128,9 +121,15 @@ class TestValidateIntentForState:
         )
         assert result == "neither"
 
-    def test_plan_ready_blocks_ppt_request(self):
+    def test_plan_ready_allows_ppt_request(self):
         result = ConversationIntentDetector._validate_intent_for_state(
             "ppt_request", workflow_state="PLAN_READY", has_execution_data=False
+        )
+        assert result == "ppt_request"
+
+    def test_plan_ready_blocks_general(self):
+        result = ConversationIntentDetector._validate_intent_for_state(
+            "general", workflow_state="PLAN_READY", has_execution_data=False
         )
         assert result == "neither"
 
@@ -146,9 +145,15 @@ class TestValidateIntentForState:
         )
         assert result == "modify"
 
-    def test_approved_no_exec_data_blocks_ppt(self):
+    def test_approved_no_exec_data_allows_ppt(self):
         result = ConversationIntentDetector._validate_intent_for_state(
             "ppt_request", workflow_state="APPROVED", has_execution_data=False
+        )
+        assert result == "ppt_request"
+
+    def test_approved_no_exec_data_blocks_general(self):
+        result = ConversationIntentDetector._validate_intent_for_state(
+            "general", workflow_state="APPROVED", has_execution_data=False
         )
         assert result == "neither"
 
@@ -189,11 +194,11 @@ class TestValidateIntentForState:
         )
         assert result == "workflow_query"
 
-    def test_complete_allows_general(self):
+    def test_complete_blocks_general(self):
         result = ConversationIntentDetector._validate_intent_for_state(
             "general", workflow_state="COMPLETE", has_execution_data=True
         )
-        assert result == "general"
+        assert result == "workflow_query"
 
     def test_complete_allows_ppt_request(self):
         result = ConversationIntentDetector._validate_intent_for_state(
@@ -235,8 +240,8 @@ class TestClassifyUnifiedIntentLLMPath:
     @pytest.mark.parametrize(
         "message, wf_state, has_exec, llm_intent, expected",
         [
-            # No workflow — general question
-            ("what is cloud migration?", None, False, "general", "general"),
+            # No workflow — general question falls through to neither
+            ("what is cloud migration?", None, False, "neither", "neither"),
             # No workflow — new journey
             ("build me an e-commerce app", None, False, "new_journey", "new_journey"),
             # PLAN_READY — approve
@@ -259,10 +264,10 @@ class TestClassifyUnifiedIntentLLMPath:
             ("what happened in phase 1?", "COMPLETE", True, "workflow_query", "workflow_query"),
             # COMPLETE — ppt_request
             ("generate a presentation", "COMPLETE", True, "ppt_request", "ppt_request"),
-            # COMPLETE — general question
-            ("hello", "COMPLETE", True, "general", "general"),
-            # State constraint violation — LLM returns ppt_request but no exec data
-            ("generate ppt", "PLAN_READY", False, "ppt_request", "neither"),
+            # COMPLETE — general question falls through to neither
+            ("hello", "COMPLETE", True, "neither", "neither"),
+            # State constraint — ppt_request allowed in PLAN_READY (no exec data needed)
+            ("generate ppt", "PLAN_READY", False, "ppt_request", "ppt_request"),
             # State constraint violation — LLM returns execute for no workflow
             ("execute it", None, False, "execute", "neither"),
             # State constraint — APPROVED no exec data, LLM says approve → force execute
