@@ -386,7 +386,20 @@
   </div>
 
   <script>
-    const base = window.location.origin;
+    function resolveApiBase() {
+      const fromQuery = new URLSearchParams(window.location.search).get("api_base");
+      if (fromQuery) {
+        return fromQuery.replace(/\/+$/, "");
+      }
+      // If this page is opened directly from disk (file://), origin is
+      // not a usable HTTP endpoint. Fall back to the default local port.
+      if (window.location.protocol === "file:") {
+        return "http://localhost:8093";
+      }
+      return window.location.origin.replace(/\/+$/, "");
+    }
+
+    const base = resolveApiBase();
 
     function log(elId, msg, cls) {
       const el = document.getElementById(elId);

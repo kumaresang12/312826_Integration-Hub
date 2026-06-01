@@ -1,0 +1,51 @@
+services:
+  codegraph:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: codegraph-service
+    ports:
+      - "8093:8093"
+    env_file:
+      - .env
+    environment:
+      DB_PROVIDER: postgres
+      DB_HOST: codegraph-postgres
+      DB_PORT: 5432
+      DB_NAME: cognee
+      DB_USERNAME: cognee
+      DB_PASSWORD: cognee
+      EMBEDDING_DIMENSIONS: 1024
+      DATA_ROOT_DIRECTORY: /var/lib/cognee/data
+      SYSTEM_ROOT_DIRECTORY: /var/lib/cognee/system
+      CACHE_ROOT_DIRECTORY: /var/lib/cognee/cache
+      COGNEE_UPSTREAM_ENV_PATH: /app/shared-upstream.env
+    depends_on:
+      codegraph-postgres:
+        condition: service_healthy
+    volumes:
+      - ${COGNEE_SHARED_UPSTREAM_ENV_PATH:-./.env}:/app/shared-upstream.env:ro
+      - codegraph-data:/var/lib/cognee
+    restart: unless-stopped
+
+  codegraph-postgres:
+    image: postgres:16-alpine
+    container_name: codegraph-postgres
+    environment:
+      POSTGRES_USER: cognee
+      POSTGRES_PASSWORD: cognee
+      POSTGRES_DB: cognee
+    ports:
+      - "5434:5432"
+    volumes:
+      - codegraph-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cognee -d cognee"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+volumes:
+  codegraph-data:
+  codegraph-postgres-data:

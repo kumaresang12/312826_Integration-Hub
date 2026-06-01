@@ -24,7 +24,10 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
-from app._cognee_patches import apply_all as apply_cognee_patches
+from app._cognee_patches import (
+    apply_all as apply_cognee_patches,
+    ensure_cognee_startup_migrations,
+)
 from app.routers import (
     fix_plan_router,
     graph_router,
@@ -104,6 +107,7 @@ async def _on_startup() -> None:
     # load time. Idempotent call here just to log a confirmation
     # line in the startup hook for operators grepping logs.
     apply_cognee_patches()
+    await ensure_cognee_startup_migrations()
 
 
 if __name__ == "__main__":

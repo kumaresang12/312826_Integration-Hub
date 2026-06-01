@@ -31,10 +31,12 @@ invoked more than once per process (boot + startup hook).
 
 from __future__ import annotations
 
+import inspect
 import logging
 from typing import Any
 
 logger = logging.getLogger(__name__)
+_MIGRATIONS_READY = False
 
 
 def apply_all() -> None:
@@ -51,9 +53,179 @@ def apply_all() -> None:
        ``litellm.*embedding``.
     """
     _load_upstream_cognee_env()
+    _normalize_llm_env_secrets()
+    _align_llm_embedding_env()
     _apply_litellm_dimensions_patch()
+    _apply_litellm_bedrock_cohere_embedding_types_patch()
+    _apply_tiktoken_model_fallback_patch()
     _apply_litellm_truncate_patch()
     _apply_litellm_empty_message_patch()
+
+
+async def ensure_cognee_startup_migrations() -> None:
+    """Run Cognee startup migrations once per process.
+
+    CodeGraph uses the SDK directly (no ``cognee --serve`` process), so
+    Cognee's auth tables may be missing in a brand-new Postgres DB unless
+    we trigger the startup migration flow ourselves.
+    """
+    global _MIGRATIONS_READY
+    if _MIGRATIONS_READY:
+        return
+
+    _apply_alembic_fresh_db_guards()
+    _patch_cognee_run_migrations_inprocess()
+
+    try:
+        from cognee.run_migrations import run_startup_migrations
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "[PATCH/DB] Could not import cognee startup migrations: %s",
+            exc,
+        )
+        return
+
+    logger.info("[PATCH/DB] Running cognee startup migrations...")
+    result = run_startup_migrations()
+    if inspect.isawaitable(result):
+        await result
+    _MIGRATIONS_READY = True
+    logger.info("[PATCH/DB] Cognee startup migrations completed.")
+
+
+def _apply_alembic_fresh_db_guards() -> None:
+    """Guard known Cognee migrations that fail on fresh Postgres DBs.
+
+    We patch Alembic's Python loader so when these migration files are
+    imported we replace ``upgrade()`` with a guarded variant:
+    - ``ab7e313804ae_permission_system_rework.py``: skip if ``acls``
+      table does not exist yet.
+    - ``1d0bb7fede17_add_pipeline_run_status.py``: skip if enum type
+      ``pipelinerunstatus`` does not exist yet.
+    """
+    try:
+        from alembic import util as _alembic_util
+        from alembic.util import pyfiles as _pyfiles
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[PATCH/DB] Alembic not importable for guard patch: %s", exc)
+        return
+
+    if getattr(_pyfiles.load_python_file, "_codegraph_freshdb_patched", False):
+        return
+
+    _original_load = _pyfiles.load_python_file
+
+    def _patched_load(dir_: Any, filename: Any) -> Any:
+        module = _original_load(dir_, filename)
+        name = str(filename).replace("\\", "/").rsplit("/", 1)[-1]
+        if name == "ab7e313804ae_permission_system_rework.py":
+            _wrap_acl_permission_rework(module)
+        elif name == "1d0bb7fede17_add_pipeline_run_status.py":
+            _wrap_pipeline_status_enum_migration(module)
+        return module
+
+    def _wrap_acl_permission_rework(module: Any) -> None:
+        original_upgrade = getattr(module, "upgrade", None)
+        if original_upgrade is None or getattr(original_upgrade, "_codegraph_wrapped", False):
+            return
+
+        import sqlalchemy as sa  # noqa: WPS433
+        from alembic import op  # noqa: WPS433
+
+        def _safe_upgrade() -> None:
+            conn = op.get_bind()
+            inspector = sa.inspect(conn)
+            if not inspector.has_table("acls"):
+                logger.info(
+                    "[PATCH/DB] Skipping ab7e313804ae: table 'acls' does not exist yet (fresh DB)."
+                )
+                return
+            original_upgrade()
+
+        _safe_upgrade._codegraph_wrapped = True  # type: ignore[attr-defined]
+        module.upgrade = _safe_upgrade
+
+    def _wrap_pipeline_status_enum_migration(module: Any) -> None:
+        original_upgrade = getattr(module, "upgrade", None)
+        if original_upgrade is None or getattr(original_upgrade, "_codegraph_wrapped", False):
+            return
+
+        import sqlalchemy as sa  # noqa: WPS433
+        from alembic import op  # noqa: WPS433
+
+        def _safe_upgrade() -> None:
+            conn = op.get_bind()
+            enum_exists = conn.execute(
+                sa.text(
+                    "SELECT 1 FROM pg_type WHERE typname = 'pipelinerunstatus'"
+                )
+            ).scalar()
+            if not enum_exists:
+                logger.info(
+                    "[PATCH/DB] Skipping 1d0bb7fede17: enum 'pipelinerunstatus' does not exist yet (fresh DB)."
+                )
+                return
+            original_upgrade()
+
+        _safe_upgrade._codegraph_wrapped = True  # type: ignore[attr-defined]
+        module.upgrade = _safe_upgrade
+
+    _patched_load._codegraph_freshdb_patched = True  # type: ignore[attr-defined]
+    _pyfiles.load_python_file = _patched_load
+    _alembic_util.load_python_file = _patched_load
+    logger.info("[PATCH/DB] Applied Alembic fresh-DB migration guards.")
+
+
+def _patch_cognee_run_migrations_inprocess() -> None:
+    """Replace Cognee subprocess migrations with in-process Alembic run.
+
+    Cognee defaults to ``python -m alembic upgrade head`` in a subprocess,
+    which bypasses our loader guards above. Running in-process keeps the
+    guards active and allows fresh-DB bootstrap before upgrade.
+    """
+    try:
+        import cognee.run_migrations as _cog_mig  # type: ignore[import-not-found]
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[PATCH/DB] Could not import cognee.run_migrations: %s", exc)
+        return
+
+    if getattr(_cog_mig.run_migrations, "_inprocess_patched", False):
+        return
+
+    async def _inprocess_run_migrations() -> None:
+        import asyncio as _asyncio
+        import importlib.resources as pkg_resources
+        import os
+        from pathlib import Path
+
+        from alembic import command
+        from alembic.config import Config
+
+        from cognee.infrastructure.databases.relational import get_relational_engine
+
+        # Ensure base ORM tables exist on fresh DBs before data-migrations.
+        db_engine = get_relational_engine()
+        await db_engine.create_database()
+
+        package_root = str(pkg_resources.files("cognee"))
+        alembic_ini_path = os.path.join(package_root, "alembic.ini")
+        script_location_path = os.path.join(package_root, "alembic")
+
+        def _do_upgrade() -> None:
+            cfg = Config(alembic_ini_path)
+            cfg.set_main_option("script_location", script_location_path)
+            previous_cwd = Path.cwd()
+            try:
+                os.chdir(package_root)
+                command.upgrade(cfg, "head")
+            finally:
+                os.chdir(previous_cwd)
+
+        await _asyncio.to_thread(_do_upgrade)
+
+    _inprocess_run_migrations._inprocess_patched = True  # type: ignore[attr-defined]
+    _cog_mig.run_migrations = _inprocess_run_migrations
+    logger.info("[PATCH/DB] Replaced cognee.run_migrations with in-process runner.")
 
 
 def _load_upstream_cognee_env() -> None:
@@ -115,6 +287,13 @@ def _load_upstream_cognee_env() -> None:
         os.environ.get("COGNEE_UPSTREAM_ENV_PATH", str(default_path))
     )
 
+    if os.environ.get("DB_PROVIDER"):
+        logger.info(
+            "[PATCH/ENV] DB_PROVIDER already present in environment; "
+            "loading upstream env only for supplemental vars (secrets, "
+            "provider keys) with override=False."
+        )
+
     if not env_path.is_file():
         logger.warning(
             "[PATCH/ENV] upstream cognee .env not found at %s; "
@@ -130,7 +309,7 @@ def _load_upstream_cognee_env() -> None:
         return
 
     try:
-        from dotenv import load_dotenv  # type: ignore[import-not-found]
+        from dotenv import dotenv_values, load_dotenv  # type: ignore[import-not-found]
     except ImportError:
         logger.warning(
             "[PATCH/ENV] python-dotenv not available; cannot load "
@@ -141,6 +320,40 @@ def _load_upstream_cognee_env() -> None:
         return
 
     load_dotenv(dotenv_path=env_path, override=False)
+
+    # For Dockerized CodeGraph, always prefer upstream LLM/embedding settings
+    # from the shared cognee env so this process uses the same provider route
+    # and token as the known-good upstream runtime.
+    upstream_values = dotenv_values(dotenv_path=env_path)
+    force_from_upstream = (
+        "LITELLM_API_KEY",
+        "OPENAI_API_KEY",
+        "LLM_PROVIDER",
+        "LLM_ENDPOINT",
+        "LLM_API_KEY",
+        "LLM_MODEL",
+        "EMBEDDING_PROVIDER",
+        "EMBEDDING_ENDPOINT",
+        "EMBEDDING_API_KEY",
+        "EMBEDDING_MODEL",
+        "EMBEDDING_DIMENSIONS",
+    )
+    applied = 0
+    for key in force_from_upstream:
+        value = upstream_values.get(key)
+        if value is None:
+            continue
+        normalized = str(value).strip()
+        if not normalized:
+            continue
+        os.environ[key] = normalized
+        applied += 1
+    if applied:
+        logger.info(
+            "[PATCH/ENV] applied %d upstream LLM/embedding env var(s) from %s",
+            applied,
+            env_path,
+        )
 
     db_provider = os.environ.get("DB_PROVIDER", "<unset>")
     db_host = os.environ.get("DB_HOST", "<unset>")
@@ -163,6 +376,57 @@ def _load_upstream_cognee_env() -> None:
             ".env to DB_PROVIDER=postgres (and run the bootstrap "
             "script) before re-running ingests."
         )
+
+
+def _normalize_llm_env_secrets() -> None:
+    """Normalize LLM key vars across dotenv/docker quoting variants."""
+    import os  # noqa: WPS433
+
+    key_vars = (
+        "LITELLM_API_KEY",
+        "LLM_API_KEY",
+        "EMBEDDING_API_KEY",
+        "OPENAI_API_KEY",
+    )
+
+    for name in key_vars:
+        raw = os.environ.get(name)
+        if raw is None:
+            continue
+
+        value = raw.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in {'\"', "'"}:
+            value = value[1:-1]
+        if len(value) >= 2 and value[0] == "<" and value[-1] == ">":
+            value = value[1:-1]
+        if "$$" in value:
+            value = value.replace("$$", "$")
+
+        if value != raw:
+            os.environ[name] = value
+            logger.info("[PATCH/ENV] normalized env var %s", name)
+
+
+def _align_llm_embedding_env() -> None:
+    """Ensure embedding route vars inherit the configured LLM route vars."""
+    import os  # noqa: WPS433
+
+    litellm_key = os.environ.get("LITELLM_API_KEY")
+    llm_key = os.environ.get("LLM_API_KEY") or litellm_key
+    embedding_key = os.environ.get("EMBEDDING_API_KEY")
+
+    if llm_key and not os.environ.get("LLM_API_KEY"):
+        os.environ["LLM_API_KEY"] = llm_key
+        logger.info("[PATCH/ENV] derived LLM_API_KEY from LITELLM_API_KEY")
+
+    if llm_key and not embedding_key:
+        os.environ["EMBEDDING_API_KEY"] = llm_key
+        logger.info("[PATCH/ENV] derived EMBEDDING_API_KEY from LLM_API_KEY")
+
+    llm_endpoint = os.environ.get("LLM_ENDPOINT")
+    if llm_endpoint and not os.environ.get("EMBEDDING_ENDPOINT"):
+        os.environ["EMBEDDING_ENDPOINT"] = llm_endpoint
+        logger.info("[PATCH/ENV] derived EMBEDDING_ENDPOINT from LLM_ENDPOINT")
 
 
 def _apply_litellm_dimensions_patch() -> None:
@@ -189,6 +453,31 @@ def _apply_litellm_dimensions_patch() -> None:
 
         async def _patched_aembedding(*args: Any, **kwargs: Any) -> Any:
             kwargs.pop("dimensions", None)
+
+            model_name = str(kwargs.get("model") or "")
+
+            # Route bare Cohere IDs through the OpenAI-compatible alias used
+            # by the LiteLLM proxy, then normalize Bedrock-required list params.
+            if model_name == "cohere.embed-multilingual-v3":
+                kwargs["model"] = "openai/cohere.embed-multilingual-v3"
+                model_name = kwargs["model"]
+
+            if model_name == "openai/cohere.embed-multilingual-v3":
+                encoding_format = kwargs.get("encoding_format")
+                if isinstance(encoding_format, str):
+                    normalized = encoding_format.strip()
+                    kwargs["encoding_format"] = [normalized] if normalized else ["float"]
+                elif encoding_format is None:
+                    kwargs["encoding_format"] = ["float"]
+
+            embedding_types = kwargs.get("embedding_types")
+            if isinstance(embedding_types, str):
+                normalized = embedding_types.strip()
+                if normalized:
+                    kwargs["embedding_types"] = [normalized]
+                else:
+                    kwargs.pop("embedding_types", None)
+
             return await _original_aembedding(*args, **kwargs)
 
         _patched_aembedding._dim_strip_patched = True  # type: ignore[attr-defined]
@@ -341,6 +630,77 @@ def _apply_litellm_truncate_patch() -> None:
             "provider.",
             max_chars,
         )
+
+
+def _apply_litellm_bedrock_cohere_embedding_types_patch() -> None:
+    """Ensure Bedrock Cohere ``embedding_types`` is always array-shaped."""
+    try:
+        from litellm.llms.bedrock.embed.cohere_transformation import (  # type: ignore
+            BedrockCohereEmbeddingConfig,
+        )
+    except ImportError:
+        logger.info(
+            "[PATCH/LITELLM] Bedrock Cohere transformer not importable; "
+            "skipping embedding_types normalization patch."
+        )
+        return
+
+    _original = BedrockCohereEmbeddingConfig.map_openai_params
+    if getattr(_original, "_embedding_types_list_patched", False):
+        return
+
+    def _patched_map_openai_params(
+        self: Any,
+        non_default_params: dict,
+        optional_params: dict,
+    ) -> dict:
+        mapped = _original(self, non_default_params, optional_params)
+        embedding_types = mapped.get("embedding_types")
+        if isinstance(embedding_types, str):
+            normalized = embedding_types.strip()
+            if normalized:
+                mapped["embedding_types"] = [normalized]
+            else:
+                mapped.pop("embedding_types", None)
+        return mapped
+
+    _patched_map_openai_params._embedding_types_list_patched = True  # type: ignore[attr-defined]
+    _patched_map_openai_params.__wrapped__ = _original  # type: ignore[attr-defined]
+    BedrockCohereEmbeddingConfig.map_openai_params = _patched_map_openai_params
+    logger.info(
+        "[PATCH/LITELLM] wrapped Bedrock Cohere map_openai_params to "
+        "coerce embedding_types to list form."
+    )
+
+
+def _apply_tiktoken_model_fallback_patch() -> None:
+    """Register tokenizer fallbacks for Cohere embed model aliases."""
+    try:
+        import tiktoken.model as tmodel  # type: ignore
+    except ImportError:
+        logger.info(
+            "[PATCH/TIKTOKEN] tiktoken not importable; skipping model-map fallback patch."
+        )
+        return
+
+    marker = "_codegraph_cohere_modelmap_patched"
+    if getattr(tmodel, marker, False):
+        return
+
+    fallback_encoding = "cl100k_base"
+    for model_name in (
+        "cohere.embed-multilingual-v3",
+        "openai/cohere.embed-multilingual-v3",
+    ):
+        if model_name not in tmodel.MODEL_TO_ENCODING:
+            tmodel.MODEL_TO_ENCODING[model_name] = fallback_encoding
+
+    setattr(tmodel, marker, True)
+    logger.info(
+        "[PATCH/TIKTOKEN] registered tokenizer fallback '%s' for Cohere "
+        "embed model aliases.",
+        fallback_encoding,
+    )
 
 
 # Non-whitespace stand-in for chunk text that normalises to empty. Must
