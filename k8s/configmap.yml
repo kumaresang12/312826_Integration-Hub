@@ -34,7 +34,7 @@ data:
   # false = production-stable: honor client flags (ask_mode, itsm_mode) only,
   #         no LLM/keyword classification of the user prompt.
   # true  = legacy/dev: auto-route based on prompt content.
-  ENABLE_PROMPT_BASED_ROUTING: "true"
+  ENABLE_PROMPT_BASED_ROUTING: "false"
 
   # Dynamic subskill loading for Ask Mode (master kill-switch).
   # false = disabled in production until full rollout — base ask-mode skill
