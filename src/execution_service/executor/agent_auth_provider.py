@@ -244,12 +244,6 @@ class AgentAuthProvider:
                         data=body,
                         headers={"Content-Type": content_type},
                     )
-                else:
-                    response = await client.post(
-                        token_url,
-                        data=body,
-                        headers={"Content-Type": content_type},
-                    )
 
             if response.status_code != 200:
                 logger.error(
