@@ -310,7 +310,7 @@ async def _fetch_agent_card(
         if token:
             headers["Authorization"] = f"Bearer {token}"
 
-    async with httpx.AsyncClient(timeout=10.0, verify=False) as client:
+    async with httpx.AsyncClient(timeout=10.0) as client:
         for path in paths_to_try:
             url = base_url.rstrip("/") + path
             try:
