@@ -3,8 +3,10 @@ Manifest Transformer Service
 Transforms SynOps marketplace agent manifests into Integration Hub AgentRegistryCreate format.
 """
 
+import ipaddress
 import logging
 import re
+import socket
 from typing import Any, Dict, Optional
 from urllib.parse import urlparse
 
@@ -344,6 +346,61 @@ async def _get_auth_token(auth_config: Dict[str, Any]) -> Optional[str]:
     return None
 
 
+def _is_public_ip_address(ip_str: str) -> bool:
+    """Return True only for globally routable IP addresses."""
+    try:
+        ip_obj = ipaddress.ip_address(ip_str)
+    except ValueError:
+        return False
+
+    return not (
+        ip_obj.is_private
+        or ip_obj.is_loopback
+        or ip_obj.is_link_local
+        or ip_obj.is_reserved
+        or ip_obj.is_multicast
+        or ip_obj.is_unspecified
+    )
+
+
+def _validate_and_normalize_base_url(base_url: str) -> str:
+    """
+    Validate marketplace base_url to mitigate SSRF and return normalized URL.
+    Allows only http/https and public destinations.
+    """
+    parsed = urlparse(base_url)
+
+    if parsed.scheme not in ("http", "https"):
+        raise ValueError("Invalid base_url: only http/https URLs are allowed")
+
+    if not parsed.hostname:
+        raise ValueError("Invalid base_url: hostname is required")
+
+    # Direct IP host
+    try:
+        ipaddress.ip_address(parsed.hostname)
+        if not _is_public_ip_address(parsed.hostname):
+            raise ValueError("Invalid base_url: private or internal IP is not allowed")
+    except ValueError:
+        # Hostname: resolve and ensure all resolved addresses are public
+        try:
+            addr_info = socket.getaddrinfo(parsed.hostname, parsed.port or 443, proto=socket.IPPROTO_TCP)
+        except socket.gaierror:
+            raise ValueError("Invalid base_url: hostname could not be resolved")
+
+        resolved_ips = {item[4][0] for item in addr_info}
+        if not resolved_ips:
+            raise ValueError("Invalid base_url: hostname could not be resolved")
+
+        for resolved_ip in resolved_ips:
+            if not _is_public_ip_address(resolved_ip):
+                raise ValueError(
+                    "Invalid base_url: hostname resolves to private or internal IP"
+                )
+
+    return base_url.rstrip("/")
+
+
 def _validate_marketplace_manifest(manifest: Dict[str, Any]) -> None:
     """
     Validate required fields in a marketplace manifest.
@@ -392,10 +449,10 @@ async def transform_marketplace_manifest(
     description = manifest.get("description", "")
     version = manifest.get("version", "1.0.0")
 
-    # Extract URL
+    # Extract and validate URL (SSRF protection)
     deployment = manifest.get("deployment", {})
     service_endpoint = deployment.get("service_endpoint", {})
-    base_url = service_endpoint.get("base_url", "")
+    base_url = _validate_and_normalize_base_url(service_endpoint.get("base_url", ""))
 
     # Try to fetch agent card dynamically
     auth_config = (
