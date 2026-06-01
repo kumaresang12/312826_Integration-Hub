@@ -266,6 +266,7 @@ class DocumentRetrievalService:
         self,
         messages: List[ChatMessage],
         tenant_config: Optional["TenantConfig"] = None,
+        conversation_summary: str | None = None,
     ) -> str:
         """Determine whether EM retrieval is needed and generate a search query.
 
@@ -278,6 +279,9 @@ class DocumentRetrievalService:
 
         This replaces all regex-based heuristics for intent detection in ask
         mode with a single LLM call.
+
+        When *conversation_summary* is provided, it is prepended to the
+        conversation text to give the LLM richer context for query generation.
         """
         if not messages:
             return ""
@@ -303,6 +307,15 @@ class DocumentRetrievalService:
             return ""
 
         conversation_text = "\n".join(turns[-10:])
+
+        # Prepend conversation summary when available for richer context
+        if conversation_summary:
+            _truncated_summary = conversation_summary[:2000]
+            conversation_text = (
+                f"[Conversation Summary]\n{_truncated_summary}\n\n"
+                f"{conversation_text}"
+            )
+
         prompt = ASK_MODE_INTENT_PROMPT.format(conversation=conversation_text)
 
         logger.info("[ASK_MODE_INTENT] Resolving intent for %d turn(s)", len(turns))

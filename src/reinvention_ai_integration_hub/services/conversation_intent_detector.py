@@ -211,21 +211,38 @@ def _extract_last_n_messages(
     ]
 
 
-def _build_context_block(messages: list[ChatMessage]) -> str:
+def _build_context_block(
+    messages: list[ChatMessage], conversation_summary: str | None = None
+) -> str:
     """Format the last N messages as ``[User]``/``[Assistant]`` conversation.
 
     Mirrors the format used by ``ASK_MODE_INTENT_PROMPT`` so all LLM
     classifiers see a consistent conversation layout.
+
+    When *conversation_summary* is provided (from the UI), it is prepended
+    as a ``[Conversation Summary]`` block before the recent messages to
+    give the classifier richer conversational context.  The summary is
+    truncated to 2000 characters to respect token budgets.
     """
+    parts: list[str] = []
+
+    # Inject conversation summary if available
+    if conversation_summary:
+        _truncated = conversation_summary[:2000]
+        parts.append(f"[Conversation Summary]\n{_truncated}")
+
     recent = _extract_last_n_messages(messages)
     if not recent:
+        if parts:
+            return "\n\n".join(parts)
         return "No conversation history."
     _ROLE_MAP = {"user": "User", "assistant": "Assistant", "system": "System"}
     lines = []
     for m in recent:
         label = _ROLE_MAP.get(m["role"], m["role"].capitalize())
         lines.append(f"[{label}] {m['content']}")
-    return "\n".join(lines)
+    parts.append("\n".join(lines))
+    return "\n\n".join(parts)
 
 
 class ConversationIntentDetector:
@@ -466,12 +483,13 @@ class ConversationIntentDetector:
         system_prompt: str,
         tenant_config,
         valid_intents: set[str],
+        conversation_summary: str | None = None,
     ) -> dict | None:
         """Send a classification request to the LLM and parse the JSON response.
 
         Returns the parsed dict on success, or None on failure.
         """
-        context_block = _build_context_block(messages)
+        context_block = _build_context_block(messages, conversation_summary)
 
         _classifier_req = ChatCompletionRequest(
             model=os.getenv("CHAT_MODEL", "bedrock-claude-3-5-sonnet"),
@@ -518,6 +536,7 @@ class ConversationIntentDetector:
         self,
         messages: list[ChatMessage],
         tenant_config=None,
+        conversation_summary: str | None = None,
     ) -> str:
         """Classify an ask-mode query as 'workflow' or 'general'.
 
@@ -578,7 +597,8 @@ class ConversationIntentDetector:
 
         try:
             parsed = await self._llm_classify(
-                messages, system_prompt, tenant_config, valid
+                messages, system_prompt, tenant_config, valid,
+                conversation_summary=conversation_summary,
             )
             if parsed:
                 intent = parsed["intent"]
@@ -599,6 +619,7 @@ class ConversationIntentDetector:
         request: ChatCompletionRequest,
         tenant_config=None,
         workflow_state: str | None = None,
+        conversation_summary: str | None = None,
     ) -> UnifiedIntentResult:
         """Classify the user's intent via a single LLM call.
 
@@ -846,7 +867,8 @@ class ConversationIntentDetector:
 
         try:
             parsed = await self._llm_classify(
-                request.messages, system_prompt, tenant_config, valid
+                request.messages, system_prompt, tenant_config, valid,
+                conversation_summary=conversation_summary,
             )
             if parsed:
                 intent = parsed["intent"]
@@ -1220,6 +1242,7 @@ class ConversationIntentDetector:
         has_execution_data: bool = False,
         execution_progress: str | None = None,
         has_active_form: bool = False,
+        conversation_summary: str | None = None,
     ) -> UnifiedRoutingResult:
         """Single LLM call that replaces 3 separate classifiers.
 
@@ -1291,7 +1314,8 @@ class ConversationIntentDetector:
 
         try:
             parsed = await self._llm_classify(
-                messages, system_prompt, tenant_config, valid_intents
+                messages, system_prompt, tenant_config, valid_intents,
+                conversation_summary=conversation_summary,
             )
             if parsed:
                 intent = parsed.get("intent", "neither")

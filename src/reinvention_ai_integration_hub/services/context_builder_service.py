@@ -379,6 +379,7 @@ class ContextBuilderService:
         tenant_config: Optional[TenantConfig] = None,
         transaction_id: str | None = None,
         product_caller: str | None = None,
+        conversation_summary: str | None = None,
     ) -> str:
         """Retrieve and format journey context from Enterprise Memory.
 
@@ -392,6 +393,7 @@ class ContextBuilderService:
             tenant_config=tenant_config,
             transaction_id=transaction_id,
             product_caller=product_caller,
+            conversation_summary=conversation_summary,
         )
         return result.formatted_context
 
@@ -405,6 +407,7 @@ class ContextBuilderService:
         transaction_id: str | None = None,
         product_caller: str | None = None,
         trace_id: str | None = None,
+        conversation_summary: str | None = None,
     ) -> ContextBuildResult:
         """Retrieve and format journey context from Enterprise Memory with metadata.
 
@@ -428,14 +431,14 @@ class ContextBuilderService:
         if _has_method1_sources:
             # Both queries are independent — run them concurrently.
             _queries = await asyncio.gather(
-                self._resolve_search_query(messages, tenant_config),
-                self._resolve_search_query(messages, tenant_config, for_method1=True),
+                self._resolve_search_query(messages, tenant_config, conversation_summary=conversation_summary),
+                self._resolve_search_query(messages, tenant_config, for_method1=True, conversation_summary=conversation_summary),
             )
             search_query, method1_query = _queries
             if not method1_query:
                 method1_query = search_query
         else:
-            search_query = await self._resolve_search_query(messages, tenant_config)
+            search_query = await self._resolve_search_query(messages, tenant_config, conversation_summary=conversation_summary)
             method1_query = search_query
 
         if not search_query:
@@ -591,6 +594,7 @@ class ContextBuilderService:
         tenant_config: Optional["TenantConfig"] = None,
         exclude_sources: list[str] | None = None,
         trace_id: str | None = None,
+        conversation_summary: str | None = None,
     ) -> AskModeResult:
         """Retrieve context from ask-mode sources for simple Q&A.
 
@@ -652,7 +656,8 @@ class ContextBuilderService:
 
             _doc_svc = DocumentRetrievalService(tenant_config=tenant_config)
             search_query = await _doc_svc.resolve_ask_mode_query(
-                _conv_turns, tenant_config
+                _conv_turns, tenant_config,
+                conversation_summary=conversation_summary,
             )
             search_query = (search_query or "").strip()
 
@@ -1176,6 +1181,7 @@ class ContextBuilderService:
         messages: list[ChatMessage],
         tenant_config: Optional["TenantConfig"] = None,
         for_method1: bool = False,
+        conversation_summary: str | None = None,
     ) -> str:
         """Build a clean EM search query by summarising the full conversation.
 
@@ -1238,6 +1244,14 @@ class ContextBuilderService:
             return fallback_query or ""
 
         conversation_text = "\n".join(turns[-20:])  # last 20 turns, ~8000 chars max
+
+        # Prepend conversation summary when available for richer context
+        if conversation_summary:
+            _truncated_summary = conversation_summary[:2000]
+            conversation_text = (
+                f"[Conversation Summary]\n{_truncated_summary}\n\n"
+                f"{conversation_text}"
+            )
 
         # If the user uploaded a document (via CHAT_CONTEXT or PROJECT_CONTEXT), extract
         # its injected content and include it in the prompt so the LLM can derive a

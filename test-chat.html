@@ -2940,6 +2940,9 @@
               <button type="button" class="mode-btn" data-mode="ask" onclick="setChatMode('ask')">
                 💬 Ask
               </button>
+              <button type="button" class="mode-btn" data-mode="ask_agent" onclick="setChatMode('ask_agent')">
+                🔀 Ask & Agent
+              </button>
               <button type="button" class="mode-btn" data-mode="itsm" onclick="setChatMode('itsm')">
                 🔧 ITSM
               </button>
@@ -3011,6 +3014,30 @@
           </label>
           <label style="display: flex; flex-direction: row; align-items: center; gap: 0.5rem">
             <span id="presigned-url-status" style="font-size: 0.8rem; color: var(--text-muted)">No URL set</span>
+          </label>
+          <label>
+            Conversation Summary (optional)
+            <textarea id="conversation-summary"
+              placeholder="Paste conversation summary text here. This will be sent as the 'summary' field in the structured conversation_summary payload..."
+              style="
+                  padding: 0.5rem;
+                  background: var(--bg-tertiary);
+                  color: var(--text-primary);
+                  border: 1px solid var(--border);
+                  border-radius: 4px;
+                  min-height: 80px;
+                  resize: vertical;
+                  font-family: 'JetBrains Mono', monospace;
+                  font-size: 0.8rem;
+                "></textarea>
+            <small style="
+                  color: var(--text-muted);
+                  font-size: 0.75rem;
+                  display: block;
+                  margin-top: 0.25rem;
+                ">
+              📝 Sent as: { summary, recent_messages, current_prompt } (max 2000 chars used internally)
+            </small>
           </label>
         </div>
       </div>
@@ -3139,8 +3166,8 @@
       });
 
       // Mode label helpers
-      const modeLabels = { agent: 'Agent Mode', ask: 'Ask Mode', itsm: 'ITSM Mode' };
-      const modeBadgeLabels = { agent: 'Agent', ask: 'Ask', itsm: 'ITSM' };
+      const modeLabels = { agent: 'Agent Mode', ask: 'Ask Mode', ask_agent: 'Ask & Agent Mode', itsm: 'ITSM Mode' };
+      const modeBadgeLabels = { agent: 'Agent', ask: 'Ask', ask_agent: 'Ask & Agent', itsm: 'ITSM' };
 
       // Update badge in welcome area
       const badge = document.getElementById('chat-mode-badge');
@@ -6483,6 +6510,8 @@
           workflow_id: window.currentExecutionWorkflowId || window.currentPlanningWorkflowId || undefined,
         };
         if (selectedModel) requestBody.model = selectedModel;
+        const _askSummaryPayload = buildConversationSummaryPayload(message);
+        if (_askSummaryPayload) requestBody.conversation_summary = _askSummaryPayload;
 
         const response = await fetch(endpoint, {
           method: 'POST',
@@ -6495,7 +6524,7 @@
           body: JSON.stringify(requestBody),
         });
 
-        removeTypingIndicator();
+        removeTypingIndicator;
         if (askMsgEl) askMsgEl.classList.add('streaming');
 
         const reader = response.body.getReader();
@@ -6521,7 +6550,7 @@
                 if (askMsgEl) askMsgEl.innerHTML = formatContent(fullContent);
                 chatContainer.scrollTop = chatContainer.scrollHeight;
               }
-            } catch (_) {}
+            } catch (_) { }
           }
         }
 
@@ -6592,6 +6621,8 @@
           workflow_id: window.currentExecutionWorkflowId || window.currentPlanningWorkflowId || undefined,
         };
         if (selectedModel) requestBody.model = selectedModel;
+        const _execSummaryPayload = buildConversationSummaryPayload(message);
+        if (_execSummaryPayload) requestBody.conversation_summary = _execSummaryPayload;
 
         const response = await fetch(endpoint, {
           method: 'POST',
@@ -6639,7 +6670,7 @@
                 }
                 log(`❌ In-flight execution error: ${ev.error}`, 'error');
               }
-            } catch (_) {}
+            } catch (_) { }
           }
         }
 
@@ -6887,14 +6918,14 @@
               </button>
             </div>`
           : missingList.map((p, i) => {
-              const type = p.type === 'number' || p.type === 'integer' ? 'number' : 'text';
-              return `<div style="margin-bottom:0.9rem;">
+            const type = p.type === 'number' || p.type === 'integer' ? 'number' : 'text';
+            return `<div style="margin-bottom:0.9rem;">
                 <label style="display:block;margin-bottom:0.3rem;font-size:0.85rem;font-weight:600;color:#555;">${p.description || p.name}${p.type ? ` <span style="opacity:0.6;font-size:0.75rem;">(${p.type})</span>` : ''}</label>
                 ${p.enum && p.enum.length
-                  ? `<select id="hitl-mi-${i}-${uid}" style="width:100%;padding:0.6rem;border:1px solid #d97706;border-radius:6px;font-size:0.88rem;"><option value="">-- select --</option>${p.enum.map(v => `<option value="${v}">${v}</option>`).join('')}</select>`
-                  : `<input id="hitl-mi-${i}-${uid}" type="${type}" placeholder="Enter ${p.name}…" style="width:100%;padding:0.6rem;border:1px solid #d97706;border-radius:6px;font-size:0.88rem;">`}
+                ? `<select id="hitl-mi-${i}-${uid}" style="width:100%;padding:0.6rem;border:1px solid #d97706;border-radius:6px;font-size:0.88rem;"><option value="">-- select --</option>${p.enum.map(v => `<option value="${v}">${v}</option>`).join('')}</select>`
+                : `<input id="hitl-mi-${i}-${uid}" type="${type}" placeholder="Enter ${p.name}…" style="width:100%;padding:0.6rem;border:1px solid #d97706;border-radius:6px;font-size:0.88rem;">`}
               </div>`;
-            }).join('');
+          }).join('');
 
         const card = document.createElement('div');
         card.id = `hitl-missing-${uid}`;
@@ -7332,6 +7363,24 @@ ${toolOutput}
       }
     }
 
+    /**
+     * Build the structured conversation_summary payload from the config textarea.
+     * Returns the object if summary text is provided, or null otherwise.
+     * @param {string} currentUserMessage - The current user message being sent.
+     */
+    function buildConversationSummaryPayload(currentUserMessage) {
+      const summaryText = document.getElementById('conversation-summary').value.trim();
+      if (!summaryText) return null;
+      return {
+        summary: summaryText,
+        recent_messages: [],
+        current_prompt: {
+          role: 'user',
+          content: currentUserMessage || '',
+        },
+      };
+    }
+
     async function sendMessage(silentMessage = null) {
       const message = silentMessage !== null ? silentMessage : messageInput.value.trim();
       if (!message) return;
@@ -7385,7 +7434,7 @@ ${toolOutput}
       log(`Tenant ID: ${tenantId}`, 'data');
       log(`Chat ID: ${chatId}`, 'data');
       log(`Journey Builder Mode: ${journeyBuilderMode}`, 'data');
-      log(`Chat Mode: ${chatMode} (ask_mode=${chatMode === 'ask'}, itsm_mode=${chatMode === 'itsm'})`, 'data');
+      log(`Chat Mode: ${chatMode} (ask_mode=${chatMode === 'ask'}, itsm_mode=${chatMode === 'itsm'}, ask_agent=${chatMode === 'ask_agent'})`, 'data');
       if (selectedModel) log(`Model: ${selectedModel}`, 'data');
       log(`Sending ${conversationHistory.length} messages (full history)`, 'event');
 
@@ -7396,13 +7445,28 @@ ${toolOutput}
           // ✅ Send ENTIRE conversation history, not just current message!
           messages: conversationHistory,
           stream: true,
-          agentic_mode: agenticMode,
-          journey_builder_mode: journeyBuilderMode,
-          planning_mode: true,
-          ask_mode: chatMode === 'ask',
-          itsm_mode: chatMode === 'itsm',
           workflow_id: window.currentExecutionWorkflowId || window.currentPlanningWorkflowId || undefined,
         };
+
+        // For 'ask_agent' mode: omit agentic_mode, planning_mode, ask_mode, itsm_mode entirely
+        // For other modes: include them as before
+        if (chatMode !== 'ask_agent') {
+          requestBody.agentic_mode = agenticMode;
+          requestBody.journey_builder_mode = journeyBuilderMode;
+          requestBody.planning_mode = true;
+          requestBody.ask_mode = chatMode === 'ask';
+          requestBody.itsm_mode = chatMode === 'itsm';
+        } else {
+          // ask_agent mode: only include journey_builder_mode
+          requestBody.journey_builder_mode = journeyBuilderMode;
+        }
+
+        // ✅ Include conversation summary if provided
+        const _summaryPayload = buildConversationSummaryPayload(message);
+        if (_summaryPayload) {
+          requestBody.conversation_summary = _summaryPayload;
+          log(`📝 Including conversation_summary (${_summaryPayload.summary.length} chars)`, 'event');
+        }
 
         if (selectedModel) {
           requestBody.model = selectedModel;

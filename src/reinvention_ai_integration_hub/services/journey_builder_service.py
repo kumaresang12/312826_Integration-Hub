@@ -534,6 +534,7 @@ class JourneyBuilderService:
                 transaction_id=transaction_id,
                 product_caller=product_caller,
                 trace_id=trace_id,
+                conversation_summary=request.conversation_summary.to_context_text() if request.conversation_summary else None,
             )
             if context_result.formatted_context:
                 DocumentProcessor.inject_journey_context(
@@ -920,7 +921,8 @@ class JourneyBuilderService:
                         # LLM-based classification for nuanced queries
                         _query_type = (
                             await self._intent_detector.classify_ask_mode_query(
-                                request.messages, tenant_config
+                                request.messages, tenant_config,
+                                conversation_summary=request.conversation_summary.to_context_text() if request.conversation_summary else None,
                             )
                         )
                         if _query_type == "workflow":
@@ -1213,6 +1215,7 @@ class JourneyBuilderService:
                         has_execution_data=_early_has_execution_data,
                         execution_progress=_early_exec_progress,
                         has_active_form=_dynamic_has_form,
+                        conversation_summary=request.conversation_summary.to_context_text() if request.conversation_summary else None,
                     )
                 )
 
@@ -1256,6 +1259,7 @@ class JourneyBuilderService:
                             workflow_state=None,
                             has_execution_data=False,
                             has_active_form=True,
+                            conversation_summary=request.conversation_summary.to_context_text() if request.conversation_summary else None,
                         )
                     )
                     if _form_routing and _form_routing.intent == "neither":
@@ -1421,6 +1425,7 @@ class JourneyBuilderService:
                     product_caller=product_caller,
                     tenant_config=tenant_config,
                     trace_id=trace_id,
+                    conversation_summary=request.conversation_summary.to_context_text() if request.conversation_summary else None,
                 )
 
                 # ── Fallback to next priority source ──────────────────────
@@ -1589,6 +1594,21 @@ class JourneyBuilderService:
                     logger.info(
                         "[ASK_MODE] Chat document context injected — %d chars",
                         len(_chat_doc_context),
+                    )
+
+                # Inject conversation summary as additional context for the LLM response
+                _conv_summary_obj = getattr(request, "conversation_summary", None)
+                _conv_summary = _conv_summary_obj.to_context_text() if _conv_summary_obj else None
+                if _conv_summary:
+                    _summary_block = (
+                        "[CONVERSATION SUMMARY CONTEXT START]\n"
+                        f"{_conv_summary}\n"
+                        "[CONVERSATION SUMMARY CONTEXT END]"
+                    )
+                    DocumentProcessor.inject_journey_context(request, _summary_block)
+                    logger.info(
+                        "[ASK_MODE] Conversation summary context injected — %d chars",
+                        len(_conv_summary),
                     )
 
                 # Stream LLM response (no MCP tools, no planning)
@@ -6546,8 +6566,19 @@ class JourneyBuilderService:
                         content=_last_assistant_text[-1500:],
                     )
                 )
+
+        # Inject conversation summary as additional context when available
+        _summary_obj = getattr(request, "conversation_summary", None)
+        _summary = _summary_obj.to_context_text() if _summary_obj else None
+        _user_content = last_user_text[:1000]
+        if _summary:
+            _user_content = (
+                f"[Conversation Summary]\n{_summary}\n\n"
+                f"[Current User Message]\n{_user_content}"
+            )
+
         _classifier_messages.append(
-            ChatMessage(role="user", content=last_user_text[:1000])
+            ChatMessage(role="user", content=_user_content)
         )
 
         classifier_req = ChatCompletionRequest(
@@ -6620,7 +6651,8 @@ class JourneyBuilderService:
     ) -> UnifiedIntentResult:
         """Unified intent classification — single LLM call for approval + execution."""
         return await self._intent_detector.classify_intent(
-            request, tenant_config, workflow_state=workflow_state
+            request, tenant_config, workflow_state=workflow_state,
+            conversation_summary=request.conversation_summary.to_context_text() if request.conversation_summary else None,
         )
 
     async def _detect_plan_approval_intent(
