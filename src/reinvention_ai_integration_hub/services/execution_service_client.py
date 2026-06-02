@@ -467,6 +467,23 @@ class ExecutionServiceClient:
         resp.raise_for_status()
         return resp.json()
 
+    async def set_journey_source(
+        self,
+        tenant_id: str,
+        journey_id: str,
+        source: str,
+        token: str | None = None,
+    ) -> dict[str, Any]:
+        """POST /v1/journeys/{id}/plan/journey-source — persist journey source."""
+        client = await self._get_client()
+        resp = await client.post(
+            f"/v1/journeys/{journey_id}/plan/journey-source",
+            json={"source": source},
+            headers=self._headers(tenant_id, token),
+        )
+        resp.raise_for_status()
+        return resp.json()
+
     async def complete_planning(
         self,
         tenant_id: str,

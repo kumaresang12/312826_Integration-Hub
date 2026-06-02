@@ -91,6 +91,7 @@ class JourneyStoreWorkflow:
         self._pending_questions_xml: str | None = None
         self._clarification_answers: str | None = None
         self._clarification_round: int = 0
+        self._journey_source: str | None = None  # "Method1" or "LLM"
 
         # Step-level results reported by the execution workflow
         self._step_results: dict[str, dict[str, Any]] = {}
@@ -267,6 +268,13 @@ class JourneyStoreWorkflow:
             self._clarification_round = updates["clarification_round"]
         self._updated_at = workflow.now().isoformat()
         workflow.logger.info("Thinking state updated")
+
+    @workflow.signal
+    async def set_journey_source(self, source: str) -> None:
+        """Persist the journey source (Method1 or LLM) for cross-pod access."""
+        self._journey_source = source
+        self._updated_at = workflow.now().isoformat()
+        workflow.logger.info(f"Journey source set: {source}")
 
     @workflow.signal
     async def complete_planning(self) -> None:
@@ -493,6 +501,7 @@ class JourneyStoreWorkflow:
             "awaiting_selection": self._awaiting_selection,
             "awaiting_approval_for": self._awaiting_approval_for,
             "execution_workflow_id": self._execution_workflow_id,
+            "journey_source": self._journey_source,
             "created_at": self._created_at,
             "updated_at": self._updated_at,
         }

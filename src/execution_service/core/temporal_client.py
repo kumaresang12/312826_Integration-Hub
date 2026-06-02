@@ -543,6 +543,19 @@ class ExecutionServiceTemporalClient(TemporalClientWrapper):
         await handle.signal(JourneyStoreWorkflow.update_thinking_state, updates)
         logger.info(f"Thinking state updated for journey: {workflow_id}")
 
+    async def set_journey_source(
+        self,
+        tenant_id: str,
+        journey_id: str,
+        source: str,
+    ) -> None:
+        """Signal JourneyStoreWorkflow to persist journey source (Method1 or LLM)."""
+        client = self._get_client()
+        workflow_id = self._journey_workflow_id(tenant_id, journey_id)
+        handle = client.get_workflow_handle(workflow_id)
+        await handle.signal(JourneyStoreWorkflow.set_journey_source, source)
+        logger.info(f"Journey source set to '{source}' for journey: {workflow_id}")
+
     async def sync_execution_state(
         self,
         tenant_id: str,

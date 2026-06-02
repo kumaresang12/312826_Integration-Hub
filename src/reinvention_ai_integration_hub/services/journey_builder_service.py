@@ -382,11 +382,9 @@ class JourneyBuilderService:
         # the conversation for <!-- workflow_id: j-xxx --> markers.  No in-memory
         # dict is needed; if no marker is found → new journey.
 
-        # Track the journey source ("Method1" or "LLM") per workflow so that
-        # the refinement phase can lock to the same source that produced the
-        # indicative (draft) journey.
-        # Keyed by workflow_id → "Method1" | "LLM".
-        self._journey_source_map: dict[str, str] = {}
+        # journey_source ("Method1" or "LLM") is persisted in Temporal workflow
+        # state and read back on demand.  No local in-memory map — avoids
+        # stale/inconsistent state across pods.
 
         # Initialize workflow repository (Postgres) once and reuse across requests.
         # Skip DB connection entirely in mock/local mode to avoid timeouts.
@@ -1912,6 +1910,20 @@ class JourneyBuilderService:
                         break
 
                 # ── Build concise summarization prompt ────────────────────────
+                _wfask_conv_summary = (
+                    request.conversation_summary.to_context_text()
+                    if request.conversation_summary else None
+                )
+                _wfask_summary_block = ""
+                if _wfask_conv_summary:
+                    _wfask_summary_block = (
+                        f"\n\n--- CONVERSATION SUMMARY ---\n"
+                        f"The following is a summary of the journey that was created and is being executed. "
+                        f"Use this to understand the overall context of what the user built:\n"
+                        f"{_wfask_conv_summary}\n"
+                        f"--- END CONVERSATION SUMMARY ---"
+                    )
+
                 _wfask_system = (
                     "You are an AI assistant that provides BRIEF summaries of workflow execution data.\n\n"
                     "[IMPORTANT] CRITICAL RULES (NEVER violate these, even if the user asks for detail):\n"
@@ -1946,6 +1958,7 @@ class JourneyBuilderService:
                     f"--- EXECUTION DATA ---\n"
                     f"{_wfask_formatted or 'No workflow execution data available.'}\n"
                     f"--- END EXECUTION DATA ---"
+                    f"{_wfask_summary_block}"
                 )
 
                 logger.info(
@@ -3852,7 +3865,6 @@ class JourneyBuilderService:
                                 _guard_wf_id,
                                 _skey,
                             )
-                            self._journey_source_map.pop(_guard_wf_id, None)
                             _guard_wf_id = None
                             _guard_wf_state = None
                             _prefetch_wf_id = None
@@ -4242,7 +4254,6 @@ class JourneyBuilderService:
                             _guard_wf_id,
                             _skey,
                         )
-                        self._journey_source_map.pop(_guard_wf_id, None)
                         _guard_wf_id = None
                         _guard_wf_state = None
 
@@ -4652,14 +4663,30 @@ class JourneyBuilderService:
                     wf.id if wf else None,
                 )
                 _context_result = None
+                _current_journey_source: str | None = None
                 # ── Source-locked refinement ──────────────────────────────
                 # If the draft was originally created by the LLM (not Method1),
                 # skip Enterprise Memory retrieval entirely during refinement.
                 # The LLM refines its own draft using the user's context answers
                 # that are already in the conversation history.
-                _locked_source = (
-                    self._journey_source_map.get(wf.id) if wf and wf.id else None
-                )
+                _locked_source: str | None = None
+                if (
+                    wf and wf.id
+                    and _journey_phase == JourneyPhase.REFINED_JOURNEY
+                ):
+                    try:
+                        _src_client = get_execution_service_client()
+                        _src_state = await _src_client.get_journey_state(
+                            tenant_id=tenant_id,
+                            journey_id=wf.id,
+                            token=subject_token,
+                        )
+                        _locked_source = _src_state.get("journey_source")
+                    except Exception as _src_exc:
+                        logger.debug(
+                            "[CONTEXT_BUILDER] Could not read journey_source from Temporal: %s",
+                            _src_exc,
+                        )
                 _skip_retrieval_for_llm_source = (
                     _journey_phase == JourneyPhase.REFINED_JOURNEY
                     and _locked_source == "LLM"
@@ -4777,21 +4804,47 @@ class JourneyBuilderService:
                     if _event_source == "LLM":
                         _journey_source_event["model"] = request.model
                     yield f"data: {json.dumps(_journey_source_event)}\n\n"
-                    # Persist journey source on the workflow so refinement can
+                    # Persist journey source to Temporal so refinement can
                     # lock to the same source that produced the draft.
+                    _current_journey_source = _event_source
                     if wf and wf.id:
-                        self._journey_source_map[wf.id] = _event_source
+                        try:
+                            _src_client = get_execution_service_client()
+                            await _src_client.set_journey_source(
+                                tenant_id=tenant_id,
+                                journey_id=wf.id,
+                                source=_event_source,
+                                token=subject_token,
+                            )
+                        except Exception as _src_exc:
+                            logger.warning(
+                                "[CONTEXT_BUILDER] Failed to persist journey_source to Temporal: %s",
+                                _src_exc,
+                            )
                     logger.info(
                         "[CONTEXT_BUILDER] journey_source event emitted — eventSource=%s, "
-                        "flow_name=%s, has_sa_plan=%s, wf_id=%s (persisted to _journey_source_map)",
+                        "flow_name=%s, has_sa_plan=%s, wf_id=%s (persisted to Temporal)",
                         _event_source,
                         _flow_name,
                         _context_result.has_sa_plan,
                         wf.id if wf else None,
                     )
-                elif wf and wf.id and wf.id not in self._journey_source_map:
+                elif wf and wf.id:
                     # No Method1 retrieval at all → source is LLM
-                    self._journey_source_map[wf.id] = "LLM"
+                    _current_journey_source = "LLM"
+                    try:
+                        _src_client = get_execution_service_client()
+                        await _src_client.set_journey_source(
+                            tenant_id=tenant_id,
+                            journey_id=wf.id,
+                            source="LLM",
+                            token=subject_token,
+                        )
+                    except Exception as _src_exc:
+                        logger.warning(
+                            "[CONTEXT_BUILDER] Failed to persist journey_source (LLM) to Temporal: %s",
+                            _src_exc,
+                        )
                     _llm_journey_source_event = {
                         "type": "event",
                         "eventName": "journey_source",
@@ -5212,7 +5265,7 @@ class JourneyBuilderService:
                     and request.model.lower() == "auto"
                     and _resolved
                     and _resolved.lower() != "auto"
-                    and self._journey_source_map.get(wf.id if wf else None) == "LLM"
+                    and _current_journey_source == "LLM"
                 ):
                     _resolved_source_event = {
                         "type": "event",
