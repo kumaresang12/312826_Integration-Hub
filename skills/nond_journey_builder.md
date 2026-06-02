@@ -1017,10 +1017,9 @@ TURNS 5+ — ITERATIVE STEP REFINING
    step-refining answers (each description per RULE #1)
 3. Keep step names generic and domain-specific (3-4 words) — do NOT embed
    client name in step names
-4. **METHOD ONE RULE**: If the plan originated from a [METHOD ONE REFERENCE PLAN]
-   or [PRE-SYNTHESIZED PLAN], you MUST preserve the exact phases, step names,
-   step count, and step order. ONLY update the step descriptions. Do NOT add,
-   remove, reorder, or rename phases or steps.
+4. **METHOD ONE RULE**: Upon refinement, use the initially created plan structure
+   and make amendments based on user context. Do NOT create an entirely different
+   plan — preserve the original phases, step names, and step order.
 5. Re-present the FULL refined plan using the standard phase/step format
 5. Write the updated EXECUTION_PAYLOAD with enriched step content
 6. Ask: "Please review the refined journey above. Would you like to add or

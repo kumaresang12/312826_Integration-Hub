@@ -238,8 +238,8 @@ async def update_thinking_state(
     return {"journey_id": journey_id, "status": "ok"}
 
 
-@router.post("/{journey_id}/plan/journey-source")
-async def set_journey_source(
+@router.post("/{journey_id}/plan/indicative-context")
+async def set_indicative_context(
     journey_id: str,
     body: dict[str, Any],
     token_claims: TokenClaims = Depends(get_token_claims),
@@ -248,14 +248,13 @@ async def set_journey_source(
     x_transaction_id: str | None = Header(None, alias="x-transactionId", description="Transaction ID"),
     x_product_caller: str | None = Header(None, alias="x-productCaller", description="Product caller identifier"),
 ) -> dict[str, Any]:
-    """Persist the journey source (Method1 or LLM) in workflow state."""
-    source = body.get("source")
-    if not source:
-        raise HTTPException(status_code=400, detail="'source' field is required")
+    """Persist indicative journey metadata in workflow state for retrieval decisions."""
+    if "has_sa_plan" not in body:
+        raise HTTPException(status_code=400, detail="'has_sa_plan' field is required")
 
     logger.info(
-        "Set journey source - api=POST /v1/journeys/{journey_id}/plan/journey-source, journey: %s, tenant: %s, source: %s, trace_id: %s",
-        journey_id, tenant_id, source, trace_id,
+        "Set indicative context - api=POST /v1/journeys/{journey_id}/plan/indicative-context, journey: %s, tenant: %s, context: %s, trace_id: %s",
+        journey_id, tenant_id, body, trace_id,
     )
     client = _get_execution_client()
     store = _get_journey_store()
@@ -266,12 +265,12 @@ async def set_journey_source(
         raise HTTPException(status_code=404, detail=f"Journey not found: {journey_id}")
 
     try:
-        await client.set_journey_source(
-            tenant_id=tenant_id, journey_id=journey_id, source=source
+        await client.set_indicative_context(
+            tenant_id=tenant_id, journey_id=journey_id, context=body
         )
     except Exception as exc:
         logger.error(
-            f"set_journey_source failed for {journey_id}: {exc}", exc_info=True
+            f"set_indicative_context failed for {journey_id}: {exc}", exc_info=True
         )
         raise HTTPException(status_code=500, detail=str(exc))
 

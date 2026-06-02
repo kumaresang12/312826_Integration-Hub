@@ -467,18 +467,18 @@ class ExecutionServiceClient:
         resp.raise_for_status()
         return resp.json()
 
-    async def set_journey_source(
+    async def set_indicative_context(
         self,
         tenant_id: str,
         journey_id: str,
-        source: str,
+        context: dict[str, Any],
         token: str | None = None,
     ) -> dict[str, Any]:
-        """POST /v1/journeys/{id}/plan/journey-source — persist journey source."""
+        """POST /v1/journeys/{id}/plan/indicative-context — persist indicative journey metadata."""
         client = await self._get_client()
         resp = await client.post(
-            f"/v1/journeys/{journey_id}/plan/journey-source",
-            json={"source": source},
+            f"/v1/journeys/{journey_id}/plan/indicative-context",
+            json=context,
             headers=self._headers(tenant_id, token),
         )
         resp.raise_for_status()

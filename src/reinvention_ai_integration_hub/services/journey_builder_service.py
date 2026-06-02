@@ -4354,6 +4354,7 @@ class JourneyBuilderService:
                 # Track whether this is the first turn for this workflow
                 _is_first_turn = False
                 _wf_persisted = True
+                _prefetched_indicative_ctx: dict | None = None
                 if _existing_wf_id:
                     logger.info(
                         "[LLM_SECTION] Existing workflow found: %s — fetching state",
@@ -4368,11 +4369,18 @@ class JourneyBuilderService:
                         wf = _state_dict_to_workflow(
                             _ex_state, journey_id=_existing_wf_id
                         )
+                        # Cache indicative_context from this fetch to avoid
+                        # a redundant HTTP call later in the context-builder
+                        # section.
+                        _prefetched_indicative_ctx = _ex_state.get(
+                            "indicative_context"
+                        )
                         logger.info(
-                            "[LLM_SECTION] Workflow %s state=%s, has_plan=%s",
+                            "[LLM_SECTION] Workflow %s state=%s, has_plan=%s, indicative_ctx=%s",
                             _existing_wf_id,
                             wf.state.value if wf.state else None,
                             wf.plan is not None,
+                            _prefetched_indicative_ctx,
                         )
                         if wf.state == WorkflowState.COMPLETE:
                             # Prior journey is done — create a new journey in
@@ -4394,6 +4402,7 @@ class JourneyBuilderService:
                                 goal=goal,
                                 state=WorkflowState.THINKING,
                             )
+                            _prefetched_indicative_ctx = None
                             _wf_persisted = True
                             _is_first_turn = True
                         elif (
@@ -4424,6 +4433,7 @@ class JourneyBuilderService:
                                 goal=goal,
                                 state=WorkflowState.THINKING,
                             )
+                            _prefetched_indicative_ctx = None
                             _wf_persisted = True
                             _is_first_turn = True
                     except Exception as _wf_ex:
@@ -4664,31 +4674,14 @@ class JourneyBuilderService:
                 )
                 _context_result = None
                 _current_journey_source: str | None = None
-                # ── Source-locked refinement ──────────────────────────────
-                # If the draft was originally created by the LLM (not Method1),
-                # skip Enterprise Memory retrieval entirely during refinement.
-                # The LLM refines its own draft using the user's context answers
-                # that are already in the conversation history.
-                _locked_source: str | None = None
-                if wf and wf.id:
-                    try:
-                        _src_client = get_execution_service_client()
-                        _src_state = await _src_client.get_journey_state(
-                            tenant_id=tenant_id,
-                            journey_id=wf.id,
-                            token=subject_token,
-                        )
-                        _locked_source = _src_state.get("journey_source")
-                        if _locked_source:
-                            _current_journey_source = _locked_source
-                    except Exception as _src_exc:
-                        logger.debug(
-                            "[CONTEXT_BUILDER] Could not read journey_source from Temporal: %s",
-                            _src_exc,
-                        )
+                # ── Indicative context: retrieval decision for refined phase ──
+                # Reuse the state already fetched in [LLM_SECTION] above to
+                # avoid a redundant HTTP call every turn.
+                _indicative_ctx: dict | None = _prefetched_indicative_ctx
                 _skip_retrieval_for_llm_source = (
                     _journey_phase == JourneyPhase.REFINED_JOURNEY
-                    and _locked_source == "LLM"
+                    and _indicative_ctx is not None
+                    and not _indicative_ctx.get("has_sa_plan")
                 )
                 # ── Plan-already-exists guard ─────────────────────────────
                 # When workflow state is APPROVED or PLAN_READY the plan has
@@ -4803,49 +4796,69 @@ class JourneyBuilderService:
                     if _event_source == "LLM":
                         _journey_source_event["model"] = request.model
                     yield f"data: {json.dumps(_journey_source_event)}\n\n"
-                    # Persist journey source to Temporal so refinement can
-                    # lock to the same source that produced the draft.
-                    # Only write if not already set (prevents override on subsequent turns).
                     _current_journey_source = _event_source
-                    if wf and wf.id and not _locked_source:
+                    # Persist indicative context metadata to Temporal (one-time,
+                    # only during INDICATIVE_JOURNEY) for refined_journey retrieval decision.
+                    if wf and wf.id and _journey_phase == JourneyPhase.INDICATIVE_JOURNEY:
                         try:
                             _src_client = get_execution_service_client()
-                            await _src_client.set_journey_source(
+                            await _src_client.set_indicative_context(
                                 tenant_id=tenant_id,
                                 journey_id=wf.id,
-                                source=_event_source,
+                                context={
+                                    "has_sa_plan": _context_result.has_sa_plan,
+                                    "selected_sa": _context_result.selected_sa,
+                                    "method_one_retrieval": True,
+                                },
                                 token=subject_token,
                             )
                         except Exception as _src_exc:
                             logger.warning(
-                                "[CONTEXT_BUILDER] Failed to persist journey_source to Temporal: %s",
+                                "[CONTEXT_BUILDER] Failed to persist indicative_context to Temporal: %s",
                                 _src_exc,
                             )
                     logger.info(
                         "[CONTEXT_BUILDER] journey_source event emitted — eventSource=%s, "
-                        "flow_name=%s, has_sa_plan=%s, wf_id=%s (persisted to Temporal)",
+                        "flow_name=%s, has_sa_plan=%s, wf_id=%s, phase=%s",
                         _event_source,
                         _flow_name,
                         _context_result.has_sa_plan,
                         wf.id if wf else None,
+                        _journey_phase.value,
                     )
-                elif wf and wf.id and not _locked_source:
-                    # No Method1 retrieval at all → source is LLM
-                    # Only set if not already persisted (prevents override on later turns).
+                elif _indicative_ctx is not None:
+                    # Retrieval did not run this turn but we have stored metadata
+                    # from the indicative turn — emit based on the journey's origin.
+                    # Turn 1 emits "Method1"; all subsequent turns emit "Method1 + LLM"
+                    # because the LLM is now refining/gathering context for the plan.
+                    _event_source = "Method1 + LLM" if _indicative_ctx.get("has_sa_plan") else "LLM"
+                    _journey_source_event = {
+                        "type": "event",
+                        "eventName": "journey_source",
+                        "eventSource": _event_source,
+                        "flow_name": _flow_name,
+                        "data": {
+                            "phase": _journey_phase.value,
+                            "has_sa_plan": _indicative_ctx.get("has_sa_plan", False),
+                            "selected_sa": _indicative_ctx.get("selected_sa"),
+                            "from_temporal": True,
+                        },
+                    }
+                    if "LLM" in _event_source:
+                        _journey_source_event["model"] = request.model
+                    yield f"data: {json.dumps(_journey_source_event)}\n\n"
+                    _current_journey_source = _event_source
+                    logger.info(
+                        "[CONTEXT_BUILDER] journey_source event emitted (from Temporal) — "
+                        "eventSource=%s, flow_name=%s, wf_id=%s, phase=%s",
+                        _event_source,
+                        _flow_name,
+                        wf.id if wf else None,
+                        _journey_phase.value,
+                    )
+                else:
+                    # No Method1 retrieval this turn → source is LLM
                     _current_journey_source = "LLM"
-                    try:
-                        _src_client = get_execution_service_client()
-                        await _src_client.set_journey_source(
-                            tenant_id=tenant_id,
-                            journey_id=wf.id,
-                            source="LLM",
-                            token=subject_token,
-                        )
-                    except Exception as _src_exc:
-                        logger.warning(
-                            "[CONTEXT_BUILDER] Failed to persist journey_source (LLM) to Temporal: %s",
-                            _src_exc,
-                        )
                     _llm_journey_source_event = {
                         "type": "event",
                         "eventName": "journey_source",
@@ -4854,11 +4867,31 @@ class JourneyBuilderService:
                         "model": request.model,
                     }
                     yield f"data: {json.dumps(_llm_journey_source_event)}\n\n"
+                    # Persist indicative context (LLM origin) to Temporal on first turn
+                    if wf and wf.id and _journey_phase == JourneyPhase.INDICATIVE_JOURNEY:
+                        try:
+                            _src_client = get_execution_service_client()
+                            await _src_client.set_indicative_context(
+                                tenant_id=tenant_id,
+                                journey_id=wf.id,
+                                context={
+                                    "has_sa_plan": False,
+                                    "selected_sa": None,
+                                    "method_one_retrieval": False,
+                                },
+                                token=subject_token,
+                            )
+                        except Exception as _src_exc:
+                            logger.warning(
+                                "[CONTEXT_BUILDER] Failed to persist indicative_context (LLM) to Temporal: %s",
+                                _src_exc,
+                            )
                     logger.info(
-                        "[CONTEXT_BUILDER] No method_one_retrieval — "
-                        "journey_source set to LLM for wf_id=%s, flow_name=%s, model=%s",
-                        wf.id,
+                        "[CONTEXT_BUILDER] journey_source event emitted — eventSource=LLM, "
+                        "flow_name=%s, wf_id=%s, phase=%s, model=%s",
                         _flow_name,
+                        wf.id if wf else None,
+                        _journey_phase.value,
                         request.model,
                     )
 
