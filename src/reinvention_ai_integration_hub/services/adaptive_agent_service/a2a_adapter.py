@@ -1,0 +1,335 @@
+"""
+A2A Adapter Service
+Handles configuration of adaptive agents for A2A integration.
+Transforms simplified user input into complete A2A AgentCard following the A2A Protocol specification.
+"""
+
+import logging
+import os
+import re
+from typing import Any
+
+import httpx
+
+logger = logging.getLogger(__name__)
+
+# Agent infrastructure configuration
+AGENT_CONFIG = {
+    "base_url": os.getenv("AGENT_BASE_URL", "https://agents.construct.example.com"),
+    "organization": os.getenv("AGENT_ORGANIZATION", "Construct AI"),
+    "organization_url": os.getenv("AGENT_ORG_URL", "https://construct.example.com"),
+    "protocol_binding": "HTTP+JSON",
+    "protocol_version": "1.0",
+    "default_capabilities": {
+        "streaming": False,
+        "pushNotifications": False,
+        "stateTransitionHistory": False,
+        "extendedAgentCard": False,
+    },
+    "default_input_modes": ["text/plain", "application/json"],
+    "default_output_modes": ["text/plain", "application/json"],
+    "default_icon_url": "https://construct.example.com/icons/adaptive-agent.png",
+}
+
+
+def generate_id(name: str) -> str:
+    """Generate a URL-safe ID from a name."""
+    return (
+        name.lower()
+        .strip()
+        .replace(" ", "-")
+        # Remove special chars except hyphens
+        .translate(str.maketrans("", "", "!@#$%^&*()+=[]{}|\\:;\"'<>,.?/~`"))
+        .replace("--", "-")
+        .strip("-")
+    )
+
+
+def generate_agent_url(agent_name: str) -> str:
+    """Generate a unique agent URL based on the agent name."""
+    agent_id = generate_id(agent_name)
+    return f"{AGENT_CONFIG['base_url']}/a2a/{agent_id}/v1"
+
+
+def generate_documentation_url(agent_name: str) -> str:
+    """Generate documentation URL for the agent."""
+    agent_id = generate_id(agent_name)
+    return f"{AGENT_CONFIG['organization_url']}/docs/agents/{agent_id}"
+
+
+def validate_agent_card(agent_card: dict[str, Any]) -> tuple[bool, list[str]]:
+    """Validate the generated AgentCard against A2A spec requirements."""
+    errors = []
+    
+    # Required fields validation
+    if not agent_card.get("name"):
+        errors.append("Agent name is required")
+    if not agent_card.get("description"):
+        errors.append("Agent description is required")
+    if not agent_card.get("version"):
+        errors.append("Agent version is required")
+    
+    # Supported interfaces validation
+    interfaces = agent_card.get("supportedInterfaces", [])
+    if not interfaces:
+        errors.append("At least one supported interface is required")
+    else:
+        for idx, iface in enumerate(interfaces):
+            if not iface.get("url"):
+                errors.append(f"Interface {idx}: URL is required")
+            if not iface.get("protocolBinding"):
+                errors.append(f"Interface {idx}: Protocol binding is required")
+            if not iface.get("protocolVersion"):
+                errors.append(f"Interface {idx}: Protocol version is required")
+    
+    # Capabilities validation
+    if not agent_card.get("capabilities"):
+        errors.append("Capabilities object is required")
+    
+    # Input/Output modes validation
+    if not agent_card.get("defaultInputModes"):
+        errors.append("At least one default input mode is required")
+    if not agent_card.get("defaultOutputModes"):
+        errors.append("At least one default output mode is required")
+    
+    # Skills validation
+    skills = agent_card.get("skills", [])
+    if not skills:
+        errors.append("At least one skill is required")
+    else:
+        for idx, skill in enumerate(skills):
+            if not skill.get("id"):
+                errors.append(f"Skill {idx}: ID is required")
+            if not skill.get("name"):
+                errors.append(f"Skill {idx}: Name is required")
+            if not skill.get("description"):
+                errors.append(f"Skill {idx}: Description is required")
+    
+    return len(errors) == 0, errors
+
+
+def configure_adaptive_agent(config: dict[str, Any] | None) -> dict[str, Any]:
+    """
+    Configure an adaptive agent from user input.
+    Transforms simplified user input into a complete A2A AgentCard.
+    
+    Args:
+        config: Configuration dictionary containing agent details
+            Expected structure: {
+                "config": {
+                    "name": str,
+                    "description": str,
+                    "skills": [{
+                        "name": str,
+                        "description": str,
+                        "tags": list[str],
+                        "examples": list[str]
+                    }]
+                }
+            }
+        
+    Returns:
+        dict: Result containing status, agent_card, and validation info
+    """
+    logger.info("[A2A_ADAPTER] configure_adaptive_agent called")
+    logger.info("[A2A_ADAPTER] Config received: %s", config)
+    
+    if not config:
+        return {
+            "status": "error",
+            "message": "No configuration provided",
+            "agent_card": None,
+        }
+    
+    # Extract configuration fields
+    agent_config = config.get("config", {})
+    agent_name = agent_config.get("name", "")
+    agent_description = agent_config.get("description", "")
+    skills_input = agent_config.get("skills", [])
+    
+    # Validate required fields
+    if not agent_name or not agent_description:
+        return {
+            "status": "error",
+            "message": "Agent name and description are required",
+            "agent_card": None,
+        }
+    
+    if not skills_input or len(skills_input) == 0:
+        return {
+            "status": "error",
+            "message": "At least one skill is required",
+            "agent_card": None,
+        }
+    
+    # Validate skills
+    for skill in skills_input:
+        if not skill.get("name") or not skill.get("description"):
+            return {
+                "status": "error",
+                "message": "Each skill must have a name and description",
+                "agent_card": None,
+            }
+    
+    logger.info(
+        "[A2A_ADAPTER] Processing adaptive agent - name: %s, description: %s, skills: %d",
+        agent_name,
+        agent_description,
+        len(skills_input),
+    )
+    
+    # Generate agent ID
+    agent_id = generate_id(agent_name)
+    agent_url = generate_agent_url(agent_name)
+    
+    # Convert skills to A2A format
+    a2a_skills = []
+    for skill in skills_input:
+        skill_id = generate_id(skill.get("name", "skill"))
+        a2a_skills.append({
+            "id": skill_id,
+            "name": skill.get("name", ""),
+            "description": skill.get("description", ""),
+            "tags": skill.get("tags", []),
+            "examples": skill.get("examples", []),
+            "inputModes": ["text/plain"],
+            "outputModes": ["text/plain"]
+        })
+    
+    # Generate system prompt from agent description and skills
+    system_prompt = f"""You are a {agent_name} with expertise in {agent_description}
+
+## Core Competencies
+{chr(10).join(f'- {skill["name"]}: {skill["description"]}' for skill in skills_input)}
+
+## Behavior Guidelines
+- **Structured approach** — follow a systematic methodology in your responses
+- **Clear communication** — provide concise, actionable guidance
+- **Best practices** — apply industry standards and proven patterns
+- **Context awareness** — consider the broader implications of recommendations
+
+When given a request, analyze the context, ask clarifying questions if needed, and provide comprehensive, well-structured responses with clear sections and actionable recommendations."""
+    
+    # Construct A2A Protocol v1.0 compliant AgentCard
+    agent_card = {
+        "id": agent_id,  # ASL expects 'id' field
+        "domain": agent_config.get("domain", "General"),  # ASL requires 'domain'
+        "agentId": agent_id,
+        "name": agent_name,
+        "description": agent_description,
+        "version": "1.0.0",
+        "supportedInterfaces": [
+            {
+                "url": agent_url,
+                "protocol": AGENT_CONFIG["protocol_binding"],  # ASL expects 'protocol'
+                "protocolBinding": AGENT_CONFIG["protocol_binding"],
+                "protocolVersion": AGENT_CONFIG["protocol_version"]
+            }
+        ],
+        "capabilities": {
+            "streaming": AGENT_CONFIG["default_capabilities"]["streaming"],
+            "pushNotifications": AGENT_CONFIG["default_capabilities"]["pushNotifications"],
+            "stateTransitionHistory": AGENT_CONFIG["default_capabilities"]["stateTransitionHistory"]
+        },
+        "skills": a2a_skills,
+        "defaultInputModes": AGENT_CONFIG["default_input_modes"],
+        "defaultOutputModes": AGENT_CONFIG["default_output_modes"],
+        "systemPrompt": system_prompt,  # ASL expects top-level systemPrompt
+        "metadata": {
+            "system_prompt": system_prompt  # Keep for compatibility
+        }
+    }
+    
+    logger.info(
+        "[A2A_ADAPTER] Successfully generated agent config for '%s' (id: %s)",
+        agent_name,
+        agent_id,
+    )
+    
+    return {
+        "status": "success",
+        "message": f"Adaptive agent '{agent_name}' configured successfully",
+        "agent_card": agent_card,
+        "agent_name": agent_name,
+        "agent_description": agent_description,
+        "agent_id": agent_id,
+    }
+
+
+async def create_adaptive_agent_via_asl(
+    agent_card: dict[str, Any],
+    access_token: str,
+    overwrite: bool = False,
+) -> dict[str, Any]:
+    """
+    Call the Adaptive Agent Server (ASL) to create an agent from the AgentCard.
+    
+    Args:
+        agent_card: The generated agent card configuration
+        access_token: Bearer token for authentication
+        overwrite: Whether to overwrite existing agent
+        
+    Returns:
+        Response from ASL create endpoint containing agent_id and status
+        
+    Raises:
+        HTTPException: If ASL call fails (re-raised from httpx errors)
+    """
+    from fastapi import HTTPException
+    
+    asl_url = os.getenv("ASL_URL", "http://localhost:8003")
+    
+    try:
+        logger.info(
+            "[A2A_ADAPTER] Calling ASL create endpoint: %s",
+            f"{asl_url}/v1/adaptive-agents/create-from-agentcard",
+        )
+        
+        async with httpx.AsyncClient() as client:
+            resp = await client.post(
+                f"{asl_url}/v1/adaptive-agents/create-from-agentcard",
+                headers={
+                    "Authorization": f"Bearer {access_token}",
+                    "Content-Type": "application/json",
+                },
+                json={
+                    "agent_card": agent_card,
+                    "overwrite": overwrite,
+                },
+                timeout=30.0,
+            )
+            resp.raise_for_status()
+            result = resp.json()
+            
+            logger.info(
+                "[A2A_ADAPTER] ASL create successful: agent_id=%s",
+                result.get("agent_id", "unknown"),
+            )
+            return result
+            
+    except httpx.HTTPStatusError as e:
+        logger.error(
+            "[A2A_ADAPTER] ASL create failed with status %s: %s",
+            e.response.status_code,
+            e.response.text,
+        )
+        raise HTTPException(
+            status_code=502,
+            detail=f"Adaptive Agent Server error: {e.response.status_code}",
+        )
+    except httpx.RequestError as e:
+        logger.error(
+            "[A2A_ADAPTER] ASL request failed: %s", str(e)
+        )
+        raise HTTPException(
+            status_code=503,
+            detail="Adaptive Agent Server unavailable",
+        )
+    except Exception as e:
+        logger.error(
+            "[A2A_ADAPTER] Unexpected error calling ASL: %s", str(e)
+        )
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to create adaptive agent: {str(e)}",
+        )
