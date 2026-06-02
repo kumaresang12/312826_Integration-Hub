@@ -3324,5 +3324,276 @@
     "last_executed_at": null,
     "is_active": true,
     "enabled": true
+  },
+  {
+    "agent_id": "rca-cross-signal-001",
+    "agent_name": "RCA Cross Signal Analyzer",
+    "display_name": "RCA Cross Signal Analyzer",
+    "agent_type": "framework",
+    "provider": "universal_provider",
+    "url": "https://dhuat-agentmanagerstandalonestaging.atrmywizard-aiops.com/am-gateway/orchestrator/api/v1/teams/execute",
+    "protocol_version": "1.0",
+    "agent_card": {
+      "name": "RCA Cross Signal Analyzer",
+      "description": "Root Cause Analysis agent that performs Cross Signal Analysis across enterprise IT services. Collects data from telemetry systems, correlates incident signals, identifies root causes, and recommends corrective and preventive actions.",
+      "provider": "ATR myWizard AIOps",
+      "url": "https://dhuat-agentmanagerstandalonestaging.atrmywizard-aiops.com/am-gateway/orchestrator/api/v1/teams/execute",
+      "version": "1.0.0",
+      "documentationUrl": "https://dhuat-agentmanagerstandalonestaging.atrmywizard-aiops.com/docs",
+      "model": {
+        "name": "AIOps RCA Engine",
+        "version": "1.0",
+        "type": "cross-signal-analysis",
+        "contextWindow": 100000,
+        "maxOutputTokens": 16384,
+        "supportedLanguages": [
+          "en"
+        ]
+      },
+      "capabilities": {
+        "streaming": false,
+        "pushNotifications": false,
+        "stateTransitionHistory": false
+      },
+      "authentication": {
+        "schemes": [
+          "Bearer"
+        ]
+      },
+      "pricing": {
+        "model": "pay-per-use",
+        "currency": "USD",
+        "ratePerRequest": 0.005,
+        "ratePerToken": 0,
+        "freeTrialAvailable": false
+      },
+      "industry": [
+        "Technology",
+        "Finance",
+        "Healthcare",
+        "Telecommunications",
+        "Enterprise"
+      ],
+      "region": [
+        "us-east-1",
+        "eu-west-1"
+      ],
+      "skills": [
+        {
+          "id": "cross-signal-rca",
+          "name": "Cross Signal Root Cause Analysis",
+          "description": "Correlate metrics, logs, traces, events, and incidents across telemetry systems to determine the root cause of service issues.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text"
+          ],
+          "examples": [
+            "RCA for Active Directory Service in Production",
+            "Root cause analysis for ServiceNow in last 30 days",
+            "Cross signal analysis for Exchange Online"
+          ]
+        },
+        {
+          "id": "incident-clustering",
+          "name": "Incident Clustering & Pattern Detection",
+          "description": "Detect temporal clustering, spike patterns, and recurring threshold breaches across configuration items.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text"
+          ],
+          "examples": [
+            "Identify incident spikes for DNS Services",
+            "Detect alert clustering in last 7 days",
+            "Find recurring patterns for database alerts"
+          ]
+        },
+        {
+          "id": "blast-radius-analysis",
+          "name": "Blast Radius & Dependency Mapping",
+          "description": "Map affected configuration items, assess blast radius, and identify cascading failure chains.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text"
+          ],
+          "examples": [
+            "Determine blast radius for auth service outage",
+            "Map dependencies for Active Directory",
+            "Identify cascading failures from database CI"
+          ]
+        },
+        {
+          "id": "capa-recommendations",
+          "name": "Corrective & Preventive Actions",
+          "description": "Generate prioritized CAPA recommendations (P0/P1/P2) with verification criteria and lessons learned.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text"
+          ],
+          "examples": [
+            "Recommend actions to prevent threshold noise",
+            "Generate CAPA for recurring AD incidents",
+            "Preventive measures for monitoring gaps"
+          ]
+        }
+      ],
+      "defaultInputModes": [
+        "text"
+      ],
+      "defaultOutputModes": [
+        "text"
+      ]
+    },
+    "runtime": {
+      "type": "universal_provider",
+      "protocol": "http",
+      "http_config": {
+        "base_url": "https://dhuat-agentmanagerstandalonestaging.atrmywizard-aiops.com/am-gateway/orchestrator/api/v1/teams",
+        "endpoints": {
+          "execute": {
+            "path": "/execute"
+          }
+        },
+        "http_method": "POST",
+        "headers": {
+          "Content-Type": "application/json",
+          "Accept": "application/json"
+        },
+        "timeout": 900,
+        "auth": {
+          "type": "username_password",
+          "token_url": "https://agent-manager-service.dev.atrmywizard-aiops.com/iam-gateway/iam-as-a-service/api/v1/auth/token-client-app-multitenant?appKey=AgentManagerStaging",
+          "username": "stageamapiuser",
+          "password": "Test4321@",
+          "token_field": "token",
+          "header_name": "apitoken",
+          "prefix": ""
+        },
+        "async_execution": true
+      },
+      "input_schema": {
+        "team_id": {
+          "type": "string",
+          "required": true,
+          "default": "9284a743-e033-44bd-a30f-2f04a61e6816",
+          "description": "The RCA team ID for orchestration"
+        },
+        "type": {
+          "type": "string",
+          "required": true,
+          "default": "TEAM",
+          "description": "Execution type"
+        },
+        "input_messages": {
+          "type": "array",
+          "required": true,
+          "description": "Array with a single message object. The 'content' field is a JSON-encoded string containing: atr_canvas_conversation_id (auto-populated from execution_id), description (RCA query built from step prompt), analysis_period (default: 'last 24 hours'), application (target service name, default: 'payment-service')",
+          "items": {
+            "type": "object",
+            "properties": {
+              "content": {
+                "type": "string",
+                "required": true,
+                "description": "JSON-encoded string with the following keys embedded inside: atr_canvas_conversation_id (string, auto-populated from execution/session ID), description (string, the full RCA query including topics like anomaly_attribution, alert_prioritisation, composite_health, incident_risk, causal_discovery), analysis_period (string, default 'last 24 hours'), application (string, target service name, default 'payment-service')"
+              }
+            }
+          },
+          "content_schema": {
+            "atr_canvas_conversation_id": {
+              "type": "string",
+              "required": true,
+              "description": "Canvas conversation/session ID for tracking the RCA execution. Provided via journey metadata."
+            },
+            "description": {
+              "type": "string",
+              "required": true,
+              "source": "prompt",
+              "description": "Full RCA query including analysis topics (anomaly_attribution, alert_prioritisation, composite_health, incident_risk, causal_discovery)"
+            },
+            "analysis_period": {
+              "type": "string",
+              "required": false,
+              "default": "last 72 hours",
+              "description": "Time window for the RCA analysis (e.g. 'last 24 hours', 'last 7 days')"
+            },
+            "application": {
+              "type": "string",
+              "required": false,
+              "default": "payment-service",
+              "description": "Target application/service name to analyze (e.g. 'payment-service', 'Active Directory')"
+            }
+          }
+        },
+        "timeout_seconds": {
+          "type": "integer",
+          "required": false,
+          "default": 900,
+          "description": "Maximum execution timeout in seconds"
+        }
+      },
+      "output_schema": {
+        "response": {
+          "type": "string",
+          "description": "RCA report in markdown format"
+        }
+      }
+    },
+    "skills": [
+      {
+        "id": "cross-signal-rca",
+        "name": "Cross Signal Root Cause Analysis",
+        "description": "Analyze service incidents in Production/Staging workspaces, identify root causes using cross-signal correlation of telemetry, metrics, logs, and events. Produce RCA reports."
+      },
+      {
+        "id": "incident-pattern-analysis",
+        "name": "Incident Pattern Analysis & Clustering",
+        "description": "Detect incident patterns, temporal clustering, spike analysis, and recurring threshold breaches for services like Active Directory, ServiceNow, Exchange, DNS."
+      },
+      {
+        "id": "business-impact-assessment",
+        "name": "Business Impact & Blast Radius Assessment",
+        "description": "Assess business impact of incidents, SLA/SLO breaches, blast radius mapping, affected CIs, user impact, and revenue impact analysis."
+      },
+      {
+        "id": "remediation-recommendations",
+        "name": "Remediation & Preventive Recommendations",
+        "description": "Generate remediation recommendations, corrective and preventive actions (CAPA P0/P1/P2), lessons learned, and verification criteria for incident prevention."
+      }
+    ],
+    "supported_input_modes": [
+      "text"
+    ],
+    "supported_output_modes": [
+      "text"
+    ],
+    "description": "Root Cause Analysis agent for IT services (Active Directory, ServiceNow, Exchange, DNS, etc.) in Production and Staging workspaces. Analyzes incidents, identifies root causes using Cross Signal Analysis, detects incident patterns, assesses business impact, and produces RCA reports with remediation recommendations.",
+    "version": "1.0.0",
+    "tags": [
+      "rca",
+      "root-cause-analysis",
+      "cross-signal",
+      "incident-analysis",
+      "aiops",
+      "telemetry",
+      "monitoring",
+      "capa"
+    ],
+    "metadata": {
+      "team_id": "9284a743-e033-44bd-a30f-2f04a61e6816",
+      "execution_type": "TEAM"
+    },
+    "status": "active",
+    "registered_at": "2026-05-25T12:00:00.000000+00:00",
+    "last_executed_at": null,
+    "is_active": true,
+    "enabled": true,
+    "tenant_id": "ihtenant1"
   }
 ]

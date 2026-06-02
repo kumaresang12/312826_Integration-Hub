@@ -620,6 +620,8 @@ class MCPConnector:
         payload.pop("itsm_mode", None)
         # Internal-only routing fields — must never reach LiteLLM/Bedrock
         payload.pop("active_skill", None)
+        payload.pop("conversation_summary", None)
+        payload.pop("workflow_id", None)
 
         # Model-specific parameter filtering (config-driven).
         # Reads config/model_config.json to determine which params to drop per model group.

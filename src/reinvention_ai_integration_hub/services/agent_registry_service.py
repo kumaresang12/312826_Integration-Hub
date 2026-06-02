@@ -448,6 +448,26 @@ class AgentRegistryService:
         self.repository.close()
         logger.info("AgentRegistryService closed")
 
+    def agent_exists(self, agent_id: str) -> bool:
+        """Check if an agent with the given ID already exists."""
+        agent = self.repository.get_agent_by_id(agent_id)
+        return agent is not None
+
+    def create_agent(self, agent: AgentRegistryCreate) -> bool:
+        """
+        Create a new agent in the registry and invalidate cache.
+
+        Args:
+            agent: AgentRegistryCreate object
+
+        Returns:
+            True if successful, False otherwise
+        """
+        result = self.repository.create_agent(agent)
+        if result:
+            self.invalidate_cache()
+        return result
+
 
 # Singleton instance for application-wide use
 _agent_registry_service_instance: Optional[AgentRegistryService] = None

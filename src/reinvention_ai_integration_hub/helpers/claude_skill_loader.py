@@ -430,19 +430,6 @@ def load_journey_builder_skill(mode: str = "conversational") -> str:
     return ClaudeSkillLoader.load_skill(skill_name)
 
 
-def load_workflow_ask_mode_skill() -> str:
-    """Load the Workflow Ask Mode skill (``workflow_ask_mode.md``).
-
-    Used when ``workflow_ask_mode=True`` in a chat completion request.
-    The skill instructs the LLM to answer questions about an executed
-    workflow using the injected WORKFLOW EXECUTION CONTEXT block.
-
-    Returns:
-        The skill content as a string.
-    """
-    logger.info("🧩 Loading Workflow Ask Mode skill: workflow_ask_mode.md")
-    return ClaudeSkillLoader.load_skill("workflow_ask_mode")
-
 
 def load_ask_mode_skill() -> str:
     """Load the Ask Mode skill (``ask_mode.md``).

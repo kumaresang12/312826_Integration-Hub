@@ -359,6 +359,35 @@ class HITLHandler:
         step_id = payload.get("step_id", "")
         tool_name = payload.get("tool_name", "")
         scenario = payload.get("scenario", "")
+
+        # If tool_name is missing but we are currently awaiting a tool HITL
+        # for the same step_id/scenario, infer tool_name from the awaiting key.
+        if step_id and not tool_name and self.awaiting_tool_hitl_for:
+            try:
+                (
+                    awaiting_step_id,
+                    awaiting_tool_name,
+                    _awaiting_tool_index,
+                    awaiting_scenario,
+                ) = json.loads(self.awaiting_tool_hitl_for)
+            except Exception:
+                awaiting_step_id = awaiting_tool_name = awaiting_scenario = None
+                _awaiting_tool_index = None
+
+            if (
+                awaiting_step_id == step_id
+                and (not scenario or awaiting_scenario == scenario)
+            ):
+                tool_name = awaiting_tool_name or ""
+                if not scenario:
+                    scenario = awaiting_scenario or ""
+                payload["tool_name"] = tool_name
+                payload["scenario"] = scenario
+                workflow.logger.info(
+                    f"[HITL-TOOL] Inferred tool_name='{tool_name}' from awaiting state "
+                    f"for step_id={step_id}, scenario={scenario}"
+                )
+
         if not step_id or not tool_name:
             workflow.logger.warning(
                 "hitl_tool_response_signal received without step_id/tool_name — ignoring"
