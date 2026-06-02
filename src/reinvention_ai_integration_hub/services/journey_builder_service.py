@@ -30,7 +30,6 @@ from core.workflow_state_machine import InvalidTransitionError
 
 # Import executor components
 from executor.execution_orchestrator import ExecutionOrchestrator
-from executor.genwizard_executor_service import GenwizardExecutorService
 from executor.temporal import TemporalExecutionStreamHelper
 from fastapi import HTTPException
 from helpers.claude_skill_loader import load_journey_builder_skill, load_ask_mode_skill
@@ -74,7 +73,6 @@ from services.workflow_matching_service import WorkflowMatchingService
 from services.workflow_plan_parser import WorkflowPlanParser
 from services.planning_stream_handler import PlanningStreamHandler
 from services.m1_planning_handler import M1PlanningHandler
-from services.gwp_journey_handler import GWPJourneyHandler
 
 from reinvention_ai_integration_hub.core.workflow_state_machine import (
     InvalidTransitionError as HubInvalidTransitionError,
@@ -117,7 +115,6 @@ class JourneyBuilderService:
         self.document_service = get_document_retrieval_service()
         # Initialize executor for streaming step events
         self.execution_helper = None  # Will be initialized per tenant (standard M1 flows)
-        self.gwp_execution_helper = None  # Will be initialized per tenant (GENWIZARD_PROXY flows)
         # Initialize workflow matching service for agent assignment
         self.workflow_matching_service = WorkflowMatchingService()
 
@@ -164,7 +161,6 @@ class JourneyBuilderService:
         # ── Handler instances (extracted sub-modules) ─────────────────────
         self._stream_handler = PlanningStreamHandler(self._plan_parser, self._form_extractor)
         self._m1_handler = M1PlanningHandler(self._context_builder, self._doc_processor, self._ask_sessions)
-        self._gwp_handler = GWPJourneyHandler(self._intent_detector, self._context_builder, self._doc_processor)
 
         # Initialize workflow repository (Postgres) once and reuse across requests.
         try:
@@ -1084,9 +1080,8 @@ class JourneyBuilderService:
                     else _approval_wf_state
                 )
                 # Only classify intent when there is already a plan to approve/modify.
-                # If no plan exists yet (e.g. GWP first turn halted by workspace_action),
-                # skip classification so the request falls through to Gate 3 and the
-                # workspace resolution logic runs correctly on the re-sent turn.
+                # If no plan exists yet, skip classification so the request falls
+                # through to the planning gate.
                 if _approval_wf_state_val == WorkflowState.THINKING.value and _approval_wf_has_plan:
                     _unified = await self._classify_intent(
                         request,
@@ -1527,37 +1522,19 @@ class JourneyBuilderService:
                                             f"Using Temporal executor for tenant: {tenant_id}"
                                         )
                                     else:
-                                        if wf.workflow_type == WorkflowType.GENWIZARD_PROXY:
-                                            # ── GWP pipeline executor ────────────────────────────
-                                            if (
-                                                not self.gwp_execution_helper
-                                                or self.gwp_execution_helper.tenant_id != tenant_id
-                                            ):
-                                                self.gwp_execution_helper = GenwizardExecutorService(
-                                                    tenant_config=tenant_config,
-                                                    tenant_id=tenant_id,
-                                                )
-                                            helper = self.gwp_execution_helper
-                                            logger.info(
-                                                "[GWP_EXECUTOR] Using GenwizardExecutorService "
-                                                "for tenant: %s, workflow: %s",
-                                                tenant_id,
-                                                wf.id,
+                                        # ── Standard M1 local executor ───────────────────────
+                                        if (
+                                            not self.execution_helper
+                                            or self.execution_helper.tenant_id != tenant_id
+                                        ):
+                                            self.execution_helper = ExecutionOrchestrator(
+                                                tenant_config=tenant_config,
+                                                tenant_id=tenant_id,
                                             )
-                                        else:
-                                            # ── Standard M1 local executor ───────────────────────
-                                            if (
-                                                not self.execution_helper
-                                                or self.execution_helper.tenant_id != tenant_id
-                                            ):
-                                                self.execution_helper = ExecutionOrchestrator(
-                                                    tenant_config=tenant_config,
-                                                    tenant_id=tenant_id,
-                                                )
-                                            helper = self.execution_helper
-                                            logger.info(
-                                                f"Using local executor for tenant: {tenant_id}"
-                                            )
+                                        helper = self.execution_helper
+                                        logger.info(
+                                            f"Using local executor for tenant: {tenant_id}"
+                                        )
 
                                     # ── Initialise journey tracking for this run ──────────────
                                     _payload_step_count = len(
@@ -1719,17 +1696,6 @@ class JourneyBuilderService:
                                                 request, "presigned_url", None
                                             ),
                                         )
-                                        if isinstance(helper, GenwizardExecutorService):
-                                            _req_source_code = getattr(request, "source_code", None)
-                                            _wf_source_code = getattr(_exec_guard_wf, "source_code", None)
-                                            _exec_kwargs["source_code"] = _req_source_code or _wf_source_code
-                                            if not _req_source_code and _wf_source_code:
-                                                logger.info(
-                                                    "[GWP_EXECUTOR] Using workflow-stored source_code (%d files) for %s",
-                                                    len(_wf_source_code),
-                                                    _approval_wf_id,
-                                                )
-                                            _exec_kwargs["task_type"] = getattr(_exec_guard_wf, "gwp_task_type", None)
                                         async for (
                                             event_str
                                         ) in helper.execute_and_stream(**_exec_kwargs):
@@ -1966,8 +1932,8 @@ class JourneyBuilderService:
                 )
 
                 # ── Scoping loop: classify intent before creating a workflow ─────────
-                # Drive the Q&A conversation until the scope is locked to S2 (M1) or
-                # S3 (GWP). No workflow is created during scoping turns — the caller
+                # Drive the Q&A conversation until the scope is locked to S2 (M1).
+                # No workflow is created during scoping turns — the caller
                 # returns after each scoping turn and waits for the next user message.
                 _scoping_conv_id = request.conversation_id or request.chat_id
                 _scope_session = self._scoping_sessions.get_or_create(
@@ -1993,7 +1959,7 @@ class JourneyBuilderService:
                 if (
                     _scope_session is not None
                     and _scope_session.locked
-                    and _scope_session.bucket in (ScopeBucket.S2, ScopeBucket.S3)
+                    and _scope_session.bucket == ScopeBucket.S2
                 ):
                     if not _active_wf_for_conv:
                         # Case A: no active workflow entry — prior journey was cleared.
@@ -2029,17 +1995,17 @@ class JourneyBuilderService:
                         # Re-run scoping so the LLM can re-evaluate with the new message in
                         # history — this handles both "yes, confirm" and "actually I want X
                         # instead" correctly.  The key difference from the first turn: if the
-                        # bucket is still S2/S3 after this run, lock immediately (no second
+                        # bucket is still S2 after this run, lock immediately (no second
                         # confirmation round).
                         _scope_session.awaiting_confirmation = False
                         # Reset bucket to S0 so that a no-JSON response from the LLM
                         # (Case C — clarifying question) leaves a clean S0 rather than the
-                        # stale S2/S3 from the previous turn, which would cause a false lock.
+                        # stale S2 from the previous turn, which would cause a false lock.
                         _scope_session.bucket = ScopeBucket.S0
                         # Do NOT inject the full JB skill for confirmation turns.
                         # The scoping preamble alone is sufficient — injecting the 58K-char
                         # skill causes the LLM to build a plan instead of emitting the JSON
-                        # classification, leaving the bucket at S0 and bypassing M1/GWP.
+                        # classification, leaving the bucket at S0 and bypassing M1.
                         # _skill_already_injected stays False so the planning handler injects
                         # the skill fresh after locking.
                     else:
@@ -2047,7 +2013,7 @@ class JourneyBuilderService:
                         _skill_already_injected = True
                     # Buffer ALL chunks so entitlement can be checked before any
                     # scope-specific language is shown to the user. Prevents non-entitled
-                    # clients from seeing S3-flavoured confirmation text before rejection.
+                    # clients from seeing S2-flavoured confirmation text before rejection.
                     _scoping_chunks: list[str] = []
                     async for chunk in scope_router.run_scoping_turn(
                         _scope_session,
@@ -2057,29 +2023,7 @@ class JourneyBuilderService:
                         product_caller=product_caller,
                     ):
                         _scoping_chunks.append(chunk)
-                    if _scope_session.bucket in (ScopeBucket.S2, ScopeBucket.S3):
-                        # Entitlement check — before any content is streamed or session locked.
-                        if (
-                            _scope_session.bucket == ScopeBucket.S3
-                            and not self._is_source_allowed(request, "GenWizardProxy")
-                        ):
-                            _scope_session.mark_out_of_domain(
-                                "Code migration and modernisation capabilities are not enabled "
-                                "for your organisation. Please contact your administrator if "
-                                "you believe this is incorrect, or try rephrasing your request "
-                                "around a supported area such as cloud migration, mainframe "
-                                "modernisation, or SAP implementation."
-                            )
-                            logger.info(
-                                "[SCOPING] Session %s → S3 but not entitled to GenWizardProxy "
-                                "— blocking at scoping stage",
-                                _scoping_conv_id,
-                            )
-                            _reason = _scope_session.routing_reason
-                            yield f"data: {json.dumps({'type': 'content', 'content': _reason})}\n\n"
-                            yield "data: [DONE]\n\n"
-                            return
-                        # Entitled (or S2, which requires no additional entitlement check).
+                    if _scope_session.bucket == ScopeBucket.S2:
                         if _was_awaiting:
                             # User confirmed (or re-confirmed after context change).
                             # Lock immediately — no second confirmation round needed.
@@ -2094,7 +2038,7 @@ class JourneyBuilderService:
                             )
                             # Fall through — workflow creation and planning happen below.
                         else:
-                            # First S2/S3 decision — stream confirmation text and wait for
+                            # First S2 decision — stream confirmation text and wait for
                             # user to confirm before locking.
                             for chunk in _scoping_chunks:
                                 yield chunk
@@ -2130,29 +2074,8 @@ class JourneyBuilderService:
                         product_caller=product_caller,
                     ):
                         _s1_chunks.append(chunk)
-                    # If the scoping LLM upgraded to S2/S3 the user has shifted to an
-                    # in-scope topic. Check entitlement before showing them anything.
-                    if (
-                        _scope_session.bucket == ScopeBucket.S3
-                        and not self._is_source_allowed(request, "GenWizardProxy")
-                    ):
-                        # S3 but not entitled — reject without streaming GWP-flavoured text.
-                        _scope_session.mark_out_of_domain(
-                            "Code migration and modernisation capabilities are not enabled "
-                            "for your organisation. Please contact your administrator if "
-                            "you believe this is incorrect, or try rephrasing your request "
-                            "around a supported area such as cloud migration, mainframe "
-                            "modernisation, or SAP implementation."
-                        )
-                        logger.info(
-                            "[SCOPING] S1 session %s — LLM suggested S3 but not entitled "
-                            "to GenWizardProxy — suppressing confirmation, rejecting",
-                            _scoping_conv_id,
-                        )
-                        _reason = _scope_session.routing_reason
-                        yield f"data: {json.dumps({'type': 'content', 'content': _reason})}\n\n"
-                        yield "data: [DONE]\n\n"
-                    elif _scope_session.bucket in (ScopeBucket.S2, ScopeBucket.S3):
+                    # If the scoping LLM upgraded to S2 the user has shifted to an in-scope topic.
+                    if _scope_session.bucket == ScopeBucket.S2:
                         # Entitled and in-scope — stream the LLM's response and reset to
                         # S0 so the next turn goes through the scoping loop fresh.
                         for chunk in _s1_chunks:
@@ -2219,103 +2142,6 @@ class JourneyBuilderService:
                         len(_scope_session.doc_content), wf.id,
                     )
 
-                # ── Gate 1: Code Migration — subsequent-turn bypass ────────────────
-                # All turns that fall through to here on a GENWIZARD_PROXY workflow
-                # (i.e. post-execution follow-ups — approval and execution turns are
-                # caught by the earlier gates above) are routed directly to the
-                # migrator agent, bypassing EM retrieval and LLM planning entirely.
-                #
-                # IMPORTANT: Do NOT bypass while the workflow is still in THINKING
-                # state — the user may be refining/amending the plan (adding steps,
-                # changing descriptions, etc.) which must follow the same flow as
-                # any other journey type. Gate 1 only applies once the plan has been
-                # approved and execution is under way.
-                if (
-                    wf.workflow_type == WorkflowType.GENWIZARD_PROXY
-                    and wf.state != WorkflowState.THINKING
-                ):
-                    logger.info(
-                        "[GENWIZARD_PROXY] Subsequent turn on GENWIZARD_PROXY workflow %s "
-                        "— bypassing EM/planning. Routing to migrator agent.",
-                        wf.id,
-                    )
-                    # TODO: Forward message to migrator agent via A2A POST and stream
-                    # response back — wiring deferred to execution phase.
-                    _cm_follow_up = (
-                        "Your message has been received by the Code Migrator agent "
-                        "and will be handled as part of your active code migration session."
-                    )
-                    yield f"data: {json.dumps({'type': 'content', 'content': _cm_follow_up})}\n\n"
-                    yield (
-                        f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='genwizard_proxy', task_response='forwarded_to_migrator', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(_cm_follow_up)))}\n\n"
-                    )
-                    yield "data: [DONE]\n\n"
-                    return
-
-                # ── Gate 2: Scope-session-driven GWP classification ───────────────
-                wf = await self._gwp_handler.classify(
-                    wf=wf,
-                    last_user_msg=_last_user_msg,
-                    tenant_config=tenant_config,
-                    scope_session=_scope_session,
-                    planning_svc=_planning_svc,
-                    is_source_allowed_fn=lambda src: self._is_source_allowed(request, src),
-                    conversation_messages=request.messages,
-                )
-
-                # If GWP classification decided the session is out-of-domain
-                # (e.g. tenant not entitled), stop this turn and return the
-                # If classify() overrode the bucket to S1 (e.g. entitlement denied),
-                # stop here — no retrieval, no planning.
-                if _scope_session is not None and _scope_session.bucket == ScopeBucket.S1:
-                    logger.info(
-                        "[GENWIZARD_PROXY] Session %s marked S1 by classify() — halting turn",
-                        _scoping_conv_id,
-                    )
-                    _reason = _scope_session.routing_reason or "This request is outside the supported scope."
-                    yield f"data: {json.dumps({'type': 'content', 'content': _reason})}\n\n"
-                    yield "data: [DONE]\n\n"
-                    return
-
-                # ── Blocking field check: ask one clarifying question if schema is incomplete ──
-                # The LLM classifier sets clarifying_question + missing_field on the schema.
-                # Only runs on the first planning turn (wf.plan is None).
-                if wf.plan is None:
-                    _gwp_schema = self._gwp_handler.get_gwp_schema()
-                    _clarifying_question = _gwp_schema.clarifying_question if _gwp_schema else None
-                    _missing_field = _gwp_schema.missing_field if _gwp_schema else None
-                    if _clarifying_question:
-                        logger.info(
-                            "[INTENT_CLASSIFIER] Blocking field missing for workflow %s — field=%s",
-                            wf.id,
-                            _missing_field,
-                        )
-                        if _missing_field == "codebase_location":
-                            # Emit the clarifying question as plain chat text so
-                            # the user sees it, then emit the workspace_action event
-                            # that triggers the extension's folder-picker card.
-                            # Shape A (explicit workspace_action) — the extension
-                            # listens for eventName="workspace_action" +
-                            # data.action="scan_workspace" to show the folder picker.
-                            yield f"data: {json.dumps({'type': 'content', 'content': _clarifying_question})}\n\n"
-                            yield f"data: {json.dumps({'type': 'event', 'eventName': 'workspace_action', 'data': {'action': 'scan_workspace', 'workflow_id': wf.id}})}\n\n"
-                        else:
-                            yield f"data: {json.dumps({'type': 'content', 'content': _clarifying_question})}\n\n"
-                        yield "data: [DONE]\n\n"
-                        return
-
-                # ── Gate 3: Workspace / repo resolution (GWP only, first planning turn) ──
-                _gwp_halt = await self._gwp_handler.resolve_workspace(
-                    request=request,
-                    wf=wf,
-                    last_user_msg=_last_user_msg,
-                    planning_svc=_planning_svc,
-                )
-                if _gwp_halt is not None:
-                    async for _chunk in _gwp_halt:
-                        yield _chunk
-                    return
-
                 _emitter = AgentActivityEmitter(workflow_id=wf.id)
 
                 # Emit activity events based on conversation stage.
@@ -2352,48 +2178,25 @@ class JourneyBuilderService:
                 ]
                 # Judge model remains env-driven even when request.model is user-selected.
                 _eval_model = model_from_env
-                # ── Context preparation: branch on scope (S2=M1, S3=GWP) ──────────────
-                if wf.workflow_type == WorkflowType.GENWIZARD_PROXY:
-                    # S3: GWP synthesis only — no EM retrieval, no M1 anchors
-                    async for _chunk in self._gwp_handler.prepare_context(
-                        request=request,
-                        wf=wf,
-                        tenant_config=tenant_config,
-                        transaction_id=transaction_id,
-                        product_caller=product_caller,
-                        subject_token=subject_token,
-                        skill_already_injected=_skill_already_injected,
-                    ):
-                        yield _chunk
-                    _context_result = self._gwp_handler.get_context_result()
-                elif wf.workflow_type == WorkflowType.METHOD1:
-                    # S2: EM retrieval, scoping injection, M1 anchor, ask handoff
-                    async for _chunk in self._m1_handler.prepare_context(
-                        request=request,
-                        wf=wf,
-                        scope_session=_scope_session,
-                        workflow_doc_context=self._workflow_doc_context,
-                        tenant_id=tenant_id,
-                        tenant_config=tenant_config,
-                        transaction_id=transaction_id,
-                        product_caller=product_caller,
-                        subject_token=subject_token,
-                        last_user_msg=_last_user_msg,
-                        skill_already_injected=_skill_already_injected,
-                        replan_mode=_replan_mode,
-                    ):
-                        yield _chunk
-                    if self._m1_handler.should_abort():
-                        return
-                    _context_result = self._m1_handler.get_context_result()
-                else:
-                    # Unknown workflow_type — should not reach here after scoping gate
-                    logger.error(
-                        "[PLANNING] Unexpected workflow_type=%s for wf=%s — aborting turn",
-                        wf.workflow_type, wf.id,
-                    )
-                    yield f"data: {json.dumps({'type': 'error', 'error': 'Unrecognised workflow type \u2014 please start a new conversation.'})}\n\ndata: [DONE]\n\n"
+                # ── Context preparation: EM retrieval, scoping injection, M1 anchor
+                async for _chunk in self._m1_handler.prepare_context(
+                    request=request,
+                    wf=wf,
+                    scope_session=_scope_session,
+                    workflow_doc_context=self._workflow_doc_context,
+                    tenant_id=tenant_id,
+                    tenant_config=tenant_config,
+                    transaction_id=transaction_id,
+                    product_caller=product_caller,
+                    subject_token=subject_token,
+                    last_user_msg=_last_user_msg,
+                    skill_already_injected=_skill_already_injected,
+                    replan_mode=_replan_mode,
+                ):
+                    yield _chunk
+                if self._m1_handler.should_abort():
                     return
+                _context_result = self._m1_handler.get_context_result()
 
                 # ── Planning stream ───────────────────────────────────────────────
                 async for _chunk in self._stream_handler.stream(
@@ -2410,7 +2213,6 @@ class JourneyBuilderService:
                     planning_svc=_planning_svc,
                     raw_eval_messages=_raw_eval_messages,
                     eval_model=_eval_model,
-                    gwp_entitled=self._is_source_allowed(request, "GenWizardProxy"),
                 ):
                     yield _chunk
                 return

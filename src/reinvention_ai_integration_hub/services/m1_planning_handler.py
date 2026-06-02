@@ -20,7 +20,6 @@ import logging
 from collections.abc import AsyncIterator
 from typing import TYPE_CHECKING
 
-from core.mcp_connector import MCPConnector
 from helpers.stream_response_builder import StreamResponseBuilder
 from models.chat_completion import ChatMessage
 from models.context_builder import JourneyPhase
@@ -40,7 +39,7 @@ logger = logging.getLogger(__name__)
 
 
 class M1PlanningHandler:
-    """Prepares M1/GWP request context before handing off to PlanningStreamHandler.
+    """Prepares M1 request context before handing off to PlanningStreamHandler.
 
     Call ``prepare_context()`` and iterate over any yielded SSE chunks.
     After the loop, check ``should_abort()``; if False, read ``get_context_result()``
@@ -110,7 +109,14 @@ class M1PlanningHandler:
             # maturity assessment for GSK"), which is far more descriptive than the
             # current turn message (which may be a short confirmation like "yes" or
             # "build me a journey for this").
-            _em_base = scope_session.routing_reason.strip() or last_user_msg
+            # However, if the user has sent a new substantive message (> 30 chars),
+            # prefer it over a stale routing_reason from a previous EM_NO_MATCH attempt.
+            _routing_reason = scope_session.routing_reason.strip()
+            _em_base = (
+                last_user_msg
+                if len(last_user_msg.strip()) > 30
+                else _routing_reason or last_user_msg
+            )
             _enriched_query = scope_session.enrich_search_query(_em_base)
             if _enriched_query != last_user_msg:
                 request.messages.append(
@@ -138,7 +144,6 @@ class M1PlanningHandler:
                     tenant_config=tenant_config,
                     transaction_id=transaction_id,
                     product_caller=product_caller,
-                    skip_em_sources=False,  # S2/M1 always uses EM sources
                     allowed_context_sources=request.allowed_context_sources,
                 )
                 if _context_result.formatted_context:
@@ -176,11 +181,9 @@ class M1PlanningHandler:
         self._context_result = _context_result
 
         # ── EM signal detection ───────────────────────────────────────────────
-        # CB is always called with skip_em_sources=False on the M1 path, so
-        # only "em_unreachable" and "no_match" reasons can be returned here.
-        # "not_entitled" only comes from the skip_em_sources=True (S3) path and
-        # is handled upstream in gwp_handler.classify() before prepare_context()
-        # is ever called — it is unreachable here and is not checked.
+        # Only "em_unreachable" and "no_match" reasons can be returned here.
+        # "not_entitled" is handled upstream in the classification gate before
+        # prepare_context() is ever called — it is unreachable here.
         _em_signal: str | None = None
         if _journey_phase == JourneyPhase.INDICATIVE_JOURNEY and _context_result is not None:
             if _context_result.retrieval_failed:
@@ -204,14 +207,25 @@ class M1PlanningHandler:
                 )
 
         if _em_signal is not None:
-            await self._doc_processor.process_documents(request, tenant_config, subject_token)
-            self._doc_processor.inject_passthrough_prompt(request)
-            DocumentProcessor.inject_journey_context(request, _em_signal)
-            _connector = MCPConnector(
-                tenant_config=tenant_config,
-                transaction_id=transaction_id,
-                product_caller=product_caller,
-                include_mcp_tools=not replan_mode,
+            # Stream a hardcoded error message directly — do NOT call the LLM.
+            # Passing [EM_UNAVAILABLE] / [EM_NO_MATCH] as a prompt instruction and
+            # relying on the LLM to comply is unreliable: the model may ignore the
+            # signal and generate a plan from conversation history instead.
+            _em_message = (
+                "I'm sorry, I'm unable to process your request right now. "
+                "The Reinvention AI knowledge base is currently unreachable, "
+                "so I cannot generate a journey plan. "
+                "Please try again in a few moments, or contact support if the issue persists."
+                if _em_signal == "[EM_UNAVAILABLE]"
+                else (
+                    "I wasn't able to find a relevant methodology for your request "
+                    "in our knowledge base. This topic may be outside the scope of "
+                    "our current enterprise transformation capabilities. Please try "
+                    "rephrasing your request around a supported area (e.g. cloud "
+                    "migration, mainframe modernisation, SAP implementation, code "
+                    "migration, or greenfield development) or contact support if you "
+                    "believe this should be covered."
+                )
             )
             _rb = StreamResponseBuilder(
                 tenant_id=tenant_id,
@@ -219,27 +233,15 @@ class M1PlanningHandler:
                 product_caller=product_caller,
                 model=request.model,
                 chat_id=request.chat_id,
-                enable_journey_context_tracking=True,
+                enable_journey_context_tracking=False,
                 conversation_messages=request.messages,
             )
             yield _rb.build_stream_start_event()
-            async for _chunk in _connector.chat_completion_stream(request):
-                if not _chunk or _chunk.strip() == "":
-                    continue
-                if _chunk.startswith("data: "):
-                    _data_str = _chunk[6:].strip()
-                    if _data_str == "[DONE]":
-                        continue
-                    try:
-                        _data = json.loads(_data_str)
-                        _formatted = _rb.format_for_client(_data)
-                        if _formatted:
-                            for _sse_event in _rb.buffer_content_event(_formatted):
-                                yield _sse_event
-                    except json.JSONDecodeError:
-                        continue
+            for _sse_event in _rb.buffer_content_event({"type": "content", "content": _em_message}):
+                yield _sse_event
             for _flush_event in _rb.flush_content_buffer():
                 yield _flush_event
+            yield _rb.build_stream_end_event()
             yield "data: [DONE]\n\n"
             self._abort = True
             return

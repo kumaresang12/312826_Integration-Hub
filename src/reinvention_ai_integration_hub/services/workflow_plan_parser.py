@@ -516,14 +516,8 @@ class WorkflowPlanParser:
         if not steps_array:
             return None, 0, 0
 
-        # GenWizardProxy workflows use the gen_wizard_proxy agent namespace;
-        # all other flows use the default agent pool (no namespace).
-        from models.workflow import WorkflowType
-        namespace_filter = (
-            "gen_wizard_proxy"
-            if getattr(wf, "workflow_type", None) == WorkflowType.GENWIZARD_PROXY
-            else None
-        )
+        # All flows use the default agent pool (no namespace filter).
+        namespace_filter = None
         logger.info(
             "[WorkflowPlanParser] run_agent_matching_for_workflow: workflow_type=%s → namespace_filter=%s",
             getattr(wf, "workflow_type", None),

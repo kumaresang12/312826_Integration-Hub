@@ -7,7 +7,6 @@ it can confidently classify the request into one of:
   S0 GENERAL      — still ambiguous, loop continues
   S1 OUT_OF_DOMAIN — definitively outside platform scope, session terminates
   S2 M1           — enterprise transformation → hand off to M1 path
-  S3 GWP          — code build/migrate/enhance → hand off to GWP path
 
 The router has NO knowledge of workflows, agents, EM retrieval, or entitlements.
 It only drives the scoping conversation and parses the LLM's scope decision JSON.
@@ -62,14 +61,10 @@ THE FOUR BUCKETS:
           managed services, cybersecurity, digital strategy, operating model,
           data platform, go-to-market, proposal creation.
 
-  S3 GWP — Concrete software engineering task on a specific codebase:
-           migrating code to a new language/framework, building a new application
-           from scratch (greenfield), adding features or refactoring an existing
-           codebase, containerisation, CI/CD, API or database schema development.
 
 YOUR BEHAVIOUR EACH TURN:
 
-Case A — You are CONFIDENT of S2 or S3:
+Case A — You are CONFIDENT of S2 M1 (enterprise transformation):
   Write ONE sentence summarising what you understand the user wants to do, then
   invite them to confirm or add any extra context. Keep the phrasing neutral —
   do NOT promise to start or imply you have already begun. For example:
@@ -81,7 +76,7 @@ Case A — You are CONFIDENT of S2 or S3:
 Case B — You are CONFIDENT this is S1 (out of domain):
   Politely decline in 1-2 sentences. Then emit the JSON block with S1. STOP.
 
-Case C — You are NOT YET CONFIDENT (S0 still applies, or ambiguous between S2/S3):
+Case C — You are NOT YET CONFIDENT (S0 still applies, or you are wavering between S1 and S2):
   Ask ONE clarifying question using the MCQ format (JSON fenced block with
   "question", "options", and "freeTextLabel"). Reference what the user has
   already said. Do NOT emit a scope_decision JSON. STOP after the question.
@@ -100,7 +95,7 @@ Output this as a fenced json block — it is parsed by the backend and NOT shown
 }
 ```
 
-Valid values for scope_decision: "S1", "S2", "S3"
+Valid values for scope_decision: "S1", "S2"
 Do NOT include scope_decision "S0" — that means you are not ready to decide.
 
 IMPORTANT RULES:
@@ -109,7 +104,6 @@ IMPORTANT RULES:
 - Never generate a journey plan in this mode.
 - If the user provides all the context you need in their first message, emit
   the scope decision immediately without asking any questions.
-- For S3, note the sub-type in routing_reason: "migration", "greenfield", or "enhancement".
 
 [END SCOPING MODE]
 """
@@ -222,16 +216,16 @@ async def run_scoping_turn(
 ) -> AsyncIterator[str]:
     """Run one turn of the scoping loop.
 
-    YIELDS NOTHING when the LLM makes a scope decision (S1/S2/S3) on this turn.
+    YIELDS NOTHING when the LLM makes a scope decision (S1/S2) on this turn.
     The caller detects the updated session.bucket and falls through to workflow
-    creation and M1/GWP planning in the SAME HTTP request — no extra round-trip.
+    creation and M1 planning in the SAME HTTP request — no extra round-trip.
 
     YIELDS a complete SSE stream (stream_start → question → stream_end → [DONE])
     only when the LLM is still not confident (S0) and asks a clarifying question.
     In that case the caller should `return` and wait for the next user message.
 
     Side effects on session:
-    - session.bucket updated to S1/S2/S3 if LLM emitted a scope_decision JSON.
+    - session.bucket updated to S1/S2 if LLM emitted a scope_decision JSON.
     - Q&A recorded: last user message stored as the answer to the previous turn's
       assistant question.
     """
@@ -320,7 +314,7 @@ async def run_scoping_turn(
                 yield _response_builder.build_stream_end_event()
                 yield "data: [DONE]\n\n"
         else:
-            # S2/S3: stream whatever the LLM wrote before the JSON decision
+            # S2: stream whatever the LLM wrote before the JSON decision
             # (typically a brief confirmation like "Great — let me build that plan.").
             # The caller (JBS) decides whether to fall through to the planner
             # immediately or wait for a user confirmation turn, based on whether
@@ -333,7 +327,7 @@ async def run_scoping_turn(
                 )
                 yield _response_builder.build_stream_end_event()
                 # NOTE: do NOT yield "data: [DONE]\n\n" here — JBS owns the stream
-                # end for S2/S3 turns. Emitting [DONE] here would close the
+                # end for S2 turns. Emitting [DONE] here would close the
                 # extension's SSE listener before the intent-classifier events
                 # (e.g. codebase_location_request) are delivered.
         return
@@ -366,10 +360,6 @@ def _apply_decision(session: ScopingSession, decision: dict) -> None:
         session.bucket = ScopeBucket.S2
         session.routing_reason = reason
         logger.info("[SCOPE_ROUTER] Session %s → S2 M1 pending entitlement check", session.conv_key)
-    elif raw == "S3":
-        session.bucket = ScopeBucket.S3
-        session.routing_reason = reason
-        logger.info("[SCOPE_ROUTER] Session %s → S3 GWP pending entitlement check", session.conv_key)
     else:
         logger.warning(
             "[SCOPE_ROUTER] Unrecognised scope_decision value '%s' — ignoring", raw
