@@ -4670,10 +4670,7 @@ class JourneyBuilderService:
                 # The LLM refines its own draft using the user's context answers
                 # that are already in the conversation history.
                 _locked_source: str | None = None
-                if (
-                    wf and wf.id
-                    and _journey_phase == JourneyPhase.REFINED_JOURNEY
-                ):
+                if wf and wf.id:
                     try:
                         _src_client = get_execution_service_client()
                         _src_state = await _src_client.get_journey_state(
@@ -4682,6 +4679,8 @@ class JourneyBuilderService:
                             token=subject_token,
                         )
                         _locked_source = _src_state.get("journey_source")
+                        if _locked_source:
+                            _current_journey_source = _locked_source
                     except Exception as _src_exc:
                         logger.debug(
                             "[CONTEXT_BUILDER] Could not read journey_source from Temporal: %s",
@@ -4806,8 +4805,9 @@ class JourneyBuilderService:
                     yield f"data: {json.dumps(_journey_source_event)}\n\n"
                     # Persist journey source to Temporal so refinement can
                     # lock to the same source that produced the draft.
+                    # Only write if not already set (prevents override on subsequent turns).
                     _current_journey_source = _event_source
-                    if wf and wf.id:
+                    if wf and wf.id and not _locked_source:
                         try:
                             _src_client = get_execution_service_client()
                             await _src_client.set_journey_source(
@@ -4829,8 +4829,9 @@ class JourneyBuilderService:
                         _context_result.has_sa_plan,
                         wf.id if wf else None,
                     )
-                elif wf and wf.id:
+                elif wf and wf.id and not _locked_source:
                     # No Method1 retrieval at all → source is LLM
+                    # Only set if not already persisted (prevents override on later turns).
                     _current_journey_source = "LLM"
                     try:
                         _src_client = get_execution_service_client()
