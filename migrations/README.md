@@ -26,9 +26,9 @@ alembic current
 alembic history
 ```
 
-### Generate a new migration after model changes
+### Generate a new migration after model changes: example 
 ```bash
-alembic revision --autogenerate -m "add workflow_ask_mode_config"
+alembic revision --autogenerate -m "add column1"
 ```
 
 ### Apply all pending migrations
