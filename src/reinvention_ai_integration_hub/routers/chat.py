@@ -33,10 +33,17 @@ async def chat_completions(
 ):
     """Create chat completion with MCP backend."""
     try:
+        _last_user_msg = ""
+        if request.messages:
+            for _m in reversed(request.messages):
+                if _m.role == "user" and _m.content:
+                    _last_user_msg = (_m.content if isinstance(_m.content, str) else str(_m.content))[:200]
+                    break
         logger.info(
             f"Chat completion request - api=POST /v1/chat/completions, tenant: {tenant_id}, "
             f"product: {x_product_caller}, txn: {x_transaction_id}, "
-            f"trace_id: {trace_id}"
+            f"trace_id: {trace_id}, "
+            f"user_message: {_last_user_msg!r}"
         )
 
         response = await _journey_builder_service.chat_completion(
@@ -74,10 +81,17 @@ async def chat_completions_stream(
 ):
     """Create streaming chat completion with MCP backend (Server-Sent Events)."""
     try:
+        _last_user_msg = ""
+        if request.messages:
+            for _m in reversed(request.messages):
+                if _m.role == "user" and _m.content:
+                    _last_user_msg = (_m.content if isinstance(_m.content, str) else str(_m.content))[:200]
+                    break
         logger.info(
             f"Streaming chat request - api=POST /v1/chat/completions/stream, tenant: {tenant_id}, "
             f"product: {x_product_caller}, txn: {x_transaction_id}, "
-            f"trace_id: {trace_id}"
+            f"trace_id: {trace_id}, "
+            f"user_message: {_last_user_msg!r}"
         )
 
         request.stream = True

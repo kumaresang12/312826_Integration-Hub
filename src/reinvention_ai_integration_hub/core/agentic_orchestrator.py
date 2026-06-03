@@ -227,7 +227,7 @@ class AgenticOrchestrator:
             finish_reason = choice.finish_reason
             assistant_message = choice.message
 
-            logger.info(f"LLM response: finish_reason={finish_reason}")
+            logger.info("[AGENTIC] iteration=%d finish_reason=%s", iteration, finish_reason)
 
             # Check for terminal state
             if finish_reason == "stop" or finish_reason is None:

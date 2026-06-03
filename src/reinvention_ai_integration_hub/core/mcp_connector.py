@@ -725,6 +725,16 @@ class MCPConnector:
             result = response.json()
             logger.debug("Chat completion result: %s", result)
 
+            _usage = result.get("usage", {})
+            if _usage:
+                logger.info(
+                    "[LLM] response: model=%s prompt_tokens=%s completion_tokens=%s total_tokens=%s",
+                    result.get("model", "?"),
+                    _usage.get("prompt_tokens", "?"),
+                    _usage.get("completion_tokens", "?"),
+                    _usage.get("total_tokens", "?"),
+                )
+
             # Convert to ChatCompletionResponse
             completion_response = ChatCompletionResponse(**result)
 
@@ -962,14 +972,39 @@ class MCPConnector:
         response.raise_for_status()
 
         # Stream SSE events
+        _stream_start = time.time()
+        _stream_usage = None
         for line in response.iter_lines():
             if line:
                 decoded_line = line.decode("utf-8")
                 if decoded_line.startswith("data: "):
                     data_content = decoded_line[6:]
                     if data_content.strip() != "[DONE]":
+                        # Try to capture usage from final chunks
+                        try:
+                            _chunk_data = json.loads(data_content)
+                            if "usage" in _chunk_data:
+                                _stream_usage = _chunk_data["usage"]
+                        except (json.JSONDecodeError, TypeError):
+                            pass
                         yield f"data: {data_content}\n\n"
 
+        _stream_duration = int((time.time() - _stream_start) * 1000)
+        if _stream_usage:
+            logger.info(
+                "[LLM] stream completed: model=%s duration_ms=%d prompt_tokens=%s completion_tokens=%s total_tokens=%s",
+                request.model if hasattr(request, 'model') else '?',
+                _stream_duration,
+                _stream_usage.get("prompt_tokens", "?"),
+                _stream_usage.get("completion_tokens", "?"),
+                _stream_usage.get("total_tokens", "?"),
+            )
+        else:
+            logger.info(
+                "[LLM] stream completed: model=%s duration_ms=%d (no usage data in stream)",
+                request.model if hasattr(request, 'model') else '?',
+                _stream_duration,
+            )
         yield "data: [DONE]\n\n"
 
     async def chat_completion_stream(

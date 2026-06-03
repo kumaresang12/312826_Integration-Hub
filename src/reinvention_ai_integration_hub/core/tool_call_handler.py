@@ -7,6 +7,7 @@ building. Extracted from AgenticOrchestrator for SRP.
 
 import json
 import logging
+import time
 from typing import Any
 
 from core.mcp_executor import MCPExecutor
@@ -74,9 +75,12 @@ class ToolCallHandler:
             except json.JSONDecodeError:
                 arguments = {}
 
+            _tool_start = time.time()
             result = await self._executor.execute(
                 tool_name=tool_name, arguments=arguments, tool_call_id=tc.id
             )
+            _tool_ms = int((time.time() - _tool_start) * 1000)
+            logger.info("[AGENTIC] tool_executed: name=%s duration_ms=%d", tool_name, _tool_ms)
             results.append(result)
         return results
 

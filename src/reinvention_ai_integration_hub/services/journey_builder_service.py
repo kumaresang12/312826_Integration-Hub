@@ -1388,6 +1388,13 @@ class JourneyBuilderService:
                 # confidence, swap the system prompt to a permissive LLM
                 # fallback that allows general-knowledge answers for
                 # learning/training/technology topics.
+                logger.info(
+                    "[ASK_MODE] confidence_gate: max_similarity=%.1f%% threshold=%.1f%% → %s",
+                    _ask_result.max_similarity if _ask_result else 0,
+                    _ask_min_similarity,
+                    "REJECT (using LLM fallback)" if (_no_context or _low_confidence) else "PASS (using EM context)",
+                )
+
                 if (_no_context or _low_confidence) and _ask_skill_name == "ask_mode":
                     _reason = (
                         "no matching context"
@@ -1568,6 +1575,13 @@ class JourneyBuilderService:
                 }
 
                 # ── Stream LLM response ────────────────────────────────────
+                logger.info(
+                    "[ASK_MODE] llm_call: model=%s stream=true context_chars=%d sources=%s total_chunks=%d",
+                    request.model,
+                    len(_ask_result.formatted_context) if _ask_result and _ask_result.formatted_context else 0,
+                    _ask_result.source_names if _ask_result else [],
+                    _ask_result.total_chunks if _ask_result else 0,
+                )
                 _buffered_formatted: list[dict] = []
                 _raw_stream = _connector.chat_completion_stream(request)
                 try:
@@ -3037,6 +3051,14 @@ class JourneyBuilderService:
                             _approval_wf_state.value if _approval_wf_state else None
                         ),
                     )
+                    if _unified is not None:
+                        logger.info(
+                            "[JOURNEY] intent_detected: type=%s is_approve=%s is_modify=%s wf_state=%s",
+                            _unified.intent,
+                            _unified.is_approve,
+                            _unified.is_modify,
+                            _approval_wf_state.value if _approval_wf_state else None,
+                        )
 
                 approval_intent: str | None = None
                 _approve_and_execute = False
@@ -4402,6 +4424,15 @@ class JourneyBuilderService:
                 _m1_buffered_events: list[str] = []
 
                 # Stream LLM chunks, accumulate content for plan detection
+                logger.info(
+                    "[JOURNEY] llm_call: model=%s mode=%s phase=%s has_context=%s replan=%s mcp_tools=%s",
+                    request.model,
+                    "agentic" if getattr(request, "agentic_mode", False) else "conversational",
+                    _journey_phase.value if _journey_phase else "unknown",
+                    _context_result is not None,
+                    _replan_mode,
+                    not _replan_mode and not _skip_mcp_for_method1,
+                )
                 _raw_stream = _connector.chat_completion_stream(request)
                 try:
                     async for _chunk in _raw_stream:
