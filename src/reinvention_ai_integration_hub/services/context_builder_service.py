@@ -438,15 +438,24 @@ class ContextBuilderService:
             search_query = await self._resolve_search_query(messages, tenant_config)
             method1_query = search_query
 
+        # Log original user message for query transformation tracking
+        _original_user_msg_j = ""
+        if messages:
+            for _m in reversed(messages):
+                if _m.role == "user" and _m.content:
+                    _original_user_msg_j = (_m.content if isinstance(_m.content, str) else "")[:200]
+                    break
+
         if not search_query:
             logger.warning("[CONTEXT_BUILDER] Empty search query — skipping retrieval")
             return ContextBuildResult()
 
         logger.info(
-            "[CONTEXT_BUILDER] phase=%s, strategy=%s, sources=%s, query=%s",
+            "[CONTEXT_BUILDER] phase=%s, strategy=%s, sources=%s, original_message=%r, search_query=%r",
             phase.value,
             self._config.retrieval_strategy.value,
             [s.name for s in sources],
+            _original_user_msg_j[:120],
             search_query[:120],
         )
         if _has_method1_sources and method1_query != search_query:
@@ -618,15 +627,18 @@ class ContextBuilderService:
             logger.info("[ASK_MODE] No ask-mode sources configured")
             return AskModeResult()
 
-        # ── LLM-based intent detection + query generation ─────────────────
-        # Instead of fragile regex heuristics, collect the recent conversation
-        # (user + assistant turns) and let the summarization LLM decide:
-        #   - Whether this message needs enterprise memory retrieval at all
-        #   - If yes, what the optimal search query should be
-        # The LLM returns "NO_SEARCH" for greetings/fillers, or a search query.
+        # ── Router: intent gate + source selection + query generation ────────
+        # A single LLM call decides whether retrieval is needed, which source(s)
+        # to query, and what the optimal search query is (with follow-up anchoring
+        # and coreference resolution).
 
         _conv_turns: list = []
         for msg in messages:
+            # Skip system messages — the skill prompt is inserted before this
+            # call and would otherwise appear as a fake [Assistant] turn in
+            # the router's conversation text.
+            if msg.role == "system":
+                continue
             if msg.content:
                 _text = (
                     msg.content
@@ -636,7 +648,7 @@ class ContextBuilderService:
                     )
                 ).strip()
                 # Skip injected context blocks
-                if _text and "ASK MODE CONTEXT" not in _text and len(_text) < 2000:
+                if _text and "ASK MODE CONTEXT" not in _text:
                     from models.chat_completion import ChatMessage as _ChatMessage
 
                     _conv_turns.append(_ChatMessage(role=msg.role, content=_text))
@@ -645,19 +657,25 @@ class ContextBuilderService:
             logger.warning("[ASK_MODE] No conversation turns — skipping retrieval")
             return AskModeResult()
 
-        # Use LLM to generate search query (or NO_SEARCH for greetings/fillers)
-        search_query = ""
+        # Log the original user message before query transformation
+        _original_user_msg = ""
+        for _t in reversed(_conv_turns):
+            if _t.role == "user":
+                _original_user_msg = (_t.content if isinstance(_t.content, str) else "")[:200]
+                break
+        logger.info("[ASK_MODE] original_user_message: %r", _original_user_msg)
+
+        _router_decision = None
         if tenant_config is not None:
             from services.document_retrieval_service import DocumentRetrievalService
 
             _doc_svc = DocumentRetrievalService(tenant_config=tenant_config)
-            search_query = await _doc_svc.resolve_ask_mode_query(
-                _conv_turns, tenant_config
+            _source_names = [s.name for s in sources]
+            _router_decision = await _doc_svc.resolve_ask_mode_router(
+                _conv_turns, _source_names, tenant_config
             )
-            search_query = (search_query or "").strip()
 
-        # If LLM says NO_SEARCH, this is a greeting/filler — skip retrieval
-        if search_query.upper() == "NO_SEARCH" or not search_query:
+        if _router_decision is None or _router_decision.decision == "NO_SEARCH":
             _last_user = ""
             for msg in reversed(messages):
                 if msg.role == "user" and msg.content:
@@ -665,76 +683,111 @@ class ContextBuilderService:
                         msg.content if isinstance(msg.content, str) else ""
                     ).strip()[:60]
                     break
-            if search_query.upper() == "NO_SEARCH":
+            if _router_decision is not None and _router_decision.decision == "NO_SEARCH":
                 logger.info(
-                    "[ASK_MODE] LLM determined no retrieval needed for '%s'",
+                    "[ASK_MODE_ROUTER] NO_SEARCH for '%s'",
                     _last_user,
                 )
             else:
                 logger.warning(
-                    "[ASK_MODE] LLM returned empty query for '%s' — skipping retrieval",
+                    "[ASK_MODE] Router unavailable (no tenant config) for '%s' — skipping retrieval",
                     _last_user,
                 )
             return AskModeResult()
 
-        search_query = search_query[:1000]
+        search_query = (_router_decision.query or "").strip()[:1000]
+        _query_changed = _original_user_msg.lower().strip() != search_query.lower().strip()
         logger.info(
-            "[ASK_MODE] LLM-generated search query: %s",
+            "[ASK_MODE] query_transformation: original=%r → search_query=%r (changed=%s)",
+            _original_user_msg[:120], search_query[:120], _query_changed,
+        )
+
+        # Filter sources to the router-selected subset; fall back to all sources if empty
+        _selected_names = set(_router_decision.sources)
+        _selected_sources = [s for s in sources if s.name in _selected_names]
+        if not _selected_sources:
+            logger.warning(
+                "[ASK_MODE_ROUTER] No configured sources matched router selection %r — using all",
+                _router_decision.sources,
+            )
+            _selected_sources = sources
+
+        logger.info(
+            "[ASK_MODE_ROUTER] RETRIEVE sources=%r query=%r",
+            [s.name for s in _selected_sources],
             search_query[:120],
         )
 
-        logger.info(
-            "[ASK_MODE] strategy=%s, sources=%s, query=%s",
-            self._config.retrieval_strategy.value,
-            [s.name for s in sources],
-            search_query[:120],
+        em_token = self._exchange_token(subject_token, _selected_sources)
+
+        results = await self._retrieve_ask_mode_parallel(
+            _selected_sources, search_query, em_token, transaction_id, product_caller, trace_id=trace_id
         )
-
-        em_token = self._exchange_token(subject_token, sources)
-
-        strategy = self._config.retrieval_strategy
-        if strategy == RetrievalStrategy.UNION:
-            results = await self._retrieve_union(
-                sources, search_query, em_token, transaction_id, product_caller, trace_id=trace_id
-            )
-        elif strategy == RetrievalStrategy.SEQUENTIAL_FALLBACK:
-            results = await self._retrieve_sequential(
-                sources, search_query, em_token, transaction_id, product_caller, trace_id=trace_id
-            )
-        else:
-            # Ask-mode priority with knowledge-gap fallback:
-            # Try sources in priority order. If a Method1 source returns chunks
-            # but no llm_response (knowledge gap), skip it and try the next source.
-            results = await self._retrieve_ask_mode_priority(
-                sources, search_query, em_token, transaction_id, product_caller, trace_id=trace_id
-            )
 
         if not results:
             logger.info("[ASK_MODE] No context retrieved from any source")
             return AskModeResult(search_attempted=True)
 
-        # For sources with llm_response: check if it indicates a knowledge gap.
-        # A response that says "insufficient information" means the source
-        # could not produce a useful answer — filter it out so the caller
-        # can offer the AI-generated answer option.
-        _useful_results: list[RetrievedContext] = []
+        # Two-pass filter to discard low-quality results before building context.
+
+        # Pass 1 — knowledge gap: drop results where EM's synthesized llm_response
+        # indicates the source could not produce a useful answer.
+        # Safety net: entity results always pass, regardless of llm_response content.
+        # EM synthesises from chunks + companion data, so gap phrases should not appear
+        # when entities were selected; this guard protects against companion load failures
+        # or other edge cases where the synthesis may still report insufficient information.
+        _src_cfg_map = {s.name: s for s in _selected_sources}
+        _after_kg: list[RetrievedContext] = []
         for _r in results:
+            if _r.entities:
+                # Entity results pass directly — similarity checked in Pass 2
+                _after_kg.append(_r)
+                continue
             if _r.llm_response and self._is_knowledge_gap_response(_r.llm_response):
                 logger.info(
-                    "[ASK_MODE] source '%s' returned a knowledge-gap response "
-                    "— treating as no answer",
+                    "[ASK_MODE] source '%s' returned a knowledge-gap response — dropping",
                     _r.source_name,
                 )
             else:
-                _useful_results.append(_r)
+                _after_kg.append(_r)
 
-        if not _useful_results:
+        # Pass 2 — per-source max similarity threshold: each source is checked
+        # against its own configured similarity_percentage.  Method1 results
+        # with llm_response are exempt (scored at 100% by convention).
+        # Results with no parseable scores are included (edge case — no data to decide).
+        _after_sim: list[RetrievedContext] = []
+        for _r in _after_kg:
+            _src_cfg = _src_cfg_map.get(_r.source_name)
+            if _src_cfg is None:
+                _after_sim.append(_r)
+                continue
+
+            # Method1 with llm_response: already confirmed useful in pass 1
+            if _r.method_one_retrieval and _r.llm_response:
+                _after_sim.append(_r)
+                continue
+
+            _max_sim = self._compute_result_max_similarity(_r)
+            _threshold = float(_src_cfg.enterprise_memory.similarity_percentage)
+
+            if _max_sim > 0 and _max_sim < _threshold:
+                logger.info(
+                    "[ASK_MODE] source '%s' dropped: max_sim=%.1f%% < threshold=%.1f%%",
+                    _r.source_name,
+                    _max_sim,
+                    _threshold,
+                )
+            else:
+                _after_sim.append(_r)
+
+        if not _after_sim:
             logger.info(
-                "[ASK_MODE] All sources returned knowledge-gap responses — no useful context"
+                "[ASK_MODE] All sources dropped by knowledge-gap/similarity filters "
+                "— no useful context"
             )
             return AskModeResult(search_attempted=True)
 
-        results = _useful_results
+        results = _after_sim
 
         # Collect similarity scores and build context
         all_similarities: list[float] = []
@@ -771,9 +824,21 @@ class ContextBuilderService:
                 if result.entities:
                     all_raw_entities.extend(result.entities)
 
-            # --- Non-method1 with llm_response: primary answer + all chunks ---
+            # --- ARC / non-method1 with llm_response: synthesis from chunks + companion data ---
+            # EM synthesizes from both chunks and companion summaries, so llm_response
+            # contains the complete answer including URLs, contacts, and prose reasoning.
+            # Entity canvas data is collected separately for the SSE ask_mode_context event.
             elif result.llm_response:
-                # Use EM-synthesized llm_response as primary context
+                if result.entities:
+                    all_raw_entities.extend(result.entities)
+                    for entity in result.entities:
+                        confidence = entity.get("confidence")
+                        if confidence is not None:
+                            try:
+                                all_similarities.append(float(confidence))
+                            except (ValueError, TypeError):
+                                pass
+
                 parts.append("[Synthesized Answer]")
                 chars_used += len("[Synthesized Answer]")
                 trimmed = result.llm_response.strip()[: char_budget - chars_used]
@@ -781,15 +846,18 @@ class ContextBuilderService:
                     parts.append(trimmed)
                     chars_used += len(trimmed)
 
-                # Append ALL returned chunks as supporting evidence
-                if result.chunks and chars_used < char_budget:
-                    parts.append("\n[Supporting Evidence]")
-                    chars_used += len("\n[Supporting Evidence]")
+                # For entity results, chunks are already synthesised into llm_response —
+                # collect metrics but don't add text to context.
+                # For non-entity results, append chunks as supporting evidence.
+                if result.chunks:
+                    include_text = not result.entities and chars_used < char_budget
+                    if include_text:
+                        parts.append("\n[Supporting Evidence]")
+                        chars_used += len("\n[Supporting Evidence]")
                     for chunk in result.chunks:
-                        if chars_used >= char_budget:
+                        if include_text and chars_used >= char_budget:
                             break
                         total_chunks += 1
-
                         sim = chunk.get("similarity_percentage") or chunk.get(
                             "cosine_similarity"
                         )
@@ -801,43 +869,38 @@ class ContextBuilderService:
                                 all_similarities.append(sim_val)
                             except (ValueError, TypeError):
                                 pass
+                        if include_text:
+                            text = (
+                                chunk.get("chunk_text")
+                                or chunk.get("text")
+                                or chunk.get("content")
+                                or ""
+                            )
+                            if text:
+                                trimmed = text.strip()[: char_budget - chars_used]
+                                parts.append(trimmed)
+                                chars_used += len(trimmed)
 
-                        text = (
-                            chunk.get("chunk_text")
-                            or chunk.get("text")
-                            or chunk.get("content")
-                            or ""
-                        )
-                        if text:
-                            trimmed = text.strip()[: char_budget - chars_used]
-                            parts.append(trimmed)
-                            chars_used += len(trimmed)
-
-                if result.entities:
-                    all_raw_entities.extend(result.entities)
-
-            # --- Primary: use companion_summary from ARC entities ---
+            # --- Fallback: entity result where EM synthesis failed ---
+            # generate_answer() returned None (e.g. LiteLLM error).  Use the
+            # pre-rendered companion_summary so at least structured reference data
+            # (URLs, contacts) reaches the LLM context.
             elif result.entities:
                 all_raw_entities.extend(result.entities)
                 for entity in result.entities:
                     if chars_used >= char_budget:
                         break
-
-                    # Similarity from entity confidence (0-100 scale)
                     confidence = entity.get("confidence")
                     if confidence is not None:
                         try:
                             all_similarities.append(float(confidence))
                         except (ValueError, TypeError):
                             pass
-
                     summary = entity.get("companion_summary", "")
                     if summary:
                         trimmed = summary.strip()[: char_budget - chars_used]
                         parts.append(trimmed)
                         chars_used += len(trimmed)
-
-                # Chunk count still reflects underlying retrieval
                 total_chunks += len(result.chunks)
 
             else:
@@ -870,6 +933,26 @@ class ContextBuilderService:
                         parts.append(trimmed)
                         chars_used += len(trimmed)
 
+            # Per-source attribution log
+            _src_chunk_count = len(result.chunks)
+            _src_entity_count = len(result.entities) if result.entities else 0
+            _src_sims = [
+                round(
+                    float(
+                        c.get("similarity_percentage", c.get("cosine_similarity", 0)) or 0
+                    ),
+                    1,
+                )
+                for c in result.chunks[:15]
+            ]
+            logger.info(
+                "[ASK_MODE] source='%s' contributed %d chunks, %d entities, similarities=%s",
+                result.source_name,
+                _src_chunk_count,
+                _src_entity_count,
+                _src_sims if _src_sims else "n/a",
+            )
+
             parts.append(f"--- End Source: {result.source_name} ---")
 
         parts.append("[ASK MODE CONTEXT END]")
@@ -899,15 +982,22 @@ class ContextBuilderService:
                 _resolved_event_source = _source_event_map[_sn]
                 break
 
+        _entity_slug_summary = [e.get("slug", "?") for e in all_raw_entities[:10]]
+        _selected_sa_summary = [
+            r.selected_sa for r in results if r.selected_sa
+        ]
         logger.info(
             "[ASK_MODE] Context ready — %d source(s), %d chunks, %d entities, "
-            "%d chars, avg_similarity=%.1f%%, max_similarity=%.1f%%",
+            "%d chars, avg_similarity=%.1f%%, max_similarity=%.1f%%, "
+            "entity_slugs=%s, selected_sa=%s",
             len(results),
             total_chunks,
             len(all_raw_entities),
             len(formatted),
             avg_sim,
             max_sim,
+            _entity_slug_summary if _entity_slug_summary else "none",
+            _selected_sa_summary if _selected_sa_summary else "none",
         )
         return AskModeResult(
             formatted_context=formatted,
@@ -1897,76 +1987,14 @@ class ContextBuilderService:
                 return [result]
         return []
 
-    async def _retrieve_ask_mode_priority(
-        self,
-        sources: list[ContextSourceConfig],
-        query: str,
-        token: str | None,
-        transaction_id: str | None,
-        product_caller: str | None,
-        trace_id: str | None = None,
-    ) -> list[RetrievedContext]:
-        """Ask-mode priority with knowledge-gap fallback.
-
-        Like ``_retrieve_priority``, sources are tried in priority order and
-        the first successful result is returned.  Fallback logic:
-
-        - If ``llm_response`` is present: check if it indicates insufficient
-          information (knowledge gap). If yes, skip this source and try next.
-        - If ``llm_response`` is absent or empty: fall back to similarity-based
-          confidence check (avg similarity below ASK_MODE_MIN_SIMILARITY).
-        """
-        _min_sim = float(os.getenv("ASK_MODE_MIN_SIMILARITY", "50"))
-
-        for source in sources:
-            result = await self._retrieve_from_source(
-                source, query, token, transaction_id, product_caller, trace_id=trace_id
-            )
-            if result and result.chunks:
-                logger.info(
-                    "[ASK_MODE] Source '%s' returned %d chunks, %d entities, "
-                    "has_llm_response=%s",
-                    source.name,
-                    len(result.chunks),
-                    len(result.entities) if result.entities else 0,
-                    bool(result.llm_response),
-                )
-                # ── Primary fallback: llm_response-based knowledge-gap check ──
-                if result.llm_response:
-                    logger.info(
-                        "[ASK_MODE] Source '%s' llm_response (first 500 chars): %s",
-                        source.name,
-                        result.llm_response[:500],
-                    )
-                    if self._is_knowledge_gap_response(result.llm_response):
-                        logger.info(
-                            "[ASK_MODE] Source '%s' returned a knowledge-gap "
-                            "llm_response — falling back to next source",
-                            source.name,
-                        )
-                        continue
-                    # llm_response present and valid → use this source
-                    return [result]
-
-                # ── Secondary fallback: similarity-based (no llm_response) ────
-                avg_sim = self._compute_result_avg_similarity(result)
-                if avg_sim > 0 and avg_sim < _min_sim:
-                    logger.info(
-                        "[ASK_MODE] Source '%s' returned low confidence "
-                        "(avg_similarity=%.1f%%, threshold=%.1f%%) "
-                        "— falling back to next source",
-                        source.name,
-                        avg_sim,
-                        _min_sim,
-                    )
-                    continue
-
-                return [result]
-        return []
-
     @staticmethod
-    def _compute_result_avg_similarity(result: "RetrievedContext") -> float:
-        """Compute average similarity score from a RetrievedContext's chunks/entities."""
+    def _compute_result_max_similarity(result: "RetrievedContext") -> float:
+        """Compute maximum similarity score from a RetrievedContext's chunks/entities.
+
+        Returns
+        ``max()`` instead of ``mean()``.  A single high-scoring chunk is enough to
+        pass the threshold; the result should not be penalized by weaker chunks.
+        """
         similarities: list[float] = []
 
         # Method1 with llm_response: treat as 100% confidence
@@ -1986,9 +2014,7 @@ class ContextBuilderService:
         # Raw chunks: use similarity_percentage or cosine_similarity
         if not similarities:
             for chunk in result.chunks:
-                sim = chunk.get("similarity_percentage") or chunk.get(
-                    "cosine_similarity"
-                )
+                sim = chunk.get("similarity_percentage") or chunk.get("cosine_similarity")
                 if sim is not None:
                     try:
                         sim_val = float(sim)
@@ -1998,7 +2024,49 @@ class ContextBuilderService:
                     except (ValueError, TypeError):
                         pass
 
-        return sum(similarities) / len(similarities) if similarities else 0.0
+        return max(similarities) if similarities else 0.0
+
+    async def _retrieve_ask_mode_parallel(
+        self,
+        sources: list["ContextSourceConfig"],
+        query: str,
+        token: str | None,
+        transaction_id: str | None,
+        product_caller: str | None,
+        trace_id: str | None = None,
+    ) -> list["RetrievedContext"]:
+        """Retrieve from all selected sources in parallel via asyncio.gather.
+
+        Returns only results that have chunks or entities.  Exceptions from
+        individual sources are logged and excluded rather than propagating.
+        """
+        tasks = [
+            self._retrieve_from_source(
+                source, query, token, transaction_id, product_caller, trace_id=trace_id
+            )
+            for source in sources
+        ]
+        raw = await asyncio.gather(*tasks, return_exceptions=True)
+
+        results: list[RetrievedContext] = []
+        for source, outcome in zip(sources, raw):
+            if isinstance(outcome, Exception):
+                logger.warning(
+                    "[ASK_MODE] source '%s' raised an exception during parallel retrieval: %s",
+                    source.name,
+                    outcome,
+                )
+            elif outcome is None:
+                logger.info("[ASK_MODE] source '%s' returned None", source.name)
+            elif not (outcome.chunks or outcome.entities):
+                logger.info(
+                    "[ASK_MODE] source '%s' returned empty result (no chunks/entities)",
+                    source.name,
+                )
+            else:
+                results.append(outcome)
+
+        return results
 
     @staticmethod
     def _is_knowledge_gap_response(llm_response: str | None) -> bool:
@@ -2210,6 +2278,29 @@ class ContextBuilderService:
                     llm_response = data.get("llm_response")
                     selected_sa = data.get("selected_sa")
                     sa_plan = data.get("sa_plan", [])
+
+                    # --- Retrieval attribution log ---
+                    _chunk_details = [
+                        {
+                            "source_id": c.get("source_id", "?"),
+                            "score": round(c.get("similarity_percentage", c.get("cosine_similarity", 0)) or 0, 1),
+                            "chars": len(c.get("chunk_text", c.get("text", "")) or ""),
+                        }
+                        for c in chunks[:15]
+                    ]
+                    _entity_slugs = [e.get("slug", "?") for e in entities[:10]] if entities else []
+                    logger.info(
+                        "[CONTEXT_BUILDER] EM response from '%s': %d chunks, %d entities, selected_sa=%s, has_llm_response=%s",
+                        source.name,
+                        len(chunks),
+                        len(entities),
+                        selected_sa,
+                        bool(llm_response),
+                    )
+                    if _chunk_details:
+                        logger.info("[CONTEXT_BUILDER]   chunks: %s", json.dumps(_chunk_details))
+                    if _entity_slugs:
+                        logger.info("[CONTEXT_BUILDER]   entities: %s", _entity_slugs)
 
                     logger.info(
                         "[CONTEXT_BUILDER] '%s' returned %d chunk(s) (total_results=%d)",

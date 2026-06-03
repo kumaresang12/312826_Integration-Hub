@@ -35,6 +35,19 @@ class DocumentContent:
     metadata: Optional[dict] = None  # Additional metadata from the API
 
 
+@dataclass
+class AskModeRouterDecision:
+    """Parsed output from the ask-mode router LLM call."""
+
+    decision: str = ""  # "RETRIEVE" or "NO_SEARCH"
+    sources: list = None  # list[str] — source names selected by router
+    query: str = ""
+
+    def __post_init__(self):
+        if self.sources is None:
+            self.sources = []
+
+
 class DocumentRetrievalService:
     """
     Service to retrieve document content from Enterprise Memory API
@@ -262,98 +275,6 @@ class DocumentRetrievalService:
             logger.error(f"Summarization error: {str(e)}")
             return self._fallback_search_query(messages)
 
-    async def resolve_ask_mode_query(
-        self,
-        messages: List[ChatMessage],
-        tenant_config: Optional["TenantConfig"] = None,
-    ) -> str:
-        """Determine whether EM retrieval is needed and generate a search query.
-
-        Uses a dedicated ask-mode intent prompt (separate from
-        ``SUMMARIZATION_PROMPT``) that receives the full conversation
-        (user + assistant turns) and returns either:
-
-        * ``"NO_SEARCH"`` — the message is a greeting / filler; skip retrieval.
-        * A concise search query string ready for the EM API.
-
-        This replaces all regex-based heuristics for intent detection in ask
-        mode with a single LLM call.
-        """
-        if not messages:
-            return ""
-
-        from prompts.ask_mode_intent import ASK_MODE_INTENT_PROMPT
-
-        # Build conversation text from all recent messages (user + assistant)
-        turns: list[str] = []
-        for msg in messages:
-            if msg.content:
-                content = (
-                    msg.content
-                    if isinstance(msg.content, str)
-                    else " ".join(
-                        b.get("text", "") for b in msg.content if isinstance(b, dict)
-                    )
-                ).strip()[:500]
-                if content:
-                    role_label = "User" if msg.role == "user" else "Assistant"
-                    turns.append(f"[{role_label}] {content}")
-
-        if not turns:
-            return ""
-
-        conversation_text = "\n".join(turns[-10:])
-        prompt = ASK_MODE_INTENT_PROMPT.format(conversation=conversation_text)
-
-        logger.info("[ASK_MODE_INTENT] Resolving intent for %d turn(s)", len(turns))
-
-        try:
-            litellm_url, litellm_api_key = self._get_litellm_config(tenant_config)
-            url = f"{litellm_url}/chat/completions"
-            headers = {"Content-Type": "application/json"}
-            if litellm_api_key:
-                headers["Authorization"] = f"Bearer {litellm_api_key}"
-
-            payload = {
-                "model": self.summarization_model,
-                "messages": [{"role": "user", "content": prompt}],
-                "max_tokens": 200,
-                "temperature": 0.1,
-            }
-
-            loop = asyncio.get_event_loop()
-            response = await loop.run_in_executor(
-                None,
-                lambda: requests.post(url, json=payload, headers=headers, timeout=30),
-            )
-
-            if response.status_code != 200:
-                logger.warning(
-                    "[ASK_MODE_INTENT] LLM call failed: %d — %s",
-                    response.status_code,
-                    response.text[:200],
-                )
-                return self._fallback_search_query(messages)
-
-            result = response.json()
-            output = (
-                result.get("choices", [{}])[0]
-                .get("message", {})
-                .get("content", "")
-                .strip()
-            )
-
-            if output:
-                logger.info("[ASK_MODE_INTENT] LLM output: %s", output[:120])
-                return output
-            else:
-                logger.warning("[ASK_MODE_INTENT] LLM returned empty output")
-                return self._fallback_search_query(messages)
-
-        except Exception as e:
-            logger.error("[ASK_MODE_INTENT] Error: %s", e, exc_info=True)
-            return self._fallback_search_query(messages)
-
     def _fallback_search_query(self, messages: List[ChatMessage]) -> str:
         """
         Fallback method to create search query from user messages
@@ -392,6 +313,256 @@ class DocumentRetrievalService:
         combined = " ".join(user_contents[-2:])
         logger.info(f"[FALLBACK SEARCH QUERY] {combined[:200]}...")
         return combined[:500]
+
+    def _build_router_conversation_text(self, messages: List["ChatMessage"]) -> str:
+        """Build conversation text for the router prompt with recency-weighted truncation.
+
+        User messages are never truncated — they are short and encode intent directly.
+        Assistant messages are truncated based on recency so that entity names introduced
+        anywhere in a recent response are captured for coreference resolution.
+
+        Turns beyond position 10 (from the end) are dropped entirely.
+        Messages that contain "ASK MODE CONTEXT" are injection blocks, not real turns —
+        skip them so the router sees only genuine conversation history.
+
+        Recency tiers (counting from the most recent turn pair):
+          Turns 1–2 (most recent):  assistant up to 3000 chars
+          Turns 3–6:                assistant up to 1000 chars
+          Turns 7–10:               assistant up to 300 chars
+        """
+        # Collect eligible turns in chronological order.
+        # Skip system messages — the skill prompt is injected before this method
+        # is called and would otherwise appear as a fake [Assistant] turn.
+        eligible: list[ChatMessage] = []
+        for msg in messages:
+            if msg.role == "system":
+                continue
+            if not msg.content:
+                continue
+            content = (
+                msg.content
+                if isinstance(msg.content, str)
+                else " ".join(
+                    b.get("text", "") for b in msg.content if isinstance(b, dict)
+                )
+            ).strip()
+            if not content:
+                continue
+            if "ASK MODE CONTEXT" in content:
+                continue
+            eligible.append(msg)
+
+        # Take the last 10 messages
+        recent = eligible[-10:]
+
+        # Determine assistant char limits per position from the end
+        # Position 0 = most recent message
+        def _assistant_limit(pos_from_end: int) -> int:
+            if pos_from_end <= 1:
+                return 3000
+            if pos_from_end <= 5:
+                return 1000
+            return 300
+
+        turns: list[str] = []
+        total = len(recent)
+        for i, msg in enumerate(recent):
+            pos_from_end = total - 1 - i
+            content = (
+                msg.content
+                if isinstance(msg.content, str)
+                else " ".join(
+                    b.get("text", "") for b in msg.content if isinstance(b, dict)
+                )
+            ).strip()
+
+            if msg.role == "user":
+                turns.append(f"[User] {content}")
+            else:
+                limit = _assistant_limit(pos_from_end)
+                turns.append(f"[Assistant] {content[:limit]}")
+
+        return "\n".join(turns)
+
+    def _parse_router_response(
+        self, response_text: str, available_source_names: list[str]
+    ) -> "AskModeRouterDecision":
+        """Parse the JSON output from the router LLM.
+
+        Expected format (compact, single JSON object):
+          {"decision": "RETRIEVE", "sources": ["arc"], "query": "..."}
+          {"decision": "NO_SEARCH"}
+
+        The parser is tolerant of any preamble text before the JSON object —
+        it extracts from the first ``{`` to the last ``}`` and passes that to
+        ``json.loads``.  Source names are validated against ``available_source_names``
+        and any invented names are silently dropped.
+        """
+        import json as _json
+
+        text = response_text.strip()
+
+        # Extract the JSON object — handles preamble or trailing text
+        start = text.find("{")
+        end = text.rfind("}")
+        if start == -1 or end == -1 or end <= start:
+            logger.warning(
+                "[ASK_MODE_ROUTER] No JSON object found in response — falling back. "
+                "Raw output: %r",
+                text[:200],
+            )
+            return self._router_fallback(available_source_names, "")
+
+        try:
+            data = _json.loads(text[start : end + 1])
+        except _json.JSONDecodeError as exc:
+            logger.warning(
+                "[ASK_MODE_ROUTER] JSON parse error (%s) — falling back. Raw: %r",
+                exc,
+                text[:200],
+            )
+            return self._router_fallback(available_source_names, "")
+
+        decision = str(data.get("decision", "")).strip().upper()
+
+        if not decision:
+            logger.warning("[ASK_MODE_ROUTER] Missing 'decision' field — falling back")
+            return self._router_fallback(available_source_names, "")
+
+        if decision == "NO_SEARCH":
+            return AskModeRouterDecision(decision="NO_SEARCH")
+
+        # RETRIEVE path — validate sources
+        raw_sources = data.get("sources", [])
+        if isinstance(raw_sources, str):
+            # Guard against model outputting sources as a comma-separated string
+            raw_sources = [s.strip() for s in raw_sources.split(",") if s.strip()]
+        valid_sources = [s for s in raw_sources if s in available_source_names]
+
+        if not valid_sources:
+            logger.warning(
+                "[ASK_MODE_ROUTER] No valid sources after filtering (got %r, available %r) — falling back",
+                raw_sources,
+                available_source_names,
+            )
+            return self._router_fallback(available_source_names, str(data.get("query", "")))
+
+        return AskModeRouterDecision(
+            decision="RETRIEVE",
+            sources=valid_sources,
+            query=str(data.get("query", "")),
+        )
+
+    def _router_fallback(
+        self, available_source_names: list[str], query: str
+    ) -> "AskModeRouterDecision":
+        """Return a safe fallback decision: RETRIEVE all sources with the provided query.
+
+        Never returns NO_SEARCH — when the router fails, always attempt retrieval.
+        """
+        return AskModeRouterDecision(
+            decision="RETRIEVE",
+            sources=list(available_source_names),
+            query=query,
+        )
+
+    async def resolve_ask_mode_router(
+        self,
+        messages: List["ChatMessage"],
+        available_source_names: list[str],
+        tenant_config: Optional["TenantConfig"] = None,
+    ) -> "AskModeRouterDecision":
+        """Single LLM call that decides intent, source selection, and search query.
+
+        Returns an ``AskModeRouterDecision`` with ``decision``, ``sources``,
+        and ``query`` fields.
+
+        On any failure (LLM error, parse failure, empty output) the method falls back
+        to RETRIEVE across all available sources rather than failing silently.
+        """
+        if not messages:
+            return self._router_fallback(available_source_names, "")
+
+        from prompts.ask_mode_router import ASK_MODE_ROUTER_PROMPT
+
+        conversation_text = self._build_router_conversation_text(messages)
+        if not conversation_text:
+            return self._router_fallback(available_source_names, "")
+
+        # Use replace rather than .format() — user messages can contain literal
+        # { } characters (JSON, code snippets) which cause KeyError in str.format().
+        prompt = ASK_MODE_ROUTER_PROMPT.replace("{conversation}", conversation_text)
+
+        logger.info(
+            "[ASK_MODE_ROUTER] Routing %d message(s), sources=%r",
+            len(messages),
+            available_source_names,
+        )
+
+        try:
+            litellm_url, litellm_api_key = self._get_litellm_config(tenant_config)
+            url = f"{litellm_url}/chat/completions"
+            headers = {"Content-Type": "application/json"}
+            if litellm_api_key:
+                headers["Authorization"] = f"Bearer {litellm_api_key}"
+
+            payload = {
+                "model": self.summarization_model,
+                "messages": [{"role": "user", "content": prompt}],
+                "max_tokens": 200,
+                "temperature": 0.0,
+            }
+
+            loop = asyncio.get_event_loop()
+            response = await loop.run_in_executor(
+                None,
+                lambda: requests.post(url, json=payload, headers=headers, timeout=30),
+            )
+
+            if response.status_code != 200:
+                logger.warning(
+                    "[ASK_MODE_ROUTER] LLM call failed: %d — %s",
+                    response.status_code,
+                    response.text[:200],
+                )
+                return self._router_fallback(available_source_names, self._fallback_search_query(messages))
+
+            result = response.json()
+            output = (
+                result.get("choices", [{}])[0]
+                .get("message", {})
+                .get("content", "")
+                .strip()
+            )
+
+            if not output:
+                logger.warning("[ASK_MODE_ROUTER] LLM returned empty output — falling back")
+                return self._router_fallback(available_source_names, self._fallback_search_query(messages))
+
+            logger.info("[ASK_MODE_ROUTER] Raw output: %s", output[:200])
+            decision = self._parse_router_response(output, available_source_names)
+
+            # If the router decided RETRIEVE but produced no query (missing QUERY line
+            # or parse failure), generate a heuristic fallback query rather than
+            # sending an empty string to Enterprise Memory.
+            if decision.decision == "RETRIEVE" and not decision.query:
+                decision.query = self._fallback_search_query(messages)
+                logger.warning(
+                    "[ASK_MODE_ROUTER] RETRIEVE with empty query — using fallback: %r",
+                    decision.query[:120],
+                )
+
+            logger.info(
+                "[ASK_MODE_ROUTER] decision=%s sources=%r query=%r",
+                decision.decision,
+                decision.sources,
+                decision.query[:120] if decision.query else "",
+            )
+            return decision
+
+        except Exception as e:
+            logger.error("[ASK_MODE_ROUTER] Error: %s", e, exc_info=True)
+            return self._router_fallback(available_source_names, self._fallback_search_query(messages))
 
     async def retrieve_document(
         self,
