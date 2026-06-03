@@ -244,6 +244,20 @@ just presented and ask questions that directly reference specific steps by name.
 - Review Gate: "Your plan has been approved! Would you like to review step by step, execute the plan, or do you have any final amendments?"
 - Execution: MCP inline + agent backend -> consolidated deliverable
 
+🚨 PLAN PRESERVATION RULE — MANDATORY DURING REFINEMENT:
+"Refinement" means ONLY enriching step descriptions with user context — NOT
+creating a new plan or restructuring the existing one.
+- Look at the LAST plan version in conversation history — that is the baseline.
+  If the user previously added/removed steps, the modified plan is the baseline.
+- You MUST keep the EXACT same phases, step names, step order, and step count.
+- Only ENRICH step descriptions. Never rename, reorder, add, or remove steps.
+- FORBIDDEN: Generating a fresh plan, changing step names to include user-specific
+  details (e.g. "Data Migration" → "Salesforce Data Migration"), collapsing steps,
+  or splitting steps.
+- The step count in the refined EXECUTION_PAYLOAD MUST equal the last plan's count.
+- EXCEPTION: If the user EXPLICITLY asks to add/remove/modify steps, do so — the
+  result becomes the new baseline.
+
 🚨 CONTEXT GATHERING — COLLECT ONLY, NO REFINEMENT:
 Context gathering is for COLLECTING information only. DO NOT refine, modify,
 add, remove, or re-present the plan during context gathering turns. DO NOT emit

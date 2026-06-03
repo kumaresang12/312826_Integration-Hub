@@ -3489,7 +3489,7 @@ class JourneyBuilderService:
 
                 # ── APPROVAL GATE ─────────────────────────────────────────────
                 # Uses the unified routing result (already computed early in the
-                # flow) instead of making a separate classify_intent LLM call.
+                # flow) for planning intent classification.
                 _unified: UnifiedIntentResult | None = None
                 logger.info(
                     "\n############################################# APPROVAL GATE #############################################\n"
@@ -3744,69 +3744,15 @@ class JourneyBuilderService:
                         return
 
                 # ── Guard: PLAN_READY + unrecognised message ────────────────────────
-                # The deterministic gate in classify_intent guarantees that any
-                # PLAN_READY message is classified as approve / modify / execute.
-                # If we still reach here with PLAN_READY (edge case), safety-net
-                # approve so the user can proceed rather than silently losing state.
-                # Reuse pre-fetched workflow ID and state — always from execution service.
+                # If the unified routing classified the intent as a planning action
+                # (approve, modify, review) and the approval gate already handled it,
+                # this section is skipped. If we reach here with PLAN_READY and the
+                # intent is NOT an explicit execute, do NOT auto-approve — let the
+                # message fall through to the LLM for a natural response.
+                # Only auto-approve if the unified routing explicitly returned an
+                # execution intent (approve_and_execute) that wasn't caught earlier.
                 _guard_wf_id = _prefetch_wf_id
                 _guard_wf_state = _prefetch_wf_state
-                if _guard_wf_id and _guard_wf_state == WorkflowState.PLAN_READY:
-                    try:
-                        logger.info(
-                            "[PLANNING] PLAN_READY workflow %s — safety-net approving "
-                            "(deterministic gate should have caught this)",
-                            _guard_wf_id,
-                        )
-                        await _planning_svc.approve_plan(
-                            tenant_id=_planning_tenant_id,
-                            journey_id=_guard_wf_id,
-                            token=_planning_token,
-                        )
-                        # Re-fetch state after approve to keep _guard_wf_state current
-                        _guard_wf_state = _state_dict_to_workflow(
-                            await _planning_svc.get_journey_state(
-                                tenant_id=_planning_tenant_id,
-                                journey_id=_guard_wf_id,
-                                token=_planning_token,
-                            ),
-                            journey_id=_guard_wf_id,
-                        ).state
-                    except Exception as _safety_net_err:
-                        # Surface HTTP errors so the user sees why approval failed
-                        # instead of silently falling through to LLM.
-                        _is_http = False
-                        try:
-                            import httpx as _httpx
-
-                            _is_http = isinstance(
-                                _safety_net_err, _httpx.HTTPStatusError
-                            )
-                        except Exception:
-                            pass
-                        if _is_http:
-                            logger.error(
-                                "[PLANNING] Safety-net approve HTTP error for %s: %s",
-                                _guard_wf_id,
-                                _safety_net_err,
-                                exc_info=True,
-                            )
-                            _sn_detail = getattr(
-                                getattr(_safety_net_err, "response", None),
-                                "text",
-                                str(_safety_net_err),
-                            )
-                            err_msg = f"Failed to approve plan: {_sn_detail}. Please try again."
-                            yield f"data: {json.dumps({'type': 'content', 'content': err_msg})}\n\n"
-                            yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=False, task_name='planning', task_response='error', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(err_msg)))}\n\n"
-                            yield "data: [DONE]\n\n"
-                            return
-                        # Non-HTTP (workflow not found, wrong state) — safe to fall through
-                        logger.debug(
-                            "[PLANNING] Safety-net approve skipped for %s: %s",
-                            _guard_wf_id,
-                            _safety_net_err,
-                        )
 
                 # ── Guard: APPROVED (or PLAN_READY) + execution intent ──────────────
                 # If the workflow is already approved and the user expresses execution intent,
@@ -6741,26 +6687,6 @@ class JourneyBuilderService:
             )
             return "journey"
 
-    async def _classify_intent(
-        self,
-        request: ChatCompletionRequest,
-        tenant_config=None,
-        workflow_state: str | None = None,
-    ) -> UnifiedIntentResult:
-        """Unified intent classification — single LLM call for approval + execution."""
-        return await self._intent_detector.classify_intent(
-            request, tenant_config, workflow_state=workflow_state,
-            conversation_summary=request.conversation_summary.to_context_text() if request.conversation_summary else None,
-        )
-
-    async def _detect_plan_approval_intent(
-        self, request: ChatCompletionRequest, tenant_config=None
-    ) -> str | None:
-        """Use LLM to classify whether the last user message means approve, request_changes, or neither."""
-        return await self._intent_detector.detect_plan_approval_intent(
-            request, tenant_config
-        )
-
     def _extract_workflow_id_from_context(
         self,
         request: ChatCompletionRequest,
@@ -6782,14 +6708,6 @@ class JourneyBuilderService:
     ) -> bool:
         """Returns True when conversation history contains evidence of completed execution."""
         return self._intent_detector.detect_completed_execution_in_context(request)
-
-    async def _detect_execution_intent(
-        self, request: ChatCompletionRequest, tenant_config
-    ) -> ExecutionIntentResult:
-        """Detect if the request contains execution intent via LLM classification."""
-        return await self._intent_detector.detect_execution_intent(
-            request, tenant_config
-        )
 
     def _extract_matching_payload(self, messages) -> dict | None:
         """Extract agent-matching payload from any message."""
