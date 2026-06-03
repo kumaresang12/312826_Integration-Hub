@@ -1372,7 +1372,7 @@ class JourneyBuilderService:
                     _search_tried
                     and _ask_result.has_context
                     and not _has_synthesized_answer
-                    and _ask_result.avg_similarity < _ask_min_similarity
+                    and _ask_result.max_similarity < _ask_min_similarity
                 )
 
                 # NOTE: A fallback-retry block used to live here.  It re-ran
@@ -1392,7 +1392,7 @@ class JourneyBuilderService:
                     _reason = (
                         "no matching context"
                         if _no_context
-                        else f"low confidence (avg similarity {_ask_result.avg_similarity:.1f}%)"
+                        else f"low confidence (max similarity {_ask_result.max_similarity:.1f}%)"
                     )
                     logger.info(
                         "[ASK_MODE] No enterprise memory match (%s) — "
