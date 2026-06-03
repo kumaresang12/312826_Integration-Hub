@@ -134,9 +134,10 @@ class JourneyBuilderService:
         # chat messages ("run only Phase 1", "approved") can be routed as signals.
         # Format: { tenant_id: workflow_id }
         self._active_temporal_workflows: dict[str, str] = {}
-        # Journey completion tracking: cumulative step counts across partial runs,
-        # keyed by workflow_id so each workflow has isolated counters.
-        self._steps_completed_per_workflow: dict[str, int] = {}
+        # Journey completion tracking: set of completed step_ids per canvas workflow_id.
+        # Using a set (not an int) makes this idempotent — two concurrent SSE consumers
+        # processing the same step can both add the same step_id without double-counting.
+        self._steps_completed_per_workflow: dict[str, set[str]] = {}
         self._total_payload_steps_per_workflow: dict[str, int] = {}
         # Active planning workflow per (tenant, conversation) — tracks the workflow_id across
         # multi-turn conversations so subsequent requests can find, approve,
@@ -1551,7 +1552,7 @@ class JourneyBuilderService:
                                         ] = _payload_step_count
                                         self._steps_completed_per_workflow[
                                             _approval_wf_id
-                                        ] = 0
+                                        ] = set()
                                         logger.info(
                                             f"Journey tracking initialised for workflow {_approval_wf_id}: "
                                             f"{_payload_step_count} steps in payload"
@@ -1568,6 +1569,10 @@ class JourneyBuilderService:
                                         "steps_skipped": 0,
                                         "total_steps": 0,
                                     }
+                                    # Collect step_ids completed during THIS stream.
+                                    # Using a set here (not a counter) means two concurrent
+                                    # consumers processing the same events won't double-count.
+                                    _stream_completed_ids: set[str] = set()
                                     _workflow_registered = False
                                     # Emit executing agent_activity event
                                     _exec_emitter = AgentActivityEmitter(
@@ -1721,16 +1726,29 @@ class JourneyBuilderService:
                                                     event_json = json.loads(
                                                         event_str[6:].strip()
                                                     )
+                                                    _ev_name = event_json.get("eventName")
+                                                    _ev_status = event_json.get("eventStatus")
+                                                    # Track completed step IDs so the
+                                                    # completion check is idempotent.
+                                                    # Note: eventStatus is "completed" (from BuilderStepEventType.STEP_COMPLETED.value)
+                                                    if (
+                                                        _ev_name == "step_lifecycle"
+                                                        and _ev_status == "completed"
+                                                    ):
+                                                        _sid = (
+                                                            event_json.get("step", {}).get("step_id")
+                                                            or event_json.get("step_id")
+                                                        )
+                                                        if _sid:
+                                                            _stream_completed_ids.add(_sid)
                                                     # New envelope: type=="event", eventName=="journey_lifecycle",
                                                     # eventStatus=="journey_run_completed", data={...}
                                                     is_journey_run_completed = (
                                                         event_json.get("type")
                                                         == "event"
-                                                        and event_json.get("eventName")
+                                                        and _ev_name
                                                         == "journey_lifecycle"
-                                                        and event_json.get(
-                                                            "eventStatus"
-                                                        )
+                                                        and _ev_status
                                                         == "journey_run_completed"
                                                     )
                                                     if is_journey_run_completed:
@@ -1761,6 +1779,11 @@ class JourneyBuilderService:
                                                         ] = ev_data.get(
                                                             "total_steps", 0
                                                         )
+                                                        execution_counts[
+                                                            "cumulative_completed_count"
+                                                        ] = ev_data.get(
+                                                            "cumulative_completed_count", 0
+                                                        )
                                             except Exception:
                                                 pass
                                     finally:
@@ -1771,15 +1794,15 @@ class JourneyBuilderService:
 
                                     # ── Journey completion tracking ──────────────────────────
                                     if not getattr(helper, "_hitl_intercepted", False):
-                                        _done = (
-                                            self._steps_completed_per_workflow.get(
-                                                _approval_wf_id, 0
-                                            )
-                                            + execution_counts["steps_completed"]
+                                        # Merge step IDs seen in this stream into the
+                                        # global set.  set.update() is idempotent, so two
+                                        # concurrent consumers processing the same steps
+                                        # will not inflate the count.
+                                        _global_set = self._steps_completed_per_workflow.setdefault(
+                                            _approval_wf_id, set()
                                         )
-                                        self._steps_completed_per_workflow[
-                                            _approval_wf_id
-                                        ] = _done
+                                        _global_set.update(_stream_completed_ids)
+                                        _done = len(_global_set)
                                         _total = (
                                             self._total_payload_steps_per_workflow.get(
                                                 _approval_wf_id, 0
@@ -1835,13 +1858,17 @@ class JourneyBuilderService:
                                     _total = self._total_payload_steps_per_workflow.get(
                                         _approval_wf_id, 0
                                     )
-                                    _done = self._steps_completed_per_workflow.get(
-                                        _approval_wf_id, 0
-                                    )
+                                    _done = len(self._steps_completed_per_workflow.get(
+                                        _approval_wf_id, set()
+                                    ))
+                                    _cumulative_done = execution_counts.get("cumulative_completed_count", 0)
                                     if (
                                         _total > 0
-                                        and _done >= _total
                                         and execution_counts.get("total_steps")
+                                        and (
+                                            _done >= _total
+                                            or (_cumulative_done >= _total and not execution_failed)
+                                        )
                                     ):
                                         # Transition APPROVED → COMPLETE now that the full journey is confirmed
                                         try:
@@ -2313,7 +2340,7 @@ class JourneyBuilderService:
                 self._total_payload_steps_per_workflow[workflow_id] = (
                     _payload_step_count
                 )
-                self._steps_completed_per_workflow[workflow_id] = 0
+                self._steps_completed_per_workflow[workflow_id] = set()
                 logger.info(
                     "Journey tracking initialised for workflow %s: %d steps",
                     workflow_id,
@@ -2327,6 +2354,8 @@ class JourneyBuilderService:
                 "steps_skipped": 0,
                 "total_steps": 0,
             }
+            # Collect step_ids completed during THIS stream (idempotent dedup).
+            _stream_completed_ids: set[str] = set()
             _workflow_registered = False
             _exec_emitter = AgentActivityEmitter(workflow_id=workflow_id)
             yield _exec_emitter.executing_started(total_steps=_payload_step_count)
@@ -2360,11 +2389,24 @@ class JourneyBuilderService:
                     try:
                         if event_str.startswith("data: "):
                             event_json = json.loads(event_str[6:].strip())
+                            _ev_name = event_json.get("eventName")
+                            _ev_status = event_json.get("eventStatus")
+                            # Track completed step IDs for idempotent completion check.
+                            # Note: eventStatus is "completed" (from BuilderStepEventType.STEP_COMPLETED.value)
+                            if (
+                                _ev_name == "step_lifecycle"
+                                and _ev_status == "completed"
+                            ):
+                                _sid = (
+                                    event_json.get("step", {}).get("step_id")
+                                    or event_json.get("step_id")
+                                )
+                                if _sid:
+                                    _stream_completed_ids.add(_sid)
                             is_journey_run_completed = (
                                 event_json.get("type") == "event"
-                                and event_json.get("eventName") == "journey_lifecycle"
-                                and event_json.get("eventStatus")
-                                == "journey_run_completed"
+                                and _ev_name == "journey_lifecycle"
+                                and _ev_status == "journey_run_completed"
                             )
                             if is_journey_run_completed:
                                 ev_data = event_json.get("data", {})
@@ -2381,6 +2423,9 @@ class JourneyBuilderService:
                                 execution_counts["total_steps"] = ev_data.get(
                                     "total_steps", 0
                                 )
+                                execution_counts["cumulative_completed_count"] = ev_data.get(
+                                    "cumulative_completed_count", 0
+                                )
                     except Exception:
                         pass
             finally:
@@ -2388,11 +2433,14 @@ class JourneyBuilderService:
 
             # ── Journey completion tracking ──────────────────────────────────────────
             if not getattr(helper, "_hitl_intercepted", False):
-                _done = (
-                    self._steps_completed_per_workflow.get(workflow_id, 0)
-                    + execution_counts["steps_completed"]
+                # Merge step IDs seen in this stream into the global set.
+                # set.update() is idempotent: two concurrent consumers processing
+                # the same steps will not inflate the count.
+                _global_set = self._steps_completed_per_workflow.setdefault(
+                    workflow_id, set()
                 )
-                self._steps_completed_per_workflow[workflow_id] = _done
+                _global_set.update(_stream_completed_ids)
+                _done = len(_global_set)
                 _total = self._total_payload_steps_per_workflow.get(workflow_id, 0)
                 logger.info(
                     "Journey progress [%s]: %d/%d steps completed",
@@ -2439,8 +2487,13 @@ class JourneyBuilderService:
 
             # ── POST-EXECUTION (success only): JOURNEY-COMPLETE + PPT offer ────────
             _total = self._total_payload_steps_per_workflow.get(workflow_id, 0)
-            _done = self._steps_completed_per_workflow.get(workflow_id, 0)
-            if _total > 0 and _done >= _total and execution_counts.get("total_steps"):
+            _done = len(self._steps_completed_per_workflow.get(workflow_id, set()))
+            _cumulative_done = execution_counts.get("cumulative_completed_count", 0)
+            if (
+                _total > 0
+                and execution_counts.get("total_steps")
+                and (_done >= _total or (_cumulative_done >= _total and not execution_failed))
+            ):
                 try:
                     completed_wf = _planning_svc.complete(workflow_id)
                     yield _exec_emitter.executing_completed(

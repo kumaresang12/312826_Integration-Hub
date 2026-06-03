@@ -104,6 +104,7 @@ class JourneyExecutionWorkflow:
         tenant_id: str,
         execution_id: str,
         initial_step_selection: dict[str, Any] | None = None,
+        prior_completed_ids: list[str] | None = None,
     ) -> dict[str, Any]:
         """
         Execute a normalized plan with throttled parallel Temporal activities.
@@ -467,6 +468,34 @@ class JourneyExecutionWorkflow:
                     _mark_done("skipped")
                     return skip_result
 
+                # ── 3.5 Mid-run step-selection filter ────────────────────────
+                # A step_selection_signal sent to a running workflow updates
+                # self._hitl.selected_step_ids mid-flight.  Any step not yet
+                # past this point (still waiting for deps or the semaphore) is
+                # checked here and skipped if it is no longer in scope.
+                # Steps that are already executing (past semaphore acquire) are
+                # not affected — they complete normally.
+                if not self._hitl.is_step_selected(step_dict):
+                    self._steps_skipped += 1
+                    self._emit_event(
+                        StepEvent(
+                            type=StepEventType.STEP_SKIPPED,
+                            step=NormalizedStep.model_validate(step_dict),
+                            message=f"Skipped — not in step selection: {step_name}",
+                        )
+                    )
+                    workflow.logger.info(
+                        f"Skipped step (mid-run selection filter): {step_id} ({step_name})"
+                    )
+                    skip_result = StepResult(
+                        step_id=step_id,
+                        status=ExecutionStatus.SKIPPED,
+                        duration_ms=0,
+                        metadata={"skipped_reason": "not_in_selection"},
+                    ).model_dump(mode="json")
+                    _mark_done("skipped")
+                    return skip_result
+
                 # ── 4. HITL pre-execution approval gate ───────────────────────
                 hitl = self._hitl.get_hitl_config(step_dict)
                 if hitl and hitl.approval_mode == "pre":
@@ -495,17 +524,67 @@ class JourneyExecutionWorkflow:
                 # ── 5+6. Acquire locks then execute ───────────────────────────
                 # Non-parallelizable steps take the serial lock first so at most
                 # one of them runs at a time.  Parallelizable steps skip the lock.
+                #
+                # Gate 3.5 is re-checked INSIDE each lock below.  This handles
+                # sequential plans where all steps have no depends_on and rush
+                # past the first gate 3.5 (above) before the signal arrives.
+                # Steps queued behind the serial lock / semaphore will see the
+                # updated selected_step_ids after the signal has been processed.
                 result: dict[str, Any]
                 if not is_parallelizable:
                     async with self._serial_lock:
                         workflow.logger.info(
                             f"Serial lock acquired for non-parallelizable step: {step_id}"
                         )
+                        # ── Gate 3.5 (re-check after lock, catches mid-run signal) ──
+                        if not self._hitl.is_step_selected(step_dict):
+                            self._steps_skipped += 1
+                            self._emit_event(
+                                StepEvent(
+                                    type=StepEventType.STEP_SKIPPED,
+                                    step=NormalizedStep.model_validate(step_dict),
+                                    message=f"Skipped — not in step selection: {step_name}",
+                                )
+                            )
+                            workflow.logger.info(
+                                f"Skipped step (mid-run selection filter, inside lock): {step_id} ({step_name})"
+                            )
+                            _skip = StepResult(
+                                step_id=step_id,
+                                status=ExecutionStatus.SKIPPED,
+                                duration_ms=0,
+                                metadata={"skipped_reason": "not_in_selection"},
+                            ).model_dump(mode="json")
+                            _mark_done("skipped")
+                            return _skip
+                        # ─────────────────────────────────────────────────────────
                         async with semaphore:
                             result = await execute_step_with_tracking(step_dict)
                 else:
                     async with semaphore:
                         workflow.logger.info(f"Acquiring slot to execute: {step_id} ({step_name})")
+                        # ── Gate 3.5 (re-check after semaphore, catches mid-run signal) ──
+                        if not self._hitl.is_step_selected(step_dict):
+                            self._steps_skipped += 1
+                            self._emit_event(
+                                StepEvent(
+                                    type=StepEventType.STEP_SKIPPED,
+                                    step=NormalizedStep.model_validate(step_dict),
+                                    message=f"Skipped — not in step selection: {step_name}",
+                                )
+                            )
+                            workflow.logger.info(
+                                f"Skipped step (mid-run selection filter, inside semaphore): {step_id} ({step_name})"
+                            )
+                            _skip = StepResult(
+                                step_id=step_id,
+                                status=ExecutionStatus.SKIPPED,
+                                duration_ms=0,
+                                metadata={"skipped_reason": "not_in_selection"},
+                            ).model_dump(mode="json")
+                            _mark_done("skipped")
+                            return _skip
+                        # ──────────────────────────────────────────────────────────────
                         result = await execute_step_with_tracking(step_dict)
                         workflow.logger.info(f"Released slot for: {step_id}")
 
@@ -588,6 +667,18 @@ class JourneyExecutionWorkflow:
                     # Stored so reconnect logic can compare against an incoming
                     # step_selection and decide replay vs. fresh execution.
                     "initial_step_selection": initial_step_selection,
+                    # Cumulative set of step_ids completed across ALL partial runs
+                    # of this canvas workflow (this run + all previous runs).
+                    # Used by the continuation-run logic to compute remaining steps.
+                    "cumulative_completed_ids": list(
+                        set(prior_completed_ids or [])
+                        | {
+                            (ev.get("step_id") or (ev.get("step") or {}).get("step_id"))
+                            for ev in self._events
+                            if ev.get("type") == "step_completed"
+                        }
+                        - {None}
+                    ),
                 },
             }
 
@@ -605,6 +696,18 @@ class JourneyExecutionWorkflow:
                         "steps_failed": self._steps_failed,
                         "steps_skipped": self._steps_skipped,
                         "total_steps": self._total_steps,
+                        # Cumulative count across ALL partial runs (prior + this run).
+                        # Used by journey_builder_service COMPLETE gate so it fires
+                        # correctly even across server restarts or multi-run sessions.
+                        "cumulative_completed_count": len(
+                            set(prior_completed_ids or [])
+                            | {
+                                (ev.get("step_id") or (ev.get("step") or {}).get("step_id"))
+                                for ev in self._events
+                                if ev.get("type") == "step_completed"
+                            }
+                            - {None}
+                        ),
                     },
                 )
             )

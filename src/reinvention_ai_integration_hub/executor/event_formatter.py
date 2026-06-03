@@ -113,6 +113,7 @@ def format_step_event_as_sse(event: StepEvent, tenant_id: str) -> str:
             event_data["steps_failed"] = event.execution_summary.get("steps_failed", 0)
             event_data["steps_skipped"] = event.execution_summary.get("steps_skipped", 0)
             event_data["total_steps"] = event.execution_summary.get("total_steps", 0)
+            event_data["cumulative_completed_count"] = event.execution_summary.get("cumulative_completed_count", 0)
 
         lifecycle_event: dict[str, Any] = {
             "type": "event",

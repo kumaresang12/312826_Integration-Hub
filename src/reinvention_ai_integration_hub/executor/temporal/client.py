@@ -135,6 +135,8 @@ class ExecutorTemporalClient(TemporalClientWrapper):
                     # Stored so stream_helper can compare against the incoming
                     # step_selection to decide replay vs. fresh execution.
                     "stored_step_selection": (result.get("metadata") or {}).get("initial_step_selection"),
+                    # Cumulative completed step IDs across all partial runs.
+                    "cumulative_completed_ids": (result.get("metadata") or {}).get("cumulative_completed_ids") or [],
                 }
             except Exception as exc:
                 logger.warning(
@@ -154,6 +156,7 @@ class ExecutorTemporalClient(TemporalClientWrapper):
         tenant_id: str,
         execution_id: str | None = None,
         step_selection: dict[str, Any] | None = None,
+        prior_completed_ids: list[str] | None = None,
     ) -> str:
         """
         Start a journey execution workflow on Temporal.
@@ -186,7 +189,7 @@ class ExecutorTemporalClient(TemporalClientWrapper):
         # This is the safe reconnect path — no duplicate execution is spawned.
         handle = await client.start_workflow(
             JourneyExecutionWorkflow.run,
-            args=[plan_dict, tenant_id, execution_id, step_selection],
+            args=[plan_dict, tenant_id, execution_id, step_selection, prior_completed_ids],
             id=workflow_id,
             task_queue=task_queue,
             id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,

@@ -226,34 +226,106 @@ class TemporalExecutionStreamHelper:
                     stored_canon = _canonical_sel(existing.get("stored_step_selection"))
 
                     if incoming_canon != stored_canon:
-                        logger.info(
-                            f"SSE history replay skipped for {workflow_id}: "
-                            f"incoming step_selection {incoming_canon!r} differs from "
-                            f"stored {stored_canon!r} — starting fresh execution"
-                        )
-                        existing = None  # handled by if not existing block below
+                        if not step_selection and stored_canon:
+                            # ── Continuation run ──────────────────────────────
+                            # User said "complete the execution" (no step_selection)
+                            # but the previous run only covered a subset.
+                            # Instead of restarting from step 1, compute the steps
+                            # that were NOT executed yet and run only those.
+                            # _get_completed_step_ids returns cumulative_completed_ids
+                            # (all steps done across ALL prior partial runs), so even
+                            # steps from earlier runs (e.g. 15-23 before 1-8) are
+                            # correctly excluded from the remaining set.
+                            already_done = await self._get_completed_step_ids(execution_id)
+                            all_step_ids = [str(s.step_id) for s in plan.steps]
+                            remaining_ids = [sid for sid in all_step_ids if sid not in already_done]
+                            if remaining_ids:
+                                step_selection = {"phases": [], "step_ids": remaining_ids}
+                                _prior_completed = list(already_done)
+                                logger.info(
+                                    f"Continuation run for {workflow_id}: "
+                                    f"{len(already_done)} steps already done, "
+                                    f"running {len(remaining_ids)} remaining: {remaining_ids}"
+                                )
+                                existing = None  # start a new Temporal workflow
+                            else:
+                                # All steps already completed — replay history
+                                _stored_events = existing.get("events", [])
+                                logger.info(
+                                    f"All steps already completed for {workflow_id}, "
+                                    f"replaying {len(_stored_events)} events"
+                                )
+                                for _ev in _stored_events:
+                                    sse_str = self._format_event_as_sse(_ev)
+                                    if sse_str:
+                                        yield sse_str
+                                import datetime as _dt
+                                yield (
+                                    f"data: {json.dumps({'type': 'event', 'eventName': 'stream_lifecycle', 'eventStatus': 'completed', 'eventMessage': 'Execution history replayed', 'journey_status': existing_status, 'steps_completed': existing.get('steps_completed', 0), 'steps_failed': existing.get('steps_failed', 0), 'steps_skipped': existing.get('steps_skipped', 0), 'total_steps': existing.get('total_steps', 0), 'is_history_replay': True, 'timestamp': _dt.datetime.utcnow().isoformat()})}\n\n"
+                                )
+                                return
+                        else:
+                            # Different explicit step_selection (e.g. "execute phase 2"
+                            # after phase 1 already completed).  Must carry forward the
+                            # cumulative completed IDs so the NEW workflow stores them in
+                            # its result and future "complete execution" calls don't
+                            # re-run steps that were finished in earlier partial runs.
+                            _prior_completed = list(
+                                await self._get_completed_step_ids(execution_id)
+                            )
+                            logger.info(
+                                f"SSE history replay skipped for {workflow_id}: "
+                                f"incoming step_selection {incoming_canon!r} differs from "
+                                f"stored {stored_canon!r} — starting fresh execution "
+                                f"(carrying {len(_prior_completed)} prior completed IDs)"
+                            )
+                            existing = None  # handled by if not existing block below
                     else:
-                        # ── History replay path ────────────────────────────────
-                        # Workflow already COMPLETED in Temporal.  Emit all stored
-                        # step-lifecycle events as an instant burst so the frontend
-                        # board catches up, then send a final stream_lifecycle event
-                        # and close — no polling loop required.
-                        _stored_events = existing.get("events", [])
-                        logger.info(
-                            f"SSE history replay: workflow {workflow_id} already "
-                            f"{existing_status}, replaying {len(_stored_events)} events"
-                        )
-                        for _ev in _stored_events:
-                            sse_str = self._format_event_as_sse(_ev)
-                            if sse_str:
-                                yield sse_str
+                        # ── History replay (same selection / both empty) ───────────
+                        # Before replaying: if the prior run had skipped steps AND the
+                        # user is not requesting a specific selection (i.e. "complete
+                        # execution"), check whether those skipped steps still need to
+                        # run.  cumulative_completed_ids only includes *completed* steps
+                        # (never skipped), so any step not in that set is still pending.
+                        if not step_selection and existing.get("steps_skipped", 0) > 0:
+                            already_done = await self._get_completed_step_ids(execution_id)
+                            all_step_ids = [str(s.step_id) for s in plan.steps]
+                            remaining_ids = [
+                                sid for sid in all_step_ids if sid not in already_done
+                            ]
+                            if remaining_ids:
+                                _prior_completed = list(already_done)
+                                step_selection = {"phases": [], "step_ids": remaining_ids}
+                                logger.info(
+                                    f"Completion run for {workflow_id}: prior run had "
+                                    f"{existing['steps_skipped']} skipped steps; "
+                                    f"{len(already_done)} done, "
+                                    f"running {len(remaining_ids)} remaining: {remaining_ids}"
+                                )
+                                existing = None  # start new workflow below
 
-                        # Final stream_lifecycle so the frontend knows the replay ended
-                        import datetime as _dt
-                        yield (
-                            f"data: {json.dumps({'type': 'event', 'eventName': 'stream_lifecycle', 'eventStatus': 'completed', 'eventMessage': 'Execution history replayed', 'journey_status': existing_status, 'steps_completed': existing.get('steps_completed', 0), 'steps_failed': existing.get('steps_failed', 0), 'steps_skipped': existing.get('steps_skipped', 0), 'total_steps': existing.get('total_steps', 0), 'is_history_replay': True, 'timestamp': _dt.datetime.utcnow().isoformat()})}\n\n"
-                        )
-                        return  # ← no polling loop, stream closes here
+                        if existing:
+                            # ── History replay path ───────────────────────────────────
+                            # Workflow already COMPLETED in Temporal.  Emit all stored
+                            # step-lifecycle events as an instant burst so the frontend
+                            # board catches up, then send a final stream_lifecycle event
+                            # and close — no polling loop required.
+                            _stored_events = existing.get("events", [])
+                            logger.info(
+                                f"SSE history replay: workflow {workflow_id} already "
+                                f"{existing_status}, replaying {len(_stored_events)} events"
+                            )
+                            for _ev in _stored_events:
+                                sse_str = self._format_event_as_sse(_ev)
+                                if sse_str:
+                                    yield sse_str
+
+                            # Final stream_lifecycle so the frontend knows the replay ended
+                            import datetime as _dt
+                            yield (
+                                f"data: {json.dumps({'type': 'event', 'eventName': 'stream_lifecycle', 'eventStatus': 'completed', 'eventMessage': 'Execution history replayed', 'journey_status': existing_status, 'steps_completed': existing.get('steps_completed', 0), 'steps_failed': existing.get('steps_failed', 0), 'steps_skipped': existing.get('steps_skipped', 0), 'total_steps': existing.get('total_steps', 0), 'is_history_replay': True, 'timestamp': _dt.datetime.utcnow().isoformat()})}\n\n"
+                            )
+                            return  # ← no polling loop, stream closes here
 
                 else:
                     # ── Live reconnect path (RUNNING) ──────────────────────
@@ -263,6 +335,28 @@ class TemporalExecutionStreamHelper:
                         f"(status={existing_status})"
                     )
 
+                    # ── Honour mid-run step_selection ──────────────────────
+                    # The user asked to execute specific phases/steps while the
+                    # workflow is already running (e.g. "execute step 11").
+                    # Signal the workflow to apply the new filter so any step
+                    # not yet executing is skipped by the throttled_execute gate.
+                    if step_selection:
+                        try:
+                            await self.temporal_client.send_step_selection(
+                                workflow_id=workflow_id,
+                                phases=step_selection.get("phases") or [],
+                                step_ids=step_selection.get("step_ids") or [],
+                            )
+                            logger.info(
+                                f"Sent step_selection_signal to running workflow {workflow_id}: "
+                                f"phases={step_selection.get('phases')}, "
+                                f"step_ids={step_selection.get('step_ids')}"
+                            )
+                        except Exception as _exc:
+                            logger.warning(
+                                f"Failed to send step_selection_signal to {workflow_id}: {_exc}"
+                            )
+
             if not existing:
                 # Fresh execution — covers both "never existed" and the mismatch
                 # case above where existing was reset to None.
@@ -271,6 +365,7 @@ class TemporalExecutionStreamHelper:
                     tenant_id=self.tenant_id,
                     execution_id=execution_id,
                     step_selection=step_selection,
+                    prior_completed_ids=locals().get("_prior_completed"),
                 )
                 # Expose for HITL signal routing in the service layer
                 self.last_workflow_id = workflow_id
@@ -379,13 +474,17 @@ class TemporalExecutionStreamHelper:
 
     async def _get_completed_step_ids(self, execution_id: str | None) -> set[str]:
         """
-        Return the set of step_ids already completed in any previous partial run
-        of this canvas workflow (identified by execution_id / canvas workflow_id).
+        Return the set of step_ids already completed (or in-progress) in the
+        current or most recent Temporal run of this canvas workflow.
 
-        Queries the last completed Temporal run via handle.result() and extracts
-        step_ids from step_completed events.  Returns an empty set if the workflow
-        has never run or the query fails — the pre-flight check then falls back to
-        the standard full-dependency check.
+        For RUNNING workflows: queries live events via query_events() so that the
+        pre-flight dependency check knows which steps are already done or executing
+        mid-run — preventing false "missing dependency" warnings for steps that
+        completed while the workflow was still running.
+
+        For COMPLETED workflows: reads the stored result events (same logic as before).
+
+        Returns an empty set if the workflow has never run or the query fails.
         """
         if not execution_id or not self.temporal_client or not self.temporal_client.is_connected:
             return set()
@@ -394,21 +493,53 @@ class TemporalExecutionStreamHelper:
             client = self.temporal_client._get_client()
             handle = client.get_workflow_handle(workflow_id)
             desc = await handle.describe()
-            if desc.status.name != "COMPLETED":
-                return set()
-            result = await handle.result()
-            completed: set[str] = set()
-            for ev in result.get("events", []):
-                if ev.get("type") == "step_completed":
-                    sid = ev.get("step_id") or (ev.get("step") or {}).get("step_id")
-                    if sid:
-                        completed.add(sid)
-            logger.debug(
-                "_get_completed_step_ids: %d already-completed steps for %s",
-                len(completed),
-                workflow_id,
-            )
-            return completed
+
+            if desc.status.name == "RUNNING":
+                # Query live events from the running workflow.
+                # Treat both completed AND started steps as "accounted for" so that
+                # the pre-flight dep check does not flag them as missing.
+                events = await self.temporal_client.query_events(workflow_id)
+                accounted: set[str] = set()
+                for ev in events:
+                    if ev.get("type") in ("step_completed", "step_started", "step_failed", "step_skipped"):
+                        sid = ev.get("step_id") or (ev.get("step") or {}).get("step_id")
+                        if sid:
+                            accounted.add(sid)
+                logger.debug(
+                    "_get_completed_step_ids (RUNNING): %d accounted steps for %s",
+                    len(accounted),
+                    workflow_id,
+                )
+                return accounted
+
+            if desc.status.name == "COMPLETED":
+                result = await handle.result()
+                # Prefer cumulative_completed_ids — it includes steps from ALL
+                # prior partial runs, not just this workflow's events.
+                cumulative = (result.get("metadata") or {}).get("cumulative_completed_ids")
+                if cumulative:
+                    completed = set(str(s) for s in cumulative)
+                    logger.debug(
+                        "_get_completed_step_ids (COMPLETED, cumulative): %d steps for %s",
+                        len(completed),
+                        workflow_id,
+                    )
+                    return completed
+                # Fallback for older workflows that predate this field
+                completed: set[str] = set()
+                for ev in result.get("events", []):
+                    if ev.get("type") == "step_completed":
+                        sid = ev.get("step_id") or (ev.get("step") or {}).get("step_id")
+                        if sid:
+                            completed.add(sid)
+                logger.debug(
+                    "_get_completed_step_ids (COMPLETED, fallback): %d steps for %s",
+                    len(completed),
+                    workflow_id,
+                )
+                return completed
+
+            return set()
         except Exception as exc:
             logger.debug("_get_completed_step_ids: could not fetch history (%s)", exc)
             return set()
