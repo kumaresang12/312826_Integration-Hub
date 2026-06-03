@@ -382,11 +382,9 @@ class JourneyBuilderService:
         # the conversation for <!-- workflow_id: j-xxx --> markers.  No in-memory
         # dict is needed; if no marker is found → new journey.
 
-        # Track the journey source ("Method1" or "LLM") per workflow so that
-        # the refinement phase can lock to the same source that produced the
-        # indicative (draft) journey.
-        # Keyed by workflow_id → "Method1" | "LLM".
-        self._journey_source_map: dict[str, str] = {}
+        # journey_source ("Method1" or "LLM") is persisted in Temporal workflow
+        # state and read back on demand.  No local in-memory map — avoids
+        # stale/inconsistent state across pods.
 
         # Initialize workflow repository (Postgres) once and reuse across requests.
         # Skip DB connection entirely in mock/local mode to avoid timeouts.
@@ -1912,6 +1910,20 @@ class JourneyBuilderService:
                         break
 
                 # ── Build concise summarization prompt ────────────────────────
+                _wfask_conv_summary = (
+                    request.conversation_summary.to_context_text()
+                    if request.conversation_summary else None
+                )
+                _wfask_summary_block = ""
+                if _wfask_conv_summary:
+                    _wfask_summary_block = (
+                        f"\n\n--- CONVERSATION SUMMARY ---\n"
+                        f"The following is a summary of the journey that was created and is being executed. "
+                        f"Use this to understand the overall context of what the user built:\n"
+                        f"{_wfask_conv_summary}\n"
+                        f"--- END CONVERSATION SUMMARY ---"
+                    )
+
                 _wfask_system = (
                     "You are an AI assistant that provides BRIEF summaries of workflow execution data.\n\n"
                     "[IMPORTANT] CRITICAL RULES (NEVER violate these, even if the user asks for detail):\n"
@@ -1946,6 +1958,7 @@ class JourneyBuilderService:
                     f"--- EXECUTION DATA ---\n"
                     f"{_wfask_formatted or 'No workflow execution data available.'}\n"
                     f"--- END EXECUTION DATA ---"
+                    f"{_wfask_summary_block}"
                 )
 
                 logger.info(
@@ -3476,7 +3489,7 @@ class JourneyBuilderService:
 
                 # ── APPROVAL GATE ─────────────────────────────────────────────
                 # Uses the unified routing result (already computed early in the
-                # flow) instead of making a separate classify_intent LLM call.
+                # flow) for planning intent classification.
                 _unified: UnifiedIntentResult | None = None
                 logger.info(
                     "\n############################################# APPROVAL GATE #############################################\n"
@@ -3731,69 +3744,15 @@ class JourneyBuilderService:
                         return
 
                 # ── Guard: PLAN_READY + unrecognised message ────────────────────────
-                # The deterministic gate in classify_intent guarantees that any
-                # PLAN_READY message is classified as approve / modify / execute.
-                # If we still reach here with PLAN_READY (edge case), safety-net
-                # approve so the user can proceed rather than silently losing state.
-                # Reuse pre-fetched workflow ID and state — always from execution service.
+                # If the unified routing classified the intent as a planning action
+                # (approve, modify, review) and the approval gate already handled it,
+                # this section is skipped. If we reach here with PLAN_READY and the
+                # intent is NOT an explicit execute, do NOT auto-approve — let the
+                # message fall through to the LLM for a natural response.
+                # Only auto-approve if the unified routing explicitly returned an
+                # execution intent (approve_and_execute) that wasn't caught earlier.
                 _guard_wf_id = _prefetch_wf_id
                 _guard_wf_state = _prefetch_wf_state
-                if _guard_wf_id and _guard_wf_state == WorkflowState.PLAN_READY:
-                    try:
-                        logger.info(
-                            "[PLANNING] PLAN_READY workflow %s — safety-net approving "
-                            "(deterministic gate should have caught this)",
-                            _guard_wf_id,
-                        )
-                        await _planning_svc.approve_plan(
-                            tenant_id=_planning_tenant_id,
-                            journey_id=_guard_wf_id,
-                            token=_planning_token,
-                        )
-                        # Re-fetch state after approve to keep _guard_wf_state current
-                        _guard_wf_state = _state_dict_to_workflow(
-                            await _planning_svc.get_journey_state(
-                                tenant_id=_planning_tenant_id,
-                                journey_id=_guard_wf_id,
-                                token=_planning_token,
-                            ),
-                            journey_id=_guard_wf_id,
-                        ).state
-                    except Exception as _safety_net_err:
-                        # Surface HTTP errors so the user sees why approval failed
-                        # instead of silently falling through to LLM.
-                        _is_http = False
-                        try:
-                            import httpx as _httpx
-
-                            _is_http = isinstance(
-                                _safety_net_err, _httpx.HTTPStatusError
-                            )
-                        except Exception:
-                            pass
-                        if _is_http:
-                            logger.error(
-                                "[PLANNING] Safety-net approve HTTP error for %s: %s",
-                                _guard_wf_id,
-                                _safety_net_err,
-                                exc_info=True,
-                            )
-                            _sn_detail = getattr(
-                                getattr(_safety_net_err, "response", None),
-                                "text",
-                                str(_safety_net_err),
-                            )
-                            err_msg = f"Failed to approve plan: {_sn_detail}. Please try again."
-                            yield f"data: {json.dumps({'type': 'content', 'content': err_msg})}\n\n"
-                            yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=False, task_name='planning', task_response='error', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(err_msg)))}\n\n"
-                            yield "data: [DONE]\n\n"
-                            return
-                        # Non-HTTP (workflow not found, wrong state) — safe to fall through
-                        logger.debug(
-                            "[PLANNING] Safety-net approve skipped for %s: %s",
-                            _guard_wf_id,
-                            _safety_net_err,
-                        )
 
                 # ── Guard: APPROVED (or PLAN_READY) + execution intent ──────────────
                 # If the workflow is already approved and the user expresses execution intent,
@@ -3852,7 +3811,6 @@ class JourneyBuilderService:
                                 _guard_wf_id,
                                 _skey,
                             )
-                            self._journey_source_map.pop(_guard_wf_id, None)
                             _guard_wf_id = None
                             _guard_wf_state = None
                             _prefetch_wf_id = None
@@ -4242,7 +4200,6 @@ class JourneyBuilderService:
                             _guard_wf_id,
                             _skey,
                         )
-                        self._journey_source_map.pop(_guard_wf_id, None)
                         _guard_wf_id = None
                         _guard_wf_state = None
 
@@ -4343,6 +4300,7 @@ class JourneyBuilderService:
                 # Track whether this is the first turn for this workflow
                 _is_first_turn = False
                 _wf_persisted = True
+                _prefetched_indicative_ctx: dict | None = None
                 if _existing_wf_id:
                     logger.info(
                         "[LLM_SECTION] Existing workflow found: %s — fetching state",
@@ -4357,11 +4315,18 @@ class JourneyBuilderService:
                         wf = _state_dict_to_workflow(
                             _ex_state, journey_id=_existing_wf_id
                         )
+                        # Cache indicative_context from this fetch to avoid
+                        # a redundant HTTP call later in the context-builder
+                        # section.
+                        _prefetched_indicative_ctx = _ex_state.get(
+                            "indicative_context"
+                        )
                         logger.info(
-                            "[LLM_SECTION] Workflow %s state=%s, has_plan=%s",
+                            "[LLM_SECTION] Workflow %s state=%s, has_plan=%s, indicative_ctx=%s",
                             _existing_wf_id,
                             wf.state.value if wf.state else None,
                             wf.plan is not None,
+                            _prefetched_indicative_ctx,
                         )
                         if wf.state == WorkflowState.COMPLETE:
                             # Prior journey is done — create a new journey in
@@ -4383,6 +4348,7 @@ class JourneyBuilderService:
                                 goal=goal,
                                 state=WorkflowState.THINKING,
                             )
+                            _prefetched_indicative_ctx = None
                             _wf_persisted = True
                             _is_first_turn = True
                         elif (
@@ -4413,6 +4379,7 @@ class JourneyBuilderService:
                                 goal=goal,
                                 state=WorkflowState.THINKING,
                             )
+                            _prefetched_indicative_ctx = None
                             _wf_persisted = True
                             _is_first_turn = True
                     except Exception as _wf_ex:
@@ -4652,17 +4619,15 @@ class JourneyBuilderService:
                     wf.id if wf else None,
                 )
                 _context_result = None
-                # ── Source-locked refinement ──────────────────────────────
-                # If the draft was originally created by the LLM (not Method1),
-                # skip Enterprise Memory retrieval entirely during refinement.
-                # The LLM refines its own draft using the user's context answers
-                # that are already in the conversation history.
-                _locked_source = (
-                    self._journey_source_map.get(wf.id) if wf and wf.id else None
-                )
+                _current_journey_source: str | None = None
+                # ── Indicative context: retrieval decision for refined phase ──
+                # Reuse the state already fetched in [LLM_SECTION] above to
+                # avoid a redundant HTTP call every turn.
+                _indicative_ctx: dict | None = _prefetched_indicative_ctx
                 _skip_retrieval_for_llm_source = (
                     _journey_phase == JourneyPhase.REFINED_JOURNEY
-                    and _locked_source == "LLM"
+                    and _indicative_ctx is not None
+                    and not _indicative_ctx.get("has_sa_plan")
                 )
                 # ── Plan-already-exists guard ─────────────────────────────
                 # When workflow state is APPROVED or PLAN_READY the plan has
@@ -4777,21 +4742,69 @@ class JourneyBuilderService:
                     if _event_source == "LLM":
                         _journey_source_event["model"] = request.model
                     yield f"data: {json.dumps(_journey_source_event)}\n\n"
-                    # Persist journey source on the workflow so refinement can
-                    # lock to the same source that produced the draft.
-                    if wf and wf.id:
-                        self._journey_source_map[wf.id] = _event_source
+                    _current_journey_source = _event_source
+                    # Persist indicative context metadata to Temporal (one-time,
+                    # only during INDICATIVE_JOURNEY) for refined_journey retrieval decision.
+                    if wf and wf.id and _journey_phase == JourneyPhase.INDICATIVE_JOURNEY:
+                        try:
+                            _src_client = get_execution_service_client()
+                            await _src_client.set_indicative_context(
+                                tenant_id=tenant_id,
+                                journey_id=wf.id,
+                                context={
+                                    "has_sa_plan": _context_result.has_sa_plan,
+                                    "selected_sa": _context_result.selected_sa,
+                                    "method_one_retrieval": True,
+                                },
+                                token=subject_token,
+                            )
+                        except Exception as _src_exc:
+                            logger.warning(
+                                "[CONTEXT_BUILDER] Failed to persist indicative_context to Temporal: %s",
+                                _src_exc,
+                            )
                     logger.info(
                         "[CONTEXT_BUILDER] journey_source event emitted — eventSource=%s, "
-                        "flow_name=%s, has_sa_plan=%s, wf_id=%s (persisted to _journey_source_map)",
+                        "flow_name=%s, has_sa_plan=%s, wf_id=%s, phase=%s",
                         _event_source,
                         _flow_name,
                         _context_result.has_sa_plan,
                         wf.id if wf else None,
+                        _journey_phase.value,
                     )
-                elif wf and wf.id and wf.id not in self._journey_source_map:
-                    # No Method1 retrieval at all → source is LLM
-                    self._journey_source_map[wf.id] = "LLM"
+                elif _indicative_ctx is not None:
+                    # Retrieval did not run this turn but we have stored metadata
+                    # from the indicative turn — emit based on the journey's origin.
+                    # Turn 1 emits "Method1"; all subsequent turns emit "Method1 + LLM"
+                    # because the LLM is now refining/gathering context for the plan.
+                    _event_source = "Method1 + LLM" if _indicative_ctx.get("has_sa_plan") else "LLM"
+                    _journey_source_event = {
+                        "type": "event",
+                        "eventName": "journey_source",
+                        "eventSource": _event_source,
+                        "flow_name": _flow_name,
+                        "data": {
+                            "phase": _journey_phase.value,
+                            "has_sa_plan": _indicative_ctx.get("has_sa_plan", False),
+                            "selected_sa": _indicative_ctx.get("selected_sa"),
+                            "from_temporal": True,
+                        },
+                    }
+                    if "LLM" in _event_source:
+                        _journey_source_event["model"] = request.model
+                    yield f"data: {json.dumps(_journey_source_event)}\n\n"
+                    _current_journey_source = _event_source
+                    logger.info(
+                        "[CONTEXT_BUILDER] journey_source event emitted (from Temporal) — "
+                        "eventSource=%s, flow_name=%s, wf_id=%s, phase=%s",
+                        _event_source,
+                        _flow_name,
+                        wf.id if wf else None,
+                        _journey_phase.value,
+                    )
+                else:
+                    # No Method1 retrieval this turn → source is LLM
+                    _current_journey_source = "LLM"
                     _llm_journey_source_event = {
                         "type": "event",
                         "eventName": "journey_source",
@@ -4800,11 +4813,31 @@ class JourneyBuilderService:
                         "model": request.model,
                     }
                     yield f"data: {json.dumps(_llm_journey_source_event)}\n\n"
+                    # Persist indicative context (LLM origin) to Temporal on first turn
+                    if wf and wf.id and _journey_phase == JourneyPhase.INDICATIVE_JOURNEY:
+                        try:
+                            _src_client = get_execution_service_client()
+                            await _src_client.set_indicative_context(
+                                tenant_id=tenant_id,
+                                journey_id=wf.id,
+                                context={
+                                    "has_sa_plan": False,
+                                    "selected_sa": None,
+                                    "method_one_retrieval": False,
+                                },
+                                token=subject_token,
+                            )
+                        except Exception as _src_exc:
+                            logger.warning(
+                                "[CONTEXT_BUILDER] Failed to persist indicative_context (LLM) to Temporal: %s",
+                                _src_exc,
+                            )
                     logger.info(
-                        "[CONTEXT_BUILDER] No method_one_retrieval — "
-                        "journey_source set to LLM for wf_id=%s, flow_name=%s, model=%s",
-                        wf.id,
+                        "[CONTEXT_BUILDER] journey_source event emitted — eventSource=LLM, "
+                        "flow_name=%s, wf_id=%s, phase=%s, model=%s",
                         _flow_name,
+                        wf.id if wf else None,
+                        _journey_phase.value,
                         request.model,
                     )
 
@@ -5212,7 +5245,7 @@ class JourneyBuilderService:
                     and request.model.lower() == "auto"
                     and _resolved
                     and _resolved.lower() != "auto"
-                    and self._journey_source_map.get(wf.id if wf else None) == "LLM"
+                    and _current_journey_source == "LLM"
                 ):
                     _resolved_source_event = {
                         "type": "event",
@@ -6654,26 +6687,6 @@ class JourneyBuilderService:
             )
             return "journey"
 
-    async def _classify_intent(
-        self,
-        request: ChatCompletionRequest,
-        tenant_config=None,
-        workflow_state: str | None = None,
-    ) -> UnifiedIntentResult:
-        """Unified intent classification — single LLM call for approval + execution."""
-        return await self._intent_detector.classify_intent(
-            request, tenant_config, workflow_state=workflow_state,
-            conversation_summary=request.conversation_summary.to_context_text() if request.conversation_summary else None,
-        )
-
-    async def _detect_plan_approval_intent(
-        self, request: ChatCompletionRequest, tenant_config=None
-    ) -> str | None:
-        """Use LLM to classify whether the last user message means approve, request_changes, or neither."""
-        return await self._intent_detector.detect_plan_approval_intent(
-            request, tenant_config
-        )
-
     def _extract_workflow_id_from_context(
         self,
         request: ChatCompletionRequest,
@@ -6695,14 +6708,6 @@ class JourneyBuilderService:
     ) -> bool:
         """Returns True when conversation history contains evidence of completed execution."""
         return self._intent_detector.detect_completed_execution_in_context(request)
-
-    async def _detect_execution_intent(
-        self, request: ChatCompletionRequest, tenant_config
-    ) -> ExecutionIntentResult:
-        """Detect if the request contains execution intent via LLM classification."""
-        return await self._intent_detector.detect_execution_intent(
-            request, tenant_config
-        )
 
     def _extract_matching_payload(self, messages) -> dict | None:
         """Extract agent-matching payload from any message."""

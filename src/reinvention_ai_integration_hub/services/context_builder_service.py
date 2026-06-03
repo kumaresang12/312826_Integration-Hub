@@ -3157,19 +3157,20 @@ Return ONLY a JSON array, no other text:
 
 Standard Approach: {sa_name}
 
-INSTRUCTIONS FOR REFINEMENT:
-- You MUST keep ALL existing phases, step names, and step order from this plan.
-- Do NOT remove, reorder, or rename any existing phases or steps.
-- ENRICH existing step DESCRIPTIONS by incorporating the user's context-gathering
+⛔ MANDATORY — PLAN PRESERVATION RULES:
+- You MUST keep ALL existing phases, step names, step count, and step order EXACTLY.
+- Do NOT remove, reorder, rename, collapse, or split any existing phases or steps.
+- Do NOT change step names to include user-specific details (client names, tool names).
+- ONLY ENRICH existing step DESCRIPTIONS by incorporating the user's context-gathering
   and step-refining answers (industry, constraints, objectives, etc.).
-- You MAY ADD new steps if the user's context-gathering answers reveal additional
-  needs not covered by the existing plan. Insert them in a logical position.
-- Output the refined plan with the preserved structure, enriched descriptions,
-  and any new steps added.
-- Then emit the EXECUTION_PAYLOAD JSON with the same structure but
-  enriched descriptions and any new steps.
+- You MAY ADD new steps ONLY if the user explicitly requests them. Insert at the end
+  of the appropriate phase.
+- The step count in your refined ```json block MUST equal the original count below
+  (plus any explicitly user-requested additions).
+- Output the refined plan with the preserved structure and enriched descriptions.
+- Then emit the EXECUTION_PAYLOAD JSON with the same structure.
 
-**Reference Plan (preserve existing structure, enrich descriptions, add steps if needed):**
+**Reference Plan (preserve EXACTLY — only enrich descriptions):**
 
 """
                 elif _chat_doc_text_fmt or _user_goal_fmt:
@@ -3242,7 +3243,7 @@ Steps to follow:
                 if _is_refinement:
                     pre_made_plan += f"""
 
-**Reference JSON (preserve step names and phases, enrich descriptions only):**
+**Reference JSON (preserve step names, phases, and step count — enrich descriptions ONLY):**
 
 ```json
 {_json.dumps(condensed_steps, indent=2)}

@@ -238,6 +238,45 @@ async def update_thinking_state(
     return {"journey_id": journey_id, "status": "ok"}
 
 
+@router.post("/{journey_id}/plan/indicative-context")
+async def set_indicative_context(
+    journey_id: str,
+    body: dict[str, Any],
+    token_claims: TokenClaims = Depends(get_token_claims),
+    tenant_id: str = Header(..., alias="tenant-id"),
+    trace_id: str | None = Header(None, alias="trace-id", description="Trace ID for distributed tracing"),
+    x_transaction_id: str | None = Header(None, alias="x-transactionId", description="Transaction ID"),
+    x_product_caller: str | None = Header(None, alias="x-productCaller", description="Product caller identifier"),
+) -> dict[str, Any]:
+    """Persist indicative journey metadata in workflow state for retrieval decisions."""
+    if "has_sa_plan" not in body:
+        raise HTTPException(status_code=400, detail="'has_sa_plan' field is required")
+
+    logger.info(
+        "Set indicative context - api=POST /v1/journeys/{journey_id}/plan/indicative-context, journey: %s, tenant: %s, context: %s, trace_id: %s",
+        journey_id, tenant_id, body, trace_id,
+    )
+    client = _get_execution_client()
+    store = _get_journey_store()
+
+    try:
+        await store.get_journey_state(tenant_id=tenant_id, journey_id=journey_id)
+    except Exception:
+        raise HTTPException(status_code=404, detail=f"Journey not found: {journey_id}")
+
+    try:
+        await client.set_indicative_context(
+            tenant_id=tenant_id, journey_id=journey_id, context=body
+        )
+    except Exception as exc:
+        logger.error(
+            f"set_indicative_context failed for {journey_id}: {exc}", exc_info=True
+        )
+        raise HTTPException(status_code=500, detail=str(exc))
+
+    return {"journey_id": journey_id, "status": "ok"}
+
+
 @router.post("/{journey_id}/plan/complete")
 async def complete_planning(
     journey_id: str,

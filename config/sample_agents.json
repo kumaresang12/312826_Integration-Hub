@@ -3549,22 +3549,22 @@
       {
         "id": "cross-signal-rca",
         "name": "Cross Signal Root Cause Analysis",
-        "description": "Analyze service incidents in Production/Staging workspaces, identify root causes using cross-signal correlation of telemetry, metrics, logs, and events. Produce RCA reports."
+        "description": "Requires ticket number, for example INC0000011.Analyze service incidents in Production/Staging workspaces, identify root causes using cross-signal correlation of telemetry, metrics, logs, and events. Produce RCA reports."
       },
       {
         "id": "incident-pattern-analysis",
         "name": "Incident Pattern Analysis & Clustering",
-        "description": "Detect incident patterns, temporal clustering, spike analysis, and recurring threshold breaches for services like Active Directory, ServiceNow, Exchange, DNS."
+        "description": "Requires ticket number, for example INC0000011.Detect incident patterns, temporal clustering, spike analysis, and recurring threshold breaches for services like Active Directory, ServiceNow, Exchange, DNS."
       },
       {
         "id": "business-impact-assessment",
         "name": "Business Impact & Blast Radius Assessment",
-        "description": "Assess business impact of incidents, SLA/SLO breaches, blast radius mapping, affected CIs, user impact, and revenue impact analysis."
+        "description": "Requires ticket number, for example INC0000011.Assess business impact of incidents, SLA/SLO breaches, blast radius mapping, affected CIs, user impact, and revenue impact analysis."
       },
       {
         "id": "remediation-recommendations",
         "name": "Remediation & Preventive Recommendations",
-        "description": "Generate remediation recommendations, corrective and preventive actions (CAPA P0/P1/P2), lessons learned, and verification criteria for incident prevention."
+        "description": "Requires ticket number, for example INC0000011.Generate remediation recommendations, corrective and preventive actions (CAPA P0/P1/P2), lessons learned, and verification criteria for incident prevention."
       }
     ],
     "supported_input_modes": [
