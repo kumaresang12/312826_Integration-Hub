@@ -91,6 +91,7 @@ class JourneyStoreWorkflow:
         self._pending_questions_xml: str | None = None
         self._clarification_answers: str | None = None
         self._clarification_round: int = 0
+        self._indicative_context: dict[str, Any] | None = None  # Metadata from indicative journey phase
 
         # Step-level results reported by the execution workflow
         self._step_results: dict[str, dict[str, Any]] = {}
@@ -267,6 +268,13 @@ class JourneyStoreWorkflow:
             self._clarification_round = updates["clarification_round"]
         self._updated_at = workflow.now().isoformat()
         workflow.logger.info("Thinking state updated")
+
+    @workflow.signal
+    async def set_indicative_context(self, context: dict[str, Any]) -> None:
+        """Persist indicative journey metadata for cross-pod retrieval decisions."""
+        self._indicative_context = context
+        self._updated_at = workflow.now().isoformat()
+        workflow.logger.info(f"Indicative context set: {context}")
 
     @workflow.signal
     async def complete_planning(self) -> None:
@@ -493,6 +501,7 @@ class JourneyStoreWorkflow:
             "awaiting_selection": self._awaiting_selection,
             "awaiting_approval_for": self._awaiting_approval_for,
             "execution_workflow_id": self._execution_workflow_id,
+            "indicative_context": self._indicative_context,
             "created_at": self._created_at,
             "updated_at": self._updated_at,
         }

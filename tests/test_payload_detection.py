@@ -40,10 +40,3 @@ def extract_matching_payload(messages):
 
 payload = extract_matching_payload(request.messages)
 print(f"\n📊 Detection result: {'SUCCESS' if payload else 'NO PAYLOAD FOUND'}")
-
-# Also test the actual JourneyBuilderService
-from reinvention_ai_integration_hub.services.journey_builder_service import JourneyBuilderService
-
-service = JourneyBuilderService()
-is_execution = service._detect_execution_intent(request)
-print(f"🔍 Service detection: {is_execution}")
