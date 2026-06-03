@@ -110,7 +110,7 @@ class SingleShotAgentMatcher:
             agent_registry_service or get_agent_registry_service()
         )
         self._tenant_repo = tenant_repository or TenantConfigRepository()
-        self.model_name = model_name or os.getenv("AGENT_MATCHING_MODEL", "sonnet-4-5")
+        self.model_name = model_name or os.getenv("AGENT_MATCHING_MODEL", "claude-4-6-sonnet")
 
     @staticmethod
     def _apply_agent_exclusions(
@@ -184,6 +184,10 @@ class SingleShotAgentMatcher:
                         # Truncate to 60 chars — enough signal for matching, avoids input bloat
                         skill_line += ": " + skill_desc[:60]
                     lines.append(skill_line)
+            else:
+                logger.debug(
+                    f"[SingleShotMatcher] Agent {agent.agent_id} ({agent.agent_name}) has no skills"
+                )
             # Emit pipeline constraint fields from metadata so the LLM sees them
             metadata = getattr(agent, "metadata", None) or {}
             if metadata.get("pipeline_group"):
@@ -269,15 +273,21 @@ class SingleShotAgentMatcher:
             num_agents_to_rank=num_agents_to_rank,
         )
 
-        # Dynamic max_tokens: enough for all steps x agents (agent_id + score + skill ids) with 30% buffer.
+        # Dynamic max_tokens: enough for all steps x agents (agent_id + score + skill ids) with buffer.
         # Per-step and per-agent justifications are removed from the prompt schema, so output is leaner.
-        # Avoids over-reserving the 4096 default which wastes LiteLLM generation budget.
-        # Formula: num_steps * num_agents_to_rank * ~28 tokens per entry * 1.3 buffer, rounded to 256
-        _raw = int(len(steps) * num_agents_to_rank * 28 * 1.3)
-        _max_tokens = max(512, ((_raw + 255) // 256) * 256)  # ceil to next 256, minimum 512
+        # Formula accounts for:
+        #   - Agent entries: num_steps * num_agents_to_rank * ~28 tokens (id + score)
+        #   - Skills arrays: num_steps * ~40 tokens (5-10 skill IDs per step)
+        #   - JSON overhead: ~12 tokens per step (braces, commas, field names)
+        # Total: (num_agents_to_rank * 28 + 40 + 12) * num_steps * 1.3 buffer, rounded to 256
+        _raw = int(len(steps) * (num_agents_to_rank * 28 + 12 + 40) * 1.3)
+        _dynamic = ((_raw + 255) // 256) * 256  # ceil to next 256
+        _min_tokens = int(os.getenv("AGENT_MATCHING_MAX_TOKENS", "4096"))
+        _max_tokens = max(_min_tokens, _dynamic)
         logger.debug(
             f"[SingleShotMatcher] Dynamic max_tokens={_max_tokens} "
-            f"({len(steps)} steps x {num_agents_to_rank} agents)"
+            f"(dynamic={_dynamic}, floor={_min_tokens}, "
+            f"{len(steps)} steps x {num_agents_to_rank} agents)"
         )
 
         request = ChatCompletionRequest(

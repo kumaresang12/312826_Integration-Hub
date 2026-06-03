@@ -460,6 +460,13 @@ class MCPConnector:
         payload = request.model_dump(exclude_none=True, exclude=_IH_INTERNAL_FIELDS)
         payload["stream"] = stream
 
+        # Replace "auto" with actual model from environment
+        # "auto" is an IH routing keyword but not understood by LiteLLM
+        if payload.get("model", "").lower() == "auto":
+            default_model = os.getenv("CHAT_MODEL", "claude-4-6-sonnet")
+            payload["model"] = default_model
+            logger.debug(f"Replaced 'auto' model with {default_model}")
+
         # Sanitize messages to remove token-heavy display-only fields (e.g., marketplaceInfo)
         # This reduces token usage without affecting LLM reasoning quality
         if "messages" in payload:
@@ -574,7 +581,7 @@ class MCPConnector:
             ChatCompletionResponse
         """
         try:
-            url = f"{self.proxy_url}/chat/completions"
+            url = f"{self.proxy_url}/v1/chat/completions"
             headers = self._get_headers()
             payload = self._build_payload(request, stream=False)
 
@@ -808,7 +815,7 @@ class MCPConnector:
             requests.exceptions.ConnectionError: On connection error (retriable)
             requests.exceptions.HTTPError: On HTTP error (non-retriable)
         """
-        url = f"{self.proxy_url}/chat/completions"
+        url = f"{self.proxy_url}/v1/chat/completions"
         headers = self._get_headers()
         payload = self._build_payload(request, stream=True)
 

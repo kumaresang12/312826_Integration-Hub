@@ -2,8 +2,8 @@
   {
     "tenant_id": "ihtenant1",
     "tenant_name": "Integration Hub Tenant 1",
-    "litellm_proxy_url": "https://dev01.riai-le.accenture.com/litellm",
-    "litellm_api_key": "sk-$lQNxQ2Mnf(s*{]kW5kAX2s0+{uZXd&>",
+    "litellm_proxy_url": "http://localhost:4000",
+    "litellm_api_key": "sk-local-test",
     "mcp_server_urls": [
       "http://RENAI-mcp-load-balancer-1651377214.us-east-1.elb.amazonaws.com:2000/mcp"
     ],
@@ -22,9 +22,7 @@
       "BRD Analyzer Agent"
     ],
     "allowed_models": [
-      "bedrock-claude-haiku-4-5",
-      "bedrock-claude-sonnet-3-7",
-      "bedrock-claude-sonnet-4-5",
+      "claude-4-6-sonnet",
       "auto"
     ]
   }
