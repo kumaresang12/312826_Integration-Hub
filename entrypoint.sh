@@ -7,6 +7,16 @@ set -eu
 if [ "${MOCK_CONFIG:-false}" = "true" ]; then
 	echo "MOCK_CONFIG=true; skipping Alembic migrations."
 else
+	echo "Checking for model changes..."
+	# alembic check exits non-zero if models are out of sync with migrations
+	if ! alembic check 2>/dev/null; then
+		echo "Model changes detected. Auto-generating migration..."
+		alembic revision --autogenerate -m "auto_$(date +%Y%m%d_%H%M%S)"
+		echo "Migration generated successfully."
+	else
+		echo "No model changes detected."
+	fi
+
 	echo "Running Alembic migrations..."
 	alembic upgrade head
 fi
