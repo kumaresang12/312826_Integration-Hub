@@ -335,7 +335,7 @@ def _is_workflow_question(messages: list) -> bool:
 
 
 MCP_PASSTHROUGH_PROMPT = load_journey_builder_skill(mode="conversational")
-logger.info("🧩 Journey Builder skill loaded from skills/journey_builder.md")
+logger.info("Journey Builder skill loaded from skills/journey_builder.md")
 logger.info(f"Skill size: {len(MCP_PASSTHROUGH_PROMPT)} characters")
 
 
@@ -1340,7 +1340,7 @@ class JourneyBuilderService:
                     0, ChatMessage(role="system", content=_ask_skill)
                 )
                 logger.info(
-                    "🧩 [ASK_MODE] %s skill injected — %d chars",
+                    "[ASK_MODE] %s skill injected — %d chars",
                     _ask_skill_name,
                     len(_ask_skill),
                 )
@@ -1810,7 +1810,7 @@ class JourneyBuilderService:
                     0, ChatMessage(role="system", content=_wfask_skill)
                 )
                 logger.info(
-                    "🧩 [WF_ASK_MODE] workflow_ask_mode.md skill injected — %d chars",
+                    "[WF_ASK_MODE] workflow_ask_mode.md skill injected — %d chars",
                     len(_wfask_skill),
                 )
 
