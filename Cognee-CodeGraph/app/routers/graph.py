@@ -99,6 +99,71 @@ async def graph_html(
     return HTMLResponse(content=html, media_type="text/html; charset=utf-8")
 
 
+# ── Full graph as JSON (for external visualization tools) ─────────
+
+
+@router.get("/graph/json")
+async def graph_json(
+    dataset_name: str = Query(
+        ..., description="Cognee dataset name."
+    ),
+    max_nodes: int = Query(
+        200, ge=1, le=2000, description="Cap on returned nodes."
+    ),
+) -> dict:
+    """Return the full dataset graph as JSON (nodes + edges).
+
+    Designed for consumption by standalone visualization apps
+    (e.g. D3 force-directed layouts) that need raw graph data.
+    """
+    logger.info("[GRAPH/json] dataset=%s max_nodes=%d", dataset_name, max_nodes)
+
+    try:
+        view = await impact_analyzer._load_graph_view(dataset_name)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("[GRAPH/json] load failed for %s", dataset_name)
+        raise HTTPException(
+            status_code=502, detail=f"could not load graph: {exc}"
+        ) from exc
+
+    # Build node list (capped)
+    node_ids = list(view.nodes.keys())[:max_nodes]
+    node_set = set(node_ids)
+
+    nodes = []
+    for nid in node_ids:
+        props = view.nodes[nid]
+        nodes.append({
+            "id": nid,
+            "label": props.get("name") or nid.split("/")[-1].split("::")[-1],
+            "type": props.get("type", "Unknown"),
+            "file_path": props.get("file_path", ""),
+            "description": props.get("description", ""),
+            "role": "default",
+        })
+
+    # Build edge list (only between included nodes)
+    edges = []
+    for src, tgt, etype, _props in view.edges:
+        if src in node_set and tgt in node_set:
+            edges.append({
+                "source": src,
+                "target": tgt,
+                "type": etype,
+            })
+
+    return {
+        "subgraph": {
+            "nodes": nodes,
+            "edges": edges,
+        },
+        "total_nodes_in_dataset": len(view.nodes),
+        "total_edges_in_dataset": len(view.edges),
+    }
+
+
 # ── Focused subgraph (vis-network HTML) ───────────────────────────
 
 

@@ -682,6 +682,102 @@ def _apply_litellm_dimensions_patch() -> None:
     )
 
 
+def _apply_cohere_embedding_truncation_patch() -> None:
+    """Truncate Cohere embedding inputs so they never exceed the model limit.
+
+    Why the patch?
+    ==============
+
+    The embedding model is ``cohere.embed-multilingual-v3`` (fronted by a
+    LiteLLM proxy → Bedrock). Cohere embed caps each input text at ~512
+    tokens / ~2048 characters. Cognee's chunker and its generated
+    ``TextSummary`` nodes routinely exceed that (observed inputs of
+    3000+ chars), and Bedrock rejects the whole batch with **HTTP 422**.
+
+    Critically, litellm surfaces that 422 as ``BadRequestError`` — NOT
+    ``ContextWindowExceededError`` — so cognee's built-in split-and-pool
+    fallback in ``LiteLLMEmbeddingEngine.embed_text`` (which only catches
+    ``ContextWindowExceededError``) never triggers. The call retries 7×
+    with backoff and then aborts the entire ``cognify`` pipeline. At
+    scale this manifests as a multi-hour "hang" (retry storm across many
+    oversize chunks) and the server eventually going unresponsive.
+
+    How the patch works
+    ===================
+
+    Wrap ``litellm.aembedding`` (chaining on top of the dimensions-strip
+    patch) so that, for any model whose name contains ``cohere``, we:
+
+      * Hard-truncate every input string to ``EMBED_MAX_INPUT_CHARS``
+        characters (default 2048) — a deterministic guarantee the
+        request stays within the documented Bedrock char limit.
+      * Also pass ``truncate="END"`` so Bedrock/Cohere truncates at the
+        real *token* boundary if 2048 chars still exceeds 512 tokens for
+        very dense text. Belt-and-suspenders.
+
+    Trade-off: content past the limit is not embedded, which can reduce
+    retrieval fidelity for very long chunks. That is an accepted POC
+    limitation (and itself a finding) — correctness/availability of the
+    pipeline takes priority over embedding the tail of oversize chunks.
+
+    Removing the patch in the future
+    ================================
+
+    The proper upstream fix is to size chunks to the embedding model's
+    max input (or have cognee map provider 422s to
+    ``ContextWindowExceededError`` so its split-and-pool path runs).
+    Once either lands, delete this function and its call in ``main()``.
+    """
+    try:
+        import litellm  # type: ignore
+    except ImportError:
+        print(
+            "[run_upstream_cognee] litellm not importable — skipping "
+            "cohere embedding truncation patch",
+            file=sys.stderr,
+        )
+        return
+
+    if getattr(litellm.aembedding, "_cohere_truncate_patched", False):
+        return
+
+    max_chars = int(os.getenv("EMBED_MAX_INPUT_CHARS", "2048"))
+    _original_aembedding = litellm.aembedding
+
+    def _truncate_inputs(value: Any) -> Any:
+        if isinstance(value, str):
+            return value[:max_chars]
+        if isinstance(value, list):
+            return [
+                (item[:max_chars] if isinstance(item, str) else item)
+                for item in value
+            ]
+        return value
+
+    async def _patched_aembedding(*args: Any, **kwargs: Any) -> Any:
+        model = str(kwargs.get("model", ""))
+        if "cohere" in model.lower():
+            if "input" in kwargs:
+                kwargs["input"] = _truncate_inputs(kwargs["input"])
+            # Let the model truncate at the true token boundary too.
+            kwargs.setdefault("truncate", "END")
+        return await _original_aembedding(*args, **kwargs)
+
+    _patched_aembedding._cohere_truncate_patched = True  # type: ignore[attr-defined]
+    # Preserve the dimensions-strip marker so a re-run of that patch is
+    # still a no-op (the underlying call is already dimension-stripped).
+    _patched_aembedding._dim_strip_patched = getattr(  # type: ignore[attr-defined]
+        _original_aembedding, "_dim_strip_patched", False
+    )
+    _patched_aembedding.__wrapped__ = _original_aembedding  # type: ignore[attr-defined]
+
+    litellm.aembedding = _patched_aembedding
+    print(
+        f"[run_upstream_cognee] applied cohere embedding truncation patch "
+        f"(max_chars={max_chars}, truncate=END) on litellm.aembedding"
+    )
+
+
 def _apply_uvicorn_lifespan_bypass_patch() -> None:
     """Bypass uvicorn's ASGI lifespan protocol — known broken on Py 3.14.
 
@@ -907,6 +1003,8 @@ def main() -> None:
     _apply_alembic_acl_migration_patch()
     _apply_sqlite_concurrency_patch()
     _apply_litellm_dimensions_patch()
+    # Must run AFTER the dimensions-strip patch so it chains on top of it.
+    _apply_cohere_embedding_truncation_patch()
 
     # Uvicorn 0.47.0 on Python 3.14.3 has a confirmed-broken ASGI
     # lifespan handler — the lifespan reaches ``yield`` (verified by

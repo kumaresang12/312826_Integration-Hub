@@ -385,6 +385,14 @@ class JourneyBuilderService:
         # Keyed by workflow_id → "Method1" | "LLM".
         self._journey_source_map: dict[str, str] = {}
 
+        # Preserves the indicative Method1 plan (ContextBuildResult with
+        # sa_plan / condensed_sa_plan) per workflow. The journey_source label
+        # may legitimately flip to "LLM" on a later call, but the indicative
+        # journey's plan data must NOT be lost. Filled only when Method1
+        # produces a plan; read back as a fallback when a later retrieval has
+        # none. Keyed by workflow_id → ContextBuildResult.
+        self._journey_sa_plan_map: dict[str, ContextBuildResult] = {}
+
         # Initialize workflow repository (Postgres) once and reuse across requests.
         # Skip DB connection entirely in mock/local mode to avoid timeouts.
         mock_mode = os.getenv("MOCK_CONFIG", "false").lower().strip() == "true"
@@ -4288,6 +4296,17 @@ class JourneyBuilderService:
                     # lock to the same source that produced the draft.
                     if wf and wf.id:
                         self._journey_source_map[wf.id] = _event_source
+                        # Preserve the indicative Method1 plan so a later
+                        # journey_source flip to "LLM" cannot lose it. Store a
+                        # deep copy so subsequent reassignment of _context_result
+                        # can't mutate the preserved snapshot.
+                        if (
+                            _context_result.has_sa_plan
+                            and _context_result.condensed_sa_plan
+                        ):
+                            self._journey_sa_plan_map[wf.id] = (
+                                _context_result.model_copy(deep=True)
+                            )
                     logger.info(
                         "[CONTEXT_BUILDER] journey_source event emitted — eventSource=%s, "
                         "flow_name=%s, has_sa_plan=%s, wf_id=%s (persisted to _journey_source_map)",
@@ -4314,6 +4333,31 @@ class JourneyBuilderService:
                         _flow_name,
                         request.model,
                     )
+
+                # ── Preserve Method1 sa_plan across a journey_source flip ──
+                # An earlier (indicative) call may have produced a Method1 plan
+                # that we stashed per-workflow. On a later call where retrieval
+                # was skipped or returned no plan (journey_source may now be
+                # "LLM"), rehydrate that plan so the indicative journey's steps
+                # are not lost. Only fill in a MISSING plan — never clobber a
+                # fresh Method1 result produced by the current call.
+                if wf and wf.id and (
+                    _context_result is None or not _context_result.has_sa_plan
+                ):
+                    _preserved_plan = self._journey_sa_plan_map.get(wf.id)
+                    if (
+                        _preserved_plan is not None
+                        and _preserved_plan.has_sa_plan
+                        and _preserved_plan.condensed_sa_plan
+                    ):
+                        _context_result = _preserved_plan
+                        logger.info(
+                            "[CONTEXT_BUILDER] Preserved Method1 sa_plan rehydrated "
+                            "(%d condensed steps) for wf_id=%s — journey_source label "
+                            "may be LLM but the indicative plan data is retained",
+                            len(_preserved_plan.condensed_sa_plan),
+                            wf.id,
+                        )
 
                 # Stream LLM response through StreamResponseBuilder.
                 # Re-planning (inline plan modification) disables MCP tools: the LLM
