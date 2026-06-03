@@ -98,7 +98,7 @@ jobs:
     with:
       # Working directory where the application source code is located
       # Prefixed automatically to dockerfile, docker-context, and k8s-manifests-path
-      working-directory: "Cognee-CodeGraph/"
+      working-directory: "Cognee-service/"
 
       # ─────────────────────────────────────────────────────────────────────────
       # ENVIRONMENT CONFIGURATION
@@ -142,7 +142,7 @@ jobs:
       # ─────────────────────────────────────────────────────────────────────────
       # ECR repository name (without the full URI), containing namespace if applicable
       # The full URI is constructed as: <account>.dkr.ecr.<region>.amazonaws.com/<namespace><repo>
-      ecr-repository: "reinvention-ai/cognee-codegraph"
+      ecr-repository: "reinvention-ai/cognee-service"
 
       # Path to the Dockerfile relative to the repository root
       dockerfile: Dockerfile
