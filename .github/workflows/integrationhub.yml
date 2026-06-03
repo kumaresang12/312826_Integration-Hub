@@ -98,7 +98,7 @@ jobs:
     with:
       # Working directory where the application source code is located
       # Prefixed automatically to dockerfile, docker-context, and k8s-manifests-path
-      working-directory: "Cognee-service/"
+      working-directory: "Cognee-Service/"
 
       # ─────────────────────────────────────────────────────────────────────────
       # ENVIRONMENT CONFIGURATION
