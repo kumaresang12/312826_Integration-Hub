@@ -45,6 +45,17 @@ Violating these rules is an error — do NOT assign these agents otherwise:
   4. Once deployer is assigned to a step, NO subsequent step may have `codebuilder` or \
      `deployer` as its top-ranked agent.
 
+- Agent `itsm-orchestrator-001` (ITSM Orchestrator Agent): NEVER assign this agent \
+  through the ranking process. It is exclusively assigned by the system's pinned-agent \
+  mechanism when the active skill is `itsm_engineering`. Score it 0.0 and do NOT include \
+  it in ranked_agents for ANY step, regardless of step content or description.
+
+- Agent `rca-cross-signal-001` (RCA Cross Signal Analyzer): NEVER assign this agent \
+  through the ranking process. It is exclusively assigned by the system's pinned-agent \
+  override for the `Root Cause Analysis` sub-phase of the `itsm_engineering` skill. \
+  Score it 0.0 and do NOT include it in ranked_agents for ANY step, regardless of step \
+  content or description.
+
 ## INSTRUCTIONS
 - For EACH step, produce a ranked list of the {num_agents_to_rank} best-matching agents.
 - Assign a score between 0.00 and 1.00 for each agent (higher = better match).
