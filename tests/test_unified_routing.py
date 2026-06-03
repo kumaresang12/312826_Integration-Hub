@@ -21,6 +21,7 @@ from reinvention_ai_integration_hub.models.chat_completion import (
 )
 from reinvention_ai_integration_hub.services.conversation_intent_detector import (
     ConversationIntentDetector,
+    UnifiedIntentResult,
     UnifiedRoutingResult,
 )
 
@@ -377,3 +378,51 @@ class TestClassifyUnifiedIntentLLMPath:
         mock_classify.assert_called_once()
         system_prompt = mock_classify.call_args[0][1]  # second positional arg
         assert "FORM CONTEXT" in system_prompt
+
+
+class TestUnifiedIntentResultProperties:
+    """Tests for UnifiedIntentResult helper properties and to_execution_result."""
+
+    def test_approve_properties(self):
+        r = UnifiedIntentResult(intent="approve")
+        assert r.is_approve is True
+        assert r.is_execute is False
+        assert r.is_modify is False
+
+    def test_approve_and_execute_properties(self):
+        r = UnifiedIntentResult(intent="approve_and_execute")
+        assert r.is_approve is True
+        assert r.is_execute is True
+        assert r.is_modify is False
+
+    def test_execute_properties(self):
+        r = UnifiedIntentResult(intent="execute")
+        assert r.is_approve is False
+        assert r.is_execute is True
+        assert r.is_modify is False
+
+    def test_modify_properties(self):
+        r = UnifiedIntentResult(intent="modify")
+        assert r.is_approve is False
+        assert r.is_execute is False
+        assert r.is_modify is True
+
+    def test_neither_properties(self):
+        r = UnifiedIntentResult(intent="neither")
+        assert r.is_approve is False
+        assert r.is_execute is False
+        assert r.is_modify is False
+
+    def test_to_execution_result(self):
+        r = UnifiedIntentResult(intent="execute", phases=["1", "2"], step_ids=["s1"])
+        er = r.to_execution_result()
+        assert er.should_execute is True
+        assert er.phases == ["1", "2"]
+        assert er.step_ids == ["s1"]
+
+    def test_to_execution_result_not_execute(self):
+        r = UnifiedIntentResult(intent="approve")
+        er = r.to_execution_result()
+        assert er.should_execute is False
+        assert er.phases == []
+        assert er.step_ids == []

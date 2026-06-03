@@ -35,6 +35,7 @@ class JourneyStateResponse(BaseModel):
     total_steps: int = 0
     awaiting_selection: bool = False
     awaiting_approval_for: str | None = None
+    indicative_context: dict[str, Any] | None = None
 
 
 class JourneyPayloadResponse(BaseModel):

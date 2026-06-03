@@ -106,8 +106,8 @@ class UnifiedIntentResult:
 class UnifiedRoutingResult:
     """Result of the single unified LLM routing classifier.
 
-    Replaces 3 separate LLM calls (_detect_mid_journey_intent,
-    detect_mid_conversation_intent, classify_intent) with one decision.
+    Single LLM call that handles planning intents, mid-journey queries,
+    and workflow routing decisions.
     """
 
     intent: str
@@ -606,296 +606,6 @@ class ConversationIntentDetector:
 
         return "general"
 
-    # ── Unified intent classifier ──────────────────────────────────────────
-
-    async def classify_intent(
-        self,
-        request: ChatCompletionRequest,
-        tenant_config=None,
-        workflow_state: str | None = None,
-        conversation_summary: str | None = None,
-    ) -> UnifiedIntentResult:
-        """Classify the user's intent via a single LLM call.
-
-        Feeds the last 5 messages as context so the LLM understands the
-        full conversational flow before deciding.
-
-        Returns a UnifiedIntentResult whose ``intent`` is one of:
-        ``approve``, ``approve_and_execute``, ``execute``, ``modify``,
-        ``new_journey``, ``neither``.
-        """
-        if not request.messages:
-            return UnifiedIntentResult(intent="neither")
-
-        if not tenant_config:
-            logger.warning(
-                "[UNIFIED_INTENT] No tenant_config — returning 'neither' as safe default"
-            )
-            return UnifiedIntentResult(intent="neither")
-
-        # ── Deterministic fast-path for obvious keywords ───────────────────
-        # Prevents LLM misclassification of simple, unambiguous commands.
-        last_user_msg = ""
-        for msg in reversed(request.messages):
-            if msg.role == "user" and msg.content:
-                last_user_msg = msg.content.strip()
-                break
-        if not last_user_msg:
-            return UnifiedIntentResult(intent="neither")
-
-        logger.info(
-            "\n############################################# CLASSIFY_INTENT START #############################################\n"
-            "  user_message  = '%s'\n"
-            "  workflow_state = %s\n"
-            "#############################################################################################################",
-            last_user_msg,
-            workflow_state,
-        )
-
-        _normalised = last_user_msg.lower().strip().rstrip("!.?")
-        _EXECUTE_KEYWORDS = {
-            "execute",
-            "run",
-            "go",
-            "start",
-            "proceed",
-            "yes",
-            "do it",
-            "ship it",
-            "let's go",
-            "go ahead",
-            "run it",
-            "execute the plan",
-            "run the plan",
-            "execute it",
-            "yes execute",
-            "yes run",
-            "yes please",
-        }
-        _REVIEW_KEYWORDS = {
-            "review",
-            "review step by step",
-            "step by step",
-            "walk through",
-            "walk me through",
-            "show steps",
-            "show me steps",
-            "stepwise",
-        }
-        _APPROVE_KEYWORDS = {
-            "approve",
-            "approved",
-            "lgtm",
-            "looks good",
-            "i agree",
-            "that works",
-            "looks great",
-        }
-        # ── Modify fast-path (must run BEFORE review) ─────────────────────
-        # Words like "add", "remove", "delete", "change" are unambiguous
-        # modify signals even if the message also contains "review" as
-        # part of a step name (e.g. "add 4th step as client data review").
-        _MODIFY_PREFIXES = (
-            "add ",
-            "add a ",
-            "remove ",
-            "delete ",
-            "change ",
-            "update ",
-            "modify ",
-            "rename ",
-            "replace ",
-            "swap ",
-            "reorder ",
-            "merge ",
-            "split ",
-            "move ",
-            "insert ",
-        )
-        if workflow_state in ("APPROVED", "PLAN_READY") and any(
-            _normalised.startswith(p) for p in _MODIFY_PREFIXES
-        ):
-            logger.info(
-                "\n############################################# FAST-PATH HIT ##############################################\n"
-                "  DETERMINISTIC: '%s' → intent=modify  |  state=%s\n"
-                "  (skipping LLM call — modify prefix matched)\n"
-                "#############################################################################################################",
-                last_user_msg,
-                workflow_state,
-            )
-            return UnifiedIntentResult(intent="modify")
-
-        # Recognize 'review' intent in both PLAN_READY and APPROVED
-        # Check exact match first, then substring patterns for natural phrasing.
-        # Note: bare "review" is only in exact-match keywords, NOT substrings,
-        # to avoid false positives like "add a data review step".
-        _REVIEW_SUBSTRINGS = {
-            "show me step",
-            "show me the step",
-            "show step",
-            "walk through",
-            "walk me through",
-            "step by step",
-            "go through step",
-            "explain step",
-            "detail step",
-            "details of step",
-            "i want to review",
-            "let me review",
-            "want to review",
-            "review the plan",
-            "review the step",
-            "review step",
-        }
-        if workflow_state in ("APPROVED", "PLAN_READY") and (
-            _normalised in _REVIEW_KEYWORDS
-            or any(sub in _normalised for sub in _REVIEW_SUBSTRINGS)
-        ):
-            logger.info(
-                "\n############################################# FAST-PATH HIT ##############################################\n"
-                "  DETERMINISTIC: '%s' → intent=review  |  state=%s\n"
-                "  (skipping LLM call — keyword matched)\n"
-                "#############################################################################################################",
-                last_user_msg,
-                workflow_state,
-            )
-            return UnifiedIntentResult(intent="review")
-        if workflow_state == "APPROVED" and _normalised in _EXECUTE_KEYWORDS:
-            logger.info(
-                "\n############################################# FAST-PATH HIT ##############################################\n"
-                "  DETERMINISTIC: '%s' → intent=execute  |  state=%s\n"
-                "  (skipping LLM call — keyword matched)\n"
-                "#############################################################################################################",
-                last_user_msg,
-                workflow_state,
-            )
-            return UnifiedIntentResult(intent="execute")
-        if workflow_state == "PLAN_READY" and _normalised in _EXECUTE_KEYWORDS:
-            logger.info(
-                "\n############################################# FAST-PATH HIT ##############################################\n"
-                "  DETERMINISTIC: '%s' → intent=approve_and_execute  |  state=%s\n"
-                "  (skipping LLM call — keyword matched)\n"
-                "#############################################################################################################",
-                last_user_msg,
-                workflow_state,
-            )
-            return UnifiedIntentResult(intent="approve_and_execute")
-        if workflow_state == "PLAN_READY" and _normalised in _APPROVE_KEYWORDS:
-            logger.info(
-                "\n############################################# FAST-PATH HIT ##############################################\n"
-                "  DETERMINISTIC: '%s' → intent=approve  |  state=%s\n"
-                "  (skipping LLM call — keyword matched)\n"
-                "#############################################################################################################",
-                last_user_msg,
-                workflow_state,
-            )
-            return UnifiedIntentResult(intent="approve")
-
-        # ── Build state-specific prompt ────────────────────────────────────
-        state_hint = (
-            f"The workflow is currently in **{workflow_state}** state.\n"
-            if workflow_state
-            else "No active workflow state.\n"
-        )
-
-        approved_hint = ""
-        if workflow_state == "APPROVED":
-            approved_hint = (
-                "\nCRITICAL — APPROVED STATE RULES:\n"
-                "The plan is already approved. The assistant just asked the user whether "
-                "they want to review, execute, or make amendments.\n"
-                '- If the user says "nope", "no", "nah", "no thanks", "nothing", '
-                '"I\'m good", "all good", "no changes", "no modifications", or any '
-                "negative/dismissive response to the amendments question → classify as "
-                '"execute" (they have no amendments, so proceed).\n'
-                '- Only classify as "neither" if the user asks a genuinely unrelated '
-                "question or makes a greeting.\n"
-            )
-
-        system_prompt = (
-            "You are an intent classifier for a journey/workflow planning system.\n"
-            "You will receive the recent conversation as [User] and [Assistant] messages.\n"
-            "Analyse the full conversation context — especially the assistant's last question —\n"
-            "to understand the user's LATEST message intent.\n"
-            "Reply with ONLY a compact JSON object — no extra text, no markdown fences.\n\n"
-            "IMPORTANT RULES:\n"
-            "- Focus on the USER'S INTENT, not exact spelling. Users often make typos.\n"
-            "- Interpret misspellings like 'exeute', 'excute', 'exicute' as 'execute'.\n"
-            "- Understand negation: 'no changes needed' means approval, NOT modification.\n"
-            "- Use the conversation context to understand what the assistant last asked.\n\n"
-            "JSON schema:\n"
-            '{"intent": "<value>", "phases": [], "step_ids": []}\n\n'
-            "Possible intent values:\n"
-            '"approve" — user approves/agrees with the plan but is NOT explicitly asking to run it.\n'
-            '    Examples: "looks good", "approved", "lgtm", "I agree", "that works"\n'
-            '"approve_and_execute" — user approves AND wants to run it right now.\n'
-            '    Examples: "execute", "run it", "let\'s go", "ship it", "proceed", "go ahead"\n'
-            '"execute" — user wants to run an already-approved workflow.\n'
-            '    Examples: "execute", "run", "go", "start", "yes"\n'
-            '"modify" — user wants to change the existing plan.\n'
-            '    Examples: "add a step", "remove phase 3", "change the order", "update the plan"\n'
-            '"review" — user wants to review, inspect, or see details of the plan or specific steps.\n'
-            '    Examples: "review", "show me step 3", "I want to review step 3", "walk me through",\n'
-            '    "step by step", "show steps", "show me the step", "explain step 2"\n'
-            '"new_journey" — user is describing a brand new goal/project/initiative, NOT acting on the current plan.\n'
-            '    Examples: "I want to build a new e-commerce platform", "help me create a mobile app",\n'
-            '    "new project for migrating our database", long descriptive messages about a new idea\n'
-            '"neither" — question, greeting, form submission, or unclear intent.\n\n'
-            f"{state_hint}"
-            f"{approved_hint}"
-            'Populate "phases" and "step_ids" ONLY when intent involves execution '
-            "and the user specified particular phases or steps. Otherwise leave as empty arrays.\n\n"
-            "IMPORTANT: If the user expresses positive agreement or an instruction "
-            "to proceed — even casually — choose approve_and_execute over approve."
-        )
-
-        valid = {
-            "approve",
-            "approve_and_execute",
-            "execute",
-            "review",
-            "modify",
-            "new_journey",
-            "neither",
-        }
-
-        try:
-            parsed = await self._llm_classify(
-                request.messages, system_prompt, tenant_config, valid,
-                conversation_summary=conversation_summary,
-            )
-            if parsed:
-                intent = parsed["intent"]
-                phases = [str(p) for p in (parsed.get("phases") or [])]
-                step_ids = [str(s) for s in (parsed.get("step_ids") or [])]
-                logger.info(
-                    "\n############################################# LLM CLASSIFY RESULT ########################################\n"
-                    "  LLM returned: intent=%s  |  state=%s\n"
-                    "  phases=%r  |  step_ids=%r\n"
-                    "  is_execute=%s  |  is_approve=%s  |  is_modify=%s\n"
-                    "#############################################################################################################",
-                    intent,
-                    workflow_state,
-                    phases,
-                    step_ids,
-                    intent in ("execute", "approve_and_execute"),
-                    intent in ("approve", "approve_and_execute"),
-                    intent == "modify",
-                )
-                return UnifiedIntentResult(
-                    intent=intent, phases=phases, step_ids=step_ids
-                )
-        except Exception as e:
-            logger.error("[UNIFIED_INTENT] LLM classification failed: %s", e)
-
-        logger.warning(
-            "\n############################################# LLM FALLBACK ##############################################\n"
-            "  LLM unavailable — returning intent=neither (safe default)  |  state=%s\n"
-            "#############################################################################################################",
-            workflow_state,
-        )
-        return UnifiedIntentResult(intent="neither")
-
     # ── PPT response detection (LLM-based) ─────────────────────────────────
 
     async def detect_ppt_response(
@@ -1202,30 +912,6 @@ class ConversationIntentDetector:
                     return True
         return False
 
-    # ── Legacy wrappers ────────────────────────────────────────────────────
-
-    async def detect_plan_approval_intent(
-        self, request: ChatCompletionRequest, tenant_config=None
-    ) -> str | None:
-        """Legacy wrapper. Delegates to classify_intent with PLAN_READY state."""
-        result = await self.classify_intent(
-            request, tenant_config, workflow_state="PLAN_READY"
-        )
-        if result.is_approve:
-            return "approve"
-        if result.is_modify:
-            return "request_changes"
-        return None
-
-    async def detect_execution_intent(
-        self, request: ChatCompletionRequest, tenant_config
-    ) -> "ExecutionIntentResult":
-        """Legacy wrapper. Delegates to classify_intent with APPROVED state."""
-        result = await self.classify_intent(
-            request, tenant_config, workflow_state="APPROVED"
-        )
-        return result.to_execution_result()
-
     # ── Unified Routing Classifier ─────────────────────────────────────────
 
     async def classify_unified_intent(
@@ -1238,12 +924,11 @@ class ConversationIntentDetector:
         has_active_form: bool = False,
         conversation_summary: str | None = None,
     ) -> UnifiedRoutingResult:
-        """Single LLM call that replaces 3 separate classifiers.
+        """Single LLM call for unified intent classification.
 
-        Combines the logic of:
-        - _detect_mid_journey_intent (journey vs general routing)
-        - detect_mid_conversation_intent (ppt_request, journey_status, phase_output_query)
-        - classify_intent (approve, execute, modify, review, new_journey)
+        Handles:
+        - Mid-conversation intents (ppt_request, journey_status, phase_output_query)
+        - Planning intents (approve, execute, modify, review, new_journey)
 
         The LLM receives workflow state + execution context so it can make
         state-aware decisions. Explicit constraints in the prompt prevent
@@ -1376,20 +1061,31 @@ class ConversationIntentDetector:
             )
             lines.append(
                 "VALID INTENTS: approve, approve_and_execute, modify, review, "
-                "new_journey, ppt_request, neither"
+                "new_journey, ppt_request, neither,journey_status, phase_output_query, workflow_query"
             )
             lines.append(
-                "INVALID INTENTS: execute, journey_status, phase_output_query, workflow_query"
+                "INVALID INTENTS: execute"
             )
             lines.append(
                 "RULES:\n"
                 "- If user agrees/approves the plan without asking to run → 'approve'\n"
-                "- If user agrees AND wants to run it now (proceed, go ahead, execute, run it) → 'approve_and_execute'\n"
+                "- ONLY if user EXPLICITLY says 'execute', 'run', 'run it', 'start execution', "
+                "'execute the plan', 'run the plan' → 'approve_and_execute' "
+                "(they must use an execution-specific verb)\n"
+                "- Words like 'yes', 'proceed', 'go ahead', 'let's go', 'sure', 'ok' "
+                "in PLAN_READY state mean 'approve' (agreement with the plan), NOT 'approve_and_execute'\n"
+                "- If the assistant's last message asked whether the user wants to add/modify/change steps "
+                "and the user says 'no', 'nope', 'no thanks', 'nah', 'I'm good', 'nothing', "
+                "'no changes', 'all good', 'looks good', 'no modifications' → 'approve' "
+                "(they are declining modifications, meaning they are satisfied with the plan)\n"
                 "- If user wants to change/add/remove steps → 'modify'\n"
                 "- If user wants to see details or walk through steps → 'review'\n"
                 "- If user describes a completely new project/goal → 'new_journey'\n"
                 "- If user asks for PPT/presentation/Word document generation → 'ppt_request'\n"
                 "- For any other message (questions, greetings, contextual queries) → 'neither' (fallback LLM will handle)\n"
+                "- If user asks about execution results, what happened, outputs → 'workflow_query'\n"
+                "- If user asks about status/progress → 'journey_status'\n"
+                "- If user asks about a specific phase/step output → 'phase_output_query'\n"
                 "- Status/output intents are FORBIDDEN — execution has not started, no data exists"
             )
             if has_active_form:
@@ -1409,9 +1105,9 @@ class ConversationIntentDetector:
                 )
                 lines.append(
                     "VALID INTENTS: execute, modify, review, new_journey, "
-                    "ppt_request, journey_status, phase_output_query, neither"
+                    "ppt_request, journey_status, phase_output_query, workflow_query,neither"
                 )
-                lines.append("INVALID INTENTS: approve, approve_and_execute, workflow_query")
+                lines.append("INVALID INTENTS: approve, approve_and_execute")
                 lines.append(
                     "RULES:\n"
                     "- If user asks for PPT/presentation/Word document generation → 'ppt_request'\n"
@@ -1419,16 +1115,17 @@ class ConversationIntentDetector:
                     "- If user asks about output/results of a specific phase or step → 'phase_output_query'\n"
                     "- If user says execute/run/go/proceed → 'execute'\n"
                     "- If user wants to change the plan → 'modify'\n"
+                    "- If user asks about execution results, what happened, outputs → 'workflow_query'\n"
                     "- For any other message (questions, contextual queries) → 'neither' (fallback LLM will handle)"
                 )
             else:
                 lines.append("Execution has NOT started yet.")
                 lines.append(
-                    "VALID INTENTS: execute, modify, review, new_journey, ppt_request, neither"
+                    "VALID INTENTS: execute, modify, review, new_journey, ppt_request, workflow_query,neither"
                 )
                 lines.append(
                     "INVALID INTENTS: approve, approve_and_execute, "
-                    "journey_status, phase_output_query, workflow_query"
+                    "journey_status, phase_output_query"
                 )
                 lines.append(
                     "RULES:\n"
@@ -1438,6 +1135,7 @@ class ConversationIntentDetector:
                     "- If user wants to change the plan → 'modify'\n"
                     "- If user wants to review/inspect → 'review'\n"
                     "- If user asks for PPT/presentation/Word document generation → 'ppt_request'\n"
+                    "- If user asks about execution results, what happened, outputs → 'workflow_query'\n"
                     "- For any other message (questions, contextual queries) → 'neither' (fallback LLM will handle)"
                 )
             if has_active_form:
@@ -1525,9 +1223,10 @@ class ConversationIntentDetector:
             '"workflow_query" — user is asking about results/outputs/details of a COMPLETED workflow execution.\n'
             '    Examples: "what was the output of phase 1?", "summarize the execution", "what errors occurred?"\n\n'
             '"approve" — user approves/agrees with the plan but is NOT explicitly asking to run it.\n'
-            '    Examples: "looks good", "approved", "lgtm", "I agree", "that works"\n\n'
-            '"approve_and_execute" — user approves AND wants to run it right now.\n'
-            '    Examples: "execute", "run it", "let\'s go", "ship it", "proceed", "go ahead", "yes"\n\n'
+            '    Examples: "looks good", "approved", "lgtm", "I agree", "that works", "yes", "proceed", "go ahead", "sure"\n\n'
+            '"approve_and_execute" — user EXPLICITLY wants to execute/run the plan NOW. Must use execution-specific words.\n'
+            '    Examples: "execute", "run it", "execute the plan", "run the plan", "start execution", '
+            '"execute now", "let\'s execute", "run the workflow", "I am ready for execution"\n\n'
             '"execute" — user wants to run an already-approved workflow.\n'
             '    Examples: "execute", "run", "go", "start", "yes", "do it"\n\n'
             '"modify" — user wants to change the existing plan.\n'
@@ -1554,8 +1253,10 @@ class ConversationIntentDetector:
             'Populate "phases" and "step_ids" ONLY when intent involves execution '
             "and the user specified particular phases or steps. Otherwise leave as empty arrays.\n\n"
             "If the user expresses positive agreement or an instruction "
-            "to proceed — even casually — choose the most action-oriented valid intent "
-            "(approve_and_execute over approve, execute over neither).\n"
+            "to proceed — choose 'approve' (not approve_and_execute) unless they "
+            "explicitly use execution verbs like 'execute', 'run', 'start execution'.\n"
+            "Only use 'approve_and_execute' when the user clearly and explicitly "
+            "asks for execution (e.g. 'execute', 'run the plan', 'start execution').\n"
         )
 
     @staticmethod
