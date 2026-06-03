@@ -126,6 +126,13 @@ async def shutdown_event():
     except Exception as e:
         logger.warning(f"Error closing agent registry service: {e}")
 
+    from services.redis_llm_cache_service import get_llm_cache_service
+
+    try:
+        get_llm_cache_service().close()
+    except Exception as e:
+        logger.warning(f"Error closing Redis LLM cache service: {e}")
+
     from tenantconfig.database import engine
 
     try:

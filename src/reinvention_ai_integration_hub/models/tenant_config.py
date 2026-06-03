@@ -69,6 +69,62 @@ class TenantConfig(BaseModel):
     tenant_name: str = Field(..., description="Tenant name")
     litellm_proxy_url: str = Field(..., description="LiteLLM proxy URL")
     litellm_api_key: Optional[str] = Field(None, description="API key for proxy")
+    semantic_cache_embedding_model: Optional[str] = Field(
+        default=None,
+        description="Optional tenant override for semantic cache embedding model",
+    )
+    LOG_LEVEL: Optional[str] = Field(
+        default=None,
+        description="Optional tenant override for service log level",
+    )
+    LLM_CACHE_ENABLED: Optional[bool] = Field(
+        default=None,
+        description="Enable/disable exact LLM cache for this tenant",
+    )
+    LLM_SEMANTIC_CACHE_ENABLED: Optional[bool] = Field(
+        default=None,
+        description="Enable/disable semantic LLM cache for this tenant",
+    )
+    LLM_SEMANTIC_CACHE_INDEX: Optional[str] = Field(
+        default=None,
+        description="Semantic cache index name",
+    )
+    LLM_SEMANTIC_CACHE_DISTANCE_THRESHOLD: Optional[float] = Field(
+        default=None,
+        description="Max vector distance accepted for semantic cache hit",
+    )
+    LLM_SEMANTIC_CACHE_MIN_TEXT_LEN: Optional[int] = Field(
+        default=None,
+        description="Minimum text length eligible for semantic cache",
+    )
+    LLM_SEMANTIC_DEBUG_TOP_K: Optional[int] = Field(
+        default=None,
+        description="Top-K semantic candidates to inspect in debug mode",
+    )
+    LLM_SEMANTIC_EMBEDDING_TIMEOUT_SECONDS: Optional[int] = Field(
+        default=None,
+        description="Embedding request timeout in seconds",
+    )
+    LLM_CACHE_TTL_SECONDS: Optional[int] = Field(
+        default=None,
+        description="TTL for cached entries in seconds",
+    )
+    REDIS_URL: Optional[str] = Field(
+        default=None,
+        description="Tenant-scoped Redis connection URL override",
+    )
+    LLM_CACHE_KEY_PREFIX: Optional[str] = Field(
+        default=None,
+        description="Prefix used for tenant cache keys",
+    )
+    LLM_SEMANTIC_EMBEDDING_DIMS: Optional[int] = Field(
+        default=None,
+        description="Embedding dimensions override; 0 means auto-detect",
+    )
+    LLM_SEMANTIC_EMBEDDING_MAX_CHARS: Optional[int] = Field(
+        default=None,
+        description="Maximum characters sent for embedding",
+    )
     mcp_server_urls: List[str] = Field(
         default_factory=list,
         description=(

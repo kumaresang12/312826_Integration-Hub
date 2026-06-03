@@ -1,0 +1,1413 @@
+"""Redis cache service for chat completion responses."""
+
+import asyncio
+from array import array
+from dataclasses import dataclass
+import hashlib
+import importlib
+import json
+import logging
+import os
+import re
+import time
+import unicodedata
+from typing import Any
+import requests
+
+from models.chat_completion import ChatCompletionRequest, ChatCompletionResponse
+from repositories.tenant_config_repository import TenantConfigRepository
+
+_REDISVL_IMPORT_ERROR = ""
+
+try:  # pragma: no cover - runtime import to keep optional dependency optional
+    _redisvl_index_mod = importlib.import_module("redisvl.index")
+    _redisvl_query_mod = importlib.import_module("redisvl.query")
+    _redisvl_filter_mod = importlib.import_module("redisvl.query.filter")
+    _redisvl_schema_mod = importlib.import_module("redisvl.schema")
+    SearchIndex = getattr(_redisvl_index_mod, "SearchIndex")
+    VectorRangeQuery = getattr(_redisvl_query_mod, "VectorRangeQuery")
+    Tag = getattr(_redisvl_filter_mod, "Tag")
+    IndexSchema = getattr(_redisvl_schema_mod, "IndexSchema")
+except Exception as exc:  # pragma: no cover - graceful fallback when dependency missing
+    SearchIndex = None
+    VectorRangeQuery = None
+    Tag = None
+    IndexSchema = None
+    _REDISVL_IMPORT_ERROR = str(exc)
+
+try:
+    import redis
+except Exception:  # pragma: no cover - graceful fallback when dependency missing
+    redis = None
+
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class _TenantCacheSettings:
+    enabled: bool
+    default_ttl_seconds: int
+    key_prefix: str
+    redis_url: str
+    semantic_enabled: bool
+    semantic_distance_threshold: float
+    semantic_min_text_len: int
+    semantic_index_name: str
+    embedding_timeout_seconds: int
+    embedding_dims: int | None
+    embedding_max_input_chars: int
+    semantic_debug_top_k: int
+
+
+_DEFAULT_CACHE_SETTINGS = _TenantCacheSettings(
+    enabled=True,
+    default_ttl_seconds=3600,
+    key_prefix="ih:llm-cache:v1",
+    redis_url="redis://redis:6379/0",
+    semantic_enabled=True,
+    semantic_distance_threshold=max(0.0, 1.0 - 0.92),
+    semantic_min_text_len=8,
+    semantic_index_name="llmcache",
+    embedding_timeout_seconds=10,
+    embedding_dims=None,
+    embedding_max_input_chars=2048,
+    semantic_debug_top_k=3,
+)
+
+_SEMANTIC_STOP_WORDS = {
+    "a",
+    "an",
+    "and",
+    "are",
+    "as",
+    "at",
+    "be",
+    "by",
+    "for",
+    "from",
+    "in",
+    "is",
+    "it",
+    "of",
+    "on",
+    "or",
+    "that",
+    "the",
+    "to",
+    "was",
+    "were",
+    "with",
+}
+
+def _to_bool(value: str | None, default: bool = True) -> bool:
+    if value is None:
+        return default
+    return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _normalize_value(value: Any) -> Any:
+    """Normalize payload values so equivalent whitespace does not change cache keys."""
+    if isinstance(value, str):
+        return " ".join(value.split())
+    if isinstance(value, list):
+        return [_normalize_value(v) for v in value]
+    if isinstance(value, dict):
+        return {k: _normalize_value(value[k]) for k in sorted(value.keys())}
+    return value
+
+
+def _vector_to_redis_bytes(vector: list[float]) -> bytes:
+    """Encode vector as float32 bytes for Redis hash vector fields."""
+    return array("f", (float(v) for v in vector)).tobytes()
+
+
+def _semantic_tokens(text: str) -> list[str]:
+    normalized = unicodedata.normalize("NFKC", text).lower()
+    normalized = normalized.replace("&", " and ")
+    normalized = re.sub(r"[_\-/]+", " ", normalized)
+    normalized = re.sub(r"[^\w\s]", " ", normalized)
+    normalized = re.sub(r"\s+", " ", normalized).strip()
+    if not normalized:
+        return []
+    return [tok for tok in normalized.split(" ") if tok and tok not in _SEMANTIC_STOP_WORDS]
+
+
+def _semantic_normalize_text(text: str) -> str:
+    tokens = _semantic_tokens(text)
+    if not tokens:
+        return ""
+    # Bag-of-words style normalization makes equivalent phrasing more likely to map to one key.
+    return " ".join(sorted(tokens))
+
+
+def _semantic_content_signature(content: Any) -> str:
+    if content is None:
+        return ""
+
+    if isinstance(content, str):
+        return _semantic_normalize_text(content)
+
+    if isinstance(content, list):
+        text_parts: list[str] = []
+        for item in content:
+            if isinstance(item, str):
+                text_parts.append(item)
+                continue
+            if isinstance(item, dict):
+                txt = item.get("text")
+                if isinstance(txt, str):
+                    text_parts.append(txt)
+        return _semantic_normalize_text(" ".join(text_parts))
+
+    if isinstance(content, dict):
+        canonical = json.dumps(_normalize_value(content), sort_keys=True, separators=(",", ":"))
+        return _semantic_normalize_text(canonical)
+
+    return _semantic_normalize_text(str(content))
+
+
+def _normalize_message_for_cache(message: Any) -> dict[str, Any]:
+    msg = message.model_dump(mode="json", exclude_none=True)
+    return {
+        "role": str(msg.get("role", "")).strip().lower(),
+        "name": _semantic_normalize_text(str(msg.get("name", ""))),
+        "tool_call_id": str(msg.get("tool_call_id", "")).strip().lower(),
+        "semantic_content": _semantic_content_signature(msg.get("content")),
+        "tool_calls": _normalize_value(msg.get("tool_calls", [])),
+    }
+
+
+def _normalize_document_for_cache(document: Any) -> dict[str, str]:
+    doc = document.model_dump(mode="json", exclude_none=True)
+    return {
+        "ingestion_id": str(doc.get("ingestion_id", "")).strip(),
+        "document_name": _semantic_normalize_text(str(doc.get("document_name", ""))),
+        "document_type": str(doc.get("document_type", "")).strip().lower(),
+    }
+
+
+class LiteLLMTextVectorizer:
+    """Vectorizer adapter that generates embeddings via LiteLLM /v1/embeddings."""
+
+    def __init__(
+        self,
+        model: str,
+        proxy_url: str,
+        api_key: str,
+        timeout_seconds: int = 10,
+        dims: int | None = None,
+        max_input_chars: int | None = None,
+    ) -> None:
+        self.model = model
+        self.proxy_url = proxy_url.rstrip("/")
+        self.api_key = api_key
+        self.timeout_seconds = timeout_seconds
+        self.dims = dims
+        self.max_input_chars = max_input_chars if (max_input_chars or 0) > 0 else None
+
+    def _headers(self) -> dict[str, str]:
+        headers = {"Content-Type": "application/json"}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+        return headers
+
+    def _embeddings_endpoint(self) -> str:
+        """Build embeddings endpoint that works for both host and /v1 proxy URLs."""
+        if self.proxy_url.endswith("/v1"):
+            return f"{self.proxy_url}/embeddings"
+        return f"{self.proxy_url}/v1/embeddings"
+
+    def _prepare_input_text(self, text: str) -> str:
+        prepared = " ".join(text.split())
+        if self.max_input_chars is None or len(prepared) <= self.max_input_chars:
+            return prepared
+        return prepared[-self.max_input_chars :]
+
+    def _extract_provider_max_len(self, response_text: str) -> int | None:
+        match = re.search(r"expected\s+maxLength\s*:\s*(\d+)", response_text or "", re.I)
+        if not match:
+            return None
+        try:
+            limit = int(match.group(1))
+            return limit if limit > 0 else None
+        except Exception:
+            return None
+
+    def _post_embeddings(self, endpoint: str, payload: dict[str, Any]) -> list[list[float]]:
+        resp = requests.post(
+            endpoint,
+            headers=self._headers(),
+            json=payload,
+            timeout=self.timeout_seconds,
+        )
+        try:
+            resp.raise_for_status()
+        except requests.HTTPError as exc:
+            response_body = ""
+            try:
+                response_body = resp.text
+            except Exception:
+                response_body = "<unavailable>"
+            logger.debug(
+                "[LLM_CACHE] LiteLLM embeddings request failed status=%s model=%s body=%s",
+                resp.status_code,
+                self.model,
+                response_body,
+            )
+            raise exc
+
+        body = resp.json()
+        data = body.get("data") or []
+        vectors: list[list[float]] = []
+        for row in data:
+            emb = row.get("embedding")
+            if isinstance(emb, list):
+                vectors.append([float(v) for v in emb])
+        if vectors:
+            preview_len = min(8, len(vectors[0]))
+            logger.debug(
+                "[LLM_CACHE] LiteLLM embeddings success model=%s endpoint=%s vectors=%s dims=%s first_vector_preview=%s",
+                self.model,
+                endpoint,
+                len(vectors),
+                len(vectors[0]),
+                vectors[0][:preview_len],
+            )
+        return vectors
+
+    def _embedding_call(self, inputs: list[str]) -> list[list[float]]:
+        if not inputs:
+            return []
+        endpoint = self._embeddings_endpoint()
+        prepared_inputs = [self._prepare_input_text(item) for item in inputs]
+        payload_input: str | list[str] = (
+            prepared_inputs[0] if len(prepared_inputs) == 1 else prepared_inputs
+        )
+        payload = {"model": self.model, "input": payload_input}
+        try:
+            return self._post_embeddings(endpoint, payload)
+        except requests.HTTPError as exc:
+            status_code = exc.response.status_code if exc.response is not None else None
+            if status_code != 400 or len(prepared_inputs) != 1:
+                raise
+
+            error_text = exc.response.text if exc.response is not None else ""
+            max_len = self._extract_provider_max_len(error_text)
+            fallback_inputs = list(prepared_inputs)
+            if max_len is not None and len(prepared_inputs[0]) > max_len:
+                trimmed = prepared_inputs[0][-max_len:]
+                fallback_inputs = [trimmed]
+                try:
+                    return self._post_embeddings(
+                        endpoint,
+                        {"model": self.model, "input": trimmed},
+                    )
+                except requests.HTTPError:
+                    pass
+
+            fallback_payload = {"model": self.model, "input": fallback_inputs}
+            return self._post_embeddings(endpoint, fallback_payload)
+
+    def embed(self, content: Any) -> list[float]:
+        text = content if isinstance(content, str) else str(content)
+        vectors = self._embedding_call([text])
+        if not vectors:
+            raise ValueError("Empty embedding returned from LiteLLM")
+        if self.dims is None:
+            self.dims = len(vectors[0])
+        return vectors[0]
+
+    def embed_many(self, contents: list[Any], batch_size: int = 10) -> list[list[float]]:
+        if not contents:
+            return []
+
+        text_inputs = [item if isinstance(item, str) else str(item) for item in contents]
+        vectors: list[list[float]] = []
+        for idx in range(0, len(text_inputs), max(1, batch_size)):
+            batch = text_inputs[idx : idx + max(1, batch_size)]
+            vectors.extend(self._embedding_call(batch))
+        if vectors and self.dims is None:
+            self.dims = len(vectors[0])
+        return vectors
+
+    def ensure_dims(self) -> int:
+        if self.dims is None:
+            _ = self.embed("dimension probe")
+        if self.dims is None:
+            raise ValueError("Unable to infer embedding dimensions from LiteLLM")
+        return self.dims
+
+
+class RedisLlmCacheService:
+    """Exact-match cache around request payloads and chat completion responses."""
+
+    def __init__(self) -> None:
+        self._default_settings = _DEFAULT_CACHE_SETTINGS
+        self.enabled = self._default_settings.enabled
+        self.default_ttl_seconds = self._default_settings.default_ttl_seconds
+        self.key_prefix = self._default_settings.key_prefix
+        self.redis_url = self._default_settings.redis_url
+        self.semantic_enabled = self._default_settings.semantic_enabled
+        self.semantic_distance_threshold = self._default_settings.semantic_distance_threshold
+        self.semantic_min_text_len = self._default_settings.semantic_min_text_len
+        self.semantic_index_name = self._default_settings.semantic_index_name
+        self.embedding_timeout_seconds = self._default_settings.embedding_timeout_seconds
+        self.embedding_dims = self._default_settings.embedding_dims
+        self.embedding_max_input_chars = self._default_settings.embedding_max_input_chars
+        self.semantic_debug_top_k = self._default_settings.semantic_debug_top_k
+        self._semantic_indexes: dict[tuple[str, str], Any] = {}
+        self._redis_search_supported_urls: dict[str, bool] = {}
+        self._vectorizers: dict[tuple[str, str, str], LiteLLMTextVectorizer] = {}
+        self._tenant_config_repo: TenantConfigRepository | None = None
+        self._clients: dict[str, Any] = {}
+        self._disabled_reason = ""
+
+        if redis is None:
+            self.enabled = False
+            self._disabled_reason = "redis package not installed"
+            logger.warning(
+                "[LLM_CACHE] Disabled because redis package is unavailable"
+            )
+        if SearchIndex is None or VectorRangeQuery is None or Tag is None or IndexSchema is None:
+            self.semantic_enabled = False
+            logger.warning(
+                "[LLM_CACHE] Semantic cache disabled because redisvl dependencies are unavailable: %s",
+                _REDISVL_IMPORT_ERROR or "unknown import error",
+            )
+        else:
+            logger.info(
+                "[LLM_CACHE] Semantic cache config enabled=%s index=%s top_k=%s distance_threshold=%.6f",
+                self._default_settings.semantic_enabled,
+                self._default_settings.semantic_index_name,
+                self._default_settings.semantic_debug_top_k,
+                self._default_settings.semantic_distance_threshold,
+            )
+
+    def _resolve_tenant_cache_settings(self, tenant_id: str) -> _TenantCacheSettings:
+        """Resolve cache settings from tenant config only (with code defaults)."""
+        settings = self._default_settings
+        try:
+            tenant_config = self._get_tenant_config_repo().get_tenant_config(tenant_id)
+        except Exception as exc:
+            logger.debug(
+                "[LLM_CACHE] Tenant cache config lookup failed for tenant=%s: %s",
+                tenant_id,
+                exc,
+            )
+            return settings
+
+        if tenant_config is None:
+            return settings
+
+        redis_url = (tenant_config.REDIS_URL or "").strip() if tenant_config.REDIS_URL is not None else settings.redis_url
+        key_prefix = (
+            (tenant_config.LLM_CACHE_KEY_PREFIX or "").strip()
+            if tenant_config.LLM_CACHE_KEY_PREFIX is not None
+            else settings.key_prefix
+        )
+        semantic_index_name = (
+            (tenant_config.LLM_SEMANTIC_CACHE_INDEX or "").strip()
+            if tenant_config.LLM_SEMANTIC_CACHE_INDEX is not None
+            else settings.semantic_index_name
+        )
+        semantic_distance_threshold = (
+            float(tenant_config.LLM_SEMANTIC_CACHE_DISTANCE_THRESHOLD)
+            if tenant_config.LLM_SEMANTIC_CACHE_DISTANCE_THRESHOLD is not None
+            else settings.semantic_distance_threshold
+        )
+        semantic_min_text_len = (
+            int(tenant_config.LLM_SEMANTIC_CACHE_MIN_TEXT_LEN)
+            if tenant_config.LLM_SEMANTIC_CACHE_MIN_TEXT_LEN is not None
+            else settings.semantic_min_text_len
+        )
+        semantic_debug_top_k = (
+            int(tenant_config.LLM_SEMANTIC_DEBUG_TOP_K)
+            if tenant_config.LLM_SEMANTIC_DEBUG_TOP_K is not None
+            else settings.semantic_debug_top_k
+        )
+        embedding_timeout_seconds = (
+            int(tenant_config.LLM_SEMANTIC_EMBEDDING_TIMEOUT_SECONDS)
+            if tenant_config.LLM_SEMANTIC_EMBEDDING_TIMEOUT_SECONDS is not None
+            else settings.embedding_timeout_seconds
+        )
+        embedding_dims = (
+            int(tenant_config.LLM_SEMANTIC_EMBEDDING_DIMS)
+            if tenant_config.LLM_SEMANTIC_EMBEDDING_DIMS is not None
+            else settings.embedding_dims
+        )
+        if embedding_dims == 0:
+            embedding_dims = None
+        embedding_max_input_chars = (
+            int(tenant_config.LLM_SEMANTIC_EMBEDDING_MAX_CHARS)
+            if tenant_config.LLM_SEMANTIC_EMBEDDING_MAX_CHARS is not None
+            else settings.embedding_max_input_chars
+        )
+        ttl_seconds = (
+            int(tenant_config.LLM_CACHE_TTL_SECONDS)
+            if tenant_config.LLM_CACHE_TTL_SECONDS is not None
+            else settings.default_ttl_seconds
+        )
+
+        return _TenantCacheSettings(
+            enabled=(
+                bool(tenant_config.LLM_CACHE_ENABLED)
+                if tenant_config.LLM_CACHE_ENABLED is not None
+                else settings.enabled
+            ),
+            default_ttl_seconds=ttl_seconds,
+            key_prefix=key_prefix or settings.key_prefix,
+            redis_url=redis_url or settings.redis_url,
+            semantic_enabled=(
+                bool(tenant_config.LLM_SEMANTIC_CACHE_ENABLED)
+                if tenant_config.LLM_SEMANTIC_CACHE_ENABLED is not None
+                else settings.semantic_enabled
+            ),
+            semantic_distance_threshold=semantic_distance_threshold,
+            semantic_min_text_len=max(1, semantic_min_text_len),
+            semantic_index_name=semantic_index_name or settings.semantic_index_name,
+            embedding_timeout_seconds=max(1, embedding_timeout_seconds),
+            embedding_dims=embedding_dims,
+            embedding_max_input_chars=max(1, embedding_max_input_chars),
+            semantic_debug_top_k=max(1, semantic_debug_top_k),
+        )
+
+    def _get_tenant_config_repo(self) -> TenantConfigRepository:
+        if self._tenant_config_repo is None:
+            self._tenant_config_repo = TenantConfigRepository()
+        return self._tenant_config_repo
+
+    def _resolve_tenant_embedding_settings(
+        self,
+        tenant_id: str,
+    ) -> tuple[str, str, str] | None:
+        """Return tenant embedding settings; do not fall back to environment values."""
+        try:
+            tenant_config = self._get_tenant_config_repo().get_tenant_config(tenant_id)
+        except Exception as exc:
+            logger.debug(
+                "[LLM_CACHE] Tenant config lookup failed for tenant=%s: %s",
+                tenant_id,
+                exc,
+            )
+            return None
+
+        if tenant_config is None:
+            return None
+
+        proxy_url = (tenant_config.litellm_proxy_url or "").strip()
+        api_key = (tenant_config.litellm_api_key or "").strip()
+        model = (tenant_config.semantic_cache_embedding_model or "").strip()
+        if not proxy_url or not api_key or not model:
+            return None
+        return proxy_url, api_key, model
+
+    def _get_vectorizer_for_tenant(
+        self,
+        tenant_id: str,
+        settings: _TenantCacheSettings,
+    ) -> LiteLLMTextVectorizer | None:
+        resolved = self._resolve_tenant_embedding_settings(tenant_id)
+        if resolved is None:
+            logger.info(
+                "[LLM_CACHE] Semantic cache skipped for tenant=%s due to missing tenant embedding settings (litellm_proxy_url/litellm_api_key/semantic_cache_embedding_model)",
+                tenant_id,
+            )
+            return None
+
+        proxy_url, api_key, model = resolved
+        cache_key = (
+            proxy_url.rstrip("/"),
+            api_key or "",
+            model,
+            str(settings.embedding_timeout_seconds),
+            str(settings.embedding_dims or 0),
+            str(settings.embedding_max_input_chars),
+        )
+        vectorizer = self._vectorizers.get(cache_key)
+        if vectorizer is not None:
+            return vectorizer
+
+        vectorizer = LiteLLMTextVectorizer(
+            model=model,
+            proxy_url=proxy_url,
+            api_key=api_key,
+            timeout_seconds=settings.embedding_timeout_seconds,
+            dims=settings.embedding_dims,
+            max_input_chars=settings.embedding_max_input_chars,
+        )
+        self._vectorizers[cache_key] = vectorizer
+        return vectorizer
+
+    def _tenant_id_from_cache_key(self, cache_key: str) -> str | None:
+        parts = cache_key.rsplit(":", 2)
+        if len(parts) != 3:
+            return None
+        tenant_id = parts[1].strip()
+        return tenant_id or None
+
+    def _get_client(self, tenant_id: str | None = None):
+        settings = self._resolve_tenant_cache_settings(tenant_id or "")
+        if not settings.enabled:
+            return None
+
+        cached_client = self._clients.get(settings.redis_url)
+        if cached_client is not None:
+            return cached_client
+
+        try:
+            client = redis.Redis.from_url(  # type: ignore[union-attr]
+                settings.redis_url,
+                decode_responses=True,
+                socket_connect_timeout=1,
+                socket_timeout=1,
+            )
+            client.ping()
+            self._clients[settings.redis_url] = client
+            logger.info("[LLM_CACHE] Connected to Redis at %s", settings.redis_url)
+            return client
+        except Exception as exc:
+            self._disabled_reason = f"redis unavailable: {exc}"
+            logger.warning("[LLM_CACHE] Redis unavailable, caching disabled: %s", exc)
+            self._clients.pop(settings.redis_url, None)
+            return None
+
+    def _semantic_schema_dict(self, vector_dims: int, index_name: str) -> dict[str, Any]:
+        return {
+            "index": {
+                "name": index_name,
+                "prefix": index_name,
+                "storage_type": "hash",
+            },
+            "fields": [
+                {"name": "entry_id", "type": "tag"},
+                {"name": "tenant_id", "type": "tag"},
+                {"name": "variant", "type": "tag"},
+                {"name": "payload_type", "type": "tag"},
+                {"name": "prompt", "type": "text"},
+                {"name": "response", "type": "text"},
+                {"name": "metadata", "type": "text"},
+                {"name": "inserted_at", "type": "numeric"},
+                {"name": "updated_at", "type": "numeric"},
+                {
+                    "name": "prompt_vector",
+                    "type": "vector",
+                    "attrs": {
+                        "dims": vector_dims,
+                        "datatype": "float32",
+                        "distance_metric": "cosine",
+                        "algorithm": "flat",
+                    },
+                },
+            ],
+        }
+
+    def _redis_supports_search(self, tenant_id: str, settings: _TenantCacheSettings) -> bool:
+        client = self._get_client(tenant_id)
+        if client is None:
+            return False
+
+        cached = self._redis_search_supported_urls.get(settings.redis_url)
+        if cached is not None:
+            return cached
+        try:
+            client.execute_command("FT._LIST")
+            self._redis_search_supported_urls[settings.redis_url] = True
+            return True
+        except Exception as exc:
+            msg = str(exc).lower()
+            if "unknown command" in msg and "ft._list" in msg:
+                self._disabled_reason = "redisearch unavailable"
+                self._redis_search_supported_urls[settings.redis_url] = False
+                logger.warning(
+                    "[LLM_CACHE] Semantic cache disabled because RediSearch is unavailable: %s",
+                    exc,
+                )
+                return False
+            self._redis_search_supported_urls[settings.redis_url] = False
+            logger.warning("[LLM_CACHE] Semantic cache capability check failed: %s", exc)
+            return False
+
+    def _get_semantic_index(
+        self,
+        tenant_id: str,
+        vectorizer: LiteLLMTextVectorizer,
+        settings: _TenantCacheSettings,
+    ):
+        if not settings.enabled or not settings.semantic_enabled:
+            return None
+
+        index_key = (settings.redis_url, settings.semantic_index_name)
+        existing = self._semantic_indexes.get(index_key)
+        if existing is not None:
+            return existing
+
+        if not self._redis_supports_search(tenant_id, settings):
+            return None
+
+        try:
+            vector_dims = vectorizer.ensure_dims()
+            schema = IndexSchema.from_dict(
+                self._semantic_schema_dict(vector_dims, settings.semantic_index_name)
+            )
+            index = SearchIndex(
+                schema=schema,
+                redis_url=settings.redis_url,
+            )
+            index.create(overwrite=False, drop=False)
+            self._semantic_indexes[index_key] = index
+            logger.info(
+                "[LLM_CACHE] Semantic index ready name=%s dims=%s redis_url=%s",
+                settings.semantic_index_name,
+                vector_dims,
+                settings.redis_url,
+            )
+            return index
+        except Exception as exc:
+            msg = str(exc).lower()
+            if "unknown command" in msg and "ft._list" in msg:
+                self._disabled_reason = "redisearch unavailable"
+            logger.warning("[LLM_CACHE] Failed to initialize semantic SearchIndex: %s", exc)
+            return None
+
+    def _semantic_entry_id(
+        self,
+        tenant_id: str,
+        variant: str,
+        payload_type: str,
+        prompt: str,
+    ) -> str:
+        raw = f"{tenant_id}|{variant}|{payload_type}|{prompt}"
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+    def _vector_search(
+        self,
+        tenant_id: str,
+        variant: str,
+        payload_type: str,
+        prompt: str,
+        vectorizer: LiteLLMTextVectorizer,
+        settings: _TenantCacheSettings,
+    ) -> list[dict[str, Any]]:
+        index = self._get_semantic_index(tenant_id, vectorizer, settings)
+        if index is None:
+            return []
+
+        vector = vectorizer.embed(prompt)
+        filter_expression = (
+            (Tag("tenant_id") == tenant_id)
+            & (Tag("variant") == variant)
+            & (Tag("payload_type") == payload_type)
+        )
+
+        query = VectorRangeQuery(
+            vector=vector,
+            vector_field_name="prompt_vector",
+            filter_expression=filter_expression,
+            distance_threshold=settings.semantic_distance_threshold,
+            num_results=max(1, settings.semantic_debug_top_k),
+            return_fields=[
+                "entry_id",
+                "response",
+                "metadata",
+                "inserted_at",
+                "updated_at",
+                "tenant_id",
+                "variant",
+                "payload_type",
+            ],
+        )
+        return index.query(query)
+
+    def _build_semantic_text(self, request: ChatCompletionRequest) -> str:
+        text_parts: list[str] = []
+        for msg in request.messages:
+            role = (msg.role or "").strip().lower()
+            if role not in {"user", "assistant", "system"}:
+                continue
+            semantic_content = ""
+            if isinstance(msg.content, str):
+                semantic_content = " ".join(msg.content.split())
+            elif isinstance(msg.content, list):
+                parts: list[str] = []
+                for item in msg.content:
+                    if isinstance(item, str):
+                        parts.append(item)
+                    elif isinstance(item, dict):
+                        txt = item.get("text")
+                        if isinstance(txt, str):
+                            parts.append(txt)
+                semantic_content = " ".join(" ".join(parts).split())
+            if semantic_content:
+                text_parts.append(f"{role}:{semantic_content}")
+        return " | ".join(text_parts)
+
+    def build_cache_key(
+        self,
+        tenant_id: str,
+        request: ChatCompletionRequest,
+        variant: str = "completion",
+    ) -> str:
+        settings = self._resolve_tenant_cache_settings(tenant_id)
+        last_user_content = ""
+        for msg in reversed(request.messages):
+            if msg.role == "user":
+                last_user_content = _semantic_content_signature(msg.content)
+                break
+
+        payload = {
+            "variant": variant,
+            "model": request.model,
+            "messages": [_normalize_message_for_cache(m) for m in request.messages],
+            "documents": (
+                [_normalize_document_for_cache(d) for d in request.documents]
+                if request.documents
+                else []
+            ),
+            "last_user_content": last_user_content,
+            "temperature": request.temperature,
+            "top_p": request.top_p,
+            "n": request.n,
+            "stop": request.stop,
+            "max_tokens": request.max_tokens,
+            "presence_penalty": request.presence_penalty,
+            "frequency_penalty": request.frequency_penalty,
+            "user": request.user,
+            "agentic_mode": request.agentic_mode,
+            "planning_mode": request.planning_mode,
+            "journey_builder_mode": request.journey_builder_mode,
+            "ask_mode": request.ask_mode,
+            "itsm_mode": request.itsm_mode,
+            "workflow_ask_mode": request.workflow_ask_mode,
+            "workflow_journey_id": request.workflow_journey_id,
+            "active_skill": request.active_skill,
+        }
+        normalized = _normalize_value(payload)
+        canonical = json.dumps(normalized, sort_keys=True, separators=(",", ":"))
+        digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+        return f"{settings.key_prefix}:{tenant_id}:{digest}"
+
+    async def get(self, cache_key: str) -> ChatCompletionResponse | None:
+        return await asyncio.to_thread(self._get_sync, cache_key)
+
+    def _get_sync(self, cache_key: str) -> ChatCompletionResponse | None:
+        tenant_id = self._tenant_id_from_cache_key(cache_key)
+        client = self._get_client(tenant_id)
+        if client is None:
+            return None
+
+        try:
+            raw = client.get(cache_key)
+            if not raw:
+                return None
+            return ChatCompletionResponse.model_validate_json(raw)
+        except Exception as exc:
+            logger.warning("[LLM_CACHE] GET failed for key=%s: %s", cache_key, exc)
+            return None
+
+    async def set(
+        self,
+        cache_key: str,
+        response: ChatCompletionResponse,
+        ttl_seconds: int | None = None,
+    ) -> bool:
+        return await asyncio.to_thread(
+            self._set_sync,
+            cache_key,
+            response,
+            ttl_seconds,
+        )
+
+    def _set_sync(
+        self,
+        cache_key: str,
+        response: ChatCompletionResponse,
+        ttl_seconds: int | None = None,
+    ) -> bool:
+        tenant_id = self._tenant_id_from_cache_key(cache_key)
+        client = self._get_client(tenant_id)
+        if client is None:
+            return False
+
+        settings = self._resolve_tenant_cache_settings(tenant_id or "")
+        ttl = ttl_seconds if ttl_seconds is not None else settings.default_ttl_seconds
+        if ttl <= 0:
+            return False
+
+        try:
+            payload = response.model_dump_json()
+            client.setex(cache_key, ttl, payload)
+            return True
+        except Exception as exc:
+            logger.warning("[LLM_CACHE] SET failed for key=%s: %s", cache_key, exc)
+            return False
+
+    async def get_semantic_completion(
+        self,
+        tenant_id: str,
+        request: ChatCompletionRequest,
+        variant: str = "completion",
+    ) -> tuple[ChatCompletionResponse | None, float]:
+        result = await asyncio.to_thread(
+            self._get_semantic_completion_sync,
+            tenant_id,
+            request,
+            variant,
+        )
+        return result
+
+    def _get_semantic_completion_sync(
+        self,
+        tenant_id: str,
+        request: ChatCompletionRequest,
+        variant: str,
+    ) -> tuple[ChatCompletionResponse | None, float]:
+        settings = self._resolve_tenant_cache_settings(tenant_id)
+        vectorizer = self._get_vectorizer_for_tenant(tenant_id, settings)
+        if vectorizer is None:
+            return None, 0.0
+        index = self._get_semantic_index(tenant_id, vectorizer, settings)
+        if index is None:
+            logger.info(
+                "[LLM_CACHE][semantic][completion] lookup_skipped tenant=%s variant=%s reason=cache_unavailable enabled=%s semantic_enabled=%s",
+                tenant_id,
+                variant,
+                settings.enabled,
+                settings.semantic_enabled,
+            )
+            return None, 0.0
+
+        prompt = self._build_semantic_text(request)
+        if not prompt or len(prompt) < settings.semantic_min_text_len:
+            logger.info(
+                "[LLM_CACHE][semantic][completion] lookup_skipped tenant=%s variant=%s reason=prompt_too_short prompt_chars=%s min_chars=%s",
+                tenant_id,
+                variant,
+                len(prompt or ""),
+                settings.semantic_min_text_len,
+            )
+            return None, 0.0
+
+        logger.info(
+            "[LLM_CACHE][semantic][completion] lookup tenant=%s variant=%s prompt_chars=%s top_k=%s distance_threshold=%.6f",
+            tenant_id,
+            variant,
+            len(prompt),
+            max(1, settings.semantic_debug_top_k),
+            settings.semantic_distance_threshold,
+        )
+
+        try:
+            _ = index
+            results = self._vector_search(
+                tenant_id=tenant_id,
+                variant=variant,
+                payload_type="completion",
+                prompt=prompt,
+                vectorizer=vectorizer,
+                settings=settings,
+            )
+        except Exception as exc:
+            logger.warning(
+                "[LLM_CACHE][semantic][completion] lookup_failed tenant=%s variant=%s error=%s",
+                tenant_id,
+                variant,
+                exc,
+            )
+            return None, 0.0
+        if not results:
+            logger.info(
+                "[LLM_CACHE][semantic][completion] no_candidates tenant=%s variant=%s",
+                tenant_id,
+                variant,
+            )
+            return None, 0.0
+
+        logger.info(
+            "[LLM_CACHE][semantic][completion] candidates_found tenant=%s variant=%s count=%s",
+            tenant_id,
+            variant,
+            len(results),
+        )
+
+        if settings.semantic_debug_top_k > 0:
+            debug_rows = []
+            for row in results[: settings.semantic_debug_top_k]:
+                distance = row.get("vector_distance")
+                if isinstance(distance, (float, int)):
+                    similarity = max(0.0, 1.0 - float(distance))
+                    debug_rows.append(
+                        {
+                            "distance": round(float(distance), 6),
+                            "similarity": round(similarity, 6),
+                        }
+                    )
+            if debug_rows:
+                logger.info(
+                    "[LLM_CACHE][semantic][completion] top_retrievals tenant=%s variant=%s results=%s",
+                    tenant_id,
+                    variant,
+                    debug_rows,
+                )
+
+        item = results[0]
+        response_raw = item.get("response")
+        if not response_raw:
+            return None, 0.0
+
+        score = 0.0
+        try:
+            distance = item.get("vector_distance")
+            if isinstance(distance, (float, int)):
+                score = max(0.0, 1.0 - float(distance))
+        except Exception:
+            score = 0.0
+
+        try:
+            return ChatCompletionResponse.model_validate_json(str(response_raw)), score
+        except Exception:
+            return None, 0.0
+
+    async def store_semantic_completion(
+        self,
+        tenant_id: str,
+        request: ChatCompletionRequest,
+        response: ChatCompletionResponse,
+        variant: str = "completion",
+        ttl_seconds: int | None = None,
+    ) -> bool:
+        return await asyncio.to_thread(
+            self._store_semantic_completion_sync,
+            tenant_id,
+            request,
+            response,
+            variant,
+            ttl_seconds,
+        )
+
+    def _store_semantic_completion_sync(
+        self,
+        tenant_id: str,
+        request: ChatCompletionRequest,
+        response: ChatCompletionResponse,
+        variant: str,
+        ttl_seconds: int | None,
+    ) -> bool:
+        settings = self._resolve_tenant_cache_settings(tenant_id)
+        vectorizer = self._get_vectorizer_for_tenant(tenant_id, settings)
+        if vectorizer is None:
+            return False
+        index = self._get_semantic_index(tenant_id, vectorizer, settings)
+        if index is None:
+            logger.info(
+                "[LLM_CACHE][semantic][completion] store_skipped tenant=%s variant=%s reason=cache_unavailable",
+                tenant_id,
+                variant,
+            )
+            return False
+
+        prompt = self._build_semantic_text(request)
+        if not prompt or len(prompt) < settings.semantic_min_text_len:
+            logger.info(
+                "[LLM_CACHE][semantic][completion] store_skipped tenant=%s variant=%s reason=prompt_too_short prompt_chars=%s min_chars=%s",
+                tenant_id,
+                variant,
+                len(prompt or ""),
+                settings.semantic_min_text_len,
+            )
+            return False
+
+        try:
+            ttl = ttl_seconds if ttl_seconds is not None else settings.default_ttl_seconds
+            now = int(time.time())
+            vector = vectorizer.embed(prompt)
+            vector_bytes = _vector_to_redis_bytes(vector)
+            preview_len = min(8, len(vector))
+            logger.debug(
+                "[LLM_CACHE][semantic][completion] storing_embedding tenant=%s variant=%s dims=%s bytes=%s preview=%s",
+                tenant_id,
+                variant,
+                len(vector),
+                len(vector_bytes),
+                vector[:preview_len],
+            )
+            entry = {
+                "entry_id": self._semantic_entry_id(
+                    tenant_id=tenant_id,
+                    variant=variant,
+                    payload_type="completion",
+                    prompt=prompt,
+                ),
+                "tenant_id": tenant_id,
+                "variant": variant,
+                "payload_type": "completion",
+                "prompt": prompt,
+                "response": response.model_dump_json(),
+                "metadata": json.dumps({"type": "chat_completion"}),
+                "inserted_at": now,
+                "updated_at": now,
+                "prompt_vector": vector_bytes,
+            }
+            index.load([entry], id_field="entry_id", ttl=ttl if ttl > 0 else None)
+            logger.info(
+                "[LLM_CACHE][semantic][completion] stored tenant=%s variant=%s prompt_chars=%s ttl=%s",
+                tenant_id,
+                variant,
+                len(prompt),
+                ttl,
+            )
+            return True
+        except Exception as exc:
+            logger.debug("[LLM_CACHE] Failed storing semantic completion entry: %s", exc)
+            return False
+
+    async def get_semantic_stream(
+        self,
+        tenant_id: str,
+        request: ChatCompletionRequest,
+        variant: str = "stream",
+    ) -> tuple[str | None, float]:
+        return await asyncio.to_thread(
+            self._get_semantic_stream_sync,
+            tenant_id,
+            request,
+            variant,
+        )
+
+    def _get_semantic_stream_sync(
+        self,
+        tenant_id: str,
+        request: ChatCompletionRequest,
+        variant: str,
+    ) -> tuple[str | None, float]:
+        settings = self._resolve_tenant_cache_settings(tenant_id)
+        vectorizer = self._get_vectorizer_for_tenant(tenant_id, settings)
+        if vectorizer is None:
+            return None, 0.0
+        index = self._get_semantic_index(tenant_id, vectorizer, settings)
+        if index is None:
+            logger.info(
+                "[LLM_CACHE][semantic][stream] lookup_skipped tenant=%s variant=%s reason=cache_unavailable enabled=%s semantic_enabled=%s",
+                tenant_id,
+                variant,
+                settings.enabled,
+                settings.semantic_enabled,
+            )
+            return None, 0.0
+
+        prompt = self._build_semantic_text(request)
+        if not prompt or len(prompt) < settings.semantic_min_text_len:
+            logger.info(
+                "[LLM_CACHE][semantic][stream] lookup_skipped tenant=%s variant=%s reason=prompt_too_short prompt_chars=%s min_chars=%s",
+                tenant_id,
+                variant,
+                len(prompt or ""),
+                settings.semantic_min_text_len,
+            )
+            return None, 0.0
+
+        logger.info(
+            "[LLM_CACHE][semantic][stream] lookup tenant=%s variant=%s prompt_chars=%s top_k=%s distance_threshold=%.6f",
+            tenant_id,
+            variant,
+            len(prompt),
+            max(1, settings.semantic_debug_top_k),
+            settings.semantic_distance_threshold,
+        )
+
+        try:
+            _ = index
+            results = self._vector_search(
+                tenant_id=tenant_id,
+                variant=variant,
+                payload_type="stream",
+                prompt=prompt,
+                vectorizer=vectorizer,
+                settings=settings,
+            )
+        except Exception as exc:
+            logger.warning(
+                "[LLM_CACHE][semantic][stream] lookup_failed tenant=%s variant=%s error=%s",
+                tenant_id,
+                variant,
+                exc,
+            )
+            return None, 0.0
+        if not results:
+            logger.info(
+                "[LLM_CACHE][semantic][stream] no_candidates tenant=%s variant=%s",
+                tenant_id,
+                variant,
+            )
+            return None, 0.0
+
+        logger.info(
+            "[LLM_CACHE][semantic][stream] candidates_found tenant=%s variant=%s count=%s",
+            tenant_id,
+            variant,
+            len(results),
+        )
+
+        if settings.semantic_debug_top_k > 0:
+            debug_rows = []
+            for row in results[: settings.semantic_debug_top_k]:
+                distance = row.get("vector_distance")
+                if isinstance(distance, (float, int)):
+                    similarity = max(0.0, 1.0 - float(distance))
+                    debug_rows.append(
+                        {
+                            "distance": round(float(distance), 6),
+                            "similarity": round(similarity, 6),
+                        }
+                    )
+            if debug_rows:
+                logger.info(
+                    "[LLM_CACHE][semantic][stream] top_retrievals tenant=%s variant=%s results=%s",
+                    tenant_id,
+                    variant,
+                    debug_rows,
+                )
+
+        item = results[0]
+        stream_payload = item.get("response")
+        if stream_payload is None:
+            return None, 0.0
+
+        score = 0.0
+        try:
+            distance = item.get("vector_distance")
+            if isinstance(distance, (float, int)):
+                score = max(0.0, 1.0 - float(distance))
+        except Exception:
+            score = 0.0
+
+        return str(stream_payload), score
+
+    async def store_semantic_stream(
+        self,
+        tenant_id: str,
+        request: ChatCompletionRequest,
+        payload: str,
+        variant: str = "stream",
+        ttl_seconds: int | None = None,
+    ) -> bool:
+        return await asyncio.to_thread(
+            self._store_semantic_stream_sync,
+            tenant_id,
+            request,
+            payload,
+            variant,
+            ttl_seconds,
+        )
+
+    def _store_semantic_stream_sync(
+        self,
+        tenant_id: str,
+        request: ChatCompletionRequest,
+        payload: str,
+        variant: str,
+        ttl_seconds: int | None,
+    ) -> bool:
+        settings = self._resolve_tenant_cache_settings(tenant_id)
+        vectorizer = self._get_vectorizer_for_tenant(tenant_id, settings)
+        if vectorizer is None:
+            return False
+        index = self._get_semantic_index(tenant_id, vectorizer, settings)
+        if index is None:
+            logger.info(
+                "[LLM_CACHE][semantic][stream] store_skipped tenant=%s variant=%s reason=cache_unavailable",
+                tenant_id,
+                variant,
+            )
+            return False
+
+        prompt = self._build_semantic_text(request)
+        if not prompt or len(prompt) < settings.semantic_min_text_len:
+            logger.info(
+                "[LLM_CACHE][semantic][stream] store_skipped tenant=%s variant=%s reason=prompt_too_short prompt_chars=%s min_chars=%s",
+                tenant_id,
+                variant,
+                len(prompt or ""),
+                settings.semantic_min_text_len,
+            )
+            return False
+
+        try:
+            ttl = ttl_seconds if ttl_seconds is not None else settings.default_ttl_seconds
+            now = int(time.time())
+            vector = vectorizer.embed(prompt)
+            vector_bytes = _vector_to_redis_bytes(vector)
+            preview_len = min(8, len(vector))
+            logger.debug(
+                "[LLM_CACHE][semantic][stream] storing_embedding tenant=%s variant=%s dims=%s bytes=%s preview=%s",
+                tenant_id,
+                variant,
+                len(vector),
+                len(vector_bytes),
+                vector[:preview_len],
+            )
+            entry = {
+                "entry_id": self._semantic_entry_id(
+                    tenant_id=tenant_id,
+                    variant=variant,
+                    payload_type="stream",
+                    prompt=prompt,
+                ),
+                "tenant_id": tenant_id,
+                "variant": variant,
+                "payload_type": "stream",
+                "prompt": prompt,
+                "response": payload,
+                "metadata": json.dumps({"type": "chat_stream"}),
+                "inserted_at": now,
+                "updated_at": now,
+                "prompt_vector": vector_bytes,
+            }
+            index.load([entry], id_field="entry_id", ttl=ttl if ttl > 0 else None)
+            logger.info(
+                "[LLM_CACHE][semantic][stream] stored tenant=%s variant=%s prompt_chars=%s ttl=%s payload_chars=%s",
+                tenant_id,
+                variant,
+                len(prompt),
+                ttl,
+                len(payload),
+            )
+            return True
+        except Exception as exc:
+            logger.debug("[LLM_CACHE] Failed storing semantic stream entry: %s", exc)
+            return False
+
+    async def invalidate_key(self, cache_key: str) -> int:
+        return await asyncio.to_thread(self._invalidate_key_sync, cache_key)
+
+    async def get_text(self, cache_key: str) -> str | None:
+        return await asyncio.to_thread(self._get_text_sync, cache_key)
+
+    def _get_text_sync(self, cache_key: str) -> str | None:
+        tenant_id = self._tenant_id_from_cache_key(cache_key)
+        client = self._get_client(tenant_id)
+        if client is None:
+            return None
+        try:
+            raw = client.get(cache_key)
+            if raw is None:
+                return None
+            return str(raw)
+        except Exception as exc:
+            logger.warning("[LLM_CACHE] GET_TEXT failed for key=%s: %s", cache_key, exc)
+            return None
+
+    async def set_text(
+        self,
+        cache_key: str,
+        payload: str,
+        ttl_seconds: int | None = None,
+    ) -> bool:
+        return await asyncio.to_thread(
+            self._set_text_sync,
+            cache_key,
+            payload,
+            ttl_seconds,
+        )
+
+    def _set_text_sync(
+        self,
+        cache_key: str,
+        payload: str,
+        ttl_seconds: int | None = None,
+    ) -> bool:
+        tenant_id = self._tenant_id_from_cache_key(cache_key)
+        client = self._get_client(tenant_id)
+        if client is None:
+            return False
+
+        settings = self._resolve_tenant_cache_settings(tenant_id or "")
+        ttl = ttl_seconds if ttl_seconds is not None else settings.default_ttl_seconds
+        if ttl <= 0:
+            return False
+
+        try:
+            client.setex(cache_key, ttl, payload)
+            return True
+        except Exception as exc:
+            logger.warning("[LLM_CACHE] SET_TEXT failed for key=%s: %s", cache_key, exc)
+            return False
+
+    def _invalidate_key_sync(self, cache_key: str) -> int:
+        tenant_id = self._tenant_id_from_cache_key(cache_key)
+        client = self._get_client(tenant_id)
+        if client is None:
+            return 0
+        try:
+            return int(client.delete(cache_key))
+        except Exception as exc:
+            logger.warning(
+                "[LLM_CACHE] Invalidate key failed for key=%s: %s", cache_key, exc
+            )
+            return 0
+
+    async def invalidate_tenant(self, tenant_id: str) -> int:
+        return await asyncio.to_thread(self._invalidate_tenant_sync, tenant_id)
+
+    def _invalidate_tenant_sync(self, tenant_id: str) -> int:
+        settings = self._resolve_tenant_cache_settings(tenant_id)
+        client = self._get_client(tenant_id)
+        if client is None:
+            return 0
+
+        patterns = [
+            f"{settings.key_prefix}:{tenant_id}:*",
+            f"{settings.semantic_index_name}:*",
+        ]
+        deleted = 0
+
+        try:
+            for pattern in patterns:
+                cursor = 0
+                while True:
+                    cursor, keys = client.scan(cursor=cursor, match=pattern, count=200)
+                    if not keys:
+                        if cursor == 0:
+                            break
+                        continue
+                    if pattern.endswith(f"{settings.semantic_index_name}:*"):
+                        for key in keys:
+                            try:
+                                row = client.hgetall(key)
+                                if row.get("tenant_id") == tenant_id:
+                                    deleted += int(client.delete(key))
+                            except Exception:
+                                continue
+                    else:
+                        deleted += int(client.delete(*keys))
+                    if cursor == 0:
+                        break
+            return deleted
+        except Exception as exc:
+            logger.warning(
+                "[LLM_CACHE] Invalidate tenant failed for tenant=%s: %s",
+                tenant_id,
+                exc,
+            )
+            return deleted
+
+    def get_ttl_seconds(self) -> int:
+        return self.default_ttl_seconds
+
+    def close(self) -> None:
+        for redis_url, client in list(self._clients.items()):
+            try:
+                client.close()
+            except Exception:
+                pass
+            self._clients.pop(redis_url, None)
+
+
+_llm_cache_service: RedisLlmCacheService | None = None
+
+
+def get_llm_cache_service() -> RedisLlmCacheService:
+    global _llm_cache_service
+    if _llm_cache_service is None:
+        _llm_cache_service = RedisLlmCacheService()
+    return _llm_cache_service

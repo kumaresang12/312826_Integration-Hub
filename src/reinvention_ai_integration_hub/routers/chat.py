@@ -1,12 +1,16 @@
 """Chat completion endpoints (streaming and non-streaming)."""
 
 import logging
+import time
+from collections import OrderedDict
+from collections.abc import AsyncIterator
 
 from auth import TokenClaims, get_token_claims
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from fastapi.responses import StreamingResponse
 from models.chat_completion import ChatCompletionRequest, ChatCompletionResponse
 from services.journey_builder_service import JourneyBuilderService
+from services.redis_llm_cache_service import get_llm_cache_service
 
 logger = logging.getLogger(__name__)
 
@@ -14,11 +18,93 @@ router = APIRouter(prefix="/v1/chat", tags=["chat"])
 
 # Shared service instance — initialised once at import time
 _journey_builder_service = JourneyBuilderService()
+_llm_cache_service = get_llm_cache_service()
+_semantic_first_prompt_seen: OrderedDict[str, None] = OrderedDict()
+_semantic_first_prompt_seen_max = 10000
+
+
+def _ms_since(start: float) -> str:
+    return f"{((time.perf_counter() - start) * 1000):.2f}"
+
+
+def _semantic_cache_gate(
+    tenant_id: str,
+    request: ChatCompletionRequest,
+) -> tuple[bool, str]:
+    """Allow semantic cache only for first prompt in journey mode sessions."""
+    if getattr(request, "ask_mode", False):
+        return False, "semantic-journey-mode-only"
+    if getattr(request, "itsm_mode", False):
+        return False, "semantic-journey-mode-only"
+    if getattr(request, "workflow_ask_mode", False):
+        return False, "semantic-journey-mode-only"
+
+    mode = str(getattr(request, "journey_builder_mode", "") or "").strip().lower()
+    if mode not in {"conversational", "form"}:
+        return False, "semantic-journey-mode-only"
+
+    if getattr(request, "workflow_journey_id", None) or getattr(request, "workflow_id", None):
+        return False, "semantic-first-prompt-only"
+
+    roles = [str(getattr(msg, "role", "")).strip().lower() for msg in request.messages]
+    if not any(role == "user" for role in roles):
+        return False, "semantic-first-prompt-only"
+    if any(role in {"assistant", "tool"} for role in roles):
+        return False, "semantic-first-prompt-only"
+
+    session_id = (getattr(request, "conversation_id", None) or getattr(request, "chat_id", None) or "").strip()
+    if not session_id:
+        # Fallback: without stable IDs, treat user-only requests as first prompts.
+        return True, "semantic"
+
+    key = f"{tenant_id}:{session_id}"
+    if key in _semantic_first_prompt_seen:
+        return False, "semantic-first-prompt-only"
+
+    _semantic_first_prompt_seen[key] = None
+    _semantic_first_prompt_seen.move_to_end(key)
+    while len(_semantic_first_prompt_seen) > _semantic_first_prompt_seen_max:
+        _semantic_first_prompt_seen.popitem(last=False)
+    return True, "semantic"
+
+
+async def _yield_cached_sse(payload: str) -> AsyncIterator[str]:
+    if payload:
+        yield payload
+
+
+async def _capture_stream_and_cache(
+    stream: AsyncIterator[str],
+    tenant_id: str,
+    cache_request: ChatCompletionRequest,
+) -> AsyncIterator[str]:
+    chunks: list[str] = []
+    async for chunk in stream:
+        chunks.append(chunk)
+        yield chunk
+
+    if chunks:
+        payload = "".join(chunks)
+        if hasattr(_llm_cache_service, "store_semantic_stream"):
+            try:
+                _ = await _llm_cache_service.store_semantic_stream(
+                    tenant_id=tenant_id,
+                    request=cache_request,
+                    payload=payload,
+                    variant="stream",
+                )
+            except Exception as exc:
+                logger.warning(
+                    "[LLM_CACHE] store_semantic_stream failed tenant=%s error=%s",
+                    tenant_id,
+                    exc,
+                )
 
 
 @router.post("/completions", response_model=ChatCompletionResponse)
 async def chat_completions(
     request: ChatCompletionRequest,
+    response: Response,
     token_claims: TokenClaims = Depends(get_token_claims),
     tenant_id: str = Header(..., alias="tenant-id", description="Tenant ID"),
     x_product_caller: str | None = Header(
@@ -30,16 +116,51 @@ async def chat_completions(
     trace_id: str | None = Header(
         None, alias="trace-id", description="Trace ID for distributed tracing"
     ),
+    x_cache_bypass: bool = Header(
+        False,
+        alias="x-cache-bypass",
+        description="When true, bypasses Redis cache lookup and write",
+    ),
 ):
     """Create chat completion with MCP backend."""
+    request_started = time.perf_counter()
     try:
         logger.info(
             f"Chat completion request - api=POST /v1/chat/completions, tenant: {tenant_id}, "
             f"product: {x_product_caller}, txn: {x_transaction_id}, "
             f"trace_id: {trace_id}"
         )
+        cache_request = request.model_copy(deep=True)
+        semantic_cache_allowed, semantic_skip_reason = _semantic_cache_gate(
+            tenant_id,
+            cache_request,
+        )
 
-        response = await _journey_builder_service.chat_completion(
+        if not x_cache_bypass and semantic_cache_allowed:
+            if hasattr(_llm_cache_service, "get_semantic_completion"):
+                try:
+                    semantic_response, semantic_score = (
+                        await _llm_cache_service.get_semantic_completion(
+                            tenant_id=tenant_id,
+                            request=cache_request,
+                            variant="completion",
+                        )
+                    )
+                    if semantic_response is not None:
+                        response.headers["X-Cache"] = "HIT"
+                        response.headers["X-Cache-Match"] = "semantic"
+                        response.headers["X-Cache-Hit-Time-Ms"] = _ms_since(
+                            request_started
+                        )
+                        return semantic_response
+                except Exception as exc:
+                    logger.warning(
+                        "[LLM_CACHE] get_semantic_completion failed tenant=%s error=%s",
+                        tenant_id,
+                        exc,
+                    )
+
+        completion_response = await _journey_builder_service.chat_completion(
             tenant_id=tenant_id,
             request=request,
             transaction_id=x_transaction_id,
@@ -48,7 +169,34 @@ async def chat_completions(
             trace_id=trace_id,
         )
 
-        return response
+        if x_cache_bypass:
+            response.headers["X-Cache"] = "BYPASS"
+            response.headers["X-Cache-Bypass-Time-Ms"] = _ms_since(request_started)
+        else:
+            if semantic_cache_allowed and hasattr(_llm_cache_service, "store_semantic_completion"):
+                try:
+                    _ = await _llm_cache_service.store_semantic_completion(
+                        tenant_id=tenant_id,
+                        request=cache_request,
+                        response=completion_response,
+                        variant="completion",
+                    )
+                except Exception as exc:
+                    logger.warning(
+                        "[LLM_CACHE] store_semantic_completion failed tenant=%s error=%s",
+                        tenant_id,
+                        exc,
+                    )
+            if semantic_cache_allowed:
+                response.headers["X-Cache"] = "MISS"
+                response.headers["X-Cache-Match"] = "semantic"
+                response.headers["X-Cache-Miss-Time-Ms"] = _ms_since(request_started)
+            else:
+                response.headers["X-Cache"] = "SKIP"
+                response.headers["X-Cache-Match"] = semantic_skip_reason
+                response.headers["X-Cache-Skip-Time-Ms"] = _ms_since(request_started)
+
+        return completion_response
 
     except HTTPException:
         raise
@@ -71,18 +219,57 @@ async def chat_completions_stream(
     trace_id: str | None = Header(
         None, alias="trace-id", description="Trace ID for distributed tracing"
     ),
+    x_cache_bypass: bool = Header(
+        False,
+        alias="x-cache-bypass",
+        description="When true, bypasses Redis cache lookup and write",
+    ),
 ):
     """Create streaming chat completion with MCP backend (Server-Sent Events)."""
+    request_started = time.perf_counter()
     try:
         logger.info(
             f"Streaming chat request - api=POST /v1/chat/completions/stream, tenant: {tenant_id}, "
             f"product: {x_product_caller}, txn: {x_transaction_id}, "
             f"trace_id: {trace_id}"
         )
+        cache_request = request.model_copy(deep=True)
+        semantic_cache_allowed, semantic_skip_reason = _semantic_cache_gate(
+            tenant_id,
+            cache_request,
+        )
+
+        if not x_cache_bypass and semantic_cache_allowed:
+            if hasattr(_llm_cache_service, "get_semantic_stream"):
+                try:
+                    semantic_sse, semantic_score = await _llm_cache_service.get_semantic_stream(
+                        tenant_id=tenant_id,
+                        request=cache_request,
+                        variant="stream",
+                    )
+                    if semantic_sse is not None:
+                        return StreamingResponse(
+                            _yield_cached_sse(semantic_sse),
+                            media_type="text/event-stream",
+                            headers={
+                                "Cache-Control": "no-cache",
+                                "Connection": "keep-alive",
+                                "X-Accel-Buffering": "no",
+                                "X-Cache": "HIT",
+                                "X-Cache-Match": "semantic",
+                                "X-Cache-Hit-Time-Ms": _ms_since(request_started),
+                            },
+                        )
+                except Exception as exc:
+                    logger.warning(
+                        "[LLM_CACHE] get_semantic_stream failed tenant=%s error=%s",
+                        tenant_id,
+                        exc,
+                    )
 
         request.stream = True
 
-        stream = _journey_builder_service.chat_completion_stream(
+        source_stream = _journey_builder_service.chat_completion_stream(
             tenant_id=tenant_id,
             request=request,
             transaction_id=x_transaction_id,
@@ -90,15 +277,35 @@ async def chat_completions_stream(
             subject_token=token_claims.token_str,
             trace_id=trace_id,
         )
+        stream: AsyncIterator[str] = source_stream
+        if not x_cache_bypass and semantic_cache_allowed:
+            stream = _capture_stream_and_cache(
+                source_stream,
+                tenant_id,
+                cache_request,
+            )
+
+        stream_headers = {
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+            "X-Cache": "BYPASS" if x_cache_bypass else "MISS",
+        }
+        if x_cache_bypass:
+            stream_headers["X-Cache-Bypass-Time-Ms"] = _ms_since(request_started)
+        else:
+            if semantic_cache_allowed:
+                stream_headers["X-Cache-Match"] = "semantic"
+                stream_headers["X-Cache-Miss-Time-Ms"] = _ms_since(request_started)
+            else:
+                stream_headers["X-Cache"] = "SKIP"
+                stream_headers["X-Cache-Match"] = semantic_skip_reason
+                stream_headers["X-Cache-Skip-Time-Ms"] = _ms_since(request_started)
 
         return StreamingResponse(
             stream,
             media_type="text/event-stream",
-            headers={
-                "Cache-Control": "no-cache",
-                "Connection": "keep-alive",
-                "X-Accel-Buffering": "no",
-            },
+            headers=stream_headers,
         )
 
     except HTTPException:
@@ -106,3 +313,23 @@ async def chat_completions_stream(
     except Exception as e:
         logger.error(f"Error in streaming chat: {e!s}", exc_info=True)
         raise HTTPException(status_code=500, detail="An internal error occurred. Please try again later.")
+
+
+@router.post("/cache/invalidate")
+async def invalidate_chat_cache(
+    token_claims: TokenClaims = Depends(get_token_claims),
+    tenant_id: str = Header(..., alias="tenant-id", description="Tenant ID"),
+    cache_key: str | None = Query(
+        None,
+        description="Optional exact cache key. When omitted, clears all tenant cache entries.",
+    ),
+):
+    """Invalidate Redis cache entries for chat completions."""
+    _ = token_claims
+
+    if cache_key:
+        deleted = await _llm_cache_service.invalidate_key(cache_key)
+        return {"scope": "key", "cache_key": cache_key, "deleted": deleted}
+
+    deleted = await _llm_cache_service.invalidate_tenant(tenant_id)
+    return {"scope": "tenant", "tenant_id": tenant_id, "deleted": deleted}
