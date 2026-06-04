@@ -1825,7 +1825,20 @@ class JourneyBuilderService:
                 )
 
                 # Stream end event
-                yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='ask_mode', task_response='complete', total_time_ms=_elapsed, total_chunks=1, total_characters=len(_full)))}\n\n"
+                _ask_stream_end_event = EventBuilder.create_stream_end_event(
+                    tenant_id=tenant_id,
+                    transaction_id=transaction_id,
+                    session_id=getattr(request, "session_id", None),
+                    product_caller=product_caller,
+                    is_task_complete=True,
+                    task_name="ask_mode",
+                    task_response="complete",
+                    total_time_ms=_elapsed,
+                    total_chunks=1,
+                    total_characters=len(_full),
+                )
+                emit_control_team_event(_ask_stream_end_event)
+                yield f"data: {json.dumps(_ask_stream_end_event)}\n\n"
                 yield "data: [DONE]\n\n"
                 return
 
@@ -2016,7 +2029,20 @@ class JourneyBuilderService:
                     len(_wfask_full_reply),
                     _wfask_elapsed,
                 )
-                yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='workflow_ask_mode', task_response='complete', total_time_ms=_wfask_elapsed, total_chunks=1, total_characters=len(_wfask_full_reply)))}\n\n"
+                _wfask_stream_end_event = EventBuilder.create_stream_end_event(
+                    tenant_id=tenant_id,
+                    transaction_id=transaction_id,
+                    session_id=getattr(request, "session_id", None),
+                    product_caller=product_caller,
+                    is_task_complete=True,
+                    task_name="workflow_ask_mode",
+                    task_response="complete",
+                    total_time_ms=_wfask_elapsed,
+                    total_chunks=1,
+                    total_characters=len(_wfask_full_reply),
+                )
+                emit_control_team_event(_wfask_stream_end_event)
+                yield f"data: {json.dumps(_wfask_stream_end_event)}\n\n"
                 yield "data: [DONE]\n\n"
                 return
 

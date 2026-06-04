@@ -48,56 +48,131 @@ _DEFAULT_EVENT_JWT: str | None = None
 
 _HUB_STREAM_STARTED = "hub.stream.started"
 _HUB_STREAM_COMPLETED = "hub.stream.completed"
+_HUB_STREAM_FAILED = "hub.stream.failed"
 _STREAM_STARTED_DESCRIPTION = "Stream started"
 _STREAM_COMPLETED_DESCRIPTION = "Stream ended"
+_STREAM_FAILED_DESCRIPTION = "Stream failed"
 
-_SUPPORTED_EVENTS = {"stream_lifecycle", "journey_lifecycle", "step_lifecycle"}
+_SUPPORTED_EVENTS = {
+    "stream_lifecycle",
+    "journey_lifecycle",
+    "step_lifecycle",
+    "auth_lifecycle",
+    "access_lifecycle",
+    "validation_lifecycle",
+    "resource_lifecycle",
+    "state_lifecycle",
+    "dependency_lifecycle",
+    "timeout_lifecycle",
+    "internal_lifecycle",
+}
 
 _EVENT_TYPE_MAP: dict[tuple[str, str], str] = {
     ("stream_lifecycle", "started"): _HUB_STREAM_STARTED,
     ("stream_lifecycle", "completed"): _HUB_STREAM_COMPLETED,
+    ("stream_lifecycle", "failed"): _HUB_STREAM_FAILED,
     ("journey_lifecycle", "journey_run_started"): "hub.journey.execution.started",
     ("journey_lifecycle", "journey_run_completed"): "hub.journey.execution.completed",
+    ("journey_lifecycle", "journey_run_failed"): "hub.journey.execution.failed",
     ("step_lifecycle", "started"): "hub.step.execution.started",
     ("step_lifecycle", "completed"): "hub.step.execution.completed",
     ("step_lifecycle", "failed"): "hub.step.execution.failed",
     ("step_lifecycle", "retry"): "hub.step.execution.retry",
+    ("auth_lifecycle", "failed"): "hub.auth.failed",
+    ("access_lifecycle", "denied"): "hub.access.denied",
+    ("validation_lifecycle", "failed"): "hub.validation.failed",
+    ("resource_lifecycle", "not_found"): "hub.resource.not_found",
+    ("state_lifecycle", "conflict"): "hub.state.conflict",
+    ("dependency_lifecycle", "unavailable"): "hub.dependency.unavailable",
+    ("timeout_lifecycle", "failed"): "hub.timeout",
+    ("internal_lifecycle", "failed"): "hub.internal.error",
 }
 
 _DESCRIPTION_MAP: dict[tuple[str, str], str] = {
     ("stream_lifecycle", "started"): _STREAM_STARTED_DESCRIPTION,
     ("stream_lifecycle", "completed"): _STREAM_COMPLETED_DESCRIPTION,
+    ("stream_lifecycle", "failed"): _STREAM_FAILED_DESCRIPTION,
     ("journey_lifecycle", "journey_run_started"): "Journey execution started",
     ("journey_lifecycle", "journey_run_completed"): "Journey execution completed",
+    ("journey_lifecycle", "journey_run_failed"): "Journey execution failed",
     ("step_lifecycle", "started"): "Step execution started",
     ("step_lifecycle", "completed"): "Step execution completed",
     ("step_lifecycle", "failed"): "Step execution failed",
     ("step_lifecycle", "retry"): "Step retry started",
+    ("auth_lifecycle", "failed"): "Authentication failed",
+    ("access_lifecycle", "denied"): "Access denied",
+    ("validation_lifecycle", "failed"): "Validation failed",
+    ("resource_lifecycle", "not_found"): "Resource not found",
+    ("state_lifecycle", "conflict"): "State conflict",
+    ("dependency_lifecycle", "unavailable"): "Dependency unavailable",
+    ("timeout_lifecycle", "failed"): "Operation timed out",
+    ("internal_lifecycle", "failed"): "Internal error",
 }
 
 _SEVERITY_MAP: dict[tuple[str, str], str] = {
     ("stream_lifecycle", "started"): "info",
     ("stream_lifecycle", "completed"): "info",
+    ("stream_lifecycle", "failed"): "error",
     ("journey_lifecycle", "journey_run_started"): "info",
     ("journey_lifecycle", "journey_run_completed"): "info",
+    ("journey_lifecycle", "journey_run_failed"): "error",
     ("step_lifecycle", "started"): "info",
     ("step_lifecycle", "completed"): "info",
     ("step_lifecycle", "failed"): "error",
     ("step_lifecycle", "retry"): "warning",
+    ("auth_lifecycle", "failed"): "error",
+    ("access_lifecycle", "denied"): "error",
+    ("validation_lifecycle", "failed"): "error",
+    ("resource_lifecycle", "not_found"): "error",
+    ("state_lifecycle", "conflict"): "error",
+    ("dependency_lifecycle", "unavailable"): "error",
+    ("timeout_lifecycle", "failed"): "error",
+    ("internal_lifecycle", "failed"): "error",
 }
 
 _STATUS_MAP: dict[str, str] = {
     "started": "started",
     "completed": "completed",
     "failed": "failed",
+    "denied": "failed",
+    "not_found": "failed",
+    "conflict": "failed",
+    "unavailable": "failed",
     "retry": "in_progress",
     "journey_run_started": "started",
     "journey_run_completed": "completed",
+    "journey_run_failed": "failed",
 }
 
 _AUTH_FIELD_KEYS = ("authorization", "access_token", "bearer_token", "token", "jwt", "jwt_token")
 _BEARER_PREFIX = "bearer "
 _CT_EVENTS_ENABLED_ENV = "CT_EVENTS_ENABLED"
+_NEW_ERROR_EVENT_NAMES = {
+    "auth_lifecycle",
+    "access_lifecycle",
+    "validation_lifecycle",
+    "resource_lifecycle",
+    "state_lifecycle",
+    "dependency_lifecycle",
+    "timeout_lifecycle",
+    "internal_lifecycle",
+}
+
+def _normalize_trace_id(trace_id: str | None) -> str | None:
+    if not isinstance(trace_id, str):
+        return None
+    candidate = trace_id.strip()
+    if not candidate:
+        return None
+    return candidate
+
+
+def _resolve_trace_id(*candidates: str | None) -> str:
+    for candidate in candidates:
+        normalized = _normalize_trace_id(candidate)
+        if normalized:
+            return normalized
+    return str(uuid.uuid4())
 
 
 def _ct_events_enabled() -> bool:
@@ -131,10 +206,10 @@ def _extract_bearer_token_from_sources(sources: list[Mapping[str, Any]]) -> str 
     return None
 
 def extract_trace_id(request: Request) -> str:
-    return (
-        request.headers.get("trace-id")
-        or request.headers.get("x-trace-id")
-        or str(uuid.uuid4())
+    return _resolve_trace_id(
+        request.headers.get("trace_id"),
+        request.headers.get("trace-id"),
+        request.headers.get("x-trace-id"),
     )
 
 def extract_bearer_token(request: Request) -> str | None:
@@ -171,10 +246,11 @@ def _extract_trace_id_from_event(event: Mapping[str, Any]) -> str | None:
     data = event.get("data") if isinstance(event.get("data"), Mapping) else {}
     for parent_source in (event, data):
         for source in _iter_mapping_with_metadata(parent_source):
-            for key in ("trace_id", "trace-id", "x-trace-id"):
+            for key in ("trace_id",):
                 value = source.get(key)
-                if isinstance(value, str) and value.strip():
-                    return value.strip()
+                normalized = _normalize_trace_id(value)
+                if normalized:
+                    return normalized
     return None
 
 
@@ -196,10 +272,11 @@ def _extract_field_from_payload(payload: Mapping[str, Any], field_name: str) -> 
 
 def _extract_trace_id_from_payload(payload: Mapping[str, Any]) -> str | None:
     for source in _iter_mapping_with_metadata(payload):
-        for key in ("trace_id", "trace-id", "x-trace-id"):
+        for key in ("trace_id",):
             value = source.get(key)
-            if isinstance(value, str) and value.strip():
-                return value.strip()
+            normalized = _normalize_trace_id(value)
+            if normalized:
+                return normalized
     return None
 
 
@@ -244,13 +321,14 @@ def _remember_jwt_for_stream(
     chat_id: str | None,
 ) -> None:
     normalized_jwt = jwt_token.strip() if isinstance(jwt_token, str) and jwt_token.strip() else None
+    normalized_trace_id = _normalize_trace_id(trace_id)
     if not normalized_jwt:
         return
     with _JWT_CACHE_LOCK:
         global _DEFAULT_EVENT_JWT
         _DEFAULT_EVENT_JWT = normalized_jwt
-        if isinstance(trace_id, str) and trace_id.strip():
-            _JWT_BY_TRACE[trace_id.strip()] = normalized_jwt
+        if normalized_trace_id:
+            _JWT_BY_TRACE[normalized_trace_id] = normalized_jwt
         if isinstance(session_id, str) and session_id.strip():
             _JWT_BY_SESSION[session_id.strip()] = normalized_jwt
         if isinstance(chat_id, str) and chat_id.strip():
@@ -259,8 +337,9 @@ def _remember_jwt_for_stream(
 
 def _lookup_jwt_for_stream(trace_id: str | None, session_id: str | None, chat_id: str | None) -> str | None:
     with _JWT_CACHE_LOCK:
-        if isinstance(trace_id, str) and trace_id.strip():
-            jwt = _JWT_BY_TRACE.get(trace_id.strip())
+        normalized_trace_id = _normalize_trace_id(trace_id)
+        if normalized_trace_id:
+            jwt = _JWT_BY_TRACE.get(normalized_trace_id)
             if jwt:
                 return jwt
         if isinstance(session_id, str) and session_id.strip():
@@ -345,6 +424,53 @@ def _sanitize_stream_completed_payload(payload: Mapping[str, Any]) -> dict[str, 
         "total_characters": payload.get("total_characters"),
         "total_chunks": payload.get("total_chunks"),
     })
+
+
+def _sanitize_stream_failed_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
+    if not isinstance(payload, Mapping):
+        return {
+            "description": _STREAM_FAILED_DESCRIPTION,
+            "severity": "error",
+        }
+    latency_ms = payload.get("latency_ms")
+    if latency_ms is None:
+        latency_ms = payload.get("total_time_ms")
+    error_message = (
+        payload.get("error")
+        or _extract_field_from_payload(payload, "error")
+        or _extract_field_from_payload(payload, "task_response")
+        or payload.get("message")
+    )
+    return _compact(
+        {
+            "description": payload.get("description") or _STREAM_FAILED_DESCRIPTION,
+            "severity": payload.get("severity") or "error",
+            "model": _extract_field_from_payload(payload, "model"),
+            "error": error_message,
+            "latency_ms": latency_ms,
+            "timestamp": payload.get("timestamp"),
+        }
+    )
+
+
+def _sanitize_journey_failed_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
+    if not isinstance(payload, Mapping):
+        return {
+            "description": "Journey execution failed",
+            "severity": "error",
+        }
+    return _compact(
+        {
+            "description": payload.get("description") or "Journey execution failed",
+            "severity": payload.get("severity") or "error",
+            "journey_id": _extract_field_from_payload(payload, "journey_id"),
+            "steps_completed": payload.get("steps_completed"),
+            "steps_failed": payload.get("steps_failed"),
+            "steps_skipped": payload.get("steps_skipped"),
+            "total_steps": payload.get("total_steps"),
+            "error": payload.get("error") or payload.get("message"),
+        }
+    )
 
 
 def _extract_step_mapping(payload: Mapping[str, Any], key: str) -> Any:
@@ -438,6 +564,22 @@ def _sanitize_step_completed_payload(payload: Mapping[str, Any]) -> dict[str, An
     }
 
 
+def _sanitize_step_failed_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
+    return _compact(
+        {
+            "description": payload.get("description") or "Step execution failed",
+            "severity": payload.get("severity") or "error",
+            "status": payload.get("status") or "failed",
+            "step_id": _extract_step_mapping(payload, "step_id"),
+            "step_number": _extract_step_mapping(payload, "step_number"),
+            "step_name": _extract_step_mapping(payload, "step_name") or _extract_step_mapping(payload, "name"),
+            "agent_id": _extract_step_mapping(payload, "agent_id") or _extract_step_mapping(payload, "matched_agent_id"),
+            "error": _extract_step_mapping(payload, "error") or payload.get("error") or payload.get("message"),
+            "duration_ms": _extract_step_mapping(payload, "duration_ms"),
+        }
+    )
+
+
 def set_event_jwt_token(jwt_token: str | None) -> ContextToken:
     normalized_jwt = jwt_token.strip() if isinstance(jwt_token, str) and jwt_token.strip() else None
     _remember_jwt_for_stream(normalized_jwt, get_event_trace_id(), get_event_session_id(), get_event_chat_id())
@@ -477,7 +619,7 @@ def get_event_chat_id() -> str | None:
 
 
 def set_event_trace_id(trace_id: str | None) -> ContextToken:
-    return _EVENT_TRACE_ID.set(trace_id)
+    return _EVENT_TRACE_ID.set(_normalize_trace_id(trace_id))
 
 
 def reset_event_trace_id(token: ContextToken) -> None:
@@ -503,9 +645,41 @@ def _compact(data: Mapping[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in data.items() if v is not None}
 
 
+def _is_failed_flag(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value is False
+    if isinstance(value, str):
+        return value.strip().lower() in {"failed", "error", "false", "0"}
+    return False
+
+
+def _resolve_event_key(event_name: str, event_status: str, event: Mapping[str, Any]) -> tuple[str, str]:
+    """Resolve event key, deriving failed stream/journey variants from payload state."""
+    status = event_status.lower()
+    data = event.get("data") if isinstance(event.get("data"), Mapping) else {}
+
+    if event_name == "journey_lifecycle" and status == "journey_run_completed":
+        run_status = data.get("status")
+        if isinstance(run_status, str) and run_status.strip().lower() == "failed":
+            return (event_name, "journey_run_failed")
+
+    if event_name == "stream_lifecycle" and status == "completed":
+        is_task_complete = data.get("is_task_complete") if isinstance(data, Mapping) else None
+        if is_task_complete is None:
+            is_task_complete = event.get("is_task_complete")
+        if _is_failed_flag(is_task_complete):
+            return (event_name, "failed")
+
+    return (event_name, status)
+
+
 def _canonical_status(event_name: str, status: str) -> str:
     if event_name == "journey_lifecycle":
-        return {"journey_run_started": "started", "journey_run_completed": "completed"}.get(status.lower(), status.lower())
+        return {
+            "journey_run_started": "started",
+            "journey_run_completed": "completed",
+            "journey_run_failed": "failed",
+        }.get(status.lower(), status.lower())
     return status.lower()
 
 
@@ -521,18 +695,121 @@ def _build_event_payload(*, description: str, severity: str, **fields: Any) -> d
     return _compact({"description": description, "severity": severity, **fields})
 
 
+def _build_error_event(
+    *,
+    event_name: str,
+    event_status: str,
+    error_name: str,
+    error_message: str,
+    trace_id: str | None = None,
+    details: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    event_key = (event_name, event_status.lower())
+    event_message = _DESCRIPTION_MAP.get(event_key, f"{event_name}:{event_status}")
+    detail_fields = dict(details or {})
+    payload = _compact(
+        {
+            "error": error_name,
+            "error_message": error_message,
+            **detail_fields,
+        }
+    )
+    return {
+        "type": "event",
+        "eventName": event_name,
+        "eventStatus": event_status,
+        "eventMessage": event_message,
+        "trace_id": trace_id,
+        "data": payload,
+    }
+
+
+def emit_http_error_event(
+    *,
+    status_code: int,
+    error_name: str,
+    error_message: str,
+    trace_id: str | None = None,
+    endpoint: str | None = None,
+    method: str | None = None,
+    **extra_fields: Any,
+) -> None:
+    """Emit a specific hub error event derived from HTTP status code."""
+    if status_code == 401:
+        event_name, event_status = "auth_lifecycle", "failed"
+    elif status_code == 403:
+        event_name, event_status = "access_lifecycle", "denied"
+    elif status_code == 400:
+        event_name, event_status = "validation_lifecycle", "failed"
+    elif status_code == 404:
+        event_name, event_status = "resource_lifecycle", "not_found"
+    elif status_code == 409:
+        event_name, event_status = "state_lifecycle", "conflict"
+    elif status_code == 503:
+        event_name, event_status = "dependency_lifecycle", "unavailable"
+    elif status_code in (408, 504):
+        event_name, event_status = "timeout_lifecycle", "failed"
+    else:
+        event_name, event_status = "internal_lifecycle", "failed"
+
+    emit_control_team_event(
+        _build_error_event(
+            event_name=event_name,
+            event_status=event_status,
+            error_name=error_name,
+            error_message=error_message,
+            trace_id=trace_id,
+            details={
+                "http_status": status_code,
+                "endpoint": endpoint,
+                "method": method,
+                **extra_fields,
+            },
+        )
+    )
+
+
+def emit_internal_error_event(
+    *,
+    error_name: str,
+    error_message: str,
+    trace_id: str | None = None,
+    endpoint: str | None = None,
+    method: str | None = None,
+    **extra_fields: Any,
+) -> None:
+    emit_control_team_event(
+        _build_error_event(
+            event_name="internal_lifecycle",
+            event_status="failed",
+            error_name=error_name,
+            error_message=error_message,
+            trace_id=trace_id,
+            details={
+                "http_status": 500,
+                "endpoint": endpoint,
+                "method": method,
+                **extra_fields,
+            },
+        )
+    )
+
+
 def build_event_context(
     *,
     trace_id: str | None = None,
     actor_type: str = "system",
     status: str = "success",
     jwt_token: str | None = None,
+    schema_version: str = "v1.0.0",
 ) -> EventContext:
     if jwt_token is None:
         jwt_token = _EVENT_JWT_TOKEN.get() or _lookup_jwt_for_stream(trace_id, get_event_session_id(), get_event_chat_id())
     if trace_id is None:
         trace_id = _EVENT_TRACE_ID.get()
+    trace_id = _resolve_trace_id(trace_id)
     return EventContext(
+        schema_version=schema_version,
         trace_id=trace_id,
         actor_type=actor_type,
         status=status,
@@ -584,7 +861,7 @@ async def _emit_hub_lifecycle_event(
 
     session_id = _extract_session_id_from_payload(payload) or get_event_session_id()
     chat_id = _extract_field_from_payload(payload, "chat_id") or get_event_chat_id()
-    trace_id = _EVENT_TRACE_ID.get() or _extract_trace_id_from_payload(payload) or str(uuid.uuid4())
+    trace_id = _resolve_trace_id(_EVENT_TRACE_ID.get(), _extract_trace_id_from_payload(payload))
     jwt_token = (
         _EVENT_JWT_TOKEN.get()
         or _extract_bearer_token_from_payload(payload)
@@ -862,22 +1139,34 @@ async def emit_step_execution_retry_event(
     )
 
 
-def _build_context_from_canvas_event(event: Mapping[str, Any]) -> EventContext:
+def _build_context_from_canvas_event(
+    event: Mapping[str, Any],
+    *,
+    resolved_status: str | None = None,
+    resolved_event_name: str | None = None,
+) -> EventContext:
     event_name = str(event.get("eventName", ""))
     event_status = str(event.get("eventStatus") or event.get("status") or "")
     event_trace_id = _extract_trace_id_from_event(event)
     event_session_id = _extract_session_id_from_event(event)
     event_chat_id = _extract_field_from_event(event, "chat_id")
-    trace_id = event_trace_id or _EVENT_TRACE_ID.get() or str(uuid.uuid4())
+    trace_id = _resolve_trace_id(event_trace_id, _EVENT_TRACE_ID.get())
     jwt = (
         _extract_bearer_token_from_event(event)
         or _EVENT_JWT_TOKEN.get()
         or _lookup_jwt_for_stream(trace_id, event_session_id, event_chat_id)
     )
+    status_key = (resolved_status or event_status).lower()
+    resolved_name = resolved_event_name or event_name
+    workflow_id = None
+    if resolved_name in {"stream_lifecycle", "journey_lifecycle"} and status_key == "failed":
+        workflow_id = _extract_field_from_event(event, "workflow_id")
     return EventContext(
+        schema_version="v1.0.0",
         trace_id=trace_id,
         actor_type="agent" if event_name == "step_lifecycle" else "system",
-        status=_STATUS_MAP.get(event_status.lower(), "started"),
+        status=_STATUS_MAP.get(status_key, "started"),
+        workflow_id=workflow_id,
         source="integration-hub",
         jwt_token=jwt,
     )
@@ -888,27 +1177,42 @@ def build_control_team_payload(event: Mapping[str, Any]) -> dict[str, Any] | Non
     if event_name not in _SUPPORTED_EVENTS:
         return None
     event_status = str(event.get("eventStatus") or event.get("status") or "")
-    key = (event_name, event_status.lower())
+    key = _resolve_event_key(event_name, event_status, event)
     if key not in _EVENT_TYPE_MAP:
         return None
     payload: dict[str, Any] = {}
     if isinstance(event.get("data"), Mapping):
         payload.update(event["data"])
     for k, v in event.items():
-        if k not in {"type", "eventName", "eventStatus", "eventMessage", "data"}:
+        if k not in {"type", "eventName", "eventStatus", "eventMessage", "data", "trace_id"}:
             payload.setdefault(k, v)
     for identity_field in ("tenant_id", "user_id", "region", "session_id"):
         payload.pop(identity_field, None)
+    resolved_status = key[1].lower()
     built_payload = _compact(_strip_auth_fields({
         "description": _DESCRIPTION_MAP.get(key, event_name),
         "severity": _SEVERITY_MAP.get(key, "info"),
-        "status": _STATUS_MAP.get(event_status.lower(), "started"),
+        "status": _STATUS_MAP.get(resolved_status, "started"),
         **payload,
     }))
 
+    if event_name in _NEW_ERROR_EVENT_NAMES:
+        built_payload.pop("status", None)
+        built_payload.pop("trace_id", None)
+        built_payload.pop("component", None)
+
+    if key in {("stream_lifecycle", "failed"), ("journey_lifecycle", "journey_run_failed")}:
+        built_payload.pop("status", None)
+
+    if key == ("stream_lifecycle", "failed"):
+        return _sanitize_stream_failed_payload(built_payload)
+
+    if key == ("journey_lifecycle", "journey_run_failed"):
+        return _sanitize_journey_failed_payload(built_payload)
+
     if _EVENT_TYPE_MAP.get(key) == _HUB_STREAM_STARTED:
         stream_started_payload = _sanitize_stream_started_payload(built_payload)
-        stream_started_payload.setdefault("status", _STATUS_MAP.get(event_status.lower(), "started"))
+        stream_started_payload.setdefault("status", _STATUS_MAP.get(resolved_status, "started"))
         return stream_started_payload
 
     if _EVENT_TYPE_MAP.get(key) == _HUB_STREAM_COMPLETED:
@@ -920,12 +1224,16 @@ def build_control_team_payload(event: Mapping[str, Any]) -> dict[str, Any] | Non
     if event_name == "step_lifecycle" and event_status.lower() == "completed":
         return _sanitize_step_completed_payload(built_payload)
 
+    if event_name == "step_lifecycle" and event_status.lower() == "failed":
+        return _sanitize_step_failed_payload(built_payload)
+
     return built_payload
 
 
 async def _emit_from_canvas_event_async(event: Mapping[str, Any]) -> None:
     event_name = str(event.get("eventName", ""))
     event_status = str(event.get("eventStatus") or event.get("status") or "")
+    resolved_key = _resolve_event_key(event_name, event_status, event)
     event_trace_id = _extract_trace_id_from_event(event)
     event_jwt = _extract_bearer_token_from_event(event)
     event_session_id = _extract_session_id_from_event(event)
@@ -942,13 +1250,18 @@ async def _emit_from_canvas_event_async(event: Mapping[str, Any]) -> None:
     if event_chat_id:
         set_event_chat_id(event_chat_id)
 
-    context = _build_context_from_canvas_event(event)
+    context = _build_context_from_canvas_event(
+        event,
+        resolved_status=resolved_key[1],
+        resolved_event_name=resolved_key[0],
+    )
+    set_event_trace_id(context.trace_id)
     payload = build_control_team_payload(event)
     if payload is None:
         return
     trace_id = context.trace_id
     try:
-        mapped_event_type = _get_kafka_event_type(event_name, event_status)
+        mapped_event_type = _get_kafka_event_type(resolved_key[0], resolved_key[1])
         logger.debug(
             "Emitting event from canvas event: event_type=%s context=%s payload=%s",
             mapped_event_type,
