@@ -15,9 +15,13 @@ else
 	if [ "${RUN_DB_SEEDS_ON_STARTUP:-true}" = "true" ]; then
 		echo "Running DB seed scripts..."
 		if [ "${RUN_DB_SEEDS_FORCE:-false}" = "true" ]; then
-			python -m src.reinvention_ai_integration_hub.db.seeds.runner --force
+			if ! python -m src.reinvention_ai_integration_hub.db.seeds.runner --force; then
+				echo "WARNING: DB seed scripts failed; continuing startup."
+			fi
 		else
-			python -m src.reinvention_ai_integration_hub.db.seeds.runner
+			if ! python -m src.reinvention_ai_integration_hub.db.seeds.runner; then
+				echo "WARNING: DB seed scripts failed; continuing startup."
+			fi
 		fi
 	else
 		echo "RUN_DB_SEEDS_ON_STARTUP=false; skipping DB seed scripts."
