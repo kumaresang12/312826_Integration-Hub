@@ -48,8 +48,6 @@ EXPOSE 8000
 # Set environment variables (override in production as needed)
 ENV PYTHONUNBUFFERED=1
 ENV RUN_ALEMBIC_ON_STARTUP=false
-ENV RUN_DB_SEEDS_ON_STARTUP=true
-ENV RUN_DB_SEEDS_FORCE=false
 
 ENTRYPOINT ["/entrypoint.sh"]
 CMD ["uvicorn", "src.reinvention_ai_integration_hub.app:app", "--host", "0.0.0.0", "--port", "8000"]

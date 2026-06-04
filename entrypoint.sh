@@ -8,24 +8,9 @@ if [ "${MOCK_CONFIG:-false}" = "true" ]; then
 	echo "MOCK_CONFIG=true; skipping Alembic migrations."
 else
 	# Only apply existing migrations at runtime.
-	# Autogenerating revisions in app pods is unsafe with multiple replicas.
+	# Includes one-time schema/data migrations tracked by Alembic revision history.
 	echo "Running Alembic migrations (upgrade head)..."
 	alembic upgrade head
-
-	if [ "${RUN_DB_SEEDS_ON_STARTUP:-true}" = "true" ]; then
-		echo "Running DB seed scripts..."
-		if [ "${RUN_DB_SEEDS_FORCE:-false}" = "true" ]; then
-			if ! python -m src.reinvention_ai_integration_hub.db.seeds.runner --force; then
-				echo "WARNING: DB seed scripts failed; continuing startup."
-			fi
-		else
-			if ! python -m src.reinvention_ai_integration_hub.db.seeds.runner; then
-				echo "WARNING: DB seed scripts failed; continuing startup."
-			fi
-		fi
-	else
-		echo "RUN_DB_SEEDS_ON_STARTUP=false; skipping DB seed scripts."
-	fi
 fi
 
 exec "$@"
