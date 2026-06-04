@@ -990,6 +990,103 @@ def _force_unbuffered_stdout() -> None:
     os.environ.setdefault("PYTHONUNBUFFERED", "1")
 
 
+def _preload_libmagic() -> None:
+    """Short-circuit ``ctypes.util.find_library`` so ``python-magic`` does not hang.
+
+    Why the patch?
+    ==============
+
+    On Windows + Python 3.14, ``magic.loader.load_lib()`` calls
+    ``ctypes.util.find_library('magic')`` and four other prefix
+    variants. Each call shells out / scans ``%PATH%`` and is
+    pathologically slow (observed >180s wall time, effectively a hang)
+    on this combo, blocking the entire ``unstructured`` → ``cognee``
+    import chain right after the ``auth posture`` log line.
+
+    Crucially, ``magic/__init__.py`` calls ``loader.load_lib()`` at
+    module top level, so any monkey-patch of ``magic.loader.load_lib``
+    has to be installed *before* the first ``import magic`` runs —
+    and we can't safely ``import magic.loader`` ourselves because
+    that triggers ``magic/__init__.py`` (the very thing that hangs).
+
+    How the patch works
+    ===================
+
+    We intercept ``ctypes.util.find_library`` itself: when called with
+    any ``magic``-related name, return the absolute path to the
+    bundled ``libmagic.dll`` that ``python-magic-bin`` ships at
+    ``site-packages/magic/libmagic/libmagic.dll``. For every other
+    name we delegate to the original.
+
+    Result: when ``magic/__init__.py`` later runs and ``load_lib``
+    yields ``find_library('magic')`` as the first candidate, it gets
+    the absolute path immediately, ``ctypes.CDLL(...)`` succeeds, and
+    no other slow ``find_library`` calls run.
+
+    Idempotent: marker attribute on the patched function prevents
+    double-wrapping. No-op on non-Windows or when the bundled DLL is
+    absent (caller can fall back to the system libmagic or skip
+    unstructured loader entirely).
+    """
+    if sys.platform not in ("win32", "cygwin"):
+        return
+
+    # Locate the bundled DLL without importing ``magic`` (that import
+    # is what hangs). ``python-magic-bin`` always lays it out at
+    # ``<site-packages>/magic/libmagic/libmagic.dll``.
+    import sysconfig  # noqa: WPS433
+
+    site_packages = sysconfig.get_paths().get("purelib")
+    if not site_packages:
+        return
+    bundled_dll = Path(site_packages) / "magic" / "libmagic" / "libmagic.dll"
+    if not bundled_dll.is_file():
+        print(
+            f"[run_upstream_cognee] libmagic bundled DLL not found at "
+            f"{bundled_dll} — skipping preload (python-magic may hang)",
+            file=sys.stderr,
+        )
+        return
+
+    # ``add_dll_directory`` ensures any sibling DLLs the magic library
+    # depends on (zlib, regex) are also resolvable when CDLL loads it.
+    try:
+        os.add_dll_directory(str(bundled_dll.parent))  # type: ignore[attr-defined]
+    except (AttributeError, OSError):
+        pass
+
+    # libmagic needs its compiled definitions file. python-magic-bin ships
+    # ``magic.mgc`` next to the DLL; point libmagic at it explicitly so it
+    # doesn't fall back to default Unix paths that don't exist on Windows.
+    mgc_file = bundled_dll.parent / "magic.mgc"
+    if mgc_file.is_file():
+        os.environ.setdefault("MAGIC", str(mgc_file))
+
+    import ctypes.util as _ctypes_util  # noqa: WPS433
+
+    if getattr(_ctypes_util.find_library, "_libmagic_shortcut", False):
+        return
+
+    _original_find_library = _ctypes_util.find_library
+    _magic_names = {
+        "magic", "libmagic", "magic1", "libmagic-1",
+        "cygmagic-1", "msys-magic-1",
+    }
+    _bundled_path = str(bundled_dll)
+
+    def _patched_find_library(name: str) -> Any:
+        if name and name.lower() in _magic_names:
+            return _bundled_path
+        return _original_find_library(name)
+
+    _patched_find_library._libmagic_shortcut = True  # type: ignore[attr-defined]
+    _ctypes_util.find_library = _patched_find_library
+    print(
+        f"[run_upstream_cognee] short-circuited ctypes.util.find_library for "
+        f"libmagic → {bundled_dll} (avoids slow %PATH% scan on Windows + Py3.14)"
+    )
+
+
 def main() -> None:
     # Order matters: .env first → os.environ correct → storage paths
     # resolve to the configured locations, not the defaults. Alembic
@@ -999,6 +1096,7 @@ def main() -> None:
     _force_unbuffered_stdout()
     _load_upstream_env()
     _ensure_storage_directories()
+    _preload_libmagic()
     _apply_lifespan_tracing_patch()
     _apply_alembic_acl_migration_patch()
     _apply_sqlite_concurrency_patch()

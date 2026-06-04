@@ -29,6 +29,9 @@ class Settings:
     port: int = _int("EM_PORT", 8095)
     log_level: str = os.getenv("EM_LOG_LEVEL", "INFO")
 
+    # Pluggable memory backend — see server/backends/__init__.py registry
+    memory_backend: str = os.getenv("EM_MEMORY_BACKEND", "cognee")
+
     # Local metadata store (Postgres — same instance + DB as upstream Cognee).
     # We live inside cognee_db but in a DEDICATED schema (default: em) so we
     # never collide with Cognee's tables or Alembic migrations.
@@ -49,6 +52,8 @@ class Settings:
     # Upstream paths
     upstream_add_path: str = os.getenv("COGNEE_UPSTREAM_ADD_PATH", "/api/v1/add")
     upstream_cognify_path: str = os.getenv("COGNEE_UPSTREAM_COGNIFY_PATH", "/api/v1/cognify")
+    upstream_improve_path: str = os.getenv("COGNEE_UPSTREAM_IMPROVE_PATH", "/api/v1/improve")
+    run_improve_after_cognify: bool = os.getenv("EM_RUN_IMPROVE_AFTER_COGNIFY", "true").lower() == "true"
     upstream_datasets_path: str = os.getenv("COGNEE_UPSTREAM_DATASETS_PATH", "/api/v1/datasets")
     upstream_visualize_path: str = os.getenv("COGNEE_UPSTREAM_VISUALIZE_PATH", "/api/v1/visualize")
     upstream_delete_dataset_path: str = os.getenv(
@@ -82,6 +87,13 @@ class Settings:
     uvicorn_workers: int = _int("EM_UVICORN_WORKERS", 1)
     uvicorn_keep_alive: int = _int("EM_UVICORN_KEEP_ALIVE", 120)
     anyio_threads: int = _int("EM_ANYIO_THREADS", 64)
+
+    # App-level rate limiting (sliding-window per client IP) + global concurrency cap.
+    # Set rate_limit_enabled=false to disable entirely.
+    rate_limit_enabled: bool = os.getenv("EM_RATE_LIMIT_ENABLED", "true").lower() == "true"
+    rate_limit_per_minute: int = _int("EM_RATE_LIMIT_PER_MINUTE", 120)
+    rate_limit_max_concurrent: int = _int("EM_RATE_LIMIT_MAX_CONCURRENT", 32)
+    rate_limit_retry_after_seconds: int = _int("EM_RATE_LIMIT_RETRY_AFTER_SECONDS", 30)
 
 
 settings = Settings()

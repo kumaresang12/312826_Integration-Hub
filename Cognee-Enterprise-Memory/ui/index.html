@@ -146,6 +146,103 @@
     .view.active { display: flex; }
 
     /* ════════════════════════════════════════════════
+       Datasets view (tile grid overview)
+       ════════════════════════════════════════════════ */
+    #view-datasets {
+      flex-direction: column;
+      overflow: auto;
+      padding: 18px 28px 40px;
+      background: var(--bg);
+    }
+    .ds-header {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 4px 0 14px;
+    }
+    .ds-sub { color: var(--muted); font-size: 13px; }
+    .ds-new {
+      background: linear-gradient(135deg, #6ee7b7, #34d399);
+      color: #0b1220; font-weight: 600; border: 0;
+      padding: 8px 14px; border-radius: 8px; cursor: pointer;
+    }
+    .ds-toolbar {
+      display: flex; gap: 14px; align-items: center;
+      padding: 10px 14px; background: var(--panel);
+      border: 1px solid var(--border); border-radius: 10px;
+      margin-bottom: 18px;
+    }
+    .ds-search { flex: 1; display: flex; align-items: center; gap: 8px; }
+    .ds-search-ico { color: var(--muted); }
+    .ds-search input {
+      flex: 1; background: transparent; border: 0; outline: none;
+      color: var(--text); font-size: 13px; padding: 6px 0;
+    }
+    .ds-filter { display: flex; align-items: center; gap: 8px; }
+    .ds-filter label { color: var(--muted); font-size: 12px; }
+    .ds-filter select {
+      background: var(--panel-2, var(--panel)); color: var(--text);
+      border: 1px solid var(--border); border-radius: 6px;
+      padding: 5px 8px; font-size: 12px;
+    }
+    .ds-section-label {
+      color: var(--muted); font-size: 11px; letter-spacing: .12em;
+      margin: 6px 4px 12px;
+    }
+    .ds-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+      gap: 18px;
+    }
+    .ds-card {
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 12px; padding: 14px 16px 16px;
+      cursor: pointer; transition: transform .12s ease, border-color .12s;
+      display: flex; flex-direction: column; gap: 10px;
+    }
+    .ds-card:hover { transform: translateY(-2px); border-color: #38bdf8; }
+    .ds-card-top {
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .ds-icon {
+      width: 28px; height: 28px; border-radius: 7px;
+      display: inline-flex; align-items: center; justify-content: center;
+      font-size: 14px; color: #fff;
+    }
+    .ds-icon.c0 { background: #f59e0b; }
+    .ds-icon.c1 { background: #a78bfa; }
+    .ds-icon.c2 { background: #38bdf8; }
+    .ds-icon.c3 { background: #f43f5e; }
+    .ds-icon.c4 { background: #34d399; }
+    .ds-icon.c5 { background: #fb923c; }
+    .ds-icon.c6 { background: #818cf8; }
+    .ds-icon.c7 { background: #ec4899; }
+    .ds-card-right { display: flex; align-items: center; gap: 8px; }
+    .ds-status {
+      display: inline-flex; align-items: center; gap: 6px;
+      font-size: 12px; color: var(--text);
+    }
+    .ds-status .dot { width: 7px; height: 7px; border-radius: 50%; }
+    .ds-status.active .dot { background: #34d399; }
+    .ds-status.review .dot { background: #f59e0b; }
+    .ds-status.pending .dot { background: #64748b; }
+    .ds-status.failed .dot { background: #f43f5e; }
+    .ds-gear { color: var(--muted); cursor: pointer; }
+    .ds-name { font-size: 15px; font-weight: 600; color: var(--text); }
+    .ds-docs { color: var(--muted); font-size: 12px; margin-top: -4px; }
+    .ds-bar {
+      height: 6px; background: var(--border); border-radius: 999px;
+      overflow: hidden; margin-top: 6px;
+    }
+    .ds-bar > span {
+      display: block; height: 100%; border-radius: 999px;
+      background: linear-gradient(90deg, #34d399, #10b981);
+    }
+    .ds-bar.warn > span { background: linear-gradient(90deg, #fbbf24, #f59e0b); }
+    .ds-bar.danger > span { background: linear-gradient(90deg, #fb7185, #f43f5e); }
+    .ds-trust {
+      font-size: 12px; color: var(--text); margin-top: 6px;
+    }
+
+    /* ════════════════════════════════════════════════
        Collections view (form per attached spec image)
        ════════════════════════════════════════════════ */
     #view-collections {
@@ -457,6 +554,31 @@
        ════════════════════════════════════════════════ */
     #view-graph { flex-direction: row; }
 
+    /* ── Traces tab ── */
+    #view-traces { flex-direction: column; padding: 16px 20px; overflow: hidden; }
+    .traces-toolbar { display:flex; align-items:center; gap:14px; margin-bottom:10px; flex-shrink:0; }
+    .traces-toolbar .meta { color: var(--text-dim); font-size: 12px; margin-left:auto; }
+    .traces-body { display:flex; gap:14px; flex:1; min-height:0; }
+    .traces-table-wrap { flex:1; min-width:0; overflow:auto; border:1px solid var(--border); border-radius:6px; background:var(--surface); }
+    table.traces { width:100%; border-collapse:collapse; font-size:12px; font-family: ui-monospace, Menlo, Consolas, monospace; }
+    table.traces th, table.traces td { padding:6px 10px; text-align:left; border-bottom:1px solid var(--border); white-space:nowrap; }
+    table.traces th { position:sticky; top:0; background:var(--surface-2, var(--surface)); color:var(--text-dim); font-weight:600; }
+    table.traces tbody tr { cursor:pointer; }
+    table.traces tbody tr:hover { background: var(--hover, rgba(127,127,127,0.08)); }
+    table.traces tbody tr.selected { background: var(--accent-soft, rgba(80,140,255,0.18)); }
+    .trace-kind { display:inline-block; padding:1px 6px; border-radius:3px; font-size:10px; font-weight:600; text-transform:uppercase; }
+    .trace-kind.server   { background:#2d6cdf; color:#fff; }
+    .trace-kind.upstream { background:#a0631c; color:#fff; }
+    .trace-status.s2 { color:#3aa657; }
+    .trace-status.s3 { color:#c89b2c; }
+    .trace-status.s4 { color:#d8533a; }
+    .trace-status.s5 { color:#d8533a; font-weight:600; }
+    .trace-detail { flex: 0 0 460px; overflow:auto; border:1px solid var(--border); border-radius:6px; background:var(--surface); padding:12px 14px; font-size:12px; }
+    .trace-detail h4 { margin: 4px 0 6px; font-size:11px; color:var(--text-dim); text-transform:uppercase; letter-spacing:0.5px; }
+    .trace-detail pre { background: var(--bg); padding:8px 10px; border-radius:4px; max-height:240px; overflow:auto; white-space:pre-wrap; word-break:break-word; font-family: ui-monospace, Menlo, Consolas, monospace; font-size:11.5px; }
+    .trace-detail .kv { margin: 2px 0; }
+    .trace-detail .kv b { color: var(--text-dim); font-weight:600; }
+
     /* Sidebar */
     #kg-sidebar {
       width: var(--sidebar-w);
@@ -659,7 +781,9 @@
   <div id="topbar">
     <div class="brand"><span class="icon">⬡</span> Cognee Enterprise Memory</div>
     <div class="tab active" data-view="collections">📚 Collections</div>
+    <div class="tab" data-view="datasets">🗂 Datasets</div>
     <div class="tab" data-view="graph">⊕ Knowledge Graph</div>
+    <div class="tab" data-view="traces">🔍 Traces</div>
     <div class="spacer"></div>
     <button id="theme-toggle" title="Toggle dark / light theme">🌙</button>
     <span id="upstream-status"><span class="dot"></span><span class="text">checking…</span></span>
@@ -769,6 +893,30 @@
   </div>
 
   <!-- ═══════════════════════════════════════════════════════════════
+       VIEW 1.5 — DATASETS (tile grid overview)
+       ═══════════════════════════════════════════════════════════════ -->
+  <div id="view-datasets" class="view">
+    <div class="ds-header">
+      <div>
+        <div class="ds-sub">Manage collections and their settings</div>
+      </div>
+      <button class="btn primary ds-new" id="ds-btn-new">+ New Collection</button>
+    </div>
+    <div class="ds-toolbar">
+      <div class="ds-search">
+        <span class="ds-search-ico">🔍</span>
+        <input id="ds-search" type="text" placeholder="Search — semantic, keyword, or hybrid…" />
+      </div>
+      <div class="ds-filter">
+        <label>Domain</label>
+        <select id="ds-domain"><option value="">All</option></select>
+      </div>
+    </div>
+    <div class="ds-section-label" id="ds-count-label">COLLECTIONS (0)</div>
+    <div id="ds-grid" class="ds-grid"></div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════
        VIEW 2 — KNOWLEDGE GRAPH (D3 force-directed)
        ═══════════════════════════════════════════════════════════════ -->
   <div id="view-graph" class="view">
@@ -873,6 +1021,31 @@
 
   <div id="toast"></div>
 
+  <!-- ══════════════════════════════════════════════════════════════
+       VIEW 3 — TRACES (API observability)
+       ════════════════════════════════════════════════════════════ -->
+  <div id="view-traces" class="view">
+    <div class="traces-toolbar">
+      <label><input type="checkbox" id="tr-autorefresh" checked /> Auto-refresh (2s)</label>
+      <button class="btn" id="tr-refresh">Refresh now</button>
+      <button class="btn" id="tr-clear">Clear</button>
+      <span class="meta" id="tr-meta">0 traces</span>
+    </div>
+    <div class="traces-body">
+      <div class="traces-table-wrap">
+        <table class="traces">
+          <thead><tr>
+            <th>Time</th><th>Kind</th><th>Method</th><th>Path</th><th>Status</th><th>ms</th>
+          </tr></thead>
+          <tbody id="tr-tbody"></tbody>
+        </table>
+      </div>
+      <div class="trace-detail" id="tr-detail">
+        <div style="color:var(--text-dim)">Select a trace to inspect request / response.</div>
+      </div>
+    </div>
+  </div>
+
   <!-- D3 -->
   <script src="https://d3js.org/d3.v7.min.js"></script>
 
@@ -953,6 +1126,12 @@ document.querySelectorAll(".tab").forEach(t => {
     if (t.dataset.view === "graph") {
       populateGraphDatasetDropdown();
       resizeCanvas();
+    }
+    if (t.dataset.view === "traces") {
+      refreshTraces();
+    }
+    if (t.dataset.view === "datasets") {
+      loadDatasets();
     }
   });
 });
@@ -1143,14 +1322,113 @@ $("btn-create").addEventListener("click", async () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
-    toast(`Collection "${created.name}" created`, "success");
+    toast(`Collection "${created.name}" created (${created.id})`, "success");
     await loadCollections();
-    selectCollection(created.name);
+    selectCollection(created.id);
   } catch (err) {
     toast(err.message, "error");
     $("btn-create").disabled = false;
     $("btn-create").textContent = "Create Collection";
   }
+});
+
+// ═══════════════════════════════════════════════════════════════════
+// DATASETS TILE VIEW
+// ═══════════════════════════════════════════════════════════════════
+let _datasets = [];
+
+async function loadDatasets() {
+  const grid = $("ds-grid");
+  grid.innerHTML = '<div style="color:var(--muted); font-size:12px;">Loading…</div>';
+  try {
+    _datasets = await api("/api/v1/datasets");
+  } catch (err) {
+    grid.innerHTML = `<div style="color:var(--danger); font-size:12px;">Failed to load: ${escapeHtml(err.message)}</div>`;
+    return;
+  }
+  populateDomainFilter(_datasets);
+  renderDatasets();
+}
+
+function populateDomainFilter(items) {
+  const sel = $("ds-domain");
+  const cur = sel.value;
+  const domains = new Set();
+  items.forEach(d => (d.document_types || []).forEach(x => domains.add(x)));
+  sel.innerHTML = '<option value="">All</option>' +
+    [...domains].sort().map(d => `<option value="${escapeAttr(d)}">${escapeHtml(d)}</option>`).join("");
+  sel.value = cur;
+}
+
+function renderDatasets() {
+  const grid = $("ds-grid");
+  const q = ($("ds-search").value || "").trim().toLowerCase();
+  const domain = $("ds-domain").value;
+  const items = _datasets.filter(d => {
+    if (q) {
+      const hay = `${d.name} ${d.description || ""}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    if (domain && !(d.document_types || []).includes(domain)) return false;
+    return true;
+  });
+  $("ds-count-label").textContent = `COLLECTIONS (${items.length})`;
+  if (!items.length) {
+    grid.innerHTML = '<div style="color:var(--muted); font-size:12px;">No collections match the current filters.</div>';
+    return;
+  }
+  grid.innerHTML = items.map(renderDatasetCard).join("");
+  grid.querySelectorAll(".ds-card").forEach(el => {
+    el.addEventListener("click", (e) => {
+      if (e.target.classList.contains("ds-gear")) return;
+      const id = el.dataset.id;
+      document.querySelector('.tab[data-view="collections"]').click();
+      selectCollection(id);
+    });
+  });
+}
+
+function renderDatasetCard(d) {
+  const stats = d.stats || {};
+  const docs = stats.documents || 0;
+  const trust = Number.isFinite(d.trust) ? d.trust : 0;
+  const health = d.health || "pending";
+  const bar = trust >= 80 ? "" : trust >= 60 ? "warn" : "danger";
+  const idx = Math.abs(_hash32(d.name || "")) % 8;
+  const label = health.charAt(0).toUpperCase() + health.slice(1);
+  return `
+    <div class="ds-card" data-id="${escapeAttr(d.id || "")}">
+      <div class="ds-card-top">
+        <div class="ds-icon c${idx}">▤</div>
+        <div class="ds-card-right">
+          <span class="ds-status ${health}"><span class="dot"></span>${label}</span>
+          <span class="ds-gear" title="Settings">⚙</span>
+        </div>
+      </div>
+      <div>
+        <div class="ds-name">${escapeHtml(d.name)}</div>
+        <div class="ds-docs">${docs.toLocaleString()} docs</div>
+      </div>
+      <div>
+        <div class="ds-bar ${bar}"><span style="width:${trust}%"></span></div>
+        <div class="ds-trust">Trust ${trust}%</div>
+      </div>
+    </div>`;
+}
+
+function _hash32(s) {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = (h * 16777619) >>> 0; }
+  return h | 0;
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  const s = $("ds-search"); if (s) s.addEventListener("input", renderDatasets);
+  const d = $("ds-domain"); if (d) d.addEventListener("change", renderDatasets);
+  const n = $("ds-btn-new"); if (n) n.addEventListener("click", () => {
+    document.querySelector('.tab[data-view="collections"]').click();
+    const btn = $("btn-new-collection"); if (btn) btn.click();
+  });
 });
 
 // List & select
@@ -1170,26 +1448,27 @@ async function loadCollections() {
   collections.forEach(c => {
     const item = document.createElement("div");
     item.className = "coll-item";
-    item.dataset.name = c.name;
+    item.dataset.id = c.id;
     item.innerHTML = `
       <div class="name">${escapeHtml(c.name)}</div>
       <div class="meta">
+        <span style="font-family: ui-monospace, Menlo, Consolas, monospace; color: var(--muted); font-size: 10px;">${escapeHtml(c.id || "")}</span>
         <span class="status-pill ${c.upstream_status}">${c.upstream_status}</span>
         <span>${c.visibility}</span>
       </div>
     `;
-    item.addEventListener("click", () => selectCollection(c.name));
+    item.addEventListener("click", () => selectCollection(c.id));
     root.appendChild(item);
   });
 }
 
-function selectCollection(name) {
-  const c = collections.find(x => x.name === name);
+function selectCollection(id) {
+  const c = collections.find(x => x.id === id);
   if (!c) return;
   currentCollection = c;
   isNewMode = false;
   document.querySelectorAll(".coll-item").forEach(x =>
-    x.classList.toggle("active", x.dataset.name === name));
+    x.classList.toggle("active", x.dataset.id === id));
   $("f-name").value = c.name;
   $("f-name").disabled = true;
   $("f-description").value = c.description || "";
@@ -1208,6 +1487,25 @@ function selectCollection(name) {
   updateMetaCount();
   $("post-create-actions").style.display = "";
   $("btn-create").style.display = "none";
+
+  // Resume polling if this collection had a cognify in flight
+  if (c.cognify_status === "running") {
+    $("btn-cognify").disabled = true;
+    $("action-status").textContent = "Cognify already running for this collection — polling…";
+    pollCognify(c.id);
+  } else if (c.cognify_status === "succeeded") {
+    $("action-status").textContent = "Knowledge graph ready.";
+    // Fetch latest stats so the user sees docs/chunks/entities without re-cognifying.
+    api(`/api/v1/collections/${encodeURIComponent(c.id)}/cognify/status`)
+      .then(s => {
+        const st = s.stats || {};
+        $("action-status").textContent =
+          `Knowledge graph ready — ${st.documents ?? 0} docs · ${st.chunks ?? 0} chunks · ${st.entities ?? 0} entities · ${st.edges ?? 0} edges.`;
+      })
+      .catch(() => { /* leave the generic message */ });
+  } else if (c.cognify_status === "failed") {
+    $("action-status").textContent = "Previous cognify failed: " + (c.cognify_error || "unknown");
+  }
 }
 
 // Hide Create button visually after selecting existing
@@ -1227,7 +1525,7 @@ $("f-upload").addEventListener("change", async (e) => {
   $("btn-upload").disabled = true;
   busyOn(`Uploading ${n} file(s) to upstream…`);
   try {
-    const r = await api(`/api/v1/collections/${encodeURIComponent(currentCollection.name)}/files`, {
+    const r = await api(`/api/v1/collections/${encodeURIComponent(currentCollection.id)}/files`, {
       method: "POST",
       body: fd,
     });
@@ -1244,42 +1542,72 @@ $("f-upload").addEventListener("change", async (e) => {
   }
 });
 
-// Cognify
+// Cognify — fire-and-poll. Backend returns 202 immediately and runs the
+// actual upstream /cognify in a background task. We poll the status
+// endpoint every 3 s until it reports succeeded/failed.
 $("btn-cognify").addEventListener("click", async () => {
   if (!currentCollection) return;
-  $("action-status").textContent = "Cognifying — this may take a moment…";
+  const id = currentCollection.id;
   $("btn-cognify").disabled = true;
-  busyOn("Cognifying — building the knowledge graph upstream. This can take a while…");
+  $("action-status").textContent = "Cognify queued — building graph in background…";
   try {
-    await api(`/api/v1/collections/${encodeURIComponent(currentCollection.name)}/cognify`, {
-      method: "POST",
-    });
-    toast("Cognify complete — knowledge graph is ready", "success");
-    $("action-status").textContent = "Knowledge graph ready. Open the Knowledge Graph tab to visualise.";
-    await loadCollections();
+    await api(`/api/v1/collections/${encodeURIComponent(id)}/cognify`, { method: "POST" });
+    toast("Cognify started — polling for completion", "success");
+    pollCognify(id);
   } catch (err) {
-    toast("Cognify failed: " + err.message, "error");
-    $("action-status").textContent = "Cognify failed: " + err.message;
-  } finally {
+    toast("Cognify could not start: " + err.message, "error");
+    $("action-status").textContent = "Cognify failed to start: " + err.message;
     $("btn-cognify").disabled = false;
-    busyOff();
   }
 });
+
+async function pollCognify(id) {
+  const url = `/api/v1/collections/${encodeURIComponent(id)}/cognify/status`;
+  const started = Date.now();
+  while (true) {
+    await new Promise(r => setTimeout(r, 3000));
+    let s;
+    try { s = await api(url); }
+    catch (e) {
+      $("action-status").textContent = "Status check failed: " + e.message;
+      $("btn-cognify").disabled = false;
+      return;
+    }
+    const elapsed = Math.round((Date.now() - started) / 1000);
+    if (s.status === "running") {
+      $("action-status").textContent = `Cognifying… (${elapsed}s elapsed)`;
+      continue;
+    }
+    if (s.status === "succeeded") {
+      const stats = s.stats || {};
+      const summary = `${stats.documents ?? 0} docs · ${stats.chunks ?? 0} chunks · ${stats.entities ?? 0} entities · ${stats.edges ?? 0} edges`;
+      toast(`Cognify complete — ${summary}`, "success");
+      $("action-status").textContent = `Knowledge graph ready (${elapsed}s) — ${summary}. Open the Knowledge Graph tab to visualise.`;
+      await loadCollections();
+    } else {
+      toast("Cognify failed: " + (s.error || "unknown"), "error");
+      $("action-status").textContent = "Cognify failed: " + (s.error || "unknown");
+    }
+    $("btn-cognify").disabled = false;
+    return;
+  }
+}
 
 // Jump to graph
 $("btn-view-graph").addEventListener("click", () => {
   if (!currentCollection) return;
   document.querySelector('.tab[data-view="graph"]').click();
-  $("kg-dataset").value = currentCollection.name;
+  $("kg-dataset").value = currentCollection.id;
   $("kg-btn-load").click();
 });
 
 // Delete
 $("btn-delete").addEventListener("click", async () => {
   if (!currentCollection) return;
+  const id = currentCollection.id;
   const name = currentCollection.name;
   const purge = confirm(
-    `Delete collection "${name}"?\n\n` +
+    `Delete collection "${name}" (${id})?\n\n` +
     `OK     = Remove EVERYTHING (files, chunks, graph) from upstream Cognee AND local metadata.\n` +
     `Cancel = Don't delete.\n\n` +
     `This cannot be undone.`
@@ -1292,7 +1620,7 @@ $("btn-delete").addEventListener("click", async () => {
   busyOn(`Deleting "${name}" from upstream Cognee— this may take a while…`);
   try {
     const r = await api(
-      `/api/v1/collections/${encodeURIComponent(name)}?purge_upstream=true`,
+      `/api/v1/collections/${encodeURIComponent(id)}?purge_upstream=true`,
       { method: "DELETE" }
     );
     const parts = [];
@@ -1398,8 +1726,8 @@ async function populateGraphDatasetDropdown() {
   }
   list.forEach(c => {
     const opt = document.createElement("option");
-    opt.value = c.name;
-    opt.textContent = c.name + (c.upstream_status !== "registered" ? "  (no data)" : "");
+    opt.value = c.id;
+    opt.textContent = c.name + (c.upstream_status !== "registered" ? "  (no data)" : "") + `  [${c.id}]`;
     sel.appendChild(opt);
   });
   if (prev && [...sel.options].some(o => o.value === prev)) sel.value = prev;
@@ -1844,6 +2172,102 @@ $("slider-link").addEventListener("input", (e) => {
 
 // Initial graph-canvas size (when tab eventually shown)
 setTimeout(resizeCanvas, 0);
+
+// ═══════════════════════════════════════════════════════════════════
+// TRACES  — live API/upstream observability
+// ═══════════════════════════════════════════════════════════════════
+let _trCache = [];
+let _trSelected = null;
+let _trTimer = null;
+
+async function refreshTraces() {
+  try {
+    const r = await fetch("/api/v1/_traces?limit=200");
+    const data = await r.json();
+    _trCache = data.items || [];
+    renderTraces();
+  } catch (e) {
+    $("tr-meta").textContent = "fetch error: " + e.message;
+  }
+}
+
+function renderTraces() {
+  const tbody = $("tr-tbody");
+  $("tr-meta").textContent = _trCache.length + " traces (newest first)";
+  tbody.innerHTML = _trCache.map(t => {
+    const d = new Date(t.ts * 1000);
+    const time = d.toLocaleTimeString() + "." + String(d.getMilliseconds()).padStart(3, "0");
+    const s = t.status;
+    const scls = s == null ? "" : "s" + String(s)[0];
+    const stxt = s == null ? (t.error ? "ERR" : "—") : s;
+    const path = t.path.length > 60 ? "…" + t.path.slice(-60) : t.path;
+    return `<tr data-id="${t.id}" class="${_trSelected === t.id ? "selected" : ""}">
+      <td>${time}</td>
+      <td><span class="trace-kind ${t.kind}">${t.kind}</span></td>
+      <td>${escapeHtml(t.method)}</td>
+      <td title="${escapeAttr(t.path)}">${escapeHtml(path)}</td>
+      <td class="trace-status ${scls}">${stxt}</td>
+      <td>${t.duration_ms}</td>
+    </tr>`;
+  }).join("");
+  tbody.querySelectorAll("tr").forEach(tr => {
+    tr.addEventListener("click", () => {
+      _trSelected = tr.dataset.id;
+      renderTraces();
+      renderTraceDetail();
+    });
+  });
+  if (_trSelected) renderTraceDetail();
+}
+
+function _renderBody(b) {
+  if (!b) return "<i>(none)</i>";
+  if (b.kind === "empty") return "<i>(empty)</i>";
+  if (b.kind === "multipart") return `<i>multipart upload — ${b.bytes} bytes</i>`;
+  if (b.kind === "binary") return `<i>binary — ${b.bytes} bytes</i>`;
+  const trunc = b.truncated ? `<div style="color:var(--text-dim);font-size:10px">truncated to 4 KB of ${b.bytes} bytes</div>` : "";
+  return `<pre>${escapeHtml(b.text || "")}</pre>${trunc}`;
+}
+
+function renderTraceDetail() {
+  const t = _trCache.find(x => x.id === _trSelected);
+  const el = $("tr-detail");
+  if (!t) { el.innerHTML = '<div style="color:var(--text-dim)">Select a trace to inspect request / response.</div>'; return; }
+  const ts = new Date(t.ts * 1000).toLocaleString();
+  el.innerHTML = `
+    <div class="kv"><b>When:</b> ${ts}</div>
+    <div class="kv"><b>Kind:</b> ${t.kind} &nbsp; <b>Duration:</b> ${t.duration_ms} ms &nbsp; <b>Status:</b> ${t.status ?? "(error)"}</div>
+    <div class="kv"><b>${escapeHtml(t.method)}</b> ${escapeHtml(t.path)}</div>
+    ${t.query ? `<div class="kv"><b>Query:</b> ${escapeHtml(t.query)}</div>` : ""}
+    ${t.error ? `<div class="kv" style="color:#d8533a"><b>Error:</b> ${escapeHtml(t.error)}</div>` : ""}
+    <h4>Request</h4>
+    ${t.request?.content_type ? `<div class="kv"><b>Content-Type:</b> ${escapeHtml(t.request.content_type)}</div>` : ""}
+    ${t.request?.summary ? `<div class="kv">${escapeHtml(t.request.summary)}</div>` : ""}
+    ${t.request?.body ? _renderBody(t.request.body) : ""}
+    <h4>Response</h4>
+    ${t.response?.content_type ? `<div class="kv"><b>Content-Type:</b> ${escapeHtml(t.response.content_type)}</div>` : ""}
+    ${_renderBody(t.response?.body)}
+  `;
+}
+
+$("tr-refresh").addEventListener("click", refreshTraces);
+$("tr-clear").addEventListener("click", async () => {
+  if (!confirm("Clear all in-memory traces?")) return;
+  await fetch("/api/v1/_traces", { method: "DELETE" });
+  _trSelected = null;
+  refreshTraces();
+});
+$("tr-autorefresh").addEventListener("change", () => {
+  if (_trTimer) { clearInterval(_trTimer); _trTimer = null; }
+  if ($("tr-autorefresh").checked) _trTimer = setInterval(() => {
+    if (document.querySelector('.tab[data-view="traces"]').classList.contains("active")) refreshTraces();
+  }, 2000);
+});
+// kick off auto-refresh timer
+_trTimer = setInterval(() => {
+  if ($("tr-autorefresh").checked &&
+      document.querySelector('.tab[data-view="traces"]').classList.contains("active")) refreshTraces();
+}, 2000);
 
   </script>
 </body>

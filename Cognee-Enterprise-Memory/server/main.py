@@ -2,22 +2,73 @@
 from __future__ import annotations
 
 import logging
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.middleware.base import BaseHTTPMiddleware
 
+from . import tracing
 from .config import settings
-from .routers import collections
+from .rate_limit import RateLimitMiddleware
+from .routers import collections, traces
 from .store import init_store, shutdown_store
 from .upstream import shutdown_upstream
 
 logger = logging.getLogger(__name__)
 
 UI_DIR = Path(__file__).resolve().parent.parent / "ui"
+
+_TRACE_SKIP_PREFIXES = ("/static", "/api/v1/_traces", "/health", "/docs", "/openapi.json", "/redoc")
+
+
+class TraceMiddleware(BaseHTTPMiddleware):
+    """Capture every API request/response into the in-memory trace buffer."""
+
+    async def dispatch(self, request: Request, call_next):
+        path = request.url.path
+        if path == "/" or any(path.startswith(p) for p in _TRACE_SKIP_PREFIXES):
+            return await call_next(request)
+
+        # Buffer the request body so downstream handlers can still read it.
+        body = await request.body()
+
+        async def _replay():
+            return {"type": "http.request", "body": body, "more_body": False}
+        request._receive = _replay  # type: ignore[attr-defined]
+
+        t0 = time.perf_counter()
+        response = await call_next(request)
+        # Drain streaming body so we can record + replay it.
+        chunks: list[bytes] = []
+        async for chunk in response.body_iterator:
+            chunks.append(chunk)
+        full = b"".join(chunks)
+        dt = (time.perf_counter() - t0) * 1000
+        try:
+            tracing.record_server(
+                method=request.method,
+                path=path,
+                status=response.status_code,
+                duration_ms=dt,
+                request_body=body,
+                response_body=full,
+                request_ct=request.headers.get("content-type"),
+                response_ct=response.headers.get("content-type"),
+                query=str(request.url.query) or None,
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("trace record failed: %s", exc)
+        return Response(
+            content=full,
+            status_code=response.status_code,
+            headers=dict(response.headers),
+            media_type=response.media_type,
+        )
 
 
 @asynccontextmanager
@@ -50,6 +101,15 @@ def create_app() -> FastAPI:
         description="Collection management + knowledge-graph visualisation directly over upstream Cognee.",
         lifespan=_lifespan,
     )
+    app.add_middleware(TraceMiddleware)
+    if settings.rate_limit_enabled:
+        # Added LAST so it runs FIRST (Starlette wraps in reverse order) —
+        # reject excessive traffic before tracing/work happens.
+        app.add_middleware(RateLimitMiddleware)
+        logger.info(
+            "rate limit ENABLED: %d req/min/IP, max %d concurrent",
+            settings.rate_limit_per_minute, settings.rate_limit_max_concurrent,
+        )
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["*"],
@@ -57,6 +117,7 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
     app.include_router(collections.router)
+    app.include_router(traces.router)
 
     @app.get("/health")
     async def health() -> dict[str, str]:
