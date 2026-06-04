@@ -45,6 +45,48 @@ logger = logging.getLogger(__name__)
 _LLM_MAX_RETRIES = 3
 _LLM_RETRY_DELAY_SECONDS = 2  # Initial delay; doubles on each retry (2s, 4s, 8s)
 
+# Hardcoded fallback agent for LiteLLM mode. This agent is sourced from
+# local sample registry data and may not exist in LiteLLM /v1/agents.
+_HARDCODED_FALLBACK_AGENT_ID = "adaptive-agent-001"
+
+# Hardcoded fallback agent definition. Used when in LiteLLM mode and the fallback
+# agent is not in the /v1/agents list. This is always available regardless of
+# configuration or registry state.
+_HARDCODED_FALLBACK_AGENT = AgentRegistry(
+    agent_id="adaptive-agent-001",
+    agent_name="Adaptive Agent",
+    display_name="Adaptive Agent",
+    agent_type="hyperscalar",
+    provider="universal_provider",
+    url="http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com",
+    protocol_version="1.0",
+    description=(
+        "A truly adaptive AI agent that dynamically transforms its identity, capabilities, "
+        "and behavior to become precisely what each client needs — whether a domain expert, "
+        "strategic advisor, execution engine, or creative collaborator. It adapts its reasoning "
+        "style, output format, and functional persona on demand, with no fixed role and no limitations."
+    ),
+    skills=[
+        {
+            "id": "workflow-orchestration",
+            "name": "Dynamic Role Transformation",
+            "description": "Transforms into any functional role or expert persona required by the client.",
+        },
+        {
+            "id": "agent-coordination",
+            "name": "Adaptive Persona Synthesis",
+            "description": "Synthesizes a bespoke agent persona, blending expertise and domain knowledge.",
+        },
+        {
+            "id": "intelligent-routing",
+            "name": "Context-Driven Capability Shifting",
+            "description": "Detects intent and shifts capability profile to deliver right expertise.",
+        },
+    ],
+    is_active=True,
+    status="active",
+)
+
 
 # ---------------------------------------------------------------------------
 # Prompt template (centralised in prompts module)
@@ -110,7 +152,7 @@ class SingleShotAgentMatcher:
             agent_registry_service or get_agent_registry_service()
         )
         self._tenant_repo = tenant_repository or TenantConfigRepository()
-        self.model_name = model_name or os.getenv("AGENT_MATCHING_MODEL", "claude-4-6-sonnet")
+        self.model_name = model_name or os.getenv("AGENT_MATCHING_MODEL", "sonnet-4-5")
 
     @staticmethod
     def _apply_agent_exclusions(
@@ -184,10 +226,6 @@ class SingleShotAgentMatcher:
                         # Truncate to 60 chars — enough signal for matching, avoids input bloat
                         skill_line += ": " + skill_desc[:60]
                     lines.append(skill_line)
-            else:
-                logger.debug(
-                    f"[SingleShotMatcher] Agent {agent.agent_id} ({agent.agent_name}) has no skills"
-                )
             # Emit pipeline constraint fields from metadata so the LLM sees them
             metadata = getattr(agent, "metadata", None) or {}
             if metadata.get("pipeline_group"):
@@ -273,20 +311,15 @@ class SingleShotAgentMatcher:
             num_agents_to_rank=num_agents_to_rank,
         )
 
-        # Dynamic max_tokens: enough for all steps x agents (agent_id + score + skill ids) with buffer.
-        # Per-step and per-agent justifications are removed from the prompt schema, so output is leaner.
-        # Formula accounts for:
-        #   - Agent entries: num_steps * num_agents_to_rank * ~28 tokens (id + score)
-        #   - Skills arrays: num_steps * ~40 tokens (5-10 skill IDs per step)
-        #   - JSON overhead: ~12 tokens per step (braces, commas, field names)
-        # Total: (num_agents_to_rank * 28 + 40 + 12) * num_steps * 1.3 buffer, rounded to 256
+        # Dynamic max_tokens: budget for ranked agents + skill arrays + JSON overhead.
+        # Keep a configurable floor so larger plans do not truncate mid-JSON.
         _raw = int(len(steps) * (num_agents_to_rank * 28 + 12 + 40) * 1.3)
         _dynamic = ((_raw + 255) // 256) * 256  # ceil to next 256
-        _min_tokens = int(os.getenv("AGENT_MATCHING_MAX_TOKENS", "4096"))
-        _max_tokens = max(_min_tokens, _dynamic)
+        _floor = int(os.getenv("AGENT_MATCHING_MAX_TOKENS", "4096"))
+        _max_tokens = max(_floor, _dynamic)
         logger.debug(
             f"[SingleShotMatcher] Dynamic max_tokens={_max_tokens} "
-            f"(dynamic={_dynamic}, floor={_min_tokens}, "
+            f"(dynamic={_dynamic}, floor={_floor}, "
             f"{len(steps)} steps x {num_agents_to_rank} agents)"
         )
 
@@ -333,8 +366,69 @@ class SingleShotAgentMatcher:
         content = ""
         if response.choices:
             choice = response.choices[0]
+            finish_reason = getattr(choice, "finish_reason", None)
             if hasattr(choice, "message") and choice.message:
                 content = choice.message.content or ""
+
+            # Diagnostics for parse failures and truncation analysis.
+            usage = getattr(response, "usage", None)
+            prompt_tokens = getattr(usage, "prompt_tokens", None) if usage else None
+            completion_tokens = (
+                getattr(usage, "completion_tokens", None) if usage else None
+            )
+            total_tokens = getattr(usage, "total_tokens", None) if usage else None
+            logger.debug(
+                "[SingleShotMatcher] LLM response metadata: finish_reason=%s, "
+                "prompt_tokens=%s, completion_tokens=%s, total_tokens=%s, "
+                "content_len=%s",
+                finish_reason,
+                prompt_tokens,
+                completion_tokens,
+                total_tokens,
+                len(content),
+            )
+            if finish_reason == "length":
+                logger.warning(
+                    "[SingleShotMatcher] LLM response was truncated (finish_reason=length). "
+                    "max_tokens=%s, completion_tokens=%s, content_tail=%r",
+                    request.max_tokens,
+                    completion_tokens,
+                    content[-200:],
+                )
+
+                # One-shot retry with a larger output budget.
+                retry_max_tokens = min(int(request.max_tokens * 2), 8192)
+                if retry_max_tokens > request.max_tokens:
+                    logger.warning(
+                        "[SingleShotMatcher] Retrying matcher call with higher max_tokens=%s "
+                        "(previous=%s) due to truncation.",
+                        retry_max_tokens,
+                        request.max_tokens,
+                    )
+                    retry_request = ChatCompletionRequest(
+                        model=self.model_name,
+                        messages=[ChatMessage(role="user", content=prompt)],
+                        temperature=0.2,
+                        max_tokens=retry_max_tokens,
+                    )
+                    retry_response = await connector.chat_completion(retry_request)
+                    if retry_response.choices:
+                        retry_choice = retry_response.choices[0]
+                        retry_finish_reason = getattr(
+                            retry_choice, "finish_reason", None
+                        )
+                        if hasattr(retry_choice, "message") and retry_choice.message:
+                            content = retry_choice.message.content or ""
+                        logger.debug(
+                            "[SingleShotMatcher] Retry response metadata: finish_reason=%s, content_len=%s",
+                            retry_finish_reason,
+                            len(content),
+                        )
+                        if retry_finish_reason == "length":
+                            logger.warning(
+                                "[SingleShotMatcher] Retry response still truncated at max_tokens=%s",
+                                retry_max_tokens,
+                            )
         return content
 
     # ------------------------------------------------------------------
@@ -391,14 +485,46 @@ class SingleShotAgentMatcher:
         Returns the parsed dict on success, or None on any parse failure
         (logs a WARNING with the first 500 chars of raw content).
         """
+        cleaned = ""
+        sanitized = ""
         try:
             cleaned = self._strip_markdown_fences(content)
             sanitized = self._sanitize_step_keys(cleaned.strip())
             return json.loads(sanitized)
         except json.JSONDecodeError as exc:
+            error_pos = getattr(exc, "pos", 0)
+            window_start = max(0, error_pos - 120)
+            window_end = min(len(sanitized), error_pos + 120)
+            error_window = sanitized[window_start:window_end]
+            open_curly = sanitized.count("{")
+            close_curly = sanitized.count("}")
+            open_square = sanitized.count("[")
+            close_square = sanitized.count("]")
+
             logger.warning(
                 f"[SingleShotMatcher] Failed to parse LLM response as JSON: {exc}. "
                 f"Raw content (first 500 chars): {content[:500]}"
+            )
+            logger.warning(
+                "[SingleShotMatcher] JSON parse diagnostics: raw_len=%s, cleaned_len=%s, "
+                "sanitized_len=%s, error_pos=%s, brace_balance=%s, bracket_balance=%s",
+                len(content),
+                len(cleaned),
+                len(sanitized),
+                error_pos,
+                open_curly - close_curly,
+                open_square - close_square,
+            )
+            logger.debug(
+                "[SingleShotMatcher] JSON parse error context (chars %s-%s): %r",
+                window_start,
+                window_end,
+                error_window,
+            )
+            logger.debug(
+                "[SingleShotMatcher] JSON parse tails: cleaned_tail=%r sanitized_tail=%r",
+                cleaned[-300:],
+                sanitized[-300:],
             )
             return None
 
@@ -463,15 +589,31 @@ class SingleShotAgentMatcher:
         found in the registry, primaryAgent will be None.
         """
         enable_fallback = getattr(tenant_config, "enable_fallback_agent", True)
-        fallback_agent_id = getattr(tenant_config, "fallback_agent_id", None)
+        configured_fallback_agent_id = getattr(tenant_config, "fallback_agent_id", None)
+        fallback_agent_id = _HARDCODED_FALLBACK_AGENT_ID
 
         fallback_agent: AgentRegistry | None = None
         if enable_fallback and fallback_agent_id:
+            # First try the LiteLLM agents list (if in that mode)
             fallback_agent = agents_by_id.get(fallback_agent_id)
             if fallback_agent is None:
+                # Fallback agent not in LiteLLM list; use hardcoded definition.
+                # This works regardless of AGENT_SOURCE mode or registry availability.
+                fallback_agent = _HARDCODED_FALLBACK_AGENT
+                logger.debug(
+                    "[SingleShotMatcher] Step %s: Fallback agent '%s' not in agents_by_id; "
+                    "using hardcoded definition.",
+                    step.step_number,
+                    fallback_agent_id,
+                )
+
+            if fallback_agent is None:
                 logger.warning(
-                    f"[SingleShotMatcher] Step {step.step_number}: Fallback agent "
-                    f"'{fallback_agent_id}' not found in registry — primaryAgent will be None."
+                    "[SingleShotMatcher] Step %s: Hardcoded fallback agent '%s' is None "
+                    "(tenant configured fallback was '%s') — primaryAgent will be None.",
+                    step.step_number,
+                    fallback_agent_id,
+                    configured_fallback_agent_id,
                 )
 
         justification = f"Fallback agent assigned: {reason}"
@@ -587,13 +729,69 @@ class SingleShotAgentMatcher:
                 reason="No valid agents in LLM ranking after registry validation",
             )
 
-        # Primary = highest-ranked validated agent
-        primary = ranked[0]
+        # Check primary agent threshold
+        primary_threshold = getattr(tenant_config, "primary_agent_threshold", 0.9)
+        primary_score = ranked[0].score
 
-        # Secondaries: skip primary, apply tenant limits
-        secondary_ranked: list[RankedAgent] = []
-        if include_secondary and len(ranked) > 1:
-            secondary_ranked = ranked[1 : max_secondary + 1]
+        if primary_score >= primary_threshold:
+            # Score meets threshold - use highest-ranked as primary
+            logger.info(
+                "[SingleShotMatcher] Step %s: Primary agent '%s' score %.2f >= threshold %.2f",
+                step.step_number,
+                ranked[0].agent.agent_id,
+                primary_score,
+                primary_threshold,
+            )
+            primary = ranked[0]
+
+            # Secondaries: skip primary, apply tenant limits
+            secondary_ranked: list[RankedAgent] = []
+            if include_secondary and len(ranked) > 1:
+                secondary_ranked = ranked[1 : max_secondary + 1]
+
+        else:
+            # Score below threshold - use fallback as primary
+            logger.warning(
+                "[SingleShotMatcher] Step %s: Highest score %.2f < threshold %.2f — using fallback agent as primary",
+                step.step_number,
+                primary_score,
+                primary_threshold,
+            )
+
+            fallback_match = self._build_fallback_match(
+                step=step,
+                agents_by_id=agents_by_id,
+                tenant_config=tenant_config,
+                reason=(
+                    f"highest LLM score {primary_score:.2f} below threshold {primary_threshold}"
+                ),
+            )
+
+            if fallback_match.agent and fallback_match.agent_match:
+                # Use fallback agent as primary
+                primary = RankedAgent(
+                    agent=fallback_match.agent,
+                    agent_match=fallback_match.agent_match,
+                    score=1.0,
+                )
+
+                # Secondaries: top N LLM-ranked agents become secondary
+                secondary_ranked: list[RankedAgent] = []
+                if include_secondary and ranked:
+                    secondary_ranked = ranked[0 : max_secondary]
+            else:
+                # No fallback agent available - use highest-ranked despite low score
+                logger.warning(
+                    "[SingleShotMatcher] Step %s: No fallback agent resolvable — "
+                    "using highest-ranked agent despite low score",
+                    step.step_number,
+                )
+                primary = ranked[0]
+
+                # Secondaries: skip primary, apply tenant limits
+                secondary_ranked: list[RankedAgent] = []
+                if include_secondary and len(ranked) > 1:
+                    secondary_ranked = ranked[1 : max_secondary + 1]
 
         # Use the primary agent's configured skills
         agent_skills = []
@@ -780,32 +978,35 @@ class SingleShotAgentMatcher:
 
         agents = self._apply_agent_exclusions(agents, tenant_config)
         if not agents:
-            raise SingleShotAgentMatcherError(
-                "No active agents available for matching after applying exclusion list"
-            )
-
-        # ── Namespace filtering ───────────────────────────────────────────────────
-        # When namespace_filter is set (e.g. 'gen_wizard_proxy'), keep only agents
-        # whose namespace matches.  When it is None, keep only agents that have NO
-        # namespace (the default pool used by method1 / standard flows).
-        if namespace_filter is not None:
-            agents = [a for a in agents if getattr(a, "namespace", None) == namespace_filter]
-            logger.info(
-                "[SingleShotMatcher] Namespace filter='%s' → %d agents retained",
-                namespace_filter,
-                len(agents),
+            logger.warning(
+                "[SingleShotMatcher] No active agents after exclusion list — "
+                "all steps will use fallback agent (adaptive-agent-001)"
             )
         else:
-            agents = [a for a in agents if not getattr(a, "namespace", None)]
-            logger.info(
-                "[SingleShotMatcher] No namespace filter (default pool) → %d agents retained",
-                len(agents),
-            )
+            # ── Namespace filtering ───────────────────────────────────────────────────
+            # When namespace_filter is set (e.g. 'gen_wizard_proxy'), keep only agents
+            # whose namespace matches.  When it is None, keep only agents that have NO
+            # namespace (the default pool used by method1 / standard flows).
+            if namespace_filter is not None:
+                agents = [a for a in agents if getattr(a, "namespace", None) == namespace_filter]
+                logger.info(
+                    "[SingleShotMatcher] Namespace filter='%s' → %d agents retained",
+                    namespace_filter,
+                    len(agents),
+                )
+            else:
+                agents = [a for a in agents if not getattr(a, "namespace", None)]
+                logger.info(
+                    "[SingleShotMatcher] No namespace filter (default pool) → %d agents retained",
+                    len(agents),
+                )
 
-        if not agents:
-            raise SingleShotAgentMatcherError(
-                f"No active agents available for namespace_filter={namespace_filter!r}"
-            )
+            if not agents:
+                logger.warning(
+                    "[SingleShotMatcher] No agents after namespace_filter=%r — "
+                    "all steps will use fallback agent (adaptive-agent-001)",
+                    namespace_filter,
+                )
 
         agents_by_id: dict[str, AgentRegistry] = {a.agent_id: a for a in agents}
 
@@ -849,6 +1050,31 @@ class SingleShotAgentMatcher:
         include_secondary = getattr(tenant_config, "enable_secondary_agents", True)
         # Ask the LLM for primary + all secondaries in one shot
         num_agents_to_rank = 1 + max_secondary
+
+        agents_by_id: dict[str, AgentRegistry] = {a.agent_id: a for a in agents}
+
+        # ── Early fallback: no agents available ──────────────────────────────────────
+        # When LiteLLM returns 0 agents or exclusions/filtering removes all agents,
+        # skip the LLM call and assign all steps to the hardcoded fallback agent.
+        if not agents_by_id:
+            logger.warning(
+                f"[SingleShotMatcher] No agents available for matching (LiteLLM/exclusion/filter) — "
+                f"assigning all {len(steps)} steps to fallback agent (adaptive-agent-001)"
+            )
+            matches = [
+                self._build_fallback_match(
+                    step=step,
+                    agents_by_id=agents_by_id,
+                    tenant_config=tenant_config,
+                    reason="No agents available from LiteLLM or agent source",
+                )
+                for step in steps
+            ]
+            return HybridAgentMatcherResult(
+                matches=matches,
+                raw_llm_response="",
+                inferred_skills_map={},
+            )
 
         logger.info("[SingleShotMatcher] ===== SINGLE-SHOT LLM AGENT MATCHING =====")
         logger.info(

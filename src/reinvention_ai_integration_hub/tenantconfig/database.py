@@ -44,7 +44,8 @@ class TenantConfigTable(Base):
     mcp_server_urls = Column(String, nullable=False)  # Comma-separated URLs
     enable_fallback_agent = Column(Boolean, default=True, nullable=False)  # Enable fallback agent
     fallback_agent_id = Column(String(100), nullable=True)  # Fallback agent ID when matching fails
-    
+    primary_agent_threshold = Column(Float, default=0.5, nullable=False)  # Minimum score threshold for primary agent assignment
+
     # Secondary agents configuration (A2A matching)
     enable_secondary_agents = Column(Boolean, default=True, nullable=False)  # Include secondary agents in matches
     max_secondary_agents = Column(Integer, default=3, nullable=False)  # Max secondary agents per step

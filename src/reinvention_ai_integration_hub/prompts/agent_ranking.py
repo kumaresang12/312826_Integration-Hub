@@ -28,6 +28,26 @@ name, description, and prerequisites using the following weighted priorities:
 | Provider / platform fit      |   5%   |
 | Overall step-agent alignment |  15%   |
 
+## STRICT SCORE INTERPRETATION
+BE EXTREMELY SELECTIVE with high scores. Most agents should score below 0.70. Use this scale:
+
+| Score Range | Meaning | Requirements |
+|-------------|---------|--------------|
+| 0.95 - 1.00 | **Perfect Match** | Agent's primary purpose EXACTLY matches the step. ALL skills directly relevant. Input/output modes perfectly aligned. This is RARE - reserve for near-perfect alignment only. |
+| 0.85 - 0.94 | **Excellent Match** | Agent's core expertise strongly aligns with the step. Multiple highly relevant skills. Minor gaps acceptable. Should be uncommon. |
+| 0.70 - 0.84 | **Good Match** | Agent has relevant skills but not all are directly applicable. Some capability overlap. Reasonable choice but not ideal. |
+| 0.50 - 0.69 | **Moderate Match** | Agent has some relevant skills but significant gaps exist. May require additional context or support. |
+| 0.30 - 0.49 | **Weak Match** | Agent has minimal relevant skills. Would struggle with the task without significant guidance. |
+| 0.00 - 0.29 | **Poor Match** | Agent lacks necessary skills. Would fail or produce poor results. |
+
+**CRITICAL SCORING RULES:**
+- Default to LOWER scores unless there is exceptional alignment
+- A "relevant" skill does NOT automatically mean 0.90+ score
+- Consider ALL criteria (input/output modes, capabilities, platform fit)
+- If ANY major criterion is misaligned, cap score at 0.6 maximum
+- Reserve 0.90+ for agents that are purpose-built for the exact task type
+- When in doubt, score LOWER rather than higher
+
 ## AVAILABLE AGENTS
 {agents}
 

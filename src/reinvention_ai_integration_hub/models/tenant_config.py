@@ -15,7 +15,8 @@ class TenantConfig(BaseModel):
     mcp_server_urls: List[str] = Field(default_factory=list, description="List of MCP server URLs")
     enable_fallback_agent: bool = Field(default=True, description="Enable fallback agent for unmatched steps")
     fallback_agent_id: Optional[str] = Field(None, description="Agent ID to use as fallback (if enable_fallback_agent is True)")
-    
+    primary_agent_threshold: float = Field(default=0.9, description="Minimum score threshold for primary agent assignment (score >= threshold)")
+
     # Secondary agents configuration (RIAI-A2A)
     enable_secondary_agents: bool = Field(default=True, description="Include secondary agent options in workflow matches")
     max_secondary_agents: int = Field(default=3, description="Maximum number of secondary agents to include per step")

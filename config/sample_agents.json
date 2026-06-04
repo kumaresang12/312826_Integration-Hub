@@ -1,15 +1,15 @@
 [
   {
-    "agent_id": "orchestrator-001",
-    "agent_name": "Polymorphic Agent",
-    "display_name": "Polymorphic Agent",
+    "agent_id": "adaptive-agent-001",
+    "agent_name": "Adaptive Agent",
+    "display_name": "Adaptive Agent",
     "agent_type": "hyperscalar",
     "provider": "universal_provider",
     "url": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com",
     "protocol_version": "1.0",
     "agent_card": {
-      "name": "Polymorphic Agent",
-      "description": "A truly polymorphic AI agent that dynamically transforms its identity, capabilities, and behavior to become precisely what each client needs — whether a domain expert, strategic advisor, execution engine, or creative collaborator. It adapts its reasoning style, output format, and functional persona on demand, with no fixed role and no limitations.",
+      "name": "Adaptive Agent",
+      "description": "A truly adaptive AI agent that dynamically transforms its identity, capabilities, and behavior to become precisely what each client needs — whether a domain expert, strategic advisor, execution engine, or creative collaborator. It adapts its reasoning style, output format, and functional persona on demand, with no fixed role and no limitations.",
       "provider": "AWS Bedrock",
       "url": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com",
       "version": "1.0.0",

@@ -72,6 +72,7 @@ class AWSRDSPostgresAdapter(DatabaseAdapter):
                 mcp_server_urls=mcp_server_urls,
                 enable_fallback_agent=getattr(tenant_record, 'enable_fallback_agent', True),
                 fallback_agent_id=getattr(tenant_record, 'fallback_agent_id', None),
+                primary_agent_threshold=getattr(tenant_record, 'primary_agent_threshold', 0.5),
                 enable_secondary_agents=getattr(tenant_record, 'enable_secondary_agents', True),
                 max_secondary_agents=getattr(tenant_record, 'max_secondary_agents', 3),
                 allowed_models=allowed_models,
@@ -111,6 +112,7 @@ class AWSRDSPostgresAdapter(DatabaseAdapter):
                 mcp_server_urls=mcp_server_urls_str,
                 enable_fallback_agent=tenant_config.enable_fallback_agent,
                 fallback_agent_id=tenant_config.fallback_agent_id,
+                primary_agent_threshold=tenant_config.primary_agent_threshold,
                 enable_secondary_agents=tenant_config.enable_secondary_agents,
                 max_secondary_agents=tenant_config.max_secondary_agents,
                 allowed_models=json.dumps(tenant_config.allowed_models) if tenant_config.allowed_models is not None else None,
@@ -156,6 +158,7 @@ class AWSRDSPostgresAdapter(DatabaseAdapter):
             tenant_record.mcp_server_urls = ",".join(tenant_config.mcp_server_urls)
             tenant_record.enable_fallback_agent = tenant_config.enable_fallback_agent
             tenant_record.fallback_agent_id = tenant_config.fallback_agent_id
+            tenant_record.primary_agent_threshold = tenant_config.primary_agent_threshold
             tenant_record.enable_secondary_agents = tenant_config.enable_secondary_agents
             tenant_record.max_secondary_agents = tenant_config.max_secondary_agents
             tenant_record.allowed_models = json.dumps(tenant_config.allowed_models) if tenant_config.allowed_models is not None else None
