@@ -11,6 +11,17 @@ else
 	# Autogenerating revisions in app pods is unsafe with multiple replicas.
 	echo "Running Alembic migrations (upgrade head)..."
 	alembic upgrade head
+
+	if [ "${RUN_DB_SEEDS_ON_STARTUP:-true}" = "true" ]; then
+		echo "Running DB seed scripts..."
+		if [ "${RUN_DB_SEEDS_FORCE:-false}" = "true" ]; then
+			python -m src.reinvention_ai_integration_hub.db.seeds.runner --force
+		else
+			python -m src.reinvention_ai_integration_hub.db.seeds.runner
+		fi
+	else
+		echo "RUN_DB_SEEDS_ON_STARTUP=false; skipping DB seed scripts."
+	fi
 fi
 
 exec "$@"
