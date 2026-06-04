@@ -355,6 +355,21 @@ def _patch_cognee_run_migrations() -> None:
             # it explicitly to the absolute path; this also removes the
             # need to chdir(package_root) inside alembic itself.
             cfg = Config(alembic_ini_path)
+            # Disable configparser ``%``-interpolation on the Alembic
+            # config. Cognee's alembic env.py injects the DB URL as
+            # ``sqlalchemy.url``; when the password contains a literal
+            # ``%`` — e.g. a URL-encoded ``%21`` for ``!`` in the cloud
+            # RDS credentials — configparser's default BasicInterpolation
+            # raises ``ValueError: invalid interpolation syntax ... at
+            # position N`` on set/get (the ``%`` is read as ``%(name)s``).
+            # Swapping to the no-op base ``Interpolation`` keeps the URL
+            # verbatim. Must run BEFORE env.py touches sqlalchemy.url, so
+            # we patch right after the config (and its parser) exist and
+            # before ``command.upgrade`` loads env.py below.
+            import configparser as _configparser
+            _file_config = cfg.file_config
+            if _file_config is not None:
+                _file_config._interpolation = _configparser.Interpolation()
             cfg.set_main_option("script_location", script_location_path)
             # Chdir for the duration of the call — env.py and some
             # migrations resolve relative paths against CWD.
