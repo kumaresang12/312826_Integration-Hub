@@ -4,11 +4,12 @@ WORKDIR /app
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
+    libpq-dev \
     && rm -rf /var/lib/apt/lists/*
 
 RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir \
-      "cognee[postgres]==1.1.0" \
+      "cognee[postgres-binary]==1.1.0" \
       litellm \
       python-dotenv \
       "unstructured[xlsx]" \
