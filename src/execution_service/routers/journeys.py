@@ -24,6 +24,7 @@ from execution_service.models.responses import (
     UpdateJourneyResponse,
 )
 from execution_service.services.journey_store import JourneyStoreService
+from reinvention_ai_integration_hub.utils.validation import validate_product_caller, validate_trace_id, validate_transaction_id
 
 logger = logging.getLogger(__name__)
 
@@ -65,6 +66,10 @@ async def create_journey(
     x_product_caller: str | None = Header(None, alias="x-productCaller", description="Product caller identifier"),
 ):
     """Create a new journey execution and store the payload in Temporal."""
+    trace_id = validate_trace_id(trace_id)
+    x_transaction_id = validate_transaction_id(x_transaction_id)
+    x_product_caller = validate_product_caller(x_product_caller)
+
     logger.info(
         "Create journey - api=POST /v1/journeys, tenant: %s, trace_id: %s, x_transaction_id: %s, x_product_caller: %s",
         tenant_id, trace_id, x_transaction_id, x_product_caller,
@@ -102,6 +107,10 @@ async def get_journey_state(
     x_product_caller: str | None = Header(None, alias="x-productCaller", description="Product caller identifier"),
 ):
     """Get current journey execution state."""
+    trace_id = validate_trace_id(trace_id)
+    x_transaction_id = validate_transaction_id(x_transaction_id)
+    x_product_caller = validate_product_caller(x_product_caller)
+
     logger.info(
         "Get journey state - api=GET /v1/journeys/{journey_id}, journey: %s, tenant: %s, trace_id: %s, x_transaction_id: %s, x_product_caller: %s",
         journey_id, tenant_id, trace_id, x_transaction_id, x_product_caller,
@@ -130,6 +139,10 @@ async def get_journey_payload(
     x_product_caller: str | None = Header(None, alias="x-productCaller", description="Product caller identifier"),
 ):
     """Retrieve the workflow payload persisted via Create Journey or Update Journey."""
+    trace_id = validate_trace_id(trace_id)
+    x_transaction_id = validate_transaction_id(x_transaction_id)
+    x_product_caller = validate_product_caller(x_product_caller)
+
     logger.info(
         "Get journey payload - api=GET /v1/journeys/{journey_id}/payload, journey: %s, tenant: %s, trace_id: %s, x_transaction_id: %s, x_product_caller: %s",
         journey_id, tenant_id, trace_id, x_transaction_id, x_product_caller,
@@ -159,6 +172,10 @@ async def update_journey(
     x_product_caller: str | None = Header(None, alias="x-productCaller", description="Product caller identifier"),
 ):
     """Update an existing journey workflow with a new payload."""
+    trace_id = validate_trace_id(trace_id)
+    x_transaction_id = validate_transaction_id(x_transaction_id)
+    x_product_caller = validate_product_caller(x_product_caller)
+
     logger.info(
         "Update journey - api=PATCH /v1/journeys/{journey_id}, journey: %s, tenant: %s, trace_id: %s, x_transaction_id: %s, x_product_caller: %s",
         journey_id, tenant_id, trace_id, x_transaction_id, x_product_caller,
@@ -217,6 +234,10 @@ async def cancel_journey(
     x_product_caller: str | None = Header(None, alias="x-productCaller", description="Product caller identifier"),
 ):
     """Gracefully cancel a running journey execution."""
+    trace_id = validate_trace_id(trace_id)
+    x_transaction_id = validate_transaction_id(x_transaction_id)
+    x_product_caller = validate_product_caller(x_product_caller)
+
     logger.info(
         "Cancel journey - api=DELETE /v1/journeys/{journey_id}, journey: %s, tenant: %s, trace_id: %s, x_transaction_id: %s, x_product_caller: %s",
         journey_id, tenant_id, trace_id, x_transaction_id, x_product_caller,

@@ -14,6 +14,7 @@ from fastapi.responses import StreamingResponse
 
 from execution_service.routers.journeys import _get_journey_store
 from execution_service.routers.execute import _get_execution_client
+from reinvention_ai_integration_hub.utils.validation import validate_product_caller, validate_trace_id, validate_transaction_id
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +36,10 @@ async def stream_journey_events(
     This endpoint does NOT start execution — it attaches to an already-running
     execution workflow and streams its events.
     """
+    trace_id = validate_trace_id(trace_id)
+    x_transaction_id = validate_transaction_id(x_transaction_id)
+    x_product_caller = validate_product_caller(x_product_caller)
+
     logger.info(
         "Stream journey events - api=GET /v1/journeys/{journey_id}/stream, journey: %s, tenant: %s, trace_id: %s, x_transaction_id: %s, x_product_caller: %s",
         journey_id, tenant_id, trace_id, x_transaction_id, x_product_caller,

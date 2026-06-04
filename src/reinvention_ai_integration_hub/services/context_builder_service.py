@@ -2103,15 +2103,18 @@ class ContextBuilderService:
         em = source.enterprise_memory
         url = f"{em.base_url.rstrip('/')}/v1/retrieval"
 
+        # Validate optional headers before sending to EM
+        from utils.validation import sanitize_product_caller, sanitize_trace_id, sanitize_transaction_id
+
         headers: dict[str, str] = {
             "Content-Type": "application/json",
             "Accept": "application/json",
             "tenant-id": em.tenant_id,
             "classification-context": em.classification_context,
             "language": em.language,
-            "x-productCaller": product_caller or "integration-hub",
-            "x-transactionId": str(uuid.uuid4()),
-            "trace-id": trace_id or str(uuid.uuid4()),
+            "x-productCaller": sanitize_product_caller(product_caller, logger=logger),
+            "x-transactionId": sanitize_transaction_id(transaction_id, logger=logger),
+            "trace-id": sanitize_trace_id(trace_id, logger=logger),
         }
         if token:
             headers["authorization"] = f"Bearer {token}"
@@ -2180,6 +2183,14 @@ class ContextBuilderService:
                 source.name,
                 search_query[:300],
             )
+
+        logger.info(
+            "[CONTEXT_BUILDER] EM outgoing headers — source='%s', trace-id=%s, x-transactionId=%s, x-productCaller=%s",
+            source.name,
+            headers.get("trace-id"),
+            headers.get("x-transactionId"),
+            headers.get("x-productCaller"),
+        )
 
         try:
             async with aiohttp.ClientSession() as session:

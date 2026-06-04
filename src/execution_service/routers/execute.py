@@ -18,6 +18,7 @@ from fastapi.responses import StreamingResponse
 from execution_service.models.requests import ExecuteJourneyRequest
 from execution_service.routers.journeys import _get_journey_store
 from execution_service.core.temporal_client import ExecutionServiceTemporalClient
+from reinvention_ai_integration_hub.utils.validation import validate_product_caller, validate_trace_id, validate_transaction_id
 from execution_service.executor.models import StepEvent
 from execution_service.executor.event_formatter import format_step_event_as_sse
 from utils.control_team_event_emitter import (
@@ -191,6 +192,10 @@ async def execute_journey_stream(
     - Phase-filtered (phase_ids)
     - Step-filtered (step_ids)
     """
+    trace_id = validate_trace_id(trace_id)
+    x_transaction_id = validate_transaction_id(x_transaction_id)
+    x_product_caller = validate_product_caller(x_product_caller)
+
     logger.info(
         "Execute journey stream - api=POST /v1/journeys/{journey_id}/execute/stream, journey: %s, tenant: %s, trace_id: %s, x_transaction_id: %s, x_product_caller: %s",
         journey_id, tenant_id, trace_id, x_transaction_id, x_product_caller,

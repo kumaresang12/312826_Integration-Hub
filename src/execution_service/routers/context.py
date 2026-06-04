@@ -17,6 +17,7 @@ from auth import TokenClaims, get_token_claims
 from fastapi import APIRouter, Depends, Header, HTTPException
 
 from execution_service.routers.journeys import _get_journey_store
+from reinvention_ai_integration_hub.utils.validation import validate_product_caller, validate_trace_id, validate_transaction_id
 
 logger = logging.getLogger(__name__)
 
@@ -105,6 +106,10 @@ async def get_workflow_context(
     Aggregates state, payload, and step results into one response so the
     caller can build a rich LLM context without multiple round-trips.
     """
+    trace_id = validate_trace_id(trace_id)
+    x_transaction_id = validate_transaction_id(x_transaction_id)
+    x_product_caller = validate_product_caller(x_product_caller)
+
     logger.info(
         "Get workflow context - api=GET /v1/journeys/{journey_id}/context, journey: %s, tenant: %s, trace_id: %s, x_transaction_id: %s, x_product_caller: %s",
         journey_id, tenant_id, trace_id, x_transaction_id, x_product_caller,
