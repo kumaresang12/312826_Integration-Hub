@@ -8,9 +8,16 @@ if [ "${MOCK_CONFIG:-false}" = "true" ]; then
 	echo "MOCK_CONFIG=true; skipping Alembic migrations."
 else
 	# Only apply existing migrations at runtime.
-	# Keep startup deterministic in Kubernetes: apply schema only.
+	# Includes one-time schema/data migrations tracked by Alembic revision history.
 	echo "Running Alembic migrations (upgrade head)..."
 	alembic upgrade head
+
+	if [ "${RUN_CONFIG_SEED_ON_STARTUP:-true}" = "true" ]; then
+		echo "Seeding/updating DB data from config files..."
+		python db_configration/setup_database.py --seed-only
+	else
+		echo "RUN_CONFIG_SEED_ON_STARTUP=false; skipping config data seeding."
+	fi
 fi
 
 exec "$@"
