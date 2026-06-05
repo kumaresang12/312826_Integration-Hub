@@ -10,10 +10,11 @@ Prerequisites:
     - Python 3.9+ with psycopg2-binary installed
 
 Usage:
-    python src/helpers/setup_database.py [--keep-existing]
+    python db_configration/setup_database.py [--keep-existing]
 
 Options:
     --keep-existing    Keep existing tables (default: drops and recreates)
+    --seed-only        Only seed/update data from config files (no schema changes)
 
 Environment Variables (or set in .env file):
     DATABASE_URL     PostgreSQL connection URL (e.g., postgresql://user:pass@host:port/dbname)
@@ -376,6 +377,11 @@ Environment Variables:
         action="store_true",
         help="Skip loading sample data from config files",
     )
+    parser.add_argument(
+        "--seed-only",
+        action="store_true",
+        help="Only seed/update data from config files; do not create database or run schema",
+    )
     args = parser.parse_args()
 
     # Load .env file
@@ -391,6 +397,12 @@ Environment Variables:
     # Test connection
     if not test_connection(config):
         sys.exit(1)
+
+    # Seed-only mode: useful for environment bootstrap after Alembic has created schema.
+    if args.seed_only:
+        if not load_sample_data(config, load_samples=not args.no_samples):
+            sys.exit(1)
+        return
 
     # Create database
     if not create_database_if_not_exists(config):
