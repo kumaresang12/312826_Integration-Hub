@@ -459,15 +459,6 @@ class MCPConnector:
         _IH_INTERNAL_FIELDS = {"documents", "github_url", "presigned_url"}
         payload = request.model_dump(exclude_none=True, exclude=_IH_INTERNAL_FIELDS)
         payload["stream"] = stream
-
-        '''
-        # Replace "auto" with actual model from environment
-        # "auto" is an IH routing keyword but not understood by LiteLLM
-        if payload.get("model", "").lower() == "auto":
-            default_model = os.getenv("CHAT_MODEL", "claude-4-6-sonnet")
-            payload["model"] = default_model
-            logger.debug(f"Replaced 'auto' model with {default_model}")
-        '''
         
         # Sanitize messages to remove token-heavy display-only fields (e.g., marketplaceInfo)
         # This reduces token usage without affecting LLM reasoning quality
