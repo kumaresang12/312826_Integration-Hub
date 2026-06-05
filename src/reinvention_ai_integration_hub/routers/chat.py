@@ -149,6 +149,7 @@ async def chat_completions(
                     if semantic_response is not None:
                         response.headers["X-Cache"] = "HIT"
                         response.headers["X-Cache-Match"] = "semantic"
+                        response.headers["X-Cache-Similarity"] = f"{semantic_score:.4f}"
                         response.headers["X-Cache-Hit-Time-Ms"] = _ms_since(
                             request_started
                         )
@@ -171,6 +172,7 @@ async def chat_completions(
 
         if x_cache_bypass:
             response.headers["X-Cache"] = "BYPASS"
+            response.headers["X-Cache-Similarity"] = "0.0000"
             response.headers["X-Cache-Bypass-Time-Ms"] = _ms_since(request_started)
         else:
             if semantic_cache_allowed and hasattr(_llm_cache_service, "store_semantic_completion"):
@@ -190,10 +192,12 @@ async def chat_completions(
             if semantic_cache_allowed:
                 response.headers["X-Cache"] = "MISS"
                 response.headers["X-Cache-Match"] = "semantic"
+                response.headers["X-Cache-Similarity"] = "0.0000"
                 response.headers["X-Cache-Miss-Time-Ms"] = _ms_since(request_started)
             else:
                 response.headers["X-Cache"] = "SKIP"
                 response.headers["X-Cache-Match"] = semantic_skip_reason
+                response.headers["X-Cache-Similarity"] = "0.0000"
                 response.headers["X-Cache-Skip-Time-Ms"] = _ms_since(request_started)
 
         return completion_response
@@ -257,6 +261,7 @@ async def chat_completions_stream(
                                 "X-Accel-Buffering": "no",
                                 "X-Cache": "HIT",
                                 "X-Cache-Match": "semantic",
+                                "X-Cache-Similarity": f"{semantic_score:.4f}",
                                 "X-Cache-Hit-Time-Ms": _ms_since(request_started),
                             },
                         )
@@ -290,6 +295,7 @@ async def chat_completions_stream(
             "Connection": "keep-alive",
             "X-Accel-Buffering": "no",
             "X-Cache": "BYPASS" if x_cache_bypass else "MISS",
+            "X-Cache-Similarity": "0.0000",
         }
         if x_cache_bypass:
             stream_headers["X-Cache-Bypass-Time-Ms"] = _ms_since(request_started)

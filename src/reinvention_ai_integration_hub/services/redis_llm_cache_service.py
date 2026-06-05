@@ -122,6 +122,41 @@ def _vector_to_redis_bytes(vector: list[float]) -> bytes:
     return array("f", (float(v) for v in vector)).tobytes()
 
 
+def _coerce_distance(value: Any) -> float | None:
+    """Normalize distance values returned by Redis/RedisVL across versions."""
+    if isinstance(value, (int, float)):
+        return float(value)
+    if isinstance(value, str):
+        stripped = value.strip()
+        if not stripped:
+            return None
+        try:
+            return float(stripped)
+        except Exception:
+            return None
+    return None
+
+
+def _distance_to_similarity(value: Any) -> float | None:
+    distance = _coerce_distance(value)
+    if distance is None:
+        return None
+    return max(0.0, 1.0 - distance)
+
+
+def _extract_distance_from_row(row: dict[str, Any]) -> float | None:
+    for key in (
+        "vector_distance",
+        "distance",
+        "prompt_vector_score",
+        "__prompt_vector_score",
+    ):
+        value = _coerce_distance(row.get(key))
+        if value is not None:
+            return value
+    return None
+
+
 def _semantic_tokens(text: str) -> list[str]:
     normalized = unicodedata.normalize("NFKC", text).lower()
     normalized = normalized.replace("&", " and ")
@@ -933,12 +968,12 @@ class RedisLlmCacheService:
         if settings.semantic_debug_top_k > 0:
             debug_rows = []
             for row in results[: settings.semantic_debug_top_k]:
-                distance = row.get("vector_distance")
-                if isinstance(distance, (float, int)):
-                    similarity = max(0.0, 1.0 - float(distance))
+                distance = _extract_distance_from_row(row)
+                if distance is not None:
+                    similarity = max(0.0, 1.0 - distance)
                     debug_rows.append(
                         {
-                            "distance": round(float(distance), 6),
+                            "distance": round(distance, 6),
                             "similarity": round(similarity, 6),
                         }
                     )
@@ -957,9 +992,9 @@ class RedisLlmCacheService:
 
         score = 0.0
         try:
-            distance = item.get("vector_distance")
-            if isinstance(distance, (float, int)):
-                score = max(0.0, 1.0 - float(distance))
+            maybe_similarity = _distance_to_similarity(_extract_distance_from_row(item))
+            if maybe_similarity is not None:
+                score = maybe_similarity
         except Exception:
             score = 0.0
 
@@ -1151,12 +1186,12 @@ class RedisLlmCacheService:
         if settings.semantic_debug_top_k > 0:
             debug_rows = []
             for row in results[: settings.semantic_debug_top_k]:
-                distance = row.get("vector_distance")
-                if isinstance(distance, (float, int)):
-                    similarity = max(0.0, 1.0 - float(distance))
+                distance = _extract_distance_from_row(row)
+                if distance is not None:
+                    similarity = max(0.0, 1.0 - distance)
                     debug_rows.append(
                         {
-                            "distance": round(float(distance), 6),
+                            "distance": round(distance, 6),
                             "similarity": round(similarity, 6),
                         }
                     )
@@ -1175,9 +1210,9 @@ class RedisLlmCacheService:
 
         score = 0.0
         try:
-            distance = item.get("vector_distance")
-            if isinstance(distance, (float, int)):
-                score = max(0.0, 1.0 - float(distance))
+            maybe_similarity = _distance_to_similarity(_extract_distance_from_row(item))
+            if maybe_similarity is not None:
+                score = maybe_similarity
         except Exception:
             score = 0.0
 
