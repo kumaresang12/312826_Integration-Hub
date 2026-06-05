@@ -201,7 +201,7 @@ def run_schema(config, drop_existing=False):
 
 
 def load_sample_data(config, load_samples=True):
-    """Load sample data from config files."""
+    """Load sample data from config files and sync DB to config state."""
     if not load_samples:
         print("⏭️  Skipping sample data loading (--no-samples flag set)")
         return True
@@ -226,37 +226,101 @@ def load_sample_data(config, load_samples=True):
             with open(tenant_config_file) as f:
                 tenant_configs = json.load(f)
 
+            cursor.execute(
+                """
+                SELECT 1
+                FROM information_schema.columns
+                WHERE table_schema = 'public'
+                  AND table_name = 'ih_tenant_configs'
+                  AND column_name = 'mcp_allowed_tools'
+                """
+            )
+            has_mcp_allowed_tools = cursor.fetchone() is not None
+
+            tenant_ids = []
             for tenant in tenant_configs:
+                tenant_ids.append(tenant["tenant_id"])
+                payload = {
+                    **tenant,
+                    "mcp_server_urls": json.dumps(tenant.get("mcp_server_urls", [])),
+                    "mcp_allowed_tools": (
+                        json.dumps(tenant["mcp_allowed_tools"])
+                        if tenant.get("mcp_allowed_tools") is not None
+                        else None
+                    ),
+                    "enable_secondary_agents": tenant.get(
+                        "enable_secondary_agents", True
+                    ),
+                    "max_secondary_agents": tenant.get("max_secondary_agents", 3),
+                    "agentic_mode_enabled": tenant.get("agentic_mode_enabled", True),
+                    "max_agentic_iterations": tenant.get("max_agentic_iterations", 10),
+                    "tools_requiring_approval": (
+                        json.dumps(tenant["tools_requiring_approval"])
+                        if tenant.get("tools_requiring_approval") is not None
+                        else None
+                    ),
+                    "allowed_models": (
+                        json.dumps(tenant["allowed_models"])
+                        if tenant.get("allowed_models") is not None
+                        else None
+                    ),
+                }
+
+                if has_mcp_allowed_tools:
+                    cursor.execute(
+                        """
+                        INSERT INTO ih_tenant_configs 
+                        (tenant_id, tenant_name, litellm_proxy_url, litellm_api_key, mcp_server_urls, mcp_allowed_tools, enable_fallback_agent, fallback_agent_id, enable_secondary_agents, max_secondary_agents, agentic_mode_enabled, max_agentic_iterations, tools_requiring_approval, allowed_models)
+                        VALUES (%(tenant_id)s, %(tenant_name)s, %(litellm_proxy_url)s, %(litellm_api_key)s, %(mcp_server_urls)s, %(mcp_allowed_tools)s, %(enable_fallback_agent)s, %(fallback_agent_id)s, %(enable_secondary_agents)s, %(max_secondary_agents)s, %(agentic_mode_enabled)s, %(max_agentic_iterations)s, %(tools_requiring_approval)s, %(allowed_models)s)
+                        ON CONFLICT (tenant_id) DO UPDATE SET
+                            tenant_name = EXCLUDED.tenant_name,
+                            litellm_proxy_url = EXCLUDED.litellm_proxy_url,
+                            litellm_api_key = EXCLUDED.litellm_api_key,
+                            mcp_server_urls = EXCLUDED.mcp_server_urls,
+                            mcp_allowed_tools = EXCLUDED.mcp_allowed_tools,
+                            enable_fallback_agent = EXCLUDED.enable_fallback_agent,
+                            fallback_agent_id = EXCLUDED.fallback_agent_id,
+                            enable_secondary_agents = EXCLUDED.enable_secondary_agents,
+                            max_secondary_agents = EXCLUDED.max_secondary_agents,
+                            agentic_mode_enabled = EXCLUDED.agentic_mode_enabled,
+                            max_agentic_iterations = EXCLUDED.max_agentic_iterations,
+                            tools_requiring_approval = EXCLUDED.tools_requiring_approval,
+                            allowed_models = EXCLUDED.allowed_models
+                        """,
+                        payload,
+                    )
+                else:
+                    cursor.execute(
+                        """
+                        INSERT INTO ih_tenant_configs 
+                        (tenant_id, tenant_name, litellm_proxy_url, litellm_api_key, mcp_server_urls, enable_fallback_agent, fallback_agent_id, enable_secondary_agents, max_secondary_agents, agentic_mode_enabled, max_agentic_iterations, tools_requiring_approval, allowed_models)
+                        VALUES (%(tenant_id)s, %(tenant_name)s, %(litellm_proxy_url)s, %(litellm_api_key)s, %(mcp_server_urls)s, %(enable_fallback_agent)s, %(fallback_agent_id)s, %(enable_secondary_agents)s, %(max_secondary_agents)s, %(agentic_mode_enabled)s, %(max_agentic_iterations)s, %(tools_requiring_approval)s, %(allowed_models)s)
+                        ON CONFLICT (tenant_id) DO UPDATE SET
+                            tenant_name = EXCLUDED.tenant_name,
+                            litellm_proxy_url = EXCLUDED.litellm_proxy_url,
+                            litellm_api_key = EXCLUDED.litellm_api_key,
+                            mcp_server_urls = EXCLUDED.mcp_server_urls,
+                            enable_fallback_agent = EXCLUDED.enable_fallback_agent,
+                            fallback_agent_id = EXCLUDED.fallback_agent_id,
+                            enable_secondary_agents = EXCLUDED.enable_secondary_agents,
+                            max_secondary_agents = EXCLUDED.max_secondary_agents,
+                            agentic_mode_enabled = EXCLUDED.agentic_mode_enabled,
+                            max_agentic_iterations = EXCLUDED.max_agentic_iterations,
+                            tools_requiring_approval = EXCLUDED.tools_requiring_approval,
+                            allowed_models = EXCLUDED.allowed_models
+                        """,
+                        payload,
+                    )
+
+            # Exact sync: remove tenants no longer present in config.
+            if tenant_ids:
                 cursor.execute(
-                    """
-                    INSERT INTO ih_tenant_configs 
-                    (tenant_id, tenant_name, litellm_proxy_url, litellm_api_key, mcp_server_urls, enable_fallback_agent, fallback_agent_id, enable_secondary_agents, max_secondary_agents, allowed_models)
-                    VALUES (%(tenant_id)s, %(tenant_name)s, %(litellm_proxy_url)s, %(litellm_api_key)s, %(mcp_server_urls)s, %(enable_fallback_agent)s, %(fallback_agent_id)s, %(enable_secondary_agents)s, %(max_secondary_agents)s, %(allowed_models)s)
-                    ON CONFLICT (tenant_id) DO UPDATE SET
-                        tenant_name = EXCLUDED.tenant_name,
-                        litellm_proxy_url = EXCLUDED.litellm_proxy_url,
-                        litellm_api_key = EXCLUDED.litellm_api_key,
-                        mcp_server_urls = EXCLUDED.mcp_server_urls,
-                        enable_fallback_agent = EXCLUDED.enable_fallback_agent,
-                        fallback_agent_id = EXCLUDED.fallback_agent_id,
-                        enable_secondary_agents = EXCLUDED.enable_secondary_agents,
-                        max_secondary_agents = EXCLUDED.max_secondary_agents,
-                        allowed_models = EXCLUDED.allowed_models
-                """,
-                    {
-                        **tenant,
-                        "mcp_server_urls": json.dumps(tenant["mcp_server_urls"]),
-                        "enable_secondary_agents": tenant.get(
-                            "enable_secondary_agents", True
-                        ),
-                        "max_secondary_agents": tenant.get("max_secondary_agents", 3),
-                        "allowed_models": (
-                            json.dumps(tenant["allowed_models"])
-                            if tenant.get("allowed_models") is not None
-                            else None
-                        ),
-                    },
+                    "DELETE FROM ih_tenant_configs WHERE NOT (tenant_id = ANY(%s))",
+                    (tenant_ids,),
                 )
+            else:
+                cursor.execute("DELETE FROM ih_tenant_configs")
+
             conn.commit()
             print(f"✅ Loaded {len(tenant_configs)} tenant configuration(s)")
         else:
@@ -268,7 +332,9 @@ def load_sample_data(config, load_samples=True):
             with open(agents_config_file) as f:
                 agents = json.load(f)
 
+            agent_ids = []
             for agent in agents:
+                agent_ids.append(agent.get("agent_id"))
                 # Prepare agent data
                 agent_data = {
                     "agent_id": agent.get("agent_id"),
@@ -289,9 +355,12 @@ def load_sample_data(config, load_samples=True):
                     "tags": agent.get("tags"),
                     "dependencies": agent.get("dependencies"),
                     "agent_metadata": json.dumps(agent.get("metadata", {})),
+                    "marketplace_info": json.dumps(agent.get("marketplace_info", {})),
                     "status": agent.get("status", "active"),
                     "registered_at": agent.get("registered_at"),
+                    "last_executed_at": agent.get("last_executed_at"),
                     "is_active": agent.get("is_active", True),
+                    "enabled": agent.get("enabled", True),
                 }
 
                 # Convert Python lists/dicts to PostgreSQL compatible formats
@@ -300,13 +369,13 @@ def load_sample_data(config, load_samples=True):
                     INSERT INTO agent_registry 
                     (agent_id, tenant_id, agent_name, display_name, agent_type, provider, url, protocol_version,
                      agent_card, runtime, skills, supported_input_modes, supported_output_modes, 
-                     description, version, tags, dependencies, agent_metadata, status, registered_at, is_active)
+                     description, version, tags, dependencies, agent_metadata, marketplace_info, status, registered_at, last_executed_at, is_active, enabled)
                     VALUES (
                         %(agent_id)s, %(tenant_id)s, %(agent_name)s, %(display_name)s, %(agent_type)s, 
                         %(provider)s, %(url)s, %(protocol_version)s, %(agent_card)s, 
                         %(runtime)s, %(skills)s, %(supported_input_modes)s,
                         %(supported_output_modes)s, %(description)s, %(version)s, %(tags)s,
-                        %(dependencies)s, %(agent_metadata)s, %(status)s, %(registered_at)s, %(is_active)s
+                        %(dependencies)s, %(agent_metadata)s, %(marketplace_info)s, %(status)s, %(registered_at)s, %(last_executed_at)s, %(is_active)s, %(enabled)s
                     )
                     ON CONFLICT (agent_id) DO UPDATE SET
                         tenant_id = EXCLUDED.tenant_id,
@@ -326,12 +395,26 @@ def load_sample_data(config, load_samples=True):
                         tags = EXCLUDED.tags,
                         dependencies = EXCLUDED.dependencies,
                         agent_metadata = EXCLUDED.agent_metadata,
+                        marketplace_info = EXCLUDED.marketplace_info,
                         status = EXCLUDED.status,
                         registered_at = EXCLUDED.registered_at,
-                        is_active = EXCLUDED.is_active
+                        last_executed_at = EXCLUDED.last_executed_at,
+                        is_active = EXCLUDED.is_active,
+                        enabled = EXCLUDED.enabled
                 """,
                     agent_data,
                 )
+
+            # Exact sync: remove agents no longer present in config.
+            valid_agent_ids = [agent_id for agent_id in agent_ids if agent_id]
+            if valid_agent_ids:
+                cursor.execute(
+                    "DELETE FROM agent_registry WHERE NOT (agent_id = ANY(%s))",
+                    (valid_agent_ids,),
+                )
+            else:
+                cursor.execute("DELETE FROM agent_registry")
+
             conn.commit()
             print(f"✅ Loaded {len(agents)} agent(s)")
         else:
