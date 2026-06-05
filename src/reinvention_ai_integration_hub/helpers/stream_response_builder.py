@@ -17,7 +17,7 @@ from typing import Any
 from helpers.event_builder import EventBuilder, EventMapper
 from helpers.journey_context_tracker import JourneyContextTracker
 from helpers.metadata_builder import MetadataBuilder
-from utils.control_team_event_emitter import emit_control_team_event
+from utils.control_team_event_emitter import emit_control_team_event, get_event_trace_id
 
 logger = logging.getLogger(__name__)
 
@@ -204,13 +204,19 @@ class StreamResponseBuilder:
             enable_journey_context_tracking: Enable journey building context events
             conversation_messages: Conversation history for stateless step tracking
         """
+        effective_custom_metadata = dict(custom_metadata or {})
+        if not effective_custom_metadata.get("trace_id"):
+            seeded_trace_id = get_event_trace_id()
+            if seeded_trace_id:
+                effective_custom_metadata["trace_id"] = seeded_trace_id
+
         self.context = StreamContext(
             tenant_id=tenant_id,
             transaction_id=transaction_id,
             product_caller=product_caller,
             model=model,
             chat_id=chat_id,
-            custom_metadata=custom_metadata or {},
+            custom_metadata=effective_custom_metadata,
             thinking_display_mode=os.getenv("IH_EXTENDED_THINKING_DISPLAY", "raw")
             .strip()
             .lower(),

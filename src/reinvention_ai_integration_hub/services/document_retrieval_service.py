@@ -147,7 +147,7 @@ class DocumentRetrievalService:
             trace_id: Incoming trace ID for distributed tracing.
             product_caller: Calling team/product identifier.
         """
-        import uuid as _uuid
+        from utils.validation import sanitize_product_caller, sanitize_trace_id, sanitize_transaction_id
 
         headers = {
             "Content-Type": "application/json",
@@ -155,9 +155,9 @@ class DocumentRetrievalService:
             "tenant-id": self.tenant_id,
             "classification-context": self.classification_context,
             "language": self.language,
-            "x-productCaller": product_caller or "integration-hub",
-            "x-transactionId": str(_uuid.uuid4()),
-            "trace-id": trace_id or str(_uuid.uuid4()),
+            "x-productCaller": sanitize_product_caller(product_caller, logger=logger),
+            "x-transactionId": sanitize_transaction_id(None, logger=logger),
+            "trace-id": sanitize_trace_id(trace_id, logger=logger),
         }
 
         if em_token:

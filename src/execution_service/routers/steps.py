@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException
 from execution_service.models.requests import UpdateStepOutputRequest
 from execution_service.models.responses import StepResultResponse
 from execution_service.routers.journeys import _get_journey_store
+from reinvention_ai_integration_hub.utils.validation import validate_product_caller, validate_trace_id, validate_transaction_id
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +31,10 @@ async def get_step_result(
     x_product_caller: str | None = Header(None, alias="x-productCaller", description="Product caller identifier"),
 ):
     """Get result and execution details for a specific step."""
+    trace_id = validate_trace_id(trace_id)
+    x_transaction_id = validate_transaction_id(x_transaction_id)
+    x_product_caller = validate_product_caller(x_product_caller)
+
     logger.info(
         "Get step result - api=GET /v1/journeys/{journey_id}/steps/{step_id}, journey: %s, step: %s, tenant: %s, trace_id: %s, x_transaction_id: %s, x_product_caller: %s",
         journey_id, step_id, tenant_id, trace_id, x_transaction_id, x_product_caller,
@@ -76,6 +81,10 @@ async def update_step_output(
     Allows editing a step's output between manual step executions so that
     subsequent steps receive the modified content as previous_results.
     """
+    trace_id = validate_trace_id(trace_id)
+    x_transaction_id = validate_transaction_id(x_transaction_id)
+    x_product_caller = validate_product_caller(x_product_caller)
+
     logger.info(
         "Update step output - api=PUT /v1/journeys/{journey_id}/steps/{step_id}/output, journey: %s, step: %s, tenant: %s, trace_id: %s, x_transaction_id: %s, x_product_caller: %s",
         journey_id, step_id, tenant_id, trace_id, x_transaction_id, x_product_caller,
