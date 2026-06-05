@@ -18,25 +18,6 @@ services:
       timeout: 5s
       retries: 10
 
-  integration-hub-postgres:
-    image: postgres:16-alpine
-    container_name: integration-hub-postgres
-    environment:
-      POSTGRES_USER: ih_user
-      POSTGRES_PASSWORD: ih_pass
-      POSTGRES_DB: integration-hub
-    ports:
-      - "5434:5432"
-    volumes:
-      - integration_hub_postgres_data:/var/lib/postgresql/data
-    networks:
-      - temporal-net
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ih_user -d integration-hub"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-
   temporal-server:
     image: temporalio/auto-setup:1.25.0
     container_name: temporal-server
@@ -70,6 +51,3 @@ services:
 networks:
   temporal-net:
     driver: bridge
-
-volumes:
-  integration_hub_postgres_data:
