@@ -6,6 +6,8 @@ set -eu
 # Run Alembic migrations before booting the app container.
 if [ "${MOCK_CONFIG:-false}" = "true" ]; then
 	echo "MOCK_CONFIG=true; skipping Alembic migrations."
+elif [ "${RUN_ALEMBIC_ON_STARTUP:-false}" != "true" ]; then
+	echo "RUN_ALEMBIC_ON_STARTUP is not true; skipping Alembic migrations."
 else
 	# Only apply existing migrations at runtime.
 	# Keep startup deterministic in Kubernetes: apply schema only.
