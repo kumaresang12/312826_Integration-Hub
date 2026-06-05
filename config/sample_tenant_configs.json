@@ -28,5 +28,35 @@
       "qwen.qwen3-next-80b-a3b",
       "sonnet-4-5"
     ]
+  },
+  {
+    "tenant_id": "ihtenant2",
+    "tenant_name": "Integration Hub Tenant 1",
+    "litellm_proxy_url": "https://dev01.riai-le.accenture.com/litellm",
+    "litellm_api_key": "sk-$lQNxQ2Mnf(s*{]kW5kAX2s0+{uZXd&>",
+    "mcp_server_urls": [
+      "0c5efad106e7e912ae179d0e91315d39",
+      "09dc7997e3d65eaf7bb678ecc515444d",
+      "81b9ae998d30a441e2c0d4c42ebecd5b",
+      "e3351f278edcbe9540a05032bff1d376"
+    ],
+    "mcp_allowed_tools": [
+      "exculude_all_tools"
+    ],
+    "enable_fallback_agent": true,
+    "fallback_agent_id": "orchestrator-001",
+    "enable_secondary_agents": true,
+    "max_secondary_agents": 3,
+    "agentic_mode_enabled": true,
+    "max_agentic_iterations": 5,
+    "tools_requiring_approval": [],
+    "allowed_models": [
+      "bedrock-claude-haiku-4-5",
+      "bedrock-claude-sonnet-3-7",
+      "bedrock-claude-sonnet-4-5",
+      "gpt-4o",
+      "qwen.qwen3-next-80b-a3b",
+      "sonnet-4-5"
+    ]
   }
 ]

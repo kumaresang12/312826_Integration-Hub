@@ -234,6 +234,16 @@ def load_sample_data(config, load_samples=True):
                         enable_secondary_agents = EXCLUDED.enable_secondary_agents,
                         max_secondary_agents = EXCLUDED.max_secondary_agents,
                         allowed_models = EXCLUDED.allowed_models
+                    WHERE
+                        ih_tenant_configs.tenant_name IS DISTINCT FROM EXCLUDED.tenant_name OR
+                        ih_tenant_configs.litellm_proxy_url IS DISTINCT FROM EXCLUDED.litellm_proxy_url OR
+                        ih_tenant_configs.litellm_api_key IS DISTINCT FROM EXCLUDED.litellm_api_key OR
+                        ih_tenant_configs.mcp_server_urls IS DISTINCT FROM EXCLUDED.mcp_server_urls OR
+                        ih_tenant_configs.enable_fallback_agent IS DISTINCT FROM EXCLUDED.enable_fallback_agent OR
+                        ih_tenant_configs.fallback_agent_id IS DISTINCT FROM EXCLUDED.fallback_agent_id OR
+                        ih_tenant_configs.enable_secondary_agents IS DISTINCT FROM EXCLUDED.enable_secondary_agents OR
+                        ih_tenant_configs.max_secondary_agents IS DISTINCT FROM EXCLUDED.max_secondary_agents OR
+                        ih_tenant_configs.allowed_models IS DISTINCT FROM EXCLUDED.allowed_models
                 """,
                     {
                         **tenant,
@@ -321,6 +331,27 @@ def load_sample_data(config, load_samples=True):
                         status = EXCLUDED.status,
                         registered_at = EXCLUDED.registered_at,
                         is_active = EXCLUDED.is_active
+                    WHERE
+                        agent_registry.tenant_id IS DISTINCT FROM EXCLUDED.tenant_id OR
+                        agent_registry.agent_name IS DISTINCT FROM EXCLUDED.agent_name OR
+                        agent_registry.display_name IS DISTINCT FROM EXCLUDED.display_name OR
+                        agent_registry.agent_type IS DISTINCT FROM EXCLUDED.agent_type OR
+                        agent_registry.provider IS DISTINCT FROM EXCLUDED.provider OR
+                        agent_registry.url IS DISTINCT FROM EXCLUDED.url OR
+                        agent_registry.protocol_version IS DISTINCT FROM EXCLUDED.protocol_version OR
+                        agent_registry.agent_card IS DISTINCT FROM EXCLUDED.agent_card OR
+                        agent_registry.runtime IS DISTINCT FROM EXCLUDED.runtime OR
+                        agent_registry.skills IS DISTINCT FROM EXCLUDED.skills OR
+                        agent_registry.supported_input_modes IS DISTINCT FROM EXCLUDED.supported_input_modes OR
+                        agent_registry.supported_output_modes IS DISTINCT FROM EXCLUDED.supported_output_modes OR
+                        agent_registry.description IS DISTINCT FROM EXCLUDED.description OR
+                        agent_registry.version IS DISTINCT FROM EXCLUDED.version OR
+                        agent_registry.tags IS DISTINCT FROM EXCLUDED.tags OR
+                        agent_registry.dependencies IS DISTINCT FROM EXCLUDED.dependencies OR
+                        agent_registry.agent_metadata IS DISTINCT FROM EXCLUDED.agent_metadata OR
+                        agent_registry.status IS DISTINCT FROM EXCLUDED.status OR
+                        agent_registry.registered_at IS DISTINCT FROM EXCLUDED.registered_at OR
+                        agent_registry.is_active IS DISTINCT FROM EXCLUDED.is_active
                 """,
                     agent_data,
                 )
