@@ -85,16 +85,24 @@ def check_dependencies():
         return False
 
 
-def test_connection(config):
-    """Test connection to PostgreSQL server."""
+def test_connection(config, use_admin_database=True):
+    """Test connection to PostgreSQL server.
+
+    Args:
+        config: Parsed DB config derived from DATABASE_URL.
+        use_admin_database: When True, test against 'postgres' DB for admin ops.
+            When False, test against target DB from DATABASE_URL.
+    """
     import psycopg2
 
-    # First try to connect to the default 'postgres' database to check server connectivity
     test_config = config.copy()
-    test_config["database"] = "postgres"
+    if use_admin_database:
+        # Used for create-db flow where admin access is required.
+        test_config["database"] = "postgres"
 
     try:
-        print("🧪 Testing PostgreSQL connection...")
+        target_db = test_config.get("database")
+        print(f"🧪 Testing PostgreSQL connection (database={target_db})...")
         conn = psycopg2.connect(**test_config)
         conn.close()
         print("✅ PostgreSQL connection successful")
@@ -394,15 +402,18 @@ Environment Variables:
     # Get configuration
     config = get_db_config()
 
-    # Test connection
-    if not test_connection(config):
-        sys.exit(1)
-
     # Seed-only mode: useful for environment bootstrap after Alembic has created schema.
     if args.seed_only:
+        # In seed-only mode, connect directly to the target DB from DATABASE_URL.
+        if not test_connection(config, use_admin_database=False):
+            sys.exit(1)
         if not load_sample_data(config, load_samples=not args.no_samples):
             sys.exit(1)
         return
+
+    # Test connection (admin DB) for create-db/schema flow.
+    if not test_connection(config, use_admin_database=True):
+        sys.exit(1)
 
     # Create database
     if not create_database_if_not_exists(config):
