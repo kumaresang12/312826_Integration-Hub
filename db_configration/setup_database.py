@@ -84,16 +84,17 @@ def check_dependencies():
         return False
 
 
-def test_connection(config):
-    """Test connection to PostgreSQL server."""
+def test_connection(config, use_admin_database=False):
+    """Test connection to PostgreSQL server/database."""
     import psycopg2
 
-    # First try to connect to the default 'postgres' database to check server connectivity
     test_config = config.copy()
-    test_config["database"] = "postgres"
+    if use_admin_database:
+        test_config["database"] = "postgres"
 
     try:
-        print("🧪 Testing PostgreSQL connection...")
+        target = test_config.get("database")
+        print(f"🧪 Testing PostgreSQL connection to database '{target}'...")
         conn = psycopg2.connect(**test_config)
         conn.close()
         print("✅ PostgreSQL connection successful")
@@ -129,7 +130,7 @@ def create_database_if_not_exists(config):
         cursor.close()
         conn.close()
         return True
-    except psycopg2.Error as e:
+    except psycopg2.Error:
         return False
 
 
@@ -376,6 +377,11 @@ Environment Variables:
         action="store_true",
         help="Skip loading sample data from config files",
     )
+    parser.add_argument(
+        "--skip-db-create",
+        action="store_true",
+        help="Skip admin-database checks and CREATE DATABASE attempt (recommended in managed/prod DBs).",
+    )
     args = parser.parse_args()
 
     # Load .env file
@@ -388,13 +394,25 @@ Environment Variables:
     # Get configuration
     config = get_db_config()
 
-    # Test connection
-    if not test_connection(config):
-        sys.exit(1)
+    # Connect to target DB directly when possible.
+    target_db_connected = test_connection(config)
 
-    # Create database
-    if not create_database_if_not_exists(config):
-        sys.exit(1)
+    if not target_db_connected:
+        if args.skip_db_create:
+            print("❌ Could not connect to target DB and --skip-db-create is set")
+            sys.exit(1)
+
+        # Fallback for local/dev environments where DB creation is allowed.
+        if not test_connection(config, use_admin_database=True):
+            sys.exit(1)
+
+        if not create_database_if_not_exists(config):
+            print("❌ Failed to create database (insufficient privilege or connectivity issue)")
+            sys.exit(1)
+
+        if not test_connection(config):
+            print("❌ Database exists but target DB connection still fails")
+            sys.exit(1)
 
     # Run schema (drop existing by default unless --keep-existing is specified)
     drop_existing = not args.keep_existing

@@ -11,6 +11,11 @@ else
 	# Includes one-time schema/data migrations tracked by Alembic revision history.
 	echo "Running Alembic migrations (upgrade head)..."
 	alembic upgrade head
+
+	# Ensure baseline tables exist and sync sample config data idempotently.
+	# This path does not drop existing tables/data.
+	echo "Ensuring tables and config seed data are present..."
+	python db_configration/setup_database.py --keep-existing --skip-db-create
 fi
 
 exec "$@"
