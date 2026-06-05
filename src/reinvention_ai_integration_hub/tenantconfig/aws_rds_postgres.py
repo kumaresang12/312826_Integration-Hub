@@ -72,7 +72,7 @@ class AWSRDSPostgresAdapter(DatabaseAdapter):
                 mcp_server_urls=mcp_server_urls,
                 enable_fallback_agent=getattr(tenant_record, 'enable_fallback_agent', True),
                 fallback_agent_id=getattr(tenant_record, 'fallback_agent_id', None),
-                primary_agent_threshold=getattr(tenant_record, 'primary_agent_threshold', 0.9),
+                primary_agent_threshold=getattr(tenant_record, 'primary_agent_threshold', 0.5),
                 enable_secondary_agents=getattr(tenant_record, 'enable_secondary_agents', True),
                 max_secondary_agents=getattr(tenant_record, 'max_secondary_agents', 3),
                 allowed_models=allowed_models,

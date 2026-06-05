@@ -68,17 +68,25 @@ def _adapt_a2a_card(card: Dict[str, Any]) -> Optional[AgentRegistry]:
 
     Returns None if the card is missing the mandatory ``agent_id`` field so
     invalid entries are silently skipped.
+    
+    Handles LiteLLM's nested structure where the A2A card data is in
+    ``agent_card_params`` while agent_id/agent_name are at the top level.
     """
     agent_id = _first(card, _ID_KEYS)
     if not agent_id:
         logger.warning("[LiteLLMAgentSource] Skipping card with no agent_id: %s", card)
         return None
 
-    agent_name = _first(card, _NAME_KEYS) or str(agent_id)
-    description = _first(card, _DESC_KEYS)
+    # LiteLLM nests the actual A2A card in 'agent_card_params'
+    # Extract that if present, otherwise use card as-is
+    a2a_card = card.get("agent_card_params", card)
+    
+    # agent_name can be at top level or in the nested card
+    agent_name = _first(card, _NAME_KEYS) or _first(a2a_card, _NAME_KEYS) or str(agent_id)
+    description = _first(a2a_card, _DESC_KEYS)
 
     # ── Skills ────────────────────────────────────────────────────────────────
-    raw_skills: List[Dict[str, Any]] = card.get("skills", []) or []
+    raw_skills: List[Dict[str, Any]] = a2a_card.get("skills", []) or []
     skills: List[Dict[str, Any]] = []
     for s in raw_skills:
         if isinstance(s, dict):
@@ -91,8 +99,8 @@ def _adapt_a2a_card(card: Dict[str, Any]) -> Optional[AgentRegistry]:
             )
 
     # ── Input / output modes ──────────────────────────────────────────────────
-    input_modes: List[str] = _first(card, _IN_KEYS) or ["text"]
-    output_modes: List[str] = _first(card, _OUT_KEYS) or ["text"]
+    input_modes: List[str] = _first(a2a_card, _IN_KEYS) or ["text"]
+    output_modes: List[str] = _first(a2a_card, _OUT_KEYS) or ["text"]
     # Normalise single strings to list
     if isinstance(input_modes, str):
         input_modes = [input_modes]
@@ -101,7 +109,7 @@ def _adapt_a2a_card(card: Dict[str, Any]) -> Optional[AgentRegistry]:
 
     # ── Provider ──────────────────────────────────────────────────────────────
     raw_provider = ""
-    provider_field = card.get("provider")
+    provider_field = a2a_card.get("provider")
     if isinstance(provider_field, dict):
         raw_provider = provider_field.get("organization", "") or ""
     elif isinstance(provider_field, str):
@@ -114,7 +122,15 @@ def _adapt_a2a_card(card: Dict[str, Any]) -> Optional[AgentRegistry]:
             break
 
     # ── URL ───────────────────────────────────────────────────────────────────
-    url = card.get("url") or None
+    url = a2a_card.get("url") or None
+
+    logger.debug(
+        "[LiteLLMAgentSource] Adapted agent %s: name=%s, skills=%d, description=%s",
+        agent_id,
+        agent_name,
+        len(skills),
+        description[:50] + "..." if description and len(description) > 50 else description,
+    )
 
     return AgentRegistry(
         agent_id=str(agent_id),

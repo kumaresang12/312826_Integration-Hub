@@ -459,7 +459,7 @@ class MCPConnector:
         _IH_INTERNAL_FIELDS = {"documents", "github_url", "presigned_url"}
         payload = request.model_dump(exclude_none=True, exclude=_IH_INTERNAL_FIELDS)
         payload["stream"] = stream
-
+        
         # Sanitize messages to remove token-heavy display-only fields (e.g., marketplaceInfo)
         # This reduces token usage without affecting LLM reasoning quality
         if "messages" in payload:
