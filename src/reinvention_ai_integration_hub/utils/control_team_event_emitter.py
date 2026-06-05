@@ -569,7 +569,6 @@ def _sanitize_step_failed_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
         {
             "description": payload.get("description") or "Step execution failed",
             "severity": payload.get("severity") or "error",
-            "status": payload.get("status") or "failed",
             "step_id": _extract_step_mapping(payload, "step_id"),
             "step_number": _extract_step_mapping(payload, "step_number"),
             "step_name": _extract_step_mapping(payload, "step_name") or _extract_step_mapping(payload, "name"),
@@ -578,6 +577,47 @@ def _sanitize_step_failed_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
             "duration_ms": _extract_step_mapping(payload, "duration_ms"),
         }
     )
+
+
+def _parse_latency_ms(value: Any) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if value >= 0 else None
+    if isinstance(value, float):
+        return int(value) if value >= 0 else None
+    if isinstance(value, str):
+        candidate = value.strip()
+        if candidate.isdigit():
+            return int(candidate)
+    return None
+
+
+def _promote_context_fields(payload: Mapping[str, Any] | None) -> tuple[dict[str, Any], str | None, int | None]:
+    if not isinstance(payload, Mapping):
+        return {}, None, None
+
+    prepared_payload = dict(payload)
+    workflow_id = _extract_field_from_payload(payload, "workflow_id")
+    latency_ms = _parse_latency_ms(prepared_payload.get("latency_ms"))
+    if latency_ms is None:
+        latency_ms = _parse_latency_ms(prepared_payload.get("duration_ms"))
+
+    prepared_payload.pop("workflow_id", None)
+    prepared_payload.pop("latency_ms", None)
+    prepared_payload.pop("duration_ms", None)
+    prepared_payload.pop("status", None)
+
+    metadata = prepared_payload.get("metadata")
+    if isinstance(metadata, Mapping):
+        sanitized_metadata = dict(metadata)
+        sanitized_metadata.pop("workflow_id", None)
+        sanitized_metadata.pop("latency_ms", None)
+        sanitized_metadata.pop("duration_ms", None)
+        sanitized_metadata.pop("status", None)
+        prepared_payload["metadata"] = sanitized_metadata
+
+    return prepared_payload, workflow_id, latency_ms
 
 
 def set_event_jwt_token(jwt_token: str | None) -> ContextToken:
@@ -801,6 +841,8 @@ def build_event_context(
     actor_type: str = "system",
     status: str = "success",
     jwt_token: str | None = None,
+    workflow_id: str | None = None,
+    latency_ms: int | None = None,
     schema_version: str = "v1.0.0",
 ) -> EventContext:
     if jwt_token is None:
@@ -813,6 +855,8 @@ def build_event_context(
         trace_id=trace_id,
         actor_type=actor_type,
         status=status,
+        workflow_id=workflow_id,
+        latency_ms=latency_ms,
         source="integration-hub",
         jwt_token=jwt_token,
     )
@@ -823,7 +867,6 @@ async def emit_event(
     event_type: str,
     context: EventContext,
     payload: dict[str, Any],
-    key: str | None = None,
 ) -> None:
     if not _ct_events_enabled():
         return
@@ -837,7 +880,6 @@ async def emit_event(
             event_type=event_type,
             context=context,
             payload=payload,
-            key=key or context.trace_id or str(uuid.uuid4()),
         )
         logger.info(
             "[HUB_EVENT] emitted event_type=%s trace_id=%s status=%s",
@@ -880,6 +922,9 @@ async def _emit_hub_lifecycle_event(
         payload = _sanitize_stream_started_payload(payload)
     elif event_type == _HUB_STREAM_COMPLETED:
         payload = _sanitize_stream_completed_payload(payload)
+
+    payload, workflow_id, latency_ms = _promote_context_fields(payload)
+
     await emit_event(
         event_type=event_type,
         context=build_event_context(
@@ -887,9 +932,10 @@ async def _emit_hub_lifecycle_event(
             actor_type=actor_type,
             status=status,
             jwt_token=jwt_token,
+            workflow_id=workflow_id,
+            latency_ms=latency_ms,
         ),
         payload=payload,
-        key=trace_id or str(uuid.uuid4()),
     )
 
 
@@ -1159,7 +1205,8 @@ def _build_context_from_canvas_event(
     status_key = (resolved_status or event_status).lower()
     resolved_name = resolved_event_name or event_name
     workflow_id = None
-    if resolved_name in {"stream_lifecycle", "journey_lifecycle"} and status_key == "failed":
+    canonical_status = _STATUS_MAP.get(status_key, status_key)
+    if resolved_name in {"stream_lifecycle", "journey_lifecycle"} and canonical_status == "failed":
         workflow_id = _extract_field_from_event(event, "workflow_id")
     return EventContext(
         schema_version="v1.0.0",
@@ -1192,7 +1239,6 @@ def build_control_team_payload(event: Mapping[str, Any]) -> dict[str, Any] | Non
     built_payload = _compact(_strip_auth_fields({
         "description": _DESCRIPTION_MAP.get(key, event_name),
         "severity": _SEVERITY_MAP.get(key, "info"),
-        "status": _STATUS_MAP.get(resolved_status, "started"),
         **payload,
     }))
 
@@ -1201,9 +1247,6 @@ def build_control_team_payload(event: Mapping[str, Any]) -> dict[str, Any] | Non
         built_payload.pop("trace_id", None)
         built_payload.pop("component", None)
 
-    if key in {("stream_lifecycle", "failed"), ("journey_lifecycle", "journey_run_failed")}:
-        built_payload.pop("status", None)
-
     if key == ("stream_lifecycle", "failed"):
         return _sanitize_stream_failed_payload(built_payload)
 
@@ -1211,9 +1254,7 @@ def build_control_team_payload(event: Mapping[str, Any]) -> dict[str, Any] | Non
         return _sanitize_journey_failed_payload(built_payload)
 
     if _EVENT_TYPE_MAP.get(key) == _HUB_STREAM_STARTED:
-        stream_started_payload = _sanitize_stream_started_payload(built_payload)
-        stream_started_payload.setdefault("status", _STATUS_MAP.get(resolved_status, "started"))
-        return stream_started_payload
+        return _sanitize_stream_started_payload(built_payload)
 
     if _EVENT_TYPE_MAP.get(key) == _HUB_STREAM_COMPLETED:
         return _sanitize_stream_completed_payload(built_payload)
@@ -1250,16 +1291,24 @@ async def _emit_from_canvas_event_async(event: Mapping[str, Any]) -> None:
     if event_chat_id:
         set_event_chat_id(event_chat_id)
 
+    payload = build_control_team_payload(event)
+    if payload is None:
+        return
+    payload, workflow_id, latency_ms = _promote_context_fields(payload)
+
     context = _build_context_from_canvas_event(
         event,
         resolved_status=resolved_key[1],
         resolved_event_name=resolved_key[0],
     )
+    context = context.model_copy(
+        update={
+            "workflow_id": workflow_id or context.workflow_id,
+            "latency_ms": latency_ms,
+        }
+    )
     set_event_trace_id(context.trace_id)
-    payload = build_control_team_payload(event)
-    if payload is None:
-        return
-    trace_id = context.trace_id
+
     try:
         mapped_event_type = _get_kafka_event_type(resolved_key[0], resolved_key[1])
         logger.debug(
@@ -1272,7 +1321,6 @@ async def _emit_from_canvas_event_async(event: Mapping[str, Any]) -> None:
             event_type=mapped_event_type,
             context=context,
             payload=payload,
-            key=trace_id or str(uuid.uuid4()),
         )
     except Exception as e:
         logger.warning("Failed to emit event '%s': %s", event_name, e, exc_info=True)
