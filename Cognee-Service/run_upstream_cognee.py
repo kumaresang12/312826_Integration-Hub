@@ -54,6 +54,7 @@ call below and run plain ``python -m cognee.api.client``.
 from __future__ import annotations
 
 import os
+import runpy
 import sys
 from pathlib import Path
 from typing import Any
@@ -69,7 +70,7 @@ def _load_upstream_env() -> Path:
     a manual load step, ``os.environ.get(...)`` returns ``None`` here
     and we'd create the *default* ``.cognee_system`` / ``.data_storage``
     / ``.cognee_cache`` directories rather than the configured ones,
-    so startup database initialization could still hit
+    so the Alembic migration would still hit
     ``unable to open database file`` against the actual configured
     path.
 
@@ -104,9 +105,8 @@ def _ensure_storage_directories() -> None:
     Why this is necessary
     ---------------------
     With ``ENABLE_BACKEND_ACCESS_CONTROL=true``, cognee forces
-    ``REQUIRE_AUTHENTICATION=true`` and runs startup database
-    initialization over its SQLite user/principal/permission tables.
-    The SQLite
+    ``REQUIRE_AUTHENTICATION=true`` and runs an Alembic migration over
+    its SQLite user/principal/permission tables on startup. The SQLite
     driver only opens (it doesn't ``mkdir -p``) the file, so when the
     ``${SYSTEM_ROOT_DIRECTORY}/databases/`` directory is missing the
     migration fails with::
@@ -151,55 +151,414 @@ def _ensure_storage_directories() -> None:
     )
 
 
-def _disable_alembic_startup_migrations() -> None:
-    """Disable Alembic and run ORM bootstrap + vector migrations only.
+def _apply_alembic_acl_migration_patch() -> None:
+    """Make ``ab7e313804ae_permission_system_rework`` safe on fresh DBs.
 
-    This launcher-level patch bypasses ``cognee.run_migrations.run_migrations``
-    and replaces ``run_startup_migrations`` with a minimal path that:
+    Why the patch?
+    ==============
 
-      1. Ensures relational base tables exist via ``create_database()``.
-      2. Runs vector migrations if available.
+    Cognee 1.1 ships an Alembic data migration
+    (``cognee/alembic/versions/ab7e313804ae_permission_system_rework.py``)
+    that was written to convert an OLDER ``acls`` table shape (column
+    ``data_id``) to a NEWER shape (column ``dataset_id``). Its
+    ``upgrade()`` calls ``inspector.get_columns("acls")``
+    unconditionally — which raises ``sqlalchemy.exc.NoSuchTableError``
+    on a freshly-wiped database, because no earlier migration creates
+    ``acls`` (the table is created at runtime by
+    ``Base.metadata.create_all()`` from the ORM model in
+    ``cognee/modules/users/models/ACL.py`` — which already uses the
+    NEW shape with ``dataset_id``).
 
-    Use this when you explicitly want startup without Alembic script execution.
+    Net effect on a fresh DB::
+
+        sqlalchemy.exc.NoSuchTableError: acls
+
+    The migration is meaningless on a fresh DB — there's no old data
+    to rewrite — so the correct behaviour is to no-op.
+
+    How the patch works
+    ===================
+
+    This is a TWO-LAYER patch because Cognee runs Alembic in a
+    SUBPROCESS via ``subprocess.run([sys.executable, "-m", "alembic",
+    "upgrade", "head"])`` (see ``cognee/run_migrations.py``). Patching
+    only the migration module in this process would have zero effect —
+    the subprocess has its own Python interpreter and module state.
+
+    Layer 1 (this function): swap ``cognee.run_migrations.run_migrations``
+    for an IN-PROCESS variant that uses the alembic library directly
+    (``alembic.command.upgrade``). The migration now runs in the same
+    interpreter as our launcher, so our other monkey-patches are visible.
+
+    Layer 2 (this function, lower half): wrap
+    ``alembic.util.load_python_file`` so that when Alembic loads the
+    one problematic migration file, we replace its ``upgrade()`` with
+    a guarded version that bails out if ``acls`` is absent.
+
+    Alembic loads each migration via ``importlib.util.spec_from_file_location``
+    every call (fresh module instance), so a regular ``import + patch``
+    of the migration module would NOT reach the instance Alembic
+    executes. Wrapping the loader is the reliable hook.
+
+    Both ``alembic.util`` (the public re-export, which the script
+    base uses) and ``alembic.util.pyfiles`` (the source) are patched
+    in-place — same function-object swap, two namespaces.
+
+    Idempotent: re-applying either layer is a no-op (marker attrs).
+
+    Removing the patch in the future
+    ================================
+
+    Once upstream Cognee guards the call (target: add
+    ``if not insp.has_table("acls"): return`` at the top of the
+    migration's ``upgrade()``), this whole function can be deleted.
+    The in-process ``run_migrations`` override is a side-improvement
+    (cleaner error reporting, no subprocess hop) but isn't required
+    for correctness once the migration itself is fixed.
+    """
+    _patch_alembic_loader()
+    _patch_cognee_run_migrations()
+
+
+def _patch_alembic_loader() -> None:
+    """Wrap ``alembic.util.load_python_file`` to neutralise the ACL migration on fresh DBs."""
+    try:
+        from alembic.util import pyfiles as _pyfiles
+        from alembic import util as _alembic_util
+    except ImportError:
+        print(
+            "[run_upstream_cognee] alembic not importable — skipping ACL "
+            "loader patch",
+            file=sys.stderr,
+        )
+        return
+
+    if getattr(_pyfiles.load_python_file, "_cognee_acl_patched", False):
+        return
+
+    _original_load = _pyfiles.load_python_file
+
+    def _patched_load(dir_: Any, filename: Any) -> Any:
+        module = _original_load(dir_, filename)
+        name = str(filename).rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
+        if name == "ab7e313804ae_permission_system_rework.py":
+            _wrap_acl_rework_upgrade(module)
+        return module
+
+    def _wrap_acl_rework_upgrade(module: Any) -> None:
+        original_upgrade = getattr(module, "upgrade", None)
+        if original_upgrade is None:
+            return
+
+        import sqlalchemy as sa  # noqa: WPS433
+        from alembic import op  # noqa: WPS433
+
+        def _safe_upgrade() -> None:
+            conn = op.get_bind()
+            insp = sa.inspect(conn)
+            if not insp.has_table("acls"):
+                print(
+                    "[run_upstream_cognee] ab7e313804ae: 'acls' table "
+                    "absent (fresh DB) — skipping permission_system_rework "
+                    "data migration; table will be created by "
+                    "Base.metadata.create_all() with the current shape"
+                )
+                return
+            original_upgrade()
+
+        module.upgrade = _safe_upgrade
+
+    _patched_load._cognee_acl_patched = True  # type: ignore[attr-defined]
+    _pyfiles.load_python_file = _patched_load
+    _alembic_util.load_python_file = _patched_load
+    print(
+        "[run_upstream_cognee] applied fresh-DB safety patch on "
+        "ab7e313804ae_permission_system_rework (loader hook)"
+    )
+
+
+def _patch_cognee_run_migrations() -> None:
+    """Replace cognee's subprocess-based migration runner with an in-process one.
+
+    Cognee 1.1 calls ``subprocess.run([sys.executable, "-m", "alembic",
+    "upgrade", "head"])`` (see ``cognee/run_migrations.py``). We swap
+    that for ``alembic.command.upgrade(cfg, "head")`` so the migration
+    runs in our process — which means our loader patch above is
+    active. As a bonus the user sees real exception tracebacks instead
+    of captured subprocess stderr.
+
+    Keeps the original ``async def`` signature so callers
+    (``run_startup_migrations``) don't need to change.
     """
     try:
         import cognee.run_migrations as _cog_mig  # type: ignore[import-not-found]
     except ImportError:
         print(
             "[run_upstream_cognee] cognee.run_migrations not importable — "
-            "cannot disable alembic startup",
+            "skipping in-process migration patch",
             file=sys.stderr,
         )
         return
 
-    if getattr(_cog_mig.run_startup_migrations, "_no_alembic_patched", False):
+    if getattr(_cog_mig.run_migrations, "_inprocess_patched", False):
         return
 
-    _original_run_vector = getattr(_cog_mig, "run_vector_migrations", None)
+    async def _inprocess_run_migrations() -> None:
+        import asyncio as _asyncio
+        import os
+        import importlib.resources as pkg_resources
+        from pathlib import Path
+        from alembic.config import Config
+        from alembic import command
 
-    async def _run_startup_no_alembic() -> None:
+        # ── 1. Ensure base ORM tables exist (fresh-DB bootstrap) ─────
+        # Cognee's initial alembic migration (8057ae7329c2) is a no-op.
+        # The base ORM tables (users, principals, permissions, datasets,
+        # acls, data, group, group_permission, ...) are NORMALLY created
+        # by ``db_engine.create_database()`` — which the lifespan only
+        # calls if ``run_startup_migrations()`` RAISES. Our patched
+        # migration runner above (and the upstream ACL bug fix) makes
+        # the first call SUCCEED, which would silently skip the bootstrap
+        # and leave ``users``/``principals``/``acls``/... missing.
+        # Symptom: lifespan hangs on ``get_default_user()`` which queries
+        # the users table.
+        #
+        # Calling ``create_database()`` here is idempotent — SQLAlchemy's
+        # ``Base.metadata.create_all()`` issues ``CREATE TABLE IF NOT
+        # EXISTS`` and no-ops on subsequent runs.
         from cognee.infrastructure.databases.relational import (
             get_relational_engine,
         )
-
         db_engine = get_relational_engine()
         await db_engine.create_database()
         print(
-            "[run_upstream_cognee] ensured base ORM tables exist "
-            "(alembic disabled)"
+            "[run_upstream_cognee] ensured base ORM tables exist via "
+            "Base.metadata.create_all() (fresh-DB bootstrap)"
         )
 
-        if _original_run_vector is not None:
-            await _original_run_vector()
-            print("[run_upstream_cognee] vector migrations completed")
+        # ── 2. Run alembic migrations in-process ─────────────────────
+        # Escape hatch: set COGNEE_SKIP_ALEMBIC_MIGRATIONS=true to boot the
+        # server WITHOUT running the alembic version upgrade. Step 1 above
+        # already ran create_database() (Base.metadata.create_all), so the
+        # base ORM tables exist and the API can start; the only thing
+        # skipped here is the *versioned* alembic upgrade. Use this as a
+        # temporary unblock when the alembic step itself keeps failing
+        # (e.g. in cloud) but you still need the server up — then run the
+        # migrations manually later (or unset the flag and restart).
+        # Honor BOTH env names: SKIP_RELATIONAL_MIGRATIONS is the one cognee's
+        # own run_migrations.py checks — but the launcher REPLACES that function
+        # with this in-process runner, so that check never fires here. We must
+        # re-check it ourselves (otherwise the flag is a silent no-op under the
+        # launcher). COGNEE_SKIP_ALEMBIC_MIGRATIONS is accepted as an alias.
+        _skip_truthy = ("1", "true", "yes", "on")
+        _skip_alembic = (
+            os.environ.get("SKIP_RELATIONAL_MIGRATIONS", "").strip().lower() in _skip_truthy
+            or os.environ.get("COGNEE_SKIP_ALEMBIC_MIGRATIONS", "").strip().lower()
+            in _skip_truthy
+        )
+        if _skip_alembic:
+            print(
+                "[run_upstream_cognee] SKIP_RELATIONAL_MIGRATIONS / "
+                "COGNEE_SKIP_ALEMBIC_MIGRATIONS is set — SKIPPING alembic "
+                "upgrade (base ORM tables already ensured via create_database). "
+                "Run `alembic upgrade head` later to apply versioned migrations."
+            )
+            return
 
-    async def _noop_run_migrations() -> None:
-        print("[run_upstream_cognee] skipped run_migrations() (alembic disabled)")
+        package_root = str(pkg_resources.files("cognee"))
+        alembic_ini_path = os.path.join(package_root, "alembic.ini")
+        script_location_path = os.path.join(package_root, "alembic")
 
-    _run_startup_no_alembic._no_alembic_patched = True  # type: ignore[attr-defined]
-    _cog_mig.run_startup_migrations = _run_startup_no_alembic
-    _cog_mig.run_migrations = _noop_run_migrations
-    print("[run_upstream_cognee] disabled alembic startup path")
+        if not os.path.exists(alembic_ini_path):
+            raise FileNotFoundError(
+                f"alembic.ini not found at {alembic_ini_path}"
+            )
+        if not os.path.exists(script_location_path):
+            raise FileNotFoundError(
+                f"Alembic scripts not found at {script_location_path}"
+            )
+
+        def _do_upgrade() -> None:
+            # alembic.ini uses a relative ``script_location`` so we set
+            # it explicitly to the absolute path; this also removes the
+            # need to chdir(package_root) inside alembic itself.
+            cfg = Config(alembic_ini_path)
+            # ── DB URL / configparser-interpolation hardening ──────────
+            # cognee's alembic.ini ships:
+            #     sqlalchemy.url = %(SQLALCHEMY_DATABASE_URI)s
+            # and env.py renders the engine URL (via URL.render_as_string,
+            # which PERCENT-ENCODES the password) into SQLALCHEMY_DATABASE_URI.
+            # When the password contains a special char (e.g. cloud RDS
+            # ``changeme1234!`` → rendered ``changeme1234%21``) configparser's
+            # default BasicInterpolation expands the ``%(...)s`` reference and
+            # then re-scans the substituted value, choking on the ``%21`` with
+            #     ValueError: invalid interpolation syntax ... at position N
+            # (this is the localhost-vs-cloud difference: ``postgres123`` has
+            # no ``%``). Two-part fix:
+            #   1. Disable interpolation (swap in the no-op base Interpolation)
+            #      so a literal ``%`` in the URL is never treated as syntax.
+            #   2. Because (1) also neutralises the legitimate
+            #      ``%(SQLALCHEMY_DATABASE_URI)s`` substitution, resolve the
+            #      engine URL ourselves and set ``sqlalchemy.url`` directly to
+            #      the concrete value SQLAlchemy can parse.
+            # NOTE: this expects the RAW password in the env (DB_PASSWORD=
+            # changeme1234!), NOT a pre-URL-encoded one — cognee builds the
+            # URL with sqlalchemy.URL.create(), which encodes raw components
+            # itself. A pre-encoded ``%21`` would be double-encoded to ``%2521``
+            # and authenticate with the wrong password.
+            import configparser as _configparser
+            _file_config = cfg.file_config
+            if _file_config is not None:
+                _file_config._interpolation = _configparser.Interpolation()
+            cfg.set_main_option("script_location", script_location_path)
+            try:
+                _uri = db_engine.db_uri
+                _resolved_url = (
+                    _uri
+                    if isinstance(_uri, str)
+                    else _uri.render_as_string(hide_password=False)
+                )
+                cfg.set_main_option("sqlalchemy.url", _resolved_url)
+            except Exception as exc:  # noqa: BLE001
+                print(
+                    "[run_upstream_cognee] WARNING: could not pre-resolve "
+                    f"sqlalchemy.url, falling back to alembic.ini: {exc}",
+                    file=sys.stderr,
+                )
+            # Chdir for the duration of the call — env.py and some
+            # migrations resolve relative paths against CWD.
+            previous_cwd = Path.cwd()
+            try:
+                os.chdir(package_root)
+                command.upgrade(cfg, "head")
+            finally:
+                os.chdir(previous_cwd)
+
+        # Cognee's alembic env.py calls ``asyncio.run(...)`` inside
+        # ``run_migrations_online()`` — which raises RuntimeError if
+        # there's already a running event loop in the current thread.
+        # cognee.api.client invokes this entire function from inside its
+        # async startup hook, so we offload the synchronous alembic
+        # call to a worker thread where a fresh event loop is allowed.
+        await _asyncio.to_thread(_do_upgrade)
+
+        print("[run_upstream_cognee] cognee alembic migrations completed (in-process)")
+
+    _inprocess_run_migrations._inprocess_patched = True  # type: ignore[attr-defined]
+    _cog_mig.run_migrations = _inprocess_run_migrations
+    print(
+        "[run_upstream_cognee] replaced cognee.run_migrations.run_migrations "
+        "with in-process alembic runner"
+    )
+
+    # ── Diagnostic tracing for lifespan steps after migrations ──────
+    # The user reported the startup hanging silently AFTER
+    # ``[run_upstream_cognee] cognee alembic migrations completed
+    # (in-process)`` was logged. To pinpoint which post-migration step
+    # is the culprit (run_vector_migrations, get_default_user, or
+    # FastAPI internals), wrap each of cognee's lifespan calls with a
+    # short enter/exit print so we can see exactly where control is.
+    _original_run_vector = getattr(_cog_mig, "run_vector_migrations", None)
+    if _original_run_vector is not None and not getattr(
+        _original_run_vector, "_traced", False
+    ):
+        async def _traced_run_vector_migrations() -> Any:
+            print("[run_upstream_cognee] >> run_vector_migrations() starting")
+            try:
+                result = await _original_run_vector()
+                print(
+                    "[run_upstream_cognee] << run_vector_migrations() returned "
+                    f"({type(result).__name__})"
+                )
+                return result
+            except Exception as exc:
+                print(
+                    f"[run_upstream_cognee] !! run_vector_migrations() "
+                    f"raised: {exc.__class__.__name__}: {exc}"
+                )
+                raise
+
+        _traced_run_vector_migrations._traced = True  # type: ignore[attr-defined]
+        _cog_mig.run_vector_migrations = _traced_run_vector_migrations
+
+    # Also trace run_startup_migrations so we can see the gap between
+    # run_migrations() returning and run_vector_migrations() starting.
+    _original_run_startup = getattr(_cog_mig, "run_startup_migrations", None)
+    if _original_run_startup is not None and not getattr(
+        _original_run_startup, "_traced", False
+    ):
+        async def _traced_run_startup_migrations() -> Any:
+            print("[run_upstream_cognee] >> run_startup_migrations() starting")
+            try:
+                result = await _original_run_startup()
+                print(
+                    "[run_upstream_cognee] << run_startup_migrations() returned"
+                )
+                return result
+            except Exception as exc:
+                print(
+                    f"[run_upstream_cognee] !! run_startup_migrations() "
+                    f"raised: {exc.__class__.__name__}: {exc}"
+                )
+                raise
+
+        _traced_run_startup_migrations._traced = True  # type: ignore[attr-defined]
+        _cog_mig.run_startup_migrations = _traced_run_startup_migrations
+
+    # And the very next call after run_startup_migrations: get_default_user.
+    # NB: cognee.api.client imports this via:
+    #     from cognee.modules.users.methods import get_default_user
+    # which reads the FUNCTION attribute on the package (not the
+    # submodule of the same name). We patch the package attribute so
+    # that import sees our traced wrapper.
+    try:
+        import cognee.modules.users.methods as _users_methods_pkg  # type: ignore[import-not-found]
+    except ImportError:
+        _users_methods_pkg = None  # type: ignore[assignment]
+
+    if _users_methods_pkg is not None and not getattr(
+        _users_methods_pkg.get_default_user, "_traced", False
+    ):
+        _original_gdu = _users_methods_pkg.get_default_user
+
+        async def _traced_get_default_user() -> Any:
+            print("[run_upstream_cognee] >> get_default_user() starting", flush=True)
+            try:
+                result = await _original_gdu()
+                print(
+                    "[run_upstream_cognee] << get_default_user() returned "
+                    f"({getattr(result, 'email', '<no email>')})",
+                    flush=True,
+                )
+                # If we never see the next uvicorn line ("Application
+                # startup complete"), the issue is either the cognee
+                # logger.info("Backend server has started") that runs
+                # AFTER us in the lifespan, or stdout buffering of
+                # uvicorn's own output. We can't put a print after
+                # ``yield`` from here, but we CAN confirm the lifespan
+                # is about to yield by printing right before returning
+                # from this last awaited call.
+                print(
+                    "[run_upstream_cognee] (lifespan should now run "
+                    "logger.info('Backend server has started') and yield)",
+                    flush=True,
+                )
+                return result
+            except Exception as exc:
+                print(
+                    f"[run_upstream_cognee] !! get_default_user() "
+                    f"raised: {exc.__class__.__name__}: {exc}",
+                    flush=True,
+                )
+                raise
+
+        _traced_get_default_user._traced = True  # type: ignore[attr-defined]
+        _users_methods_pkg.get_default_user = _traced_get_default_user
+
+    print(
+        "[run_upstream_cognee] installed lifespan tracing (run_startup_migrations / "
+        "run_vector_migrations / get_default_user)"
+    )
 
 
 def _apply_sqlite_concurrency_patch() -> None:
@@ -799,8 +1158,8 @@ def _preload_libmagic() -> None:
 
 def main() -> None:
     # Order matters: .env first → os.environ correct → storage paths
-    # resolve to the configured locations, not the defaults. Migration
-    # patching must be applied before `cognee.api.client` runs startup.
+    # resolve to the configured locations, not the defaults. Alembic
+    # patch must be applied before `cognee.api.client` runs migrations.
     # FastAPI lifespan wrapper must be applied before FastAPI() runs
     # (i.e. before cognee.api.client imports).
     _force_unbuffered_stdout()
@@ -808,7 +1167,7 @@ def main() -> None:
     _ensure_storage_directories()
     _preload_libmagic()
     _apply_lifespan_tracing_patch()
-    _disable_alembic_startup_migrations()
+    _apply_alembic_acl_migration_patch()
     _apply_sqlite_concurrency_patch()
     _apply_litellm_dimensions_patch()
     # Must run AFTER the dimensions-strip patch so it chains on top of it.
