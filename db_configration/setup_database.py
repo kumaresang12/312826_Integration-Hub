@@ -211,6 +211,31 @@ def load_sample_data(config, load_samples=True):
     try:
         conn = psycopg2.connect(**config)
         cursor = conn.cursor()
+        tenant_configs = []
+        agents = []
+
+        def _json_dumps(value):
+            if value is None:
+                return None
+            return json.dumps(value, sort_keys=True)
+
+        cursor.execute(
+            """
+            SELECT column_name
+            FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = 'ih_tenant_configs'
+            """
+        )
+        tenant_columns = {row[0] for row in cursor.fetchall()}
+
+        cursor.execute(
+            """
+            SELECT column_name
+            FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = 'agent_registry'
+            """
+        )
+        agent_columns = {row[0] for row in cursor.fetchall()}
 
         # Load tenant configs
         if tenant_config_file.exists():
@@ -219,45 +244,65 @@ def load_sample_data(config, load_samples=True):
                 tenant_configs = json.load(f)
 
             for tenant in tenant_configs:
-                cursor.execute(
-                    """
-                    INSERT INTO ih_tenant_configs 
-                    (tenant_id, tenant_name, litellm_proxy_url, litellm_api_key, mcp_server_urls, enable_fallback_agent, fallback_agent_id, enable_secondary_agents, max_secondary_agents, allowed_models)
-                    VALUES (%(tenant_id)s, %(tenant_name)s, %(litellm_proxy_url)s, %(litellm_api_key)s, %(mcp_server_urls)s, %(enable_fallback_agent)s, %(fallback_agent_id)s, %(enable_secondary_agents)s, %(max_secondary_agents)s, %(allowed_models)s)
+                tenant_data = {
+                    "tenant_id": tenant.get("tenant_id"),
+                    "tenant_name": tenant.get("tenant_name"),
+                    "litellm_proxy_url": tenant.get("litellm_proxy_url"),
+                    "litellm_api_key": tenant.get("litellm_api_key"),
+                    "mcp_server_urls": _json_dumps(tenant.get("mcp_server_urls", [])),
+                    "enable_fallback_agent": tenant.get("enable_fallback_agent", True),
+                    "fallback_agent_id": tenant.get("fallback_agent_id"),
+                    "enable_secondary_agents": tenant.get("enable_secondary_agents", True),
+                    "max_secondary_agents": tenant.get("max_secondary_agents", 3),
+                    "agentic_mode_enabled": tenant.get("agentic_mode_enabled", True),
+                    "max_agentic_iterations": tenant.get("max_agentic_iterations", 10),
+                    "tools_requiring_approval": _json_dumps(
+                        tenant.get(
+                            "tools_requiring_approval",
+                            ["journey.run", "journey.delete", "email.send"],
+                        )
+                    ),
+                    "allowed_models": _json_dumps(tenant.get("allowed_models")),
+                    "mcp_allowed_tools": _json_dumps(tenant.get("mcp_allowed_tools")),
+                }
+
+                tenant_insert_cols = [
+                    "tenant_id",
+                    "tenant_name",
+                    "litellm_proxy_url",
+                    "litellm_api_key",
+                    "mcp_server_urls",
+                    "enable_fallback_agent",
+                    "fallback_agent_id",
+                    "enable_secondary_agents",
+                    "max_secondary_agents",
+                    "allowed_models",
+                ]
+                if "agentic_mode_enabled" in tenant_columns:
+                    tenant_insert_cols.append("agentic_mode_enabled")
+                if "max_agentic_iterations" in tenant_columns:
+                    tenant_insert_cols.append("max_agentic_iterations")
+                if "tools_requiring_approval" in tenant_columns:
+                    tenant_insert_cols.append("tools_requiring_approval")
+                if "mcp_allowed_tools" in tenant_columns:
+                    tenant_insert_cols.append("mcp_allowed_tools")
+
+                tenant_updatable_cols = [
+                    col for col in tenant_insert_cols if col != "tenant_id"
+                ]
+
+                tenant_sql = f"""
+                    INSERT INTO ih_tenant_configs ({', '.join(tenant_insert_cols)})
+                    VALUES ({', '.join([f'%({c})s' for c in tenant_insert_cols])})
                     ON CONFLICT (tenant_id) DO UPDATE SET
-                        tenant_name = EXCLUDED.tenant_name,
-                        litellm_proxy_url = EXCLUDED.litellm_proxy_url,
-                        litellm_api_key = EXCLUDED.litellm_api_key,
-                        mcp_server_urls = EXCLUDED.mcp_server_urls,
-                        enable_fallback_agent = EXCLUDED.enable_fallback_agent,
-                        fallback_agent_id = EXCLUDED.fallback_agent_id,
-                        enable_secondary_agents = EXCLUDED.enable_secondary_agents,
-                        max_secondary_agents = EXCLUDED.max_secondary_agents,
-                        allowed_models = EXCLUDED.allowed_models
+                        {', '.join([f'{c} = EXCLUDED.{c}' for c in tenant_updatable_cols])}
                     WHERE
-                        ih_tenant_configs.tenant_name IS DISTINCT FROM EXCLUDED.tenant_name OR
-                        ih_tenant_configs.litellm_proxy_url IS DISTINCT FROM EXCLUDED.litellm_proxy_url OR
-                        ih_tenant_configs.litellm_api_key IS DISTINCT FROM EXCLUDED.litellm_api_key OR
-                        ih_tenant_configs.mcp_server_urls IS DISTINCT FROM EXCLUDED.mcp_server_urls OR
-                        ih_tenant_configs.enable_fallback_agent IS DISTINCT FROM EXCLUDED.enable_fallback_agent OR
-                        ih_tenant_configs.fallback_agent_id IS DISTINCT FROM EXCLUDED.fallback_agent_id OR
-                        ih_tenant_configs.enable_secondary_agents IS DISTINCT FROM EXCLUDED.enable_secondary_agents OR
-                        ih_tenant_configs.max_secondary_agents IS DISTINCT FROM EXCLUDED.max_secondary_agents OR
-                        ih_tenant_configs.allowed_models IS DISTINCT FROM EXCLUDED.allowed_models
-                """,
-                    {
-                        **tenant,
-                        "mcp_server_urls": json.dumps(tenant["mcp_server_urls"]),
-                        "enable_secondary_agents": tenant.get(
-                            "enable_secondary_agents", True
-                        ),
-                        "max_secondary_agents": tenant.get("max_secondary_agents", 3),
-                        "allowed_models": (
-                            json.dumps(tenant["allowed_models"])
-                            if tenant.get("allowed_models") is not None
-                            else None
-                        ),
-                    },
+                        {' OR '.join([f'ih_tenant_configs.{c} IS DISTINCT FROM EXCLUDED.{c}' for c in tenant_updatable_cols])}
+                """
+
+                cursor.execute(
+                    tenant_sql,
+                    tenant_data,
                 )
             conn.commit()
             print(f"✅ Loaded {len(tenant_configs)} tenant configuration(s)")
@@ -281,84 +326,113 @@ def load_sample_data(config, load_samples=True):
                     "provider": agent.get("provider"),
                     "url": agent.get("url"),
                     "protocol_version": agent.get("protocol_version"),
-                    "agent_card": json.dumps(agent.get("agent_card")),
-                    "runtime": json.dumps(agent.get("runtime")),
-                    "skills": json.dumps(agent.get("skills")),
+                    "agent_card": _json_dumps(agent.get("agent_card")),
+                    "runtime": _json_dumps(agent.get("runtime")),
+                    "skills": _json_dumps(agent.get("skills")),
                     "supported_input_modes": agent.get("supported_input_modes"),
                     "supported_output_modes": agent.get("supported_output_modes"),
                     "description": agent.get("description"),
                     "version": agent.get("version", "1.0.0"),
                     "tags": agent.get("tags"),
                     "dependencies": agent.get("dependencies"),
-                    "agent_metadata": json.dumps(agent.get("metadata", {})),
+                    "agent_metadata": _json_dumps(agent.get("metadata", {})),
+                    "marketplace_info": _json_dumps(agent.get("marketplace_info")),
                     "status": agent.get("status", "active"),
                     "registered_at": agent.get("registered_at"),
+                    "last_executed_at": agent.get("last_executed_at"),
                     "is_active": agent.get("is_active", True),
+                    "enabled": agent.get("enabled", True),
                 }
+
+                agent_insert_cols = [
+                    "agent_id",
+                    "tenant_id",
+                    "agent_name",
+                    "display_name",
+                    "agent_type",
+                    "provider",
+                    "url",
+                    "protocol_version",
+                    "agent_card",
+                    "runtime",
+                    "skills",
+                    "supported_input_modes",
+                    "supported_output_modes",
+                    "description",
+                    "version",
+                    "tags",
+                    "dependencies",
+                    "agent_metadata",
+                    "status",
+                    "registered_at",
+                    "is_active",
+                ]
+                if "marketplace_info" in agent_columns:
+                    agent_insert_cols.append("marketplace_info")
+                if "last_executed_at" in agent_columns:
+                    agent_insert_cols.append("last_executed_at")
+                if "enabled" in agent_columns:
+                    agent_insert_cols.append("enabled")
+
+                jsonb_cols = {"agent_card", "runtime", "skills", "agent_metadata", "marketplace_info"}
+                agent_values = []
+                for col in agent_insert_cols:
+                    if col in jsonb_cols:
+                        agent_values.append(f"CAST(%({col})s AS jsonb)")
+                    else:
+                        agent_values.append(f"%({col})s")
+
+                agent_updatable_cols = [col for col in agent_insert_cols if col != "agent_id"]
+                agent_sql = f"""
+                    INSERT INTO agent_registry ({', '.join(agent_insert_cols)})
+                    VALUES ({', '.join(agent_values)})
+                    ON CONFLICT (agent_id) DO UPDATE SET
+                        {', '.join([f'{c} = EXCLUDED.{c}' for c in agent_updatable_cols])}
+                    WHERE
+                        {' OR '.join([f'agent_registry.{c} IS DISTINCT FROM EXCLUDED.{c}' for c in agent_updatable_cols])}
+                """
 
                 # Convert Python lists/dicts to PostgreSQL compatible formats
                 cursor.execute(
-                    """
-                    INSERT INTO agent_registry 
-                    (agent_id, tenant_id, agent_name, display_name, agent_type, provider, url, protocol_version,
-                     agent_card, runtime, skills, supported_input_modes, supported_output_modes, 
-                     description, version, tags, dependencies, agent_metadata, status, registered_at, is_active)
-                    VALUES (
-                        %(agent_id)s, %(tenant_id)s, %(agent_name)s, %(display_name)s, %(agent_type)s, 
-                        %(provider)s, %(url)s, %(protocol_version)s, %(agent_card)s, 
-                        %(runtime)s, %(skills)s, %(supported_input_modes)s,
-                        %(supported_output_modes)s, %(description)s, %(version)s, %(tags)s,
-                        %(dependencies)s, %(agent_metadata)s, %(status)s, %(registered_at)s, %(is_active)s
-                    )
-                    ON CONFLICT (agent_id) DO UPDATE SET
-                        tenant_id = EXCLUDED.tenant_id,
-                        agent_name = EXCLUDED.agent_name,
-                        display_name = EXCLUDED.display_name,
-                        agent_type = EXCLUDED.agent_type,
-                        provider = EXCLUDED.provider,
-                        url = EXCLUDED.url,
-                        protocol_version = EXCLUDED.protocol_version,
-                        agent_card = EXCLUDED.agent_card,
-                        runtime = EXCLUDED.runtime,
-                        skills = EXCLUDED.skills,
-                        supported_input_modes = EXCLUDED.supported_input_modes,
-                        supported_output_modes = EXCLUDED.supported_output_modes,
-                        description = EXCLUDED.description,
-                        version = EXCLUDED.version,
-                        tags = EXCLUDED.tags,
-                        dependencies = EXCLUDED.dependencies,
-                        agent_metadata = EXCLUDED.agent_metadata,
-                        status = EXCLUDED.status,
-                        registered_at = EXCLUDED.registered_at,
-                        is_active = EXCLUDED.is_active
-                    WHERE
-                        agent_registry.tenant_id IS DISTINCT FROM EXCLUDED.tenant_id OR
-                        agent_registry.agent_name IS DISTINCT FROM EXCLUDED.agent_name OR
-                        agent_registry.display_name IS DISTINCT FROM EXCLUDED.display_name OR
-                        agent_registry.agent_type IS DISTINCT FROM EXCLUDED.agent_type OR
-                        agent_registry.provider IS DISTINCT FROM EXCLUDED.provider OR
-                        agent_registry.url IS DISTINCT FROM EXCLUDED.url OR
-                        agent_registry.protocol_version IS DISTINCT FROM EXCLUDED.protocol_version OR
-                        agent_registry.agent_card IS DISTINCT FROM EXCLUDED.agent_card OR
-                        agent_registry.runtime IS DISTINCT FROM EXCLUDED.runtime OR
-                        agent_registry.skills IS DISTINCT FROM EXCLUDED.skills OR
-                        agent_registry.supported_input_modes IS DISTINCT FROM EXCLUDED.supported_input_modes OR
-                        agent_registry.supported_output_modes IS DISTINCT FROM EXCLUDED.supported_output_modes OR
-                        agent_registry.description IS DISTINCT FROM EXCLUDED.description OR
-                        agent_registry.version IS DISTINCT FROM EXCLUDED.version OR
-                        agent_registry.tags IS DISTINCT FROM EXCLUDED.tags OR
-                        agent_registry.dependencies IS DISTINCT FROM EXCLUDED.dependencies OR
-                        agent_registry.agent_metadata IS DISTINCT FROM EXCLUDED.agent_metadata OR
-                        agent_registry.status IS DISTINCT FROM EXCLUDED.status OR
-                        agent_registry.registered_at IS DISTINCT FROM EXCLUDED.registered_at OR
-                        agent_registry.is_active IS DISTINCT FROM EXCLUDED.is_active
-                """,
+                    agent_sql,
                     agent_data,
                 )
             conn.commit()
             print(f"✅ Loaded {len(agents)} agent(s)")
         else:
             print(f"⚠️  Agent config file not found: {agents_config_file}")
+
+        # Exact sync: remove rows that are no longer present in config files.
+        desired_agent_ids = [a.get("agent_id") for a in agents if a.get("agent_id")]
+        desired_tenant_ids = [t.get("tenant_id") for t in tenant_configs if t.get("tenant_id")]
+
+        if agents_config_file.exists():
+            if desired_agent_ids:
+                cursor.execute(
+                    """
+                    DELETE FROM agent_registry
+                    WHERE NOT (agent_id = ANY(%s::text[]))
+                    """,
+                    (desired_agent_ids,),
+                )
+            else:
+                cursor.execute("DELETE FROM agent_registry")
+            print(f"🧹 Pruned stale agents: {cursor.rowcount}")
+
+        if tenant_config_file.exists():
+            if desired_tenant_ids:
+                cursor.execute(
+                    """
+                    DELETE FROM ih_tenant_configs
+                    WHERE NOT (tenant_id = ANY(%s::text[]))
+                    """,
+                    (desired_tenant_ids,),
+                )
+            else:
+                cursor.execute("DELETE FROM ih_tenant_configs")
+            print(f"🧹 Pruned stale tenants: {cursor.rowcount}")
+
+        conn.commit()
 
         cursor.close()
         conn.close()
