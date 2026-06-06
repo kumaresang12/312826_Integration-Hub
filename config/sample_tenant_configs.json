@@ -20,12 +20,11 @@
     "agentic_mode_enabled": true,
     "max_agentic_iterations": 5,
     "allowed_models": [
-      "bedrock-claude-haiku-4-5",
-      "bedrock-claude-sonnet-3-7",
       "bedrock-claude-sonnet-4-5",
-      "gpt-4o",
       "qwen.qwen3-next-80b-a3b",
-      "sonnet-4-5"
+      "bedrock-claude-opus-4-7",
+      "vertex-gemini-3.1-flash-lite",
+      "gpt-5-mini"
     ],
     "workflow_ask_mode_config": {
       "enabled": true,
