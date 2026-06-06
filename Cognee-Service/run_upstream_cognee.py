@@ -337,6 +337,34 @@ def _patch_cognee_run_migrations() -> None:
         )
 
         # ── 2. Run alembic migrations in-process ─────────────────────
+        # Escape hatch: set COGNEE_SKIP_ALEMBIC_MIGRATIONS=true to boot the
+        # server WITHOUT running the alembic version upgrade. Step 1 above
+        # already ran create_database() (Base.metadata.create_all), so the
+        # base ORM tables exist and the API can start; the only thing
+        # skipped here is the *versioned* alembic upgrade. Use this as a
+        # temporary unblock when the alembic step itself keeps failing
+        # (e.g. in cloud) but you still need the server up — then run the
+        # migrations manually later (or unset the flag and restart).
+        # Honor BOTH env names: SKIP_RELATIONAL_MIGRATIONS is the one cognee's
+        # own run_migrations.py checks — but the launcher REPLACES that function
+        # with this in-process runner, so that check never fires here. We must
+        # re-check it ourselves (otherwise the flag is a silent no-op under the
+        # launcher). COGNEE_SKIP_ALEMBIC_MIGRATIONS is accepted as an alias.
+        _skip_truthy = ("1", "true", "yes", "on")
+        _skip_alembic = (
+            os.environ.get("SKIP_RELATIONAL_MIGRATIONS", "").strip().lower() in _skip_truthy
+            or os.environ.get("COGNEE_SKIP_ALEMBIC_MIGRATIONS", "").strip().lower()
+            in _skip_truthy
+        )
+        if _skip_alembic:
+            print(
+                "[run_upstream_cognee] SKIP_RELATIONAL_MIGRATIONS / "
+                "COGNEE_SKIP_ALEMBIC_MIGRATIONS is set — SKIPPING alembic "
+                "upgrade (base ORM tables already ensured via create_database). "
+                "Run `alembic upgrade head` later to apply versioned migrations."
+            )
+            return
+
         package_root = str(pkg_resources.files("cognee"))
         alembic_ini_path = os.path.join(package_root, "alembic.ini")
         script_location_path = os.path.join(package_root, "alembic")
@@ -355,22 +383,48 @@ def _patch_cognee_run_migrations() -> None:
             # it explicitly to the absolute path; this also removes the
             # need to chdir(package_root) inside alembic itself.
             cfg = Config(alembic_ini_path)
-            # Disable configparser ``%``-interpolation on the Alembic
-            # config. Cognee's alembic env.py injects the DB URL as
-            # ``sqlalchemy.url``; when the password contains a literal
-            # ``%`` — e.g. a URL-encoded ``%21`` for ``!`` in the cloud
-            # RDS credentials — configparser's default BasicInterpolation
-            # raises ``ValueError: invalid interpolation syntax ... at
-            # position N`` on set/get (the ``%`` is read as ``%(name)s``).
-            # Swapping to the no-op base ``Interpolation`` keeps the URL
-            # verbatim. Must run BEFORE env.py touches sqlalchemy.url, so
-            # we patch right after the config (and its parser) exist and
-            # before ``command.upgrade`` loads env.py below.
+            # ── DB URL / configparser-interpolation hardening ──────────
+            # cognee's alembic.ini ships:
+            #     sqlalchemy.url = %(SQLALCHEMY_DATABASE_URI)s
+            # and env.py renders the engine URL (via URL.render_as_string,
+            # which PERCENT-ENCODES the password) into SQLALCHEMY_DATABASE_URI.
+            # When the password contains a special char (e.g. cloud RDS
+            # ``changeme1234!`` → rendered ``changeme1234%21``) configparser's
+            # default BasicInterpolation expands the ``%(...)s`` reference and
+            # then re-scans the substituted value, choking on the ``%21`` with
+            #     ValueError: invalid interpolation syntax ... at position N
+            # (this is the localhost-vs-cloud difference: ``postgres123`` has
+            # no ``%``). Two-part fix:
+            #   1. Disable interpolation (swap in the no-op base Interpolation)
+            #      so a literal ``%`` in the URL is never treated as syntax.
+            #   2. Because (1) also neutralises the legitimate
+            #      ``%(SQLALCHEMY_DATABASE_URI)s`` substitution, resolve the
+            #      engine URL ourselves and set ``sqlalchemy.url`` directly to
+            #      the concrete value SQLAlchemy can parse.
+            # NOTE: this expects the RAW password in the env (DB_PASSWORD=
+            # changeme1234!), NOT a pre-URL-encoded one — cognee builds the
+            # URL with sqlalchemy.URL.create(), which encodes raw components
+            # itself. A pre-encoded ``%21`` would be double-encoded to ``%2521``
+            # and authenticate with the wrong password.
             import configparser as _configparser
             _file_config = cfg.file_config
             if _file_config is not None:
                 _file_config._interpolation = _configparser.Interpolation()
             cfg.set_main_option("script_location", script_location_path)
+            try:
+                _uri = db_engine.db_uri
+                _resolved_url = (
+                    _uri
+                    if isinstance(_uri, str)
+                    else _uri.render_as_string(hide_password=False)
+                )
+                cfg.set_main_option("sqlalchemy.url", _resolved_url)
+            except Exception as exc:  # noqa: BLE001
+                print(
+                    "[run_upstream_cognee] WARNING: could not pre-resolve "
+                    f"sqlalchemy.url, falling back to alembic.ini: {exc}",
+                    file=sys.stderr,
+                )
             # Chdir for the duration of the call — env.py and some
             # migrations resolve relative paths against CWD.
             previous_cwd = Path.cwd()
@@ -682,10 +736,38 @@ def _apply_litellm_dimensions_patch() -> None:
         return
 
     _original_aembedding = litellm.aembedding
+    _embed_debug = os.getenv("EMBED_DEBUG_LOG", "").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
 
     async def _patched_aembedding(*args: Any, **kwargs: Any) -> Any:
         if "dimensions" in kwargs:
             kwargs.pop("dimensions", None)
+        if _embed_debug:
+            # Log the EXACT payload that reaches the proxy (post dimensions
+            # strip), so a WORKING and a FAILING machine can be diffed for
+            # the `#/embedding_types` error. api_key is never logged.
+            _inp = kwargs.get("input")
+            _preview = _inp
+            if isinstance(_inp, list):
+                _preview = f"<list len={len(_inp)}> first={repr(_inp[0])[:80] if _inp else None}"
+            elif isinstance(_inp, str):
+                _preview = repr(_inp[:80])
+            _safe = {
+                k: v
+                for k, v in kwargs.items()
+                if k not in ("api_key", "input", "messages")
+            }
+            print(
+                "[run_upstream_cognee/EMBED_DEBUG] aembedding kwargs="
+                f"{_safe} has_dimensions={'dimensions' in kwargs} "
+                f"input={_preview}",
+                file=sys.stderr,
+                flush=True,
+            )
         return await _original_aembedding(*args, **kwargs)
 
     _patched_aembedding._dim_strip_patched = True  # type: ignore[attr-defined]
@@ -757,6 +839,17 @@ def _apply_cohere_embedding_truncation_patch() -> None:
         return
 
     max_chars = int(os.getenv("EMBED_MAX_INPUT_CHARS", "2048"))
+    # Bedrock Cohere requires `embedding_types` as a JSON ARRAY. The central
+    # LiteLLM proxy intermittently emits it as a bare STRING ("float"), which
+    # Bedrock rejects: "Malformed input request: #/embedding_types: expected
+    # type: JSONArray, found: String". We don't own the proxy, so we send the
+    # param explicitly as a proper array; if the proxy honors a client-supplied
+    # value it forwards the array instead of generating the broken string.
+    # Toggle off with EMBED_FORCE_FLOAT_TYPES=false. Safe either way: with
+    # LITELLM_DROP_PARAMS=True an unsupported param is silently dropped.
+    _force_float_types = os.getenv(
+        "EMBED_FORCE_FLOAT_TYPES", "true"
+    ).strip().lower() in ("1", "true", "yes", "on")
     _original_aembedding = litellm.aembedding
 
     def _truncate_inputs(value: Any) -> Any:
@@ -772,10 +865,22 @@ def _apply_cohere_embedding_truncation_patch() -> None:
     async def _patched_aembedding(*args: Any, **kwargs: Any) -> Any:
         model = str(kwargs.get("model", ""))
         if "cohere" in model.lower():
-            if "input" in kwargs:
-                kwargs["input"] = _truncate_inputs(kwargs["input"])
+            # Clip whichever slot actually carries the input. cognee uses
+            # input= today, but litellm also accepts texts= or a positional
+            # first arg. Cover all three so an oversized string can never
+            # reach Bedrock's hard 2048-char Cohere wall ("Malformed input
+            # request: #/texts/N: expected maxLength: 2048").
+            clipped = False
+            for key in ("input", "texts"):
+                if key in kwargs:
+                    kwargs[key] = _truncate_inputs(kwargs[key])
+                    clipped = True
+            if not clipped and args:
+                args = (_truncate_inputs(args[0]),) + tuple(args[1:])
             # Let the model truncate at the true token boundary too.
             kwargs.setdefault("truncate", "END")
+            if _force_float_types:
+                kwargs.setdefault("embedding_types", ["float"])
         return await _original_aembedding(*args, **kwargs)
 
     _patched_aembedding._cohere_truncate_patched = True  # type: ignore[attr-defined]
@@ -789,7 +894,9 @@ def _apply_cohere_embedding_truncation_patch() -> None:
     litellm.aembedding = _patched_aembedding
     print(
         f"[run_upstream_cognee] applied cohere embedding truncation patch "
-        f"(max_chars={max_chars}, truncate=END) on litellm.aembedding"
+        f"(max_chars={max_chars}, truncate=END, "
+        f"embedding_types={'[float]' if _force_float_types else 'off'}) "
+        f"on litellm.aembedding"
     )
 
 
