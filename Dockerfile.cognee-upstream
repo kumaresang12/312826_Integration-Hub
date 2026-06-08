@@ -12,8 +12,14 @@ RUN pip install --no-cache-dir --upgrade pip && \
       "cognee[postgres-binary]==1.1.0" \
       litellm \
       python-dotenv \
-      "unstructured[xlsx]" \
-      openpyxl
+      "unstructured[pptx,docx,xlsx]" \
+            openpyxl \
+            python-docx \
+            docx2txt && \
+        python - <<'PY'
+from unstructured.partition.docx import partition_docx
+print("partition_docx import check passed")
+PY
 
 COPY Cognee-Service/run_upstream_cognee.py /app/Cognee-Service/run_upstream_cognee.py
 COPY cognee-upstream /app/cognee-upstream
