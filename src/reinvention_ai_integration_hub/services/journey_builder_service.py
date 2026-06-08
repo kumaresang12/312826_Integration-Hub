@@ -1825,7 +1825,20 @@ class JourneyBuilderService:
                 )
 
                 # Stream end event
-                yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='ask_mode', task_response='complete', total_time_ms=_elapsed, total_chunks=1, total_characters=len(_full)))}\n\n"
+                _ask_stream_end_event = EventBuilder.create_stream_end_event(
+                    tenant_id=tenant_id,
+                    transaction_id=transaction_id,
+                    session_id=getattr(request, "session_id", None),
+                    product_caller=product_caller,
+                    is_task_complete=True,
+                    task_name="ask_mode",
+                    task_response="complete",
+                    total_time_ms=_elapsed,
+                    total_chunks=1,
+                    total_characters=len(_full),
+                )
+                emit_control_team_event(_ask_stream_end_event)
+                yield f"data: {json.dumps(_ask_stream_end_event)}\n\n"
                 yield "data: [DONE]\n\n"
                 return
 
@@ -2016,7 +2029,20 @@ class JourneyBuilderService:
                     len(_wfask_full_reply),
                     _wfask_elapsed,
                 )
-                yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='workflow_ask_mode', task_response='complete', total_time_ms=_wfask_elapsed, total_chunks=1, total_characters=len(_wfask_full_reply)))}\n\n"
+                _wfask_stream_end_event = EventBuilder.create_stream_end_event(
+                    tenant_id=tenant_id,
+                    transaction_id=transaction_id,
+                    session_id=getattr(request, "session_id", None),
+                    product_caller=product_caller,
+                    is_task_complete=True,
+                    task_name="workflow_ask_mode",
+                    task_response="complete",
+                    total_time_ms=_wfask_elapsed,
+                    total_chunks=1,
+                    total_characters=len(_wfask_full_reply),
+                )
+                emit_control_team_event(_wfask_stream_end_event)
+                yield f"data: {json.dumps(_wfask_stream_end_event)}\n\n"
                 yield "data: [DONE]\n\n"
                 return
 
@@ -4671,10 +4697,46 @@ class JourneyBuilderService:
                 _skip_retrieval_itsm_skill = (
                     getattr(request, "active_skill", None) == "itsm_engineering"
                 )
+                # ── Forward-engineering sub-classifier ────────────────────
+                # For nond journey builder on INDICATIVE phase, classify
+                # whether this is a forward-eng request.  Forward-eng flows
+                # don't benefit from Method One retrieval (no existing SA
+                # plans to match) so we skip the expensive EM lookup.
+                # When ENABLE_PROMPT_BASED_ROUTING is off, active_skill stays
+                # None — fall back to SKILL_SET to determine eligibility.
+                _skip_retrieval_forward_eng = False
+                _active_skill = getattr(request, "active_skill", None)
+                _is_journey_builder_flow = (
+                    _active_skill == "nond_journey_builder"
+                    or (
+                        _active_skill is None
+                        and os.getenv("SKILL_SET", "nond") == "nond"
+                    )
+                )
+                if (
+                    not _skip_retrieval_itsm_skill
+                    and not _skip_retrieval_for_llm_source
+                    and not _skip_retrieval_plan_exists
+                    and _journey_phase == JourneyPhase.INDICATIVE_JOURNEY
+                    and _is_journey_builder_flow
+                ):
+                    _journey_subtype = (
+                        await self._intent_detector.classify_journey_subtype(
+                            request.messages, tenant_config
+                        )
+                    )
+                    _skip_retrieval_forward_eng = _journey_subtype == "forward_eng"
+
                 if _skip_retrieval_itsm_skill:
                     logger.info(
                         "[CONTEXT_BUILDER_FLOW] SKIPPING retrieval — active_skill "
                         "is itsm_engineering. ITSM skill has its own fixed plan."
+                    )
+                elif _skip_retrieval_forward_eng:
+                    logger.info(
+                        "[CONTEXT_BUILDER_FLOW] SKIPPING retrieval — journey_subtype "
+                        "is forward_eng for wf_id=%s. No Method1 SA plans for greenfield.",
+                        wf.id if wf else None,
                     )
                 elif _skip_retrieval_for_llm_source:
                     logger.info(

@@ -653,7 +653,7 @@ class WorkflowPlanParser:
         execution_payload = await self.workflow_matching_service.get_serialised_matches_from_json_hybrid(
             workflow_payload=steps_array,
             tenant_id=tenant_id,
-            model_name=os.getenv("CHAT_MODEL", "gpt-5-mini"),
+            model_name=os.getenv("AGENT_MATCHING_MODEL"),
         )
 
         for match in execution_payload.get("matches", []):
@@ -1035,7 +1035,7 @@ class WorkflowPlanParser:
             execution_payload = await self.workflow_matching_service.get_serialised_matches_from_json_hybrid(
                 workflow_payload=steps_array,
                 tenant_id=tenant_id,
-                model_name=os.getenv("CHAT_MODEL", "gpt-5-mini"),
+                model_name=os.getenv("AGENT_MATCHING_MODEL"),
                 active_skill=active_skill,
             )
 
@@ -1377,7 +1377,7 @@ class WorkflowPlanParser:
             _exec_payload = await self.workflow_matching_service.get_serialised_matches_from_json_hybrid(
                 workflow_payload=plan_steps,
                 tenant_id=tenant_id,
-                model_name=os.getenv("CHAT_MODEL", "gpt-5-mini"),
+                model_name=os.getenv("AGENT_MATCHING_MODEL"),
             )
 
             # ========== Enrich matches with toolMetadata from Phase 2a ==========

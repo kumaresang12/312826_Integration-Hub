@@ -1,16 +1,35 @@
 {
+  "_doc": "Per-model parameter compatibility. First group whose match_patterns contains a substring of the lowercased model name wins. More-specific groups MUST be listed before generic ones.",
   "model_groups": {
-    "bedrock": {
-      "match_patterns": ["bedrock", "qwen", "gemma", "titan", "mistral", "llama", "cohere"],
-      "drop_params": ["presence_penalty", "frequency_penalty", "top_p", "n", "user"],
-      "drop_if_zero": ["presence_penalty", "frequency_penalty"]
+    "claude-opus-4-thinking": {
+      "_doc": "Claude Opus 4+ with mandatory thinking — rejects temperature entirely.",
+      "match_patterns": ["opus-4"],
+      "drop_params": ["presence_penalty", "frequency_penalty", "top_p", "n", "user", "temperature"]
+    },
+    "openai-reasoning": {
+      "_doc": "GPT-5 and o-series reasoning models. Drop temperature/top_p (only temperature=1 accepted). min_max_tokens prevents empty responses when classifiers use small budgets (30-100 tokens) — reasoning consumes max_tokens internally before emitting visible content.",
+      "match_patterns": ["gpt-5", "o1-", "o3-", "o4-"],
+      "drop_params": ["presence_penalty", "frequency_penalty", "top_p", "temperature", "n", "user"],
+      "min_max_tokens": 2000
+    },
+    "vertex-gemini": {
+      "_doc": "Vertex AI Gemini. Supports temperature and top_p. LiteLLM auto-translates max_tokens to max_output_tokens.",
+      "match_patterns": ["vertex-gemini", "gemini"],
+      "drop_params": ["presence_penalty", "frequency_penalty", "n", "user"]
+    },
+    "bedrock-non-claude": {
+      "_doc": "Non-Claude models on Bedrock (Qwen, Mistral, Llama, etc). These reject top_p alongside the standard unsupported params.",
+      "match_patterns": ["qwen", "gemma", "titan", "mistral", "llama", "cohere"],
+      "drop_params": ["presence_penalty", "frequency_penalty", "top_p", "n", "user"]
     },
     "anthropic": {
-      "match_patterns": ["claude", "sonnet", "opus", "haiku", "anthropic"],
+      "_doc": "All Claude/Anthropic models (including bedrock-claude-*). Supports temperature; top_p is technically supported but rarely needed — dropped for consistency.",
+      "match_patterns": ["claude", "sonnet", "haiku", "anthropic", "bedrock-claude"],
       "drop_params": ["presence_penalty", "frequency_penalty", "top_p", "n", "user"]
     },
     "openai": {
-      "match_patterns": ["gpt", "openai", "o1", "o3", "o4"],
+      "_doc": "Generic OpenAI chat models (gpt-4o, gpt-4-turbo, etc). Supports all standard params.",
+      "match_patterns": ["gpt", "openai"],
       "drop_params": []
     }
   },

@@ -26,6 +26,7 @@ from dataclasses import dataclass, field
 
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from utils.control_team_event_emitter import emit_http_error_event
 
 from .keycloak import (
     KEYCLOAK_ENABLED,
@@ -91,16 +92,23 @@ def _load_hub_emitter_modules() -> list[object]:
     return modules
 
 
-def _seed_hub_event_context(*, token: str, request: Request, payload: dict) -> None:
+def _seed_hub_event_context(*, token: str, request: Request) -> None:
     """Seed request-scoped hub event context so downstream emitters inherit JWT token."""
     try:
         modules = _load_hub_emitter_modules()
         if not modules:
             raise RuntimeError("No control_team_event_emitter module could be imported")
 
+        trace_id = (
+            request.headers.get("trace_id")
+            or request.headers.get("trace-id")
+            or request.headers.get("x-trace-id")
+        )
+
         for module in modules:
+            module.set_event_trace_id(trace_id)
             module.set_event_jwt_token(token)
-            module.remember_event_jwt_context(jwt_token=token)
+            module.remember_event_jwt_context(jwt_token=token, trace_id=trace_id)
     except Exception:
         logger.warning("[AUTH] Hub event context seeding failed", exc_info=True)
 
@@ -154,6 +162,15 @@ def get_token_claims(
         logger.warning(
             "  [1/4] FAILED — Token validation error (hint: %s): %s", token_hint, exc
         )
+        request.state.hub_error_emitted = True
+        emit_http_error_event(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            error_name=exc.__class__.__name__,
+            error_message=str(exc),
+            trace_id=request.headers.get("trace-id"),
+            endpoint=request.url.path,
+            method=request.method,
+        )
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail=str(exc),
@@ -174,6 +191,15 @@ def get_token_claims(
             payload.get("sub"),
             payload.get("iss"),
         )
+        request.state.hub_error_emitted = True
+        emit_http_error_event(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            error_name="MissingRealmId",
+            error_message="realm_id could not be resolved from token claims",
+            trace_id=request.headers.get("trace-id"),
+            endpoint=request.url.path,
+            method=request.method,
+        )
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="realm_id could not be resolved from token claims",
@@ -181,6 +207,15 @@ def get_token_claims(
 
     if not user_id:
         logger.error("user_id (sub) missing from token — iss: %s", payload.get("iss"))
+        request.state.hub_error_emitted = True
+        emit_http_error_event(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            error_name="MissingUserId",
+            error_message="user_id (sub) not found in token claims",
+            trace_id=request.headers.get("trace-id"),
+            endpoint=request.url.path,
+            method=request.method,
+        )
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="user_id (sub) not found in token claims",
@@ -200,6 +235,15 @@ def get_token_claims(
             user_id,
             realm_id,
         )
+        request.state.hub_error_emitted = True
+        emit_http_error_event(
+            status_code=status.HTTP_403_FORBIDDEN,
+            error_name="AccessDenied",
+            error_message="Access denied: insufficient role",
+            trace_id=request.headers.get("trace-id"),
+            endpoint=request.url.path,
+            method=request.method,
+        )
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Access denied: insufficient role",
@@ -211,5 +255,5 @@ def get_token_claims(
         realm_id,
         user_id,
     )
-    _seed_hub_event_context(token=token, request=request, payload=payload)
+    _seed_hub_event_context(token=token, request=request)
     return TokenClaims(realm_id=realm_id, user_id=user_id, token_str=token, raw=payload)

@@ -471,6 +471,7 @@ When in doubt: "Does this step produce a RECOMMENDATION or a DELIVERABLE?"
 | Product Launch | Discovery & Validation, Product Strategy, Development Planning, Launch Execution, Post-Launch Review |
 | Due Diligence | Information Gathering, Financial Analysis, Risk Assessment, Valuation & Modelling, Summary & Recommendation |
 | Technical Migration | Discovery & Assessment, Strategy & Design, Implementation & Build, Testing & Validation, Delivery & Review |
+| Forward Engineering / App Build | Discovery & Assessment, Architecture & Design, Implementation & Build, Testing & Validation, Deployment & Review |
 
 **Commonly misclassified steps:**
 
@@ -1196,50 +1197,6 @@ auto-submit before the user sees the BUTTON_GROUP — this causes a bug.
   apostrophes ('')
 - DO NOT use: bullets (•), ellipsis (…), non-breaking spaces
 - Escape special characters as per JSON spec
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-MCP TOOL CALLING — TURN 1 ONLY
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-
-**Turn 1 decision rule:**
-
-1. Read the user's first message
-2. Review available tools provided in the request
-3. Compare user intent against each tool's description
-4. **If a tool matches** → apply the EXPLICIT vs WEAK keyword rules below:
-
-   **EXPLICIT METHOD ONE TRIGGERS (call MCP tool immediately):**
-   Keywords: 'method one', 'method 1', 'method 1 flow', 'method one workflow'
-   → The user explicitly requested the Method One framework. Call the Method
-   One MCP tool immediately without confirmation.
-
-   **WEAK METHOD ONE TRIGGERS (confirm intent before calling):**
-   Keywords: 'proposal', 'proposal creation', 'proposal approval'
-   → The user MAY want Method One, but could also want a custom journey.
-   Ask for confirmation BEFORE calling the MCP tool:
-   "It sounds like you'd like to create a proposal. Would you like to use
-   our Method One structured approach for proposal creation, or would you
-   prefer a custom journey tailored to your specific needs?"
-   - If user confirms Method One → call the MCP tool, then generate plan
-   - If user prefers custom → skip MCP tool, generate plan from LLM knowledge
-
-5. **If no tool matches** → generate the plan yourself (existing flow)
-
-**After Turn 1, the LLM owns everything.** No further tool calls. User
-modifications, context gathering, step refining, Review Gate, execution — all
-handled by the LLM directly.
-
-**When a tool returns a response:**
-
-- You MUST still output the COMPLETE Turn 1 response structure (welcome →
-  ConversationTitle → intro → plan → EXECUTION_PAYLOAD → context questions)
-- Map MCP fields to EXECUTION_PAYLOAD keys (see EXECUTION_PAYLOAD SPEC)
-- Include ALL extra fields from MCP response as-is (e.g., `inferredSkills`,
-  `justification`)
-- PRESERVE exact step names and descriptions from the tool — do NOT modify them
-- Set `Execution_Mode = "mcp"` for all steps sourced from MCP tool response
-- Tool calls are internal context — NEVER display raw tool outputs, research
-  results, or fetched content to the user
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 RESPONSE LENGTH LIMITS

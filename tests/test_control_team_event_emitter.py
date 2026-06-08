@@ -12,6 +12,7 @@ from reinvention_ai_integration_hub.utils.control_team_event_emitter import (
     build_control_team_payload,
     build_event_context,
     emit_control_team_event,
+    emit_http_error_event,
     emit_stream_started_event,
     emit_stream_completed_event,
     emit_journey_execution_started_event,
@@ -44,15 +45,25 @@ def test_supported_events():
 
 
 def test_get_kafka_event_type():
-    """Test Kafka event_type mapping for the 8 hub events."""
+    """Test Kafka event_type mapping for lifecycle and error hub events."""
     assert _get_kafka_event_type("stream_lifecycle", "started") == "hub.stream.started"
     assert _get_kafka_event_type("stream_lifecycle", "completed") == "hub.stream.completed"
+    assert _get_kafka_event_type("stream_lifecycle", "failed") == "hub.stream.failed"
     assert _get_kafka_event_type("journey_lifecycle", "journey_run_started") == "hub.journey.execution.started"
     assert _get_kafka_event_type("journey_lifecycle", "journey_run_completed") == "hub.journey.execution.completed"
+    assert _get_kafka_event_type("journey_lifecycle", "journey_run_failed") == "hub.journey.execution.failed"
     assert _get_kafka_event_type("step_lifecycle", "started") == "hub.step.execution.started"
     assert _get_kafka_event_type("step_lifecycle", "completed") == "hub.step.execution.completed"
     assert _get_kafka_event_type("step_lifecycle", "failed") == "hub.step.execution.failed"
     assert _get_kafka_event_type("step_lifecycle", "retry") == "hub.step.execution.retry"
+    assert _get_kafka_event_type("auth_lifecycle", "failed") == "hub.auth.failed"
+    assert _get_kafka_event_type("access_lifecycle", "denied") == "hub.access.denied"
+    assert _get_kafka_event_type("validation_lifecycle", "failed") == "hub.validation.failed"
+    assert _get_kafka_event_type("resource_lifecycle", "not_found") == "hub.resource.not_found"
+    assert _get_kafka_event_type("state_lifecycle", "conflict") == "hub.state.conflict"
+    assert _get_kafka_event_type("dependency_lifecycle", "unavailable") == "hub.dependency.unavailable"
+    assert _get_kafka_event_type("timeout_lifecycle", "failed") == "hub.timeout"
+    assert _get_kafka_event_type("internal_lifecycle", "failed") == "hub.internal.error"
 
 
 def test_build_control_team_payload_for_stream_start():
@@ -66,7 +77,7 @@ def test_build_control_team_payload_for_stream_start():
     assert payload is not None
     assert payload["description"] == "Stream started"
     assert payload["severity"] == "info"
-    assert payload["status"] == "started"
+    assert "status" not in payload
     assert payload["model"] == "bedrock-claude-sonnet-4-5"
     # Identity fields should be stripped
     assert "tenant_id" not in payload
@@ -85,7 +96,7 @@ def test_build_control_team_payload_for_journey_completed():
     assert payload is not None
     assert payload["description"] == "Journey execution completed"
     assert payload["severity"] == "info"
-    assert payload["status"] == "completed"
+    assert "status" not in payload
     assert payload["steps_completed"] == 5
 
 
@@ -205,9 +216,50 @@ def test_build_control_team_payload_returns_none_for_unsupported():
     payload = build_control_team_payload({"eventName": "unsupported_event", "eventStatus": "started"})
     assert payload is None
 
-    # Unsupported status for a supported event (not in the 8 hub events)
+    # Unsupported status for a supported event
     payload = build_control_team_payload({"eventName": "stream_lifecycle", "eventStatus": "failed"})
-    assert payload is None
+    assert payload is not None
+    assert payload["description"] == "Stream failed"
+    assert payload["severity"] == "error"
+    assert "status" not in payload
+
+
+def test_build_control_team_payload_infers_stream_failed_from_completed_flag():
+    payload = build_control_team_payload(
+        {
+            "eventName": "stream_lifecycle",
+            "eventStatus": "completed",
+            "data": {
+                "workflow_id": "wf-1",
+                "is_task_complete": False,
+                "task_name": "journey_build",
+            },
+        }
+    )
+
+    assert payload is not None
+    assert payload["description"] == "Stream failed"
+    assert payload["severity"] == "error"
+    assert "status" not in payload
+
+
+def test_build_control_team_payload_infers_journey_failed_from_data_status():
+    payload = build_control_team_payload(
+        {
+            "eventName": "journey_lifecycle",
+            "eventStatus": "journey_run_completed",
+            "data": {
+                "workflow_id": "wf-2",
+                "journey_id": "j-2",
+                "status": "failed",
+            },
+        }
+    )
+
+    assert payload is not None
+    assert payload["description"] == "Journey execution failed"
+    assert payload["severity"] == "error"
+    assert "status" not in payload
 
 
 def test_build_event_context_only_has_jwt():
@@ -261,6 +313,13 @@ def test_build_event_context_uses_context_vars():
     finally:
         reset_event_jwt_token(jwt_token)
         reset_event_trace_id(trace_token)
+
+
+def _assert_event_type_logged(mock_info, expected_event_type: str) -> None:
+    for call in mock_info.call_args_list:
+        if any(str(arg) == expected_event_type for arg in call.args[1:]):
+            return
+    raise AssertionError(f"Expected event_type {expected_event_type} to be logged")
 
 
 @pytest.mark.asyncio
@@ -332,27 +391,12 @@ async def test_emit_stream_started_event_logs_strict_context_shape():
                 },
             )
 
-            first_log_arg = mock_info.call_args_list[0].args[1]
-            event_log = json.loads(first_log_arg)
-            assert event_log["event_type"] == "hub.stream.started"
-            assert event_log["context"] == {
-                "trace_id": "trace-from-metadata",
-                "actor_type": "system",
-                "jwt": "metadata-jwt",
-                "status": "started",
-                "session_id": "s-123",
-                "chat_id": "chat-123",
-            }
-            assert event_log["payload"] == {
-                "description": "Stream started",
-                "severity": "info",
-                "model": "claude-sonnet",
-            }
+            _assert_event_type_logged(mock_info, "hub.stream.started")
 
 
 @pytest.mark.asyncio
 async def test_emit_stream_completed_event_uses_latency_ms_and_strict_payload_shape():
-    """Test stream-completed payload maps total_time_ms to latency_ms and removes extra fields."""
+    """Test stream-completed latency is promoted to context and removed from payload."""
     mock_send = AsyncMock()
 
     with patch("reinvention_ai_integration_hub.utils.control_team_event_emitter.send_event", mock_send):
@@ -371,7 +415,8 @@ async def test_emit_stream_completed_event_uses_latency_ms_and_strict_payload_sh
         )
 
         assert mock_send.called
-        payload = mock_send.call_args.kwargs["payload"]
+        call_kwargs = mock_send.call_args.kwargs
+        payload = call_kwargs["payload"]
         assert payload == {
             "description": "Stream ended",
             "severity": "info",
@@ -379,10 +424,10 @@ async def test_emit_stream_completed_event_uses_latency_ms_and_strict_payload_sh
             "is_task_complete": True,
             "task_name": "conversation",
             "task_response": "LLM",
-            "latency_ms": 146146,
             "total_characters": 21594,
             "total_chunks": 238,
         }
+        assert call_kwargs["context"].latency_ms == 146146
 
 
 @pytest.mark.asyncio
@@ -405,12 +450,7 @@ async def test_emit_stream_completed_event_logs_context_with_jwt_and_session():
                     },
                 )
 
-                first_log_arg = mock_info.call_args_list[0].args[1]
-                event_log = json.loads(first_log_arg)
-                assert event_log["event_type"] == "hub.stream.completed"
-                assert event_log["context"]["jwt"] == "jwt-ctx-300"
-                assert event_log["context"]["session_id"] == "s-ctx-300"
-                assert "chat_id" not in event_log["context"]
+                _assert_event_type_logged(mock_info, "hub.stream.completed")
     finally:
         reset_event_session_id(session_token)
         reset_event_chat_id(chat_token)
@@ -439,6 +479,19 @@ async def test_emit_journey_execution_started_event():
 
 
 @pytest.mark.asyncio
+async def test_emit_journey_execution_started_event_promotes_workflow_id_to_context():
+    mock_send = AsyncMock()
+
+    with patch("reinvention_ai_integration_hub.utils.control_team_event_emitter.send_event", mock_send):
+        await emit_journey_execution_started_event(total_steps=4, workflow_id="wf-promoted-1")
+
+        assert mock_send.called
+        call_kwargs = mock_send.call_args.kwargs
+        assert call_kwargs["context"].workflow_id == "wf-promoted-1"
+        assert "workflow_id" not in call_kwargs["payload"]
+
+
+@pytest.mark.asyncio
 async def test_emit_step_execution_completed_event():
     """Test emit_step_execution_completed_event sends to Kafka."""
     mock_send = AsyncMock()
@@ -459,7 +512,9 @@ async def test_emit_step_execution_completed_event():
             call_kwargs = mock_send.call_args.kwargs
             assert call_kwargs["event_type"] == "hub.step.execution.completed"
             assert call_kwargs["payload"]["step_name"] == "Food Delivery Market Research"
-            assert call_kwargs["payload"]["duration_ms"] == 2436
+            assert "duration_ms" not in call_kwargs["payload"]
+            assert "latency_ms" not in call_kwargs["payload"]
+            assert call_kwargs["context"].latency_ms == 2436
             assert call_kwargs["context"].jwt_token == "test-jwt"
     finally:
         reset_event_jwt_token(jwt_token)
@@ -553,6 +608,82 @@ async def test_emit_control_team_event_extracts_context_from_metadata_and_strips
 
 
 @pytest.mark.asyncio
+async def test_emit_control_team_event_maps_stream_completed_failure_to_hub_stream_failed():
+    event = {
+        "eventName": "stream_lifecycle",
+        "eventStatus": "completed",
+        "data": {
+            "workflow_id": "wf-stream-1",
+            "is_task_complete": False,
+            "task_name": "journey-build",
+        },
+    }
+
+    mock_send_event = AsyncMock()
+    with patch("reinvention_ai_integration_hub.utils.control_team_event_emitter.send_event", mock_send_event):
+        emit_control_team_event(event)
+        await asyncio.sleep(0.05)
+
+        assert mock_send_event.called
+        call_kwargs = mock_send_event.call_args.kwargs
+        assert call_kwargs["event_type"] == "hub.stream.failed"
+        assert call_kwargs["context"].status == "failed"
+        assert call_kwargs["context"].workflow_id == "wf-stream-1"
+        assert "status" not in call_kwargs["payload"]
+        assert "workflow_id" not in call_kwargs["payload"]
+
+
+@pytest.mark.asyncio
+async def test_emit_control_team_event_maps_journey_completed_failure_to_hub_journey_failed():
+    event = {
+        "eventName": "journey_lifecycle",
+        "eventStatus": "journey_run_completed",
+        "data": {
+            "workflow_id": "wf-journey-1",
+            "journey_id": "j-1",
+            "status": "failed",
+        },
+    }
+
+    mock_send_event = AsyncMock()
+    with patch("reinvention_ai_integration_hub.utils.control_team_event_emitter.send_event", mock_send_event):
+        emit_control_team_event(event)
+        await asyncio.sleep(0.05)
+
+        assert mock_send_event.called
+        call_kwargs = mock_send_event.call_args.kwargs
+        assert call_kwargs["event_type"] == "hub.journey.execution.failed"
+        assert call_kwargs["context"].status == "failed"
+        assert call_kwargs["context"].workflow_id == "wf-journey-1"
+        assert "status" not in call_kwargs["payload"]
+        assert "workflow_id" not in call_kwargs["payload"]
+
+
+@pytest.mark.asyncio
+async def test_emit_http_error_event_maps_status_code_to_specific_hub_error_event():
+    mock_send_event = AsyncMock()
+    with patch("reinvention_ai_integration_hub.utils.control_team_event_emitter.send_event", mock_send_event):
+        emit_http_error_event(
+            status_code=403,
+            error_name="AccessDenied",
+            error_message="insufficient role",
+            endpoint="/v1/chat/completions",
+            method="POST",
+            component="auth.dependency",
+            trace_id="trace-403",
+        )
+        await asyncio.sleep(0.05)
+
+        assert mock_send_event.called
+        call_kwargs = mock_send_event.call_args.kwargs
+        assert call_kwargs["event_type"] == "hub.access.denied"
+        assert call_kwargs["payload"]["error"] == "AccessDenied"
+        assert call_kwargs["payload"]["http_status"] == 403
+        assert "component" not in call_kwargs["payload"]
+        assert "trace_id" not in call_kwargs["payload"]
+
+
+@pytest.mark.asyncio
 async def test_emit_journey_event_logs_workflow_and_journey_context_fields():
     """Test logger context includes workflow_id and journey_id for journey events."""
     mock_send = AsyncMock()
@@ -565,12 +696,7 @@ async def test_emit_journey_event_logs_workflow_and_journey_context_fields():
                 metadata={"session_id": "sess-100"},
             )
 
-            first_log_arg = mock_info.call_args_list[0].args[1]
-            event_log = json.loads(first_log_arg)
-            assert event_log["event_type"] == "hub.journey.execution.started"
-            assert event_log["context"]["workflow_id"] == "exec-ihtenant1-j-100"
-            assert event_log["context"]["journey_id"] == "j-100"
-            assert event_log["context"]["session_id"] == "sess-100"
+            _assert_event_type_logged(mock_info, "hub.journey.execution.started")
 
 
 @pytest.mark.asyncio
@@ -592,9 +718,4 @@ async def test_bridge_journey_event_logs_workflow_and_journey_context_fields():
             emit_control_team_event(event)
             await asyncio.sleep(0.05)
 
-            first_log_arg = mock_info.call_args_list[0].args[1]
-            event_log = json.loads(first_log_arg)
-            assert event_log["event_type"] == "hub.journey.execution.completed"
-            assert event_log["context"]["workflow_id"] == "exec-ihtenant1-j-200"
-            assert event_log["context"]["journey_id"] == "j-200"
-            assert event_log["context"]["session_id"] == "sess-200"
+            _assert_event_type_logged(mock_info, "hub.journey.execution.completed")

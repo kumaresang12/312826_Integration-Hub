@@ -29,6 +29,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from utils.control_team_event_emitter import emit_http_error_event, emit_internal_error_event
 from routers.chat import router as chat_router
 from routers.evaluation import router as evaluation_router
 from routers.health import router as health_router
@@ -139,6 +140,16 @@ async def shutdown_event():
 @app.exception_handler(HTTPException)
 async def http_exception_handler(request: Request, exc: HTTPException):
     """Custom HTTP exception handler"""
+    if not getattr(request.state, "hub_error_emitted", False):
+        request.state.hub_error_emitted = True
+        emit_http_error_event(
+            status_code=exc.status_code,
+            error_name=exc.__class__.__name__,
+            error_message=str(exc.detail),
+            trace_id=request.headers.get("trace-id"),
+            endpoint=request.url.path,
+            method=request.method,
+        )
     return JSONResponse(
         status_code=exc.status_code,
         content={
@@ -146,6 +157,32 @@ async def http_exception_handler(request: Request, exc: HTTPException):
                 "message": exc.detail,
                 "type": "http_error",
                 "code": exc.status_code,
+            }
+        },
+    )
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception):
+    """Catch unexpected errors and emit hub.internal.error."""
+    logger.error("Unhandled exception in request processing", exc_info=True)
+    if not getattr(request.state, "hub_error_emitted", False):
+        request.state.hub_error_emitted = True
+        emit_internal_error_event(
+            error_name=exc.__class__.__name__,
+            error_message=str(exc),
+            trace_id=request.headers.get("trace-id"),
+            endpoint=request.url.path,
+            method=request.method,
+        )
+    return JSONResponse(
+        status_code=500,
+        content={
+            "error": {
+                "message": str(exc),
+                "type": "internal_error",
+                "code": 500,
+                
             }
         },
     )
