@@ -12,6 +12,10 @@ from reinvention_ai_integration_hub.models.chat_completion import (
     ChatCompletionRequest,
     ChatMessage,
 )
+from reinvention_ai_integration_hub.models.tenant_config import (
+    LlmCacheConfig,
+    TenantConfig,
+)
 from reinvention_ai_integration_hub.services.redis_llm_cache_service import (
     _migration_direction_compatible,
     _migration_direction_signature,
@@ -146,3 +150,55 @@ def test_migration_direction_signature_matches_migrate_and_build_forms():
 
     assert sig_a == "migration-direction-meta:source=sql_server target=mongodb"
     assert sig_a == sig_b
+
+
+def test_resolve_tenant_cache_settings_prefers_nested_llm_cache_config():
+    cache = RedisLlmCacheService()
+    tenant_config = TenantConfig(
+        tenant_id="tenant-a",
+        tenant_name="Tenant A",
+        litellm_proxy_url="http://proxy",
+        litellm_api_key="key",
+        # Legacy value should be ignored when nested value exists.
+        LLM_CACHE_ENABLED=False,
+        LLM_CACHE_CONFIG=LlmCacheConfig(
+            LLM_CACHE_ENABLED=True,
+            LLM_SEMANTIC_CACHE_ENABLED=False,
+            LLM_CACHE_TTL_SECONDS=42,
+            LLM_CACHE_KEY_PREFIX="nested-prefix",
+        ),
+    )
+
+    class _Repo:
+        def get_tenant_config(self, tenant_id: str):
+            return tenant_config
+
+    cache._tenant_config_repo = _Repo()
+    settings = cache._resolve_tenant_cache_settings("tenant-a")
+
+    assert settings.enabled is True
+    assert settings.semantic_enabled is False
+    assert settings.default_ttl_seconds == 42
+    assert settings.key_prefix == "nested-prefix"
+
+
+def test_resolve_tenant_cache_settings_falls_back_to_legacy_fields():
+    cache = RedisLlmCacheService()
+    tenant_config = TenantConfig(
+        tenant_id="tenant-b",
+        tenant_name="Tenant B",
+        litellm_proxy_url="http://proxy",
+        litellm_api_key="key",
+        LLM_CACHE_ENABLED=False,
+        LLM_CACHE_TTL_SECONDS=77,
+    )
+
+    class _Repo:
+        def get_tenant_config(self, tenant_id: str):
+            return tenant_config
+
+    cache._tenant_config_repo = _Repo()
+    settings = cache._resolve_tenant_cache_settings("tenant-b")
+
+    assert settings.enabled is False
+    assert settings.default_ttl_seconds == 77

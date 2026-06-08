@@ -689,67 +689,97 @@ class RedisLlmCacheService:
         if tenant_config is None:
             return settings
 
-        redis_url = (tenant_config.REDIS_URL or "").strip() if tenant_config.REDIS_URL is not None else settings.redis_url
+        nested_cache_config = getattr(tenant_config, "LLM_CACHE_CONFIG", None)
+
+        def _get_cache_value(field_name: str) -> Any:
+            nested_value = getattr(nested_cache_config, field_name, None) if nested_cache_config is not None else None
+            if nested_value is not None:
+                return nested_value
+            return getattr(tenant_config, field_name, None)
+
+        redis_url_value = _get_cache_value("REDIS_URL")
+        redis_url = (redis_url_value or "").strip() if redis_url_value is not None else settings.redis_url
+
+        key_prefix_value = _get_cache_value("LLM_CACHE_KEY_PREFIX")
         key_prefix = (
-            (tenant_config.LLM_CACHE_KEY_PREFIX or "").strip()
-            if tenant_config.LLM_CACHE_KEY_PREFIX is not None
+            (key_prefix_value or "").strip()
+            if key_prefix_value is not None
             else settings.key_prefix
         )
+
+        semantic_index_value = _get_cache_value("LLM_SEMANTIC_CACHE_INDEX")
         semantic_index_name = (
-            (tenant_config.LLM_SEMANTIC_CACHE_INDEX or "").strip()
-            if tenant_config.LLM_SEMANTIC_CACHE_INDEX is not None
+            (semantic_index_value or "").strip()
+            if semantic_index_value is not None
             else settings.semantic_index_name
         )
+
+        distance_threshold_value = _get_cache_value("LLM_SEMANTIC_CACHE_DISTANCE_THRESHOLD")
         semantic_distance_threshold = (
-            float(tenant_config.LLM_SEMANTIC_CACHE_DISTANCE_THRESHOLD)
-            if tenant_config.LLM_SEMANTIC_CACHE_DISTANCE_THRESHOLD is not None
+            float(distance_threshold_value)
+            if distance_threshold_value is not None
             else settings.semantic_distance_threshold
         )
+
+        min_text_len_value = _get_cache_value("LLM_SEMANTIC_CACHE_MIN_TEXT_LEN")
         semantic_min_text_len = (
-            int(tenant_config.LLM_SEMANTIC_CACHE_MIN_TEXT_LEN)
-            if tenant_config.LLM_SEMANTIC_CACHE_MIN_TEXT_LEN is not None
+            int(min_text_len_value)
+            if min_text_len_value is not None
             else settings.semantic_min_text_len
         )
+
+        debug_top_k_value = _get_cache_value("LLM_SEMANTIC_DEBUG_TOP_K")
         semantic_debug_top_k = (
-            int(tenant_config.LLM_SEMANTIC_DEBUG_TOP_K)
-            if tenant_config.LLM_SEMANTIC_DEBUG_TOP_K is not None
+            int(debug_top_k_value)
+            if debug_top_k_value is not None
             else settings.semantic_debug_top_k
         )
+
+        timeout_seconds_value = _get_cache_value("LLM_SEMANTIC_EMBEDDING_TIMEOUT_SECONDS")
         embedding_timeout_seconds = (
-            int(tenant_config.LLM_SEMANTIC_EMBEDDING_TIMEOUT_SECONDS)
-            if tenant_config.LLM_SEMANTIC_EMBEDDING_TIMEOUT_SECONDS is not None
+            int(timeout_seconds_value)
+            if timeout_seconds_value is not None
             else settings.embedding_timeout_seconds
         )
+
+        embedding_dims_value = _get_cache_value("LLM_SEMANTIC_EMBEDDING_DIMS")
         embedding_dims = (
-            int(tenant_config.LLM_SEMANTIC_EMBEDDING_DIMS)
-            if tenant_config.LLM_SEMANTIC_EMBEDDING_DIMS is not None
+            int(embedding_dims_value)
+            if embedding_dims_value is not None
             else settings.embedding_dims
         )
         if embedding_dims == 0:
             embedding_dims = None
+
+        embedding_max_chars_value = _get_cache_value("LLM_SEMANTIC_EMBEDDING_MAX_CHARS")
         embedding_max_input_chars = (
-            int(tenant_config.LLM_SEMANTIC_EMBEDDING_MAX_CHARS)
-            if tenant_config.LLM_SEMANTIC_EMBEDDING_MAX_CHARS is not None
+            int(embedding_max_chars_value)
+            if embedding_max_chars_value is not None
             else settings.embedding_max_input_chars
         )
+
+        ttl_value = _get_cache_value("LLM_CACHE_TTL_SECONDS")
         ttl_seconds = (
-            int(tenant_config.LLM_CACHE_TTL_SECONDS)
-            if tenant_config.LLM_CACHE_TTL_SECONDS is not None
+            int(ttl_value)
+            if ttl_value is not None
             else settings.default_ttl_seconds
         )
 
+        cache_enabled_value = _get_cache_value("LLM_CACHE_ENABLED")
+        semantic_enabled_value = _get_cache_value("LLM_SEMANTIC_CACHE_ENABLED")
+
         return _TenantCacheSettings(
             enabled=(
-                bool(tenant_config.LLM_CACHE_ENABLED)
-                if tenant_config.LLM_CACHE_ENABLED is not None
+                bool(cache_enabled_value)
+                if cache_enabled_value is not None
                 else settings.enabled
             ),
             default_ttl_seconds=ttl_seconds,
             key_prefix=key_prefix or settings.key_prefix,
             redis_url=redis_url or settings.redis_url,
             semantic_enabled=(
-                bool(tenant_config.LLM_SEMANTIC_CACHE_ENABLED)
-                if tenant_config.LLM_SEMANTIC_CACHE_ENABLED is not None
+                bool(semantic_enabled_value)
+                if semantic_enabled_value is not None
                 else settings.semantic_enabled
             ),
             semantic_distance_threshold=semantic_distance_threshold,

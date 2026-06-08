@@ -70,12 +70,23 @@ class AWSRDSPostgresAdapter(DatabaseAdapter):
             except (json.JSONDecodeError, TypeError):
                 mcp_allowed_tools = []
 
+            # Handle llm_cache_config - JSON object (preferred) or JSON string fallback.
+            llm_cache_config_raw = getattr(tenant_record, 'llm_cache_config', None)
+            if isinstance(llm_cache_config_raw, dict):
+                llm_cache_config = llm_cache_config_raw
+            else:
+                try:
+                    llm_cache_config = json.loads(llm_cache_config_raw) if llm_cache_config_raw else None
+                except (json.JSONDecodeError, TypeError):
+                    llm_cache_config = None
+
             # Create TenantConfig
             tenant_config = TenantConfig(
                 tenant_id=tenant_record.tenant_id,
                 tenant_name=tenant_record.tenant_name,
                 litellm_proxy_url=tenant_record.litellm_proxy_url,
                 litellm_api_key=tenant_record.litellm_api_key,
+                LLM_CACHE_CONFIG=llm_cache_config,
                 mcp_server_urls=mcp_server_urls,
                 mcp_allowed_tools=mcp_allowed_tools,
                 enable_fallback_agent=getattr(tenant_record, 'enable_fallback_agent', True),
@@ -116,6 +127,11 @@ class AWSRDSPostgresAdapter(DatabaseAdapter):
                 tenant_name=tenant_config.tenant_name,
                 litellm_proxy_url=tenant_config.litellm_proxy_url,
                 litellm_api_key=tenant_config.litellm_api_key,
+                llm_cache_config=(
+                    tenant_config.LLM_CACHE_CONFIG.model_dump(exclude_none=True)
+                    if tenant_config.LLM_CACHE_CONFIG is not None
+                    else None
+                ),
                 mcp_server_urls=mcp_server_urls_str,
                 mcp_allowed_tools=json.dumps(tenant_config.mcp_allowed_tools) if tenant_config.mcp_allowed_tools else None,
                 enable_fallback_agent=tenant_config.enable_fallback_agent,
@@ -162,6 +178,11 @@ class AWSRDSPostgresAdapter(DatabaseAdapter):
             tenant_record.tenant_name = tenant_config.tenant_name
             tenant_record.litellm_proxy_url = tenant_config.litellm_proxy_url
             tenant_record.litellm_api_key = tenant_config.litellm_api_key
+            tenant_record.llm_cache_config = (
+                tenant_config.LLM_CACHE_CONFIG.model_dump(exclude_none=True)
+                if tenant_config.LLM_CACHE_CONFIG is not None
+                else None
+            )
             tenant_record.mcp_server_urls = ",".join(tenant_config.mcp_server_urls)
             tenant_record.mcp_allowed_tools = json.dumps(tenant_config.mcp_allowed_tools) if tenant_config.mcp_allowed_tools else None
             tenant_record.enable_fallback_agent = tenant_config.enable_fallback_agent
