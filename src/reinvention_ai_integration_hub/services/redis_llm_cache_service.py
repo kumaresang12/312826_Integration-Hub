@@ -157,6 +157,22 @@ _STEP_COUNT_RE = re.compile(
 )
 _PHASE_META_RE = re.compile(r"\bphases\s*=\s*(?P<count>\d+)\b", re.I)
 _STEP_META_RE = re.compile(r"\bsteps_per_phase\s*=\s*(?P<count>\d+)\b", re.I)
+_MIGRATION_SRC_META_RE = re.compile(r"\bsource\s*=\s*(?P<source>[a-z0-9_]+)\b", re.I)
+_MIGRATION_TGT_META_RE = re.compile(r"\btarget\s*=\s*(?P<target>[a-z0-9_]+)\b", re.I)
+
+_MIGRATION_TO_RE = re.compile(
+    r"\b(?P<source>[a-z0-9][a-z0-9\s&+./-]{1,60}?)\s+to\s+(?P<target>[a-z0-9][a-z0-9\s&+./-]{1,60}?)\s+"
+    r"(?:migration|transition|modernization|implementation|conversion|journey|workflow|roadmap|plan|strategy)\b",
+    re.I,
+)
+_MIGRATE_VERB_RE = re.compile(
+    r"\bmigrate\s+(?P<source>[a-z0-9][a-z0-9\s&+./-]{1,60}?)\s+to\s+(?P<target>[a-z0-9][a-z0-9\s&+./-]{1,60}?)\b",
+    re.I,
+)
+_FROM_TO_RE = re.compile(
+    r"\bfrom\s+(?P<source>[a-z0-9][a-z0-9\s&+./-]{1,60}?)\s+to\s+(?P<target>[a-z0-9][a-z0-9\s&+./-]{1,60}?)\b",
+    re.I,
+)
 
 def _to_bool(value: str | None, default: bool = True) -> bool:
     if value is None:
@@ -266,6 +282,40 @@ def _parse_count_token(token: str) -> str | None:
     return None
 
 
+def _entity_slug(value: str) -> str:
+    normalized = unicodedata.normalize("NFKC", value).lower().strip()
+    normalized = re.sub(r"[\s&+./-]+", "_", normalized)
+    normalized = re.sub(r"[^a-z0-9_]", "", normalized)
+    normalized = re.sub(r"_+", "_", normalized).strip("_")
+    return normalized
+
+
+def _migration_direction_signature(text: str) -> str:
+    normalized_text = unicodedata.normalize("NFKC", text).lower()
+
+    src_meta = _MIGRATION_SRC_META_RE.search(normalized_text)
+    tgt_meta = _MIGRATION_TGT_META_RE.search(normalized_text)
+    if src_meta and tgt_meta:
+        source = _entity_slug(src_meta.group("source"))
+        target = _entity_slug(tgt_meta.group("target"))
+        if source and target:
+            return f"migration-direction-meta:source={source} target={target}"
+
+    match = _MIGRATION_TO_RE.search(normalized_text)
+    if match is None:
+        match = _MIGRATE_VERB_RE.search(normalized_text)
+    if match is None:
+        match = _FROM_TO_RE.search(normalized_text)
+    if match is None:
+        return ""
+
+    source = _entity_slug(match.group("source"))
+    target = _entity_slug(match.group("target"))
+    if not source or not target:
+        return ""
+    return f"migration-direction-meta:source={source} target={target}"
+
+
 def _phase_step_signature(text: str) -> str:
     normalized_text = unicodedata.normalize("NFKC", text).lower()
 
@@ -309,11 +359,30 @@ def _phase_step_compatible(query_text: str, candidate_text: str) -> bool:
     return query_sig == candidate_sig
 
 
+def _migration_direction_compatible(query_text: str, candidate_text: str) -> bool:
+    """Require exact source/target direction match when query carries migration direction."""
+    query_sig = _migration_direction_signature(query_text)
+    if not query_sig:
+        return True
+    candidate_sig = _migration_direction_signature(candidate_text)
+    if not candidate_sig:
+        return False
+    return query_sig == candidate_sig
+
+
 def _semantic_text_with_signature(text: str) -> str:
     normalized_text = _semantic_normalize_text(text)
-    signature = _phase_step_signature(text)
-    if not signature:
+    signatures = [
+        sig
+        for sig in (
+            _phase_step_signature(text),
+            _migration_direction_signature(text),
+        )
+        if sig
+    ]
+    if not signatures:
         return normalized_text
+    signature = " | ".join(signatures)
     if not normalized_text:
         return signature
     return f"{normalized_text} | {signature}"
@@ -1133,6 +1202,7 @@ class RedisLlmCacheService:
             row
             for row in results
             if _phase_step_compatible(prompt, str(row.get("prompt") or ""))
+            and _migration_direction_compatible(prompt, str(row.get("prompt") or ""))
         ]
         if not compatible_results:
             logger.info(
@@ -1365,6 +1435,7 @@ class RedisLlmCacheService:
             row
             for row in results
             if _phase_step_compatible(prompt, str(row.get("prompt") or ""))
+            and _migration_direction_compatible(prompt, str(row.get("prompt") or ""))
         ]
         if not compatible_results:
             logger.info(

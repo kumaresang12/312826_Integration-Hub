@@ -13,6 +13,8 @@ from reinvention_ai_integration_hub.models.chat_completion import (
     ChatMessage,
 )
 from reinvention_ai_integration_hub.services.redis_llm_cache_service import (
+    _migration_direction_compatible,
+    _migration_direction_signature,
     _phase_step_compatible,
     _phase_step_signature,
     RedisLlmCacheService,
@@ -117,3 +119,19 @@ def test_phase_step_signature_supports_case_and_extended_number_words():
     text = "Build React to Angular migration journey with Three phases and twenty-one steps per phase."
 
     assert _phase_step_signature(text) == "phase-step-meta:phases=3 steps_per_phase=21"
+
+
+def test_migration_direction_signature_detects_source_target():
+    text = "Build a SQL Server to MongoDB migration journey with 4 phases and 3 steps per phase."
+
+    assert (
+        _migration_direction_signature(text)
+        == "migration-direction-meta:source=sql_server target=mongodb"
+    )
+
+
+def test_migration_direction_reverse_is_incompatible():
+    query = "Migrate React to Angular"
+    reverse = "Migrate Angular to React"
+
+    assert _migration_direction_compatible(query, reverse) is False
