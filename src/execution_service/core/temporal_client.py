@@ -254,7 +254,7 @@ class ExecutionServiceTemporalClient(TemporalClientWrapper):
         journey_id: str,
         plan_dict: dict[str, Any],
         step_selection: dict[str, Any] | None = None,
-        presigned_url: str | None = None,
+        presigned_urls: list[str] | None = None,
     ) -> str:
         """
         Start the execution workflow for a journey.
@@ -310,7 +310,7 @@ class ExecutionServiceTemporalClient(TemporalClientWrapper):
                 tenant_id,
                 execution_id,
                 step_selection,
-                presigned_url,
+                presigned_urls,
                 prior_step_results,
             ],
             id=exec_workflow_id,

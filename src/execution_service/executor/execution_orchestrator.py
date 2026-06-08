@@ -103,7 +103,7 @@ class ExecutionOrchestrator:
         step_selection: (
             dict[str, Any] | None
         ) = None,  # reserved for future local-executor filtering
-        presigned_url: str | None = None,
+        presigned_urls: list[str] | None = None,
     ) -> AsyncIterator[str]:
         """
         Execute a plan and stream events as SSE in real-time.
@@ -112,7 +112,7 @@ class ExecutionOrchestrator:
             matching_payload: Agent matching result payload
             execution_id: Optional execution ID
             step_selection: Optional step selection for filtering
-            presigned_url: Optional presigned URL to fetch context data from
+            presigned_urls: Optional list of presigned URLs to fetch file data from
 
         Yields:
             SSE-formatted event strings
@@ -134,29 +134,40 @@ class ExecutionOrchestrator:
 
             logger.info(f"Normalized plan: {len(plan.steps)} steps")
 
-            # Fetch presigned data once before execution (if URL provided)
-            presigned_data = None
-            if presigned_url:
-                logger.info(
-                    f"Fetching presigned data from URL: {presigned_url[:100]}..."
-                )
+            # Fetch presigned data before execution (single or multi URL).
+            presigned_payload: dict[str, Any] | None = None
+            all_presigned_urls: list[str] = [
+                u for u in (presigned_urls or []) if isinstance(u, str) and u
+            ]
+
+            if all_presigned_urls:
                 fetcher = PresignedURLFetcher(timeout=30)
-                fetch_result = await fetcher.fetch(presigned_url)
-                if fetch_result:
+                presigned_data_list: list[dict[str, Any]] = []
+                for url in all_presigned_urls:
+                    logger.info(f"Fetching presigned data from URL: {url[:100]}...")
+                    fetch_result = await fetcher.fetch(url)
+                    if not fetch_result:
+                        continue
                     content_bytes, content_type, filename = fetch_result
-                    presigned_data = {
-                        "content": content_bytes,
-                        "content_type": content_type,
-                        "filename": filename,
+                    presigned_data_list.append(
+                        {
+                            "content": content_bytes,
+                            "content_type": content_type,
+                            "filename": filename,
+                        }
+                    )
+
+                if presigned_data_list:
+                    presigned_payload = {
+                        "presigned_data": presigned_data_list[0],
+                        "presigned_data_list": presigned_data_list,
                     }
                     logger.info(
-                        f"Successfully fetched {len(content_bytes)} bytes from presigned URL "
-                        f"(type: {content_type}, filename: {filename})"
+                        "Successfully fetched presigned file(s): count=%d",
+                        len(presigned_data_list),
                     )
                 else:
-                    logger.warning(
-                        "Failed to fetch presigned data, continuing without it"
-                    )
+                    logger.warning("Failed to fetch presigned data, continuing without it")
 
             # Create async queue for real-time event streaming
             event_queue: asyncio.Queue = asyncio.Queue()
@@ -182,19 +193,17 @@ class ExecutionOrchestrator:
             async def run_executor():
                 try:
                     logger.info(f"Starting plan execution for {len(plan.steps)} steps")
-                    if presigned_data:
+                    if presigned_payload:
                         logger.info(
                             f"Passing presigned data to executor: "
-                            f"filename={presigned_data.get('filename')}, "
-                            f"type={presigned_data.get('content_type')}, "
-                            f"size={len(presigned_data.get('content', b''))} bytes"
+                            f"files={len(presigned_payload.get('presigned_data_list', []))}"
                         )
                     result = await self.executor.execute(
                         plan=plan,
                         tenant_id=self.tenant_id,
                         on_step_event=on_step_event,
                         execution_id=execution_id,
-                        presigned_data=presigned_data,
+                        presigned_data=presigned_payload,
                     )
                     logger.info(
                         f"Execution completed with status: {result.status}, "

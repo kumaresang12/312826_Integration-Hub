@@ -1672,6 +1672,14 @@ class ExecuteStepActivity(Activity):
                 base_data[_field] = _val[len("rawtoken:"):]
                 logger.info(f"[PAYLOAD] Extracted rawtoken value for field '{_field}'")
 
+        presigned_data = context.metadata.get("presigned_data") if context else None
+        presigned_data_list = (
+            context.metadata.get("presigned_data_list") if context else None
+        )
+        has_presigned_content = bool(
+            isinstance(presigned_data, dict) and presigned_data.get("content")
+        )
+
         # Normalize content type (remove charset and other parameters)
         content_type_normalized = content_type.lower().split(";")[0].strip()
 
@@ -1680,15 +1688,104 @@ class ExecuteStepActivity(Activity):
         )
 
         if content_type_normalized == "application/json":
+            if has_presigned_content and input_schema:
+                raw_content = presigned_data.get("content", b"")
+                if isinstance(raw_content, str):
+                    raw_content = raw_content.encode("utf-8")
+
+                encoded_file = base64.b64encode(raw_content).decode("ascii")
+                file_name = presigned_data.get("filename") or "uploaded_file"
+                mime_type = presigned_data.get("content_type") or "application/octet-stream"
+
+                json_file_aliases = {
+                    "file_base64": encoded_file,
+                    "content_base64": encoded_file,
+                    "filename": file_name,
+                    "file_name": file_name,
+                    "mime_type": mime_type,
+                    "content_type": mime_type,
+                }
+
+                injected_fields: list[str] = []
+                for field_name in input_schema:
+                    if field_name in base_data:
+                        continue
+                    if field_name in json_file_aliases:
+                        base_data[field_name] = json_file_aliases[field_name]
+                        injected_fields.append(field_name)
+
+                if injected_fields:
+                    logger.info(
+                        "[PAYLOAD] Injected presigned file fields into JSON payload: %s",
+                        injected_fields,
+                    )
+
             return base_data, None
 
         if content_type_normalized == "multipart/form-data":
             form_data = dict(base_data)
             files = {}
 
+            if has_presigned_content and input_schema:
+                file_name = presigned_data.get("filename") or "uploaded_file"
+                mime_type = presigned_data.get("content_type") or "application/octet-stream"
+                file_content = presigned_data.get("content", b"")
+                if isinstance(file_content, str):
+                    file_content = file_content.encode("utf-8")
+
+                injected_multipart_fields: list[str] = []
+                for field_name in input_schema:
+                    field_lower = field_name.lower()
+                    if "file" in field_lower or field_lower in {
+                        "attachment",
+                        "attachments",
+                        "document",
+                        "documents",
+                        "upload",
+                        "uploads",
+                    }:
+                        files[field_name] = (file_name, file_content, mime_type)
+                        injected_multipart_fields.append(field_name)
+
+                if injected_multipart_fields:
+                    logger.info(
+                        "[PAYLOAD] Injected presigned file into multipart fields: %s",
+                        injected_multipart_fields,
+                    )
+
+            if isinstance(presigned_data_list, list) and presigned_data_list:
+                multipart_file_items = []
+                for _pd in presigned_data_list:
+                    if not isinstance(_pd, dict):
+                        continue
+                    _content = _pd.get("content", b"")
+                    if isinstance(_content, str):
+                        _content = _content.encode("utf-8")
+                    multipart_file_items.append(
+                        (
+                            _pd.get("filename") or "uploaded_file",
+                            _content,
+                            _pd.get("content_type") or "application/octet-stream",
+                        )
+                    )
+
+                if multipart_file_items:
+                    for field_name in input_schema:
+                        field_lower = field_name.lower()
+                        if field_lower in {"files", "attachments", "documents", "uploads"}:
+                            files[field_name] = multipart_file_items
+                            logger.info(
+                                "[PAYLOAD] Injected %d presigned files into multipart field '%s'",
+                                len(multipart_file_items),
+                                field_name,
+                            )
+                            break
+
             if agent.config.get("file_fields"):
                 file_fields = agent.config.get("file_fields", {})
                 for field_name, file_info in file_fields.items():
+                    if field_name in files:
+                        continue
                     files[field_name] = (
                         file_info.get("filename", "file.txt"),
                         file_info.get("content", ""),
@@ -1783,9 +1880,20 @@ class ExecuteStepActivity(Activity):
             # requests library will set it automatically with the proper boundary.
             # IMPORTANT: pass fields via files= as (None, value) tuples — this forces
             # true multipart encoding. Using data= alone sends application/x-www-form-urlencoded.
-            multipart_fields = {k: (None, str(v)) for k, v in payload_data.items()}
+            multipart_fields: list[tuple[str, Any]] = [
+                (k, (None, str(v))) for k, v in payload_data.items()
+            ]
             if files:
-                multipart_fields.update(files)
+                for field_name, field_value in files.items():
+                    if (
+                        isinstance(field_value, list)
+                        and field_value
+                        and isinstance(field_value[0], tuple)
+                    ):
+                        for file_item in field_value:
+                            multipart_fields.append((field_name, file_item))
+                    else:
+                        multipart_fields.append((field_name, field_value))
             request_kwargs["files"] = multipart_fields
             request_kwargs["headers"] = {
                 k: v for k, v in headers.items() if k.lower() != "content-type"
@@ -2270,6 +2378,85 @@ class ExecuteStepActivity(Activity):
                     data_part[field_name] = data_part[field_name] + stack_note
 
         if needs_file:
+            presigned_data = context.metadata.get("presigned_data") if context else None
+            has_presigned_content = bool(
+                isinstance(presigned_data, dict) and presigned_data.get("content")
+            )
+
+            if has_presigned_content:
+                raw_content = presigned_data.get("content", b"")
+                if isinstance(raw_content, str):
+                    raw_content = raw_content.encode("utf-8")
+
+                encoded_file = base64.b64encode(raw_content).decode("ascii")
+                source_filename = presigned_data.get("filename") or "uploaded_file"
+                source_mime_type = presigned_data.get("content_type") or "application/octet-stream"
+
+                if data_part is None:
+                    data_part = {}
+
+                presigned_aliases = {
+                    "file_base64": encoded_file,
+                    "content_base64": encoded_file,
+                    "filename": source_filename,
+                    "file_name": source_filename,
+                    "mime_type": source_mime_type,
+                    "content_type": source_mime_type,
+                }
+                presigned_injected: list[str] = []
+                for field_name in input_schema:
+                    if field_name in data_part:
+                        continue
+                    if field_name in presigned_aliases:
+                        data_part[field_name] = presigned_aliases[field_name]
+                        presigned_injected.append(field_name)
+
+                if presigned_injected:
+                    logger.info(
+                        "[A2A] Injected presigned file (%s, %d bytes) into fields: %s",
+                        source_filename,
+                        len(raw_content),
+                        presigned_injected,
+                    )
+
+                presigned_data_list = (
+                    context.metadata.get("presigned_data_list") if context else None
+                )
+                if isinstance(presigned_data_list, list) and presigned_data_list:
+                    a2a_files_payload = []
+                    for _pd in presigned_data_list:
+                        if not isinstance(_pd, dict):
+                            continue
+                        _content = _pd.get("content", b"")
+                        if isinstance(_content, str):
+                            _content = _content.encode("utf-8")
+                        a2a_files_payload.append(
+                            {
+                                "file_base64": base64.b64encode(_content).decode("ascii"),
+                                "filename": _pd.get("filename") or "uploaded_file",
+                                "mime_type": _pd.get("content_type")
+                                or "application/octet-stream",
+                            }
+                        )
+
+                    if a2a_files_payload:
+                        for field_name in input_schema:
+                            if field_name in data_part:
+                                continue
+                            if field_name.lower() in {
+                                "files",
+                                "attachments",
+                                "documents",
+                                "uploads",
+                            }:
+                                data_part[field_name] = a2a_files_payload
+                                logger.info(
+                                    "[A2A] Injected %d presigned files into field '%s'",
+                                    len(a2a_files_payload),
+                                    field_name,
+                                )
+                                break
+
             desc_text = context.step.description or context.step.name or prompt
             if brd_default_stack and desc_text:
                 stack_prefix = (
@@ -2283,7 +2470,8 @@ class ExecuteStepActivity(Activity):
                     "[A2A] Prepended BRD_DEFAULT_STACK=%s to description text",
                     brd_default_stack,
                 )
-            if desc_text:
+
+            if desc_text and not has_presigned_content:
                 synth_filename = f"step_{context.step.step_number}_requirements.pdf"
                 tmp_path = None
                 try:

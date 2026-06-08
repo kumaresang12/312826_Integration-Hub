@@ -140,7 +140,7 @@
       "type": "universal_provider",
       "protocol": "http",
       "http_config": {
-        "base_url": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com",
+        "base_url": "http://dev01-agent-alb-988670189.us-east-1.elb.amazonaws.com",
         "endpoints": {
           "execute": {
             "path": "/api/mixquery"
@@ -391,6 +391,11 @@
           "type": "string",
           "required": true,
           "description": "The query or instruction for the architect agent"
+        },
+        "files": {
+          "type": "array",
+          "required": false,
+          "description": "Optional multipart file attachments (e.g. architecture diagrams, requirement docs)"
         }
       },
       "output_schema": {
@@ -621,6 +626,11 @@
           "type": "string",
           "required": true,
           "description": "The query or instruction for the business analyst agent"
+        },
+        "files": {
+          "type": "array",
+          "required": false,
+          "description": "Optional multipart file attachments (e.g. business requirement documents, spreadsheets)"
         }
       },
       "output_schema": {
@@ -850,6 +860,11 @@
           "type": "string",
           "required": true,
           "description": "The query or instruction for the developer agent"
+        },
+        "files": {
+          "type": "array",
+          "required": false,
+          "description": "Optional multipart file attachments (e.g. code files, specs, design documents)"
         }
       },
       "output_schema": {
@@ -1080,6 +1095,11 @@
           "type": "string",
           "required": true,
           "description": "The query or instruction for the scrum master agent"
+        },
+        "files": {
+          "type": "array",
+          "required": false,
+          "description": "Optional multipart file attachments (e.g. backlog files, roadmap documents)"
         }
       },
       "output_schema": {
@@ -1310,6 +1330,11 @@
           "type": "string",
           "required": true,
           "description": "The query or instruction for the QA agent"
+        },
+        "files": {
+          "type": "array",
+          "required": false,
+          "description": "Optional multipart file attachments (e.g. test plans, requirement docs, bug reports)"
         }
       },
       "output_schema": {
@@ -1539,6 +1564,11 @@
           "type": "string",
           "required": true,
           "description": "The query or instruction for the UI developer agent"
+        },
+        "files": {
+          "type": "array",
+          "required": false,
+          "description": "Optional multipart file attachments (e.g. design mockups, wireframes, asset files)"
         }
       },
       "output_schema": {
@@ -1768,6 +1798,11 @@
           "type": "string",
           "required": true,
           "description": "The query or instruction for the design architect agent"
+        },
+        "files": {
+          "type": "array",
+          "required": false,
+          "description": "Optional multipart file attachments (e.g. design specs, user research docs, mockups)"
         }
       },
       "output_schema": {

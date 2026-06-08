@@ -94,7 +94,7 @@ class JourneyExecutionWorkflow:
         tenant_id: str,
         execution_id: str,
         initial_step_selection: dict[str, Any] | None = None,
-        presigned_url: str | None = None,
+        presigned_urls: list[str] | None = None,
         prior_step_results: dict[str, dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         """
@@ -112,7 +112,7 @@ class JourneyExecutionWorkflow:
                 applied in the service layer before the workflow starts — no form
                 or pause required.  Format: {"phases": [...], "step_ids": [...]}.
                 None or empty → run all steps.
-            presigned_url: Optional presigned URL for file data
+            presigned_urls: Optional list of presigned URLs for multi-file input
             prior_step_results: Step results from previous executions (loaded from
                 the store workflow). Pre-populates _step_result_dicts so that
                 manual step-by-step execution can access prior outputs as
@@ -388,7 +388,7 @@ class JourneyExecutionWorkflow:
                 tenant_id,
                 execution_id,
                 semaphore,
-                presigned_url=presigned_url,
+                presigned_urls=presigned_urls,
             )
 
             for step_dict in steps:

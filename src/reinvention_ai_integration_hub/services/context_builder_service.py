@@ -26,6 +26,7 @@ import uuid
 from collections import OrderedDict
 from pathlib import Path
 from typing import TYPE_CHECKING, Optional
+from urllib.parse import urlparse
 
 import aiohttp
 
@@ -1469,6 +1470,84 @@ class ContextBuilderService:
         """Strip ``<!-- CHAT_CONTEXT -->`` block from a message's content."""
         cleaned = ContextBuilderService._CHAT_CONTEXT_RE.sub("", content)
         return cleaned.strip()
+
+    @staticmethod
+    def extract_chat_context_presigned_urls(messages: list[ChatMessage]) -> list[str]:
+        """Extract valid presigned URLs from ``<!-- CHAT_CONTEXT -->`` blocks.
+
+        Supported JSON keys (top-level):
+        - ``presigned_urls`` (array)
+        - ``presignedUrls`` (array)
+        - ``presigned_url`` (single, treated as one-element array)
+
+        Returns de-duplicated URLs in message order, preserving first appearance.
+        """
+
+        def _is_valid_url(value: str) -> bool:
+            try:
+                parsed = urlparse(value)
+                return bool(parsed.scheme and parsed.netloc)
+            except Exception:
+                return False
+
+        urls: list[str] = []
+        seen: set[str] = set()
+        singular_url_keys = (
+            "presigned_url",
+            "presignedUrl",
+        )
+        array_url_keys = ("presigned_urls", "presignedUrls")
+
+        for msg in messages:
+            if msg.role != "user":
+                continue
+            content = msg.text_content
+            if not content:
+                continue
+
+            for match in ContextBuilderService._CHAT_CONTEXT_RE.finditer(content):
+                try:
+                    data = json.loads(match.group(1))
+                except (json.JSONDecodeError, Exception):
+                    continue
+
+                if not isinstance(data, dict):
+                    continue
+
+                for key in array_url_keys:
+                    candidates = data.get(key)
+                    if not isinstance(candidates, list):
+                        continue
+                    for candidate in candidates:
+                        if not isinstance(candidate, str):
+                            continue
+                        normalized = candidate.strip()
+                        if normalized and _is_valid_url(normalized) and normalized not in seen:
+                            seen.add(normalized)
+                            urls.append(normalized)
+
+                for key in singular_url_keys:
+                    candidate = data.get(key)
+                    if not isinstance(candidate, str):
+                        continue
+                    normalized = candidate.strip()
+                    if normalized and _is_valid_url(normalized) and normalized not in seen:
+                        seen.add(normalized)
+                        urls.append(normalized)
+
+        if urls:
+            logger.info(
+                "[CHAT_CONTEXT] Presigned URL(s) detected in chat context: count=%d",
+                len(urls),
+            )
+
+        return urls
+
+    @staticmethod
+    def extract_chat_context_presigned_url(messages: list[ChatMessage]) -> str | None:
+        """Backward-compatible helper returning the latest presigned URL."""
+        urls = ContextBuilderService.extract_chat_context_presigned_urls(messages)
+        return urls[-1] if urls else None
 
     @staticmethod
     def _extract_chat_doc_text(messages: list) -> str:
