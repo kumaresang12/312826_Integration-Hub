@@ -90,6 +90,7 @@ class JourneyExecutionWorkflow:
         self._steps_skipped: int = 0
         self._total_steps: int = 0
         self._abort_flag: bool = False
+        self._paused: bool = False
         # ── HITL (delegated) ────────────────────────────────────────────────
         self._hitl = HITLHandler(emit_event_fn=self._emit_event)
         # ── DAG execution state ─────────────────────────────────────────────
@@ -392,7 +393,11 @@ class JourneyExecutionWorkflow:
                   4. HITL pre-approval gate (if configured).
                   5. Acquire serial lock if isParallelizable=False (serialises
                      non-parallel steps among themselves; other chains proceed).
-                  6. Acquire concurrency semaphore slot.
+                     ↳ Re-check pause gate INSIDE the lock (catches steps that
+                       raced past the outer gate before the signal arrived).
+                  6. Acquire concurrency semaphore slot (parallelizable path).
+                     ↳ Re-check pause gate BEFORE the semaphore (so paused steps
+                       do not consume concurrency slots).
                   7. Execute the step activity.
                   8. Release semaphore + serial lock (if held).
                   9. HITL post-review gate (if configured).
@@ -496,6 +501,11 @@ class JourneyExecutionWorkflow:
                     _mark_done("skipped")
                     return skip_result
 
+                # ── 3.7 Pause gate ─────────────────────────────────────────────
+                # If paused, hold steps that have not started yet. In-flight
+                # activities continue and complete naturally.
+                await workflow.wait_condition(lambda: not self._paused or self._abort_flag)
+
                 # ── 4. HITL pre-execution approval gate ───────────────────────
                 hitl = self._hitl.get_hitl_config(step_dict)
                 if hitl and hitl.approval_mode == "pre":
@@ -536,6 +546,36 @@ class JourneyExecutionWorkflow:
                         workflow.logger.info(
                             f"Serial lock acquired for non-parallelizable step: {step_id}"
                         )
+                        # ── Pause re-check INSIDE serial lock (critical) ─────────────
+                        # Steps that raced past the outer pause gate (3.7) before the
+                        # signal was processed block here WITH the lock held. This
+                        # prevents any subsequent step from acquiring the lock and
+                        # starting — giving true pause-on-step-boundary semantics.
+                        if self._paused:
+                            workflow.logger.info(
+                                f"Step {step_id} waiting for resume signal (paused inside serial lock)"
+                            )
+                        await workflow.wait_condition(lambda: not self._paused or self._abort_flag)
+                        if self._abort_flag:
+                            self._steps_skipped += 1
+                            self._emit_event(
+                                StepEvent(
+                                    type=StepEventType.STEP_SKIPPED,
+                                    step=NormalizedStep.model_validate(step_dict),
+                                    message=f"Skipped (aborted while paused): {step_name}",
+                                )
+                            )
+                            workflow.logger.info(
+                                f"Skipped step (abort flag set while paused): {step_id} ({step_name})"
+                            )
+                            _skip = StepResult(
+                                step_id=step_id,
+                                status=ExecutionStatus.SKIPPED,
+                                duration_ms=0,
+                                metadata={"skipped_reason": "aborted_while_paused"},
+                            ).model_dump(mode="json")
+                            _mark_done("skipped")
+                            return _skip
                         # ── Gate 3.5 (re-check after lock, catches mid-run signal) ──
                         if not self._hitl.is_step_selected(step_dict):
                             self._steps_skipped += 1
@@ -561,6 +601,35 @@ class JourneyExecutionWorkflow:
                         async with semaphore:
                             result = await execute_step_with_tracking(step_dict)
                 else:
+                    # ── Pause re-check BEFORE semaphore slot (parallelizable) ────────
+                    # Avoids holding a semaphore slot while paused. Steps that raced
+                    # past the outer pause gate (3.7) queue here without consuming
+                    # concurrency slots, so a resume won't flood the semaphore.
+                    if self._paused:
+                        workflow.logger.info(
+                            f"Step {step_id} waiting for resume signal (paused, pre-semaphore)"
+                        )
+                    await workflow.wait_condition(lambda: not self._paused or self._abort_flag)
+                    if self._abort_flag:
+                        self._steps_skipped += 1
+                        self._emit_event(
+                            StepEvent(
+                                type=StepEventType.STEP_SKIPPED,
+                                step=NormalizedStep.model_validate(step_dict),
+                                message=f"Skipped (aborted while paused): {step_name}",
+                            )
+                        )
+                        workflow.logger.info(
+                            f"Skipped step (abort flag set while paused): {step_id} ({step_name})"
+                        )
+                        _skip = StepResult(
+                            step_id=step_id,
+                            status=ExecutionStatus.SKIPPED,
+                            duration_ms=0,
+                            metadata={"skipped_reason": "aborted_while_paused"},
+                        ).model_dump(mode="json")
+                        _mark_done("skipped")
+                        return _skip
                     async with semaphore:
                         workflow.logger.info(f"Acquiring slot to execute: {step_id} ({step_name})")
                         # ── Gate 3.5 (re-check after semaphore, catches mid-run signal) ──
@@ -759,6 +828,32 @@ class JourneyExecutionWorkflow:
         """Signal: approve or reject a paused step."""
         self._hitl.handle_approval_signal(decision)
 
+    @workflow.signal
+    async def pause_signal(self) -> None:
+        """Signal: pause workflow execution for steps not yet started."""
+        if not self._paused:
+            self._paused = True
+            self._status = "paused"
+            self._emit_event(
+                StepEvent(
+                    type=StepEventType.EXECUTION_PAUSED,
+                    message="Execution paused — waiting for resume signal.",
+                )
+            )
+
+    @workflow.signal
+    async def resume_signal(self) -> None:
+        """Signal: resume a paused workflow execution."""
+        if self._paused:
+            self._paused = False
+            self._status = "running"
+            self._emit_event(
+                StepEvent(
+                    type=StepEventType.EXECUTION_RESUMED,
+                    message="Execution resumed.",
+                )
+            )
+
     @workflow.query
     def get_events(self) -> list[dict[str, Any]]:
         """
@@ -783,6 +878,7 @@ class JourneyExecutionWorkflow:
             "steps_failed": self._steps_failed,
             "steps_skipped": self._steps_skipped,
             "total_steps": self._total_steps,
+            "paused": self._paused,
             # HITL state (used by intent detectors in execution_orchestrator)
             "awaiting_selection": self._hitl.awaiting_selection,
             "awaiting_approval_for": self._hitl.awaiting_approval_for,
@@ -807,6 +903,7 @@ class JourneyExecutionWorkflow:
             "steps_skipped": self._steps_skipped,
             "total_steps": self._total_steps,
             "abort_flag": self._abort_flag,
+            "paused": self._paused,
             "events": list(self._events),
             # HITL state
             "awaiting_selection": self._hitl.awaiting_selection,

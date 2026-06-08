@@ -331,6 +331,20 @@ class ExecutorTemporalClient(TemporalClientWrapper):
         )
         await handle.signal(JourneyExecutionWorkflow.step_approval_signal, payload)
 
+    async def pause_execution(self, workflow_id: str) -> None:
+        """Send pause_signal to a running workflow."""
+        client = self._get_client()
+        handle = client.get_workflow_handle(workflow_id)
+        logger.info(f"Sending pause_signal to {workflow_id}")
+        await handle.signal(JourneyExecutionWorkflow.pause_signal)
+
+    async def resume_execution(self, workflow_id: str) -> None:
+        """Send resume_signal to a paused workflow."""
+        client = self._get_client()
+        handle = client.get_workflow_handle(workflow_id)
+        logger.info(f"Sending resume_signal to {workflow_id}")
+        await handle.signal(JourneyExecutionWorkflow.resume_signal)
+
     async def get_result(self, workflow_id: str) -> dict[str, Any]:
         """
         Wait for and return the final workflow result.

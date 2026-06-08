@@ -37,6 +37,9 @@ class StepEventType(str, Enum):
     # Dep-expansion notification: emitted when selected steps have unresolved deps
     # that were automatically included before execution started.
     EXECUTION_DEP_INFO = "execution_dep_info"
+    # Execution control lifecycle
+    EXECUTION_PAUSED = "execution_paused"
+    EXECUTION_RESUMED = "execution_resumed"
 
 
 class NormalizedStep(BaseModel):

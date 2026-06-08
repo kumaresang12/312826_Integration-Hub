@@ -357,6 +357,22 @@ class TemporalExecutionStreamHelper:
                                 f"Failed to send step_selection_signal to {workflow_id}: {_exc}"
                             )
 
+                        # If the workflow is currently paused, auto-resume it so the
+                        # newly selected steps can actually execute.  Without this,
+                        # the step holding the serial lock stays blocked on
+                        # wait_condition(not self._paused) and phase 3+ never starts.
+                        if existing_status == "paused":
+                            try:
+                                await self.temporal_client.resume_execution(workflow_id)
+                                logger.info(
+                                    f"Auto-resumed paused workflow {workflow_id} "
+                                    f"after step_selection_signal (phases={step_selection.get('phases')})"
+                                )
+                            except Exception as _exc:
+                                logger.warning(
+                                    f"Failed to auto-resume paused workflow {workflow_id}: {_exc}"
+                                )
+
             if not existing:
                 # Fresh execution — covers both "never existed" and the mismatch
                 # case above where existing was reset to None.

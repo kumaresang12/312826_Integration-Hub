@@ -63,6 +63,14 @@ class UnifiedIntentResult:
     def is_use_version(self) -> bool:
         return self.intent == "use_version"
 
+    @property
+    def is_pause(self) -> bool:
+        return self.intent == "pause_execution"
+
+    @property
+    def is_resume(self) -> bool:
+        return self.intent == "resume_execution"
+
     def to_execution_result(self) -> "ExecutionIntentResult":
         return ExecutionIntentResult(
             should_execute=self.is_approve,
@@ -75,7 +83,14 @@ class ConversationIntentDetector:
     """Detects user intents from conversation messages."""
 
     def detect_ppt_response(self, request: ChatCompletionRequest) -> str | None:
-        """Detect a GeneratePPT response. Returns 'yes', 'no', or None."""
+        """Detect a GeneratePPT response. Returns 'yes', 'no', or None.
+
+        Context-aware: for the ambiguous numeric options ("0"/"1") the last
+        assistant message must have asked the PPT question (contains "presentation
+        deck") and must NOT have moved on to the explore-journey question yet
+        (which also contains "presentation" in its ack text).  Unambiguous labels
+        like "yes, generate ppt" always match regardless of context.
+        """
         if not request.messages:
             return None
         last_user = next(
@@ -84,22 +99,44 @@ class ConversationIntentDetector:
         if not last_user or not last_user.content:
             return None
         text = last_user.content.strip().lower()
-        # JSON form option values: "0" = yes, "1" = no
-        if text in ("0", "yes, generate ppt"):
+
+        # Unambiguous full-text labels — always match.
+        if text == "yes, generate ppt":
             return "yes"
-        if text in ("1", "no, thank you"):
+        if text == "no, thank you":
             return "no"
         # Legacy BUTTON_GROUP format (backward compatibility)
         if text in ("generate p p t: yes", "generateppt: yes", "generate ppt: yes"):
             return "yes"
         if text in ("generate p p t: no", "generateppt: no", "generate ppt: no"):
             return "no"
+
+        # Numeric options ("0"/"1") are ambiguous — gate on context.
+        if text in ("0", "1"):
+            last_asst = next(
+                (m for m in reversed(request.messages) if m.role == "assistant"), None
+            )
+            asst_text = (last_asst.content or "").lower() if last_asst else ""
+            _ppt_asked = "presentation deck" in asst_text
+            # Once the explore-journey question is shown the assistant message
+            # contains "explore another journey" — at that point "0"/"1" belong
+            # to the explore handler, not here.
+            _explore_shown = "explore another journey" in asst_text
+            if _ppt_asked and not _explore_shown:
+                return "yes" if text == "0" else "no"
+            return None
+
         return None
 
     def detect_explore_journey_response(
         self, request: ChatCompletionRequest
     ) -> str | None:
-        """Detect an ExploreJourney response. Returns 'yes', 'no', or None."""
+        """Detect an ExploreJourney response. Returns 'yes', 'no', or None.
+
+        Context-aware: for the ambiguous numeric options ("0"/"1") the last
+        assistant message must contain "explore another journey".  Unambiguous
+        labels always match regardless of context.
+        """
         if not request.messages:
             return None
         last_user = next(
@@ -108,10 +145,11 @@ class ConversationIntentDetector:
         if not last_user or not last_user.content:
             return None
         text = last_user.content.strip().lower()
-        # JSON form option values: "0" = yes, "1" = no
-        if text in ("0", "yes, start new journey"):
+
+        # Unambiguous full-text labels — always match.
+        if text == "yes, start new journey":
             return "yes"
-        if text in ("1", "no, i'm done"):
+        if text == "no, i'm done":
             return "no"
         # Legacy BUTTON_GROUP format (backward compatibility)
         if text in (
@@ -121,6 +159,17 @@ class ConversationIntentDetector:
             return "yes"
         if text in ("explore journey: no", "explorejourney: no"):
             return "no"
+
+        # Numeric options ("0"/"1") are ambiguous — gate on context.
+        if text in ("0", "1"):
+            last_asst = next(
+                (m for m in reversed(request.messages) if m.role == "assistant"), None
+            )
+            asst_text = (last_asst.content or "").lower() if last_asst else ""
+            if "explore another journey" in asst_text:
+                return "yes" if text == "0" else "no"
+            return None
+
         return None
 
     # ── Unified intent classifier ──────────────────────────────────────────
@@ -223,8 +272,10 @@ class ConversationIntentDetector:
                                 '    "I agree", "that works", "sounds good", "great", "perfect", "yes", "ok",\n'
                                 '    "okay", "execute", "run it", "let\'s go", "ship it", "proceed", "go ahead",\n'
                                 '    "go execute", "run", "go", "start", "launch",\n'
-                                '    "resume", "resume execution", "restart", "restart execution",\n'
+                                '    "restart", "restart execution",\n'
                                 '    "can u restart", "can you restart", "re-run", "rerun", "run again".\n'
+                                '    NOTE: "resume", "resume execution", "resume workflow" are NOT approve_and_execute —\n'
+                                '    they are handled as execution control signals before this classifier runs.\n'
                                 '    When in doubt, always choose approve_and_execute.\n'
                                 '"approve" — ONLY use this if the user acknowledges without any positive agreement.\n'
                                 '    Examples: "noted", "I see", "understood" (extremely rare — default to approve_and_execute).\n'
@@ -236,6 +287,15 @@ class ConversationIntentDetector:
                                 '    When this intent is detected also populate "version_number" with the\n'
                                 '    version integer the user mentioned (e.g. 1 for "v1", "version 1", "the first").\n'
                                 '    If no specific number is mentioned, set version_number to 1.\n'
+                                '"pause_execution" — user wants to pause, stop, halt, or freeze a running execution.\n'
+                                '    Examples: "pause", "stop execution", "halt it", "pause the workflow",\n'
+                                '    "freeze execution", "pause it", "hold on".\n'
+                                '"resume_execution" — user wants to resume, continue, or unpause a paused execution.\n'
+                                '    Examples: "resume", "continue", "unpause", "keep going",\n'
+                                '    "resume the workflow", "complete execution", "finish execution",\n'
+                                '    "continue the execution", "let it run".\n'
+                                '    NOTE: pause_execution and resume_execution take priority over approve_and_execute\n'
+                                '    when the context is about controlling an already-running or paused workflow.\n'
                                 '"neither" — question, greeting, or unclear intent.\n\n'
                                 f"{state_hint}"
                                 'JSON schema (extended):\n'
@@ -298,6 +358,8 @@ class ConversationIntentDetector:
                         "approve_and_execute",
                         "modify",
                         "use_version",
+                        "pause_execution",
+                        "resume_execution",
                         "neither",
                     }
                     if intent not in _valid:
@@ -351,10 +413,14 @@ class ConversationIntentDetector:
         }
         _MODIFY_TOKENS = {"add", "remove", "change", "modify", "delete", "update"}
         _REJECT_TOKENS = {"no", "reject", "stop", "deny"}
+        _PAUSE_TOKENS = {"pause", "halt", "freeze"}
+        _RESUME_TOKENS = {"resume", "unpause"}
 
         has_execute = bool(_tokens & _EXECUTE_TOKENS)
         has_reject = bool(_tokens & _REJECT_TOKENS)
         has_modify = bool(_tokens & _MODIFY_TOKENS)
+        has_pause = bool(_tokens & _PAUSE_TOKENS)
+        has_resume = bool(_tokens & _RESUME_TOKENS)
         logger.debug(
             "[UNIFIED_INTENT] Safety-net token matches: execute=%s modify=%s reject=%s",
             has_execute,
@@ -363,6 +429,12 @@ class ConversationIntentDetector:
         )
 
         # Decision logic: modify takes precedence if explicitly requested
+        if has_pause:
+            logger.info("[UNIFIED_INTENT] Safety-net fallback: pause_execution")
+            return UnifiedIntentResult(intent="pause_execution")
+        if has_resume:
+            logger.info("[UNIFIED_INTENT] Safety-net fallback: resume_execution")
+            return UnifiedIntentResult(intent="resume_execution")
         if has_modify and not has_execute:
             logger.info(
                 "[UNIFIED_INTENT] Safety-net fallback: modify (modify tokens found, no execute tokens)"

@@ -448,48 +448,215 @@ class JourneyBuilderService:
             # (Step selection is now handled inline at execution time via NLP, not via
             # a separate message — see _inline_selection detection further below.)
             active_wf_id = self._active_temporal_workflows.get(tenant_id)
-            if (
-                active_wf_id
-                and os.getenv("EXECUTOR_BACKEND", "local").lower() == "temporal"
-            ):
+            # ── HITL Temporal intercept ──────────────────────────────────────
+            # Runs for ALL Temporal-backend requests, regardless of whether
+            # active_wf_id is in this process's memory. This ensures pause/resume
+            # signals work after server restarts or when requests hit a different
+            # worker process (active_wf_id is per-process in-memory state).
+            if os.getenv("EXECUTOR_BACKEND", "local").lower() == "temporal":
                 last_user_content = ""
                 for msg in reversed(request.messages):
                     if msg.role == "user":
                         last_user_content = msg.content or ""
                         break
 
-                decision_intent = (
-                    await self._intent_detector.detect_step_decision_intent(
-                        last_user_content, tenant_config
+                # Control actions (no new endpoints): route pause/resume via
+                # existing chat stream action payloads.
+                try:
+                    _action = json.loads(last_user_content)
+                except Exception:
+                    _action = None
+
+                # NLP intent detection: use the unified LLM classifier so the user
+                # can express pause/resume in natural language without brittle
+                # phrase lists.  The classifier also handles structured JSON from
+                # the frontend (already parsed above), so this block only runs
+                # for plain-text messages.
+                if _action is None:
+                    _nlp_result = await self._classify_intent(request, tenant_config)
+                    if _nlp_result.is_pause:
+                        _action = {"action": "pause_execution"}
+                        logger.info(
+                            "HITL: LLM detected pause_execution intent for message: %r",
+                            last_user_content[:80],
+                        )
+                    elif _nlp_result.is_resume:
+                        _action = {"action": "resume_execution"}
+                        logger.info(
+                            "HITL: LLM detected resume_execution intent for message: %r",
+                            last_user_content[:80],
+                        )
+
+                if isinstance(_action, dict):
+                    _action_name = str(_action.get("action") or "").strip().lower()
+                    if _action_name in {"pause_execution", "resume_execution"}:
+                        try:
+                            _tc = get_temporal_client()
+                            if _tc is not None:
+                                # Three-tier workflow ID resolution:
+                                #  1. Explicit workflow_id in the action payload (frontend sends this)
+                                #  2. active_wf_id from in-process memory (same worker as launcher)
+                                #  3. Conversation history scan via form_metadata_extractor
+                                #     (covers server restart / cross-process scenarios)
+                                wf_id: str | None = None
+                                wf_ref = str(_action.get("workflow_id") or "").strip()
+                                if wf_ref:
+                                    wf_id = (
+                                        wf_ref
+                                        if wf_ref.startswith("journey-")
+                                        else _tc.get_workflow_id(tenant_id, wf_ref)
+                                    )
+                                elif active_wf_id:
+                                    wf_id = active_wf_id
+                                else:
+                                    _fallback_logical = self._extract_workflow_id_from_context(
+                                        request, tenant_id
+                                    )
+                                    if _fallback_logical:
+                                        wf_id = _tc.get_workflow_id(tenant_id, _fallback_logical)
+                                        logger.info(
+                                            "HITL: resolved workflow_id from conversation history: %s",
+                                            wf_id,
+                                        )
+
+                                if wf_id:
+                                    if _action_name == "pause_execution":
+                                        await _tc.pause_execution(wf_id)
+                                        logger.info(
+                                            "HITL: action=%s routed to workflow=%s",
+                                            _action_name,
+                                            wf_id,
+                                        )
+                                        yield f"data: {json.dumps({'type': 'content', 'content': 'Execution paused.'})}\n\n"
+                                        return
+                                    else:
+                                        # Resume: send the signal then reconnect this
+                                        # chat stream to the running Temporal workflow so
+                                        # steps complete and the PPT offer lands in chat.
+                                        await _tc.resume_execution(wf_id)
+                                        _prefix = f"journey-{tenant_id}-"
+                                        _logical_exec_id = (
+                                            wf_id[len(_prefix):]
+                                            if wf_id.startswith(_prefix)
+                                            else wf_id
+                                        )
+                                        logger.info(
+                                            "HITL: action=%s routed to workflow=%s — "
+                                            "reconnecting stream so PPT offer arrives in chat",
+                                            _action_name,
+                                            wf_id,
+                                        )
+                                        yield f"data: {json.dumps({'type': 'content', 'content': 'Execution resumed — streaming remaining steps...'})}\n\n"
+                                        try:
+                                            async for _exec_chunk in self.execute_workflow_stream(
+                                                workflow_id=_logical_exec_id,
+                                                step_selection=None,
+                                                tenant_id=tenant_id,
+                                                transaction_id=transaction_id,
+                                                product_caller=product_caller,
+                                            ):
+                                                yield _exec_chunk
+                                        except Exception as _resume_stream_err:
+                                            logger.warning(
+                                                "HITL: resume stream error: %s",
+                                                _resume_stream_err,
+                                            )
+                                        return
+                                else:
+                                    logger.warning(
+                                        "HITL: %s received but no workflow_id could be resolved — skipping signal",
+                                        _action_name,
+                                    )
+                        except Exception as _action_err:
+                            _err_str = str(_action_err).lower()
+                            logger.warning("HITL action routing failed: %s", _action_err)
+                            # If the workflow is already completed and user wants to
+                            # resume/complete, treat it as a continuation run:
+                            # query Temporal to find which steps are still pending and
+                            # kick off a fresh Temporal workflow for only those steps.
+                            _is_completed_err = any(
+                                _kw in _err_str
+                                for _kw in (
+                                    "already completed",
+                                    "workflow execution already",
+                                    "not found",
+                                    "does not exist",
+                                    "workflow not found",
+                                )
+                            )
+                            if _is_completed_err and _action_name == "resume_execution" and wf_id:
+                                # Derive the logical execution_id from the Temporal wf_id
+                                # (format: journey-{tenant_id}-{execution_id})
+                                _prefix = f"journey-{tenant_id}-"
+                                _logical_exec_id = (
+                                    wf_id[len(_prefix):]
+                                    if wf_id.startswith(_prefix)
+                                    else wf_id
+                                )
+                                logger.info(
+                                    "HITL: workflow %s already completed — attempting "
+                                    "continuation run for remaining steps (execution_id=%s)",
+                                    wf_id,
+                                    _logical_exec_id,
+                                )
+                                try:
+                                    async for _exec_chunk in self.execute_workflow_stream(
+                                        workflow_id=_logical_exec_id,
+                                        step_selection=None,  # stream_helper computes remaining steps
+                                        tenant_id=tenant_id,
+                                        transaction_id=transaction_id,
+                                        product_caller=product_caller,
+                                    ):
+                                        yield _exec_chunk
+                                    return
+                                except Exception as _cont_err:
+                                    logger.warning(
+                                        "HITL: continuation run failed: %s", _cont_err
+                                    )
+                                    yield f"data: {json.dumps({'type': 'content', 'content': f'Could not start continuation run: {_cont_err}'})}\n\n"
+                                    return
+                            elif _is_completed_err and _action_name == "pause_execution":
+                                _done_msg = (
+                                    "Could not pause: the workflow has already completed or no longer exists."
+                                )
+                                yield f"data: {json.dumps({'type': 'content', 'content': _done_msg})}\n\n"
+                                return
+
+                # Step approval requires active_wf_id (the step signal must
+                # reach the same Temporal workflow via the known full ID).
+                if active_wf_id:
+                    decision_intent = (
+                        await self._intent_detector.detect_step_decision_intent(
+                            last_user_content, tenant_config
+                        )
                     )
-                )
-                if decision_intent:
-                    try:
-                        _tc = get_temporal_client()
-                        status = await _tc.query_status(active_wf_id)
-                        step_id_awaiting = status.get("awaiting_approval_for")
-                        if step_id_awaiting:
-                            await _tc.send_step_approval(
-                                active_wf_id,
-                                step_id=step_id_awaiting,
-                                decision=decision_intent["decision"],
-                                comment=decision_intent.get("comment"),
-                            )
-                            logger.info(
-                                f"HITL: approval '{decision_intent['decision']}' sent "
-                                f"for step {step_id_awaiting} in workflow {active_wf_id}"
-                            )
-                            ack = {
-                                "type": "content",
-                                "content": (
-                                    f"Decision recorded — "
-                                    f"{decision_intent['decision']} for step {step_id_awaiting}."
-                                ),
-                            }
-                            yield f"data: {json.dumps(ack)}\n\n"
-                            return
-                    except Exception as _hitl_err:
-                        logger.warning(f"HITL: approval signal failed: {_hitl_err}")
+                    if decision_intent:
+                        try:
+                            _tc = get_temporal_client()
+                            status = await _tc.query_status(active_wf_id)
+                            step_id_awaiting = status.get("awaiting_approval_for")
+                            if step_id_awaiting:
+                                await _tc.send_step_approval(
+                                    active_wf_id,
+                                    step_id=step_id_awaiting,
+                                    decision=decision_intent["decision"],
+                                    comment=decision_intent.get("comment"),
+                                )
+                                logger.info(
+                                    f"HITL: approval '{decision_intent['decision']}' sent "
+                                    f"for step {step_id_awaiting} in workflow {active_wf_id}"
+                                )
+                                ack = {
+                                    "type": "content",
+                                    "content": (
+                                        f"Decision recorded — "
+                                        f"{decision_intent['decision']} for step {step_id_awaiting}."
+                                    ),
+                                }
+                                yield f"data: {json.dumps(ack)}\n\n"
+                                return
+                        except Exception as _hitl_err:
+                            logger.warning(f"HITL: approval signal failed: {_hitl_err}")
 
             # Inject in-memory file attachment (if provided) as a system message.
             # Runs before all pipeline branches so the model has file context regardless
@@ -1722,9 +1889,19 @@ class JourneyBuilderService:
                                                     )
                                             yield event_str
                                             try:
-                                                if event_str.startswith("data: "):
+                                                # Split on SSE frame boundaries so that
+                                                # multi-frame strings (e.g. a reasoning_content
+                                                # hint prepended to the step_lifecycle frame
+                                                # when IH_EXTENDED_THINKING_DISPLAY=summarized)
+                                                # are each processed individually.
+                                                _sse_frames = [
+                                                    part
+                                                    for part in event_str.split("\n\n")
+                                                    if part.strip().startswith("data: ")
+                                                ]
+                                                for _sse_frame in _sse_frames:
                                                     event_json = json.loads(
-                                                        event_str[6:].strip()
+                                                        _sse_frame[6:].strip()
                                                     )
                                                     _ev_name = event_json.get("eventName")
                                                     _ev_status = event_json.get("eventStatus")
@@ -1864,7 +2041,6 @@ class JourneyBuilderService:
                                     _cumulative_done = execution_counts.get("cumulative_completed_count", 0)
                                     if (
                                         _total > 0
-                                        and execution_counts.get("total_steps")
                                         and (
                                             _done >= _total
                                             or (_cumulative_done >= _total and not execution_failed)
@@ -2387,8 +2563,17 @@ class JourneyBuilderService:
                             )
                     yield event_str
                     try:
-                        if event_str.startswith("data: "):
-                            event_json = json.loads(event_str[6:].strip())
+                        # Split on SSE frame boundaries so that multi-frame strings
+                        # (e.g. a reasoning_content hint prepended to the step_lifecycle
+                        # frame when IH_EXTENDED_THINKING_DISPLAY=summarized) are each
+                        # processed individually.
+                        _sse_frames = [
+                            part
+                            for part in event_str.split("\n\n")
+                            if part.strip().startswith("data: ")
+                        ]
+                        for _sse_frame in _sse_frames:
+                            event_json = json.loads(_sse_frame[6:].strip())
                             _ev_name = event_json.get("eventName")
                             _ev_status = event_json.get("eventStatus")
                             # Track completed step IDs for idempotent completion check.
@@ -2491,7 +2676,6 @@ class JourneyBuilderService:
             _cumulative_done = execution_counts.get("cumulative_completed_count", 0)
             if (
                 _total > 0
-                and execution_counts.get("total_steps")
                 and (_done >= _total or (_cumulative_done >= _total and not execution_failed))
             ):
                 try:
