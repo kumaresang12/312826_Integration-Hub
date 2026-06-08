@@ -33,16 +33,33 @@ AGENT_CONFIG = {
 
 
 def generate_id(name: str) -> str:
-    """Generate a URL-safe ID from a name."""
-    return (
+    """Generate a valid Python identifier from a name.
+    
+    All agents get 'agent_' prefix for uniformity and to ensure valid Python identifiers.
+    
+    Rules:
+    - Always starts with 'agent_' prefix
+    - Followed by lowercase letters, numbers, underscores only
+    - Cannot be empty
+    """
+    # Convert to lowercase, replace spaces/hyphens with underscores
+    cleaned = (
         name.lower()
         .strip()
-        .replace(" ", "-")
-        # Remove special chars except hyphens
+        .replace(" ", "_")
+        .replace("-", "_")
+        # Remove special chars except underscores
         .translate(str.maketrans("", "", "!@#$%^&*()+=[]{}|\\:;\"'<>,.?/~`"))
-        .replace("--", "-")
-        .strip("-")
+        .replace("__", "_")
+        .strip("_")
     )
+    
+    # Fallback if somehow empty
+    if not cleaned:
+        cleaned = "default"
+    
+    # Always prepend 'agent_' for uniformity
+    return f"agent_{cleaned}"
 
 
 def generate_agent_url(agent_name: str) -> str:
@@ -235,6 +252,7 @@ When given a request, analyze the context, ask clarifying questions if needed, a
         "defaultInputModes": AGENT_CONFIG["default_input_modes"],
         "defaultOutputModes": AGENT_CONFIG["default_output_modes"],
         "systemPrompt": system_prompt,  # ASL expects top-level systemPrompt
+        "runtime_secrets": agent_config.get("runtime_secrets", {}),  # Pass through user-provided credentials
         "metadata": {
             "system_prompt": system_prompt  # Keep for compatibility
         }
@@ -245,6 +263,14 @@ When given a request, analyze the context, ask clarifying questions if needed, a
         agent_name,
         agent_id,
     )
+    
+    # Log credential keys provided (without revealing values)
+    runtime_secrets = agent_config.get("runtime_secrets", {})
+    if runtime_secrets:
+        secret_keys = list(runtime_secrets.keys())
+        logger.info("[A2A_ADAPTER] Runtime secrets provided: %s", secret_keys)
+    else:
+        logger.warning("[A2A_ADAPTER] No runtime secrets provided - agent may not be runnable")
     
     return {
         "status": "success",
