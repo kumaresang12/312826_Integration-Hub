@@ -979,6 +979,7 @@ def _apply_uvicorn_lifespan_bypass_patch() -> None:
                     port=port,
                     lifespan="off",
                     access_log=True,
+                    workers=1
                 )
                 server = _uvicorn.Server(config)
                 await server.serve()
