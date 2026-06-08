@@ -8,7 +8,9 @@
   "variable": [
     { "key": "baseUrl",      "value": "http://localhost:8095", "type": "string" },
     { "key": "collectionId", "value": "EM-DS-000001",         "type": "string" },
-    { "key": "collectionName","value": "demo_collection",     "type": "string" }
+    { "key": "collectionName","value": "demo_collection",     "type": "string" },
+    { "key": "repoJobId",    "value": "repo-xxxxxxxxxxxxxxxx",   "type": "string" },
+    { "key": "codifyJobId",  "value": "codify-xxxxxxxxxxxxxxxx", "type": "string" }
   ],
   "item": [
     {
@@ -174,6 +176,96 @@
               "path": ["api", "v1", "collections", "{{collectionId}}", "cognify", "status"]
             },
             "description": "When status == 'succeeded' the response also carries `stats: { documents, chunks, entities, edges, nodes }`."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Code Ingestion",
+      "description": "Two SDK-free ways to ingest a git repo into a collection's dataset. Both clone in EM's process. /repos uploads source as TEXT (semantic graph via /add+/cognify); /codify builds a PRECISE structural graph (tree-sitter -> upstream /code/datapoints wrapper). Both return 202 + job_id; poll the status request.",
+      "item": [
+        {
+          "name": "POST /api/v1/collections/{id}/repos — Ingest as text (202)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"github_url\": \"https://github.com/karthikrajkumar/quadtree-geolocation\",\n  \"branch\": null,\n  \"languages\": [\"py\", \"js\", \"jsx\", \"ts\", \"tsx\", \"java\"],\n  \"paths\": null,\n  \"excludes\": null,\n  \"run_cognify\": false\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/collections/{{collectionId}}/repos",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "collections", "{{collectionId}}", "repos"]
+            },
+            "description": "Clone -> walk source files -> upload as text via upstream /add (+ optional /cognify when run_cognify=true). Pass `local_path` instead of `github_url` for an already-checked-out repo, and `github_token` for a private repo."
+          }
+        },
+        {
+          "name": "GET /api/v1/collections/{id}/repos/{job_id}",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/collections/{{collectionId}}/repos/{{repoJobId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "collections", "{{collectionId}}", "repos", "{{repoJobId}}"]
+            },
+            "description": "Poll a repo (text) ingest job. `counts` shows files_seen / files_uploaded / skipped + cognify status."
+          }
+        },
+        {
+          "name": "GET /api/v1/collections/{id}/repos — List jobs",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/collections/{{collectionId}}/repos",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "collections", "{{collectionId}}", "repos"]
+            }
+          }
+        },
+        {
+          "name": "POST /api/v1/collections/{id}/codify — Structural graph (202)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"github_url\": \"https://github.com/karthikrajkumar/quadtree-geolocation\",\n  \"branch\": null,\n  \"languages\": [\"py\", \"js\", \"jsx\", \"ts\", \"tsx\", \"java\"],\n  \"paths\": null,\n  \"excludes\": null,\n  \"run_summaries\": false\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/collections/{{collectionId}}/codify",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "collections", "{{collectionId}}", "codify"]
+            },
+            "description": "Clone -> tree-sitter parse -> resolve symbols into JSON nodes/edges -> POST to upstream /api/v1/code/datapoints (which rebuilds cognee DataPoints + add_data_points). Set run_summaries=true to also build the CodeSummary vector index. Writes into the SAME dataset as documents."
+          }
+        },
+        {
+          "name": "GET /api/v1/collections/{id}/codify/{job_id}",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/collections/{{collectionId}}/codify/{{codifyJobId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "collections", "{{collectionId}}", "codify", "{{codifyJobId}}"]
+            },
+            "description": "Poll a codify (structural) job. `counts` shows files_seen / files_parsed / nodes / edges / functions / classes / tests / routes / config_keys / summaries."
+          }
+        },
+        {
+          "name": "GET /api/v1/collections/{id}/codify — List jobs",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/collections/{{collectionId}}/codify",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "collections", "{{collectionId}}", "codify"]
+            }
           }
         }
       ]

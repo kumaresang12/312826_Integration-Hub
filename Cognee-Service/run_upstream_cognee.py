@@ -1209,6 +1209,39 @@ def _preload_libmagic() -> None:
     )
 
 
+def _mount_code_wrapper_endpoints(app: Any) -> None:
+    """Mount the structural code-graph wrapper router onto the cognee app.
+
+    Enterprise-Memory (and any sibling) stays SDK-free: it clones +
+    tree-sitter-parses repos itself and POSTs node/edge JSON to
+    ``/api/v1/code/datapoints``, which this process turns into cognee
+    ``DataPoint``s via ``add_data_points``. The wrapper lives in the
+    ``upstream_ext`` package next to this launcher (this script's
+    directory is on ``sys.path`` when run directly), so it can import the
+    cognee SDK from the active venv.
+
+    A mount failure is logged but NON-fatal — the core cognee endpoints
+    still serve, and the operator sees exactly why the code endpoints are
+    missing.
+    """
+    try:
+        from upstream_ext.code_router import router as _code_router
+    except Exception as exc:  # noqa: BLE001
+        print(
+            "[run_upstream_cognee] WARNING: could not mount code wrapper "
+            f"endpoints ({type(exc).__name__}: {exc}). /api/v1/code/* will "
+            "be unavailable; structural code-graph ingestion is disabled.",
+            flush=True,
+        )
+        return
+    app.include_router(_code_router)
+    print(
+        "[run_upstream_cognee] mounted structural code-graph wrapper at "
+        "/api/v1/code/* (add_data_points + summarize_code over HTTP)",
+        flush=True,
+    )
+
+
 def main() -> None:
     # Order matters: .env first → os.environ correct → storage paths
     # resolve to the configured locations, not the defaults. Alembic
@@ -1234,6 +1267,13 @@ def main() -> None:
     # and tells uvicorn ``lifespan="off"`` to skip its broken code path.
     import cognee.api.client as _cognee_api  # type: ignore[import-not-found]
     _apply_uvicorn_lifespan_bypass_patch()
+
+    # Mount EM's structural code-graph wrapper endpoints onto the cognee
+    # app. ``app`` is fully built here and the lifespan has NOT run yet
+    # (it runs inside the patched start_api_server), so include_router is
+    # safe. This is the single place the structural code path touches the
+    # cognee SDK; siblings reach it over plain HTTP.
+    _mount_code_wrapper_endpoints(_cognee_api.app)
 
     # IMPORTANT: do NOT use runpy.run_module here. ``runpy.run_module(
     # "cognee.api.client", run_name="__main__")`` re-executes the

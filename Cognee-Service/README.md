@@ -404,9 +404,11 @@ small runtime patch (see "Why the launcher" below):
 python C:\Projects\Reinv.AI\Branch\May22\IH\Cognee-Service\run_upstream_cognee.py
 ```
 
-> **Why the launcher?** The launcher applies seven small runtime
-> patches that work around cognee bugs, a Python 3.14 / uvicorn 0.47
-> incompatibility, and one LiteLLM/Bedrock embedding-call quirk.
+> **Why the launcher?** The launcher applies a handful of small
+> runtime patches that work around cognee bugs, a Python 3.14 /
+> uvicorn 0.47 incompatibility, a Windows libmagic gap, SQLite
+> write-concurrency, and two LiteLLM/Bedrock embedding-call quirks
+> (the unsupported `dimensions` kwarg and oversize Cohere inputs).
 > Nothing inside the cognee Python package is touched, so pip
 > reinstalls / fresh deploys keep working. See **section 15 (Runtime
 > patches)** below for the full table — what each patch does, whether
@@ -821,31 +823,49 @@ Differences vs Flow A:
 ## 15. Runtime patches (`run_upstream_cognee.py`) — layman summary
 
 `run_upstream_cognee.py` is a small launcher script that runs *before*
-the upstream cognee server starts. It applies seven runtime patches.
-Nothing inside the cognee Python package is touched, so pip reinstalls
-and fresh deployments pick up the same fixes. Each patch maps to a
-specific cognee defect, a Python/uvicorn incompatibility, or a
-convenience.
+the upstream cognee server starts. It applies ten setup/patch steps (in
+the order `main()` calls them). Nothing inside the cognee Python package
+is touched, so pip reinstalls and fresh deployments pick up the same
+fixes. Each step maps to a specific cognee defect, a platform/library
+incompatibility, or a convenience.
 
 | # | Patch | What it actually does (layman) | Is it cognee's fault? | Removable when… |
 |---|---|---|---|---|
 | 1 | `_force_unbuffered_stdout` | Turns off Python's print buffering so log lines appear immediately, not in bursts. | No — env convenience. | Launch with `python -u` instead. |
 | 2 | `_load_upstream_env` | Reads `cognee/.env` with `python-dotenv` **before** any cognee module is imported. | Yes — cognee's own `.env` loader runs too late, so storage paths and `ENABLE_BACKEND_ACCESS_CONTROL` are missed on first import. | Cognee imports `dotenv` in its `cognee/__init__.py`. |
 | 3 | `_ensure_storage_directories` | Creates `data/`, `system/`, `cache/`, and `system/databases/` if missing. | Yes — SQLite refuses to open a DB in a directory that doesn't exist; cognee assumes the dirs are there. Symptom: `sqlite3.OperationalError: unable to open database file` on a fresh install. | Cognee adds `os.makedirs(..., exist_ok=True)` before alembic. |
-| 4 | `_apply_lifespan_tracing_patch` | Wraps cognee's startup steps with `print` statements so you can see exactly which step (migrations, vector migrations, default user) is running. | No — diagnostic only. | Delete whenever you no longer want the visibility. |
-| 5 | `_apply_alembic_acl_migration_patch` (two layers) | **(a)** Replaces cognee's subprocess-based alembic runner with an in-process one (so other patches actually reach it) **and** pre-creates ORM-defined tables before migrations run. **(b)** Wraps the problematic `ab7e313804ae_permission_system_rework` migration so it no-ops if the `acls` table doesn't exist yet (fresh DB). | Yes — two real bugs: alembic runs in a subprocess, and that one migration assumes the table is already there. | Cognee runs alembic in-process **and** the migration guards itself with `if "acls" not in inspector.get_table_names(): return`. |
-| 6 | `_apply_litellm_dimensions_patch` | Strips the `dimensions=` keyword from cognee's embedding call before it reaches LiteLLM. AWS Bedrock + Cohere `embed-multilingual-v3` rejects it with `ValidationException`. | Yes — cognee doesn't ask LiteLLM what the model supports before passing `dimensions`. | Cognee detects the provider and drops `dimensions` for Bedrock/Cohere, or you switch to an OpenAI `text-embedding-3-*` model that accepts it. |
-| 7 | `_apply_uvicorn_lifespan_bypass_patch` | Manually runs the FastAPI lifespan startup (DB migrations + default user) and then starts uvicorn with `lifespan="off"`. | No — this is a uvicorn 0.47 + Python 3.14 bug: the ASGI lifespan "startup complete" callback never fires, so uvicorn never binds the port. | Bump uvicorn to 0.48+ (fix has landed in uvicorn `main`), or pin Python 3.12 (this project requires 3.14 for security reasons, so option 1 is the path). |
+| 4 | `_preload_libmagic` | **Windows only.** Points `ctypes.util.find_library` straight at `python-magic-bin`'s bundled `libmagic.dll` (+ `magic.mgc` via the `MAGIC` env var) instead of letting it do a slow, often-failing `%PATH%` scan. | No — Windows + python-magic packaging gap, not cognee. | Run on Linux/Mac (system libmagic resolves normally), or python-magic ships a working Windows resolver. |
+| 5 | `_apply_lifespan_tracing_patch` | Wraps cognee's startup steps with `print` statements so you can see exactly which step (migrations, vector migrations, default user) is running. | No — diagnostic only. | Delete whenever you no longer want the visibility. |
+| 6 | `_apply_alembic_acl_migration_patch` (two layers) | **(a)** Replaces cognee's subprocess-based alembic runner with an in-process one (so other patches actually reach it) **and** pre-creates ORM-defined tables before migrations run. **(b)** Wraps the problematic `ab7e313804ae_permission_system_rework` migration so it no-ops if the `acls` table doesn't exist yet (fresh DB). | Yes — two real bugs: alembic runs in a subprocess, and that one migration assumes the table is already there. | Cognee runs alembic in-process **and** the migration guards itself with `if "acls" not in inspector.get_table_names(): return`. |
+| 7 | `_apply_sqlite_concurrency_patch` | Forces every aiosqlite connection cognee opens into **WAL mode** + a long `busy_timeout`, so cognify's fan-out writes don't trip `OperationalError: database is locked`. | Yes — cognee's SQLAlchemy adapter sets a connect `timeout` but never enables WAL, and cognify writes concurrently on multiple connections. | Cognee enables WAL (or you run the relational store on Postgres, where this doesn't apply). |
+| 8 | `_apply_litellm_dimensions_patch` | Strips the `dimensions=` keyword from cognee's embedding call before it reaches LiteLLM. AWS Bedrock + Cohere `embed-multilingual-v3` rejects it with `ValidationException`. | Yes — cognee doesn't ask LiteLLM what the model supports before passing `dimensions`. | Cognee detects the provider and drops `dimensions` for Bedrock/Cohere, or you switch to an OpenAI/Azure `text-embedding-3-*` model that accepts it. |
+| 9 | `_apply_cohere_embedding_truncation_patch` | Chains on top of #8. For any model whose name contains `cohere`, hard-truncates each input to `EMBED_MAX_INPUT_CHARS` (default 2048), adds `truncate="END"`, and forces `embedding_types=["float"]` (a JSON array). | Yes — cognee doesn't size chunks/summaries to the embedding model's limit (Bedrock 422s become `BadRequestError`, bypassing cognee's split-and-pool fallback), and the central LiteLLM proxy intermittently emits `embedding_types` as a bare string Bedrock rejects. | Cognee sizes chunks to the model limit (or maps provider 422→`ContextWindowExceededError`), and/or you move off Bedrock-Cohere (the patch is a no-op for non-`cohere` models like `text-embedding-3-large`). |
+| 10 | `_apply_uvicorn_lifespan_bypass_patch` | Manually runs the FastAPI lifespan startup (DB migrations + default user) and then starts uvicorn with `lifespan="off"`. | No — this is a uvicorn 0.47 + Python 3.14 bug: the ASGI lifespan "startup complete" callback never fires, so uvicorn never binds the port. | Bump uvicorn to 0.48+ (fix has landed in uvicorn `main`), or pin Python 3.12 (this project requires 3.14 for security reasons, so option 1 is the path). |
+
+> **Embedding-model note.** Patches #8 and #9 target the Bedrock-Cohere
+> path (`cohere.embed-multilingual-v3`) that this stack runs today. They
+> key off the provider/model name, so they self-disable if you point
+> `EMBEDDING_MODEL` at an OpenAI/Azure `text-embedding-3-*` model — #8
+> still safely strips `dimensions` only when present, and #9 skips any
+> model name without `cohere`.
 
 ### 15.1 Net summary
 
-- **4 of 7 patches** work around real cognee bugs / design choices:
-  late env load, missing dir creation, subprocess-based alembic +
-  non-defensive ACL migration, and a non-provider-aware embedding call.
-- **2 of 7** are pure convenience / diagnostic — keep or delete with
-  zero behavioural impact.
-- **1 of 7** is a uvicorn/Python 3.14 compatibility gap that will close
+- **5 of 10 steps** work around real cognee bugs / design choices: late
+  env load, missing dir creation, subprocess-based alembic +
+  non-defensive ACL migration, SQLite write-concurrency (no WAL), and a
+  non-provider-aware embedding call (`dimensions` + oversize Cohere
+  inputs).
+- **1 of 10** is a Windows/python-magic packaging gap (`_preload_libmagic`).
+- **2 of 10** are pure convenience / diagnostic (`_force_unbuffered_stdout`,
+  `_apply_lifespan_tracing_patch`) — keep or delete with zero
+  behavioural impact.
+- **1 of 10** is a uvicorn/Python 3.14 compatibility gap that will close
   on the next uvicorn release.
+
+(The tenth — `_apply_cohere_embedding_truncation_patch` — is counted with
+the cognee-bug group above; it splits into the chunk-sizing fix and the
+LiteLLM-proxy `embedding_types` workaround.)
 
 Each patch can be removed in isolation as the upstream gap closes —
 the launcher is the only file that has to change. Nothing about the

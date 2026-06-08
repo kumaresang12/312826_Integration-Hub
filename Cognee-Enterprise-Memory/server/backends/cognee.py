@@ -258,6 +258,40 @@ class CogneeBackend(MemoryBackend):
         except ValueError:
             return {"status": "ok"}
 
+    async def add_data_points(
+        self,
+        dataset_name: str,
+        nodes: list[dict[str, Any]],
+        edges: list[dict[str, Any]],
+        *,
+        run_summaries: bool = False,
+    ) -> dict[str, Any]:
+        """Proxy a structural code graph to the upstream wrapper endpoint.
+
+        The upstream ``/api/v1/code/datapoints`` route (mounted by
+        run_upstream_cognee.py) rebuilds typed cognee DataPoints from this
+        JSON and calls ``add_data_points`` server-side. Long-running, so
+        the per-call timeout is disabled (mirrors ``cognify``).
+        """
+        resp = await self._request(
+            "POST",
+            settings.upstream_code_datapoints_path,
+            json_body={
+                "dataset_name": dataset_name,
+                "nodes": nodes,
+                "edges": edges,
+                "run_summaries": run_summaries,
+                "write_batch_size": settings.code_write_batch_size,
+            },
+            timeout=None,
+        )
+        if resp.status_code >= 400:
+            raise BackendError(resp.status_code, resp.text)
+        try:
+            return resp.json()
+        except ValueError:
+            return {"status": "ok"}
+
     async def improve(self, dataset_name: str) -> dict[str, Any]:
         # NOTE: /improve has a DIFFERENT schema from /cognify — it wants the
         # singular ``dataset_name`` (or ``dataset_id``), not ``datasets: [..]``.
@@ -397,7 +431,13 @@ def _normalize_edge(raw: dict[str, Any]) -> dict[str, Any]:
     return {
         "source": str(src),
         "target": str(tgt),
-        "type": str(raw.get("type") or raw.get("relationship_name") or raw.get("label") or "related"),
+        "type": str(
+            raw.get("type")
+            or raw.get("relation")          # cognee visualize uses this key
+            or raw.get("relationship_name")
+            or raw.get("label")
+            or "related"
+        ),
     }
 
 
