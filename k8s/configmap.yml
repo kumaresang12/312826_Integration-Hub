@@ -94,3 +94,6 @@ data:
 
   #ARC retrieval threshold
   ASK_MODE_MIN_SIMILARITY: "50"
+
+  # Enable Control Tower Events
+  CT_EVENTS_ENABLED: "false"

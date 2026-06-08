@@ -4697,10 +4697,46 @@ class JourneyBuilderService:
                 _skip_retrieval_itsm_skill = (
                     getattr(request, "active_skill", None) == "itsm_engineering"
                 )
+                # ── Forward-engineering sub-classifier ────────────────────
+                # For nond journey builder on INDICATIVE phase, classify
+                # whether this is a forward-eng request.  Forward-eng flows
+                # don't benefit from Method One retrieval (no existing SA
+                # plans to match) so we skip the expensive EM lookup.
+                # When ENABLE_PROMPT_BASED_ROUTING is off, active_skill stays
+                # None — fall back to SKILL_SET to determine eligibility.
+                _skip_retrieval_forward_eng = False
+                _active_skill = getattr(request, "active_skill", None)
+                _is_journey_builder_flow = (
+                    _active_skill == "nond_journey_builder"
+                    or (
+                        _active_skill is None
+                        and os.getenv("SKILL_SET", "nond") == "nond"
+                    )
+                )
+                if (
+                    not _skip_retrieval_itsm_skill
+                    and not _skip_retrieval_for_llm_source
+                    and not _skip_retrieval_plan_exists
+                    and _journey_phase == JourneyPhase.INDICATIVE_JOURNEY
+                    and _is_journey_builder_flow
+                ):
+                    _journey_subtype = (
+                        await self._intent_detector.classify_journey_subtype(
+                            request.messages, tenant_config
+                        )
+                    )
+                    _skip_retrieval_forward_eng = _journey_subtype == "forward_eng"
+
                 if _skip_retrieval_itsm_skill:
                     logger.info(
                         "[CONTEXT_BUILDER_FLOW] SKIPPING retrieval — active_skill "
                         "is itsm_engineering. ITSM skill has its own fixed plan."
+                    )
+                elif _skip_retrieval_forward_eng:
+                    logger.info(
+                        "[CONTEXT_BUILDER_FLOW] SKIPPING retrieval — journey_subtype "
+                        "is forward_eng for wf_id=%s. No Method1 SA plans for greenfield.",
+                        wf.id if wf else None,
                     )
                 elif _skip_retrieval_for_llm_source:
                     logger.info(
