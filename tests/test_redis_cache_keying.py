@@ -135,3 +135,14 @@ def test_migration_direction_reverse_is_incompatible():
     reverse = "Migrate Angular to React"
 
     assert _migration_direction_compatible(query, reverse) is False
+
+
+def test_migration_direction_signature_matches_migrate_and_build_forms():
+    prompt_a = "Migrate SQL Server to MongoDB"
+    prompt_b = "Build a SQL Server to MongoDB migration"
+
+    sig_a = _migration_direction_signature(prompt_a)
+    sig_b = _migration_direction_signature(prompt_b)
+
+    assert sig_a == "migration-direction-meta:source=sql_server target=mongodb"
+    assert sig_a == sig_b

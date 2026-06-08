@@ -174,6 +174,29 @@ _FROM_TO_RE = re.compile(
     re.I,
 )
 
+_MIGRATION_LEADING_WORDS = {
+    "a",
+    "an",
+    "the",
+    "build",
+    "create",
+    "design",
+    "generate",
+    "prepare",
+    "develop",
+    "migrate",
+    "migration",
+    "journey",
+    "workflow",
+    "roadmap",
+    "plan",
+    "strategy",
+    "transition",
+    "implementation",
+    "modernization",
+    "convert",
+}
+
 def _to_bool(value: str | None, default: bool = True) -> bool:
     if value is None:
         return default
@@ -290,14 +313,33 @@ def _entity_slug(value: str) -> str:
     return normalized
 
 
+def _normalize_migration_entity(value: str) -> str:
+    """Trim instruction boilerplate around source/target system names."""
+    normalized = unicodedata.normalize("NFKC", value).lower().strip()
+    normalized = re.sub(r"[^a-z0-9\s&+./-]", " ", normalized)
+    normalized = re.sub(r"\s+", " ", normalized).strip()
+    if not normalized:
+        return ""
+
+    tokens = normalized.split(" ")
+    while tokens and tokens[0] in _MIGRATION_LEADING_WORDS:
+        tokens.pop(0)
+    while tokens and tokens[-1] in _MIGRATION_LEADING_WORDS:
+        tokens.pop()
+    if not tokens:
+        return ""
+
+    return _entity_slug(" ".join(tokens))
+
+
 def _migration_direction_signature(text: str) -> str:
     normalized_text = unicodedata.normalize("NFKC", text).lower()
 
     src_meta = _MIGRATION_SRC_META_RE.search(normalized_text)
     tgt_meta = _MIGRATION_TGT_META_RE.search(normalized_text)
     if src_meta and tgt_meta:
-        source = _entity_slug(src_meta.group("source"))
-        target = _entity_slug(tgt_meta.group("target"))
+        source = _normalize_migration_entity(src_meta.group("source"))
+        target = _normalize_migration_entity(tgt_meta.group("target"))
         if source and target:
             return f"migration-direction-meta:source={source} target={target}"
 
@@ -309,8 +351,8 @@ def _migration_direction_signature(text: str) -> str:
     if match is None:
         return ""
 
-    source = _entity_slug(match.group("source"))
-    target = _entity_slug(match.group("target"))
+    source = _normalize_migration_entity(match.group("source"))
+    target = _normalize_migration_entity(match.group("target"))
     if not source or not target:
         return ""
     return f"migration-direction-meta:source={source} target={target}"
