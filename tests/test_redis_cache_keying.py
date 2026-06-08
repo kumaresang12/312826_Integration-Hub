@@ -13,6 +13,8 @@ from reinvention_ai_integration_hub.models.chat_completion import (
     ChatMessage,
 )
 from reinvention_ai_integration_hub.services.redis_llm_cache_service import (
+    _phase_step_compatible,
+    _phase_step_signature,
     RedisLlmCacheService,
 )
 
@@ -54,3 +56,64 @@ def test_variant_changes_key():
     key_stream = cache.build_cache_key("tenant-a", req, variant="stream")
 
     assert key_completion != key_stream
+
+
+def test_phase_step_signature_normalizes_words_and_digits():
+    signature_a = _phase_step_signature(
+        "Build a SQL Server to MongoDB migration journey with 4 phases and 3 steps per phase."
+    )
+    signature_b = _phase_step_signature(
+        "Build a SQL Server to MongoDB migration journey with four phases and three steps per phase."
+    )
+
+    assert signature_a == "phase-step-meta:phases=4 steps_per_phase=3"
+    assert signature_a == signature_b
+
+
+def test_phase_step_signature_skips_unrelated_text():
+    signature = _phase_step_signature(
+        "Build a SQL Server to MongoDB migration journey with phases and steps."
+    )
+
+    assert signature == ""
+
+
+def test_phase_step_counts_change_semantic_text():
+    cache = RedisLlmCacheService()
+    req_a = _request(
+        "Build a SQL Server to MongoDB migration journey with 4 phases and 3 steps per phase."
+    )
+    req_b = _request(
+        "Build a SQL Server to MongoDB migration journey with 3 phases and 5 steps per phase."
+    )
+
+    semantic_a = cache._build_semantic_text(req_a)
+    semantic_b = cache._build_semantic_text(req_b)
+
+    assert semantic_a != semantic_b
+    assert "phase-step-meta:phases=4 steps_per_phase=3" in semantic_a
+    assert "phase-step-meta:phases=3 steps_per_phase=5" in semantic_b
+
+
+def test_phase_step_compatible_requires_same_counts_when_present():
+    query = "Build migration with 4 phases and 3 steps per phase"
+    same = "Build migration with four phases and three steps per phase"
+    diff = "Build migration with 3 phases and 5 steps per phase"
+
+    assert _phase_step_compatible(query, same) is True
+    assert _phase_step_compatible(query, diff) is False
+
+
+def test_phase_step_signature_extracts_from_embedded_meta_format():
+    semantic_text = (
+        "build journey migration mongodb per phase phases server sql steps to | "
+        "phase-step-meta:phases=4 steps_per_phase=3"
+    )
+
+    assert _phase_step_signature(semantic_text) == "phase-step-meta:phases=4 steps_per_phase=3"
+
+
+def test_phase_step_signature_supports_case_and_extended_number_words():
+    text = "Build React to Angular migration journey with Three phases and twenty-one steps per phase."
+
+    assert _phase_step_signature(text) == "phase-step-meta:phases=3 steps_per_phase=21"

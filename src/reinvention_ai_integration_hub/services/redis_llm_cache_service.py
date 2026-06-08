@@ -100,6 +100,64 @@ _SEMANTIC_STOP_WORDS = {
     "with",
 }
 
+_COUNT_WORDS = {
+    "zero": "0",
+    "one": "1",
+    "two": "2",
+    "three": "3",
+    "four": "4",
+    "five": "5",
+    "six": "6",
+    "seven": "7",
+    "eight": "8",
+    "nine": "9",
+    "ten": "10",
+}
+
+_NUMBER_WORD_VALUES = {
+    "zero": 0,
+    "one": 1,
+    "two": 2,
+    "three": 3,
+    "four": 4,
+    "five": 5,
+    "six": 6,
+    "seven": 7,
+    "eight": 8,
+    "nine": 9,
+    "ten": 10,
+    "eleven": 11,
+    "twelve": 12,
+    "thirteen": 13,
+    "fourteen": 14,
+    "fifteen": 15,
+    "sixteen": 16,
+    "seventeen": 17,
+    "eighteen": 18,
+    "nineteen": 19,
+    "twenty": 20,
+    "thirty": 30,
+    "forty": 40,
+    "fifty": 50,
+    "sixty": 60,
+    "seventy": 70,
+    "eighty": 80,
+    "ninety": 90,
+}
+
+_NUMBER_TENS = {"twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"}
+
+_PHASE_COUNT_RE = re.compile(
+    r"\b(?P<count>\d+|[a-z]+(?:[\s-][a-z]+){0,2})\s+phases?\b",
+    re.I,
+)
+_STEP_COUNT_RE = re.compile(
+    r"\b(?P<count>\d+|[a-z]+(?:[\s-][a-z]+){0,2})\s+(?:steps?|activities?)\s+per\s+phase\b",
+    re.I,
+)
+_PHASE_META_RE = re.compile(r"\bphases\s*=\s*(?P<count>\d+)\b", re.I)
+_STEP_META_RE = re.compile(r"\bsteps_per_phase\s*=\s*(?P<count>\d+)\b", re.I)
+
 def _to_bool(value: str | None, default: bool = True) -> bool:
     if value is None:
         return default
@@ -176,12 +234,97 @@ def _semantic_normalize_text(text: str) -> str:
     return " ".join(sorted(tokens))
 
 
+def _normalize_count_token(token: str) -> str:
+    return _COUNT_WORDS.get(token.strip().lower(), token.strip().lower())
+
+
+def _parse_count_token(token: str) -> str | None:
+    """Parse numeric tokens from digits or number words (e.g. Three, twenty-one)."""
+    normalized = token.strip().lower().replace("-", " ")
+    if not normalized:
+        return None
+
+    if normalized.isdigit():
+        try:
+            return str(int(normalized))
+        except Exception:
+            return None
+
+    parts = [p for p in normalized.split() if p]
+    if not parts:
+        return None
+
+    if len(parts) == 1:
+        value = _NUMBER_WORD_VALUES.get(parts[0])
+        return str(value) if value is not None else None
+
+    if len(parts) == 2 and parts[0] in _NUMBER_TENS and parts[1] in _NUMBER_WORD_VALUES:
+        ones = _NUMBER_WORD_VALUES[parts[1]]
+        if 0 <= ones <= 9:
+            return str(_NUMBER_WORD_VALUES[parts[0]] + ones)
+
+    return None
+
+
+def _phase_step_signature(text: str) -> str:
+    normalized_text = unicodedata.normalize("NFKC", text).lower()
+
+    # First, support the already-embedded signature format used in semantic text.
+    # Example: "... | phase-step-meta:phases=4 steps_per_phase=3"
+    phase_meta = _PHASE_META_RE.search(normalized_text)
+    step_meta = _STEP_META_RE.search(normalized_text)
+    if phase_meta or step_meta:
+        parts: list[str] = []
+        if phase_meta:
+            parts.append(f"phases={phase_meta.group('count')}")
+        if step_meta:
+            parts.append(f"steps_per_phase={step_meta.group('count')}")
+        return "phase-step-meta:" + " ".join(parts)
+
+    phase_match = _PHASE_COUNT_RE.search(normalized_text)
+    step_match = _STEP_COUNT_RE.search(normalized_text)
+
+    parts: list[str] = []
+    if phase_match:
+        parsed_phase = _parse_count_token(phase_match.group("count"))
+        if parsed_phase is not None:
+            parts.append(f"phases={parsed_phase}")
+    if step_match:
+        parsed_steps = _parse_count_token(step_match.group("count"))
+        if parsed_steps is not None:
+            parts.append(f"steps_per_phase={parsed_steps}")
+    if not parts:
+        return ""
+    return "phase-step-meta:" + " ".join(parts)
+
+
+def _phase_step_compatible(query_text: str, candidate_text: str) -> bool:
+    """Require exact phase/step signature match when query carries those counts."""
+    query_sig = _phase_step_signature(query_text)
+    if not query_sig:
+        return True
+    candidate_sig = _phase_step_signature(candidate_text)
+    if not candidate_sig:
+        return False
+    return query_sig == candidate_sig
+
+
+def _semantic_text_with_signature(text: str) -> str:
+    normalized_text = _semantic_normalize_text(text)
+    signature = _phase_step_signature(text)
+    if not signature:
+        return normalized_text
+    if not normalized_text:
+        return signature
+    return f"{normalized_text} | {signature}"
+
+
 def _semantic_content_signature(content: Any) -> str:
     if content is None:
         return ""
 
     if isinstance(content, str):
-        return _semantic_normalize_text(content)
+        return _semantic_text_with_signature(content)
 
     if isinstance(content, list):
         text_parts: list[str] = []
@@ -193,13 +336,13 @@ def _semantic_content_signature(content: Any) -> str:
                 txt = item.get("text")
                 if isinstance(txt, str):
                     text_parts.append(txt)
-        return _semantic_normalize_text(" ".join(text_parts))
+        return _semantic_text_with_signature(" ".join(text_parts))
 
     if isinstance(content, dict):
         canonical = json.dumps(_normalize_value(content), sort_keys=True, separators=(",", ":"))
-        return _semantic_normalize_text(canonical)
+        return _semantic_text_with_signature(canonical)
 
-    return _semantic_normalize_text(str(content))
+    return _semantic_text_with_signature(str(content))
 
 
 def _normalize_message_for_cache(message: Any) -> dict[str, Any]:
@@ -743,6 +886,7 @@ class RedisLlmCacheService:
             num_results=max(1, settings.semantic_debug_top_k),
             return_fields=[
                 "entry_id",
+                "prompt",
                 "response",
                 "metadata",
                 "inserted_at",
@@ -762,7 +906,7 @@ class RedisLlmCacheService:
                 continue
             semantic_content = ""
             if isinstance(msg.content, str):
-                semantic_content = " ".join(msg.content.split())
+                semantic_content = _semantic_text_with_signature(msg.content)
             elif isinstance(msg.content, list):
                 parts: list[str] = []
                 for item in msg.content:
@@ -772,7 +916,7 @@ class RedisLlmCacheService:
                         txt = item.get("text")
                         if isinstance(txt, str):
                             parts.append(txt)
-                semantic_content = " ".join(" ".join(parts).split())
+                semantic_content = _semantic_text_with_signature(" ".join(parts))
             if semantic_content:
                 text_parts.append(f"{role}:{semantic_content}")
         return " | ".join(text_parts)
@@ -985,7 +1129,21 @@ class RedisLlmCacheService:
                     debug_rows,
                 )
 
-        item = results[0]
+        compatible_results = [
+            row
+            for row in results
+            if _phase_step_compatible(prompt, str(row.get("prompt") or ""))
+        ]
+        if not compatible_results:
+            logger.info(
+                "[LLM_CACHE][semantic][completion] phase_step_mismatch tenant=%s variant=%s candidates=%s",
+                tenant_id,
+                variant,
+                len(results),
+            )
+            return None, 0.0
+
+        item = compatible_results[0]
         response_raw = item.get("response")
         if not response_raw:
             return None, 0.0
@@ -1203,7 +1361,21 @@ class RedisLlmCacheService:
                     debug_rows,
                 )
 
-        item = results[0]
+        compatible_results = [
+            row
+            for row in results
+            if _phase_step_compatible(prompt, str(row.get("prompt") or ""))
+        ]
+        if not compatible_results:
+            logger.info(
+                "[LLM_CACHE][semantic][stream] phase_step_mismatch tenant=%s variant=%s candidates=%s",
+                tenant_id,
+                variant,
+                len(results),
+            )
+            return None, 0.0
+
+        item = compatible_results[0]
         stream_payload = item.get("response")
         if stream_payload is None:
             return None, 0.0
