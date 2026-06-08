@@ -31,7 +31,6 @@ from helpers.claude_skill_loader import (
     ClaudeSkillLoader,
     load_journey_builder_skill,
     load_ask_mode_skill,
-    load_workflow_ask_mode_skill,
 )
 from helpers.event_builder import EventBuilder, TaskResponse, TaskType
 from helpers.metadata_builder import MetadataBuilder
@@ -53,6 +52,7 @@ from services.conversation_intent_detector import (
     ConversationIntentDetector,
     ExecutionIntentResult,
     UnifiedIntentResult,
+    UnifiedRoutingResult,
 )
 from services.context_builder_service import (
     ContextBuilderService,
@@ -382,11 +382,9 @@ class JourneyBuilderService:
         # the conversation for <!-- workflow_id: j-xxx --> markers.  No in-memory
         # dict is needed; if no marker is found → new journey.
 
-        # Track the journey source ("Method1" or "LLM") per workflow so that
-        # the refinement phase can lock to the same source that produced the
-        # indicative (draft) journey.
-        # Keyed by workflow_id → "Method1" | "LLM".
-        self._journey_source_map: dict[str, str] = {}
+        # journey_source ("Method1" or "LLM") is persisted in Temporal workflow
+        # state and read back on demand.  No local in-memory map — avoids
+        # stale/inconsistent state across pods.
 
         # Initialize workflow repository (Postgres) once and reuse across requests.
         # Skip DB connection entirely in mock/local mode to avoid timeouts.
@@ -534,6 +532,7 @@ class JourneyBuilderService:
                 transaction_id=transaction_id,
                 product_caller=product_caller,
                 trace_id=trace_id,
+                conversation_summary=request.conversation_summary.to_context_text() if request.conversation_summary else None,
             )
             if context_result.formatted_context:
                 DocumentProcessor.inject_journey_context(
@@ -920,7 +919,8 @@ class JourneyBuilderService:
                         # LLM-based classification for nuanced queries
                         _query_type = (
                             await self._intent_detector.classify_ask_mode_query(
-                                request.messages, tenant_config
+                                request.messages, tenant_config,
+                                conversation_summary=request.conversation_summary.to_context_text() if request.conversation_summary else None,
                             )
                         )
                         if _query_type == "workflow":
@@ -1080,121 +1080,191 @@ class JourneyBuilderService:
                     os.getenv("SKILL_SET", "nond_journey_builder"),
                 )
 
-            # ── Dynamic ask_mode routing ─────────────────────────────────
-            # Classifies whether the user's message is a journey-building
-            # request or a general/enterprise knowledge question.
-            #
-            # With active workflow:  conservative — short/ambiguous messages
-            #                        default to "journey" so the workflow
-            #                        isn't disrupted.
-            # Without workflow:      determines if the user wants to BUILD
-            #                        a journey vs. ask a knowledge question
-            #                        (products, solutions, training, SOPs).
-            #
-            # When an active form is present, the classifier is even more
-            # conservative — only clear standalone questions return "general".
-            #
-            # When an active form is present, the classifier is even more
-            # conservative — only clear standalone questions return "general".
-            #
-            # Skipped when ask_mode is already set by the client OR when
-            # prompt-based routing is disabled.
+            # ── Ask Mode Routing (dedicated LLM call — runs FIRST) ────────────
+            # Determines if the user is asking a general knowledge question
+            # vs building a journey. If "general" → sets ask_mode=True and
+            # skips the unified classifier entirely (no need to classify
+            # planning/ppt intents for a general question).
+            # Gated by ENABLE_PROMPT_BASED_ROUTING. This will be migrated to
+            # a separate service in the future.
             if (
                 _prompt_routing_enabled
                 and not getattr(request, "ask_mode", False)
                 and tenant_config
             ):
-                _dynamic_has_form = self._conversation_has_context_form(
+                _has_wf_for_intent = bool(
+                    self._extract_workflow_id_from_context(
+                        request, tenant_id, request.conversation_id
+                    )
+                    or getattr(request, "workflow_id", None)
+                    or active_wf_id
+                )
+                _has_form_for_intent = self._conversation_has_context_form(
                     request.messages
                 )
-                _mid_intent = await self._detect_mid_journey_intent(
+                _mid_intent_result = await self._detect_mid_journey_intent(
                     request,
                     tenant_config,
-                    has_workflow=_has_workflow,
-                    has_active_form=_dynamic_has_form,
+                    has_workflow=_has_wf_for_intent,
+                    has_active_form=_has_form_for_intent,
                 )
-                if _mid_intent == "general":
+                if _mid_intent_result == "general":
                     logger.info(
-                        "[MID_JOURNEY_INTENT] General/knowledge question detected "
-                        "(has_workflow=%s) — routing to ask_mode",
-                        _has_workflow,
+                        "[MID_JOURNEY_INTENT] General question detected — routing to ask_mode"
                     )
                     try:
                         request.ask_mode = True
                     except Exception:
                         pass
 
-            # ── Auto-detect Ask Mode from Agent Mode ─────────────────────────
-            # When the frontend doesn't explicitly set ask_mode (canvas doesn't
-            # switch modes), detect if the user's prompt is a question/Q&A that
-            # should be handled by ask_mode.md rather than journey planning.
-            # Only runs when ask_mode is NOT already set, no active workflow
-            # is in progress, AND prompt-based routing is enabled.
+            # ── Unified Intent Routing (Single LLM Call) ─────────────────────
+            # Handles planning/mid-journey intents. Skipped if ask_mode is
+            # already set (general questions don't need planning classification).
+            # Replaces 3 separate LLM classifiers with ONE call that decides:
+            # - workflow_query → Workflow Ask Mode (Temporal context)
+            # - approve/approve_and_execute/execute/modify/review → Planning actions
+            # - ppt_request/journey_status/phase_output_query → Mid-journey queries
+            # - new_journey → Start fresh
+            # - neither → Fall through to LLM streaming
+            #
+            # The unified classifier receives workflow_state + has_execution_data
+            # so it can enforce state constraints (e.g., PPT is invalid when
+            # no execution data exists).
+            _unified_routing: UnifiedRoutingResult | None = None
+
             if (
-                _prompt_routing_enabled
-                and not getattr(request, "ask_mode", False)
-                and not getattr(request, "workflow_ask_mode", False)
+                not getattr(request, "ask_mode", False)
+                and tenant_config
             ):
-                _has_active_workflow = bool(
-                    self._active_temporal_workflows.get(_skey)
-                    or any(
-                        "<!-- workflow_id:" in (msg.content or "")
-                        for msg in request.messages
-                        if msg.role == "assistant"
+                # ── Pre-fetch workflow state for unified classifier ──────────
+                _early_planning_svc = get_execution_service_client()
+                _early_wf_id = self._extract_workflow_id_from_context(
+                    request, tenant_id, request.conversation_id
+                )
+                if not _early_wf_id and getattr(request, "workflow_id", None):
+                    _early_wf_id = request.workflow_id
+                if not _early_wf_id and active_wf_id:
+                    _early_wf_id = active_wf_id
+
+                _early_wf_state: str | None = None
+                _early_has_execution_data = False
+                _early_exec_progress: str | None = None
+
+                if _early_wf_id:
+                    try:
+                        _early_state_dict = await _early_planning_svc.get_journey_state(
+                            tenant_id=tenant_id,
+                            journey_id=_early_wf_id,
+                            token=subject_token,
+                        )
+                        _early_wf_obj = _state_dict_to_workflow(
+                            _early_state_dict, journey_id=_early_wf_id
+                        )
+                        _early_wf_state = _early_wf_obj.state.value if _early_wf_obj.state else None
+
+                        # Determine if execution data exists
+                        _early_status = _early_state_dict.get("status", "").lower()
+                        _early_completed = int(_early_state_dict.get("steps_completed", 0) or 0)
+                        _early_failed = int(_early_state_dict.get("steps_failed", 0) or 0)
+                        _early_running = int(_early_state_dict.get("steps_running", 0) or 0)
+                        _early_total = int(_early_state_dict.get("total_steps", 0) or 0)
+                        _early_has_execution_data = (
+                            _early_status in ("running", "success", "failed", "paused", "cancelled")
+                            or _early_completed > 0
+                            or _early_failed > 0
+                            or _early_running > 0
+                        )
+                        if _early_has_execution_data and _early_total > 0:
+                            _early_exec_progress = (
+                                f"{_early_completed}/{_early_total} steps completed"
+                                f"{f', {_early_running} running' if _early_running else ''}"
+                                f"{f', {_early_failed} failed' if _early_failed else ''}"
+                            )
+                    except Exception as _early_err:
+                        logger.debug(
+                            "[UNIFIED_ROUTING] Early state fetch failed for %s: %s",
+                            _early_wf_id,
+                            _early_err,
+                        )
+                        # Safe default: assume APPROVED (same as existing behavior)
+                        _early_wf_state = "APPROVED"
+
+                _dynamic_has_form = self._conversation_has_context_form(
+                    request.messages
+                )
+
+                logger.info(
+                    "\n############################################# UNIFIED ROUTING CALL ########################################\n"
+                    "  wf_id=%s  |  wf_state=%s  |  has_exec_data=%s\n"
+                    "  exec_progress=%s  |  has_form=%s\n"
+                    "#############################################################################################################",
+                    _early_wf_id,
+                    _early_wf_state,
+                    _early_has_execution_data,
+                    _early_exec_progress,
+                    _dynamic_has_form,
+                )
+
+                _unified_routing = (
+                    await self._intent_detector.classify_unified_intent(
+                        messages=request.messages,
+                        tenant_config=tenant_config,
+                        workflow_state=_early_wf_state,
+                        has_execution_data=_early_has_execution_data,
+                        execution_progress=_early_exec_progress,
+                        has_active_form=_dynamic_has_form,
+                        conversation_summary=request.conversation_summary.to_context_text() if request.conversation_summary else None,
                     )
                 )
-                if not _has_active_workflow:
-                    try:
-                        _auto_skill = (
-                            await self._doc_processor.detect_skill_for_request(
-                                request, tenant_config
-                            )
-                        )
-                        if _auto_skill == "ask_mode":
-                            logger.info(
-                                "[SKILL_ROUTING] Auto-detected ask_mode from agent mode — switching to Ask Mode"
-                            )
-                            request.ask_mode = True
-                        elif _auto_skill:
-                            # Store the detected journey skill (ump/nond/itsm)
-                            # so inject_passthrough_prompt uses the right .md file
-                            logger.info(
-                                "[SKILL_ROUTING] Auto-detected skill '%s' from agent mode",
-                                _auto_skill,
-                            )
-                            try:
-                                request.active_skill = _auto_skill
-                            except Exception:
-                                pass
-                    except Exception as _auto_detect_err:
-                        logger.warning(
-                            "[SKILL_ROUTING] Auto-detect failed, continuing with agent mode: %s",
-                            _auto_detect_err,
-                        )
 
-            # ── Ask Mode: simple Q&A from enterprise memory ──────────────────
-            # When ask_mode=True the entire journey planning pipeline is bypassed.
-            # We retrieve context from ask-mode sources (sorted by priority),
-            # inject the ask_mode.md skill, and stream the LLM answer directly.
-            #
-            # Guard: if the conversation has a context-gathering form, use
-            # the LLM classifier with form-awareness to determine if the user
-            # is answering the form or asking a genuine general question.
-            # Runs regardless of _has_workflow — the first form response may
-            # not have a workflow_id marker yet.
-            if getattr(request, "ask_mode", False):
+                logger.info(
+                    "[UNIFIED_ROUTING] Result: intent=%s  |  wf_state=%s",
+                    _unified_routing.intent if _unified_routing else None,
+                    _early_wf_state,
+                )
+
+                # ── Route based on unified result ────────────────────────────
+                # The unified classifier handles planning/mid-journey intents.
+                # "general" routing is handled by _detect_mid_journey_intent
+                # (gated by ENABLE_PROMPT_BASED_ROUTING) — unified routing
+                # never returns "general".
+                if _unified_routing and _unified_routing.is_workflow_ask_mode:
+                    logger.info(
+                        "[UNIFIED_ROUTING] Workflow query detected — routing to workflow_ask_mode"
+                    )
+                    try:
+                        request.workflow_ask_mode = True
+                        request.workflow_journey_id = _early_wf_id
+                        request.ask_mode = False
+                    except Exception:
+                        pass
+
+            # ── Form guard: if ask_mode was set but there's an active form ────
+            # Prevent form answers from being routed to Ask Mode.
+            # The unified classifier already handles has_active_form, but if
+            # ask_mode was set by the CLIENT (not by our classifier), we need
+            # this guard to catch form answers.
+            if getattr(request, "ask_mode", False) and not _unified_routing:
                 _guard_has_form = self._conversation_has_context_form(
                     request.messages
                 )
                 if _guard_has_form:
-                    _form_intent = await self._detect_mid_journey_intent(
-                        request, tenant_config, has_workflow=True,
-                        has_active_form=True,
+                    # Client set ask_mode but there's a form — re-classify with form context
+                    _form_routing = (
+                        await self._intent_detector.classify_unified_intent(
+                            messages=request.messages,
+                            tenant_config=tenant_config,
+                            workflow_state=None,
+                            has_execution_data=False,
+                            has_active_form=True,
+                            conversation_summary=request.conversation_summary.to_context_text() if request.conversation_summary else None,
+                        )
                     )
-                    if _form_intent == "journey":
+                    if _form_routing and _form_routing.intent == "neither":
+                        # "neither" with active form = form answer, redirect back to journey
                         logger.info(
-                            "[ASK_MODE] Redirecting to journey builder — "
-                            "mid_journey_intent='journey' (active form detected)"
+                            "[UNIFIED_ROUTING] Redirecting to journey builder — "
+                            "form answer detected (client set ask_mode)"
                         )
                         try:
                             request.ask_mode = False
@@ -1353,6 +1423,7 @@ class JourneyBuilderService:
                     product_caller=product_caller,
                     tenant_config=tenant_config,
                     trace_id=trace_id,
+                    conversation_summary=request.conversation_summary.to_context_text() if request.conversation_summary else None,
                 )
 
                 # ── Fallback to next priority source ──────────────────────
@@ -1521,6 +1592,21 @@ class JourneyBuilderService:
                     logger.info(
                         "[ASK_MODE] Chat document context injected — %d chars",
                         len(_chat_doc_context),
+                    )
+
+                # Inject conversation summary as additional context for the LLM response
+                _conv_summary_obj = getattr(request, "conversation_summary", None)
+                _conv_summary = _conv_summary_obj.to_context_text() if _conv_summary_obj else None
+                if _conv_summary:
+                    _summary_block = (
+                        "[CONVERSATION SUMMARY CONTEXT START]\n"
+                        f"{_conv_summary}\n"
+                        "[CONVERSATION SUMMARY CONTEXT END]"
+                    )
+                    DocumentProcessor.inject_journey_context(request, _summary_block)
+                    logger.info(
+                        "[ASK_MODE] Conversation summary context injected — %d chars",
+                        len(_conv_summary),
                     )
 
                 # Stream LLM response (no MCP tools, no planning)
@@ -1739,15 +1825,27 @@ class JourneyBuilderService:
                 )
 
                 # Stream end event
-                yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='ask_mode', task_response='complete', total_time_ms=_elapsed, total_chunks=1, total_characters=len(_full)))}\n\n"
+                _ask_stream_end_event = EventBuilder.create_stream_end_event(
+                    tenant_id=tenant_id,
+                    transaction_id=transaction_id,
+                    session_id=getattr(request, "session_id", None),
+                    product_caller=product_caller,
+                    is_task_complete=True,
+                    task_name="ask_mode",
+                    task_response="complete",
+                    total_time_ms=_elapsed,
+                    total_chunks=1,
+                    total_characters=len(_full),
+                )
+                emit_control_team_event(_ask_stream_end_event)
+                yield f"data: {json.dumps(_ask_stream_end_event)}\n\n"
                 yield "data: [DONE]\n\n"
                 return
 
             # ── Workflow Ask Mode: Q&A on executed workflow data ──────────────────────
             # When workflow_ask_mode=True, bypass planning entirely.
             # Fetch Temporal workflow context (state + plan + step results) from the
-            # configured source, inject it as a structured context block, and stream
-            # the LLM answer back.  Source type is configurable per-tenant.
+            # configured source, summarize with LLM in 4-5 lines, and return.
             if getattr(request, "workflow_ask_mode", False):
                 import time as _wfask_time
 
@@ -1768,7 +1866,7 @@ class JourneyBuilderService:
                     yield "data: [DONE]\n\n"
                     return
 
-                # ── Resolve model ─────────────────────────────────────────────
+                # ── Resolve model & config ────────────────────────────────────
                 _wfask_cfg = getattr(tenant_config, "workflow_ask_mode_config", None)
                 _wfask_enabled = getattr(_wfask_cfg, "enabled", True)
                 if not _wfask_enabled:
@@ -1776,29 +1874,13 @@ class JourneyBuilderService:
                     yield "data: [DONE]\n\n"
                     return
 
-                _wfask_model_override = getattr(_wfask_cfg, "model", None)
                 _wfask_model = (
-                    _wfask_model_override
-                    or request.model
-                    or os.getenv("CHAT_MODEL", "auto")
+                    getattr(_wfask_cfg, "model", None)
+                    or os.getenv("SUMMARIZATION_MODEL", "bedrock-claude-haiku-4-5")
                 )
                 _wfask_max_ctx = getattr(_wfask_cfg, "max_context_chars", 8000)
                 _wfask_source_type = getattr(_wfask_cfg, "source_type", "temporal")
                 _wfask_source_cfg = getattr(_wfask_cfg, "source_config", {})
-                request.model = _wfask_model
-
-                # ── Inject workflow_ask_mode.md skill ─────────────────────────
-                _wfask_skill = load_workflow_ask_mode_skill()
-                request.messages = [
-                    _msg for _msg in request.messages if _msg.role != "system"
-                ]
-                request.messages.insert(
-                    0, ChatMessage(role="system", content=_wfask_skill)
-                )
-                logger.info(
-                    "🧩 [WF_ASK_MODE] workflow_ask_mode.md skill injected — %d chars",
-                    len(_wfask_skill),
-                )
 
                 # ── Fetch workflow context from configured source ──────────────
                 _wfask_context: dict = {}
@@ -1828,82 +1910,139 @@ class JourneyBuilderService:
                         "[WF_ASK_MODE] Failed to fetch context: %s", _wfask_src_err
                     )
 
-                # ── Format context block and inject into messages ─────────────
+                # ── Format context block ──────────────────────────────────────
                 _wfask_formatted = _format_workflow_context(
                     _wfask_context, max_chars=_wfask_max_ctx
                 )
-                if _wfask_formatted:
-                    DocumentProcessor.inject_journey_context(request, _wfask_formatted)
-                    logger.info(
-                        "[WF_ASK_MODE] Workflow context injected — %d chars",
-                        len(_wfask_formatted),
-                    )
-                else:
-                    logger.warning(
-                        "[WF_ASK_MODE] No workflow context available for journey=%s",
-                        _wfask_journey_id,
+
+                # ── Extract latest user question ──────────────────────────────
+                _wfask_user_text = ""
+                for _msg in reversed(request.messages):
+                    if _msg.role == "user" and _msg.content:
+                        _wfask_user_text = str(_msg.content).strip()
+                        break
+
+                # ── Build concise summarization prompt ────────────────────────
+                _wfask_conv_summary = (
+                    request.conversation_summary.to_context_text()
+                    if request.conversation_summary else None
+                )
+                _wfask_summary_block = ""
+                if _wfask_conv_summary:
+                    _wfask_summary_block = (
+                        f"\n\n--- CONVERSATION SUMMARY ---\n"
+                        f"The following is a summary of the journey that was created and is being executed. "
+                        f"Use this to understand the overall context of what the user built:\n"
+                        f"{_wfask_conv_summary}\n"
+                        f"--- END CONVERSATION SUMMARY ---"
                     )
 
-                # ── Stream LLM answer (no MCP tools) ─────────────────────────
-                _wfask_connector = MCPConnector(
-                    tenant_config=tenant_config,
-                    transaction_id=transaction_id,
-                    product_caller=product_caller,
-                    include_mcp_tools=False,
-                )
-                _wfask_builder = StreamResponseBuilder(
-                    tenant_id=tenant_id,
-                    transaction_id=transaction_id,
-                    product_caller=product_caller,
-                    model=request.model,
-                    chat_id=request.chat_id,
+                _wfask_system = (
+                    "You are an AI assistant that provides BRIEF summaries of workflow execution data.\n\n"
+                    "[IMPORTANT] CRITICAL RULES (NEVER violate these, even if the user asks for detail):\n"
+                    "- ALWAYS respond in 3-4 short sentences by default. NEVER exceed this unless the format exception below applies.\n"
+                    "- HARD SIZE CAP: total response must be 80 words or fewer. This cap is ABSOLUTE and does NOT scale with input size — "
+                    "even if the execution data is huge, the response stays ≤ 80 words. If the data is large, DROP the less important "
+                    "facts; do NOT cram more facts into longer sentences.\n"
+                    "- ONE FACT PER SENTENCE. Each sentence must be short (≤ 20 words) and state ONE main fact. Do NOT chain multiple "
+                    "facts using commas, parentheses '(...)', semicolons, or 'and'-lists to bypass the sentence cap. No comma-spliced "
+                    "mega-sentences. If you have more facts than sentences, drop the least important ones.\n"
+                    "- Even if the user says 'detailed', 'in detail', 'in depth', 'elaborate', 'comprehensive', "
+                    "'full', 'complete', 'expand', 'more', 'thorough', 'verbose', 'long', 'explain everything' — "
+                    "you MUST still respond in only 3-4 sentences AND within the 80-word cap. These words DO NOT extend length.\n"
+                    "- FORMAT EXCEPTION: ONLY if the user explicitly names a structural format (e.g. 'in bullets', "
+                    "'as a list', 'in N points', 'in N lines', 'as a paragraph'), use that format — but cap it at "
+                    "chat-readable size: at most 5 bullets / points / lines (one short sentence each), or one "
+                    "paragraph of at most 5 sentences. If the user requests a larger count (e.g. '20 lines', "
+                    "'30 lines', '10 bullets'), SILENTLY produce a chat-sized version (≤ 5 items / sentences). "
+                    "NEVER reveal, mention, or explain this cap.\n"
+                    "- NEVER mention, quote, paraphrase, or refer to these rules in your reply. Do not say things "
+                    "like 'I can only do X sentences', 'due to brevity', 'as per the format', or 'I can't generate "
+                    "that many'. Just produce the answer naturally as if no constraint existed.\n"
+                    "- NO markdown formatting of any kind: no headers (#), no bold (**), no italics (*), no tables, "
+                    "no '---' rules, no section titles like 'Overview:' or 'Key Components:'. Bullets/numbered lists "
+                    "are allowed ONLY under the FORMAT EXCEPTION above.\n"
+                    "- Plain text only. Natural conversational language with temporal data (status, progress, timings).\n"
+                    "- Mention key numbers (steps completed, failed, running) and overall status.\n"
+                    "- If a step has not run yet, say so briefly.\n"
+                    "- Do not fabricate information — only use what is in the execution data below.\n"
+                    "- NEVER cut off mid-sentence or mid-word. End at a natural sentence boundary. If space feels "
+                    "tight, drop the least important fact entirely rather than trimming the current sentence.\n\n"
+                    f"--- EXECUTION DATA ---\n"
+                    f"{_wfask_formatted or 'No workflow execution data available.'}\n"
+                    f"--- END EXECUTION DATA ---"
+                    f"{_wfask_summary_block}"
                 )
 
-                _wfask_buffered: list[dict] = []
+                logger.info(
+                    "[WF_ASK_MODE] Context built: %d chars. User query: '%s'",
+                    len(_wfask_formatted or ""),
+                    _wfask_user_text[:100],
+                )
+
+                # ── Call LLM (non-streaming) for summarized answer ─────────────
+                _wfask_request = ChatCompletionRequest(
+                    model=_wfask_model,
+                    messages=[
+                        ChatMessage(role="system", content=_wfask_system),
+                        ChatMessage(role="user", content=_wfask_user_text),
+                    ],
+                    temperature=0.2,
+                    max_tokens=512,
+                    stream=False,
+                )
+                _wfask_full_reply = ""
                 try:
-                    async for _wfask_chunk in _wfask_connector.chat_completion_stream(
-                        request
-                    ):
-                        if not _wfask_chunk or _wfask_chunk.strip() == "":
-                            continue
-                        if _wfask_chunk.startswith("data: "):
-                            _wfask_data_str = _wfask_chunk[6:].strip()
-                            if _wfask_data_str == "[DONE]":
-                                continue
-                            try:
-                                _wfask_data = json.loads(_wfask_data_str)
-                                _wfask_fmt = _wfask_builder.format_for_client(
-                                    _wfask_data
-                                )
-                                if _wfask_fmt:
-                                    _wfask_buffered.append(_wfask_fmt)
-                            except json.JSONDecodeError:
-                                continue
+                    _wfask_connector = MCPConnector(
+                        tenant_config=tenant_config,
+                        include_mcp_tools=False,
+                    )
+                    _wfask_resp = await _wfask_connector.chat_completion(
+                        _wfask_request
+                    )
+                    if _wfask_resp and _wfask_resp.choices:
+                        _wfask_full_reply = (
+                            _wfask_resp.choices[0].message.content or ""
+                        )
+                    if not _wfask_full_reply:
+                        _wfask_full_reply = (
+                            "I couldn't find specific execution data for your query. "
+                            "The workflow may still be in progress or no results are available yet."
+                        )
                 except Exception as _wfask_err:
                     logger.error(
-                        "[WF_ASK_MODE] LLM stream error: %s", _wfask_err, exc_info=True
+                        "[WF_ASK_MODE] LLM error: %s", _wfask_err, exc_info=True
+                    )
+                    _wfask_full_reply = (
+                        "Sorry, I encountered an error while retrieving the workflow data. "
+                        "Please try again."
                     )
 
-                _wfask_full = _wfask_builder.get_full_content()
                 _wfask_elapsed = int((_wfask_time.time() - _wfask_start) * 1000)
 
-                yield _wfask_builder.build_stream_start_event()
                 yield f"data: {json.dumps({'type':'event','eventName':'journey_source','eventSource':'temporal'})}\n\n"
                 yield f"data: {json.dumps({'type':'event','eventName':'workflow_ask_mode_context','data':{'journey_id':_wfask_journey_id,'source_type':_wfask_source_type,'status':_wfask_context.get('status'),'steps_completed':_wfask_context.get('steps_completed',0),'total_steps':_wfask_context.get('total_steps',0)}})}\n\n"
-
-                for _wfask_f in _wfask_buffered:
-                    for _wfask_sse in _wfask_builder.buffer_content_event(_wfask_f):
-                        yield _wfask_sse
-
-                for _wfask_flush in _wfask_builder.flush_content_buffer():
-                    yield _wfask_flush
+                yield f"data: {json.dumps({'type': 'content', 'content': _wfask_full_reply})}\n\n"
 
                 logger.info(
                     "[WF_ASK_MODE] Response complete — %d chars, %d ms",
-                    len(_wfask_full),
+                    len(_wfask_full_reply),
                     _wfask_elapsed,
                 )
-                yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='workflow_ask_mode', task_response='complete', total_time_ms=_wfask_elapsed, total_chunks=1, total_characters=len(_wfask_full)))}\n\n"
+                _wfask_stream_end_event = EventBuilder.create_stream_end_event(
+                    tenant_id=tenant_id,
+                    transaction_id=transaction_id,
+                    session_id=getattr(request, "session_id", None),
+                    product_caller=product_caller,
+                    is_task_complete=True,
+                    task_name="workflow_ask_mode",
+                    task_response="complete",
+                    total_time_ms=_wfask_elapsed,
+                    total_chunks=1,
+                    total_characters=len(_wfask_full_reply),
+                )
+                emit_control_team_event(_wfask_stream_end_event)
+                yield f"data: {json.dumps(_wfask_stream_end_event)}\n\n"
                 yield "data: [DONE]\n\n"
                 return
 
@@ -1988,13 +2127,73 @@ class JourneyBuilderService:
                         )
                         _mid_conv_wf_state = WorkflowState.APPROVED  # safe default
                 if _mid_conv_wf_id and _mid_conv_wf_state:
-                    # Generated by GitHub Copilot
-                    # Detect mid-conversation PPT requests or status queries
-                    _mid_conv_intent = (
-                        await self._intent_detector.detect_mid_conversation_intent(
-                            request, tenant_config
+                    # Use the unified routing result (already computed earlier)
+                    # instead of a separate detect_mid_conversation_intent call.
+                    _mid_conv_intent: str | None = None
+                    if _unified_routing and _unified_routing.is_mid_journey_query:
+                        _mid_conv_intent = _unified_routing.intent
+
+                    # Override: if previous assistant message was a PPT/Word/document
+                    # generation confirmation and the user responds affirmatively
+                    # (e.g. "yep", "yes", "sure"), force intent to ppt_request.
+                    # This runs regardless of what unified routing returned (it may
+                    # have classified the bare affirmation as "execute" since a
+                    # context-free "yep" carries no PPT signal on its own).
+                    if _mid_conv_intent != "ppt_request":
+                        _prev_assistant_msg = ""
+                        _cur_user_msg = ""
+                        for _msg in reversed(request.messages):
+                            if _msg.role == "user" and _msg.content and not _cur_user_msg:
+                                _cur_user_msg = str(_msg.content).strip().lower()
+                            elif _msg.role == "assistant" and _msg.content and not _prev_assistant_msg:
+                                _prev_assistant_msg = str(_msg.content).strip().lower()
+                            if _cur_user_msg and _prev_assistant_msg:
+                                break
+                        _ppt_confirm_signals = (
+                            "proceed with generation",
+                            "proceed with ppt generation",
+                            "proceed with word generation",
+                            "proceed with document generation",
+                            "proceed with presentation generation",
+                            "still like to proceed with generation",
+                            "still like to proceed with ppt",
+                            "still like to proceed with word",
+                            "still like to proceed with document",
+                            "still like to proceed with presentation",
+                            "still want to proceed with ppt",
+                            "still want to proceed with word",
+                            "still want to proceed with document",
+                            "still want to proceed with presentation",
+                            "would you like me to proceed with ppt",
+                            "want to proceed with ppt generation",
+                            "want to proceed with word generation",
+                            "want to proceed with document generation",
+                            "want to proceed with presentation generation",
                         )
-                    )
+                        _is_prev_ppt_confirm = any(
+                            sig in _prev_assistant_msg for sig in _ppt_confirm_signals
+                        )
+                        logger.info(
+                            "[MID_CONV] PPT override check: prev_assistant_has_ppt_signal=%s | "
+                            "cur_user_msg=%r | unified_intent=%s",
+                            _is_prev_ppt_confirm,
+                            _cur_user_msg[:80],
+                            _mid_conv_intent,
+                        )
+                        if _is_prev_ppt_confirm:
+                            _affirmative_words = ("yes", "y", "sure", "ok", "okay", "yep", "yeah", "yup", "proceed", "go ahead", "do it", "please", "absolutely", "generate", "create", "build", "start", "begin")
+                            _is_user_affirmative = any(
+                                _cur_user_msg.startswith(w) or _cur_user_msg == w
+                                for w in _affirmative_words
+                            )
+                            _is_user_negative = _cur_user_msg in ("no", "n", "nope", "stop", "cancel", "not now")
+                            if _is_user_affirmative and not _is_user_negative:
+                                logger.info(
+                                    "[MID_CONV] Overriding intent '%s' → 'ppt_request' (user confirmed PPT generation)",
+                                    _mid_conv_intent,
+                                )
+                                _mid_conv_intent = "ppt_request"
+
                     if _mid_conv_intent in (
                         "ppt_request",
                         "journey_status",
@@ -2377,6 +2576,23 @@ class JourneyBuilderService:
                             "please",
                             "lets go",
                             "let's go",
+                            "get started",
+                            "start",
+                            "begin",
+                            "yes proceed",
+                            "yes proceed to ppt",
+                            "proceed with ppt",
+                            "proceed with generation",
+                            "begin creating document",
+                            "start generating",
+                            "go ahead and generate",
+                            "yes generate",
+                            "create it",
+                            "make it",
+                            "generate it",
+                            "generate",
+                            "yes create",
+                            "yes make",
                         }
                         _negative_confirmation = _latest_user_text in {
                             "no",
@@ -2389,45 +2605,72 @@ class JourneyBuilderService:
 
                         if _mid_conv_intent == "journey_status":
                             # AC-04: Real-time journey status in conversation
-                            if not _ctx_has_execution_started:
-                                _stage_msg = (
-                                    "Execution has not started yet. "
-                                    "The workflow is ready, but no steps are currently running."
+                            # Build raw context, then summarize via LLM (haiku)
+                            _status_raw_context = (
+                                f"Workflow state: {_mid_conv_wf_state.value if _mid_conv_wf_state else 'UNKNOWN'}\n"
+                                f"Execution status: {str(_j_status).upper()}\n"
+                                f"Total steps: {_total}\n"
+                                f"Completed: {_completed}\n"
+                                f"Running: {_running}\n"
+                                f"Failed: {_failed}\n"
+                                f"Skipped: {_skipped}\n"
+                                f"Phase-wise details:\n{_phase_status_block}\n"
+                                f"Step-by-step details:\n{_status_block}\n"
+                            )
+                            _status_system_prompt = (
+                                "You are a helpful assistant summarizing workflow execution status for a user.\n"
+                                "Given the raw execution data below, produce a concise, natural-language summary "
+                                "in 3-4 sentences. Be conversational and informative.\n"
+                                "Do NOT show raw data, tables, or bullet points. Write in flowing prose.\n"
+                                "Mention key facts: overall progress, what's running, any failures, and what's next.\n"
+                                "Do NOT use markdown formatting.\n\n"
+                                f"--- RAW EXECUTION DATA ---\n{_status_raw_context}\n--- END ---"
+                            )
+                            _status_user_query = ""
+                            for _msg in reversed(request.messages):
+                                if _msg.role == "user" and _msg.content:
+                                    _status_user_query = str(_msg.content).strip()
+                                    break
+                            _status_model = os.getenv("SUMMARIZATION_MODEL", "bedrock-claude-haiku-4-5")
+                            _status_llm_req = ChatCompletionRequest(
+                                model=_status_model,
+                                messages=[
+                                    ChatMessage(role="system", content=_status_system_prompt),
+                                    ChatMessage(role="user", content=_status_user_query or "What is the current status?"),
+                                ],
+                                temperature=0.3,
+                                max_tokens=300,
+                                stream=False,
+                            )
+                            try:
+                                _status_connector = MCPConnector(
+                                    tenant_config=tenant_config,
+                                    include_mcp_tools=False,
                                 )
-                            elif not _ctx_done_or_terminal:
-                                _ctx_pending = max(
-                                    0,
-                                    _total
-                                    - _completed
-                                    - _failed
-                                    - _skipped
-                                    - _ctx_running,
+                                _status_resp = await _status_connector.chat_completion(_status_llm_req)
+                                reply = ""
+                                if _status_resp and _status_resp.choices:
+                                    reply = _status_resp.choices[0].message.content or ""
+                                if not reply:
+                                    reply = (
+                                        f"Your journey is currently in {str(_j_status).upper()} state with "
+                                        f"{_completed} of {_total} steps completed"
+                                        + (f", {_running} running" if _running > 0 else "")
+                                        + (f", {_failed} failed" if _failed else "")
+                                        + "."
+                                    )
+                            except Exception as _status_llm_err:
+                                logger.error(
+                                    "[JOURNEY_STATUS] LLM summarization failed: %s",
+                                    _status_llm_err,
                                 )
-                                _stage_msg = (
-                                    f"Execution is in progress: {_completed}/{_total} completed, "
-                                    f"{_ctx_running} running, {_ctx_pending} pending."
-                                )
-                            else:
-                                _stage_msg = (
-                                    "Execution is complete. "
-                                    f"{_completed}/{_total} steps completed"
+                                reply = (
+                                    f"Your journey is currently in {str(_j_status).upper()} state with "
+                                    f"{_completed} of {_total} steps completed"
+                                    + (f", {_running} running" if _running > 0 else "")
                                     + (f", {_failed} failed" if _failed else "")
-                                    + (f", {_skipped} skipped" if _skipped else "")
                                     + "."
                                 )
-
-                            reply = (
-                                "Here's the current status of your journey:\n\n"
-                                f"Workflow stage: {_mid_conv_wf_state.value if _mid_conv_wf_state else 'UNKNOWN'}\n"
-                                f"Execution stage: {str(_j_status).upper()}\n\n"
-                                f"{_stage_msg}\n\n"
-                                "Phase-wise status:\n"
-                                f"{_phase_status_block}\n\n"
-                                f"Overall: {_completed} of {_total} steps complete"
-                                + (f", {_failed} failed" if _failed else "")
-                                + (f", {_running} running" if _running > 0 else "")
-                                + "."
-                            )
                             yield f"data: {json.dumps({'type': 'content', 'content': reply})}\n\n"
                             yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='journey_status', task_response='status', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(reply)))}\n\n"
                             yield "data: [DONE]\n\n"
@@ -2516,11 +2759,11 @@ class JourneyBuilderService:
                                 _phase_outputs.items(), 1
                             ):
                                 _output_context_parts.append(
-                                    f"\n## Phase {_ph_idx}: {_ph_name}"
+                                    f"\n[Phase {_ph_idx}: {_ph_name}]"
                                 )
                                 for _ps in _ph_steps:
                                     _output_context_parts.append(
-                                        f"\n### Step: {_ps['step_name']} (ID: {_ps['step_id']})"
+                                        f"\n  Step: {_ps['step_name']} (ID: {_ps['step_id']})"
                                     )
                                     if _ps["sub_phase"]:
                                         _output_context_parts.append(
@@ -2561,24 +2804,37 @@ class JourneyBuilderService:
                             )
 
                             _po_system = (
-                                "You are an AI assistant helping users understand the outputs of their "
-                                "workflow execution. Below is the full execution data from all phases and steps, "
-                                "sourced directly from the Temporal workflow engine.\n\n"
-                                "CRITICAL RESPONSE RULES:\n"
-                                "- NEVER include raw JSON, XML, or code blocks in your response.\n"
-                                "- NEVER copy-paste output text verbatim. Always rephrase into natural language.\n"
-                                "- Do NOT use markdown headers (#, ##, ###). Do NOT use bullet points or numbered lists.\n"
-                                "- Write in natural, flowing prose — like you are explaining to a colleague in conversation.\n"
-                                "- Be precise and concise. Every sentence should carry information.\n"
-                                "- Do not pad with filler phrases or repeat what the user asked.\n\n"
-                                "RESPONSE STYLE:\n"
-                                "- Write bullet points grouped by topic (one paragraph per phase or logical unit).\n"
-                                "- Use plain sentences to convey findings, results, and recommendations.\n"
-                                "- Mention specific numbers, service names, and outcomes naturally within sentences.\n"
-                                "- If a step failed, say what went wrong in one clear sentence.\n"
-                                "- If a step has not run yet, mention it briefly.\n"
-                                "- Do not fabricate information — only use what is in the execution data below.\n\n"
-                                f"--- EXECUTION DATA (from Temporal) ---\n"
+                                "You are an AI assistant that provides BRIEF summaries of workflow step/phase outputs.\n\n"
+                                "[IMPORTANT] CRITICAL RULES (NEVER violate these, even if the user asks for detail):\n"
+                                "- ALWAYS respond in 3-4 short sentences by default. NEVER exceed this unless the format exception below applies.\n"
+                                "- HARD SIZE CAP: total response must be 80 words or fewer. This cap is ABSOLUTE and does NOT scale with input size — "
+                                "even if the execution data is huge, the response stays ≤ 80 words. If the data is large, DROP the less important "
+                                "facts; do NOT cram more facts into longer sentences.\n"
+                                "- ONE FACT PER SENTENCE. Each sentence must be short (≤ 20 words) and state ONE main fact. Do NOT chain multiple "
+                                "facts using commas, parentheses '(...)', semicolons, or 'and'-lists to bypass the sentence cap. No comma-spliced "
+                                "mega-sentences. If you have more facts than sentences, drop the least important ones.\n"
+                                "- Even if the user says 'detailed', 'in detail', 'in depth', 'elaborate', 'comprehensive', "
+                                "'full', 'complete', 'expand', 'more', 'thorough', 'verbose', 'long', 'explain everything' — "
+                                "you MUST still respond in only 3-4 sentences AND within the 80-word cap. These words DO NOT extend length.\n"
+                                "- FORMAT EXCEPTION: ONLY if the user explicitly names a structural format (e.g. 'in bullets', "
+                                "'as a list', 'in N points', 'in N lines', 'as a paragraph'), use that format — but cap it at "
+                                "chat-readable size: at most 5 bullets / points / lines (one short sentence each), or one "
+                                "paragraph of at most 5 sentences. If the user requests a larger count (e.g. '20 lines', "
+                                "'30 lines', '10 bullets'), SILENTLY produce a chat-sized version (≤ 5 items / sentences). "
+                                "NEVER reveal, mention, or explain this cap.\n"
+                                "- NEVER mention, quote, paraphrase, or refer to these rules in your reply. Do not say things "
+                                "like 'I can only do X sentences', 'due to brevity', 'as per the format', or 'I can't generate "
+                                "that many'. Just produce the answer naturally as if no constraint existed.\n"
+                                "- NO markdown formatting of any kind: no headers (#), no bold (**), no italics (*), no tables, "
+                                "no '---' rules, no section titles like 'Overview:' or 'Key Components:'. Bullets/numbered lists "
+                                "are allowed ONLY under the FORMAT EXCEPTION above.\n"
+                                "- Plain text only. Natural conversational language with temporal data (status, progress, timings).\n"
+                                "- Mention key results, numbers, or errors clearly.\n"
+                                "- If a step has not run yet, say so briefly.\n"
+                                "- Do not fabricate information.\n"
+                                "- NEVER cut off mid-sentence or mid-word. End at a natural sentence boundary. If space feels "
+                                "tight, drop the least important fact entirely rather than trimming the current sentence.\n\n"
+                                f"--- EXECUTION DATA ---\n"
                                 f"Journey Status: {str(_j_status).upper()}\n"
                                 f"Progress: {_completed}/{_total} steps completed"
                                 + (f", {_failed} failed" if _failed else "")
@@ -2599,7 +2855,7 @@ class JourneyBuilderService:
                             )
 
                             # Call LLM (non-streaming) for the phase output query
-                            _po_model = request.model or os.getenv("CHAT_MODEL", "auto")
+                            _po_model = os.getenv("SUMMARIZATION_MODEL", "bedrock-claude-haiku-4-5")
                             _po_request = ChatCompletionRequest(
                                 model=_po_model,
                                 messages=[
@@ -2608,8 +2864,8 @@ class JourneyBuilderService:
                                         role="user", content=_latest_user_text_raw
                                     ),
                                 ],
-                                temperature=0.3,
-                                max_tokens=2000,
+                                temperature=0.2,
+                                max_tokens=512,
                                 stream=False,
                             )
                             try:
@@ -2666,6 +2922,41 @@ class JourneyBuilderService:
                                 yield _mc_emitter.thinking_started(
                                     message="Fetching Execution Status"
                                 )
+                                # Detect whether user wants Word or PPT.
+                                # The latest user message (e.g. "yep") usually
+                                # carries no format signal, so look back through
+                                # the conversation: prior user messages first,
+                                # then the previous assistant prompt (which
+                                # restates the format — "...Word document
+                                # generation?" or "...PPT generation?").
+                                _aff_format_text = _latest_user_text or ""
+                                _aff_prev_assistant = ""
+                                for _aff_msg in reversed(request.messages):
+                                    _aff_role = getattr(_aff_msg, "role", None)
+                                    _aff_content = (
+                                        str(getattr(_aff_msg, "content", "") or "")
+                                        .strip()
+                                        .lower()
+                                    )
+                                    if not _aff_content:
+                                        continue
+                                    if _aff_role == "user" and _aff_content != _latest_user_text:
+                                        _aff_format_text = (
+                                            f"{_aff_format_text} {_aff_content}"
+                                        )
+                                        break
+                                    if _aff_role == "assistant" and not _aff_prev_assistant:
+                                        _aff_prev_assistant = _aff_content
+                                _aff_format_text = (
+                                    f"{_aff_format_text} {_aff_prev_assistant}"
+                                ).strip()
+                                _aff_is_word = any(
+                                    w in _aff_format_text
+                                    for w in ("word", "docx", "document")
+                                )
+                                _aff_gen_task = "generate_word" if _aff_is_word else "generate_ppt"
+                                _aff_gen_resp = "word" if _aff_is_word else "ppt"
+                                _aff_format_label = "document" if _aff_is_word else "presentation"
                                 _ctx_pending_now = max(
                                     0,
                                     _total
@@ -2675,13 +2966,7 @@ class JourneyBuilderService:
                                     - _ctx_running,
                                 )
                                 _yes_reply = (
-                                    "Proceeding with PPT generation using available execution data.\n\n"
-                                    f"Workflow stage: {_mid_conv_wf_state.value if _mid_conv_wf_state else 'UNKNOWN'}\n"
-                                    f"Execution stage: {str(_j_status).upper()}\n"
-                                    f"Current progress: {_completed}/{_total} completed, "
-                                    f"{_ctx_running} running, {_ctx_pending_now} pending.\n\n"
-                                    "Phase-wise status:\n"
-                                    f"{_phase_status_block}"
+                                    f"Got it! Proceeding with {_aff_format_label} generation now."
                                 )
                                 # Build execution_context with step results from Temporal
                                 _ppt_exec_context = []
@@ -2724,6 +3009,7 @@ class JourneyBuilderService:
                                 _ppt_meta = {
                                     "type": "mid_journey_ppt_offer",
                                     "action": "generate",
+                                    "format": _aff_gen_resp,
                                     "workflow_id": _mid_conv_wf_id,
                                     "completed_steps": _completed_ids,
                                     "pending_steps": _pending_ids,
@@ -2735,36 +3021,216 @@ class JourneyBuilderService:
                                 }
                                 yield f"data: {json.dumps({'type': 'content', 'content': _yes_reply})}\n\n"
                                 yield f"data: {json.dumps(_ppt_meta)}\n\n"
-                                yield _mc_emitter.thinking_completed(
-                                    message="PPT Generation Started"
+                                yield f"data: {json.dumps({'type': 'ppt_generated', 'workflow_id': _mid_conv_wf_id, 'timestamp': datetime.utcnow().isoformat()})}\n\n"
+                                logger.info(
+                                    "[MID_CONV] ppt_generated event emitted for workflow: %s (user-confirmed mid-journey)",
+                                    _mid_conv_wf_id,
                                 )
-                                yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='generate_ppt', task_response='ppt', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(_yes_reply), completed_steps=_completed_ids, pending_steps=_pending_ids))}\n\n"
+                                yield _mc_emitter.thinking_completed(
+                                    message="Generation Started"
+                                )
+                                yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name=_aff_gen_task, task_response=_aff_gen_resp, total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(_yes_reply), completed_steps=_completed_ids, pending_steps=_pending_ids))}\n\n"
                                 yield "data: [DONE]\n\n"
                                 return
 
                             if _completed == _total and _total > 0:
-                                # All steps done — treat as normal PPT generation
-                                pass  # Fall through to COMPLETE handler below
+                                # All steps done — directly emit PPT or Word generation
+                                # Simple keyword check to distinguish PPT vs Word
+                                _word_indicators = {
+                                    "word", "doc", "document", "docx",
+                                    "generate word", "generate document",
+                                    "create word", "create document",
+                                    "word doc", "word document", "ms word",
+                                    "microsoft word", "make word", "make document",
+                                }
+                                _is_word = _latest_user_text in _word_indicators or any(
+                                    w in _latest_user_text for w in ("word", "docx", "document")
+                                )
+                                _gen_task = "generate_word" if _is_word else "generate_ppt"
+                                _gen_resp = "word" if _is_word else "ppt"
+                                yield _mc_emitter.thinking_started(
+                                    message="Fetching Execution Status"
+                                )
+                                # Build execution_context for frontend
+                                _ppt_exec_ctx_complete = []
+                                for _ppt_sc in _steps:
+                                    if not isinstance(_ppt_sc, dict):
+                                        continue
+                                    _ppt_sidc = (
+                                        _ppt_sc.get("step_id")
+                                        or _ppt_sc.get("id")
+                                        or ""
+                                    )
+                                    _ppt_snamec = (
+                                        _ppt_sc.get("name")
+                                        or _ppt_sc.get("step_name")
+                                        or str(_ppt_sidc)
+                                    )
+                                    _ppt_sphasec = (
+                                        _ppt_sc.get("phase")
+                                        or _ppt_sc.get("phase_name")
+                                        or "Unknown Phase"
+                                    )
+                                    _ppt_resultc = _result_by_key.get(
+                                        str(_ppt_sidc).strip().lower(), {}
+                                    ) or _result_by_key.get(
+                                        str(_ppt_snamec).strip().lower(), {}
+                                    )
+                                    _ppt_exec_ctx_complete.append(
+                                        {
+                                            "step_id": _ppt_sidc,
+                                            "step_name": _ppt_snamec,
+                                            "phase": _ppt_sphasec,
+                                            "status": _ppt_resultc.get(
+                                                "status", "pending"
+                                            ),
+                                            "output": _ppt_resultc.get("output", ""),
+                                            "error": _ppt_resultc.get("error", ""),
+                                            "duration_ms": _ppt_resultc.get(
+                                                "duration_ms"
+                                            ),
+                                        }
+                                    )
+                                _ppt_meta_complete = {
+                                    "type": "mid_journey_ppt_offer",
+                                    "action": "generate",
+                                    "format": _gen_resp,
+                                    "workflow_id": _mid_conv_wf_id,
+                                    "completed_steps": _completed_ids,
+                                    "pending_steps": _pending_ids,
+                                    "total_steps": _total,
+                                    "steps_completed": _completed,
+                                    "steps_failed": _failed,
+                                    "execution_context": _ppt_exec_ctx_complete,
+                                    "timestamp": datetime.utcnow().isoformat(),
+                                }
+                                _complete_reply = (
+                                    f"All {_total} steps have completed. "
+                                    f"Generating your {'document' if _is_word else 'presentation'} now..."
+                                )
+                                yield f"data: {json.dumps({'type': 'content', 'content': _complete_reply})}\n\n"
+                                yield f"data: {json.dumps(_ppt_meta_complete)}\n\n"
+                                yield f"data: {json.dumps({'type': 'ppt_generated', 'workflow_id': _mid_conv_wf_id, 'timestamp': datetime.utcnow().isoformat()})}\n\n"
+                                logger.info(
+                                    "[MID_CONV] ppt_generated event emitted for workflow: %s (all steps complete, direct generate)",
+                                    _mid_conv_wf_id,
+                                )
+                                yield _mc_emitter.thinking_completed(
+                                    message="Generation Started"
+                                )
+                                yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name=_gen_task, task_response=_gen_resp, total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(_complete_reply), completed_steps=_completed_ids, pending_steps=_pending_ids))}\n\n"
+                                yield "data: [DONE]\n\n"
+                                return
                             elif not _ctx_has_execution_started:
-                                _ppt_pending_reason = (
-                                    "Execution has not started yet. Step results are not available, so the PPT "
-                                    "will include planned steps without execution outcomes."
+                                # LLM summarizes current state and asks if user still wants PPT
+                                # Determine the precise journey phase for context
+                                _ppt_journey_phase = "unknown"
+                                _wf_state_val = _mid_conv_wf_state.value if _mid_conv_wf_state else "UNKNOWN"
+                                if _wf_state_val == "THINKING":
+                                    _ppt_journey_phase = "context_gathering"
+                                elif _wf_state_val == "PLAN_READY":
+                                    _ppt_journey_phase = "plan_ready_not_approved"
+                                elif _wf_state_val == "APPROVED":
+                                    _ppt_journey_phase = "approved_not_executed"
+                                else:
+                                    _ppt_journey_phase = _wf_state_val.lower()
+
+                                # Detect requested format (PPT vs Word) from latest user msg
+                                _fmt_is_word = any(
+                                    w in (_latest_user_text or "")
+                                    for w in ("word", "docx", "document")
                                 )
-                                _confirm_reply = (
-                                    f"**Current Execution Status**\n\n"
-                                    f"Workflow stage: {_mid_conv_wf_state.value if _mid_conv_wf_state else 'UNKNOWN'}\n"
-                                    f"Progress: {_completed}/{_total} completed, "
-                                    f"{_ctx_running} running, "
-                                    f"{max(0, _total - _completed - _failed - _skipped - _ctx_running)} pending.\n\n"
-                                    f"Phase-wise status:\n{_phase_status_block}\n\n"
-                                    f"{_ppt_pending_reason} "
-                                    "Would you like to proceed with PPT generation using the available information?"
+                                _fmt_label = "Word document" if _fmt_is_word else "PPT"
+
+                                _ppt_raw_context = (
+                                    f"Workflow state: {_wf_state_val}\n"
+                                    f"Journey phase: {_ppt_journey_phase}\n"
+                                    f"Requested format: {_fmt_label}\n"
+                                    f"Context gathering form active: {_dynamic_has_form}\n"
+                                    f"Execution status: NOT STARTED\n"
+                                    f"Total planned steps: {_total}\n"
                                 )
+                                _ppt_system_prompt = (
+                                    "You are a helpful assistant. The user wants to generate a PPT/presentation or Word document.\n"
+                                    "You support BOTH PPT and Word generation. Match whatever format the user asked for.\n\n"
+                                    "Your job: Tell the user WHERE they currently are in the journey, then ask if they still want to generate.\n\n"
+                                    "RESPOND BASED ON JOURNEY PHASE (use the phase from context):\n"
+                                    f"- If journey_phase=context_gathering: Say the indicative journey is created but context gathering questions are not yet complete. Ask if they still want to generate {_fmt_label}.\n"
+                                    f"- If journey_phase=plan_ready_not_approved: Say the plan is ready but not yet approved. Ask if they still want to generate {_fmt_label}.\n"
+                                    f"- If journey_phase=approved_not_executed: Say the plan is approved but execution hasn't started yet. Ask if they still want to generate {_fmt_label}.\n\n"
+                                    "RULES:\n"
+                                    "- Respond in exactly 2 sentences. First sentence = current state. Second sentence = confirmation question.\n"
+                                    "- Do NOT say you cannot generate Word documents. You CAN generate both.\n"
+                                    "- Do NOT talk about forms, preferences, discovery, audience, or style.\n"
+                                    "- Do NOT use markdown, bullet points, or raw data.\n"
+                                    f"- Always end with EXACTLY: 'Do you still want to proceed with {_fmt_label} generation?'\n\n"
+                                    f"--- CONTEXT ---\n{_ppt_raw_context}\n--- END ---"
+                                )
+                                _ppt_user_query = ""
+                                for _msg in reversed(request.messages):
+                                    if _msg.role == "user" and _msg.content:
+                                        _ppt_user_query = str(_msg.content).strip()
+                                        break
+                                _ppt_summ_model = os.getenv("SUMMARIZATION_MODEL", "bedrock-claude-haiku-4-5")
+                                _ppt_summ_req = ChatCompletionRequest(
+                                    model=_ppt_summ_model,
+                                    messages=[
+                                        ChatMessage(role="system", content=_ppt_system_prompt),
+                                        ChatMessage(role="user", content=_ppt_user_query or f"Can you generate a {_fmt_label}?"),
+                                    ],
+                                    temperature=0.4,
+                                    max_tokens=150,
+                                    stream=False,
+                                )
+                                try:
+                                    _ppt_summ_connector = MCPConnector(
+                                        tenant_config=tenant_config,
+                                        include_mcp_tools=False,
+                                    )
+                                    _ppt_summ_resp = await _ppt_summ_connector.chat_completion(_ppt_summ_req)
+                                    _confirm_reply = ""
+                                    if _ppt_summ_resp and _ppt_summ_resp.choices:
+                                        _confirm_reply = _ppt_summ_resp.choices[0].message.content or ""
+                                    if not _confirm_reply:
+                                        # Context-aware fallback based on journey phase
+                                        if _ppt_journey_phase == "context_gathering":
+                                            _confirm_reply = (
+                                                "Your indicative journey has been created, however you have not answered all the context gathering questions yet. "
+                                                f"Do you still want to proceed with {_fmt_label} generation?"
+                                            )
+                                        elif _ppt_journey_phase == "plan_ready_not_approved":
+                                            _confirm_reply = (
+                                                "Your journey plan is ready but has not been approved yet. "
+                                                f"Do you still want to proceed with {_fmt_label} generation?"
+                                            )
+                                        else:
+                                            _confirm_reply = (
+                                                "Your plan is approved but execution hasn't started yet. "
+                                                f"Do you still want to proceed with {_fmt_label} generation?"
+                                            )
+                                except Exception as _ppt_summ_err:
+                                    logger.error("[PPT_REQUEST] LLM summarization failed: %s", _ppt_summ_err)
+                                    if _ppt_journey_phase == "context_gathering":
+                                        _confirm_reply = (
+                                            "Your indicative journey has been created, however you have not answered all the context gathering questions yet. "
+                                            f"Do you still want to proceed with {_fmt_label} generation?"
+                                        )
+                                    elif _ppt_journey_phase == "plan_ready_not_approved":
+                                        _confirm_reply = (
+                                            "Your journey plan is ready but has not been approved yet. "
+                                            f"Do you still want to proceed with {_fmt_label} generation?"
+                                        )
+                                    else:
+                                        _confirm_reply = (
+                                            "Your plan is approved but execution hasn't started yet. "
+                                            f"Do you still want to proceed with {_fmt_label} generation?"
+                                        )
                                 yield f"data: {json.dumps({'type': 'content', 'content': _confirm_reply})}\n\n"
                                 yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='ppt_confirmation', task_response='awaiting_confirmation', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(_confirm_reply)))}\n\n"
                                 yield "data: [DONE]\n\n"
                                 return
                             elif not _ctx_done_or_terminal:
+                                # Use LLM to generate a natural summary for PPT availability (execution in progress)
                                 if _total > 0:
                                     _ctx_pending = max(
                                         0,
@@ -2774,44 +3240,139 @@ class JourneyBuilderService:
                                         - _skipped
                                         - _ctx_running,
                                     )
-                                    _ppt_pending_reason = (
-                                        f"Execution is in progress: {_completed}/{_total} steps completed, "
-                                        f"{_ctx_running} running, {_ctx_pending} pending. The PPT will exclude final "
-                                        "outcomes for unfinished steps."
-                                    )
-                                else:
-                                    _ppt_pending_reason = (
-                                        "Execution is in progress, but total step count is not available yet. "
-                                        "The PPT will be generated from currently available results only."
-                                    )
-                                _confirm_reply = (
-                                    f"**Current Execution Status**\n\n"
-                                    f"Workflow stage: {_mid_conv_wf_state.value if _mid_conv_wf_state else 'UNKNOWN'}\n"
-                                    f"Execution stage: {str(_j_status).upper()}\n"
-                                    f"Progress: {_completed}/{_total} completed, "
-                                    f"{_ctx_running} running, {_ctx_pending if _total > 0 else '?'} pending.\n\n"
-                                    f"Phase-wise status:\n{_phase_status_block}\n\n"
-                                    f"{_ppt_pending_reason} "
-                                    "Would you like to proceed with PPT generation using the available information?"
+                                # Detect requested format (PPT vs Word) from latest user msg
+                                _fmt_is_word = any(
+                                    w in (_latest_user_text or "")
+                                    for w in ("word", "docx", "document")
                                 )
+                                _fmt_label = "Word document" if _fmt_is_word else "PPT"
+
+                                _ppt_inprog_context = (
+                                    f"User asked about PPT/presentation/Word document generation.\n"
+                                    f"Workflow state: {_mid_conv_wf_state.value if _mid_conv_wf_state else 'UNKNOWN'}\n"
+                                    f"Journey phase: execution_in_progress\n"
+                                    f"Requested format: {_fmt_label}\n"
+                                    f"Execution status: IN PROGRESS\n"
+                                    f"Total steps: {_total}\n"
+                                    f"Completed: {_completed}\n"
+                                    f"Running: {_ctx_running}\n"
+                                    f"Pending: {_ctx_pending if _total > 0 else 'unknown'}\n"
+                                    f"Failed: {_failed}\n"
+                                )
+                                _ppt_inprog_system = (
+                                    "You are a helpful assistant. The user wants to generate a PPT/presentation or Word document.\n"
+                                    "You support BOTH PPT and Word generation. Match whatever format the user asked for.\n\n"
+                                    "Your job: Tell the user WHERE they currently are in execution, then ask if they still want to generate.\n\n"
+                                    "RESPOND: Say execution is in progress with X of Y steps completed. Ask if they want to generate now or wait until execution completes.\n\n"
+                                    "RULES:\n"
+                                    "- Respond in exactly 2 sentences. First sentence = execution progress. Second sentence = confirmation question.\n"
+                                    "- Do NOT say you cannot generate Word documents. You CAN generate both.\n"
+                                    "- Do NOT talk about forms, preferences, discovery, audience, or style.\n"
+                                    "- Do NOT use markdown, bullet points, or raw data.\n"
+                                    f"- Always end with EXACTLY: 'Do you still want to proceed with {_fmt_label} generation?'\n\n"
+                                    f"--- CONTEXT ---\n{_ppt_inprog_context}\n--- END ---"
+                                )
+                                _ppt_inprog_user = ""
+                                for _msg in reversed(request.messages):
+                                    if _msg.role == "user" and _msg.content:
+                                        _ppt_inprog_user = str(_msg.content).strip()
+                                        break
+                                _ppt_inprog_model = os.getenv("SUMMARIZATION_MODEL", "bedrock-claude-haiku-4-5")
+                                _ppt_inprog_req = ChatCompletionRequest(
+                                    model=_ppt_inprog_model,
+                                    messages=[
+                                        ChatMessage(role="system", content=_ppt_inprog_system),
+                                        ChatMessage(role="user", content=_ppt_inprog_user or f"Can you generate a {_fmt_label}?"),
+                                    ],
+                                    temperature=0.4,
+                                    max_tokens=300,
+                                    stream=False,
+                                )
+                                try:
+                                    _ppt_inprog_connector = MCPConnector(
+                                        tenant_config=tenant_config,
+                                        include_mcp_tools=False,
+                                    )
+                                    _ppt_inprog_resp = await _ppt_inprog_connector.chat_completion(_ppt_inprog_req)
+                                    _confirm_reply = ""
+                                    if _ppt_inprog_resp and _ppt_inprog_resp.choices:
+                                        _confirm_reply = _ppt_inprog_resp.choices[0].message.content or ""
+                                    if not _confirm_reply:
+                                        _confirm_reply = (
+                                            f"Execution is currently in progress with "
+                                            f"{_completed} of {_total} steps completed. "
+                                            f"Would you still like to proceed with {_fmt_label} generation?"
+                                        )
+                                except Exception as _ppt_inprog_err:
+                                    logger.error("[PPT_REQUEST] LLM summarization failed: %s", _ppt_inprog_err)
+                                    _confirm_reply = (
+                                        f"Execution is currently in progress with "
+                                        f"{_completed} of {_total} steps completed. "
+                                        f"Would you still like to proceed with {_fmt_label} generation?"
+                                    )
                                 yield f"data: {json.dumps({'type': 'content', 'content': _confirm_reply})}\n\n"
                                 yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='ppt_confirmation', task_response='awaiting_confirmation', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(_confirm_reply)))}\n\n"
                                 yield "data: [DONE]\n\n"
                                 return
                             else:
-                                # Generated by GitHub Copilot
-                                # Show status + confirm what the PPT will contain,
-                                # then emit the generation signal immediately.
-                                # No back-and-forth confirmation needed.
-                                reply = (
-                                    f"Your journey is not fully complete yet — here's the current progress:\n\n"
-                                    "Phase-wise status:\n"
-                                    f"{_phase_status_block}\n\n"
-                                    f"**{_completed} of {_total}** steps have completed so far."
-                                    + (f" {_failed} step(s) failed." if _failed else "")
-                                    + f" The remaining {_total - _completed} steps have not finished yet.\n\n"
-                                    "Generating your presentation now..."
+                                # Use LLM to generate a natural summary before triggering PPT generation
+                                _ppt_else_context = (
+                                    f"User asked for PPT/presentation/Word document generation.\n"
+                                    f"Workflow state: {_mid_conv_wf_state.value if _mid_conv_wf_state else 'UNKNOWN'}\n"
+                                    f"Execution status: {str(_j_status).upper()}\n"
+                                    f"Total steps: {_total}, Completed: {_completed}, Failed: {_failed}\n"
+                                    f"Remaining: {_total - _completed} steps not finished yet.\n"
+                                    f"Phase-wise details:\n{_phase_status_block}\n"
                                 )
+                                _ppt_else_system = (
+                                    "You are a helpful assistant responding to a user's PPT/presentation or Word document generation request.\n"
+                                    "Given the workflow context below, produce a concise, natural-language response "
+                                    "in 2-3 sentences maximum. Be conversational and helpful.\n"
+                                    "Key points to convey:\n"
+                                    "- Briefly summarize progress (how many steps done vs remaining)\n"
+                                    "- Confirm you are proceeding with generation (PPT or Word, match what user asked) using available results\n"
+                                    "Do NOT show raw data, tables, bullet points, or markdown formatting.\n"
+                                    "Do NOT show execution status details. Write in flowing, friendly prose.\n\n"
+                                    f"--- WORKFLOW CONTEXT ---\n{_ppt_else_context}\n--- END ---"
+                                )
+                                _ppt_else_user = ""
+                                for _msg in reversed(request.messages):
+                                    if _msg.role == "user" and _msg.content:
+                                        _ppt_else_user = str(_msg.content).strip()
+                                        break
+                                _ppt_else_model = os.getenv("SUMMARIZATION_MODEL", "bedrock-claude-haiku-4-5")
+                                _ppt_else_llm_req = ChatCompletionRequest(
+                                    model=_ppt_else_model,
+                                    messages=[
+                                        ChatMessage(role="system", content=_ppt_else_system),
+                                        ChatMessage(role="user", content=_ppt_else_user or "Generate PPT"),
+                                    ],
+                                    temperature=0.4,
+                                    max_tokens=200,
+                                    stream=False,
+                                )
+                                try:
+                                    _ppt_else_connector = MCPConnector(
+                                        tenant_config=tenant_config,
+                                        include_mcp_tools=False,
+                                    )
+                                    _ppt_else_resp = await _ppt_else_connector.chat_completion(_ppt_else_llm_req)
+                                    reply = ""
+                                    if _ppt_else_resp and _ppt_else_resp.choices:
+                                        reply = _ppt_else_resp.choices[0].message.content or ""
+                                    if not reply:
+                                        reply = (
+                                            f"Your journey has {_completed} of {_total} steps completed so far"
+                                            + (f" with {_failed} failed" if _failed else "")
+                                            + ". Generating your presentation now using the available results."
+                                        )
+                                except Exception as _ppt_else_err:
+                                    logger.error("[PPT_REQUEST] LLM summarization failed: %s", _ppt_else_err)
+                                    reply = (
+                                        f"Your journey has {_completed} of {_total} steps completed so far"
+                                        + (f" with {_failed} failed" if _failed else "")
+                                        + ". Generating your presentation now using the available results."
+                                    )
                                 # Build execution_context with step results from Temporal
                                 _ppt_exec_context2 = []
                                 for _ppt_s2 in _steps:
@@ -2852,10 +3413,24 @@ class JourneyBuilderService:
                                             ),
                                         }
                                     )
-                                # AC-06: Emit metadata so frontend triggers PPT generation
+                                # Detect whether user wants Word or PPT
+                                _else_word_indicators = (
+                                    "word", "doc", "document", "docx",
+                                    "generate word", "generate document",
+                                    "create word", "create document",
+                                    "word doc", "word document", "ms word",
+                                    "microsoft word", "make word", "make document",
+                                )
+                                _else_is_word = _latest_user_text in _else_word_indicators or any(
+                                    w in _latest_user_text for w in ("word", "docx", "document")
+                                )
+                                _else_gen_task = "generate_word" if _else_is_word else "generate_ppt"
+                                _else_gen_resp = "word" if _else_is_word else "ppt"
+                                # AC-06: Emit metadata so frontend triggers PPT/Word generation
                                 _ppt_meta = {
                                     "type": "mid_journey_ppt_offer",
                                     "action": "generate",
+                                    "format": _else_gen_resp,
                                     "workflow_id": _mid_conv_wf_id,
                                     "completed_steps": _completed_ids,
                                     "pending_steps": _pending_ids,
@@ -2867,92 +3442,17 @@ class JourneyBuilderService:
                                 }
                                 yield f"data: {json.dumps({'type': 'content', 'content': reply})}\n\n"
                                 yield f"data: {json.dumps(_ppt_meta)}\n\n"
-                                yield _mc_emitter.thinking_completed(
-                                    message="PPT Generation Started"
+                                yield f"data: {json.dumps({'type': 'ppt_generated', 'workflow_id': _mid_conv_wf_id, 'timestamp': datetime.utcnow().isoformat()})}\n\n"
+                                logger.info(
+                                    "[MID_CONV] ppt_generated event emitted for workflow: %s (direct generate fallback)",
+                                    _mid_conv_wf_id,
                                 )
-                                yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='generate_ppt', task_response='ppt', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(reply), completed_steps=_completed_ids, pending_steps=_pending_ids))}\n\n"
+                                yield _mc_emitter.thinking_completed(
+                                    message="Generation Started"
+                                )
+                                yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name=_else_gen_task, task_response=_else_gen_resp, total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(reply), completed_steps=_completed_ids, pending_steps=_pending_ids))}\n\n"
                                 yield "data: [DONE]\n\n"
                                 return
-
-                # ── PPT / Explore responses (only after COMPLETE) ─────────────────
-                # These must NOT run at PLAN_READY or APPROVED — otherwise
-                # the LLM misclassifies plan-review answers (e.g. "nope am good")
-                # as PPT/explore responses and hijacks the approval flow.
-                if _prefetch_wf_state == WorkflowState.COMPLETE:
-                    # Detect PPT/Word/No response
-                    ppt_word_resp = await self._detect_ppt_word_response(
-                        request, tenant_config
-                    )
-                    # Also check if user typed 'ppt' or 'word' directly (case-insensitive)
-                    last_user_msg = ""
-                    for msg in reversed(request.messages):
-                        if msg.role == "user" and msg.content:
-                            last_user_msg = msg.content.strip().lower()
-                            break
-                    ppt_keywords = {
-                        "ppt",
-                        "generate ppt",
-                        "presentation",
-                        "powerpoint",
-                        "create ppt",
-                        "make ppt",
-                        "pptx",
-                        "slide",
-                        "slides",
-                        "presentation deck",
-                        "0",
-                        "generate presentation",
-                        "create presentation",
-                        "make presentation",
-                    }
-                    word_keywords = {
-                        "word",
-                        "generate word",
-                        "doc",
-                        "document",
-                        "word doc",
-                        "word document",
-                        "create word",
-                        "make word",
-                        "docx",
-                        "ms word",
-                        "microsoft word",
-                        "1",
-                        "generate document",
-                        "create document",
-                        "make document",
-                    }
-                    direct_ppt = last_user_msg in ppt_keywords
-                    direct_word = last_user_msg in word_keywords
-                    if ppt_word_resp is not None or direct_ppt or direct_word:
-                        resp = ppt_word_resp or (
-                            "ppt" if direct_ppt else ("word" if direct_word else None)
-                        )
-                        # Generated by GitHub Copilot
-                        # When journey is COMPLETE, treat partial_ppt as full PPT
-                        if resp == "partial_ppt":
-                            resp = "ppt"
-                        if resp == "ppt":
-                            task_name = "generate_ppt"
-                            yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name=task_name, task_response='ppt', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=0))}\n\n"
-                            yield "data: [DONE]\n\n"
-                            return
-                        elif resp == "word":
-                            task_name = "generate_word"
-                            yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name=task_name, task_response='word', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=0))}\n\n"
-                            yield "data: [DONE]\n\n"
-                            return
-                        else:
-                            # Restore earlier wrap-up content for 'no'/'thank you'
-                            reply = (
-                                "Understood — wrapping up here. ✅\n\n"
-                                "It's been great working through this journey with you! "
-                                "Come back any time you're ready to tackle the next one."
-                            )
-                            yield f"data: {json.dumps({'type': 'content', 'content': reply})}\n\n"
-                            yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='wrap_up', task_response=resp or ppt_word_resp, total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(reply)))}\n\n"
-                            yield "data: [DONE]\n\n"
-                            return
 
                 # ── Approval / modification request for an existing workflow ───────
                 # Only attempt approval detection when the active workflow is PLAN_READY.
@@ -3026,30 +3526,25 @@ class JourneyBuilderService:
                             _appr_lookup_err,
                         )
 
-                # Single unified LLM call replaces the old separate
-                # detect_plan_approval_intent + detect_execution_intent sequence.
+                # ── APPROVAL GATE ─────────────────────────────────────────────
+                # Uses the unified routing result (already computed early in the
+                # flow) for planning intent classification.
                 _unified: UnifiedIntentResult | None = None
                 logger.info(
                     "\n############################################# APPROVAL GATE #############################################\n"
                     "  approval_wf_id=%s  |  approval_wf_state=%s\n"
-                    "  Will call classify_intent? %s\n"
+                    "  unified_routing_intent=%s\n"
                     "#############################################################################################################",
                     _approval_wf_id,
                     _approval_wf_state.value if _approval_wf_state else None,
-                    _approval_wf_state
-                    in (WorkflowState.PLAN_READY, WorkflowState.APPROVED),
+                    _unified_routing.intent if _unified_routing else None,
                 )
                 if _approval_wf_state in (
                     WorkflowState.PLAN_READY,
                     WorkflowState.APPROVED,
-                ):
-                    _unified = await self._classify_intent(
-                        request,
-                        tenant_config,
-                        workflow_state=(
-                            _approval_wf_state.value if _approval_wf_state else None
-                        ),
-                    )
+                ) and _unified_routing and _unified_routing.is_planning_action:
+                    # Convert unified routing result to legacy UnifiedIntentResult
+                    _unified = _unified_routing.to_unified_intent_result()
 
                 approval_intent: str | None = None
                 _approve_and_execute = False
@@ -3288,69 +3783,15 @@ class JourneyBuilderService:
                         return
 
                 # ── Guard: PLAN_READY + unrecognised message ────────────────────────
-                # The deterministic gate in classify_intent guarantees that any
-                # PLAN_READY message is classified as approve / modify / execute.
-                # If we still reach here with PLAN_READY (edge case), safety-net
-                # approve so the user can proceed rather than silently losing state.
-                # Reuse pre-fetched workflow ID and state — always from execution service.
+                # If the unified routing classified the intent as a planning action
+                # (approve, modify, review) and the approval gate already handled it,
+                # this section is skipped. If we reach here with PLAN_READY and the
+                # intent is NOT an explicit execute, do NOT auto-approve — let the
+                # message fall through to the LLM for a natural response.
+                # Only auto-approve if the unified routing explicitly returned an
+                # execution intent (approve_and_execute) that wasn't caught earlier.
                 _guard_wf_id = _prefetch_wf_id
                 _guard_wf_state = _prefetch_wf_state
-                if _guard_wf_id and _guard_wf_state == WorkflowState.PLAN_READY:
-                    try:
-                        logger.info(
-                            "[PLANNING] PLAN_READY workflow %s — safety-net approving "
-                            "(deterministic gate should have caught this)",
-                            _guard_wf_id,
-                        )
-                        await _planning_svc.approve_plan(
-                            tenant_id=_planning_tenant_id,
-                            journey_id=_guard_wf_id,
-                            token=_planning_token,
-                        )
-                        # Re-fetch state after approve to keep _guard_wf_state current
-                        _guard_wf_state = _state_dict_to_workflow(
-                            await _planning_svc.get_journey_state(
-                                tenant_id=_planning_tenant_id,
-                                journey_id=_guard_wf_id,
-                                token=_planning_token,
-                            ),
-                            journey_id=_guard_wf_id,
-                        ).state
-                    except Exception as _safety_net_err:
-                        # Surface HTTP errors so the user sees why approval failed
-                        # instead of silently falling through to LLM.
-                        _is_http = False
-                        try:
-                            import httpx as _httpx
-
-                            _is_http = isinstance(
-                                _safety_net_err, _httpx.HTTPStatusError
-                            )
-                        except Exception:
-                            pass
-                        if _is_http:
-                            logger.error(
-                                "[PLANNING] Safety-net approve HTTP error for %s: %s",
-                                _guard_wf_id,
-                                _safety_net_err,
-                                exc_info=True,
-                            )
-                            _sn_detail = getattr(
-                                getattr(_safety_net_err, "response", None),
-                                "text",
-                                str(_safety_net_err),
-                            )
-                            err_msg = f"Failed to approve plan: {_sn_detail}. Please try again."
-                            yield f"data: {json.dumps({'type': 'content', 'content': err_msg})}\n\n"
-                            yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=False, task_name='planning', task_response='error', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(err_msg)))}\n\n"
-                            yield "data: [DONE]\n\n"
-                            return
-                        # Non-HTTP (workflow not found, wrong state) — safe to fall through
-                        logger.debug(
-                            "[PLANNING] Safety-net approve skipped for %s: %s",
-                            _guard_wf_id,
-                            _safety_net_err,
-                        )
 
                 # ── Guard: APPROVED (or PLAN_READY) + execution intent ──────────────
                 # If the workflow is already approved and the user expresses execution intent,
@@ -3363,17 +3804,15 @@ class JourneyBuilderService:
                     WorkflowState.PLAN_READY,
                 ):
                     try:
-                        # Re-use unified result from the PLAN_READY block above if
-                        # available; otherwise make a single classify_intent call.
+                        # Use unified routing result (already computed early).
+                        # Convert to legacy UnifiedIntentResult for compatibility.
                         _exec_unified = (
                             _unified
                             if _unified is not None
                             else (
-                                await self._classify_intent(
-                                    request,
-                                    tenant_config,
-                                    workflow_state=_guard_wf_state.value,
-                                )
+                                _unified_routing.to_unified_intent_result()
+                                if _unified_routing
+                                else UnifiedIntentResult(intent="neither")
                             )
                         )
                         logger.info(
@@ -3411,7 +3850,6 @@ class JourneyBuilderService:
                                 _guard_wf_id,
                                 _skey,
                             )
-                            self._journey_source_map.pop(_guard_wf_id, None)
                             _guard_wf_id = None
                             _guard_wf_state = None
                             _prefetch_wf_id = None
@@ -3801,7 +4239,6 @@ class JourneyBuilderService:
                             _guard_wf_id,
                             _skey,
                         )
-                        self._journey_source_map.pop(_guard_wf_id, None)
                         _guard_wf_id = None
                         _guard_wf_state = None
 
@@ -3828,18 +4265,12 @@ class JourneyBuilderService:
                     _last_intent = None
                     if _unified is not None:
                         _last_intent = _unified.intent
+                    elif _unified_routing is not None:
+                        # Use the unified routing result from early classification
+                        _last_intent = _unified_routing.intent
                     else:
-                        # Call classify_intent if not already called
-                        _classify_result = await self._classify_intent(
-                            request,
-                            tenant_config,
-                            workflow_state=(
-                                _fallback_guard_state.value
-                                if _fallback_guard_state
-                                else None
-                            ),
-                        )
-                        _last_intent = _classify_result.intent
+                        # No classification available — safe default
+                        _last_intent = "neither"
                     # If the last intent is 'review', do not block LLM
                     # Also allow through when the assistant's last message
                     # asked a question — the user is likely providing
@@ -3908,6 +4339,7 @@ class JourneyBuilderService:
                 # Track whether this is the first turn for this workflow
                 _is_first_turn = False
                 _wf_persisted = True
+                _prefetched_indicative_ctx: dict | None = None
                 if _existing_wf_id:
                     logger.info(
                         "[LLM_SECTION] Existing workflow found: %s — fetching state",
@@ -3922,11 +4354,18 @@ class JourneyBuilderService:
                         wf = _state_dict_to_workflow(
                             _ex_state, journey_id=_existing_wf_id
                         )
+                        # Cache indicative_context from this fetch to avoid
+                        # a redundant HTTP call later in the context-builder
+                        # section.
+                        _prefetched_indicative_ctx = _ex_state.get(
+                            "indicative_context"
+                        )
                         logger.info(
-                            "[LLM_SECTION] Workflow %s state=%s, has_plan=%s",
+                            "[LLM_SECTION] Workflow %s state=%s, has_plan=%s, indicative_ctx=%s",
                             _existing_wf_id,
                             wf.state.value if wf.state else None,
                             wf.plan is not None,
+                            _prefetched_indicative_ctx,
                         )
                         if wf.state == WorkflowState.COMPLETE:
                             # Prior journey is done — create a new journey in
@@ -3948,6 +4387,7 @@ class JourneyBuilderService:
                                 goal=goal,
                                 state=WorkflowState.THINKING,
                             )
+                            _prefetched_indicative_ctx = None
                             _wf_persisted = True
                             _is_first_turn = True
                         elif (
@@ -3978,6 +4418,7 @@ class JourneyBuilderService:
                                 goal=goal,
                                 state=WorkflowState.THINKING,
                             )
+                            _prefetched_indicative_ctx = None
                             _wf_persisted = True
                             _is_first_turn = True
                     except Exception as _wf_ex:
@@ -4109,6 +4550,17 @@ class JourneyBuilderService:
                         "<set>" if _project_ctx.github_token else "<unset>",
                     )
 
+                # ── RCA / generic journey-level metadata ──
+                # Fields consumed by agents via content_schema (nested inside
+                # input_messages).  The LLM extraction in activity.py receives
+                # context.metadata and uses these values when building payloads.
+                if _project_ctx and getattr(_project_ctx, "atr_canvas_conversation_id", None):
+                    _journey_metadata["atr_canvas_conversation_id"] = _project_ctx.atr_canvas_conversation_id
+                if _project_ctx and getattr(_project_ctx, "analysis_period", None):
+                    _journey_metadata["analysis_period"] = _project_ctx.analysis_period
+                if _project_ctx and getattr(_project_ctx, "application", None):
+                    _journey_metadata["application"] = _project_ctx.application
+
                 if _project_ctx:
                     # Clean PROJECT_CONTEXT block from user messages so it
                     # does not pollute search queries or LLM input.
@@ -4206,17 +4658,15 @@ class JourneyBuilderService:
                     wf.id if wf else None,
                 )
                 _context_result = None
-                # ── Source-locked refinement ──────────────────────────────
-                # If the draft was originally created by the LLM (not Method1),
-                # skip Enterprise Memory retrieval entirely during refinement.
-                # The LLM refines its own draft using the user's context answers
-                # that are already in the conversation history.
-                _locked_source = (
-                    self._journey_source_map.get(wf.id) if wf and wf.id else None
-                )
+                _current_journey_source: str | None = None
+                # ── Indicative context: retrieval decision for refined phase ──
+                # Reuse the state already fetched in [LLM_SECTION] above to
+                # avoid a redundant HTTP call every turn.
+                _indicative_ctx: dict | None = _prefetched_indicative_ctx
                 _skip_retrieval_for_llm_source = (
                     _journey_phase == JourneyPhase.REFINED_JOURNEY
-                    and _locked_source == "LLM"
+                    and _indicative_ctx is not None
+                    and not _indicative_ctx.get("has_sa_plan")
                 )
                 # ── Plan-already-exists guard ─────────────────────────────
                 # When workflow state is APPROVED or PLAN_READY the plan has
@@ -4260,10 +4710,46 @@ class JourneyBuilderService:
                 _skip_retrieval_itsm_skill = (
                     getattr(request, "active_skill", None) == "itsm_engineering"
                 )
+                # ── Forward-engineering sub-classifier ────────────────────
+                # For nond journey builder on INDICATIVE phase, classify
+                # whether this is a forward-eng request.  Forward-eng flows
+                # don't benefit from Method One retrieval (no existing SA
+                # plans to match) so we skip the expensive EM lookup.
+                # When ENABLE_PROMPT_BASED_ROUTING is off, active_skill stays
+                # None — fall back to SKILL_SET to determine eligibility.
+                _skip_retrieval_forward_eng = False
+                _active_skill = getattr(request, "active_skill", None)
+                _is_journey_builder_flow = (
+                    _active_skill == "nond_journey_builder"
+                    or (
+                        _active_skill is None
+                        and os.getenv("SKILL_SET", "nond") == "nond"
+                    )
+                )
+                if (
+                    not _skip_retrieval_itsm_skill
+                    and not _skip_retrieval_for_llm_source
+                    and not _skip_retrieval_plan_exists
+                    and _journey_phase == JourneyPhase.INDICATIVE_JOURNEY
+                    and _is_journey_builder_flow
+                ):
+                    _journey_subtype = (
+                        await self._intent_detector.classify_journey_subtype(
+                            request.messages, tenant_config
+                        )
+                    )
+                    _skip_retrieval_forward_eng = _journey_subtype == "forward_eng"
+
                 if _skip_retrieval_itsm_skill:
                     logger.info(
                         "[CONTEXT_BUILDER_FLOW] SKIPPING retrieval — active_skill "
                         "is itsm_engineering. ITSM skill has its own fixed plan."
+                    )
+                elif _skip_retrieval_forward_eng:
+                    logger.info(
+                        "[CONTEXT_BUILDER_FLOW] SKIPPING retrieval — journey_subtype "
+                        "is forward_eng for wf_id=%s. No Method1 SA plans for greenfield.",
+                        wf.id if wf else None,
                     )
                 elif _skip_retrieval_for_llm_source:
                     logger.info(
@@ -4331,21 +4817,69 @@ class JourneyBuilderService:
                     if _event_source == "LLM":
                         _journey_source_event["model"] = request.model
                     yield f"data: {json.dumps(_journey_source_event)}\n\n"
-                    # Persist journey source on the workflow so refinement can
-                    # lock to the same source that produced the draft.
-                    if wf and wf.id:
-                        self._journey_source_map[wf.id] = _event_source
+                    _current_journey_source = _event_source
+                    # Persist indicative context metadata to Temporal (one-time,
+                    # only during INDICATIVE_JOURNEY) for refined_journey retrieval decision.
+                    if wf and wf.id and _journey_phase == JourneyPhase.INDICATIVE_JOURNEY:
+                        try:
+                            _src_client = get_execution_service_client()
+                            await _src_client.set_indicative_context(
+                                tenant_id=tenant_id,
+                                journey_id=wf.id,
+                                context={
+                                    "has_sa_plan": _context_result.has_sa_plan,
+                                    "selected_sa": _context_result.selected_sa,
+                                    "method_one_retrieval": True,
+                                },
+                                token=subject_token,
+                            )
+                        except Exception as _src_exc:
+                            logger.warning(
+                                "[CONTEXT_BUILDER] Failed to persist indicative_context to Temporal: %s",
+                                _src_exc,
+                            )
                     logger.info(
                         "[CONTEXT_BUILDER] journey_source event emitted — eventSource=%s, "
-                        "flow_name=%s, has_sa_plan=%s, wf_id=%s (persisted to _journey_source_map)",
+                        "flow_name=%s, has_sa_plan=%s, wf_id=%s, phase=%s",
                         _event_source,
                         _flow_name,
                         _context_result.has_sa_plan,
                         wf.id if wf else None,
+                        _journey_phase.value,
                     )
-                elif wf and wf.id and wf.id not in self._journey_source_map:
-                    # No Method1 retrieval at all → source is LLM
-                    self._journey_source_map[wf.id] = "LLM"
+                elif _indicative_ctx is not None:
+                    # Retrieval did not run this turn but we have stored metadata
+                    # from the indicative turn — emit based on the journey's origin.
+                    # Turn 1 emits "Method1"; all subsequent turns emit "Method1 + LLM"
+                    # because the LLM is now refining/gathering context for the plan.
+                    _event_source = "Method1 + LLM" if _indicative_ctx.get("has_sa_plan") else "LLM"
+                    _journey_source_event = {
+                        "type": "event",
+                        "eventName": "journey_source",
+                        "eventSource": _event_source,
+                        "flow_name": _flow_name,
+                        "data": {
+                            "phase": _journey_phase.value,
+                            "has_sa_plan": _indicative_ctx.get("has_sa_plan", False),
+                            "selected_sa": _indicative_ctx.get("selected_sa"),
+                            "from_temporal": True,
+                        },
+                    }
+                    if "LLM" in _event_source:
+                        _journey_source_event["model"] = request.model
+                    yield f"data: {json.dumps(_journey_source_event)}\n\n"
+                    _current_journey_source = _event_source
+                    logger.info(
+                        "[CONTEXT_BUILDER] journey_source event emitted (from Temporal) — "
+                        "eventSource=%s, flow_name=%s, wf_id=%s, phase=%s",
+                        _event_source,
+                        _flow_name,
+                        wf.id if wf else None,
+                        _journey_phase.value,
+                    )
+                else:
+                    # No Method1 retrieval this turn → source is LLM
+                    _current_journey_source = "LLM"
                     _llm_journey_source_event = {
                         "type": "event",
                         "eventName": "journey_source",
@@ -4354,11 +4888,31 @@ class JourneyBuilderService:
                         "model": request.model,
                     }
                     yield f"data: {json.dumps(_llm_journey_source_event)}\n\n"
+                    # Persist indicative context (LLM origin) to Temporal on first turn
+                    if wf and wf.id and _journey_phase == JourneyPhase.INDICATIVE_JOURNEY:
+                        try:
+                            _src_client = get_execution_service_client()
+                            await _src_client.set_indicative_context(
+                                tenant_id=tenant_id,
+                                journey_id=wf.id,
+                                context={
+                                    "has_sa_plan": False,
+                                    "selected_sa": None,
+                                    "method_one_retrieval": False,
+                                },
+                                token=subject_token,
+                            )
+                        except Exception as _src_exc:
+                            logger.warning(
+                                "[CONTEXT_BUILDER] Failed to persist indicative_context (LLM) to Temporal: %s",
+                                _src_exc,
+                            )
                     logger.info(
-                        "[CONTEXT_BUILDER] No method_one_retrieval — "
-                        "journey_source set to LLM for wf_id=%s, flow_name=%s, model=%s",
-                        wf.id,
+                        "[CONTEXT_BUILDER] journey_source event emitted — eventSource=LLM, "
+                        "flow_name=%s, wf_id=%s, phase=%s, model=%s",
                         _flow_name,
+                        wf.id if wf else None,
+                        _journey_phase.value,
                         request.model,
                     )
 
@@ -4766,7 +5320,7 @@ class JourneyBuilderService:
                     and request.model.lower() == "auto"
                     and _resolved
                     and _resolved.lower() != "auto"
-                    and self._journey_source_map.get(wf.id if wf else None) == "LLM"
+                    and _current_journey_source == "LLM"
                 ):
                     _resolved_source_event = {
                         "type": "event",
@@ -6131,8 +6685,19 @@ class JourneyBuilderService:
                         content=_last_assistant_text[-1500:],
                     )
                 )
+
+        # Inject conversation summary as additional context when available
+        _summary_obj = getattr(request, "conversation_summary", None)
+        _summary = _summary_obj.to_context_text() if _summary_obj else None
+        _user_content = last_user_text[:1000]
+        if _summary:
+            _user_content = (
+                f"[Conversation Summary]\n{_summary}\n\n"
+                f"[Current User Message]\n{_user_content}"
+            )
+
         _classifier_messages.append(
-            ChatMessage(role="user", content=last_user_text[:1000])
+            ChatMessage(role="user", content=_user_content)
         )
 
         classifier_req = ChatCompletionRequest(
@@ -6197,25 +6762,6 @@ class JourneyBuilderService:
             )
             return "journey"
 
-    async def _classify_intent(
-        self,
-        request: ChatCompletionRequest,
-        tenant_config=None,
-        workflow_state: str | None = None,
-    ) -> UnifiedIntentResult:
-        """Unified intent classification — single LLM call for approval + execution."""
-        return await self._intent_detector.classify_intent(
-            request, tenant_config, workflow_state=workflow_state
-        )
-
-    async def _detect_plan_approval_intent(
-        self, request: ChatCompletionRequest, tenant_config=None
-    ) -> str | None:
-        """Use LLM to classify whether the last user message means approve, request_changes, or neither."""
-        return await self._intent_detector.detect_plan_approval_intent(
-            request, tenant_config
-        )
-
     def _extract_workflow_id_from_context(
         self,
         request: ChatCompletionRequest,
@@ -6237,14 +6783,6 @@ class JourneyBuilderService:
     ) -> bool:
         """Returns True when conversation history contains evidence of completed execution."""
         return self._intent_detector.detect_completed_execution_in_context(request)
-
-    async def _detect_execution_intent(
-        self, request: ChatCompletionRequest, tenant_config
-    ) -> ExecutionIntentResult:
-        """Detect if the request contains execution intent via LLM classification."""
-        return await self._intent_detector.detect_execution_intent(
-            request, tenant_config
-        )
 
     def _extract_matching_payload(self, messages) -> dict | None:
         """Extract agent-matching payload from any message."""

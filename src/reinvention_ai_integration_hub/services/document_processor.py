@@ -147,6 +147,9 @@ class DocumentProcessor:
                 "incident'."
             ),
             "pinned_agent": "itsm-orchestrator-001",
+            "pinned_agent_overrides": {
+                "Root Cause Analysis": "rca-cross-signal-001",
+            },
         },
         {
             "name": "ump_journey_builder",
@@ -191,6 +194,19 @@ class DocumentProcessor:
             s["name"]: s["pinned_agent"]
             for s in cls._SKILL_REGISTRY
             if s.get("pinned_agent")
+        }
+
+    @classmethod
+    def get_pinned_agent_overrides_map(cls) -> dict[str, dict[str, str]]:
+        """Build skill→{sub_phase→agent_id} overrides map from the registry.
+
+        When a skill has ``pinned_agent_overrides``, specific SubPhases are
+        routed to a different agent instead of the blanket ``pinned_agent``.
+        """
+        return {
+            s["name"]: s["pinned_agent_overrides"]
+            for s in cls._SKILL_REGISTRY
+            if s.get("pinned_agent_overrides")
         }
 
     def _keyword_skill_match(self, text: str) -> str | None:

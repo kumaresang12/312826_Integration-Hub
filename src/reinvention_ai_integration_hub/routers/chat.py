@@ -11,6 +11,7 @@ from fastapi.responses import StreamingResponse
 from models.chat_completion import ChatCompletionRequest, ChatCompletionResponse
 from services.journey_builder_service import JourneyBuilderService
 from services.redis_llm_cache_service import get_llm_cache_service
+from utils.validation import validate_product_caller, validate_trace_id, validate_transaction_id
 
 logger = logging.getLogger(__name__)
 
@@ -124,6 +125,10 @@ async def chat_completions(
 ):
     """Create chat completion with MCP backend."""
     request_started = time.perf_counter()
+    trace_id = validate_trace_id(trace_id)
+    x_transaction_id = validate_transaction_id(x_transaction_id)
+    x_product_caller = validate_product_caller(x_product_caller)
+
     try:
         logger.info(
             f"Chat completion request - api=POST /v1/chat/completions, tenant: {tenant_id}, "
@@ -231,6 +236,10 @@ async def chat_completions_stream(
 ):
     """Create streaming chat completion with MCP backend (Server-Sent Events)."""
     request_started = time.perf_counter()
+    trace_id = validate_trace_id(trace_id)
+    x_transaction_id = validate_transaction_id(x_transaction_id)
+    x_product_caller = validate_product_caller(x_product_caller)
+
     try:
         logger.info(
             f"Streaming chat request - api=POST /v1/chat/completions/stream, tenant: {tenant_id}, "

@@ -1,0 +1,72 @@
+meta {
+  name: Register Agent (Standard)
+  type: http
+  seq: 8
+}
+
+post {
+  url: http://localhost:8001/v1/agents
+  body: json
+  auth: none
+}
+
+headers {
+  tenant-id: ihtenant1
+  content-type: application/json
+  accept: application/json
+  Authorization: Bearer {{token}}
+}
+
+body:json {
+  {
+    "agent_id": "o2c-analyze-customer-sentiment",
+    "agent_name": "analyze_customer_sentiment",
+    "display_name": "Analyze Customer Sentiment",
+    "agent_type": "a2a",
+    "provider": "universal_provider",
+    "url": "https://synops-dev.api.accenture.com/o2c-a2a/o2c/api/a2a/analyze_customer_sentiment",
+    "protocol_version": "0.2.1",
+    "description": "Analyzes the sentiment of customer communication using Azure Cognitive Services.",
+    "version": "1.0.0",
+    "skills": [
+      {
+        "id": "sentiment-analysis",
+        "name": "Sentiment Analysis",
+        "description": "Detects sentiment in customer text and returns label with confidence score."
+      }
+    ],
+    "supported_input_modes": ["text"],
+    "supported_output_modes": ["text"],
+    "tags": ["O2C", "NLP", "sentiment"],
+    "runtime": {
+      "type": "universal_provider",
+      "protocol": "a2a",
+      "http_config": {
+        "timeout": { "connect_seconds": 10, "read_seconds": 30 },
+        "retry_policy": { "max_attempts": 3, "backoff_multiplier": 2 }
+      }
+    },
+    "status": "active",
+    "enabled": true,
+    "is_active": true
+  }
+}
+
+settings {
+  encodeUrl: true
+  timeout: 0
+}
+
+tests {
+  test("Status code is 201", function() {
+    expect(res.status).to.equal(201);
+  });
+
+  test("Response has agent_id", function() {
+    expect(res.body.agent_id).to.be.a('string');
+  });
+
+  test("Status is created", function() {
+    expect(res.body.status).to.equal('created');
+  });
+}

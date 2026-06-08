@@ -14,6 +14,7 @@ from execution_service.models.requests import SendJourneyInputRequest
 from execution_service.models.responses import SendInputResponse
 from execution_service.routers.journeys import _get_journey_store
 from execution_service.routers.execute import _get_execution_client
+from reinvention_ai_integration_hub.utils.validation import validate_product_caller, validate_trace_id, validate_transaction_id
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +38,10 @@ async def send_journey_input(
     The signal is forwarded to the execution workflow as a step approval
     or HITL tool response depending on the payload content.
     """
+    trace_id = validate_trace_id(trace_id)
+    x_transaction_id = validate_transaction_id(x_transaction_id)
+    x_product_caller = validate_product_caller(x_product_caller)
+
     logger.info(
         "Send journey input - api=POST /v1/journeys/{journey_id}/input, journey: %s, tenant: %s, trace_id: %s, x_transaction_id: %s, x_product_caller: %s",
         journey_id, tenant_id, trace_id, x_transaction_id, x_product_caller,
@@ -62,8 +67,25 @@ async def send_journey_input(
 
     try:
         if request.signal == "resume":
-            # Check if this is a tool-level HITL response or step approval
-            if request.payload and "tool_name" in request.payload:
+            # Check if this is a tool-level HITL response or step approval.
+            # Tool-level responses always carry tool_name; async_agent_polling
+            # may also carry scenario without tool_name — detect both.
+            _is_tool_hitl = (
+                request.payload
+                and (
+                    "tool_name" in request.payload
+                    or request.payload.get("scenario") in (
+                        "async_agent_polling",
+                        "tool_failure",
+                        "list_selection",
+                        "missing_input",
+                        "file_upload",
+                        "conversational",
+                        "approval",
+                    )
+                )
+            )
+            if _is_tool_hitl:
                 # Tool-level HITL response
                 hitl_payload: dict[str, Any] = {
                     "step_id": request.step_id,

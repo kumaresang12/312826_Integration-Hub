@@ -379,6 +379,7 @@ class ContextBuilderService:
         tenant_config: Optional[TenantConfig] = None,
         transaction_id: str | None = None,
         product_caller: str | None = None,
+        conversation_summary: str | None = None,
     ) -> str:
         """Retrieve and format journey context from Enterprise Memory.
 
@@ -392,6 +393,7 @@ class ContextBuilderService:
             tenant_config=tenant_config,
             transaction_id=transaction_id,
             product_caller=product_caller,
+            conversation_summary=conversation_summary,
         )
         return result.formatted_context
 
@@ -405,6 +407,7 @@ class ContextBuilderService:
         transaction_id: str | None = None,
         product_caller: str | None = None,
         trace_id: str | None = None,
+        conversation_summary: str | None = None,
     ) -> ContextBuildResult:
         """Retrieve and format journey context from Enterprise Memory with metadata.
 
@@ -428,14 +431,14 @@ class ContextBuilderService:
         if _has_method1_sources:
             # Both queries are independent — run them concurrently.
             _queries = await asyncio.gather(
-                self._resolve_search_query(messages, tenant_config),
-                self._resolve_search_query(messages, tenant_config, for_method1=True),
+                self._resolve_search_query(messages, tenant_config, conversation_summary=conversation_summary),
+                self._resolve_search_query(messages, tenant_config, for_method1=True, conversation_summary=conversation_summary),
             )
             search_query, method1_query = _queries
             if not method1_query:
                 method1_query = search_query
         else:
-            search_query = await self._resolve_search_query(messages, tenant_config)
+            search_query = await self._resolve_search_query(messages, tenant_config, conversation_summary=conversation_summary)
             method1_query = search_query
 
         if not search_query:
@@ -591,6 +594,7 @@ class ContextBuilderService:
         tenant_config: Optional["TenantConfig"] = None,
         exclude_sources: list[str] | None = None,
         trace_id: str | None = None,
+        conversation_summary: str | None = None,
     ) -> AskModeResult:
         """Retrieve context from ask-mode sources for simple Q&A.
 
@@ -652,7 +656,8 @@ class ContextBuilderService:
 
             _doc_svc = DocumentRetrievalService(tenant_config=tenant_config)
             search_query = await _doc_svc.resolve_ask_mode_query(
-                _conv_turns, tenant_config
+                _conv_turns, tenant_config,
+                conversation_summary=conversation_summary,
             )
             search_query = (search_query or "").strip()
 
@@ -1176,6 +1181,7 @@ class ContextBuilderService:
         messages: list[ChatMessage],
         tenant_config: Optional["TenantConfig"] = None,
         for_method1: bool = False,
+        conversation_summary: str | None = None,
     ) -> str:
         """Build a clean EM search query by summarising the full conversation.
 
@@ -1238,6 +1244,13 @@ class ContextBuilderService:
             return fallback_query or ""
 
         conversation_text = "\n".join(turns[-20:])  # last 20 turns, ~8000 chars max
+
+        # Prepend conversation summary when available for richer context
+        if conversation_summary:
+            conversation_text = (
+                f"[Conversation Summary]\n{conversation_summary}\n\n"
+                f"{conversation_text}"
+            )
 
         # If the user uploaded a document (via CHAT_CONTEXT or PROJECT_CONTEXT), extract
         # its injected content and include it in the prompt so the LLM can derive a
@@ -2090,15 +2103,18 @@ class ContextBuilderService:
         em = source.enterprise_memory
         url = f"{em.base_url.rstrip('/')}/v1/retrieval"
 
+        # Validate optional headers before sending to EM
+        from utils.validation import sanitize_product_caller, sanitize_trace_id, sanitize_transaction_id
+
         headers: dict[str, str] = {
             "Content-Type": "application/json",
             "Accept": "application/json",
             "tenant-id": em.tenant_id,
             "classification-context": em.classification_context,
             "language": em.language,
-            "x-productCaller": product_caller or "integration-hub",
-            "x-transactionId": str(uuid.uuid4()),
-            "trace-id": trace_id or str(uuid.uuid4()),
+            "x-productCaller": sanitize_product_caller(product_caller, logger=logger),
+            "x-transactionId": sanitize_transaction_id(transaction_id, logger=logger),
+            "trace-id": sanitize_trace_id(trace_id, logger=logger),
         }
         if token:
             headers["authorization"] = f"Bearer {token}"
@@ -2167,6 +2183,14 @@ class ContextBuilderService:
                 source.name,
                 search_query[:300],
             )
+
+        logger.info(
+            "[CONTEXT_BUILDER] EM outgoing headers — source='%s', trace-id=%s, x-transactionId=%s, x-productCaller=%s",
+            source.name,
+            headers.get("trace-id"),
+            headers.get("x-transactionId"),
+            headers.get("x-productCaller"),
+        )
 
         try:
             async with aiohttp.ClientSession() as session:
@@ -3144,19 +3168,20 @@ Return ONLY a JSON array, no other text:
 
 Standard Approach: {sa_name}
 
-INSTRUCTIONS FOR REFINEMENT:
-- You MUST keep ALL existing phases, step names, and step order from this plan.
-- Do NOT remove, reorder, or rename any existing phases or steps.
-- ENRICH existing step DESCRIPTIONS by incorporating the user's context-gathering
+⛔ MANDATORY — PLAN PRESERVATION RULES:
+- You MUST keep ALL existing phases, step names, step count, and step order EXACTLY.
+- Do NOT remove, reorder, rename, collapse, or split any existing phases or steps.
+- Do NOT change step names to include user-specific details (client names, tool names).
+- ONLY ENRICH existing step DESCRIPTIONS by incorporating the user's context-gathering
   and step-refining answers (industry, constraints, objectives, etc.).
-- You MAY ADD new steps if the user's context-gathering answers reveal additional
-  needs not covered by the existing plan. Insert them in a logical position.
-- Output the refined plan with the preserved structure, enriched descriptions,
-  and any new steps added.
-- Then emit the EXECUTION_PAYLOAD JSON with the same structure but
-  enriched descriptions and any new steps.
+- You MAY ADD new steps ONLY if the user explicitly requests them. Insert at the end
+  of the appropriate phase.
+- The step count in your refined ```json block MUST equal the original count below
+  (plus any explicitly user-requested additions).
+- Output the refined plan with the preserved structure and enriched descriptions.
+- Then emit the EXECUTION_PAYLOAD JSON with the same structure.
 
-**Reference Plan (preserve existing structure, enrich descriptions, add steps if needed):**
+**Reference Plan (preserve EXACTLY — only enrich descriptions):**
 
 """
                 elif _chat_doc_text_fmt or _user_goal_fmt:
@@ -3229,7 +3254,7 @@ Steps to follow:
                 if _is_refinement:
                     pre_made_plan += f"""
 
-**Reference JSON (preserve step names and phases, enrich descriptions only):**
+**Reference JSON (preserve step names, phases, and step count — enrich descriptions ONLY):**
 
 ```json
 {_json.dumps(condensed_steps, indent=2)}

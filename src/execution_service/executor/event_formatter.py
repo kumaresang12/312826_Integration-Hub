@@ -183,6 +183,7 @@ def format_step_event_as_sse(event: StepEvent, tenant_id: str) -> str:
         "tool_awaiting_conversational",
         "tool_awaiting_approval",
         "tool_awaiting_failure_action",
+        "tool_awaiting_async_agent",
     }
 
     if event_type in _TOOL_HITL_EVENT_TYPES:
@@ -221,6 +222,10 @@ def format_step_event_as_sse(event: StepEvent, tenant_id: str) -> str:
         elif event_type == "tool_awaiting_failure_action":
             event_data["error"] = hitl_ctx.get("error", "")
             event_data["options"] = hitl_ctx.get("options", ["retry", "skip", "abort"])
+        elif event_type == "tool_awaiting_async_agent":
+            event_data["agent_response"] = hitl_ctx.get("agent_response", "")
+            event_data["agent_id"] = hitl_ctx.get("agent_id", "")
+            event_data["options"] = hitl_ctx.get("options", ["resume", "reject"])
         return f"data: {json.dumps(event_data)}\n\n"
 
     # ── Per-tool real-time result event ────────────────────────────────────

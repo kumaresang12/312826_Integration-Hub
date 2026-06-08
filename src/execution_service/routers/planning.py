@@ -21,6 +21,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException
 
 from execution_service.routers.execute import _get_execution_client
 from execution_service.routers.journeys import _get_journey_store
+from reinvention_ai_integration_hub.utils.validation import validate_product_caller, validate_trace_id, validate_transaction_id
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +45,10 @@ async def attach_plan(
       plan: dict          — validated plan object
       execution_payload:  — agent-matching payload (matches list)
     """
+    trace_id = validate_trace_id(trace_id)
+    x_transaction_id = validate_transaction_id(x_transaction_id)
+    x_product_caller = validate_product_caller(x_product_caller)
+
     logger.info(
         "Attach plan - api=POST /v1/journeys/{journey_id}/plan, journey: %s, tenant: %s, trace_id: %s, x_transaction_id: %s, x_product_caller: %s",
         journey_id, tenant_id, trace_id, x_transaction_id, x_product_caller,
@@ -76,6 +81,10 @@ async def approve_plan(
     x_product_caller: str | None = Header(None, alias="x-productCaller", description="Product caller identifier"),
 ) -> dict[str, Any]:
     """Approve the plan — advance from THINKING/PLAN_READY to APPROVED."""
+    trace_id = validate_trace_id(trace_id)
+    x_transaction_id = validate_transaction_id(x_transaction_id)
+    x_product_caller = validate_product_caller(x_product_caller)
+
     logger.info(
         "Approve plan - api=POST /v1/journeys/{journey_id}/plan/approve, journey: %s, tenant: %s, trace_id: %s, x_transaction_id: %s, x_product_caller: %s",
         journey_id, tenant_id, trace_id, x_transaction_id, x_product_caller,
@@ -132,6 +141,10 @@ async def reject_plan(
     x_product_caller: str | None = Header(None, alias="x-productCaller", description="Product caller identifier"),
 ) -> dict[str, Any]:
     """Reject the plan — revert from PLAN_READY to THINKING."""
+    trace_id = validate_trace_id(trace_id)
+    x_transaction_id = validate_transaction_id(x_transaction_id)
+    x_product_caller = validate_product_caller(x_product_caller)
+
     logger.info(
         "Reject plan - api=POST /v1/journeys/{journey_id}/plan/reject, journey: %s, tenant: %s, trace_id: %s, x_transaction_id: %s, x_product_caller: %s",
         journey_id, tenant_id, trace_id, x_transaction_id, x_product_caller,
@@ -172,6 +185,10 @@ async def reject_for_replan(
       clarification_round: int
       notes: str
     """
+    trace_id = validate_trace_id(trace_id)
+    x_transaction_id = validate_transaction_id(x_transaction_id)
+    x_product_caller = validate_product_caller(x_product_caller)
+
     logger.info(
         "Replan - api=POST /v1/journeys/{journey_id}/plan/replan, journey: %s, tenant: %s, trace_id: %s, x_transaction_id: %s, x_product_caller: %s",
         journey_id, tenant_id, trace_id, x_transaction_id, x_product_caller,
@@ -213,6 +230,10 @@ async def update_thinking_state(
       clarification_answers: str
       clarification_round: int
     """
+    trace_id = validate_trace_id(trace_id)
+    x_transaction_id = validate_transaction_id(x_transaction_id)
+    x_product_caller = validate_product_caller(x_product_caller)
+
     logger.info(
         "Update thinking state - api=POST /v1/journeys/{journey_id}/plan/thinking-state, journey: %s, tenant: %s, trace_id: %s, x_transaction_id: %s, x_product_caller: %s",
         journey_id, tenant_id, trace_id, x_transaction_id, x_product_caller,
@@ -238,6 +259,49 @@ async def update_thinking_state(
     return {"journey_id": journey_id, "status": "ok"}
 
 
+@router.post("/{journey_id}/plan/indicative-context")
+async def set_indicative_context(
+    journey_id: str,
+    body: dict[str, Any],
+    token_claims: TokenClaims = Depends(get_token_claims),
+    tenant_id: str = Header(..., alias="tenant-id"),
+    trace_id: str | None = Header(None, alias="trace-id", description="Trace ID for distributed tracing"),
+    x_transaction_id: str | None = Header(None, alias="x-transactionId", description="Transaction ID"),
+    x_product_caller: str | None = Header(None, alias="x-productCaller", description="Product caller identifier"),
+) -> dict[str, Any]:
+    """Persist indicative journey metadata in workflow state for retrieval decisions."""
+    trace_id = validate_trace_id(trace_id)
+    x_transaction_id = validate_transaction_id(x_transaction_id)
+    x_product_caller = validate_product_caller(x_product_caller)
+
+    if "has_sa_plan" not in body:
+        raise HTTPException(status_code=400, detail="'has_sa_plan' field is required")
+
+    logger.info(
+        "Set indicative context - api=POST /v1/journeys/{journey_id}/plan/indicative-context, journey: %s, tenant: %s, context: %s, trace_id: %s",
+        journey_id, tenant_id, body, trace_id,
+    )
+    client = _get_execution_client()
+    store = _get_journey_store()
+
+    try:
+        await store.get_journey_state(tenant_id=tenant_id, journey_id=journey_id)
+    except Exception:
+        raise HTTPException(status_code=404, detail=f"Journey not found: {journey_id}")
+
+    try:
+        await client.set_indicative_context(
+            tenant_id=tenant_id, journey_id=journey_id, context=body
+        )
+    except Exception as exc:
+        logger.error(
+            f"set_indicative_context failed for {journey_id}: {exc}", exc_info=True
+        )
+        raise HTTPException(status_code=500, detail=str(exc))
+
+    return {"journey_id": journey_id, "status": "ok"}
+
+
 @router.post("/{journey_id}/plan/complete")
 async def complete_planning(
     journey_id: str,
@@ -248,6 +312,10 @@ async def complete_planning(
     x_product_caller: str | None = Header(None, alias="x-productCaller", description="Product caller identifier"),
 ) -> dict[str, Any]:
     """Mark planning as COMPLETE after all execution steps finish."""
+    trace_id = validate_trace_id(trace_id)
+    x_transaction_id = validate_transaction_id(x_transaction_id)
+    x_product_caller = validate_product_caller(x_product_caller)
+
     logger.info(
         "Complete planning - api=POST /v1/journeys/{journey_id}/plan/complete, journey: %s, tenant: %s, trace_id: %s, x_transaction_id: %s, x_product_caller: %s",
         journey_id, tenant_id, trace_id, x_transaction_id, x_product_caller,

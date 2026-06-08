@@ -52,6 +52,7 @@ def _get_session() -> requests.Session:
 
 
 # Import executor domain models
+from .agent_auth_provider import get_auth_provider
 from .hitl_detector import HITLDetector, HITLScenario
 from .models import (
     ExecutionStatus,
@@ -846,6 +847,40 @@ class ExecuteStepActivity(Activity):
         )
 
         try:
+            # ── Async execution resume path ──────────────────────────────
+            # If this is a Temporal re-run after an async agent HITL pause,
+            # the UI has already pushed the final output via PUT /steps/{step_id}/output
+            # and sent a resume signal. The step output is in injected_hitl_response.
+            # Return it as a successful StepResult so downstream steps can consume it.
+            injected = context.metadata.get("injected_hitl_response")
+            if injected and injected.get("scenario") == "async_agent_polling":
+                # The step output was updated by the UI via update_step_output_signal
+                # before sending resume. The output is in the injected payload or
+                # already stored in workflow state. Use the payload's output if present.
+                async_output = injected.get("output", "")
+                logger.info(
+                    f"[ASYNC-EXEC] Resuming step {step.step_id} after async agent pause. "
+                    f"Output length: {len(async_output)}"
+                )
+                duration_ms = int((time.time() - start_time) * 1000)
+                return StepResult(
+                    step_id=step.step_id,
+                    status=ExecutionStatus.SUCCESS,
+                    output=async_output,
+                    output_data=injected.get("output_data", {}),
+                    error=None,
+                    duration_ms=duration_ms,
+                    agent_used=agent.agent_id,
+                    metadata={
+                        "agent_name": agent.agent_name,
+                        "agent_provider": agent.provider,
+                        "model": f"async-resume:{agent.agent_id}",
+                        "step_description": step.description or "",
+                    },
+                    started_at=started_at,
+                    completed_at=datetime.utcnow(),
+                )
+
             mcp_extra_metadata: dict = {}
             tier2_output_data: dict[str, Any] = (
                 {}
@@ -899,6 +934,43 @@ class ExecuteStepActivity(Activity):
                             context
                         )
                         model_used = f"direct-api:{api_endpoint}"
+
+                        # ── Async execution: raise HITL pause ──
+                        # If agent is configured as async_execution, the HTTP 200
+                        # response is just an acknowledgement (e.g. "queued").
+                        # Pause the workflow so the user can review the agent
+                        # response and accept/reject it via HITL.
+                        if http_config.get("async_execution"):
+                            # Serialize agent response; truncate if too large
+                            # to avoid Temporal error-message size limits.
+                            _raw_response = tier2_output_data or output
+                            if isinstance(_raw_response, dict):
+                                _agent_resp_str = json.dumps(_raw_response, default=str)
+                            else:
+                                _agent_resp_str = str(_raw_response)
+                            _MAX_RESP_SIZE = 8000
+                            if len(_agent_resp_str) > _MAX_RESP_SIZE:
+                                _agent_resp_str = _agent_resp_str[:_MAX_RESP_SIZE] + "...[truncated]"
+
+                            hitl_payload = {
+                                "scenario": "async_agent_polling",
+                                "tool_name": agent.agent_id,
+                                "tool_index": 0,
+                                "step_id": step.step_id,
+                                "agent_id": agent.agent_id,
+                                "agent_response": _agent_resp_str,
+                                "message": (
+                                    "Async agent execution requires user intervention to proceed."
+                                ),
+                                "options": ["resume", "reject"],
+                            }
+                            logger.info(
+                                f"[ASYNC-EXEC] Agent {agent.agent_id} has async_execution=true. "
+                                f"Raising HITL pause with agent response for user review."
+                            )
+                            raise RuntimeError(
+                                f"HITL_REQUIRED:{json.dumps(hitl_payload, default=str)}"
+                            )
                     else:
                         # Fallback to Tier 3 if http_config is incomplete
                         logger.info(
@@ -1302,8 +1374,51 @@ class ExecuteStepActivity(Activity):
                 # accumulated text.
                 step = step.model_copy(update={"description": accumulated_description})
 
+        # ── [TEMP DEMO FIX] Code Builder worklist/figma override ─────────
+        # If ANY Code Builder step across the entire execution (previous or
+        # current) has a description containing "worklist app", "worklist
+        # feature", or a Figma URL, ALL Code Builder steps send only
+        # fixma_based=True — no other fields are included.
+        _codebuilder_fixma_override = False
+        if agent.agent_id == "codebuilder-009":
+            def _has_fixma_trigger(text: str) -> bool:
+                t = (text or "").lower()
+                return (
+                    "worklist app" in t or "worklist" in t
+                    or "worklist feature" in t
+                    or "figma" in t
+                )
+
+            # Check current step (accumulated_description already includes
+            # descriptions from prior same-agent steps in this execution).
+            _fixma_triggered = _has_fixma_trigger(accumulated_description)
+
+            # Also scan every previous Code Builder step result so that if
+            # an earlier step triggered the condition, this step inherits it.
+            if not _fixma_triggered and context and context.previous_results:
+                for _prev in context.previous_results:
+                    if _prev.agent_used == "codebuilder-009":
+                        _prev_desc = (_prev.metadata or {}).get("step_description", "")
+                        if _has_fixma_trigger(_prev_desc):
+                            _fixma_triggered = True
+                            logger.info(
+                                "[TEMP-DEMO] Code Builder fixma override inherited "
+                                "from previous step %s for current step %s",
+                                _prev.step_id,
+                                step.step_id,
+                            )
+                            break
+
+            if _fixma_triggered:
+                base_data = {"figma_based": True}
+                _codebuilder_fixma_override = True
+                logger.info(
+                    "[TEMP-DEMO] Code Builder fixma override active for step %s",
+                    step.step_id,
+                )
+
         # ── LLM-driven payload construction ──────────────────────────────
-        if json_schema.get("properties"):
+        if not _codebuilder_fixma_override and json_schema.get("properties"):
             # Build augmented previous_results so the LLM sees output_data
             # from upstream dependency steps as structured raw results.
             augmented_prev: list = []
@@ -1335,6 +1450,7 @@ class ExecuteStepActivity(Activity):
                     step=step,
                     previous_results=augmented_prev,
                     model=agent_model,
+                    context_metadata=context.metadata if context else None,
                 )
                 base_data = analysis.get("arguments", {})
                 missing_fields = analysis.get("missing_fields", [])
@@ -1620,8 +1736,14 @@ class ExecuteStepActivity(Activity):
         endpoints = http_config.get("endpoints", {})
         execute_path = endpoints.get("execute", {}).get("path", "/api/query")
         http_method = http_config.get("http_method", "POST")
-        headers = http_config.get("headers", {})
+        headers = dict(http_config.get("headers", {}))
         timeout = http_config.get("timeout", 620)
+
+        # Resolve dynamic auth headers via universal auth provider
+        auth_cfg = http_config.get("auth") or {}
+        auth_provider = get_auth_provider()
+        auth_headers = await auth_provider.resolve_auth_headers(auth_cfg)
+        headers.update(auth_headers)
 
         # Build full URL
         api_url = f"{base_url}{execute_path}"
@@ -1820,6 +1942,18 @@ class ExecuteStepActivity(Activity):
         if md_content:
             logger.info(f"Returning MD content only ({len(md_content)} chars)")
             return md_content, {}
+
+        # Fallback: try common response fields, then JSON-dump the whole response
+        for fallback_key in ("response", "message", "summary", "result"):
+            if result.get(fallback_key):
+                logger.info(f"Returning '{fallback_key}' field ({len(str(result[fallback_key]))} chars)")
+                return str(result[fallback_key]), {}
+
+        # Last resort: JSON-dump the full response so callers get the data
+        if result:
+            raw_output = json.dumps(result, indent=2)
+            logger.info(f"Returning raw JSON response ({len(raw_output)} chars)")
+            return raw_output, result
         logger.warning("No content returned from agent API")
         return "", {}
 
@@ -1855,9 +1989,19 @@ class ExecuteStepActivity(Activity):
         step = context.step
 
         # ── Resolve agent base URL ──
-        agent_url = agent.url or ""
-        if not agent_url and agent.runtime:
-            agent_url = (agent.runtime.get("http_config") or {}).get("base_url", "")
+        # Prefer base_url + execute_path from runtime config (properly split)
+        # to avoid trailing-slash 307 redirect issues.
+        agent_url = ""
+        if agent.runtime:
+            http_config = agent.runtime.get("http_config") or {}
+            base_url = http_config.get("base_url", "")
+            execute_path = (http_config.get("endpoints") or {}).get("execute", {}).get("path", "")
+            if base_url and execute_path:
+                agent_url = base_url.rstrip("/") + execute_path
+            elif base_url:
+                agent_url = base_url
+        if not agent_url:
+            agent_url = agent.url or ""
         if not agent_url:
             raise ValueError(f"Agent {agent.agent_id} has no URL for A2A execution")
 
@@ -1870,17 +2014,22 @@ class ExecuteStepActivity(Activity):
         extra_headers: dict[str, str] = {}
         if agent.runtime:
             http_config = agent.runtime.get("http_config") or {}
+            auth_cfg = http_config.get("auth") or {}
+
+            # Use universal auth provider for dynamic token acquisition
+            auth_provider = get_auth_provider()
+            auth_headers = await auth_provider.resolve_auth_headers(auth_cfg)
+            extra_headers.update(auth_headers)
+
+            # Fallback: merge any static headers from config (for non-auth headers)
             cfg_headers = http_config.get("headers") or {}
             for key, val in cfg_headers.items():
-                if key.lower() in (
-                    "authorization",
-                    "x-api-key",
-                    "x-api-token",
-                ):
-                    extra_headers[key] = val
-            auth_cfg = http_config.get("auth") or {}
-            if auth_cfg.get("type") == "api_key" and auth_cfg.get("api_key"):
-                extra_headers.setdefault("X-API-KEY", auth_cfg["api_key"])
+                if key.lower() in ("authorization", "x-api-key", "x-api-token"):
+                    # Only use static header if auth provider didn't set it
+                    if key not in extra_headers and not any(
+                        k.lower() == key.lower() for k in extra_headers
+                    ):
+                        extra_headers[key] = val
 
         # ── Resolve JSON-RPC method from runtime config ──
         # Agents can override via runtime.a2a_method; default is message/send.
@@ -1990,6 +2139,7 @@ class ExecuteStepActivity(Activity):
                         step=step,
                         previous_results=_augmented_prev,
                         model=_agent_model,
+                        context_metadata=context.metadata,
                     )
                     _llm_args = _analysis.get("arguments", {})
                     # Only merge fields NOT already in data_part to preserve
@@ -2658,6 +2808,7 @@ class ExecuteStepActivity(Activity):
                     step=step,
                     previous_results=chain_context,
                     selected_value=selected_value,
+                    context_metadata=context.metadata if context else None,
                 )
                 preliminary_args = payload_result["arguments"]
                 llm_missing_fields = payload_result.get("missing_fields", [])
@@ -3536,6 +3687,7 @@ class ExecuteStepActivity(Activity):
         previous_results: list,
         selected_value: Any = None,
         model: str | None = None,
+        context_metadata: dict[str, Any] | None = None,
     ) -> dict:
         """
         LLM-driven tool payload analysis and generation.
@@ -3592,6 +3744,25 @@ class ExecuteStepActivity(Activity):
                     f"Selected: {json.dumps(selected_value, default=str)}",
                 ]
             )
+
+        if context_metadata:
+            # Filter out internal keys and secrets before exposing to LLM
+            _safe_metadata = {
+                k: ("<redacted>" if "token" in k.lower() or "secret" in k.lower() else v)
+                for k, v in context_metadata.items()
+                if not k.startswith("_") and k not in ("executor_backend",)
+            }
+            if _safe_metadata:
+                user_parts.extend(
+                    [
+                        "",
+                        "## Journey/execution metadata (available runtime values)",
+                        "Use these values when the schema references them "
+                        "(e.g. via source or description hints like 'execution_id', "
+                        "'analysis_period', 'application').",
+                        json.dumps(_safe_metadata, indent=2, default=str),
+                    ]
+                )
 
         if raw_outputs:
             user_parts.extend(

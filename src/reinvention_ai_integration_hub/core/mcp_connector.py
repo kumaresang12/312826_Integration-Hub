@@ -518,14 +518,91 @@ class MCPConnector:
 
     @classmethod
     def _get_model_drop_params(cls, model_name: str) -> list[str]:
-        """Return list of parameters to drop for the given model based on config."""
+        """Return list of parameters to drop for the given model based on config.
+
+        Iterates ``model_groups`` in JSON-declaration order and returns the
+        ``drop_params`` of the first group whose ``match_patterns`` contains a
+        substring of ``model_name`` (case-insensitive). This means more-specific
+        groups (e.g. ``bedrock-claude-opus-4-7``) MUST be declared before
+        generic groups (e.g. ``bedrock`` / ``anthropic``) in the config file.
+
+        Within a single group, patterns are evaluated longest-first so a more
+        specific pattern wins over a shorter ancestor if both are listed.
+        """
         config = cls._load_model_config()
         model_groups = config.get("model_groups", {})
-        for _group_name, group_cfg in model_groups.items():
-            patterns = group_cfg.get("match_patterns", [])
-            if any(p in model_name for p in patterns):
-                return group_cfg.get("drop_params", [])
-        return config.get("default_drop_params", [])
+        model_lower = (model_name or "").lower()
+        for group_name, group_cfg in model_groups.items():
+            if not isinstance(group_cfg, dict):
+                continue
+            patterns = group_cfg.get("match_patterns", []) or []
+            patterns_sorted = sorted(
+                (p for p in patterns if isinstance(p, str)),
+                key=len,
+                reverse=True,
+            )
+            for pattern in patterns_sorted:
+                if pattern.lower() in model_lower:
+                    drop_params = group_cfg.get("drop_params", []) or []
+                    logger.info(
+                        "[MODEL_CONFIG] model='%s' matched group='%s' via "
+                        "pattern='%s' — drop_params=%s",
+                        model_name,
+                        group_name,
+                        pattern,
+                        drop_params,
+                    )
+                    return drop_params
+        default = config.get("default_drop_params", []) or []
+        logger.debug(
+            "[MODEL_CONFIG] model='%s' matched no group — using default_drop_params=%s",
+            model_name,
+            default,
+        )
+        return default
+
+    @classmethod
+    def _get_model_min_max_tokens(cls, model_name: str) -> int | None:
+        """Return the minimum ``max_tokens`` floor configured for the given model.
+
+        Some providers (notably OpenAI's GPT-5 / o-series reasoning models)
+        consume the entire ``max_tokens`` budget on internal reasoning BEFORE
+        emitting any visible content. When callers set very small budgets
+        (e.g. 30/50/100 for one-token JSON classifiers) the visible response
+        comes back empty and JSON parsing fails.
+
+        For groups that declare ``min_max_tokens`` in ``model_config.json``,
+        ``_build_payload`` bumps the request's ``max_tokens`` up to this floor
+        so reasoning has enough headroom and the small visible output still
+        gets emitted. Returns ``None`` when the matching group has no floor
+        configured (or no group matches).
+        """
+        config = cls._load_model_config()
+        model_groups = config.get("model_groups", {})
+        model_lower = (model_name or "").lower()
+        for group_name, group_cfg in model_groups.items():
+            if not isinstance(group_cfg, dict):
+                continue
+            patterns = group_cfg.get("match_patterns", []) or []
+            patterns_sorted = sorted(
+                (p for p in patterns if isinstance(p, str)),
+                key=len,
+                reverse=True,
+            )
+            for pattern in patterns_sorted:
+                if pattern.lower() in model_lower:
+                    floor = group_cfg.get("min_max_tokens")
+                    if isinstance(floor, int) and floor > 0:
+                        logger.debug(
+                            "[MODEL_CONFIG] model='%s' group='%s' "
+                            "min_max_tokens=%d",
+                            model_name,
+                            group_name,
+                            floor,
+                        )
+                        return floor
+                    return None
+        return None
 
     # ------------------------------------------------------------------
     # Payload construction
@@ -620,6 +697,8 @@ class MCPConnector:
         payload.pop("itsm_mode", None)
         # Internal-only routing fields — must never reach LiteLLM/Bedrock
         payload.pop("active_skill", None)
+        payload.pop("conversation_summary", None)
+        payload.pop("workflow_id", None)
 
         # Model-specific parameter filtering (config-driven).
         # Reads config/model_config.json to determine which params to drop per model group.
@@ -637,12 +716,42 @@ class MCPConnector:
                     f"{', '.join(removed_params)}"
                 )
 
+        # Model-specific max_tokens floor (config-driven).
+        # Reasoning models (GPT-5 / o-series) burn `max_tokens` on internal
+        # reasoning before emitting visible content. If a caller sets a tiny
+        # budget (e.g. classifier=30/50/100), the response comes back empty.
+        # Enforce the per-group floor from model_config.json.
+        _min_max_tokens = self._get_model_min_max_tokens(model_name)
+        if _min_max_tokens is not None:
+            _current = payload.get("max_tokens")
+            if not isinstance(_current, int) or _current < _min_max_tokens:
+                logger.info(
+                    "[MAX_TOKENS_FLOOR] model=%s — bumping max_tokens %s → %d "
+                    "(reasoning models need headroom; small classifier budgets "
+                    "would otherwise yield empty content)",
+                    model_name,
+                    _current,
+                    _min_max_tokens,
+                )
+                payload["max_tokens"] = _min_max_tokens
+
         # Extended thinking is enabled only for streaming calls where the client
         # consumes separate thinking/content SSE events. Internal non-streaming
         # calls (e.g., agent matching) should remain unaffected.
         if self._extended_thinking_enabled() and stream:
             if self._supports_extended_thinking(model_name):
                 payload["thinking"] = self._build_thinking_config()
+                # Anthropic requires max_tokens > budget_tokens when thinking is
+                # enabled. Ensure max_tokens has enough headroom above budget.
+                _budget = payload["thinking"].get("budget_tokens", 0)
+                _current_max = payload.get("max_tokens", 8192)
+                if _current_max <= _budget:
+                    payload["max_tokens"] = _budget + 4096
+                    logger.info(
+                        "[EXTENDED_THINKING] Bumped max_tokens from %d to %d "
+                        "(must exceed budget_tokens=%d)",
+                        _current_max, payload["max_tokens"], _budget,
+                    )
                 if "temperature" in payload:
                     payload.pop("temperature", None)
                 logger.warning(

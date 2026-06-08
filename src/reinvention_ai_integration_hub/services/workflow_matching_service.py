@@ -127,6 +127,12 @@ class WorkflowMatchingService:
 
         return DocumentProcessor.get_pinned_agent_map()
 
+    @staticmethod
+    def _get_pinned_agent_overrides_map() -> Dict[str, Dict[str, str]]:
+        from services.document_processor import DocumentProcessor
+
+        return DocumentProcessor.get_pinned_agent_overrides_map()
+
     async def get_serialised_matches_from_json_hybrid(
         self,
         workflow_payload: Sequence[Dict[str, Any]],
@@ -227,8 +233,15 @@ class WorkflowMatchingService:
         # When the active skill (e.g. ``itsm_engineering``) maps to a
         # known orchestrator agent, override every step's primaryAgent
         # so the single-shot LLM matcher cannot drift to a generic agent.
+        # Step-level overrides (keyed by SubPhase) take precedence over
+        # the blanket pin — e.g. the RCA step routes to a different agent.
         pinned_primary_id = (
             self._get_pinned_agent_map().get(active_skill) if active_skill else None
+        )
+        pinned_overrides = (
+            self._get_pinned_agent_overrides_map().get(active_skill, {})
+            if active_skill
+            else {}
         )
         if pinned_primary_id:
             logger.info(
@@ -237,8 +250,24 @@ class WorkflowMatchingService:
                 pinned_primary_id,
                 len(result.matches),
             )
+            if pinned_overrides:
+                logger.info(
+                    "[WorkflowMatcher] Step-level overrides: %s",
+                    pinned_overrides,
+                )
 
         def primary_agent_id_for(match) -> Optional[str]:
+            # Check step-level overrides first (keyed by SubPhase name)
+            if pinned_overrides and match.step.sub_phase:
+                override_id = pinned_overrides.get(match.step.sub_phase)
+                if override_id:
+                    logger.info(
+                        "[WorkflowMatcher] Step %s SubPhase='%s' → override to '%s'",
+                        match.step.step_number,
+                        match.step.sub_phase,
+                        override_id,
+                    )
+                    return override_id
             if pinned_primary_id:
                 return pinned_primary_id
             return match.agent.agent_id if match.agent else None
