@@ -359,3 +359,68 @@ async def create_adaptive_agent_via_asl(
             status_code=500,
             detail=f"Failed to create adaptive agent: {str(e)}",
         )
+
+
+async def build_adaptive_agent_via_asl(
+    agent_folder: str,
+    image_name: str | None = None,
+) -> dict[str, Any]:
+    """
+    Call the ASL to build a Docker image for a previously scaffolded agent.
+
+    Calls POST {ASL_URL}/v1/adaptive-agents/build.
+
+    Args:
+        agent_folder: Relative path returned by the /create endpoint (e.g. "agents/agent_foo")
+        image_name: Optional Docker image name override
+
+    Returns:
+        ASL response: {image_name, build_output}
+
+    Raises:
+        HTTPException: On ASL service errors
+    """
+    from fastapi import HTTPException
+
+    asl_url = os.getenv("ASL_URL", "http://localhost:8003").rstrip("/")
+    endpoint = f"{asl_url}/v1/adaptive-agents/build"
+
+    payload: dict[str, Any] = {"agent_folder": agent_folder}
+    if image_name:
+        payload["image_name"] = image_name
+
+    try:
+        logger.info(
+            "[A2A_ADAPTER] Calling ASL /v1/adaptive-agents/build: %s — folder=%s image=%s",
+            endpoint,
+            agent_folder,
+            image_name or "(auto)",
+        )
+
+        async with httpx.AsyncClient() as client:
+            resp = await client.post(endpoint, json=payload, timeout=300.0)
+            resp.raise_for_status()
+            result = resp.json()
+
+        logger.info(
+            "[A2A_ADAPTER] ASL /build successful: image_name=%s",
+            result.get("image_name", "unknown"),
+        )
+        return result
+
+    except httpx.HTTPStatusError as e:
+        logger.error(
+            "[A2A_ADAPTER] ASL /build failed with status %s: %s",
+            e.response.status_code,
+            e.response.text,
+        )
+        raise HTTPException(
+            status_code=502,
+            detail=f"Auxiliary Services Layer build error ({e.response.status_code}): {e.response.text[:400]}",
+        )
+    except httpx.RequestError as e:
+        logger.error("[A2A_ADAPTER] ASL build request failed: %s", str(e))
+        raise HTTPException(status_code=503, detail="Auxiliary Services Layer unavailable")
+    except Exception as e:
+        logger.error("[A2A_ADAPTER] Unexpected error calling ASL build: %s", str(e))
+        raise HTTPException(status_code=500, detail=f"Failed to build adaptive agent: {str(e)}")

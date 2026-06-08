@@ -151,6 +151,12 @@ class JourneyBuilderService:
         # Lives for the duration of the server process — acceptable for current phase.
         self._workflow_doc_context: dict[str, str] = {}
 
+        # Adaptive agent artifact store — persists output_folder and docker_image
+        # from a successful /create call so the /build step can resolve them
+        # automatically by agent_id without the FE needing to re-supply them.
+        # Keyed by agent_id (e.g. "agent_random_step_agent").
+        self._adaptive_agent_artifacts: dict[str, dict[str, str]] = {}
+
         # Ask Mode session store — per-chat refinement context persisted across
         # up to 3 Ask turns.  Read by Planning Mode for handoff enrichment.
         self._ask_sessions = get_ask_session_store()
@@ -1063,6 +1069,99 @@ class JourneyBuilderService:
                         last_user_msg = (msg.content or "").strip()
                         break
                 
+                if "ADAPTIVE_AGENT_BUILD" in last_user_msg:
+                    logger.info(
+                        "[ADAPTIVE_AGENT] Detected ADAPTIVE_AGENT_BUILD command - processing immediately"
+                    )
+                    from services.adaptive_agent_service.a2a_adapter import (
+                        build_adaptive_agent_via_asl,
+                    )
+
+                    build_payload = None
+                    try:
+                        import json as json_module
+                        json_start = last_user_msg.find("{")
+                        if json_start != -1:
+                            build_payload = json_module.loads(last_user_msg[json_start:])
+                            logger.info(
+                                "[ADAPTIVE_AGENT] Parsed build payload: %s",
+                                build_payload,
+                            )
+                    except Exception as e:
+                        logger.warning(
+                            "[ADAPTIVE_AGENT] Failed to parse build payload: %s", e
+                        )
+
+                    # Resolve agent_folder: FE may supply it directly or only pass agent_id,
+                    # in which case we look it up from the artifact store populated at create time.
+                    if build_payload and not build_payload.get("agent_folder"):
+                        agent_id_key = build_payload.get("agent_id", "")
+                        stored = self._adaptive_agent_artifacts.get(agent_id_key, {})
+                        if stored.get("output_folder"):
+                            build_payload["agent_folder"] = stored["output_folder"]
+                            # Also carry over docker_image as default image_name if not overridden
+                            if not build_payload.get("image_name") and stored.get("docker_image"):
+                                build_payload["image_name"] = stored["docker_image"]
+                            logger.info(
+                                "[ADAPTIVE_AGENT] Resolved agent_folder from artifact store: %s",
+                                build_payload["agent_folder"],
+                            )
+                        else:
+                            logger.warning(
+                                "[ADAPTIVE_AGENT] No stored artifact for agent_id '%s' — FE must supply agent_folder",
+                                agent_id_key,
+                            )
+
+                    response_msg = "⚠️ Build failed: agent_folder is required (supply agent_folder or agent_id from the create response)"
+                    if build_payload and build_payload.get("agent_folder"):
+                        try:
+                            logger.info(
+                                "[ADAPTIVE_AGENT] Calling ASL to build agent folder '%s'",
+                                build_payload["agent_folder"],
+                            )
+                            build_response = await build_adaptive_agent_via_asl(
+                                agent_folder=build_payload["agent_folder"],
+                                image_name=build_payload.get("image_name"),
+                            )
+                            image_name = build_response.get("image_name", "")
+                            response_msg = (
+                                f"✅ Adaptive agent image built successfully"
+                                + (f": {image_name}" if image_name else "")
+                            )
+                            logger.info(
+                                "[ADAPTIVE_AGENT] Build successful: image_name=%s", image_name
+                            )
+                        except HTTPException as e:
+                            logger.error(
+                                "[ADAPTIVE_AGENT] Build failed via ASL: %s", e.detail
+                            )
+                            response_msg = f"⚠️ Agent build failed: {e.detail}"
+                        except Exception as e:
+                            logger.error(
+                                "[ADAPTIVE_AGENT] Unexpected error building agent: %s",
+                                str(e),
+                                exc_info=True,
+                            )
+                            response_msg = f"⚠️ Agent build failed: {str(e)}"
+
+                    content_event = {"type": "content", "content": response_msg}
+                    yield f"data: {json.dumps(content_event)}\n\n"
+                    end_event = EventBuilder.create_stream_end_event(
+                        tenant_id=tenant_id,
+                        transaction_id=transaction_id,
+                        session_id=getattr(request, 'session_id', None),
+                        product_caller=product_caller,
+                        is_task_complete=True,
+                        task_name='adaptive_agent_build',
+                        task_response='completed',
+                        total_time_ms=100,
+                        total_chunks=1,
+                        total_characters=len(response_msg)
+                    )
+                    yield f"data: {json.dumps(end_event)}\n\n"
+                    yield "data: [DONE]\n\n"
+                    return
+
                 if "CONFIGURE_ADAPTIVE_AGENT" in last_user_msg:
                     logger.info(
                         "[ADAPTIVE_AGENT] Detected CONFIGURE_ADAPTIVE_AGENT command - processing immediately"
@@ -1123,6 +1222,21 @@ class JourneyBuilderService:
                                         "[ADAPTIVE_AGENT] ASL creation successful for '%s'",
                                         result.get("agent_name"),
                                     )
+
+                                    # Store output artifacts keyed by agent_id so the
+                                    # build step can resolve agent_folder automatically.
+                                    _agent_id = result.get("agent_id", "")
+                                    if _agent_id:
+                                        self._adaptive_agent_artifacts[_agent_id] = {
+                                            "output_folder": asl_response.get("output_folder", ""),
+                                            "docker_image": asl_response.get("docker_image", ""),
+                                            "agent_url": asl_response.get("agent_url", ""),
+                                        }
+                                        logger.info(
+                                            "[ADAPTIVE_AGENT] Stored artifacts for agent_id '%s': %s",
+                                            _agent_id,
+                                            self._adaptive_agent_artifacts[_agent_id],
+                                        )
                                     
                             except HTTPException as e:
                                 logger.error(
