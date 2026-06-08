@@ -18,7 +18,7 @@ from fastapi.responses import StreamingResponse
 from execution_service.models.requests import ExecuteJourneyRequest
 from execution_service.routers.journeys import _get_journey_store
 from execution_service.core.temporal_client import ExecutionServiceTemporalClient
-from reinvention_ai_integration_hub.utils.validation import validate_product_caller, validate_trace_id, validate_transaction_id
+from execution_service.utils.validation import validate_product_caller, validate_trace_id, validate_transaction_id
 from execution_service.executor.models import StepEvent
 from execution_service.executor.event_formatter import format_step_event_as_sse
 from utils.control_team_event_emitter import (
