@@ -14,7 +14,7 @@ from execution_service.models.requests import SendJourneyInputRequest
 from execution_service.models.responses import SendInputResponse
 from execution_service.routers.journeys import _get_journey_store
 from execution_service.routers.execute import _get_execution_client
-from reinvention_ai_integration_hub.utils.validation import validate_product_caller, validate_trace_id, validate_transaction_id
+from execution_service.utils.validation import validate_product_caller, validate_trace_id, validate_transaction_id
 
 logger = logging.getLogger(__name__)
 
