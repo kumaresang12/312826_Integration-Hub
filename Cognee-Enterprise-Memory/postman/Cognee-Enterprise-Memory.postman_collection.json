@@ -186,6 +186,25 @@
       "item": [
         {
           "name": "POST /api/v1/collections/{id}/repos — Ingest as text (202)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "var j = pm.response.json();",
+                  "if (j && j.job_id) {",
+                  "  pm.collectionVariables.set('repoJobId', j.job_id);",
+                  "  console.log('saved repoJobId =', j.job_id);",
+                  "}",
+                  "pm.test('202 with job_id', function () {",
+                  "  pm.expect(pm.response.code).to.eql(202);",
+                  "  pm.expect(j).to.have.property('job_id');",
+                  "});"
+                ]
+              }
+            }
+          ],
           "request": {
             "method": "POST",
             "header": [{ "key": "Content-Type", "value": "application/json" }],
@@ -228,6 +247,25 @@
         },
         {
           "name": "POST /api/v1/collections/{id}/codify — Structural graph (202)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "var j = pm.response.json();",
+                  "if (j && j.job_id) {",
+                  "  pm.collectionVariables.set('codifyJobId', j.job_id);",
+                  "  console.log('saved codifyJobId =', j.job_id);",
+                  "}",
+                  "pm.test('202 with job_id', function () {",
+                  "  pm.expect(pm.response.code).to.eql(202);",
+                  "  pm.expect(j).to.have.property('job_id');",
+                  "});"
+                ]
+              }
+            }
+          ],
           "request": {
             "method": "POST",
             "header": [{ "key": "Content-Type", "value": "application/json" }],
@@ -253,7 +291,7 @@
               "host": ["{{baseUrl}}"],
               "path": ["api", "v1", "collections", "{{collectionId}}", "codify", "{{codifyJobId}}"]
             },
-            "description": "Poll a codify (structural) job. `counts` shows files_seen / files_parsed / nodes / edges / functions / classes / tests / routes / config_keys / summaries."
+            "description": "Poll a codify (structural) job. `counts` shows files_seen / files_parsed / nodes / edges / functions / classes / imports / imports_unresolved / calls / calls_unresolved / inherits / tests / routes / config_keys / reads_config / summaries. Non-zero imports/calls/inherits mean real relationship edges were resolved in-repo."
           }
         },
         {
