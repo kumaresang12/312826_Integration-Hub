@@ -66,6 +66,15 @@ class WorkflowAskModeConfig(BaseModel):
 class LlmCacheConfig(BaseModel):
     """Single nested configuration object for tenant LLM cache settings."""
 
+    semantic_cache_embedding_model: Optional[str] = Field(
+        default=None,
+        description="Optional tenant override for semantic cache embedding model",
+    )
+    LOG_LEVEL: Optional[str] = Field(
+        default=None,
+        description="Optional tenant override for service log level",
+    )
+
     LLM_CACHE_ENABLED: Optional[bool] = Field(
         default=None,
         description="Enable/disable exact LLM cache for this tenant",
@@ -122,6 +131,7 @@ class TenantConfig(BaseModel):
     tenant_name: str = Field(..., description="Tenant name")
     litellm_proxy_url: str = Field(..., description="LiteLLM proxy URL")
     litellm_api_key: Optional[str] = Field(None, description="API key for proxy")
+    # Legacy top-level fields retained for backwards compatibility.
     semantic_cache_embedding_model: Optional[str] = Field(
         default=None,
         description="Optional tenant override for semantic cache embedding model",

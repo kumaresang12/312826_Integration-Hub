@@ -814,9 +814,17 @@ class RedisLlmCacheService:
         if tenant_config is None:
             return None
 
+        nested_cache_config = getattr(tenant_config, "LLM_CACHE_CONFIG", None)
         proxy_url = (tenant_config.litellm_proxy_url or "").strip()
         api_key = (tenant_config.litellm_api_key or "").strip()
-        model = (tenant_config.semantic_cache_embedding_model or "").strip()
+        model_raw = (
+            getattr(nested_cache_config, "semantic_cache_embedding_model", None)
+            if nested_cache_config is not None
+            else None
+        )
+        if model_raw is None:
+            model_raw = tenant_config.semantic_cache_embedding_model
+        model = (model_raw or "").strip()
         if not proxy_url or not api_key or not model:
             return None
         return proxy_url, api_key, model

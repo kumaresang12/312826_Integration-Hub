@@ -202,3 +202,46 @@ def test_resolve_tenant_cache_settings_falls_back_to_legacy_fields():
 
     assert settings.enabled is False
     assert settings.default_ttl_seconds == 77
+
+
+def test_resolve_tenant_embedding_settings_prefers_nested_config():
+    cache = RedisLlmCacheService()
+    tenant_config = TenantConfig(
+        tenant_id="tenant-c",
+        tenant_name="Tenant C",
+        litellm_proxy_url="http://proxy",
+        litellm_api_key="key",
+        semantic_cache_embedding_model="legacy-model",
+        LLM_CACHE_CONFIG=LlmCacheConfig(
+            semantic_cache_embedding_model="nested-model",
+        ),
+    )
+
+    class _Repo:
+        def get_tenant_config(self, tenant_id: str):
+            return tenant_config
+
+    cache._tenant_config_repo = _Repo()
+    resolved = cache._resolve_tenant_embedding_settings("tenant-c")
+
+    assert resolved == ("http://proxy", "key", "nested-model")
+
+
+def test_resolve_tenant_embedding_settings_falls_back_to_legacy_model():
+    cache = RedisLlmCacheService()
+    tenant_config = TenantConfig(
+        tenant_id="tenant-d",
+        tenant_name="Tenant D",
+        litellm_proxy_url="http://proxy",
+        litellm_api_key="key",
+        semantic_cache_embedding_model="legacy-model",
+    )
+
+    class _Repo:
+        def get_tenant_config(self, tenant_id: str):
+            return tenant_config
+
+    cache._tenant_config_repo = _Repo()
+    resolved = cache._resolve_tenant_embedding_settings("tenant-d")
+
+    assert resolved == ("http://proxy", "key", "legacy-model")
