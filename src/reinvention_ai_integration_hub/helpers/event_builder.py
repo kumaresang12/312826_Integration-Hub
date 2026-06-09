@@ -37,6 +37,17 @@ class StepEventType(str, Enum):
     STEP_INTERRUPTED = "interrupted"
 
 
+class AdaptiveAgentEventType(str, Enum):
+    """Adaptive-agent lifecycle events (create / build / deploy)"""
+
+    CREATE_COMPLETED = "create_completed"
+    CREATE_FAILED = "create_failed"
+    BUILD_COMPLETED = "build_completed"
+    BUILD_FAILED = "build_failed"
+    DEPLOY_COMPLETED = "deploy_completed"
+    DEPLOY_FAILED = "deploy_failed"
+
+
 class TaskType(str, Enum):
     """Task types for stream_end event compatibility"""
 
@@ -143,6 +154,86 @@ class EventBuilder:
             "eventName": "journey_lifecycle",
             "eventStatus": event_type.value,
             "eventMessage": event_type.value.replace("_", " ").title(),
+            "data": {k: v for k, v in data.items() if v is not None},
+        }
+
+        return event
+
+    @staticmethod
+    def create_adaptive_agent_event(
+        event_type: AdaptiveAgentEventType,
+        tenant_id: str,
+        agent_id: str | None = None,
+        agent_name: str | None = None,
+        result: dict[str, Any] | None = None,
+        error: str | None = None,
+        message: str | None = None,
+        transaction_id: str | None = None,
+        product_caller: str | None = None,
+        session_id: str | None = None,
+        **custom_fields,
+    ) -> dict[str, Any]:
+        """
+        Create an adaptive-agent lifecycle event (create / build / deploy).
+
+        Mirrors the journey/step lifecycle event shape so the FE can handle it
+        with the same generic event handler:
+            {
+              "type": "event",
+              "eventName": "adaptive_agent_lifecycle",
+              "eventStatus": "<operation>_<completed|failed>",
+              "eventMessage": "...",
+              "data": { operation, status, agent_id, result, error, metadata }
+            }
+
+        Args:
+            event_type: AdaptiveAgentEventType (e.g. DEPLOY_COMPLETED, BUILD_FAILED)
+            tenant_id: Tenant identifier
+            agent_id: Agent identifier
+            agent_name: Agent display name
+            result: Structured ASL response payload (agent_url, image_name, etc.)
+            error: Error detail (for *_FAILED events)
+            message: Human-readable status message
+            transaction_id: Transaction ID
+            product_caller: Product caller identifier
+            session_id: Session ID
+            **custom_fields: Additional custom fields
+
+        Returns:
+            Adaptive-agent event dictionary
+        """
+        # operation = "create" | "build" | "deploy", outcome = "completed" | "failed"
+        operation, outcome = event_type.value.rsplit("_", 1)
+        status = "success" if outcome == "completed" else "error"
+
+        metadata = (
+            MetadataBuilder(
+                tenant_id=tenant_id,
+                transaction_id=transaction_id,
+                product_caller=product_caller,
+                session_id=session_id,
+                **custom_fields,
+            )
+            .with_fields({"timestamp": time.time()})
+            .build()
+        )
+
+        data: dict[str, Any] = {
+            "operation": operation,
+            "status": status,
+            "agent_id": agent_id,
+            "agent_name": agent_name,
+            "result": result,
+            "error": error,
+            "metadata": metadata,
+        }
+
+        event = {
+            "type": "event",
+            "eventName": "adaptive_agent_lifecycle",
+            "eventStatus": event_type.value,
+            "eventMessage": message
+            or f"Adaptive agent {operation}: {outcome}",
             "data": {k: v for k, v in data.items() if v is not None},
         }
 
@@ -555,3 +646,10 @@ def create_step_event(
 def create_stream_end_event(**kwargs) -> dict[str, Any]:
     """Convenience function for creating stream_end events"""
     return EventBuilder.create_stream_end_event(**kwargs)
+
+
+def create_adaptive_agent_event(
+    event_type: AdaptiveAgentEventType, **kwargs
+) -> dict[str, Any]:
+    """Convenience function for creating adaptive-agent lifecycle events"""
+    return EventBuilder.create_adaptive_agent_event(event_type, **kwargs)

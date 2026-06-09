@@ -33,7 +33,12 @@ from executor.execution_orchestrator import ExecutionOrchestrator
 from executor.temporal import TemporalExecutionStreamHelper
 from fastapi import HTTPException
 from helpers.claude_skill_loader import load_journey_builder_skill, load_ask_mode_skill
-from helpers.event_builder import EventBuilder, TaskResponse, TaskType
+from helpers.event_builder import (
+    AdaptiveAgentEventType,
+    EventBuilder,
+    TaskResponse,
+    TaskType,
+)
 from helpers.metadata_builder import MetadataBuilder
 from helpers.stream_response_builder import StreamResponseBuilder, stream_summarize_thinking
 from helpers.request_activity_log import RequestActivityLog, ActivityCategory
@@ -1112,6 +1117,10 @@ class JourneyBuilderService:
                                 agent_id_key,
                             )
 
+                    _build_agent_id = (build_payload or {}).get("agent_id", "")
+                    build_success = False
+                    build_result: dict | None = None
+                    build_error: str | None = None
                     response_msg = "⚠️ Build failed: agent_folder is required (supply agent_folder or agent_id from the create response)"
                     if build_payload and build_payload.get("agent_folder"):
                         try:
@@ -1131,11 +1140,30 @@ class JourneyBuilderService:
                             logger.info(
                                 "[ADAPTIVE_AGENT] Build successful: image_name=%s", image_name
                             )
+                            build_success = True
+                            build_result = {
+                                "image_name": image_name,
+                                "agent_folder": build_payload.get("agent_folder"),
+                            }
+
+                            # Persist the built image so the deploy step can
+                            # resolve image_name automatically from agent_id.
+                            if _build_agent_id and image_name:
+                                _artifact = self._adaptive_agent_artifacts.setdefault(
+                                    _build_agent_id, {}
+                                )
+                                _artifact["docker_image"] = image_name
+                                logger.info(
+                                    "[ADAPTIVE_AGENT] Stored built image for agent_id '%s': %s",
+                                    _build_agent_id,
+                                    image_name,
+                                )
                         except HTTPException as e:
                             logger.error(
                                 "[ADAPTIVE_AGENT] Build failed via ASL: %s", e.detail
                             )
                             response_msg = f"⚠️ Agent build failed: {e.detail}"
+                            build_error = str(e.detail)
                         except Exception as e:
                             logger.error(
                                 "[ADAPTIVE_AGENT] Unexpected error building agent: %s",
@@ -1143,19 +1171,202 @@ class JourneyBuilderService:
                                 exc_info=True,
                             )
                             response_msg = f"⚠️ Agent build failed: {str(e)}"
+                            build_error = str(e)
 
                     content_event = {"type": "content", "content": response_msg}
                     yield f"data: {json.dumps(content_event)}\n\n"
+
+                    # Structured result event (FE consumes this for status + data)
+                    adaptive_event = EventBuilder.create_adaptive_agent_event(
+                        event_type=(
+                            AdaptiveAgentEventType.BUILD_COMPLETED
+                            if build_success
+                            else AdaptiveAgentEventType.BUILD_FAILED
+                        ),
+                        tenant_id=tenant_id,
+                        transaction_id=transaction_id,
+                        session_id=getattr(request, 'session_id', None),
+                        product_caller=product_caller,
+                        agent_id=_build_agent_id or None,
+                        result=build_result,
+                        error=build_error,
+                        message=response_msg,
+                    )
+                    yield f"data: {json.dumps(adaptive_event)}\n\n"
+
                     end_event = EventBuilder.create_stream_end_event(
                         tenant_id=tenant_id,
                         transaction_id=transaction_id,
                         session_id=getattr(request, 'session_id', None),
                         product_caller=product_caller,
-                        is_task_complete=True,
+                        is_task_complete=build_success,
                         task_name='adaptive_agent_build',
-                        task_response='completed',
+                        task_response='completed' if build_success else 'failed',
                         total_time_ms=100,
-                        total_chunks=1,
+                        total_chunks=2,
+                        total_characters=len(response_msg)
+                    )
+                    yield f"data: {json.dumps(end_event)}\n\n"
+                    yield "data: [DONE]\n\n"
+                    return
+
+                if "ADAPTIVE_AGENT_DEPLOY" in last_user_msg:
+                    logger.info(
+                        "[ADAPTIVE_AGENT] Detected ADAPTIVE_AGENT_DEPLOY command - processing immediately"
+                    )
+                    from services.adaptive_agent_service.a2a_adapter import (
+                        deploy_adaptive_agent_via_asl,
+                    )
+
+                    deploy_payload = None
+                    try:
+                        import json as json_module
+                        json_start = last_user_msg.find("{")
+                        if json_start != -1:
+                            deploy_payload = json_module.loads(last_user_msg[json_start:])
+                            logger.info(
+                                "[ADAPTIVE_AGENT] Parsed deploy payload: %s",
+                                deploy_payload,
+                            )
+                    except Exception as e:
+                        logger.warning(
+                            "[ADAPTIVE_AGENT] Failed to parse deploy payload: %s", e
+                        )
+
+                    # Resolve image_name / agent_port / agent_folder from the artifact
+                    # store (populated at create/build time) when FE only sends agent_id.
+                    if deploy_payload:
+                        agent_id_key = deploy_payload.get("agent_id", "")
+                        stored = self._adaptive_agent_artifacts.get(agent_id_key, {})
+
+                        if not deploy_payload.get("image_name") and stored.get("docker_image"):
+                            deploy_payload["image_name"] = stored["docker_image"]
+                            logger.info(
+                                "[ADAPTIVE_AGENT] Resolved image_name from artifact store: %s",
+                                deploy_payload["image_name"],
+                            )
+                        if not deploy_payload.get("agent_folder") and stored.get("output_folder"):
+                            deploy_payload["agent_folder"] = stored["output_folder"]
+                        # Parse port from the stored agent_url (http://host:port) when absent
+                        if not deploy_payload.get("agent_port") and stored.get("agent_url"):
+                            try:
+                                from urllib.parse import urlparse
+                                _parsed_port = urlparse(stored["agent_url"]).port
+                                if _parsed_port:
+                                    deploy_payload["agent_port"] = _parsed_port
+                                    logger.info(
+                                        "[ADAPTIVE_AGENT] Resolved agent_port from artifact store: %s",
+                                        _parsed_port,
+                                    )
+                            except Exception as e:
+                                logger.warning(
+                                    "[ADAPTIVE_AGENT] Failed to parse port from agent_url: %s", e
+                                )
+
+                    # Validate the minimum required fields before calling ASL.
+                    _deploy_agent_id = (deploy_payload or {}).get("agent_id", "")
+                    deploy_success = False
+                    deploy_result: dict | None = None
+                    deploy_error: str | None = None
+                    response_msg = (
+                        "⚠️ Deploy failed: agent_id, image_name and agent_port are required "
+                        "(supply them directly or create+build the agent first so they can be resolved from agent_id)"
+                    )
+                    if (
+                        deploy_payload
+                        and deploy_payload.get("agent_id")
+                        and deploy_payload.get("image_name")
+                        and deploy_payload.get("agent_port")
+                    ):
+                        try:
+                            logger.info(
+                                "[ADAPTIVE_AGENT] Calling ASL to deploy agent '%s'",
+                                deploy_payload["agent_id"],
+                            )
+                            deploy_response = await deploy_adaptive_agent_via_asl(
+                                agent_id=deploy_payload["agent_id"],
+                                image_name=deploy_payload["image_name"],
+                                agent_port=int(deploy_payload["agent_port"]),
+                                namespace=deploy_payload.get("namespace", "adaptive-agents"),
+                                runtime_secrets=deploy_payload.get("runtime_secrets"),
+                                env_config=deploy_payload.get("env_config"),
+                                agent_folder=deploy_payload.get("agent_folder"),
+                            )
+                            agent_url = deploy_response.get("agent_url", "")
+                            response_msg = (
+                                "✅ Adaptive agent deployed successfully"
+                                + (f" — available at {agent_url}" if agent_url else "")
+                            )
+                            logger.info(
+                                "[ADAPTIVE_AGENT] Deploy successful: deployment=%s service=%s",
+                                deploy_response.get("deployment_name", ""),
+                                deploy_response.get("service_name", ""),
+                            )
+                            deploy_success = True
+                            deploy_result = {
+                                "image_name": deploy_response.get("image_name", ""),
+                                "deployment_name": deploy_response.get("deployment_name", ""),
+                                "service_name": deploy_response.get("service_name", ""),
+                                "namespace": deploy_response.get("namespace", ""),
+                                "agent_url": agent_url,
+                                "registration": deploy_response.get("registration", {}),
+                            }
+
+                            # Persist deployment info for subsequent steps (e.g. test).
+                            _artifact = self._adaptive_agent_artifacts.setdefault(
+                                _deploy_agent_id, {}
+                            )
+                            _artifact["deployment_name"] = deploy_response.get("deployment_name", "")
+                            _artifact["service_name"] = deploy_response.get("service_name", "")
+                            _artifact["namespace"] = deploy_response.get("namespace", "")
+                            if agent_url:
+                                _artifact["agent_url"] = agent_url
+                        except HTTPException as e:
+                            logger.error(
+                                "[ADAPTIVE_AGENT] Deploy failed via ASL: %s", e.detail
+                            )
+                            response_msg = f"⚠️ Agent deploy failed: {e.detail}"
+                            deploy_error = str(e.detail)
+                        except Exception as e:
+                            logger.error(
+                                "[ADAPTIVE_AGENT] Unexpected error deploying agent: %s",
+                                str(e),
+                                exc_info=True,
+                            )
+                            response_msg = f"⚠️ Agent deploy failed: {str(e)}"
+                            deploy_error = str(e)
+
+                    content_event = {"type": "content", "content": response_msg}
+                    yield f"data: {json.dumps(content_event)}\n\n"
+
+                    # Structured result event (FE consumes this for status + data)
+                    adaptive_event = EventBuilder.create_adaptive_agent_event(
+                        event_type=(
+                            AdaptiveAgentEventType.DEPLOY_COMPLETED
+                            if deploy_success
+                            else AdaptiveAgentEventType.DEPLOY_FAILED
+                        ),
+                        tenant_id=tenant_id,
+                        transaction_id=transaction_id,
+                        session_id=getattr(request, 'session_id', None),
+                        product_caller=product_caller,
+                        agent_id=_deploy_agent_id or None,
+                        result=deploy_result,
+                        error=deploy_error,
+                        message=response_msg,
+                    )
+                    yield f"data: {json.dumps(adaptive_event)}\n\n"
+
+                    end_event = EventBuilder.create_stream_end_event(
+                        tenant_id=tenant_id,
+                        transaction_id=transaction_id,
+                        session_id=getattr(request, 'session_id', None),
+                        product_caller=product_caller,
+                        is_task_complete=deploy_success,
+                        task_name='adaptive_agent_deploy',
+                        task_response='completed' if deploy_success else 'failed',
+                        total_time_ms=100,
+                        total_chunks=2,
                         total_characters=len(response_msg)
                     )
                     yield f"data: {json.dumps(end_event)}\n\n"
@@ -1262,7 +1473,23 @@ class JourneyBuilderService:
                         # Emit simple status message (no AgentCard - IH calls ASL directly now)
                         content_event = {"type": "content", "content": response_msg}
                         yield f"data: {json.dumps(content_event)}\n\n"
-                        
+
+                        # Creation is successful only when ASL actually created the agent.
+                        create_success = bool(
+                            result.get("status") == "success" and asl_response
+                        )
+                        create_result = None
+                        create_error = None
+                        if create_success:
+                            create_result = {
+                                "output_folder": asl_response.get("output_folder", ""),
+                                "output_path": asl_response.get("output_path", ""),
+                                "agent_url": asl_response.get("agent_url", ""),
+                                "docker_image": asl_response.get("docker_image", ""),
+                            }
+                        else:
+                            create_error = response_msg
+
                         # Log agent creation details
                         if result.get("status") == "success":
                             logger.info(
@@ -1271,18 +1498,37 @@ class JourneyBuilderService:
                                 result.get("agent_id"),
                                 "success" if asl_response else "skipped/failed",
                             )
-                        
+
+                        # Structured result event (FE consumes this for status + data)
+                        adaptive_event = EventBuilder.create_adaptive_agent_event(
+                            event_type=(
+                                AdaptiveAgentEventType.CREATE_COMPLETED
+                                if create_success
+                                else AdaptiveAgentEventType.CREATE_FAILED
+                            ),
+                            tenant_id=tenant_id,
+                            transaction_id=transaction_id,
+                            session_id=getattr(request, 'session_id', None),
+                            product_caller=product_caller,
+                            agent_id=result.get("agent_id") or None,
+                            agent_name=result.get("agent_name") or None,
+                            result=create_result,
+                            error=create_error,
+                            message=response_msg,
+                        )
+                        yield f"data: {json.dumps(adaptive_event)}\n\n"
+
                         # Stream end event
                         end_event = EventBuilder.create_stream_end_event(
                             tenant_id=tenant_id,
                             transaction_id=transaction_id,
                             session_id=getattr(request, 'session_id', None),
                             product_caller=product_caller,
-                            is_task_complete=True,
+                            is_task_complete=create_success,
                             task_name='adaptive_agent_config',
-                            task_response='completed',
+                            task_response='completed' if create_success else 'failed',
                             total_time_ms=100,
-                            total_chunks=1,  # Only status message, no AgentCard event
+                            total_chunks=2,  # status message + structured result event
                             total_characters=len(response_msg)
                         )
                         yield f"data: {json.dumps(end_event)}\n\n"
