@@ -110,9 +110,7 @@ class TemporalExecutionStreamHelper:
         matching_payload: dict[str, Any],
         execution_id: str | None = None,
         step_selection: dict[str, Any] | None = None,
-        presigned_url: (
-            str | None
-        ) = None,  # accepted for interface parity; not used by Temporal path
+        presigned_urls: list[str] | None = None,  # passed through to Temporal workflow args
     ) -> AsyncIterator[str]:
         """
         Execute a plan via Temporal and stream events as SSE in real-time.
@@ -129,7 +127,7 @@ class TemporalExecutionStreamHelper:
         Args:
             matching_payload: Agent matching result payload
             execution_id: Optional execution ID
-            presigned_url: Optional presigned URL (passed through to Temporal workflow args if set)
+            presigned_urls: Optional list of presigned URLs passed through to Temporal workflow
 
         Yields:
             SSE-formatted event strings

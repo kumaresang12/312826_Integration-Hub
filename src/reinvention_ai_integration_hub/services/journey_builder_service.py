@@ -3984,6 +3984,25 @@ class JourneyBuilderService:
                                 )
 
                                 try:
+                                    request_presigned_urls = getattr(
+                                        request, "presigned_urls", None
+                                    ) or []
+                                    chat_ctx_presigned_urls = ContextBuilderService.extract_chat_context_presigned_urls(
+                                        request.messages
+                                    )
+                                    project_ctx_presigned_urls = ContextBuilderService.extract_project_context_presigned_urls(
+                                        request.messages
+                                    )
+                                    resolved_presigned_urls: list[str] = []
+                                    for url in [*request_presigned_urls, *chat_ctx_presigned_urls, *project_ctx_presigned_urls]:
+                                        if isinstance(url, str) and url and url not in resolved_presigned_urls:
+                                            resolved_presigned_urls.append(url)
+                                    if resolved_presigned_urls:
+                                        logger.info(
+                                            "Execution presigned URL(s) resolved: count=%d, source=%s",
+                                            len(resolved_presigned_urls),
+                                            "request" if request_presigned_urls else "chat_context" if chat_ctx_presigned_urls else "project_context",
+                                        )
                                     async for (
                                         event_str
                                     ) in _exec_client.execute_journey_stream(
@@ -3999,9 +4018,7 @@ class JourneyBuilderService:
                                             if _inline_selection
                                             else None
                                         ),
-                                        presigned_url=getattr(
-                                            request, "presigned_url", None
-                                        ),
+                                        presigned_urls=resolved_presigned_urls or None,
                                         token=_planning_token,
                                     ):
                                         yield event_str
@@ -6241,7 +6258,7 @@ class JourneyBuilderService:
         transaction_id: str | None = None,
         product_caller: str | None = None,
         subject_token: str | None = None,
-        presigned_url: str | None = None,
+        presigned_urls: list[str] | None = None,
     ):
         """
         Stream execution of an already-approved workflow via the Temporal executor.
@@ -6322,7 +6339,7 @@ class JourneyBuilderService:
                     step_ids=(
                         step_selection.get("step_ids") if step_selection else None
                     ),
-                    presigned_url=presigned_url,
+                    presigned_urls=presigned_urls,
                     token=_planning_token,
                 ):
                     yield event_str

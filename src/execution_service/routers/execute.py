@@ -252,14 +252,14 @@ async def execute_journey_stream(
 
     # Build step selection from request
     step_selection: dict[str, Any] | None = None
-    presigned_url: str | None = None
+    presigned_urls: list[str] | None = None
     if request:
         if request.phase_ids or request.step_ids:
             step_selection = {
                 "phases": request.phase_ids or [],
                 "step_ids": request.step_ids or [],
             }
-        presigned_url = request.presigned_url
+        presigned_urls = request.presigned_urls
 
     # Normalize stored payload — PlanNormalizer handles both phases and matches formats
     from execution_service.executor.normalizer import PlanNormalizer
@@ -283,7 +283,7 @@ async def execute_journey_stream(
         journey_id=journey_id,
         plan_dict=plan_dict,
         step_selection=step_selection,
-        presigned_url=presigned_url,
+        presigned_urls=presigned_urls,
     )
 
     # Stream events via SSE polling with proper formatting

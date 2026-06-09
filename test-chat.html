@@ -6499,9 +6499,16 @@
       addTypingIndicator();
 
       try {
+        const presignedUrl = document.getElementById('presigned-url').value.trim();
+        const chatContextPayload = buildChatContextPayload([], presignedUrl);
+        const outboundMessages = applyChatContextToMessages(
+          buildRecentHistory(conversationHistory, 16),
+          chatContextPayload
+        );
+
         const requestBody = {
           chat_id: chatId,
-          messages: buildRecentHistory(conversationHistory, 16),
+          messages: outboundMessages,
           stream: true,
           agentic_mode: false,
           journey_builder_mode: journeyBuilderMode,
@@ -6610,9 +6617,16 @@
       addTypingIndicator();
 
       try {
+        const presignedUrl = document.getElementById('presigned-url').value.trim();
+        const chatContextPayload = buildChatContextPayload([], presignedUrl);
+        const outboundMessages = applyChatContextToMessages(
+          buildRecentHistory(conversationHistory, 16),
+          chatContextPayload
+        );
+
         const requestBody = {
           chat_id: chatId,
-          messages: buildRecentHistory(conversationHistory, 16),
+          messages: outboundMessages,
           stream: true,
           agentic_mode: agenticMode,
           journey_builder_mode: journeyBuilderMode,
@@ -7426,6 +7440,56 @@ ${toolOutput}
       };
     }
 
+    function buildChatContextPayload(documents = [], presignedUrl = '') {
+      const payload = {};
+
+      if (Array.isArray(documents) && documents.length > 0) {
+        payload.documents = documents.map((doc) => ({
+          ingestion_id: doc.ingestion_id,
+          document_name: doc.document_name || null,
+          document_type: doc.document_type || null,
+        }));
+      }
+
+      if (typeof presignedUrl === 'string' && presignedUrl.trim()) {
+        const presignedUrls = presignedUrl
+          .split(/[\n,]/)
+          .map((u) => u.trim())
+          .filter(Boolean);
+        if (presignedUrls.length > 0) {
+          payload.presigned_urls = presignedUrls;
+        }
+      }
+
+      return Object.keys(payload).length > 0 ? payload : null;
+    }
+
+    function applyChatContextToMessages(messages, chatContextPayload) {
+      if (!chatContextPayload || !Array.isArray(messages) || messages.length === 0) {
+        return messages;
+      }
+
+      const CHAT_CONTEXT_BLOCK_RE =
+        /<!--\s*CHAT_CONTEXT\s*-->[\s\S]*?<!--\s*CHAT_CONTEXT_END\s*-->/g;
+
+      const outbound = messages.map((msg) => ({ ...msg }));
+
+      for (let i = outbound.length - 1; i >= 0; i -= 1) {
+        const msg = outbound[i];
+        if (msg.role !== 'user' || typeof msg.content !== 'string') {
+          continue;
+        }
+
+        const cleanContent = msg.content.replace(CHAT_CONTEXT_BLOCK_RE, '').trim();
+        const chatContextBlock =
+          `<!-- CHAT_CONTEXT -->\n${JSON.stringify(chatContextPayload)}\n<!-- CHAT_CONTEXT_END -->`;
+        msg.content = `${cleanContent}\n\n${chatContextBlock}`.trim();
+        return outbound;
+      }
+
+      return outbound;
+    }
+
     async function sendMessage(silentMessage = null) {
       const message = silentMessage !== null ? silentMessage : messageInput.value.trim();
       if (!message) return;
@@ -7484,11 +7548,21 @@ ${toolOutput}
       log(`Sending ${conversationHistory.length} messages (full history)`, 'event');
 
       try {
+        const presignedUrl = document.getElementById('presigned-url').value.trim();
+        const chatContextPayload = buildChatContextPayload(
+          pendingDocuments,
+          presignedUrl
+        );
+        const outboundMessages = applyChatContextToMessages(
+          conversationHistory,
+          chatContextPayload
+        );
+
         // ✅ Build request body with optional documents
         const requestBody = {
           chat_id: chatId,
           // ✅ Send ENTIRE conversation history, not just current message!
-          messages: conversationHistory,
+          messages: outboundMessages,
           stream: true,
           workflow_id: window.currentExecutionWorkflowId || window.currentPlanningWorkflowId || undefined,
         };
@@ -7528,16 +7602,14 @@ ${toolOutput}
           updatePendingDocsCount();
         }
 
-        // ✅ Include presigned URL if provided
-        const presignedUrl = document.getElementById('presigned-url').value.trim();
+        // ✅ Presigned URLs are forwarded via CHAT_CONTEXT block only
         if (presignedUrl) {
-          requestBody.presigned_url = presignedUrl;
-          log(
-            `🔗 Including presigned URL in request: ${presignedUrl.substring(0, 50)}...`,
-            'event'
-          );
-          console.log('🔗 Presigned URL:', presignedUrl);
           updatePresignedUrlStatus(true);
+        }
+
+        if (chatContextPayload) {
+          log('🧩 Including CHAT_CONTEXT block in request messages', 'event');
+          console.log('🧩 CHAT_CONTEXT payload:', chatContextPayload);
         }
 
         const response = await fetch(endpoint, {

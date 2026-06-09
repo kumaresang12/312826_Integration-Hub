@@ -124,11 +124,14 @@ class StepExecutor:
 
         # Log presigned data availability
         if presigned_data:
+            _single = presigned_data.get("presigned_data", presigned_data)
+            _list = presigned_data.get("presigned_data_list") if isinstance(presigned_data, dict) else None
             logger.info(
                 f"Execution has presigned data available: "
-                f"filename={presigned_data.get('filename')}, "
-                f"type={presigned_data.get('content_type')}, "
-                f"size={len(presigned_data.get('content', b''))} bytes"
+                f"filename={_single.get('filename') if isinstance(_single, dict) else 'n/a'}, "
+                f"type={_single.get('content_type') if isinstance(_single, dict) else 'n/a'}, "
+                f"size={len(_single.get('content', b'')) if isinstance(_single, dict) else 0} bytes, "
+                f"files={len(_list) if isinstance(_list, list) else 1}"
             )
 
         # Emit execution start event
@@ -204,12 +207,18 @@ class StepExecutor:
 
                 # Add presigned data to context metadata if available
                 if presigned_data:
-                    context.metadata["presigned_data"] = presigned_data
-                    content_size = len(presigned_data.get("content", b""))
+                    _single = presigned_data.get("presigned_data", presigned_data)
+                    _list = presigned_data.get("presigned_data_list") if isinstance(presigned_data, dict) else None
+                    if isinstance(_single, dict):
+                        context.metadata["presigned_data"] = _single
+                    if isinstance(_list, list) and _list:
+                        context.metadata["presigned_data_list"] = _list
+                    content_size = len(_single.get("content", b"")) if isinstance(_single, dict) else 0
                     logger.info(
                         f"Added presigned data to step context ({content_size} bytes, "
-                        f"type: {presigned_data.get('content_type')}, "
-                        f"filename: {presigned_data.get('filename')})"
+                        f"type: {_single.get('content_type') if isinstance(_single, dict) else 'n/a'}, "
+                        f"filename: {_single.get('filename') if isinstance(_single, dict) else 'n/a'}, "
+                        f"files: {len(_list) if isinstance(_list, list) else 1})"
                     )
 
                 # Pass the HITL queue into context so the activity can pause and wait
