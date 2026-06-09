@@ -23,7 +23,7 @@
     ],
     "allowed_models": [
       "bedrock-claude-haiku-4-5",
-      "bedrock-claude-sonnet-3-7",
+      "bedrock-claude-sonnet-4-6",
       "bedrock-claude-sonnet-4-5",
       "auto"
     ]
