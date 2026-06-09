@@ -1209,81 +1209,45 @@ def _preload_libmagic() -> None:
     )
 
 
-def _apply_kuzu_single_thread_patch() -> None:
-    """Force Kuzu graph database to single-threaded mode for EFS/NFS compatibility.
+def _mount_code_wrapper_endpoints(app: Any) -> None:
+    """Mount the structural code-graph wrapper router onto the cognee app.
 
-    Why the patch?
-    ==============
+    Enterprise-Memory (and any sibling) stays SDK-free: it clones +
+    tree-sitter-parses repos itself and POSTs node/edge JSON to
+    ``/api/v1/code/datapoints``, which this process turns into cognee
+    ``DataPoint``s via ``add_data_points``. The wrapper lives in the
+    ``upstream_ext`` package next to this launcher (this script's
+    directory is on ``sys.path`` when run directly), so it can import the
+    cognee SDK from the active venv.
 
-    Cognee uses Kuzu as its graph store. When ``kuzu.Database(path)`` is
-    constructed, Kuzu:
-      1. Acquires an exclusive ``flock()`` lock on the DB directory.
-      2. Spawns ``num_threads`` internal worker threads, each opening its
-         own read handle — each of which attempts another lock acquisition.
-
-    On EFS (NFS v4.1), advisory ``flock()`` calls are serialised over the
-    network via the NFS lock manager. Under concurrent lock requests from
-    multiple threads this manifests as:
-
-        IO exception: Could not set lock on file :
-        /mnt/efs/.../databases/cognee_graph_<dataset>
-
-    Setting ``num_threads=1`` collapses all internal Kuzu workers to a
-    single thread — exactly ONE lock acquisition per Database open —
-    which EFS handles without contention.
-
-    NOTE: If you are running MULTIPLE ECS tasks pointing at the SAME
-    EFS path, single-threading alone is NOT sufficient — Kuzu does not
-    support multi-process concurrent writes. Each task must use a
-    DISTINCT ``SYSTEM_ROOT_DIRECTORY`` path on EFS, or you must run a
-    single writer task only.
-
-    Removing the patch in the future
-    =================================
-    Once cognee exposes a ``KUZU_NUM_THREADS`` config knob that it
-    passes to ``kuzu.Database()``, set that env var and delete this
-    function.
+    A mount failure is logged but NON-fatal — the core cognee endpoints
+    still serve, and the operator sees exactly why the code endpoints are
+    missing.
     """
     try:
-        import kuzu  # type: ignore
-    except ImportError:
+        from upstream_ext.code_router import router as _code_router
+    except Exception as exc:  # noqa: BLE001
         print(
-            "[run_upstream_cognee] kuzu not importable — skipping "
-            "single-thread patch",
-            file=sys.stderr,
-        )
-        return
-
-    if getattr(kuzu.Database.__init__, "_single_thread_patched", False):
-        return
-
-    _original_kuzu_init = kuzu.Database.__init__
-    _num_threads = int(os.getenv("KUZU_NUM_THREADS", "1"))
-
-    def _patched_kuzu_init(self: Any, *args: Any, **kwargs: Any) -> None:
-        # Override whatever num_threads cognee passes (or the default).
-        kwargs["num_threads"] = _num_threads
-        # Disable compression: EFS does its own block-level compression;
-        # Kuzu's page-level compression adds CPU overhead for no gain and
-        # can trigger additional write-lock paths on NFS.
-        kwargs.setdefault("enable_compression", False)
-        print(
-            f"[run_upstream_cognee] Kuzu Database.__init__ called with "
-            f"num_threads={_num_threads}, enable_compression=False "
-            f"(EFS/NFS compatibility)",
+            "[run_upstream_cognee] WARNING: could not mount code wrapper "
+            f"endpoints ({type(exc).__name__}: {exc}). /api/v1/code/* will "
+            "be unavailable; structural code-graph ingestion is disabled.",
             flush=True,
         )
-        _original_kuzu_init(self, *args, **kwargs)
-
-    _patched_kuzu_init._single_thread_patched = True  # type: ignore[attr-defined]
-    kuzu.Database.__init__ = _patched_kuzu_init  # type: ignore[method-assign]
+        return
+    app.include_router(_code_router)
     print(
-        f"[run_upstream_cognee] installed Kuzu single-thread patch "
-        f"(num_threads={_num_threads}, enable_compression=False)"
+        "[run_upstream_cognee] mounted structural code-graph wrapper at "
+        "/api/v1/code/* (add_data_points + summarize_code over HTTP)",
+        flush=True,
     )
 
 
 def main() -> None:
+    # Order matters: .env first → os.environ correct → storage paths
+    # resolve to the configured locations, not the defaults. Alembic
+    # patch must be applied before `cognee.api.client` runs migrations.
+    # FastAPI lifespan wrapper must be applied before FastAPI() runs
+    # (i.e. before cognee.api.client imports).
     _force_unbuffered_stdout()
     _load_upstream_env()
     _ensure_storage_directories()
@@ -1291,15 +1255,32 @@ def main() -> None:
     _apply_lifespan_tracing_patch()
     _apply_alembic_acl_migration_patch()
     _apply_sqlite_concurrency_patch()
-    # ── NEW: must run before cognee imports kuzu ──────────────────────
-    _apply_kuzu_single_thread_patch()
-    # ─────────────────────────────────────────────────────────────────
     _apply_litellm_dimensions_patch()
+    # Must run AFTER the dimensions-strip patch so it chains on top of it.
     _apply_cohere_embedding_truncation_patch()
 
+    # Uvicorn 0.47.0 on Python 3.14.3 has a confirmed-broken ASGI
+    # lifespan handler — the lifespan reaches ``yield`` (verified by
+    # tracing) but uvicorn never fires its
+    # ``Application startup complete`` callback, so the port is never
+    # bound. The bypass below runs the lifespan in our own event loop
+    # and tells uvicorn ``lifespan="off"`` to skip its broken code path.
     import cognee.api.client as _cognee_api  # type: ignore[import-not-found]
     _apply_uvicorn_lifespan_bypass_patch()
 
+    # Mount EM's structural code-graph wrapper endpoints onto the cognee
+    # app. ``app`` is fully built here and the lifespan has NOT run yet
+    # (it runs inside the patched start_api_server), so include_router is
+    # safe. This is the single place the structural code path touches the
+    # cognee SDK; siblings reach it over plain HTTP.
+    _mount_code_wrapper_endpoints(_cognee_api.app)
+
+    # IMPORTANT: do NOT use runpy.run_module here. ``runpy.run_module(
+    # "cognee.api.client", run_name="__main__")`` re-executes the
+    # module in a fresh namespace, which redefines ``start_api_server``
+    # locally and ignores our patched version in
+    # ``sys.modules['cognee.api.client']``. Instead call the patched
+    # function directly — it carries the lifespan bypass.
     host = os.getenv("HTTP_API_HOST", "0.0.0.0")
     port = int(os.getenv("HTTP_API_PORT", "8091"))
     _cognee_api.start_api_server(host=host, port=port)

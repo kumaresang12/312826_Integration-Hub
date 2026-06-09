@@ -12,12 +12,13 @@ RUN pip install --no-cache-dir --upgrade pip && \
       "cognee[postgres-binary]==1.1.0" \
       litellm \
       python-dotenv \
-      "unstructured[xlsx]" \
+      "unstructured[docx,xlsx,pptx]" \
       openpyxl
 
 RUN pip install --no-cache-dir cognee  pandas xlrd pyxlsb "unstructured[docx,xlsx,pptx]"
 
 COPY Cognee-Service/run_upstream_cognee.py /app/Cognee-Service/run_upstream_cognee.py
+COPY Cognee-Service/upstream_ext /app/Cognee-Service/upstream_ext
 COPY cognee-upstream /app/cognee-upstream
 
 WORKDIR /app/cognee-upstream
