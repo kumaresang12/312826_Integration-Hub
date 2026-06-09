@@ -328,7 +328,6 @@ class JourneyExecutionWorkflow:
                         )
                     else:
                         self._steps_failed += 1
-                        self._abort_flag = True
                         self._emit_event(
                             StepEvent(
                                 type=StepEventType.STEP_FAILED,
@@ -353,7 +352,6 @@ class JourneyExecutionWorkflow:
                         clean_error = str(inner) if inner is not None else str(cause)
 
                     self._steps_failed += 1
-                    self._abort_flag = True
                     error_result = StepResult(
                         step_id=step_id,
                         status=ExecutionStatus.FAILED,
