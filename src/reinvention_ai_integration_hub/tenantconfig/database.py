@@ -53,6 +53,9 @@ class TenantConfigTable(Base):
     tenant_name = Column(String, nullable=False)
     litellm_proxy_url = Column(String, nullable=False)
     litellm_api_key = Column(String, nullable=True)
+    llm_cache_config = Column(
+        JSONB, nullable=True
+    )  # Single JSON object for LLM cache settings
     mcp_server_urls = Column(String, nullable=False)  # Comma-separated URLs
     mcp_allowed_tools = Column(
         String, nullable=True

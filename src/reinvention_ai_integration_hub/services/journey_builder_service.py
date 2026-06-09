@@ -3478,34 +3478,47 @@ class JourneyBuilderService:
                     except Exception as _appr_lookup_err:
                         # Surface HTTP errors so approval intent is not silently skipped.
                         _appr_is_http = False
+                        _appr_status_code = None
                         try:
                             import httpx as _httpx
 
                             _appr_is_http = isinstance(
                                 _appr_lookup_err, _httpx.HTTPStatusError
                             )
+                            if _appr_is_http and getattr(_appr_lookup_err, "response", None) is not None:
+                                _appr_status_code = _appr_lookup_err.response.status_code
                         except Exception:
                             pass
                         if _appr_is_http:
-                            logger.error(
-                                "[PLANNING] Workflow state lookup failed for %s: %s",
-                                _approval_wf_id,
-                                _appr_lookup_err,
-                                exc_info=True,
-                            )
-                            _appr_detail = getattr(
-                                getattr(_appr_lookup_err, "response", None),
-                                "text",
-                                str(_appr_lookup_err),
-                            )
-                            err_msg = (
-                                f"Unable to check workflow state: {_appr_detail}. "
-                                "Please try again."
-                            )
-                            yield f"data: {json.dumps({'type': 'content', 'content': err_msg})}\n\n"
-                            yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=False, task_name='planning', task_response='error', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(err_msg)))}\n\n"
-                            yield "data: [DONE]\n\n"
-                            return
+                            if _appr_status_code == 404:
+                                # Stale/missing workflow id in conversation context; continue as a normal prompt.
+                                logger.info(
+                                    "[PLANNING] Approval workflow missing (404) for %s; skipping approval gate and continuing.",
+                                    _approval_wf_id,
+                                )
+                                _approval_wf_id = None
+                                _approval_wf_state = None
+                                pass
+                            else:
+                                logger.error(
+                                    "[PLANNING] Workflow state lookup failed for %s: %s",
+                                    _approval_wf_id,
+                                    _appr_lookup_err,
+                                    exc_info=True,
+                                )
+                                _appr_detail = getattr(
+                                    getattr(_appr_lookup_err, "response", None),
+                                    "text",
+                                    str(_appr_lookup_err),
+                                )
+                                err_msg = (
+                                    f"Unable to check workflow state: {_appr_detail}. "
+                                    "Please try again."
+                                )
+                                yield f"data: {json.dumps({'type': 'content', 'content': err_msg})}\n\n"
+                                yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=False, task_name='planning', task_response='error', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(err_msg)))}\n\n"
+                                yield "data: [DONE]\n\n"
+                                return
                         # Non-HTTP (WorkflowNotFoundError, etc.) — safe to skip
                         logger.debug(
                             "[PLANNING] Approval state lookup skipped for %s: %s",
