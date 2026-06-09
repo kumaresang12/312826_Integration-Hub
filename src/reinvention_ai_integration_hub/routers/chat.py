@@ -32,17 +32,9 @@ def _semantic_cache_gate(
     tenant_id: str,
     request: ChatCompletionRequest,
 ) -> tuple[bool, str]:
-    """Allow semantic cache only for first prompt in journey mode sessions."""
+    """Allow semantic cache for first prompt sessions, except ask mode."""
     if getattr(request, "ask_mode", False):
-        return False, "semantic-journey-mode-only"
-    if getattr(request, "itsm_mode", False):
-        return False, "semantic-journey-mode-only"
-    if getattr(request, "workflow_ask_mode", False):
-        return False, "semantic-journey-mode-only"
-
-    mode = str(getattr(request, "journey_builder_mode", "") or "").strip().lower()
-    if mode not in {"conversational", "form"}:
-        return False, "semantic-journey-mode-only"
+        return False, "semantic-ask-mode-only"
 
     if getattr(request, "workflow_journey_id", None) or getattr(request, "workflow_id", None):
         return False, "semantic-first-prompt-only"
@@ -117,11 +109,6 @@ async def chat_completions(
     trace_id: str | None = Header(
         None, alias="trace-id", description="Trace ID for distributed tracing"
     ),
-    x_cache_bypass: bool = Header(
-        False,
-        alias="x-cache-bypass",
-        description="When true, bypasses Redis cache lookup and write",
-    ),
 ):
     """Create chat completion with MCP backend."""
     request_started = time.perf_counter()
@@ -141,7 +128,7 @@ async def chat_completions(
             cache_request,
         )
 
-        if not x_cache_bypass and semantic_cache_allowed:
+        if semantic_cache_allowed:
             if hasattr(_llm_cache_service, "get_semantic_completion"):
                 try:
                     semantic_response, semantic_score = (
@@ -175,35 +162,30 @@ async def chat_completions(
             trace_id=trace_id,
         )
 
-        if x_cache_bypass:
-            response.headers["X-Cache"] = "BYPASS"
+        if semantic_cache_allowed and hasattr(_llm_cache_service, "store_semantic_completion"):
+            try:
+                _ = await _llm_cache_service.store_semantic_completion(
+                    tenant_id=tenant_id,
+                    request=cache_request,
+                    response=completion_response,
+                    variant="completion",
+                )
+            except Exception as exc:
+                logger.warning(
+                    "[LLM_CACHE] store_semantic_completion failed tenant=%s error=%s",
+                    tenant_id,
+                    exc,
+                )
+        if semantic_cache_allowed:
+            response.headers["X-Cache"] = "MISS"
+            response.headers["X-Cache-Match"] = "semantic"
             response.headers["X-Cache-Similarity"] = "0.0000"
-            response.headers["X-Cache-Bypass-Time-Ms"] = _ms_since(request_started)
+            response.headers["X-Cache-Miss-Time-Ms"] = _ms_since(request_started)
         else:
-            if semantic_cache_allowed and hasattr(_llm_cache_service, "store_semantic_completion"):
-                try:
-                    _ = await _llm_cache_service.store_semantic_completion(
-                        tenant_id=tenant_id,
-                        request=cache_request,
-                        response=completion_response,
-                        variant="completion",
-                    )
-                except Exception as exc:
-                    logger.warning(
-                        "[LLM_CACHE] store_semantic_completion failed tenant=%s error=%s",
-                        tenant_id,
-                        exc,
-                    )
-            if semantic_cache_allowed:
-                response.headers["X-Cache"] = "MISS"
-                response.headers["X-Cache-Match"] = "semantic"
-                response.headers["X-Cache-Similarity"] = "0.0000"
-                response.headers["X-Cache-Miss-Time-Ms"] = _ms_since(request_started)
-            else:
-                response.headers["X-Cache"] = "SKIP"
-                response.headers["X-Cache-Match"] = semantic_skip_reason
-                response.headers["X-Cache-Similarity"] = "0.0000"
-                response.headers["X-Cache-Skip-Time-Ms"] = _ms_since(request_started)
+            response.headers["X-Cache"] = "SKIP"
+            response.headers["X-Cache-Match"] = semantic_skip_reason
+            response.headers["X-Cache-Similarity"] = "0.0000"
+            response.headers["X-Cache-Skip-Time-Ms"] = _ms_since(request_started)
 
         return completion_response
 
@@ -228,11 +210,6 @@ async def chat_completions_stream(
     trace_id: str | None = Header(
         None, alias="trace-id", description="Trace ID for distributed tracing"
     ),
-    x_cache_bypass: bool = Header(
-        False,
-        alias="x-cache-bypass",
-        description="When true, bypasses Redis cache lookup and write",
-    ),
 ):
     """Create streaming chat completion with MCP backend (Server-Sent Events)."""
     request_started = time.perf_counter()
@@ -252,7 +229,7 @@ async def chat_completions_stream(
             cache_request,
         )
 
-        if not x_cache_bypass and semantic_cache_allowed:
+        if semantic_cache_allowed:
             if hasattr(_llm_cache_service, "get_semantic_stream"):
                 try:
                     semantic_sse, semantic_score = await _llm_cache_service.get_semantic_stream(
@@ -292,7 +269,7 @@ async def chat_completions_stream(
             trace_id=trace_id,
         )
         stream: AsyncIterator[str] = source_stream
-        if not x_cache_bypass and semantic_cache_allowed:
+        if semantic_cache_allowed:
             stream = _capture_stream_and_cache(
                 source_stream,
                 tenant_id,
@@ -303,19 +280,16 @@ async def chat_completions_stream(
             "Cache-Control": "no-cache",
             "Connection": "keep-alive",
             "X-Accel-Buffering": "no",
-            "X-Cache": "BYPASS" if x_cache_bypass else "MISS",
+            "X-Cache": "MISS",
             "X-Cache-Similarity": "0.0000",
         }
-        if x_cache_bypass:
-            stream_headers["X-Cache-Bypass-Time-Ms"] = _ms_since(request_started)
+        if semantic_cache_allowed:
+            stream_headers["X-Cache-Match"] = "semantic"
+            stream_headers["X-Cache-Miss-Time-Ms"] = _ms_since(request_started)
         else:
-            if semantic_cache_allowed:
-                stream_headers["X-Cache-Match"] = "semantic"
-                stream_headers["X-Cache-Miss-Time-Ms"] = _ms_since(request_started)
-            else:
-                stream_headers["X-Cache"] = "SKIP"
-                stream_headers["X-Cache-Match"] = semantic_skip_reason
-                stream_headers["X-Cache-Skip-Time-Ms"] = _ms_since(request_started)
+            stream_headers["X-Cache"] = "SKIP"
+            stream_headers["X-Cache-Match"] = semantic_skip_reason
+            stream_headers["X-Cache-Skip-Time-Ms"] = _ms_since(request_started)
 
         return StreamingResponse(
             stream,

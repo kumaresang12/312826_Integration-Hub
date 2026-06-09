@@ -6,7 +6,6 @@
     "litellm_api_key": "sk-$lQNxQ2Mnf(s*{]kW5kAX2s0+{uZXd&>",
     "LLM_CACHE_CONFIG": {
       "semantic_cache_embedding_model": "cohere.embed-multilingual-v3",
-      "LOG_LEVEL": "DEBUG",
       "LLM_CACHE_ENABLED": true,
       "LLM_SEMANTIC_CACHE_ENABLED": true,
       "LLM_SEMANTIC_CACHE_INDEX": "llmcache",
