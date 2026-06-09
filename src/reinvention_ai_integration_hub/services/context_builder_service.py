@@ -1413,6 +1413,81 @@ class ContextBuilderService:
         return None
 
     @staticmethod
+    def extract_project_context_presigned_urls(messages: list[ChatMessage]) -> list[str]:
+        """Extract valid presigned URLs from ``<!-- PROJECT_CONTEXT -->`` blocks.
+
+        Supported JSON keys (top-level):
+        - ``presigned_urls`` (array)
+        - ``presignedUrls`` (array)
+        - ``presigned_url`` (single, treated as one-element array)
+
+        Returns de-duplicated URLs in message order, preserving first appearance.
+        """
+
+        def _is_valid_url(value: str) -> bool:
+            try:
+                parsed = urlparse(value)
+                return bool(parsed.scheme and parsed.netloc)
+            except Exception:
+                return False
+
+        urls: list[str] = []
+        seen: set[str] = set()
+        singular_url_keys = (
+            "presigned_url",
+            "presignedUrl",
+        )
+        array_url_keys = ("presigned_urls", "presignedUrls")
+
+        for msg in messages:
+            if msg.role != "user":
+                continue
+            content = msg.text_content
+            if not content:
+                continue
+
+            match = ContextBuilderService._PROJECT_CONTEXT_RE.search(content)
+            if not match:
+                continue
+
+            try:
+                data = json.loads(match.group(1))
+            except (json.JSONDecodeError, Exception):
+                continue
+
+            if not isinstance(data, dict):
+                continue
+
+            for key in array_url_keys:
+                candidates = data.get(key)
+                if not isinstance(candidates, list):
+                    continue
+                for candidate in candidates:
+                    if not isinstance(candidate, str):
+                        continue
+                    normalized = candidate.strip()
+                    if normalized and _is_valid_url(normalized) and normalized not in seen:
+                        seen.add(normalized)
+                        urls.append(normalized)
+
+            for key in singular_url_keys:
+                candidate = data.get(key)
+                if not isinstance(candidate, str):
+                    continue
+                normalized = candidate.strip()
+                if normalized and _is_valid_url(normalized) and normalized not in seen:
+                    seen.add(normalized)
+                    urls.append(normalized)
+
+        if urls:
+            logger.info(
+                "[PROJECT_CONTEXT] Presigned URL(s) detected in project context: count=%d",
+                len(urls),
+            )
+
+        return urls
+
+    @staticmethod
     def clean_project_context_from_content(content: str) -> str:
         """Strip ``<!-- PROJECT_CONTEXT -->`` block and ``<!-- USER_PROMPT_START -->``
         marker from a message's content, leaving only the user's actual prompt.

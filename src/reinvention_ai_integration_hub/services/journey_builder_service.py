@@ -3977,15 +3977,18 @@ class JourneyBuilderService:
                                     chat_ctx_presigned_urls = ContextBuilderService.extract_chat_context_presigned_urls(
                                         request.messages
                                     )
+                                    project_ctx_presigned_urls = ContextBuilderService.extract_project_context_presigned_urls(
+                                        request.messages
+                                    )
                                     resolved_presigned_urls: list[str] = []
-                                    for url in [*request_presigned_urls, *chat_ctx_presigned_urls]:
+                                    for url in [*request_presigned_urls, *chat_ctx_presigned_urls, *project_ctx_presigned_urls]:
                                         if isinstance(url, str) and url and url not in resolved_presigned_urls:
                                             resolved_presigned_urls.append(url)
                                     if resolved_presigned_urls:
                                         logger.info(
                                             "Execution presigned URL(s) resolved: count=%d, source=%s",
                                             len(resolved_presigned_urls),
-                                            "request" if request_presigned_urls else "chat_context",
+                                            "request" if request_presigned_urls else "chat_context" if chat_ctx_presigned_urls else "project_context",
                                         )
                                     async for (
                                         event_str
