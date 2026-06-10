@@ -319,8 +319,8 @@ def load_sample_data(config, load_samples=True):
                 """,
                     {
                         **tenant,
-                        "llm_cache_config": psycopg2.extras.Json(tenant.get("LLM_CACHE_CONFIG"))
-                        if tenant.get("LLM_CACHE_CONFIG") is not None
+                        "llm_cache_config": psycopg2.extras.Json(tenant.get("llm_cache_config"))
+                        if tenant.get("llm_cache_config") is not None
                         else None,
                         "mcp_server_urls": json.dumps(tenant["mcp_server_urls"]),
                         "enable_secondary_agents": tenant.get(

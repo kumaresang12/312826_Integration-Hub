@@ -689,7 +689,7 @@ class RedisLlmCacheService:
         if tenant_config is None:
             return settings
 
-        nested_cache_config = getattr(tenant_config, "LLM_CACHE_CONFIG", None)
+        nested_cache_config = getattr(tenant_config, "llm_cache_config", None)
 
         def _get_cache_value(field_name: str) -> Any:
             nested_value = getattr(nested_cache_config, field_name, None) if nested_cache_config is not None else None
@@ -814,7 +814,7 @@ class RedisLlmCacheService:
         if tenant_config is None:
             return None
 
-        nested_cache_config = getattr(tenant_config, "LLM_CACHE_CONFIG", None)
+        nested_cache_config = getattr(tenant_config, "llm_cache_config", None)
         proxy_url = (tenant_config.litellm_proxy_url or "").strip()
         api_key = (tenant_config.litellm_api_key or "").strip()
         model_raw = (

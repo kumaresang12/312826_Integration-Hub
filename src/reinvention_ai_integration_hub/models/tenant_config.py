@@ -136,7 +136,7 @@ class TenantConfig(BaseModel):
         default=None,
         description="Optional tenant override for semantic cache embedding model",
     )
-    LLM_CACHE_CONFIG: Optional[LlmCacheConfig] = Field(
+    llm_cache_config: Optional[LlmCacheConfig] = Field(
         default=None,
         description="Single nested object for all LLM cache settings",
     )

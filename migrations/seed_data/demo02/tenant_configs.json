@@ -4,7 +4,7 @@
     "tenant_name": "Integration Hub Tenant 1",
     "litellm_proxy_url": "TODO_DEMO02_LITELLM_PROXY_URL",
     "litellm_api_key": "TODO_DEMO02_LITELLM_API_KEY",
-    "LLM_CACHE_CONFIG": {
+    "llm_cache_config": {
       "semantic_cache_embedding_model": "cohere.embed-multilingual-v3",
       "LLM_CACHE_ENABLED": true,
       "LLM_SEMANTIC_CACHE_ENABLED": true,
