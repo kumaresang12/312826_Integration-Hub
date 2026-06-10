@@ -86,7 +86,7 @@ class AWSRDSPostgresAdapter(DatabaseAdapter):
                 tenant_name=tenant_record.tenant_name,
                 litellm_proxy_url=tenant_record.litellm_proxy_url,
                 litellm_api_key=tenant_record.litellm_api_key,
-                LLM_CACHE_CONFIG=llm_cache_config,
+                llm_cache_config=llm_cache_config,
                 mcp_server_urls=mcp_server_urls,
                 mcp_allowed_tools=mcp_allowed_tools,
                 enable_fallback_agent=getattr(tenant_record, 'enable_fallback_agent', True),
@@ -128,8 +128,8 @@ class AWSRDSPostgresAdapter(DatabaseAdapter):
                 litellm_proxy_url=tenant_config.litellm_proxy_url,
                 litellm_api_key=tenant_config.litellm_api_key,
                 llm_cache_config=(
-                    tenant_config.LLM_CACHE_CONFIG.model_dump(exclude_none=True)
-                    if tenant_config.LLM_CACHE_CONFIG is not None
+                    tenant_config.llm_cache_config.model_dump(exclude_none=True)
+                    if tenant_config.llm_cache_config is not None
                     else None
                 ),
                 mcp_server_urls=mcp_server_urls_str,
@@ -179,8 +179,8 @@ class AWSRDSPostgresAdapter(DatabaseAdapter):
             tenant_record.litellm_proxy_url = tenant_config.litellm_proxy_url
             tenant_record.litellm_api_key = tenant_config.litellm_api_key
             tenant_record.llm_cache_config = (
-                tenant_config.LLM_CACHE_CONFIG.model_dump(exclude_none=True)
-                if tenant_config.LLM_CACHE_CONFIG is not None
+                tenant_config.llm_cache_config.model_dump(exclude_none=True)
+                if tenant_config.llm_cache_config is not None
                 else None
             )
             tenant_record.mcp_server_urls = ",".join(tenant_config.mcp_server_urls)
