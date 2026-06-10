@@ -19,16 +19,20 @@ A lightweight, self-contained service that lets users **create collections** (da
 ┌───────────────────────▼────────────────────────┐
 │  Upstream Cognee (:8091)                         │
 │  /add  /cognify  /improve  /datasets             │
-│  /visualize  /auth/*                             │
+│  /visualize  /auth/*  /search                     │
 │  /code/datapoints  ← structural-graph wrapper    │
+│  /code/impact  /code/fix-plan  ← retrieval wrap   │
 └──────────────────────────────────────────────────┘
 ```
 
-The upstream `/api/v1/code/datapoints` route is a thin **wrapper** that the
+The upstream `/api/v1/code/*` routes are thin **wrappers** that the
 upstream launcher (`Cognee-Service/run_upstream_cognee.py`) mounts onto the
-cognee app via `upstream_ext/code_router.py`. It is the **only** place the
-structural code-graph touches the cognee SDK — siblings reach it over plain
-HTTP, so EM stays SDK-free.
+cognee app via `upstream_ext/code_router.py`. They are the **only** place the
+structural code-graph + code-retrieval logic touches the cognee SDK —
+siblings reach them over plain HTTP, so EM stays SDK-free. `/code/datapoints`
+writes the structural graph; `/code/impact` + `/code/fix-plan` read it
+(`upstream_ext/impact_analyzer.py` + `fix_planner.py`). Knowledge search
+proxies straight to the native cognee `/api/v1/search`.
 
 ## Why this exists
 
@@ -64,6 +68,8 @@ Cognee-Enterprise-Memory/
 │       ├── collections.py      # create/read/delete + upload + cognify + graph
 │       ├── repos.py            # /repos — clone → upload source as TEXT (semantic)
 │       ├── codify.py           # /codify — clone → tree-sitter → structural graph
+│       ├── search.py           # /search — knowledge/document retrieval (proxy)
+│       ├── code_search.py      # /impact + /fix-plan — code-graph retrieval (proxy)
 │       └── traces.py           # read-only trace inspection
 └── ui/
     └── index.html              # single-file three-tab UI (Collections / Graph / Traces)
@@ -92,6 +98,9 @@ Collections are addressed by their **public id** (`EM-DS-NNNNNN`), returned as `
 | `POST`   | `/api/v1/collections/{id}/codify`                     | **ingest repo as structural graph** — clone → tree-sitter → `/code/datapoints` (`202`) |
 | `GET`    | `/api/v1/collections/{id}/codify/{job_id}`           | poll a codify (structural) job |
 | `GET`    | `/api/v1/collections/{id}/codify`                    | list a collection's codify (structural) jobs |
+| `POST`   | `/api/v1/collections/{id}/search`                     | **knowledge search** over the dataset (proxy to upstream `/search`) |
+| `POST`   | `/api/v1/collections/{id}/impact`                     | **code impact** — reverse-edge traversal over the code graph |
+| `POST`   | `/api/v1/collections/{id}/fix-plan`                   | **fix plan** — impact analysis + one LLM call (graph-evidenced) |
 | `GET`    | `/api/v1/_traces?limit=N`                              | recent request/response traces (newest first) |
 | `DELETE` | `/api/v1/_traces`                                      | clear the trace buffer |
 
@@ -185,6 +194,58 @@ Both endpoints return `202` + a `job_id`; poll `GET …/repos/{job_id}` or
 > lives in EM (`server/code/`) and its SDK writes live in the upstream
 > wrapper. Production runs **two servers only** — EM and upstream cognee.
 
+## Retrieval — three SDK-free read paths
+
+Once a collection is built, three synchronous (request/response, no jobs)
+endpoints read it back. All stay **SDK-free** in EM: each proxies to the
+upstream cognee server, which owns every SDK call.
+
+| Path | Endpoint | What it returns | Backed by |
+|---|---|---|---|
+| **Knowledge search** | `POST …/search` | `chunks: [{text, score, metadata}]` | native cognee `/api/v1/search` |
+| **Code impact** | `POST …/impact` | `seeds`, `impacted_files`, `subgraph` | `upstream_ext/impact_analyzer.py` |
+| **Fix plan** | `POST …/fix-plan` | `plan{summary,steps,risks,test_strategy}`, `seeds`, `subgraph` | `impact_analyzer` + `fix_planner` (LLM) |
+
+### Knowledge search
+
+```json
+POST /api/v1/collections/{id}/search
+{ "query": "How does auth work?", "query_type": "GRAPH_COMPLETION", "top_k": 10 }
+```
+
+`query_type` is the upstream cognee retrieval mode: `GRAPH_COMPLETION` (LLM
+answer grounded in the graph), `CHUNKS` (raw evidence), `RAG_COMPLETION`,
+`INSIGHTS`, etc. The adapter normalises cognee's heterogeneous response
+shapes (bare completion strings, `CHUNKS` dicts, and the 1.1 per-dataset
+`search_result` envelope) into one flat `chunks` list. Completion modes call
+the LLM upstream, so the proxy disables its per-call timeout.
+
+### Code impact & fix-plan
+
+Both run over a repo's **structural code graph** (build it first with
+`/codify`). `target` selects the seed(s) — set at least one of `file`,
+`symbol`, or `description` (resolution priority: exact `file`+`symbol` →
+`file`-only → `description` via CodeSummary vector search):
+
+```json
+POST /api/v1/collections/{id}/impact
+{ "target": { "file": "src/auth/login.py", "symbol": "verify_password" },
+  "depth": 3, "max_nodes": 50 }
+```
+
+`/impact` walks `calls`/`imports`/`inherits`/… edges **in reverse** ("who
+depends on me?"), bounded by `depth` (1–8) and `max_nodes` (5–200), and
+returns the subgraph inline plus a per-file impacted breakdown. `/fix-plan`
+adds an `intent` string and, after the same traversal, makes **one LLM call**
+(via cognee's `LLMGateway` upstream) for a structured plan whose steps each
+carry an `impact_edge_path` (the seed→file evidence chain). For `/fix-plan`,
+`target` is **optional** — omit it to seed the traversal straight from
+`intent` (free-text, matched via the `CodeSummary` index, so `/codify` must
+have run with `run_summaries=true`).
+
+Status mapping: `400` empty target (`/impact` only) · `404` dataset/graph
+not found · `502` LLM/graph fetch failed.
+
 ## How upstream auth works
 
 We talk to upstream as a **service-account user**. On the first call, the Cognee adapter:
@@ -243,6 +304,9 @@ All settings are env-driven (loaded from `.env` if present) — see `.env.exampl
 | `EM_RATE_LIMIT_ENABLED` | `true` | enable per-IP + concurrency limiting |
 | `COGNEE_UPSTREAM_RETRY_ATTEMPTS` | `3` | retries for transient upstream errors |
 | `COGNEE_UPSTREAM_CODE_DATAPOINTS_PATH` | `/api/v1/code/datapoints` | upstream structural-graph wrapper endpoint |
+| `COGNEE_UPSTREAM_SEARCH_PATH` | `/api/v1/search` | upstream knowledge-search endpoint (`/search`) |
+| `COGNEE_UPSTREAM_CODE_IMPACT_PATH` | `/api/v1/code/impact` | upstream code-impact wrapper endpoint |
+| `COGNEE_UPSTREAM_CODE_FIX_PLAN_PATH` | `/api/v1/code/fix-plan` | upstream fix-plan wrapper endpoint |
 | `EM_CODE_DEFAULT_LANGUAGES` | `py,js,jsx,ts,tsx,java` | file-extension allow-list for `/repos` + `/codify` |
 | `EM_CODE_MAX_FILES` / `EM_CODE_MAX_FILE_BYTES` | `5000` / `204800` | clone-walk caps |
 | `EM_CODE_WRITE_BATCH_SIZE` | `500` | nodes/edges per upstream `add_data_points` batch (`/codify`) |
@@ -251,7 +315,7 @@ All settings are env-driven (loaded from `.env` if present) — see `.env.exampl
 
 The router only ever talks to a `MemoryBackend` (`server/backends/__init__.py`). To add one (e.g. LightRAG, GraphRAG, your own service):
 
-1. Create `server/backends/mything.py` with a class subclassing `MemoryBackend` and implementing every abstract method (`list_datasets`, `delete_dataset`, `add_files`, `cognify`, `get_graph_json`; `improve` / `get_graph_html` / `add_data_points` are optional — `add_data_points` powers `/codify` and defaults to `501`).
+1. Create `server/backends/mything.py` with a class subclassing `MemoryBackend` and implementing every abstract method (`list_datasets`, `delete_dataset`, `add_files`, `cognify`, `get_graph_json`). The retrieval + structural methods are optional and default to `501`: `search` (powers `/search`), `code_impact` / `code_fix_plan` (power `/impact` + `/fix-plan`), `add_data_points` (powers `/codify`), plus `improve` / `get_graph_html`.
 2. Register it in the `_REGISTRY` dict in `server/backends/__init__.py`.
 3. Set `EM_MEMORY_BACKEND=mything` in `.env`.
 

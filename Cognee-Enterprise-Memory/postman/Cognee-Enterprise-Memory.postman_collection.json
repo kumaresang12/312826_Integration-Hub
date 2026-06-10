@@ -10,7 +10,8 @@
     { "key": "collectionId", "value": "EM-DS-000001",         "type": "string" },
     { "key": "collectionName","value": "demo_collection",     "type": "string" },
     { "key": "repoJobId",    "value": "repo-xxxxxxxxxxxxxxxx",   "type": "string" },
-    { "key": "codifyJobId",  "value": "codify-xxxxxxxxxxxxxxxx", "type": "string" }
+    { "key": "codifyJobId",  "value": "codify-xxxxxxxxxxxxxxxx", "type": "string" },
+    { "key": "githubToken",  "value": "",                        "type": "string" }
   ],
   "item": [
     {
@@ -210,14 +211,14 @@
             "header": [{ "key": "Content-Type", "value": "application/json" }],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"github_url\": \"https://github.com/karthikrajkumar/quadtree-geolocation\",\n  \"branch\": null,\n  \"languages\": [\"py\", \"js\", \"jsx\", \"ts\", \"tsx\", \"java\"],\n  \"paths\": null,\n  \"excludes\": null,\n  \"run_cognify\": false\n}"
+              "raw": "{\n  \"github_url\": \"https://github.com/karthikrajkumar/quadtree-geolocation\",\n  \"github_token\": \"{{githubToken}}\",\n  \"branch\": null,\n  \"languages\": [\"py\", \"js\", \"jsx\", \"ts\", \"tsx\", \"java\"],\n  \"paths\": null,\n  \"excludes\": null,\n  \"run_cognify\": false,\n  \"wait_for_completion\": false\n}"
             },
             "url": {
               "raw": "{{baseUrl}}/api/v1/collections/{{collectionId}}/repos",
               "host": ["{{baseUrl}}"],
               "path": ["api", "v1", "collections", "{{collectionId}}", "repos"]
             },
-            "description": "Clone -> walk source files -> upload as text via upstream /add (+ optional /cognify when run_cognify=true). Pass `local_path` instead of `github_url` for an already-checked-out repo, and `github_token` for a private repo."
+            "description": "Clone -> walk source files -> upload as text via upstream /add (+ optional /cognify when run_cognify=true). Pass `local_path` instead of `github_url` for an already-checked-out repo, and set the `githubToken` collection variable for a private repo. \n\nTwo modes via `wait_for_completion`:\n- `false` (default): returns 202 + `job_id`; poll `GET /collections/{id}/repos/{job_id}`.\n- `true`: BLOCKS until the ingest finishes and returns the final job result inline (200 on success, 500 on failure) — no polling. Best for fast, upload-only ingests (run_cognify=false). AVOID with run_cognify=true on large repos: cognify can take minutes and the HTTP call may hit a gateway/client timeout."
           }
         },
         {
@@ -271,14 +272,14 @@
             "header": [{ "key": "Content-Type", "value": "application/json" }],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"github_url\": \"https://github.com/karthikrajkumar/quadtree-geolocation\",\n  \"branch\": null,\n  \"languages\": [\"py\", \"js\", \"jsx\", \"ts\", \"tsx\", \"java\"],\n  \"paths\": null,\n  \"excludes\": null,\n  \"run_summaries\": false\n}"
+              "raw": "{\n  \"github_url\": \"https://github.com/karthikrajkumar/quadtree-geolocation\",\n  \"github_token\": \"{{githubToken}}\",\n  \"branch\": null,\n  \"languages\": [\"py\", \"js\", \"jsx\", \"ts\", \"tsx\", \"java\"],\n  \"paths\": null,\n  \"excludes\": null,\n  \"run_summaries\": false\n}"
             },
             "url": {
               "raw": "{{baseUrl}}/api/v1/collections/{{collectionId}}/codify",
               "host": ["{{baseUrl}}"],
               "path": ["api", "v1", "collections", "{{collectionId}}", "codify"]
             },
-            "description": "Clone -> tree-sitter parse -> resolve symbols into JSON nodes/edges -> POST to upstream /api/v1/code/datapoints (which rebuilds cognee DataPoints + add_data_points). Set run_summaries=true to also build the CodeSummary vector index. Writes into the SAME dataset as documents."
+            "description": "Clone -> tree-sitter parse -> resolve symbols into JSON nodes/edges -> POST to upstream /api/v1/code/datapoints (which rebuilds cognee DataPoints + add_data_points). Set run_summaries=true to also build the CodeSummary vector index. Writes into the SAME dataset as documents. For a PRIVATE repo set the `githubToken` collection variable to a GitHub PAT (classic `repo` scope, or fine-grained `Contents: read`; authorize SSO if the org enforces it) — it is sent in the `github_token` body field. Leave `githubToken` empty for public repos (anonymous clone). The token is memory-only on the server: never logged or stored. Pass `local_path` instead of `github_url` for an already-checked-out repo."
           }
         },
         {
@@ -337,6 +338,63 @@
               "path": ["api", "v1", "collections", "{{collectionId}}", "graph", "html"]
             },
             "description": "Raw upstream visualize HTML — render in an iframe."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Retrieval",
+      "description": "Read APIs over a collection's built dataset. /search runs knowledge/document retrieval (proxied to upstream cognee /search). /impact + /fix-plan run code-graph retrieval over a repo ingested via /codify (proxied to the upstream_ext wrapper). All are synchronous request/response — no jobs.",
+      "item": [
+        {
+          "name": "POST /api/v1/collections/{id}/search — Knowledge search",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"How does authentication work in this codebase?\",\n  \"query_type\": \"GRAPH_COMPLETION\",\n  \"top_k\": 10\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/collections/{{collectionId}}/search",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "collections", "{{collectionId}}", "search"]
+            },
+            "description": "Retrieve over the collection's dataset. `query_type` selects the upstream cognee retrieval mode: GRAPH_COMPLETION (LLM answer grounded in the graph), CHUNKS (raw evidence chunks), RAG_COMPLETION, INSIGHTS, etc. Returns `{ id, collection, query, query_type, chunks: [{ text, score, metadata }] }`. Completion modes call the LLM upstream and can be slow; the proxy disables its per-call timeout."
+          }
+        },
+        {
+          "name": "POST /api/v1/collections/{id}/impact — Code impact",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"target\": {\n    \"file\": \"src/auth/login.py\",\n    \"symbol\": \"verify_password\",\n    \"description\": null\n  },\n  \"depth\": 3,\n  \"max_nodes\": 50\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/collections/{{collectionId}}/impact",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "collections", "{{collectionId}}", "impact"]
+            },
+            "description": "Reverse-edge impact traversal over the collection's code graph (build it first with /codify). Resolves seeds from `target` (set at least one of file / symbol / description), walks calls/imports/inherits/... edges in reverse (\"who depends on me?\"), and returns `{ id, collection, seeds, impacted_files, subgraph: { nodes, edges } }`. `depth` 1-8, `max_nodes` 5-200. Fast (graph-only). 400 on empty target, 404 if the code graph / dataset isn't found."
+          }
+        },
+        {
+          "name": "POST /api/v1/collections/{id}/fix-plan — Fix plan",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"intent\": \"Change verify_password to take a hashed password and update every caller.\",\n  \"depth\": 3,\n  \"max_nodes\": 50\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/collections/{{collectionId}}/fix-plan",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "collections", "{{collectionId}}", "fix-plan"]
+            },
+            "description": "Graph-evidenced fix plan: runs the same impact traversal as /impact, then ONE LLM call (via cognee's LLMGateway upstream) to produce a structured plan grounded in the seed + impacted-symbol snippets. `target` is OPTIONAL — when omitted (as in this example) the planner seeds the traversal from `intent` itself (free-text, resolved via the CodeSummary vector index, so /codify must have run with run_summaries=true). To pin the seed precisely, add `\"target\": { \"file\": \"src/auth/login.py\", \"symbol\": \"verify_password\" }`. Returns `{ id, collection, intent, seeds, plan: { summary, steps[], risks[], test_strategy }, subgraph }`; each step carries an `impact_edge_path` (seed -> file evidence chain). Blocks on the LLM call (proxy timeout disabled). 404 if the dataset isn't found, 502 if the LLM call fails."
           }
         }
       ]

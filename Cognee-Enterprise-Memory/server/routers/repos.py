@@ -27,7 +27,7 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, Field, SecretStr, field_validator
 
 from .. import store
@@ -140,6 +140,17 @@ class RepoIngestRequest(BaseModel):
         description=(
             "When true, runs /cognify on the dataset after the source files are "
             "uploaded (builds the Entity/Summary graph over docs + code together)."
+        ),
+    )
+    wait_for_completion: bool = Field(
+        default=False,
+        description=(
+            "When true, the request BLOCKS until the ingest finishes and returns "
+            "the final job result inline (HTTP 200) instead of 202 + polling. "
+            "Best for fast, upload-only ingests (run_cognify=false). AVOID "
+            "combining with run_cognify=true on large repos: cognify can take "
+            "minutes and the HTTP call may hit a gateway/client timeout — use "
+            "the default async (poll) mode for those."
         ),
     )
 
@@ -303,14 +314,22 @@ async def _run_ingest(job: "_RepoJob", req: RepoIngestRequest) -> None:
 # ── Repo ingestion ────────────────────────────────────────────────────
 @router.post("/collections/{collection_id}/repos", status_code=202)
 async def ingest_repo(
-    collection_id: str, payload: RepoIngestRequest
+    collection_id: str, payload: RepoIngestRequest, response: Response
 ) -> dict[str, Any]:
     """Start a repo ingest into the collection's dataset.
 
     Clones the repo in-process, then uploads its source files through
-    the upstream ``/add`` proxy (optionally ``/cognify`` after). Returns
-    202 immediately with a ``job_id``; poll
-    ``GET /collections/{id}/repos/{job_id}``.
+    the upstream ``/add`` proxy (optionally ``/cognify`` after).
+
+    Two modes:
+
+    * **Async (default)** — returns ``202`` immediately with a ``job_id``;
+      poll ``GET /collections/{id}/repos/{job_id}`` for progress/result.
+    * **Sync (`wait_for_completion=true`)** — BLOCKS until the ingest
+      finishes and returns the final job result inline with ``200`` (or
+      the failure payload). No polling needed. Don't use this with
+      ``run_cognify=true`` on large repos — cognify can outlast HTTP
+      timeouts.
     """
     rec = await _require_by_id(collection_id)
     name = rec["name"]
@@ -333,6 +352,20 @@ async def ingest_repo(
         message="queued for ingestion",
     )
 
+    # Sync mode: run the ingest inline and return the final result. The
+    # worker swallows its own exceptions (it records them on the job), so
+    # awaiting it won't raise — we just reflect the final status code.
+    if payload.wait_for_completion:
+        await _run_ingest(job, payload)
+        response.status_code = 200 if job.status == "success" else 500
+        return {
+            "id": collection_id,
+            "collection": name,
+            "run_cognify": payload.run_cognify,
+            **job.to_dict(),
+        }
+
+    # Async mode (default): detach the worker and return 202 + poll URL.
     task = asyncio.create_task(_run_ingest(job, payload))
     _BG_TASKS.add(task)
     task.add_done_callback(_BG_TASKS.discard)

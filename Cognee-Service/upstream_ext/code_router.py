@@ -46,6 +46,16 @@ from pydantic import BaseModel, Field
 # AFTER ``cognee.api.client`` is importable, so the SDK is present.
 from cognee.modules.users.methods import get_authenticated_user
 
+# Pure-pydantic retrieval models (no SDK). Imported at module load so
+# FastAPI can resolve the request/response annotations on the routes.
+from upstream_ext.code_search_models import (
+    FixPlanRequest,
+    FixPlanResponse,
+    ImpactRequest,
+    ImpactResponse,
+    Subgraph,
+)
+
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/code", tags=["code"])
@@ -236,6 +246,118 @@ async def write_code_datapoints(
         "summaries": summaries_written,
         "skipped_unknown_types": unknown_types,
     }
+
+
+# ── Retrieval: impact analysis ─────────────────────────────────────────
+@router.post("/impact", response_model=ImpactResponse)
+async def code_impact(
+    payload: ImpactRequest,
+    user=Depends(get_authenticated_user),
+) -> ImpactResponse:
+    """Reverse-edge impact traversal over a dataset's code graph.
+
+    Resolves the target to seed node(s), walks ``calls``/``imports``/
+    ``inherits``/… edges in reverse ("who depends on me?"), and returns
+    the bounded subgraph inline plus a per-file impacted breakdown.
+
+    Status mapping mirrors Cognee-CodeGraph:
+      * 400 — empty target.
+      * 404 — dataset not found / not readable.
+      * 502 — graph fetch failed.
+    """
+    from upstream_ext import impact_analyzer
+
+    target = payload.target
+    if target is None or not (target.file or target.symbol or target.description):
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "ImpactRequest.target must set at least one of "
+                "`file`, `symbol`, or `description`."
+            ),
+        )
+
+    logger.info(
+        "[IMPACT] dataset=%s target=%s depth=%d max_nodes=%d",
+        payload.dataset_name,
+        payload.target,
+        payload.depth,
+        payload.max_nodes,
+    )
+
+    try:
+        result = await impact_analyzer.analyze_impact(
+            dataset_name=payload.dataset_name,
+            target=payload.target,
+            depth=payload.depth,
+            max_nodes=payload.max_nodes,
+            user=user,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("[IMPACT] failed for dataset=%s", payload.dataset_name)
+        raise HTTPException(
+            status_code=502, detail=f"impact analysis failed: {exc}"
+        ) from exc
+
+    return ImpactResponse(
+        dataset_name=payload.dataset_name,
+        seeds=result.seeds,
+        impacted_files=result.impacted_files,
+        subgraph=Subgraph(nodes=result.nodes, edges=result.edges),
+    )
+
+
+# ── Retrieval: fix plan ────────────────────────────────────────────────
+@router.post("/fix-plan", response_model=FixPlanResponse)
+async def code_fix_plan(
+    payload: FixPlanRequest,
+    user=Depends(get_authenticated_user),
+) -> FixPlanResponse:
+    """Graph-evidenced fix plan: impact analysis + one LLM call.
+
+    Runs the same reverse traversal as ``/impact``, then asks the LLM
+    (via cognee's ``LLMGateway``) for a structured ``FixPlan`` grounded in
+    the seed + impacted-symbol snippets. Returns the plan, seeds, and the
+    evidence subgraph inline.
+
+    Status mapping:
+      * 400 — empty target.
+      * 404 — dataset not found / not readable.
+      * 502 — LLM call or graph fetch failed.
+    """
+    from upstream_ext import fix_planner
+
+    # ``target`` is optional: when absent the planner seeds from ``intent``
+    # (always present, validated min_length=3), so no 400 guard is needed.
+
+    logger.info(
+        "[FIX-PLAN] dataset=%s target=%s intent=%r depth=%d max_nodes=%d",
+        payload.dataset_name,
+        payload.target,
+        payload.intent[:80],
+        payload.depth,
+        payload.max_nodes,
+    )
+
+    try:
+        plan, impact = await fix_planner.build_fix_plan(payload, user)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("[FIX-PLAN] failed for dataset=%s", payload.dataset_name)
+        raise HTTPException(
+            status_code=502, detail=f"fix-plan generation failed: {exc}"
+        ) from exc
+
+    return FixPlanResponse(
+        dataset_name=payload.dataset_name,
+        intent=payload.intent,
+        seeds=impact.seeds,
+        plan=plan,
+        subgraph=Subgraph(nodes=impact.nodes, edges=impact.edges),
+    )
 
 
 async def _write_summaries(data_points: list[Any], batch: int) -> int:

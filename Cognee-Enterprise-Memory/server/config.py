@@ -65,6 +65,8 @@ class Settings:
     run_improve_after_cognify: bool = os.getenv("EM_RUN_IMPROVE_AFTER_COGNIFY", "true").lower() == "true"
     upstream_datasets_path: str = os.getenv("COGNEE_UPSTREAM_DATASETS_PATH", "/api/v1/datasets")
     upstream_visualize_path: str = os.getenv("COGNEE_UPSTREAM_VISUALIZE_PATH", "/api/v1/visualize")
+    # Native cognee retrieval endpoint (knowledge/document search).
+    upstream_search_path: str = os.getenv("COGNEE_UPSTREAM_SEARCH_PATH", "/api/v1/search")
     upstream_delete_dataset_path: str = os.getenv(
         "COGNEE_UPSTREAM_DELETE_DATASET_PATH", "/api/v1/datasets/{dataset_id}"
     )
@@ -75,6 +77,14 @@ class Settings:
     # here; the upstream side rebuilds cognee DataPoints + add_data_points.
     upstream_code_datapoints_path: str = os.getenv(
         "COGNEE_UPSTREAM_CODE_DATAPOINTS_PATH", "/api/v1/code/datapoints"
+    )
+    # Code-graph retrieval wrappers (same upstream_ext mount as datapoints):
+    # reverse-edge impact traversal + LLM-grounded fix plan.
+    upstream_code_impact_path: str = os.getenv(
+        "COGNEE_UPSTREAM_CODE_IMPACT_PATH", "/api/v1/code/impact"
+    )
+    upstream_code_fix_plan_path: str = os.getenv(
+        "COGNEE_UPSTREAM_CODE_FIX_PLAN_PATH", "/api/v1/code/fix-plan"
     )
 
     # Upstream multipart / payload field names

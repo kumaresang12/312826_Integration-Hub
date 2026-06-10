@@ -292,6 +292,102 @@ class CogneeBackend(MemoryBackend):
         except ValueError:
             return {"status": "ok"}
 
+    async def code_impact(
+        self,
+        dataset_name: str,
+        target: dict[str, Any],
+        depth: int = 3,
+        max_nodes: int = 50,
+    ) -> dict[str, Any]:
+        """Proxy a reverse-edge impact query to the upstream wrapper.
+
+        The upstream ``/api/v1/code/impact`` route resolves seeds, walks
+        the code graph in reverse, and returns the subgraph inline. Fast
+        (graph-only) but uses the default timeout for headroom.
+        """
+        resp = await self._request(
+            "POST",
+            settings.upstream_code_impact_path,
+            json_body={
+                "dataset_name": dataset_name,
+                "target": target,
+                "depth": depth,
+                "max_nodes": max_nodes,
+            },
+            timeout=None,
+        )
+        if resp.status_code >= 400:
+            raise BackendError(resp.status_code, resp.text)
+        try:
+            return resp.json()
+        except ValueError:
+            return {"dataset_name": dataset_name}
+
+    async def code_fix_plan(
+        self,
+        dataset_name: str,
+        target: dict[str, Any] | None,
+        intent: str,
+        depth: int = 3,
+        max_nodes: int = 50,
+    ) -> dict[str, Any]:
+        """Proxy a fix-plan request to the upstream wrapper.
+
+        The upstream ``/api/v1/code/fix-plan`` route runs impact analysis
+        then one LLM call (via cognee's LLMGateway), so the per-call
+        timeout is disabled.
+        """
+        resp = await self._request(
+            "POST",
+            settings.upstream_code_fix_plan_path,
+            json_body={
+                "dataset_name": dataset_name,
+                "target": target,
+                "intent": intent,
+                "depth": depth,
+                "max_nodes": max_nodes,
+            },
+            timeout=None,
+        )
+        if resp.status_code >= 400:
+            raise BackendError(resp.status_code, resp.text)
+        try:
+            return resp.json()
+        except ValueError:
+            return {"dataset_name": dataset_name, "intent": intent}
+
+    async def search(
+        self,
+        dataset_name: str,
+        query: str,
+        query_type: str = "GRAPH_COMPLETION",
+        top_k: int = 10,
+    ) -> list[dict[str, Any]]:
+        """Forward to upstream ``/search`` and normalise to chunk dicts.
+
+        Long-running for completion modes (the upstream composes an
+        answer via the LLM), so the per-call timeout is disabled.
+        """
+        body = {
+            "query": query,
+            "search_type": query_type,
+            settings.dataset_field: [dataset_name],
+            "top_k": top_k,
+        }
+        resp = await self._request(
+            "POST",
+            settings.upstream_search_path,
+            json_body=body,
+            timeout=None,
+        )
+        if resp.status_code >= 400:
+            raise BackendError(resp.status_code, resp.text)
+        try:
+            payload = resp.json()
+        except ValueError:
+            payload = {"value": resp.text}
+        return _coerce_chunks(payload)
+
     async def improve(self, dataset_name: str) -> dict[str, Any]:
         # NOTE: /improve has a DIFFERENT schema from /cognify — it wants the
         # singular ``dataset_name`` (or ``dataset_id``), not ``datasets: [..]``.
@@ -449,3 +545,121 @@ def _extract_graph(html: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]
     node_ids = {n["id"] for n in nodes}
     edges = [e for e in edges if e["source"] in node_ids and e["target"] in node_ids]
     return nodes, edges
+
+
+# ── Search response normalisation ─────────────────────────────────────
+def _chunk(text: str, score: float = 0.0, metadata: dict[str, Any] | None = None) -> dict[str, Any]:
+    return {"text": text, "score": score, "metadata": metadata or {}}
+
+
+def _coerce_chunks(payload: Any) -> list[dict[str, Any]]:
+    """Best-effort map an upstream cognee ``/search`` response to chunks.
+
+    Cognee's ``/api/v1/search`` returns different shapes per ``search_type``:
+
+    - ``CHUNKS``            → ``[{"text": "...", "score": ..., ...}, ...]``
+    - ``GRAPH_COMPLETION``  → ``["The answer ..."]`` (bare completion list)
+    - Cognee 1.1            → ``[{"dataset_id", "dataset_name",
+                                "search_result": [...]}]`` (per-dataset envelope)
+    - Older builds          → ``{"result": "..."}`` / ``{"chunks": [...]}``
+
+    Unknown shapes return an empty list (the router logs a preview).
+    """
+    out: list[dict[str, Any]] = []
+    if payload is None:
+        return out
+
+    # Unwrap a bare (non-dict) upstream body that ``resp.json()`` decoded
+    # but a caller wrapped as ``{"value": ...}``.
+    if isinstance(payload, dict) and set(payload.keys()) == {"value"}:
+        payload = payload["value"]
+
+    if isinstance(payload, str):
+        text = payload.strip()
+        if text:
+            out.append(_chunk(text, metadata={"shape": "str"}))
+        return out
+
+    if isinstance(payload, dict):
+        for key in ("result", "answer"):
+            if isinstance(payload.get(key), str) and payload[key].strip():
+                out.append(_chunk(payload[key].strip(), metadata={"shape": f"dict.{key}"}))
+                return out
+
+    items: list[Any] = []
+    if isinstance(payload, dict):
+        for key in ("chunks", "results", "data", "items", "value"):
+            value = payload.get(key)
+            if isinstance(value, list):
+                items = value
+                break
+    elif isinstance(payload, list):
+        items = payload
+
+    if not items:
+        return out
+
+    for raw in items:
+        if isinstance(raw, str):
+            text = raw.strip()
+            if text:
+                out.append(_chunk(text, metadata={"shape": "list.str"}))
+            continue
+        if not isinstance(raw, dict):
+            continue
+
+        # Cognee 1.1 per-dataset envelope: flatten ``search_result``.
+        if "search_result" in raw:
+            sr = raw.get("search_result")
+            ds_meta = {
+                "shape": "dataset_envelope",
+                "dataset_id": raw.get("dataset_id"),
+                "dataset_name": raw.get("dataset_name"),
+                "dataset_tenant_id": raw.get("dataset_tenant_id"),
+            }
+            sr_iter = [sr] if isinstance(sr, str) else (sr if isinstance(sr, list) else [])
+            for entry in sr_iter:
+                if isinstance(entry, str):
+                    if entry.strip():
+                        out.append(_chunk(entry.strip(), metadata=dict(ds_meta)))
+                elif isinstance(entry, dict):
+                    entry_text = (
+                        entry.get("text")
+                        or entry.get("content")
+                        or entry.get("chunk_text")
+                        or ""
+                    )
+                    if isinstance(entry_text, str) and entry_text.strip():
+                        md = dict(ds_meta)
+                        md.update(
+                            {k: v for k, v in entry.items()
+                             if k not in {"text", "content", "chunk_text"}}
+                        )
+                        out.append(_chunk(entry_text.strip(), _to_float(entry), md))
+            continue
+
+        text = (
+            raw.get("text")
+            or raw.get("content")
+            or raw.get("chunk_text")
+            or raw.get("answer")
+            or raw.get("completion")
+            or ""
+        )
+        if not isinstance(text, str) or not text.strip():
+            continue
+        metadata = {
+            k: v for k, v in raw.items()
+            if k not in {"text", "content", "chunk_text", "answer", "completion",
+                         "score", "similarity", "similarity_score"}
+        }
+        out.append(_chunk(text.strip(), _to_float(raw), metadata))
+    return out
+
+
+def _to_float(raw: dict[str, Any]) -> float:
+    val = raw.get("score") or raw.get("similarity") or raw.get("similarity_score") or 0.0
+    try:
+        return float(val)
+    except (TypeError, ValueError):
+        return 0.0

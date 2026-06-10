@@ -550,6 +550,78 @@
     #toast.success { border-left-color: var(--success); }
 
     /* ════════════════════════════════════════════════
+       Search view (knowledge / document retrieval)
+       ════════════════════════════════════════════════ */
+    #view-search { flex-direction: column; overflow: hidden; }
+    .search-panel {
+      flex: 1; display: flex; flex-direction: column;
+      max-width: 980px; width: 100%; margin: 0 auto;
+      padding: 24px 28px 8px; min-height: 0;
+    }
+    .search-controls {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 12px; padding: 16px; margin-bottom: 16px;
+      display: flex; flex-direction: column; gap: 12px; flex-shrink: 0;
+    }
+    .sc-row { display: flex; gap: 12px; align-items: flex-end; }
+    .sc-field { display: flex; flex-direction: column; gap: 4px; flex: 1; }
+    .sc-field label {
+      font-size: 10px; font-weight: 600; text-transform: uppercase;
+      letter-spacing: 0.5px; color: var(--muted);
+    }
+    .sc-field select, .sc-field input, #se-query {
+      padding: 8px 12px; background: var(--surface-2);
+      border: 1px solid var(--border); border-radius: 6px;
+      color: var(--text); font-size: 13px; font-family: inherit; width: 100%;
+    }
+    .sc-field select:focus, .sc-field input:focus, #se-query:focus {
+      outline: none; border-color: var(--accent);
+      box-shadow: 0 0 0 2px var(--accent-soft);
+    }
+    #se-query { flex: 1; }
+    .search-results {
+      flex: 1; overflow-y: auto; padding-bottom: 24px; min-height: 0;
+    }
+    .se-summary {
+      font-size: 12px; color: var(--muted); margin-bottom: 12px;
+      display: flex; gap: 12px; flex-wrap: wrap; align-items: center;
+    }
+    .se-card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 10px; padding: 14px 16px; margin-bottom: 12px;
+    }
+    .se-card-head {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 12px; margin-bottom: 8px;
+    }
+    .se-rank {
+      font-size: 11px; font-weight: 600; color: var(--muted);
+      font-family: ui-monospace, Menlo, Consolas, monospace;
+    }
+    .se-score {
+      font-size: 11px; font-weight: 600; color: var(--accent);
+      background: var(--accent-soft); border: 1px solid var(--border);
+      border-radius: 10px; padding: 2px 8px;
+    }
+    .se-text {
+      font-size: 13px; line-height: 1.55; color: var(--text);
+      white-space: pre-wrap; word-break: break-word;
+    }
+    .se-meta-toggle {
+      margin-top: 10px; font-size: 11px; color: var(--accent);
+      cursor: pointer; user-select: none;
+    }
+    .se-meta-toggle:hover { text-decoration: underline; }
+    .se-meta {
+      display: none; margin-top: 8px; background: var(--bg);
+      border: 1px solid var(--border); border-radius: 6px;
+      padding: 8px 10px; font-size: 11.5px;
+      font-family: ui-monospace, Menlo, Consolas, monospace;
+      white-space: pre-wrap; word-break: break-word; max-height: 240px; overflow: auto;
+    }
+    .se-card.open .se-meta { display: block; }
+
+    /* ════════════════════════════════════════════════
        Knowledge Graph view (the GraphViz)
        ════════════════════════════════════════════════ */
     #view-graph { flex-direction: row; }
@@ -782,6 +854,7 @@
     <div class="brand"><span class="icon">⬡</span> Cognee Enterprise Memory</div>
     <div class="tab active" data-view="collections">📚 Collections</div>
     <div class="tab" data-view="datasets">🗂 Datasets</div>
+    <div class="tab" data-view="search">🔎 Search</div>
     <div class="tab" data-view="graph">⊕ Knowledge Graph</div>
     <div class="tab" data-view="traces">🔍 Traces</div>
     <div class="spacer"></div>
@@ -876,6 +949,7 @@
               <input type="file" id="f-upload" multiple style="display:none" />
               <button class="btn" id="btn-upload">⬆ Upload files</button>
               <button class="btn" id="btn-cognify">⚙ Cognify (build graph)</button>
+              <button class="btn" id="btn-search">🔎 Search</button>
               <button class="btn" id="btn-view-graph">⊕ View Knowledge Graph</button>
               <div style="flex:1"></div>
               <button class="btn danger" id="btn-delete">Delete</button>
@@ -957,6 +1031,67 @@
     </div>
     <div class="ds-section-label" id="ds-count-label">COLLECTIONS (0)</div>
     <div id="ds-grid" class="ds-grid"></div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════
+       VIEW 1.75 — SEARCH (knowledge / document retrieval)
+       ═══════════════════════════════════════════════════════════════ -->
+  <div id="view-search" class="view">
+    <div class="search-panel">
+      <div class="search-controls">
+        <div class="sc-row">
+          <div class="sc-field" style="flex:2;">
+            <label>Collection</label>
+            <select id="se-collection"></select>
+          </div>
+          <div class="sc-field">
+            <label>Query type</label>
+            <select id="se-type">
+              <optgroup label="Graph completion (LLM answer over graph)">
+                <option value="GRAPH_COMPLETION">GRAPH_COMPLETION</option>
+                <option value="GRAPH_COMPLETION_COT">GRAPH_COMPLETION_COT</option>
+                <option value="GRAPH_COMPLETION_DECOMPOSITION">GRAPH_COMPLETION_DECOMPOSITION</option>
+                <option value="GRAPH_COMPLETION_CONTEXT_EXTENSION">GRAPH_COMPLETION_CONTEXT_EXTENSION</option>
+                <option value="GRAPH_SUMMARY_COMPLETION">GRAPH_SUMMARY_COMPLETION</option>
+              </optgroup>
+              <optgroup label="Completion (LLM answer over chunks)">
+                <option value="RAG_COMPLETION">RAG_COMPLETION</option>
+                <option value="TRIPLET_COMPLETION">TRIPLET_COMPLETION</option>
+              </optgroup>
+              <optgroup label="Evidence (no LLM)">
+                <option value="CHUNKS">CHUNKS — semantic chunks</option>
+                <option value="CHUNKS_LEXICAL">CHUNKS_LEXICAL — lexical chunks</option>
+                <option value="SUMMARIES">SUMMARIES — text summaries</option>
+              </optgroup>
+              <optgroup label="Specialised">
+                <option value="CODING_RULES">CODING_RULES — code rules nodeset</option>
+                <option value="TEMPORAL">TEMPORAL — time-aware</option>
+                <option value="CYPHER">CYPHER — graph query</option>
+                <option value="NATURAL_LANGUAGE">NATURAL_LANGUAGE → Cypher</option>
+                <option value="FEELING_LUCKY">FEELING_LUCKY — auto-pick</option>
+              </optgroup>
+            </select>
+          </div>
+          <div class="sc-field" style="flex:0 0 90px;">
+            <label>Top K</label>
+            <input id="se-topk" type="number" value="10" min="1" max="100" />
+          </div>
+        </div>
+        <div class="sc-row">
+          <div class="sc-field" style="flex:1;">
+            <label>Query</label>
+            <input id="se-query" type="text" placeholder="Ask a question or enter keywords, then press Enter…" />
+          </div>
+          <button id="se-btn" class="kg-primary" style="width:auto; padding:8px 22px; flex:0 0 auto;">Search</button>
+        </div>
+      </div>
+      <div id="se-results" class="search-results">
+        <div class="empty-state">
+          <h2>Search a collection</h2>
+          <p>Pick a collection, type a query, and choose a retrieval mode. Results stream from upstream Cognee.</p>
+        </div>
+      </div>
+    </div>
   </div>
 
   <!-- ═══════════════════════════════════════════════════════════════
@@ -1169,6 +1304,9 @@ document.querySelectorAll(".tab").forEach(t => {
     if (t.dataset.view === "graph") {
       populateGraphDatasetDropdown();
       resizeCanvas();
+    }
+    if (t.dataset.view === "search") {
+      populateSearchDatasetDropdown();
     }
     if (t.dataset.view === "traces") {
       refreshTraces();
@@ -1736,6 +1874,16 @@ $("btn-view-graph").addEventListener("click", () => {
   document.querySelector('.tab[data-view="graph"]').click();
   $("kg-dataset").value = currentCollection.id;
   $("kg-btn-load").click();
+});
+
+// Jump to search (pre-selects the current collection)
+$("btn-search").addEventListener("click", async () => {
+  if (!currentCollection) return;
+  const id = currentCollection.id;
+  document.querySelector('.tab[data-view="search"]').click();
+  await populateSearchDatasetDropdown();
+  $("se-collection").value = id;
+  $("se-query").focus();
 });
 
 // Delete
@@ -2309,6 +2457,99 @@ $("slider-link").addEventListener("input", (e) => {
 
 // Initial graph-canvas size (when tab eventually shown)
 setTimeout(resizeCanvas, 0);
+
+// ═══════════════════════════════════════════════════════════════════
+// SEARCH — knowledge / document retrieval (proxy → upstream /search)
+// ═══════════════════════════════════════════════════════════════════
+async function populateSearchDatasetDropdown() {
+  const sel = $("se-collection");
+  const prev = sel.value;
+  sel.innerHTML = "";
+  try {
+    if (!collections.length) await loadCollections();
+  } catch (_) {}
+  const ready = collections.filter(c => c.upstream_status === "registered");
+  const list = ready.length ? ready : collections;
+  if (!list.length) {
+    sel.innerHTML = '<option value="">— no collections yet —</option>';
+    return;
+  }
+  list.forEach(c => {
+    const opt = document.createElement("option");
+    opt.value = c.id;
+    opt.textContent = c.name + (c.upstream_status !== "registered" ? "  (no data)" : "") + `  [${c.id}]`;
+    sel.appendChild(opt);
+  });
+  if (prev && [...sel.options].some(o => o.value === prev)) sel.value = prev;
+}
+
+async function runSearch() {
+  const id = $("se-collection").value;
+  const query = ($("se-query").value || "").trim();
+  const queryType = $("se-type").value;
+  const topK = parseInt($("se-topk").value, 10) || 10;
+  if (!id) { toast("Select a collection first", "error"); return; }
+  if (!query) { toast("Enter a query first", "error"); return; }
+
+  const btn = $("se-btn");
+  const results = $("se-results");
+  btn.disabled = true; btn.textContent = "Searching…";
+  results.innerHTML = '<div class="empty-state"><span class="spinner"></span> Searching upstream…</div>';
+  const started = Date.now();
+  try {
+    const data = await api(`/api/v1/collections/${encodeURIComponent(id)}/search`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ query, query_type: queryType, top_k: topK }),
+    });
+    renderSearchResults(data, Date.now() - started);
+  } catch (err) {
+    results.innerHTML = `<div class="empty-state"><h2>Search failed</h2><p>${escapeHtml(err.message)}</p></div>`;
+    toast("Search failed: " + err.message, "error");
+  } finally {
+    btn.disabled = false; btn.textContent = "Search";
+  }
+}
+
+function renderSearchResults(data, ms) {
+  const results = $("se-results");
+  const chunks = data.chunks || [];
+  if (!chunks.length) {
+    results.innerHTML = `<div class="empty-state"><h2>No results</h2><p>Upstream returned nothing for this query/mode. Try a different retrieval mode or make sure the collection has been cognified.</p></div>`;
+    return;
+  }
+  const head = `<div class="se-summary">
+    <span><b style="color:var(--text);">${chunks.length}</b> result${chunks.length !== 1 ? "s" : ""}</span>
+    <span>collection: <b style="color:var(--text);">${escapeHtml(data.collection || "")}</b></span>
+    <span>mode: <b style="color:var(--text);">${escapeHtml(data.query_type || "")}</b></span>
+    <span>${Math.round(ms)} ms</span>
+  </div>`;
+  const cards = chunks.map((c, i) => {
+    const score = Number.isFinite(c.score) ? c.score : 0;
+    const hasScore = score && score !== 0;
+    const meta = c.metadata && Object.keys(c.metadata).length
+      ? JSON.stringify(c.metadata, null, 2) : "";
+    return `<div class="se-card">
+      <div class="se-card-head">
+        <span class="se-rank">#${i + 1}</span>
+        ${hasScore ? `<span class="se-score">score ${score.toFixed(4)}</span>` : ""}
+      </div>
+      <div class="se-text">${escapeHtml(c.text || "")}</div>
+      ${meta ? `<div class="se-meta-toggle">▸ metadata</div><pre class="se-meta">${escapeHtml(meta)}</pre>` : ""}
+    </div>`;
+  }).join("");
+  results.innerHTML = head + cards;
+  results.querySelectorAll(".se-meta-toggle").forEach(t => {
+    t.addEventListener("click", () => {
+      const card = t.closest(".se-card");
+      card.classList.toggle("open");
+      t.textContent = (card.classList.contains("open") ? "▾" : "▸") + " metadata";
+    });
+  });
+}
+
+$("se-btn").addEventListener("click", runSearch);
+$("se-query").addEventListener("keydown", (e) => { if (e.key === "Enter") runSearch(); });
 
 // ═══════════════════════════════════════════════════════════════════
 // TRACES  — live API/upstream observability

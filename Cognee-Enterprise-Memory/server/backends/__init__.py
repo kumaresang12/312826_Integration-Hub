@@ -99,6 +99,48 @@ class MemoryBackend(abc.ABC):
         return {"status": "skipped", "reason": f"{self.name} has no improve step"}
 
     # ── Retrieval plane ──────────────────────────────────────────────
+    async def search(
+        self,
+        dataset_name: str,
+        query: str,
+        query_type: str = "GRAPH_COMPLETION",
+        top_k: int = 10,
+    ) -> list[dict[str, Any]]:
+        """Search a built dataset; return ``[{text, score, metadata}, ...]``.
+
+        ``query_type`` maps to the backend's native retrieval mode
+        (cognee: GRAPH_COMPLETION, CHUNKS, RAG_COMPLETION, ...). Backends
+        without a retrieval surface raise 501.
+        """
+        raise BackendError(501, f"{self.name} backend has no search")
+
+    async def code_impact(
+        self,
+        dataset_name: str,
+        target: dict[str, Any],
+        depth: int = 3,
+        max_nodes: int = 50,
+    ) -> dict[str, Any]:
+        """Reverse-edge code-graph impact for a repo dataset.
+
+        Backends without a code-graph wrapper raise 501.
+        """
+        raise BackendError(501, f"{self.name} backend has no code_impact")
+
+    async def code_fix_plan(
+        self,
+        dataset_name: str,
+        target: dict[str, Any] | None,
+        intent: str,
+        depth: int = 3,
+        max_nodes: int = 50,
+    ) -> dict[str, Any]:
+        """Graph-evidenced fix plan for a repo dataset.
+
+        Backends without a code-graph wrapper raise 501.
+        """
+        raise BackendError(501, f"{self.name} backend has no code_fix_plan")
+
     @abc.abstractmethod
     async def get_graph_json(self, dataset_name: str) -> dict[str, Any]:
         """Return ``{'subgraph': {'nodes': [...], 'edges': [...]}}``."""
