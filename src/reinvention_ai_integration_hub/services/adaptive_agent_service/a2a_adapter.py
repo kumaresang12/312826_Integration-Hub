@@ -434,6 +434,8 @@ async def deploy_adaptive_agent_via_asl(
     runtime_secrets: dict[str, str] | None = None,
     env_config: dict[str, str] | None = None,
     agent_folder: str | None = None,
+    litellm_url: str | None = None,
+    litellm_api_key: str | None = None,
 ) -> dict[str, Any]:
     """
     Call the ASL to deploy a previously built agent image to Kubernetes.
@@ -448,6 +450,8 @@ async def deploy_adaptive_agent_via_asl(
         runtime_secrets: Credentials (LLM keys, AWS creds, ...) for the K8s Secret
         env_config: Non-secret environment config for the K8s ConfigMap
         agent_folder: Optional agent folder to read .env from (alternative to env_config)
+        litellm_url: LiteLLM proxy URL the deployed agent should talk to (from tenant config)
+        litellm_api_key: LiteLLM proxy API key (from tenant config)
 
     Returns:
         ASL response: {image_name, deployment_name, service_name, namespace, agent_url, registration}
@@ -466,6 +470,10 @@ async def deploy_adaptive_agent_via_asl(
         "agent_port": agent_port,
         "namespace": namespace,
     }
+    if litellm_url:
+        payload["litellm_url"] = litellm_url
+    if litellm_api_key:
+        payload["litellm_api_key"] = litellm_api_key
     if runtime_secrets:
         payload["runtime_secrets"] = runtime_secrets
     if env_config:
@@ -475,12 +483,14 @@ async def deploy_adaptive_agent_via_asl(
 
     try:
         logger.info(
-            "[A2A_ADAPTER] Calling ASL /v1/adaptive-agents/deploy: %s — agent_id=%s image=%s port=%s ns=%s",
+            "[A2A_ADAPTER] Calling ASL /v1/adaptive-agents/deploy: %s — agent_id=%s image=%s port=%s ns=%s litellm_url=%s litellm_key=%s",
             endpoint,
             agent_id,
             image_name,
             agent_port,
             namespace,
+            litellm_url or "(none)",
+            "set" if litellm_api_key else "(none)",
         )
         # Log secret keys only (never values)
         if runtime_secrets:

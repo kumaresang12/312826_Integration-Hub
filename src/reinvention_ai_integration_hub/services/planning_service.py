@@ -514,6 +514,146 @@ class PlanningService:
             "plan_version": new_version,
         }
 
+    def map_agent(
+        self,
+        workflow_id: str,
+        step_number: str,
+        agent_metadata: dict,
+        plan_version: int | None = None,
+    ) -> tuple[Workflow, dict]:
+        """Map a given agent into the primary slot for a step (mapAgent action).
+
+        Unlike :meth:`apply_agent_override`, the agent does NOT need to already
+        be in ``secondaryAgents`` — ``agent_metadata`` is the fully-resolved
+        primaryAgent dict (registry metadata, or a minimal {agentId, agentName}
+        fallback). Any existing primary agent is demoted into ``secondaryAgents``
+        and the new agent is removed from ``secondaryAgents`` if it was present
+        there (so it never appears twice). Persisted as a new plan version.
+
+        Returns the updated Workflow and a metadata dict with mapping details.
+
+        Raises:
+            WorkflowNotFoundError: workflow or execution_payload not found.
+            ValueError: with error-code prefix (STEP_NOT_FOUND, INVALID_AGENT).
+        """
+        import copy
+
+        new_agent_id = (agent_metadata or {}).get("agentId")
+        if not new_agent_id:
+            raise ValueError(
+                "INVALID_AGENT: agent_metadata must contain an 'agentId'"
+            )
+
+        workflow = self.get_workflow(workflow_id)
+
+        # Resolve the payload to operate on.
+        payload: dict | None = None
+        if plan_version is not None:
+            payload = self.get_plan_version(workflow_id, plan_version)
+        if payload is None:
+            payload = workflow.execution_payload
+        if payload is None:
+            raise WorkflowNotFoundError(
+                f"No execution_payload found for workflow {workflow_id}"
+            )
+
+        payload = copy.deepcopy(payload)
+        matches: list = payload.get("matches", [])
+
+        # Locate the target step match.
+        target_idx: int | None = None
+        for i, match in enumerate(matches):
+            sn = (
+                match.get("stepNumber")
+                or match.get("step_number")
+                or match.get("StepNumber")
+                or ""
+            )
+            if sn == step_number:
+                target_idx = i
+                break
+
+        if target_idx is None:
+            raise ValueError(
+                f"STEP_NOT_FOUND: step '{step_number}' not found in execution_payload"
+            )
+
+        target_match = matches[target_idx]
+        current_primary: dict = target_match.get("primaryAgent") or {}
+
+        # Idempotent: already the primary agent.
+        if current_primary.get("agentId") == new_agent_id:
+            current_version = len(workflow.plan_versions)
+            logger.info(
+                "[PLANNING_SERVICE] mapAgent no-op: %r is already primary "
+                "for step %r (workflow %s)",
+                new_agent_id,
+                step_number,
+                workflow_id,
+            )
+            return workflow, {
+                "already_primary": True,
+                "step_number": step_number,
+                "previous_primary_agent_id": new_agent_id,
+                "new_primary_agent_id": new_agent_id,
+                "plan_version": current_version,
+            }
+
+        secondary_agents: list = target_match.get("secondaryAgents") or []
+
+        # If the incoming agent already sits in secondaryAgents, pull it out
+        # (carry its score/justification forward) so it isn't listed twice.
+        new_secondaries: list = []
+        carried_score = None
+        carried_justification = None
+        for entry in secondary_agents:
+            agent_obj = entry.get("agent") or {}
+            if agent_obj.get("agentId") == new_agent_id:
+                carried_score = entry.get("score")
+                carried_justification = entry.get("justification")
+                continue
+            new_secondaries.append(entry)
+
+        # Demote the old primary into secondaryAgents (preserve for swap-back).
+        old_primary_agent = target_match.get("primaryAgent")
+        old_agent_id = (old_primary_agent or {}).get("agentId", "")
+        if old_primary_agent and old_agent_id:
+            new_secondaries.append({
+                "agent": old_primary_agent,
+                "score": target_match.get("primaryScore"),
+                "justification": target_match.get("justification"),
+            })
+
+        # Promote the mapped agent to primary.
+        target_match["primaryAgent"] = agent_metadata
+        target_match["primaryScore"] = carried_score
+        target_match["justification"] = (
+            carried_justification or "Manually mapped by user"
+        )
+        target_match["secondaryAgents"] = new_secondaries
+        matches[target_idx] = target_match
+        payload["matches"] = matches
+
+        # Persist as a new plan version.
+        updated_workflow = self.store_execution_payload(workflow_id, payload)
+        new_version = len(updated_workflow.plan_versions)
+
+        logger.info(
+            "[PLANNING_SERVICE] mapAgent applied: step=%r, %r → %r (v%d) for workflow %s",
+            step_number,
+            old_agent_id,
+            new_agent_id,
+            new_version,
+            workflow_id,
+        )
+        return updated_workflow, {
+            "already_primary": False,
+            "step_number": step_number,
+            "previous_primary_agent_id": old_agent_id,
+            "new_primary_agent_id": new_agent_id,
+            "plan_version": new_version,
+        }
+
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------

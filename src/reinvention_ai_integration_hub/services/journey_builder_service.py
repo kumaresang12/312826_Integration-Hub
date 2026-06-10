@@ -955,14 +955,28 @@ class JourneyBuilderService:
                     yield "data: [DONE]\n\n"
                     return
 
-                # ── Agent mapping actions: swap agent or remove mapping ───────────
-                # Detect either "use_alternate_agent" or "clear_step_agent" actions
+                # ── Agent mapping actions: swap, map, or remove mapping ───────────
+                # Detect "use_alternate_agent", "mapAgent", or "clear_step_agent"
                 _override_action = self._try_parse_agent_override_action(_last_user_msg)
-                _clear_action = self._try_parse_clear_step_agent_action(_last_user_msg) if not _override_action else None
+                _map_action = (
+                    self._try_parse_map_agent_action(_last_user_msg)
+                    if not _override_action
+                    else None
+                )
+                _clear_action = (
+                    self._try_parse_clear_step_agent_action(_last_user_msg)
+                    if not _override_action and not _map_action
+                    else None
+                )
 
-                if _override_action or _clear_action:
-                    _action = _override_action or _clear_action
-                    _action_type = "use_alternate_agent" if _override_action else "clear_step_agent"
+                if _override_action or _map_action or _clear_action:
+                    _action = _override_action or _map_action or _clear_action
+                    if _override_action:
+                        _action_type = "use_alternate_agent"
+                    elif _map_action:
+                        _action_type = "mapAgent"
+                    else:
+                        _action_type = "clear_step_agent"
                     
                     _ov_wf_id = _action.get("workflow_id") or (
                         self._extract_workflow_id_from_context(request, tenant_id)
@@ -976,6 +990,18 @@ class JourneyBuilderService:
                                     workflow_id=_ov_wf_id,
                                     step_number=_action["step_number"],
                                     selected_agent_id=_action["selected_agent_id"],
+                                    plan_version=_action.get("plan_version"),
+                                )
+                            elif _action_type == "mapAgent":
+                                _ov_mapping = _action["agentMapping"]
+                                _ov_agent_meta = self._resolve_agent_metadata(
+                                    _ov_mapping["agentId"],
+                                    _ov_mapping.get("agentName"),
+                                )
+                                _ov_workflow, _ov_meta = _planning_svc.map_agent(
+                                    workflow_id=_ov_wf_id,
+                                    step_number=_action["step_number"],
+                                    agent_metadata=_ov_agent_meta,
                                     plan_version=_action.get("plan_version"),
                                 )
                             else:  # clear_step_agent
@@ -994,6 +1020,8 @@ class JourneyBuilderService:
                                 "eventMessage": (
                                     f"Agent mapping cleared for step {_action['step_number']}"
                                     if _action_type == "clear_step_agent"
+                                    else f"Agent mapped to step {_action['step_number']}"
+                                    if _action_type == "mapAgent"
                                     else f"Agent swapped for step {_action['step_number']}"
                                 ),
                                 "data": {
@@ -1005,14 +1033,25 @@ class JourneyBuilderService:
                                 },
                             }
 
-                            if _action_type == "use_alternate_agent":
+                            if _action_type in ("use_alternate_agent", "mapAgent"):
                                 _ov_ep_event["data"]["override_applied"] = not _ov_meta["already_primary"]
                                 _ov_ep_event["data"]["previous_primary_agent_id"] = _ov_meta["previous_primary_agent_id"]
                                 _ov_ep_event["data"]["new_primary_agent_id"] = _ov_meta["new_primary_agent_id"]
+                                _ov_verb = "mapped to" if _action_type == "mapAgent" else "set as primary for"
                                 if _ov_meta["already_primary"]:
                                     _ov_msg = (
-                                        f"Agent `{_action['selected_agent_id']}` is already "
+                                        f"Agent `{_ov_meta['new_primary_agent_id']}` is already "
                                         f"the primary agent for step **{_action['step_number']}**."
+                                    )
+                                elif _action_type == "mapAgent":
+                                    _ov_msg = (
+                                        f"Mapped agent `{_ov_meta['new_primary_agent_id']}` "
+                                        f"to step **{_action['step_number']}**"
+                                        + (
+                                            f" (was `{_ov_meta['previous_primary_agent_id']}`)."
+                                            if _ov_meta["previous_primary_agent_id"]
+                                            else "."
+                                        )
                                     )
                                 else:
                                     _ov_msg = (
@@ -1021,7 +1060,8 @@ class JourneyBuilderService:
                                         f"(was `{_ov_meta['previous_primary_agent_id']}`)."
                                     )
                                 logger.info(
-                                    "[PLANNING] agent_override: step=%r, %r → %r (v%d) for %s",
+                                    "[PLANNING] %s: step=%r, %r → %r (v%d) for %s",
+                                    _action_type,
                                     _ov_meta["step_number"],
                                     _ov_meta["previous_primary_agent_id"],
                                     _ov_meta["new_primary_agent_id"],
@@ -1291,6 +1331,12 @@ class JourneyBuilderService:
                                 runtime_secrets=deploy_payload.get("runtime_secrets"),
                                 env_config=deploy_payload.get("env_config"),
                                 agent_folder=deploy_payload.get("agent_folder"),
+                                # LiteLLM details sourced from tenant config (FE may
+                                # override by including them in the deploy payload).
+                                litellm_url=deploy_payload.get("litellm_url")
+                                or (tenant_config.litellm_proxy_url if tenant_config else None),
+                                litellm_api_key=deploy_payload.get("litellm_api_key")
+                                or (tenant_config.litellm_api_key if tenant_config else None),
                             )
                             agent_url = deploy_response.get("agent_url", "")
                             response_msg = (
@@ -3177,8 +3223,88 @@ class JourneyBuilderService:
         if extra_fields:
             logger.warning(f"[AGENT_ACTION] Rejecting clear_step_agent payload with unexpected fields: {extra_fields}")
             return None
-        
+
         return data
+
+    @staticmethod
+    def _try_parse_map_agent_action(message_content: str) -> dict | None:
+        """Parse a structured 'mapAgent' action from a user message.
+
+        The frontend canvas sends this JSON as the full user message content when
+        the user maps a chosen agent onto a step. Unlike 'use_alternate_agent',
+        the agent need not already be a secondary for that step — it is provided
+        directly via ``agentMapping``.
+
+        Expected shape::
+
+            {
+                "action": "mapAgent",
+                "workflow_id": "wf-...",
+                "step_number": "Step: 5",
+                "node_id": "<nodeId>",
+                "agentMapping": {"agentId": "agent_my_agent1", "agentName": "my-agent1"},
+                "plan_version": 4
+            }
+
+        ``node_id`` and ``plan_version`` are optional. Returns the parsed dict
+        when valid, None otherwise.
+        """
+        if not message_content:
+            return None
+        text = message_content.strip()
+        if not (text.startswith("{") and text.endswith("}")):
+            return None
+        try:
+            data = json.loads(text)
+        except (json.JSONDecodeError, ValueError):
+            return None
+        if not isinstance(data, dict):
+            return None
+        if data.get("action") != "mapAgent":
+            return None
+        if not data.get("step_number"):
+            return None
+        mapping = data.get("agentMapping")
+        if not isinstance(mapping, dict) or not mapping.get("agentId"):
+            return None
+        # CRITICAL: Reject if there are unexpected top-level fields — hybrid
+        # payloads must be rejected (consistent with the other agent actions).
+        allowed_fields = {"action", "workflow_id", "step_number", "node_id",
+                          "agentMapping", "plan_version"}
+        extra_fields = set(data.keys()) - allowed_fields
+        if extra_fields:
+            logger.warning(f"[AGENT_ACTION] Rejecting mapAgent payload with unexpected fields: {extra_fields}")
+            return None
+
+        return data
+
+    def _resolve_agent_metadata(self, agent_id: str, agent_name: str | None) -> dict:
+        """Resolve full primaryAgent metadata for a mapAgent action.
+
+        Looks the agent up in the registry by id and serialises it to the same
+        shape used for ``primaryAgent`` in the execution payload. Falls back to a
+        minimal ``{agentId, agentName}`` mapping when the agent is not found or
+        the lookup fails.
+        """
+        try:
+            registry = getattr(
+                self.workflow_matching_service, "_agent_registry_service", None
+            )
+            agent_model = registry.get_agent_by_id(agent_id) if registry else None
+            if agent_model is not None:
+                meta = WorkflowMatchingService._serialise_agent_metadata(agent_model)
+                if meta:
+                    return meta
+            logger.info(
+                "[AGENT_ACTION] mapAgent: agent %r not found in registry — "
+                "storing minimal metadata", agent_id,
+            )
+        except Exception as exc:
+            logger.warning(
+                "[AGENT_ACTION] mapAgent registry lookup failed for %r: %s",
+                agent_id, exc,
+            )
+        return {"agentId": agent_id, "agentName": agent_name or agent_id}
 
     # ── End Cluster 4 helpers ─────────────────────────────────────────────────
 
