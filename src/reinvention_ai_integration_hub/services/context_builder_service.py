@@ -1458,6 +1458,7 @@ class ContextBuilderService:
             if not isinstance(data, dict):
                 continue
 
+            # Top-level presigned URL keys
             for key in array_url_keys:
                 candidates = data.get(key)
                 if not isinstance(candidates, list):
@@ -1478,6 +1479,32 @@ class ContextBuilderService:
                 if normalized and _is_valid_url(normalized) and normalized not in seen:
                     seen.add(normalized)
                     urls.append(normalized)
+
+            # Nested: documents[].presigned_urls / presigned_url
+            documents = data.get("documents")
+            if isinstance(documents, list):
+                for doc in documents:
+                    if not isinstance(doc, dict):
+                        continue
+                    for key in array_url_keys:
+                        candidates = doc.get(key)
+                        if not isinstance(candidates, list):
+                            continue
+                        for candidate in candidates:
+                            if not isinstance(candidate, str):
+                                continue
+                            normalized = candidate.strip()
+                            if normalized and _is_valid_url(normalized) and normalized not in seen:
+                                seen.add(normalized)
+                                urls.append(normalized)
+                    for key in singular_url_keys:
+                        candidate = doc.get(key)
+                        if not isinstance(candidate, str):
+                            continue
+                        normalized = candidate.strip()
+                        if normalized and _is_valid_url(normalized) and normalized not in seen:
+                            seen.add(normalized)
+                            urls.append(normalized)
 
         if urls:
             logger.info(
@@ -1589,6 +1616,7 @@ class ContextBuilderService:
                 if not isinstance(data, dict):
                     continue
 
+                # Top-level presigned URL keys
                 for key in array_url_keys:
                     candidates = data.get(key)
                     if not isinstance(candidates, list):
@@ -1609,6 +1637,32 @@ class ContextBuilderService:
                     if normalized and _is_valid_url(normalized) and normalized not in seen:
                         seen.add(normalized)
                         urls.append(normalized)
+
+                # Nested: documents[].presigned_urls / presigned_url
+                documents = data.get("documents")
+                if isinstance(documents, list):
+                    for doc in documents:
+                        if not isinstance(doc, dict):
+                            continue
+                        for key in array_url_keys:
+                            candidates = doc.get(key)
+                            if not isinstance(candidates, list):
+                                continue
+                            for candidate in candidates:
+                                if not isinstance(candidate, str):
+                                    continue
+                                normalized = candidate.strip()
+                                if normalized and _is_valid_url(normalized) and normalized not in seen:
+                                    seen.add(normalized)
+                                    urls.append(normalized)
+                        for key in singular_url_keys:
+                            candidate = doc.get(key)
+                            if not isinstance(candidate, str):
+                                continue
+                            normalized = candidate.strip()
+                            if normalized and _is_valid_url(normalized) and normalized not in seen:
+                                seen.add(normalized)
+                                urls.append(normalized)
 
         if urls:
             logger.info(

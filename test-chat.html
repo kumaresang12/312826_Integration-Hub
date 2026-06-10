@@ -7443,22 +7443,28 @@ ${toolOutput}
     function buildChatContextPayload(documents = [], presignedUrl = '') {
       const payload = {};
 
-      if (Array.isArray(documents) && documents.length > 0) {
-        payload.documents = documents.map((doc) => ({
-          ingestion_id: doc.ingestion_id,
-          document_name: doc.document_name || null,
-          document_type: doc.document_type || null,
-        }));
-      }
-
+      // Parse presigned URLs first so we can nest them inside documents
+      let presignedUrls = [];
       if (typeof presignedUrl === 'string' && presignedUrl.trim()) {
-        const presignedUrls = presignedUrl
+        presignedUrls = presignedUrl
           .split(/[\n,]/)
           .map((u) => u.trim())
           .filter(Boolean);
-        if (presignedUrls.length > 0) {
-          payload.presigned_urls = presignedUrls;
-        }
+      }
+
+      if (Array.isArray(documents) && documents.length > 0) {
+        payload.documents = documents.map((doc) => {
+          const d = {
+            ingestion_id: doc.ingestion_id,
+            document_name: doc.document_name || null,
+            document_type: doc.document_type || null,
+          };
+          // Nest presigned_urls inside each document (matches real payload structure)
+          if (presignedUrls.length > 0) {
+            d.presigned_urls = presignedUrls;
+          }
+          return d;
+        });
       }
 
       return Object.keys(payload).length > 0 ? payload : null;
