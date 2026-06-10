@@ -17,7 +17,7 @@ from auth import TokenClaims, get_token_claims
 from fastapi import APIRouter, Depends, Header, HTTPException
 
 from execution_service.routers.journeys import _get_journey_store
-from reinvention_ai_integration_hub.utils.validation import validate_product_caller, validate_trace_id, validate_transaction_id
+from execution_service.utils.validation import validate_product_caller, validate_trace_id, validate_transaction_id
 
 logger = logging.getLogger(__name__)
 

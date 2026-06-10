@@ -237,9 +237,9 @@ class ChatCompletionRequest(BaseModel):
     )
 
     # Presigned URL for fetching context data during execution
-    presigned_url: str | None = Field(
+    presigned_urls: list[str] | None = Field(
         None,
-        description="Presigned URL to fetch text data from and attach to agent execution payloads",
+        description="Presigned URLs to fetch file data from and attach to agent execution payloads",
     )
 
     # Journey Builder mode selection

@@ -301,6 +301,38 @@ def load_sample_data(config, load_samples=True):
                 """
 
                 cursor.execute(
+                    """
+                    INSERT INTO ih_tenant_configs 
+                    (tenant_id, tenant_name, litellm_proxy_url, litellm_api_key, llm_cache_config, mcp_server_urls, enable_fallback_agent, fallback_agent_id, enable_secondary_agents, max_secondary_agents, allowed_models)
+                    VALUES (%(tenant_id)s, %(tenant_name)s, %(litellm_proxy_url)s, %(litellm_api_key)s, %(llm_cache_config)s, %(mcp_server_urls)s, %(enable_fallback_agent)s, %(fallback_agent_id)s, %(enable_secondary_agents)s, %(max_secondary_agents)s, %(allowed_models)s)
+                    ON CONFLICT (tenant_id) DO UPDATE SET
+                        tenant_name = EXCLUDED.tenant_name,
+                        litellm_proxy_url = EXCLUDED.litellm_proxy_url,
+                        litellm_api_key = EXCLUDED.litellm_api_key,
+                        llm_cache_config = EXCLUDED.llm_cache_config,
+                        mcp_server_urls = EXCLUDED.mcp_server_urls,
+                        enable_fallback_agent = EXCLUDED.enable_fallback_agent,
+                        fallback_agent_id = EXCLUDED.fallback_agent_id,
+                        enable_secondary_agents = EXCLUDED.enable_secondary_agents,
+                        max_secondary_agents = EXCLUDED.max_secondary_agents,
+                        allowed_models = EXCLUDED.allowed_models
+                """,
+                    {
+                        **tenant,
+                        "llm_cache_config": psycopg2.extras.Json(tenant.get("LLM_CACHE_CONFIG"))
+                        if tenant.get("LLM_CACHE_CONFIG") is not None
+                        else None,
+                        "mcp_server_urls": json.dumps(tenant["mcp_server_urls"]),
+                        "enable_secondary_agents": tenant.get(
+                            "enable_secondary_agents", True
+                        ),
+                        "max_secondary_agents": tenant.get("max_secondary_agents", 3),
+                        "allowed_models": (
+                            json.dumps(tenant["allowed_models"])
+                            if tenant.get("allowed_models") is not None
+                            else None
+                        ),
+                    },
                     tenant_sql,
                     tenant_data,
                 )

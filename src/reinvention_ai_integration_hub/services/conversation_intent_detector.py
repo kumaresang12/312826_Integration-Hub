@@ -1321,3 +1321,87 @@ class ConversationIntentDetector:
                 return "neither"
 
         return intent
+
+    # ── Journey Subtype Classifier (forward_eng vs other) ──────────────────
+
+    _JOURNEY_SUBTYPE_PROMPT = (
+        "You are a binary classifier for software journey requests.\n"
+        "Determine if the user wants to LAUNCH/BUILD/CREATE/DEVELOP net-new software functionality "
+        "(forward engineering) OR anything else (migration, modernization, "
+        "reverse engineering, market research, assessment, etc.).\n\n"
+        "RULES:\n"
+        "- 'forward_eng': User wants to LAUNCH/BUILD/CREATE/DEVELOP/IMPLEMENT something new — "
+        "whether a brand-new standalone application OR a new feature, module, screen, "
+        "workflow, or component within an application. "
+        "Key signal: they are designing and building net-new functionality that does not yet exist.\n"
+        "    Examples: 'build a new e-commerce platform', 'create a worklist feature in my app', "
+        "'add a dashboard module to my system', 'implement task assignment in my AI tool', "
+        "'develop a notification screen for my app'\n"
+        "- 'other': Everything else — analyse/document existing code, "
+        "migrate existing app, modernize legacy system, conduct market research, "
+        "assess current state, replatform, refactor, or any ambiguous request.\n\n"
+        "Output ONLY valid JSON: {\"subtype\": \"forward_eng\"} or {\"subtype\": \"other\"}\n"
+        "No explanation, no extra text."
+    )
+
+    async def classify_journey_subtype(
+        self,
+        messages: list[ChatMessage],
+        tenant_config: "TenantConfig",
+    ) -> str:
+        """Classify whether the journey request is forward engineering or other.
+
+        Returns ``"forward_eng"`` or ``"other"``.  On any failure, defaults
+        to ``"other"`` so existing EM retrieval proceeds unchanged.
+        """
+        try:
+            context_block = _build_context_block(messages)
+            _classifier_model = os.getenv("CLASSIFIER_MODEL") or os.getenv(
+                "CHAT_MODEL", "auto"
+            )
+            _classifier_req = ChatCompletionRequest(
+                model=_classifier_model,
+                messages=[
+                    ChatMessage(role="system", content=self._JOURNEY_SUBTYPE_PROMPT),
+                    ChatMessage(
+                        role="user",
+                        content=(
+                            f"Conversation:\n"
+                            f"{context_block}\n\n"
+                            f"The user's LATEST message is from [User] above.\n"
+                            f"Output:"
+                        ),
+                    ),
+                ],
+                temperature=0.0,
+                max_tokens=50,
+                stream=False,
+            )
+            _connector = MCPConnector(
+                tenant_config=tenant_config,
+                include_mcp_tools=False,
+            )
+            _resp = await _connector.chat_completion(_classifier_req)
+            if not (_resp and _resp.choices):
+                logger.warning("[JOURNEY_SUBTYPE] No LLM response — defaulting to 'other'")
+                return "other"
+
+            raw = (_resp.choices[0].message.content or "").strip()
+            if raw.startswith("```"):
+                raw = re.sub(r"^```[a-z]*\n?", "", raw)
+                raw = raw.rstrip("`").strip()
+
+            parsed = json.loads(raw)
+            subtype = parsed.get("subtype", "other")
+            if subtype not in ("forward_eng", "other"):
+                subtype = "other"
+
+            logger.info("[JOURNEY_SUBTYPE] Classified as '%s'", subtype)
+            return subtype
+
+        except Exception as exc:
+            logger.warning(
+                "[JOURNEY_SUBTYPE] Classification failed (%s) — defaulting to 'other'",
+                exc,
+            )
+            return "other"

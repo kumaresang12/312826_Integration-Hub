@@ -77,7 +77,7 @@ def test_build_control_team_payload_for_stream_start():
     assert payload is not None
     assert payload["description"] == "Stream started"
     assert payload["severity"] == "info"
-    assert payload["status"] == "started"
+    assert "status" not in payload
     assert payload["model"] == "bedrock-claude-sonnet-4-5"
     # Identity fields should be stripped
     assert "tenant_id" not in payload
@@ -96,7 +96,7 @@ def test_build_control_team_payload_for_journey_completed():
     assert payload is not None
     assert payload["description"] == "Journey execution completed"
     assert payload["severity"] == "info"
-    assert payload["status"] == "completed"
+    assert "status" not in payload
     assert payload["steps_completed"] == 5
 
 
@@ -396,7 +396,7 @@ async def test_emit_stream_started_event_logs_strict_context_shape():
 
 @pytest.mark.asyncio
 async def test_emit_stream_completed_event_uses_latency_ms_and_strict_payload_shape():
-    """Test stream-completed payload maps total_time_ms to latency_ms and removes extra fields."""
+    """Test stream-completed latency is promoted to context and removed from payload."""
     mock_send = AsyncMock()
 
     with patch("reinvention_ai_integration_hub.utils.control_team_event_emitter.send_event", mock_send):
@@ -415,7 +415,8 @@ async def test_emit_stream_completed_event_uses_latency_ms_and_strict_payload_sh
         )
 
         assert mock_send.called
-        payload = mock_send.call_args.kwargs["payload"]
+        call_kwargs = mock_send.call_args.kwargs
+        payload = call_kwargs["payload"]
         assert payload == {
             "description": "Stream ended",
             "severity": "info",
@@ -423,10 +424,10 @@ async def test_emit_stream_completed_event_uses_latency_ms_and_strict_payload_sh
             "is_task_complete": True,
             "task_name": "conversation",
             "task_response": "LLM",
-            "latency_ms": 146146,
             "total_characters": 21594,
             "total_chunks": 238,
         }
+        assert call_kwargs["context"].latency_ms == 146146
 
 
 @pytest.mark.asyncio
@@ -478,6 +479,19 @@ async def test_emit_journey_execution_started_event():
 
 
 @pytest.mark.asyncio
+async def test_emit_journey_execution_started_event_promotes_workflow_id_to_context():
+    mock_send = AsyncMock()
+
+    with patch("reinvention_ai_integration_hub.utils.control_team_event_emitter.send_event", mock_send):
+        await emit_journey_execution_started_event(total_steps=4, workflow_id="wf-promoted-1")
+
+        assert mock_send.called
+        call_kwargs = mock_send.call_args.kwargs
+        assert call_kwargs["context"].workflow_id == "wf-promoted-1"
+        assert "workflow_id" not in call_kwargs["payload"]
+
+
+@pytest.mark.asyncio
 async def test_emit_step_execution_completed_event():
     """Test emit_step_execution_completed_event sends to Kafka."""
     mock_send = AsyncMock()
@@ -498,7 +512,9 @@ async def test_emit_step_execution_completed_event():
             call_kwargs = mock_send.call_args.kwargs
             assert call_kwargs["event_type"] == "hub.step.execution.completed"
             assert call_kwargs["payload"]["step_name"] == "Food Delivery Market Research"
-            assert call_kwargs["payload"]["duration_ms"] == 2436
+            assert "duration_ms" not in call_kwargs["payload"]
+            assert "latency_ms" not in call_kwargs["payload"]
+            assert call_kwargs["context"].latency_ms == 2436
             assert call_kwargs["context"].jwt_token == "test-jwt"
     finally:
         reset_event_jwt_token(jwt_token)
@@ -612,7 +628,9 @@ async def test_emit_control_team_event_maps_stream_completed_failure_to_hub_stre
         call_kwargs = mock_send_event.call_args.kwargs
         assert call_kwargs["event_type"] == "hub.stream.failed"
         assert call_kwargs["context"].status == "failed"
+        assert call_kwargs["context"].workflow_id == "wf-stream-1"
         assert "status" not in call_kwargs["payload"]
+        assert "workflow_id" not in call_kwargs["payload"]
 
 
 @pytest.mark.asyncio
@@ -636,7 +654,9 @@ async def test_emit_control_team_event_maps_journey_completed_failure_to_hub_jou
         call_kwargs = mock_send_event.call_args.kwargs
         assert call_kwargs["event_type"] == "hub.journey.execution.failed"
         assert call_kwargs["context"].status == "failed"
+        assert call_kwargs["context"].workflow_id == "wf-journey-1"
         assert "status" not in call_kwargs["payload"]
+        assert "workflow_id" not in call_kwargs["payload"]
 
 
 @pytest.mark.asyncio
@@ -657,7 +677,7 @@ async def test_emit_http_error_event_maps_status_code_to_specific_hub_error_even
         assert mock_send_event.called
         call_kwargs = mock_send_event.call_args.kwargs
         assert call_kwargs["event_type"] == "hub.access.denied"
-        assert call_kwargs["payload"]["error_name"] == "AccessDenied"
+        assert call_kwargs["payload"]["error"] == "AccessDenied"
         assert call_kwargs["payload"]["http_status"] == 403
         assert "component" not in call_kwargs["payload"]
         assert "trace_id" not in call_kwargs["payload"]

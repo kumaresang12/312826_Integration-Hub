@@ -18,23 +18,20 @@ services:
       timeout: 5s
       retries: 10
 
-  integration-hub-postgres:
-    image: postgres:16-alpine
-    container_name: integration-hub-postgres
-    environment:
-      POSTGRES_USER: ih_user
-      POSTGRES_PASSWORD: ih_pass
-      POSTGRES_DB: integration-hub
+  redis:
+    image: redis:latest
+    container_name: litellm-redis
+    command: ["redis-server", "--save", "60", "1", "--appendonly", "yes"]
     ports:
-      - "5434:5432"
+      - "6379:6379"
     volumes:
-      - integration-hub-postgres-data:/var/lib/postgresql/data
+      - redis_data:/data
     networks:
       - temporal-net
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ih_user -d integration-hub"]
+      test: ["CMD", "redis-cli", "ping"]
       interval: 5s
-      timeout: 5s
+      timeout: 3s
       retries: 10
 
   temporal-server:
@@ -72,4 +69,4 @@ networks:
     driver: bridge
 
 volumes:
-  integration-hub-postgres-data:
+  redis_data:

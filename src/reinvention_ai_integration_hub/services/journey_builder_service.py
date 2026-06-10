@@ -3478,34 +3478,47 @@ class JourneyBuilderService:
                     except Exception as _appr_lookup_err:
                         # Surface HTTP errors so approval intent is not silently skipped.
                         _appr_is_http = False
+                        _appr_status_code = None
                         try:
                             import httpx as _httpx
 
                             _appr_is_http = isinstance(
                                 _appr_lookup_err, _httpx.HTTPStatusError
                             )
+                            if _appr_is_http and getattr(_appr_lookup_err, "response", None) is not None:
+                                _appr_status_code = _appr_lookup_err.response.status_code
                         except Exception:
                             pass
                         if _appr_is_http:
-                            logger.error(
-                                "[PLANNING] Workflow state lookup failed for %s: %s",
-                                _approval_wf_id,
-                                _appr_lookup_err,
-                                exc_info=True,
-                            )
-                            _appr_detail = getattr(
-                                getattr(_appr_lookup_err, "response", None),
-                                "text",
-                                str(_appr_lookup_err),
-                            )
-                            err_msg = (
-                                f"Unable to check workflow state: {_appr_detail}. "
-                                "Please try again."
-                            )
-                            yield f"data: {json.dumps({'type': 'content', 'content': err_msg})}\n\n"
-                            yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=False, task_name='planning', task_response='error', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(err_msg)))}\n\n"
-                            yield "data: [DONE]\n\n"
-                            return
+                            if _appr_status_code == 404:
+                                # Stale/missing workflow id in conversation context; continue as a normal prompt.
+                                logger.info(
+                                    "[PLANNING] Approval workflow missing (404) for %s; skipping approval gate and continuing.",
+                                    _approval_wf_id,
+                                )
+                                _approval_wf_id = None
+                                _approval_wf_state = None
+                                pass
+                            else:
+                                logger.error(
+                                    "[PLANNING] Workflow state lookup failed for %s: %s",
+                                    _approval_wf_id,
+                                    _appr_lookup_err,
+                                    exc_info=True,
+                                )
+                                _appr_detail = getattr(
+                                    getattr(_appr_lookup_err, "response", None),
+                                    "text",
+                                    str(_appr_lookup_err),
+                                )
+                                err_msg = (
+                                    f"Unable to check workflow state: {_appr_detail}. "
+                                    "Please try again."
+                                )
+                                yield f"data: {json.dumps({'type': 'content', 'content': err_msg})}\n\n"
+                                yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=False, task_name='planning', task_response='error', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(err_msg)))}\n\n"
+                                yield "data: [DONE]\n\n"
+                                return
                         # Non-HTTP (WorkflowNotFoundError, etc.) — safe to skip
                         logger.debug(
                             "[PLANNING] Approval state lookup skipped for %s: %s",
@@ -3971,6 +3984,25 @@ class JourneyBuilderService:
                                 )
 
                                 try:
+                                    request_presigned_urls = getattr(
+                                        request, "presigned_urls", None
+                                    ) or []
+                                    chat_ctx_presigned_urls = ContextBuilderService.extract_chat_context_presigned_urls(
+                                        request.messages
+                                    )
+                                    project_ctx_presigned_urls = ContextBuilderService.extract_project_context_presigned_urls(
+                                        request.messages
+                                    )
+                                    resolved_presigned_urls: list[str] = []
+                                    for url in [*request_presigned_urls, *chat_ctx_presigned_urls, *project_ctx_presigned_urls]:
+                                        if isinstance(url, str) and url and url not in resolved_presigned_urls:
+                                            resolved_presigned_urls.append(url)
+                                    if resolved_presigned_urls:
+                                        logger.info(
+                                            "Execution presigned URL(s) resolved: count=%d, source=%s",
+                                            len(resolved_presigned_urls),
+                                            "request" if request_presigned_urls else "chat_context" if chat_ctx_presigned_urls else "project_context",
+                                        )
                                     async for (
                                         event_str
                                     ) in _exec_client.execute_journey_stream(
@@ -3986,9 +4018,7 @@ class JourneyBuilderService:
                                             if _inline_selection
                                             else None
                                         ),
-                                        presigned_url=getattr(
-                                            request, "presigned_url", None
-                                        ),
+                                        presigned_urls=resolved_presigned_urls or None,
                                         token=_planning_token,
                                     ):
                                         yield event_str
@@ -4697,10 +4727,46 @@ class JourneyBuilderService:
                 _skip_retrieval_itsm_skill = (
                     getattr(request, "active_skill", None) == "itsm_engineering"
                 )
+                # ── Forward-engineering sub-classifier ────────────────────
+                # For nond journey builder on INDICATIVE phase, classify
+                # whether this is a forward-eng request.  Forward-eng flows
+                # don't benefit from Method One retrieval (no existing SA
+                # plans to match) so we skip the expensive EM lookup.
+                # When ENABLE_PROMPT_BASED_ROUTING is off, active_skill stays
+                # None — fall back to SKILL_SET to determine eligibility.
+                _skip_retrieval_forward_eng = False
+                _active_skill = getattr(request, "active_skill", None)
+                _is_journey_builder_flow = (
+                    _active_skill == "nond_journey_builder"
+                    or (
+                        _active_skill is None
+                        and os.getenv("SKILL_SET", "nond") == "nond"
+                    )
+                )
+                if (
+                    not _skip_retrieval_itsm_skill
+                    and not _skip_retrieval_for_llm_source
+                    and not _skip_retrieval_plan_exists
+                    and _journey_phase == JourneyPhase.INDICATIVE_JOURNEY
+                    and _is_journey_builder_flow
+                ):
+                    _journey_subtype = (
+                        await self._intent_detector.classify_journey_subtype(
+                            request.messages, tenant_config
+                        )
+                    )
+                    _skip_retrieval_forward_eng = _journey_subtype == "forward_eng"
+
                 if _skip_retrieval_itsm_skill:
                     logger.info(
                         "[CONTEXT_BUILDER_FLOW] SKIPPING retrieval — active_skill "
                         "is itsm_engineering. ITSM skill has its own fixed plan."
+                    )
+                elif _skip_retrieval_forward_eng:
+                    logger.info(
+                        "[CONTEXT_BUILDER_FLOW] SKIPPING retrieval — journey_subtype "
+                        "is forward_eng for wf_id=%s. No Method1 SA plans for greenfield.",
+                        wf.id if wf else None,
                     )
                 elif _skip_retrieval_for_llm_source:
                     logger.info(
@@ -6192,7 +6258,7 @@ class JourneyBuilderService:
         transaction_id: str | None = None,
         product_caller: str | None = None,
         subject_token: str | None = None,
-        presigned_url: str | None = None,
+        presigned_urls: list[str] | None = None,
     ):
         """
         Stream execution of an already-approved workflow via the Temporal executor.
@@ -6273,7 +6339,7 @@ class JourneyBuilderService:
                     step_ids=(
                         step_selection.get("step_ids") if step_selection else None
                     ),
-                    presigned_url=presigned_url,
+                    presigned_urls=presigned_urls,
                     token=_planning_token,
                 ):
                     yield event_str
