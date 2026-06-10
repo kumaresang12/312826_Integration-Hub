@@ -13,6 +13,7 @@ data:
   PYTHONUNBUFFERED: "1"
   LOG_LEVEL: "INFO"
   APP_RELOAD: "false"
+  APP_ENV: "${APP_ENV}"
 
   # Skills Configuration
   USE_SKILL_BUILDER: "true"

@@ -8,6 +8,7 @@ Create Date: 2026-06-04
 from __future__ import annotations
 
 import json
+import os
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Sequence, Union
@@ -45,9 +46,22 @@ def _parse_iso_datetime(value: Any) -> datetime | None:
 def upgrade() -> None:
     bind = op.get_bind()
 
-    project_root = Path(__file__).resolve().parents[2]
-    tenants_path = project_root / "config" / "sample_tenant_configs.json"
-    agents_path = project_root / "config" / "sample_agents.json"
+    app_env = os.environ.get("APP_ENV")
+    if not app_env:
+        raise RuntimeError(
+            "APP_ENV environment variable is required to run seed migration "
+            "(valid values: dev01, demo01, demo02, uat01, perf01)"
+        )
+
+    seed_dir = Path(__file__).resolve().parents[2] / "migrations" / "seed_data" / app_env
+    if not seed_dir.is_dir():
+        raise RuntimeError(
+            f"No seed data directory found for APP_ENV={app_env!r}. "
+            f"Expected: {seed_dir}"
+        )
+
+    tenants_path = seed_dir / "tenant_configs.json"
+    agents_path = seed_dir / "agents.json"
 
     tenants = _load_json_array(tenants_path)
     agents = _load_json_array(agents_path)
@@ -240,9 +254,22 @@ def upgrade() -> None:
 def downgrade() -> None:
     bind = op.get_bind()
 
-    project_root = Path(__file__).resolve().parents[2]
-    tenants_path = project_root / "config" / "sample_tenant_configs.json"
-    agents_path = project_root / "config" / "sample_agents.json"
+    app_env = os.environ.get("APP_ENV")
+    if not app_env:
+        raise RuntimeError(
+            "APP_ENV environment variable is required to run seed migration "
+            "(valid values: dev01, demo01, demo02, uat01, perf01)"
+        )
+
+    seed_dir = Path(__file__).resolve().parents[2] / "migrations" / "seed_data" / app_env
+    if not seed_dir.is_dir():
+        raise RuntimeError(
+            f"No seed data directory found for APP_ENV={app_env!r}. "
+            f"Expected: {seed_dir}"
+        )
+
+    tenants_path = seed_dir / "tenant_configs.json"
+    agents_path = seed_dir / "agents.json"
 
     tenants = _load_json_array(tenants_path)
     agents = _load_json_array(agents_path)

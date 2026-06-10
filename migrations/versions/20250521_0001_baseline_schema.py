@@ -28,6 +28,7 @@ def upgrade() -> None:
         sa.Column("tenant_name", sa.String(255), nullable=False),
         sa.Column("litellm_proxy_url", sa.String(500), nullable=False),
         sa.Column("litellm_api_key", sa.String(255), nullable=True),
+        sa.Column("llm_cache_config", postgresql.JSONB(), nullable=True),
         sa.Column("mcp_server_urls", sa.Text(), nullable=False),
         sa.Column("enable_fallback_agent", sa.Boolean(), server_default="true"),
         sa.Column("fallback_agent_id", sa.String(100), nullable=True),

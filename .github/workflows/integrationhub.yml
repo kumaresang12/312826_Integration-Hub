@@ -207,6 +207,7 @@ jobs:
       # ─────────────────────────────────────────────────────────────────────────
       ssm-parameters: |
         ENVIRONMENT_URL=/riai/environment/base_url
+        APP_ENV=/riai/environment/name
         KEYCLOAK_URL=/riai/integration_hub/keycloak/url
         KEYCLOAK_REALM=/riai/integration_hub/keycloak/realm
         REDIRECT_URI=/riai/integration_hub/external_url

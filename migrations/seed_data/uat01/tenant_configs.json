@@ -1,0 +1,46 @@
+[
+  {
+    "tenant_id": "ihtenant1",
+    "tenant_name": "Integration Hub Tenant 1",
+    "litellm_proxy_url": "TODO_UAT01_LITELLM_PROXY_URL",
+    "litellm_api_key": "TODO_UAT01_LITELLM_API_KEY",
+    "LLM_CACHE_CONFIG": {
+      "semantic_cache_embedding_model": "cohere.embed-multilingual-v3",
+      "LLM_CACHE_ENABLED": true,
+      "LLM_SEMANTIC_CACHE_ENABLED": true,
+      "LLM_SEMANTIC_CACHE_INDEX": "llmcache",
+      "LLM_SEMANTIC_CACHE_DISTANCE_THRESHOLD": 0.2,
+      "LLM_SEMANTIC_CACHE_MIN_TEXT_LEN": 8,
+      "LLM_SEMANTIC_DEBUG_TOP_K": 3,
+      "LLM_SEMANTIC_EMBEDDING_TIMEOUT_SECONDS": 15,
+      "LLM_CACHE_TTL_SECONDS": 3600,
+      "REDIS_URL": "redis://localhost:6379/0",
+      "LLM_CACHE_KEY_PREFIX": "ih:llm-cache:v1",
+      "LLM_SEMANTIC_EMBEDDING_DIMS": 0,
+      "LLM_SEMANTIC_EMBEDDING_MAX_CHARS": 2048
+    },
+    "mcp_server_urls": [
+      "0c5efad106e7e912ae179d0e91315d39",
+      "09dc7997e3d65eaf7bb678ecc515444d",
+      "81b9ae998d30a441e2c0d4c42ebecd5b",
+      "e3351f278edcbe9540a05032bff1d376"
+    ],
+    "mcp_allowed_tools": [
+      "exculude_all_tools"
+    ],
+    "enable_fallback_agent": true,
+    "fallback_agent_id": "orchestrator-001",
+    "enable_secondary_agents": true,
+    "max_secondary_agents": 3,
+    "agentic_mode_enabled": true,
+    "max_agentic_iterations": 5,
+    "tools_requiring_approval": [],
+    "allowed_models": [
+      "bedrock-claude-sonnet-4-5",
+      "qwen.qwen3-next-80b-a3b",
+      "bedrock-claude-opus-4-7",
+      "vertex-gemini-3.1-flash-lite",
+      "gpt-5-mini"
+    ]
+  }
+]
