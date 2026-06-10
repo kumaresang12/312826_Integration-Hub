@@ -89,7 +89,7 @@ def upgrade() -> None:
             :tenant_name,
             :litellm_proxy_url,
             :litellm_api_key,
-            :llm_cache_config
+            :llm_cache_config,
             :mcp_server_urls,
             :mcp_allowed_tools,
             :enable_fallback_agent,

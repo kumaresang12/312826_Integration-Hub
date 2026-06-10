@@ -453,7 +453,7 @@
     "registered_at": "2026-03-23T10:00:00.000000+00:00",
     "last_executed_at": null,
     "is_active": true,
-    "enabled": false,
+    "enabled": true,
     "tenant_id": "ihtenant1"
   },
   {
@@ -688,7 +688,7 @@
     "registered_at": "2026-03-23T10:00:00.000000+00:00",
     "last_executed_at": null,
     "is_active": true,
-    "enabled": false,
+    "enabled": true,
     "tenant_id": "ihtenant1"
   },
   {
@@ -3120,7 +3120,7 @@
     "registered_at": "2026-04-24T00:00:00.000000+00:00",
     "last_executed_at": null,
     "is_active": true,
-    "enabled": true,
+    "enabled": false,
     "tenant_id": "ihtenant1"
   },
   {
