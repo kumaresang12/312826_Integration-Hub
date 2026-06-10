@@ -163,6 +163,7 @@ def get_token_claims(
             "  [1/4] FAILED — Token validation error (hint: %s): %s", token_hint, exc
         )
         request.state.hub_error_emitted = True
+        _seed_hub_event_context(token=token, request=request)
         emit_http_error_event(
             status_code=status.HTTP_401_UNAUTHORIZED,
             error_name=exc.__class__.__name__,
@@ -192,6 +193,7 @@ def get_token_claims(
             payload.get("iss"),
         )
         request.state.hub_error_emitted = True
+        _seed_hub_event_context(token=token, request=request)
         emit_http_error_event(
             status_code=status.HTTP_400_BAD_REQUEST,
             error_name="MissingRealmId",
@@ -208,6 +210,7 @@ def get_token_claims(
     if not user_id:
         logger.error("user_id (sub) missing from token — iss: %s", payload.get("iss"))
         request.state.hub_error_emitted = True
+        _seed_hub_event_context(token=token, request=request)
         emit_http_error_event(
             status_code=status.HTTP_400_BAD_REQUEST,
             error_name="MissingUserId",
@@ -236,6 +239,7 @@ def get_token_claims(
             realm_id,
         )
         request.state.hub_error_emitted = True
+        _seed_hub_event_context(token=token, request=request)
         emit_http_error_event(
             status_code=status.HTTP_403_FORBIDDEN,
             error_name="AccessDenied",

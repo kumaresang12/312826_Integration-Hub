@@ -213,8 +213,8 @@ This variant is emitted when `journey_run_completed` arrives with `status=failed
     "step_name": "Food Delivery Market Research",
     "agent_id": "analyst-003",
     "matched_agent_name": "Value Analyst",
-    "mcp_tool_name": "tavily_search" | None,
-    "tool_chain": ["tavily_search"] | None,
+    "mcp_tool_name": "tavily_search",
+    "tool_chain": ["tavily_search"],
     "timestamp": 1778757571.663496
   }
 }
@@ -242,7 +242,7 @@ This variant is emitted when `journey_run_completed` arrives with `status=failed
     "step_description": "Survey tier 2 and tier 3 cities",
     "agent_id": "analyst-003",
     "output_length": 1240,
-    "error": None,
+    "error": null,
     "timestamp": 1778757573.6804974,
     "mcp_tool_name": "tavily_search",
     "tool_chain": ["tavily_search"],
@@ -261,7 +261,7 @@ This variant is emitted when `journey_run_completed` arrives with `status=failed
     "trace_id": "4a031aab-9ec9-45d2-a3d4-3d808da61d33",
     "actor_type": "agent",
     "status": "failed",
-    "duration_ms": 60000,
+    "latency_ms": 60000,
     "source": "integration-hub",
     "jwt_token": "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9..."
   },
@@ -326,7 +326,7 @@ All HTTP-derived CT error events share the same payload shape. The `event_type` 
     "error": "ValueError",
     "error_message": "Access token has expired",
     "http_status": 401,
-    "endpoint": "'/v1/chat/completions/stream",
+    "endpoint": "/v1/chat/completions/stream",
     "method": "POST"
   }
 }
@@ -351,7 +351,7 @@ All HTTP-derived CT error events share the same payload shape. The `event_type` 
     "error": "AccessDenied",
     "error_message": "Insufficient role",
     "http_status": 403,
-    "endpoint": "'/v1/chat/completions/stream",
+    "endpoint": "/v1/chat/completions/stream",
     "method": "POST"
   }
 }
