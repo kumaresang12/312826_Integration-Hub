@@ -118,7 +118,7 @@ alembic revision -m "update agent urls for demo01"
 This creates one new blank file. Write the upsert in `upgrade()` manually
 (follow the same pattern as `0002`).
 
-**Step 3.** Apply:
+**Step 3.** Apply: Note: This should be run if you need sync the local DB with ORM changes else skip it. dont run on deployed DB
 ```bash
 export DATABASE_URL=postgresql://...
 export APP_ENV=demo01
