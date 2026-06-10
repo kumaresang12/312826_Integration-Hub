@@ -94,11 +94,60 @@ for _exec_router in get_execution_routers():
 # ---------------------------------------------------------------------------
 
 
+def _run_migrations() -> None:
+    """Run Alembic migrations only when schema is not already at head."""
+    from alembic import command
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+    from sqlalchemy import create_engine, text
+
+    project_root = Path(__file__).resolve().parent.parent.parent
+    alembic_ini = project_root / "alembic.ini"
+    database_url = os.environ["DATABASE_URL"]
+    alembic_cfg = Config(str(alembic_ini))
+    alembic_cfg.set_main_option("sqlalchemy.url", database_url)
+
+    script = ScriptDirectory.from_config(alembic_cfg)
+    head_revisions = {rev for rev in script.get_heads() if rev}
+
+    current_revisions = set()
+    engine = create_engine(database_url)
+    try:
+        with engine.connect() as conn:
+            version_table = conn.execute(
+                text("SELECT to_regclass('public.alembic_version')")
+            ).scalar()
+            if version_table:
+                rows = conn.execute(text("SELECT version_num FROM alembic_version"))
+                current_revisions = {row[0] for row in rows if row[0]}
+    finally:
+        engine.dispose()
+
+    if current_revisions == head_revisions and head_revisions:
+        logger.info("Alembic schema is already at head. No migrations to apply.")
+        return
+
+    logger.info("Running Alembic migrations (upgrade head)...")
+    command.upgrade(alembic_cfg, "head")
+    logger.info("Alembic migrations completed successfully.")
+
+
 @app.on_event("startup")
 async def startup_event():
     """Initialize resources on startup"""
     logger.info("Starting Journey Builder API...")
     logger.info("Connecting to PostgreSQL for tenant configuration...")
+
+    run_alembic_on_startup = (
+        os.getenv("RUN_ALEMBIC_ON_STARTUP", "true").strip().lower() == "true"
+    )
+    mock_config_enabled = os.getenv("MOCK_CONFIG", "false").strip().lower() == "true"
+    if mock_config_enabled:
+        logger.info("MOCK_CONFIG=true; skipping Alembic migrations.")
+    elif run_alembic_on_startup:
+        _run_migrations()
+    else:
+        logger.info("RUN_ALEMBIC_ON_STARTUP=false; skipping in-app Alembic migrations.")
 
     # Bootstrap Execution Service (Temporal connection on ``execution`` namespace)
     await bootstrap_execution_service()

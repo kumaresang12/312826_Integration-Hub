@@ -161,7 +161,7 @@ def test_resolve_tenant_cache_settings_prefers_nested_llm_cache_config():
         litellm_api_key="key",
         # Legacy value should be ignored when nested value exists.
         LLM_CACHE_ENABLED=False,
-        LLM_CACHE_CONFIG=LlmCacheConfig(
+        llm_cache_config=LlmCacheConfig(
             LLM_CACHE_ENABLED=True,
             LLM_SEMANTIC_CACHE_ENABLED=False,
             LLM_CACHE_TTL_SECONDS=42,
@@ -212,7 +212,7 @@ def test_resolve_tenant_embedding_settings_prefers_nested_config():
         litellm_proxy_url="http://proxy",
         litellm_api_key="key",
         semantic_cache_embedding_model="legacy-model",
-        LLM_CACHE_CONFIG=LlmCacheConfig(
+        llm_cache_config=LlmCacheConfig(
             semantic_cache_embedding_model="nested-model",
         ),
     )
