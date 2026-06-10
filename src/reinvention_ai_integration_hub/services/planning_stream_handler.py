@@ -280,7 +280,7 @@ class PlanningStreamHandler:
             )
 
         if wf.state == WorkflowState.THINKING:
-            if _plan_steps_current and _has_context_form:
+            if _plan_steps_current and _has_context_form and wf.execution_payload is None:
                 # ── DRAFT: first planning turn ────────────────────────────────
                 _draft_validation = await self._plan_parser.build_validated_plan(
                     _plan_steps_current, _full_content
