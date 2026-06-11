@@ -1242,6 +1242,116 @@ def _mount_code_wrapper_endpoints(app: Any) -> None:
     )
 
 
+def _apply_docling_document_loader_patch() -> None:
+    """Route *document* formats through Docling; leave everything else on
+    cognee's native loader classification.
+
+    cognee already classifies each file and picks a loader itself
+    (``LoaderEngine.get_loader`` matches extension + sniffed MIME against
+    every loader's ``can_handle`` in ``default_loader_priority`` order).
+    By default PDFs go to ``PyPdfLoader``, office docs to
+    ``UnstructuredLoader``, and ``DoclingLoader`` is only a last-resort
+    fallback. We do NOT add per-type dispatch logic — we only want
+    Docling's layout-aware conversion for *document* formats
+    (``COGNEE_DOCLING_EXTENSIONS``), while CSV/images/audio/text keep
+    using their specialized loaders exactly as cognee chooses them.
+
+    Mechanics: we WRAP ``LoaderEngine.get_loader`` so that, for a file
+    whose extension is in the allow-list, we return the registered
+    ``docling_loader`` (when it can handle the file); for every other
+    extension — and for any call that passes explicit ``preferred_loaders``
+    — we defer to cognee's stock selection unchanged. The default loader
+    priority is left untouched, so Docling still also serves as the
+    last-resort fallback for unknown types.
+
+    Disable by setting ``COGNEE_DOCLING_EXTENSIONS`` empty. Idempotent via
+    a marker attribute on the wrapped ``get_loader``.
+    """
+    raw = os.getenv(
+        "COGNEE_DOCLING_EXTENSIONS",
+        "pdf,doc,docx,ppt,pptx,xls,xlsx,odt,odp,ods",
+    ).strip()
+    if not raw:
+        print(
+            "[run_upstream_cognee] COGNEE_DOCLING_EXTENSIONS empty — leaving "
+            "cognee's native loader selection unchanged."
+        )
+        return
+
+    doc_exts = {e.strip().lower().lstrip(".") for e in raw.split(",") if e.strip()}
+    if not doc_exts:
+        return
+
+    try:
+        import cognee.infrastructure.loaders.LoaderEngine as _le_mod
+        from cognee.infrastructure.loaders.get_loader_engine import (
+            get_loader_engine,
+        )
+        from cognee.infrastructure.loaders.supported_loaders import (
+            supported_loaders,
+        )
+    except ImportError as exc:
+        print(
+            "[run_upstream_cognee] could not import cognee loader engine — "
+            f"is the cognee venv active? {exc}",
+            file=sys.stderr,
+        )
+        raise
+
+    # Warn loudly if docling isn't registered (e.g. not installed): the
+    # wrapper would then silently defer every file to the defaults.
+    if "docling_loader" not in supported_loaders:
+        print(
+            "[run_upstream_cognee] WARNING: docling_loader is NOT registered. "
+            "Run `pip install 'cognee[docling]'` in the cognee venv. Leaving "
+            "cognee's native loader selection unchanged.",
+            file=sys.stderr,
+        )
+        return
+
+    LoaderEngine = _le_mod.LoaderEngine
+    if getattr(LoaderEngine.get_loader, "_docling_doc_patched", False):
+        return
+
+    from pathlib import Path
+
+    _original_get_loader = LoaderEngine.get_loader
+
+    def _patched_get_loader(
+        self: Any,
+        file_path: str,
+        preferred_loaders: Any = None,
+    ) -> Any:
+        # Honour an explicit per-call preferred_loaders override untouched.
+        if not preferred_loaders:
+            ext = Path(file_path).suffix.lstrip(".").lower()
+            if ext in doc_exts:
+                docling = self._loaders.get("docling_loader")
+                # DoclingLoader.can_handle keys off the extension only, so
+                # the empty mime_type is fine here.
+                if docling is not None and docling.can_handle(
+                    extension=ext, mime_type=""
+                ):
+                    return docling
+        return _original_get_loader(self, file_path, preferred_loaders)
+
+    _patched_get_loader._docling_doc_patched = True  # type: ignore[attr-defined]
+    _patched_get_loader.__wrapped__ = _original_get_loader  # type: ignore[attr-defined]
+    LoaderEngine.get_loader = _patched_get_loader  # type: ignore[method-assign]
+
+    # Drop any engine built before the wrapper was installed.
+    try:
+        get_loader_engine.cache_clear()
+    except AttributeError:
+        pass
+
+    print(
+        "[run_upstream_cognee] applied docling-document loader patch: "
+        f"extensions={sorted(doc_exts)} → docling_loader "
+        "(all other types use cognee's native loader selection)"
+    )
+
+
 def main() -> None:
     # Order matters: .env first → os.environ correct → storage paths
     # resolve to the configured locations, not the defaults. Alembic
@@ -1258,6 +1368,9 @@ def main() -> None:
     _apply_litellm_dimensions_patch()
     # Must run AFTER the dimensions-strip patch so it chains on top of it.
     _apply_cohere_embedding_truncation_patch()
+    # Route document formats (COGNEE_DOCLING_EXTENSIONS) through Docling;
+    # all other file types keep cognee's native loader selection.
+    _apply_docling_document_loader_patch()
 
     # Uvicorn 0.47.0 on Python 3.14.3 has a confirmed-broken ASGI
     # lifespan handler — the lifespan reaches ``yield`` (verified by

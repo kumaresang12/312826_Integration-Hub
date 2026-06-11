@@ -1,0 +1,16 @@
+# Upstream Cognee server dependencies (NOT this proxy's deps).
+#
+# Install into the ISOLATED upstream venv (e.g. C:\cognee-upstream\.venv),
+# the one `run_upstream_cognee.py` runs from — NOT the proxy venv that uses
+# requirements.txt. Keeping these here gives the cognee server a pinned,
+# reproducible dependency set instead of a bare `pip install cognee`.
+#
+#   pip install -r requirements-upstream.txt
+#
+# `cognee[docling]` pulls in the Docling document converter so the
+# DoclingLoader is registered. run_upstream_cognee.py then routes document
+# formats (COGNEE_DOCLING_EXTENSIONS, default pdf/doc/docx/ppt/pptx/xls/
+# xlsx/odt/odp/ods) through Docling, while CSV/images/audio/text keep
+# cognee's native specialized loaders.
+cognee==1.1.0
+cognee[docling]

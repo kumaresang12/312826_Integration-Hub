@@ -327,7 +327,10 @@ cd C:\cognee-upstream
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
-pip install cognee
+# Installs cognee + Docling (the DoclingLoader dependency). The launcher
+# routes document formats (COGNEE_DOCLING_EXTENSIONS) through Docling;
+# other file types keep cognee's native loader selection.
+pip install -r C:\Projects\Reinv.AI\Branch\May22\IH\Cognee-Service\requirements-upstream.txt
 
 # Storage roots — Cognee 1.1 has THREE independent root dirs and ALL
 # THREE must point at writable, ALREADY-CREATED folders or alembic
