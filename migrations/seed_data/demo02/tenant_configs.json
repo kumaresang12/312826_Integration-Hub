@@ -2,8 +2,8 @@
   {
     "tenant_id": "ihtenant1",
     "tenant_name": "Integration Hub Tenant 1",
-    "litellm_proxy_url": "TODO_DEMO02_LITELLM_PROXY_URL",
-    "litellm_api_key": "TODO_DEMO02_LITELLM_API_KEY",
+    "litellm_proxy_url": "http://litellm.litellm.svc.cluster.local:4000",
+    "litellm_api_key": "sk-a%)<Wv<4Ers>gEx{Qd?H]rTa#*1!0nFP",
     "llm_cache_config": {
       "semantic_cache_embedding_model": "cohere.embed-multilingual-v3",
       "LLM_CACHE_ENABLED": true,
@@ -29,7 +29,7 @@
       "exculude_all_tools"
     ],
     "enable_fallback_agent": true,
-    "fallback_agent_id": "orchestrator-001",
+    "fallback_agent_id": "engineer-004",
     "enable_secondary_agents": true,
     "max_secondary_agents": 3,
     "agentic_mode_enabled": true,
@@ -40,7 +40,8 @@
       "qwen.qwen3-next-80b-a3b",
       "bedrock-claude-opus-4-7",
       "vertex-gemini-3.1-flash-lite",
-      "gpt-5-mini"
+      "gpt-5-mini",
+      "gpt-5.5"
     ]
   }
 ]

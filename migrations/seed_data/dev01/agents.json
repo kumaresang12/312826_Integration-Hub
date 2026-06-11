@@ -2802,15 +2802,15 @@
     "display_name": "Reverse Engineering Agent",
     "agent_type": "framework",
     "provider": "universal_provider",
-    "url": "http://localhost:4100",
+    "url": "https://dev01.riai-le.accenture.com/riai/ih-agent/orchestrator",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "Reverse Engineering Agent",
       "description": "A2A agent that clones Git repositories (GitLab or GitHub), performs multi-stage code analysis through repository ingestion, static code analysis, runtime behavior inference, business semantics extraction, documentation synthesis, and verification critique, then produces comprehensive reverse-engineered documentation including functional specifications, technical appendices, and architecture diagrams.",
       "provider": "Reinvention AI",
-      "url": "http://dev01-ih-agents-alb-1004384271.us-east-1.elb.amazonaws.com/riai/agent/reverseengineer/",
+      "url": "https://dev01.riai-le.accenture.com/riai/ih-agent/orchestrator",
       "version": "1.0.0",
-      "documentationUrl": "http://dev01-ih-agents-alb-1004384271.us-east-1.elb.amazonaws.com/riai/agent/reverseengineer/",
+      "documentationUrl": "https://dev01.riai-le.accenture.com/riai/ih-agent/orchestrator/docs",
       "capabilities": {
         "streaming": false,
         "pushNotifications": false,

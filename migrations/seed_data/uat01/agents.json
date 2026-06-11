@@ -5,15 +5,15 @@
     "display_name": "Polymorphic Agent",
     "agent_type": "hyperscalar",
     "provider": "universal_provider",
-    "url": "TODO_UAT01_AGENT_URL_orchestrator-001",
+    "url": "http://dev01-agent-alb-988670189.us-east-1.elb.amazonaws.com",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "Polymorphic Agent",
       "description": "Intelligent orchestration hub coordinating enterprise workflows, integrating specialized agents, and delivering unified AI-driven solutions across complex business processes.",
       "provider": "AWS Bedrock",
-      "url": "TODO_UAT01_AGENT_URL_orchestrator-001",
+      "url": "http://dev01-agent-alb-988670189.us-east-1.elb.amazonaws.com",
       "version": "1.0.0",
-      "documentationUrl": "TODO_UAT01_AGENT_DOCS_URL_orchestrator-001",
+      "documentationUrl": "http://dev01-agent-alb-988670189.us-east-1.elb.amazonaws.com/docs",
       "model": {
         "name": "Claude 3.5 Sonnet",
         "version": "20241022",
@@ -140,7 +140,7 @@
       "type": "universal_provider",
       "protocol": "http",
       "http_config": {
-        "base_url": "TODO_UAT01_AGENT_BASE_URL_orchestrator-001",
+        "base_url": "http://dev01-agent-alb-988670189.us-east-1.elb.amazonaws.com",
         "endpoints": {
           "execute": {
             "path": "/api/mixquery"
@@ -150,12 +150,12 @@
         "headers": {
           "Content-Type": "multipart/form-data",
           "Accept": "application/json",
-          "X-API-KEY": "TODO_UAT01_AGENT_API_KEY_orchestrator-001"
+          "X-API-KEY": "ihagentkey123"
         },
         "timeout": 620,
         "auth": {
           "type": "api_key",
-          "api_key": "TODO_UAT01_AGENT_API_KEY_orchestrator-001"
+          "api_key": "ihagentkey123"
         }
       },
       "input_schema": {
@@ -228,15 +228,15 @@
     "display_name": "Blueprint Architect",
     "agent_type": "framework",
     "provider": "aws_bedrock",
-    "url": "TODO_UAT01_AGENT_URL_architect-002",
+    "url": "http://uat01-ih-agents-alb-1597927881.us-east-1.elb.amazonaws.com/riai/agent/architect",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "Blueprint Architect",
       "description": "Enterprise Solutions Architect specializing in comprehensive system blueprints, scalable architecture patterns, technology strategy, enterprise integration design, and infrastructure optimization.",
       "provider": "AWS Bedrock",
-      "url": "TODO_UAT01_AGENT_URL_architect-002",
+      "url": "http://uat01-ih-agents-alb-1597927881.us-east-1.elb.amazonaws.com/riai/agent/architect",
       "version": "1.0.0",
-      "documentationUrl": "TODO_UAT01_AGENT_DOCS_URL_architect-002",
+      "documentationUrl": "http://uat01-ih-agents-alb-1597927881.us-east-1.elb.amazonaws.com/riai/agent/architect/docs",
       "model": {
         "name": "Claude 3.5 Sonnet",
         "version": "20241022",
@@ -368,7 +368,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "TODO_UAT01_AGENT_BASE_URL_architect-002",
+        "base_url": "http://uat01-ih-agents-alb-1597927881.us-east-1.elb.amazonaws.com/riai/agent/architect",
         "endpoints": {
           "execute": {
             "path": "/api/query"
@@ -378,12 +378,12 @@
         "headers": {
           "Content-Type": "multipart/form-data",
           "Accept": "application/json",
-          "X-API-KEY": "TODO_UAT01_AGENT_API_KEY_architect-002"
+          "X-API-KEY": "ihagentkey123"
         },
         "timeout": 620,
         "auth": {
           "type": "api_key",
-          "api_key": "TODO_UAT01_AGENT_API_KEY_architect-002"
+          "api_key": "ihagentkey123"
         }
       },
       "input_schema": {
@@ -453,7 +453,7 @@
     "registered_at": "2026-03-23T10:00:00.000000+00:00",
     "last_executed_at": null,
     "is_active": true,
-    "enabled": false,
+    "enabled": true,
     "tenant_id": "ihtenant1"
   },
   {
@@ -462,15 +462,15 @@
     "display_name": "Value Analyst",
     "agent_type": "framework",
     "provider": "aws_bedrock",
-    "url": "TODO_UAT01_AGENT_URL_analyst-003",
+    "url": "http://uat01-ih-agents-alb-1597927881.us-east-1.elb.amazonaws.com/riai/agent/business-analyst",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "Value Analyst",
       "description": "Strategic Value Analyst specializing in comprehensive business insights, market intelligence, ROI optimization, stakeholder value delivery, and transformation strategy.",
       "provider": "AWS Bedrock",
-      "url": "TODO_UAT01_AGENT_URL_analyst-003",
+      "url": "http://uat01-ih-agents-alb-1597927881.us-east-1.elb.amazonaws.com/riai/agent/business-analyst",
       "version": "1.0.0",
-      "documentationUrl": "TODO_UAT01_AGENT_DOCS_URL_analyst-003",
+      "documentationUrl": "http://uat01-ih-agents-alb-1597927881.us-east-1.elb.amazonaws.com/riai/agent/business-analyst/docs",
       "model": {
         "name": "Claude 3.5 Sonnet",
         "version": "20241022",
@@ -603,7 +603,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "TODO_UAT01_AGENT_BASE_URL_analyst-003",
+        "base_url": "http://uat01-ih-agents-alb-1597927881.us-east-1.elb.amazonaws.com/riai/agent/business-analyst",
         "endpoints": {
           "execute": {
             "path": "/api/query"
@@ -613,12 +613,12 @@
         "headers": {
           "Content-Type": "multipart/form-data",
           "Accept": "application/json",
-          "X-API-KEY": "TODO_UAT01_AGENT_API_KEY_analyst-003"
+          "X-API-KEY": "ihagentkey123"
         },
         "timeout": 620,
         "auth": {
           "type": "api_key",
-          "api_key": "TODO_UAT01_AGENT_API_KEY_analyst-003"
+          "api_key": "ihagentkey123"
         }
       },
       "input_schema": {
@@ -688,7 +688,7 @@
     "registered_at": "2026-03-23T10:00:00.000000+00:00",
     "last_executed_at": null,
     "is_active": true,
-    "enabled": false,
+    "enabled": true,
     "tenant_id": "ihtenant1"
   },
   {
@@ -697,15 +697,15 @@
     "display_name": "Lead Engineer",
     "agent_type": "framework",
     "provider": "aws_bedrock",
-    "url": "TODO_UAT01_AGENT_URL_engineer-004",
+    "url": "https://devops11.riai-le.accenture.com/riai/agent/developer",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "Lead Engineer",
       "description": "Principal Software Engineer specializing in enterprise-grade code architecture, advanced debugging, performance optimization, design pattern expertise, and technical leadership.",
       "provider": "AWS Bedrock",
-      "url": "TODO_UAT01_AGENT_URL_engineer-004",
+      "url": "https://devops11.riai-le.accenture.com/riai/agent/developer",
       "version": "1.0.0",
-      "documentationUrl": "TODO_UAT01_AGENT_DOCS_URL_engineer-004",
+      "documentationUrl": "https://devops11.riai-le.accenture.com/riai/agent/developer/docs",
       "model": {
         "name": "Claude 3.5 Sonnet",
         "version": "20241022",
@@ -837,7 +837,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "TODO_UAT01_AGENT_BASE_URL_engineer-004",
+        "base_url": "http://uat01-ih-agents-alb-1597927881.us-east-1.elb.amazonaws.com/riai/agent/developer",
         "endpoints": {
           "execute": {
             "path": "/api/query"
@@ -847,12 +847,12 @@
         "headers": {
           "Content-Type": "multipart/form-data",
           "Accept": "application/json",
-          "X-API-KEY": "TODO_UAT01_AGENT_API_KEY_engineer-004"
+          "X-API-KEY": "ihagentkey123"
         },
         "timeout": 620,
         "auth": {
           "type": "api_key",
-          "api_key": "TODO_UAT01_AGENT_API_KEY_engineer-004"
+          "api_key": "ihagentkey123"
         }
       },
       "input_schema": {
@@ -931,15 +931,15 @@
     "display_name": "Delivery Lead",
     "agent_type": "framework",
     "provider": "aws_bedrock",
-    "url": "TODO_UAT01_AGENT_URL_master-005",
+    "url": "http://uat01-ih-agents-alb-1597927881.us-east-1.elb.amazonaws.com/riai/agent/scrum-master",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "Delivery Lead",
       "description": "Strategic Delivery Lead / Agile Coach specializing in flow optimization, team enablement, delivery excellence, transformation facilitation, and organizational agility. Converts analyzed requirements and BRD Analyzer outputs into actionable user stories, epics, and delivery roadmaps. For raw BRD or requirements document analysis, use the BRD Analyzer Agent instead.",
       "provider": "AWS Bedrock",
-      "url": "TODO_UAT01_AGENT_URL_master-005",
+      "url": "http://uat01-ih-agents-alb-1597927881.us-east-1.elb.amazonaws.com/riai/agent/scrum-master",
       "version": "1.0.0",
-      "documentationUrl": "TODO_UAT01_AGENT_DOCS_URL_master-005",
+      "documentationUrl": "http://uat01-ih-agents-alb-1597927881.us-east-1.elb.amazonaws.com/riai/agent/scrum-master/docs",
       "model": {
         "name": "Claude 3.5 Sonnet",
         "version": "20241022",
@@ -1072,7 +1072,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "TODO_UAT01_AGENT_BASE_URL_master-005",
+        "base_url": "http://uat01-ih-agents-alb-1597927881.us-east-1.elb.amazonaws.com/riai/agent/scrum-master",
         "endpoints": {
           "execute": {
             "path": "/api/query"
@@ -1082,12 +1082,12 @@
         "headers": {
           "Content-Type": "multipart/form-data",
           "Accept": "application/json",
-          "X-API-KEY": "TODO_UAT01_AGENT_API_KEY_master-005"
+          "X-API-KEY": "ihagentkey123"
         },
         "timeout": 620,
         "auth": {
           "type": "api_key",
-          "api_key": "TODO_UAT01_AGENT_API_KEY_master-005"
+          "api_key": "ihagentkey123"
         }
       },
       "input_schema": {
@@ -1167,15 +1167,15 @@
     "display_name": "Quality Engineer",
     "agent_type": "framework",
     "provider": "aws_bedrock",
-    "url": "TODO_UAT01_AGENT_URL_engineer-006",
+    "url": "http://uat01-ih-agents-alb-1597927881.us-east-1.elb.amazonaws.com/riai/agent/tester",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "Quality Engineer",
       "description": "Principal Quality Engineer / Validation Specialist specializing in comprehensive quality strategies, advanced test design, quality assurance excellence, and continuous validation.",
       "provider": "AWS Bedrock",
-      "url": "TODO_UAT01_AGENT_URL_engineer-006",
+      "url": "http://uat01-ih-agents-alb-1597927881.us-east-1.elb.amazonaws.com/riai/agent/tester",
       "version": "1.0.0",
-      "documentationUrl": "TODO_UAT01_AGENT_DOCS_URL_engineer-006",
+      "documentationUrl": "http://uat01-ih-agents-alb-1597927881.us-east-1.elb.amazonaws.com/riai/agent/tester/docs",
       "model": {
         "name": "Claude 3.5 Sonnet",
         "version": "20241022",
@@ -1307,7 +1307,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "TODO_UAT01_AGENT_BASE_URL_engineer-006",
+        "base_url": "http://uat01-ih-agents-alb-1597927881.us-east-1.elb.amazonaws.com/riai/agent/tester",
         "endpoints": {
           "execute": {
             "path": "/api/query"
@@ -1317,12 +1317,12 @@
         "headers": {
           "Content-Type": "multipart/form-data",
           "Accept": "application/json",
-          "X-API-KEY": "TODO_UAT01_AGENT_API_KEY_engineer-006"
+          "X-API-KEY": "ihagentkey123"
         },
         "timeout": 620,
         "auth": {
           "type": "api_key",
-          "api_key": "TODO_UAT01_AGENT_API_KEY_engineer-006"
+          "api_key": "ihagentkey123"
         }
       },
       "input_schema": {
@@ -1401,15 +1401,15 @@
     "display_name": "UI/UX Specialist",
     "agent_type": "framework",
     "provider": "aws_bedrock",
-    "url": "TODO_UAT01_AGENT_URL_specialist-007",
+    "url": "http://uat01-ih-agents-alb-1597927881.us-east-1.elb.amazonaws.com/riai/agent/ui-developer",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "UI/UX Specialist",
       "description": "Principal Experience Designer specializing in modern UI component design, data visualization excellence, responsive layouts, and user-centric interface creation.",
       "provider": "AWS Bedrock",
-      "url": "TODO_UAT01_AGENT_URL_specialist-007",
+      "url": "http://uat01-ih-agents-alb-1597927881.us-east-1.elb.amazonaws.com/riai/agent/ui-developer",
       "version": "1.0.0",
-      "documentationUrl": "TODO_UAT01_AGENT_DOCS_URL_specialist-007",
+      "documentationUrl": "http://uat01-ih-agents-alb-1597927881.us-east-1.elb.amazonaws.com/riai/agent/ui-developer/docs",
       "model": {
         "name": "Claude 3.5 Sonnet",
         "version": "20241022",
@@ -1541,7 +1541,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "TODO_UAT01_AGENT_BASE_URL_specialist-007",
+        "base_url": "http://uat01-ih-agents-alb-1597927881.us-east-1.elb.amazonaws.com/riai/agent/ui-developer",
         "endpoints": {
           "execute": {
             "path": "/api/query"
@@ -1551,12 +1551,12 @@
         "headers": {
           "Content-Type": "multipart/form-data",
           "Accept": "application/json",
-          "X-API-KEY": "TODO_UAT01_AGENT_API_KEY_specialist-007"
+          "X-API-KEY": "ihagentkey123"
         },
         "timeout": 620,
         "auth": {
           "type": "api_key",
-          "api_key": "TODO_UAT01_AGENT_API_KEY_specialist-007"
+          "api_key": "ihagentkey123"
         }
       },
       "input_schema": {
@@ -1635,15 +1635,15 @@
     "display_name": "Design Architect",
     "agent_type": "framework",
     "provider": "aws_bedrock",
-    "url": "TODO_UAT01_AGENT_URL_designer-008",
+    "url": "http://uat01-ih-agents-alb-1597927881.us-east-1.elb.amazonaws.com/riai/agent/ux-expert",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "Design Architect",
       "description": "Principal Design Architect specializing in comprehensive user experience strategy, design systems, interaction design, usability excellence, and digital product strategy.",
       "provider": "AWS Bedrock",
-      "url": "TODO_UAT01_AGENT_URL_designer-008",
+      "url": "http://uat01-ih-agents-alb-1597927881.us-east-1.elb.amazonaws.com/riai/agent/ux-expert",
       "version": "1.0.0",
-      "documentationUrl": "TODO_UAT01_AGENT_DOCS_URL_designer-008",
+      "documentationUrl": "http://uat01-ih-agents-alb-1597927881.us-east-1.elb.amazonaws.com/riai/agent/ux-expert/docs",
       "model": {
         "name": "Claude 3.5 Sonnet",
         "version": "20241022",
@@ -1775,7 +1775,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "TODO_UAT01_AGENT_BASE_URL_designer-008",
+        "base_url": "http://uat01-ih-agents-alb-1597927881.us-east-1.elb.amazonaws.com/riai/agent/ux-expert",
         "endpoints": {
           "execute": {
             "path": "/api/query"
@@ -1785,12 +1785,12 @@
         "headers": {
           "Content-Type": "multipart/form-data",
           "Accept": "application/json",
-          "X-API-KEY": "TODO_UAT01_AGENT_API_KEY_designer-008"
+          "X-API-KEY": "ihagentkey123"
         },
         "timeout": 620,
         "auth": {
           "type": "api_key",
-          "api_key": "TODO_UAT01_AGENT_API_KEY_designer-008"
+          "api_key": "ihagentkey123"
         }
       },
       "input_schema": {
@@ -1869,15 +1869,15 @@
     "display_name": "Code Builder",
     "agent_type": "framework",
     "provider": "aws_bedrock",
-    "url": "TODO_UAT01_AGENT_URL_codebuilder-009",
+    "url": "http://uat01-ih-agents-alb-1597927881.us-east-1.elb.amazonaws.com/riai/agent/builder",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "Code Builder",
       "description": "Full-stack application scaffolding and repository-level code implementation specialist. Converts user requirements into complete project builds with backend, frontend, database, and infrastructure code. Use this agent when the task requires building or modifying an entire application or multiple interconnected modules \u00e2\u20ac\u201d NOT for standalone API design, endpoint generation, or OpenAPI specification tasks (use API Generation Agent for those).",
       "provider": "AWS Bedrock",
-      "url": "TODO_UAT01_AGENT_URL_codebuilder-009",
+      "url": "http://uat01-ih-agents-alb-1597927881.us-east-1.elb.amazonaws.com/riai/agent/builder",
       "version": "1.0.0",
-      "documentationUrl": "TODO_UAT01_AGENT_DOCS_URL_codebuilder-009",
+      "documentationUrl": "http://uat01-ih-agents-alb-1597927881.us-east-1.elb.amazonaws.com/riai/agent/builder/docs",
       "model": {
         "name": "Claude 3.5 Sonnet",
         "version": "20241022",
@@ -2017,7 +2017,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "TODO_UAT01_AGENT_BASE_URL_codebuilder-009",
+        "base_url": "http://uat01-ih-agents-alb-1597927881.us-east-1.elb.amazonaws.com/riai/agent/builder",
         "endpoints": {
           "execute": {
             "path": "/api/build"
@@ -2027,12 +2027,12 @@
         "headers": {
           "Content-Type": "multipart/form-data",
           "Accept": "application/json",
-          "X-API-KEY": "TODO_UAT01_AGENT_API_KEY_codebuilder-009"
+          "X-API-KEY": "ihagentkey123"
         },
         "timeout": 620,
         "auth": {
           "type": "api_key",
-          "api_key": "TODO_UAT01_AGENT_API_KEY_codebuilder-009"
+          "api_key": "ihagentkey123"
         }
       },
       "input_schema": {
@@ -2189,15 +2189,15 @@
     "display_name": "Deployer",
     "agent_type": "framework",
     "provider": "aws_bedrock",
-    "url": "TODO_UAT01_AGENT_URL_deployer-010",
+    "url": "https://devops11.riai-le.accenture.com/riai/agent/deployer",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "Deployer",
       "description": "Deployment and go-live specialist that takes build artifacts, validates release readiness, and deploys to target cloud environments with configurable service settings.",
       "provider": "AWS Bedrock",
-      "url": "TODO_UAT01_AGENT_URL_deployer-010",
+      "url": "https://devops11.riai-le.accenture.com/riai/agent/deployer",
       "version": "1.0.0",
-      "documentationUrl": "TODO_UAT01_AGENT_DOCS_URL_deployer-010",
+      "documentationUrl": "https://devops11.riai-le.accenture.com/riai/agent/build-deploy/docs",
       "model": {
         "name": "Claude 3.5 Sonnet",
         "version": "20241022",
@@ -2303,7 +2303,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "TODO_UAT01_AGENT_BASE_URL_deployer-010",
+        "base_url": "http://uat01-ih-agents-alb-1597927881.us-east-1.elb.amazonaws.com/riai/agent/deployer",
         "endpoints": {
           "execute": {
             "path": "/api/deploy"
@@ -2313,12 +2313,12 @@
         "headers": {
           "Content-Type": "application/json",
           "Accept": "application/json",
-          "X-API-KEY": "TODO_UAT01_AGENT_API_KEY_deployer-010"
+          "X-API-KEY": "ihagentkey123"
         },
         "timeout": 620,
         "auth": {
           "type": "api_key",
-          "api_key": "TODO_UAT01_AGENT_API_KEY_deployer-010"
+          "api_key": "ihagentkey123"
         }
       },
       "input_schema": {
@@ -2467,15 +2467,15 @@
     "display_name": "API Generation Agent",
     "agent_type": "a2a",
     "provider": "universal_provider",
-    "url": "TODO_UAT01_AGENT_URL_apigen-011",
+    "url": "http://dev01-ih-agents-alb-1004384271.us-east-1.elb.amazonaws.com/riai/agent/apigenagent/",
     "protocol_version": "2.0",
     "agent_card": {
       "name": "API Generation Agent",
       "description": "Dedicated API generation specialist \u00e2\u20ac\u201d the primary agent for any task involving REST API design, endpoint generation, OpenAPI specifications, request/response contract definition, or API implementation guidance. Handles both direct user requirements and upstream BRD analysis outputs. Always prefer this agent over Code Builder when the task is focused on API creation or API contract design.",
       "provider": "Reinvention AI",
-      "url": "TODO_UAT01_AGENT_URL_apigen-011",
+      "url": "http://dev01-ih-agents-alb-1004384271.us-east-1.elb.amazonaws.com/riai/agent/apigenagent/",
       "version": "1.0.0",
-      "documentationUrl": "TODO_UAT01_AGENT_DOCS_URL_apigen-011",
+      "documentationUrl": "http://dev01-ih-agents-alb-1004384271.us-east-1.elb.amazonaws.com/riai/agent/apigenagent/",
       "capabilities": {
         "streaming": false,
         "pushNotifications": false,
@@ -2548,7 +2548,7 @@
       "protocol": "a2a",
       "a2a_method": "message/send",
       "http_config": {
-        "base_url": "TODO_UAT01_AGENT_BASE_URL_apigen-011",
+        "base_url": "http://dev01-ih-agents-alb-1004384271.us-east-1.elb.amazonaws.com/riai/agent/apigenagent/",
         "http_method": "POST",
         "headers": {
           "Content-Type": "application/json",
@@ -2644,15 +2644,15 @@
     "display_name": "BRD Analyzer Agent",
     "agent_type": "a2a",
     "provider": "universal_provider",
-    "url": "TODO_UAT01_AGENT_URL_brdanalyzer-012",
+    "url": "https://dev01.riai-le.accenture.com/riai/agent/brdanalyzer/",
     "protocol_version": "2.0",
     "agent_card": {
       "name": "BRD Analyzer Agent",
       "description": "A2A JSON-RPC agent that analyzes BRD documents and returns recommended technology stack and API recommendations for downstream generation.",
       "provider": "Reinvention AI",
-      "url": "TODO_UAT01_AGENT_URL_brdanalyzer-012",
+      "url": "https://dev01.riai-le.accenture.com/riai/agent/brdanalyzer/",
       "version": "1.0.0",
-      "documentationUrl": "TODO_UAT01_AGENT_DOCS_URL_brdanalyzer-012",
+      "documentationUrl": "https://dev01.riai-le.accenture.com/riai/agent/brdanalyzer/",
       "capabilities": {
         "streaming": false,
         "pushNotifications": false,
@@ -2708,7 +2708,7 @@
       "protocol": "a2a",
       "a2a_method": "message/send",
       "http_config": {
-        "base_url": "TODO_UAT01_AGENT_BASE_URL_brdanalyzer-012",
+        "base_url": "https://dev01.riai-le.accenture.com/riai/agent/brdanalyzer/",
         "http_method": "POST",
         "headers": {
           "Content-Type": "application/json",
@@ -2802,15 +2802,15 @@
     "display_name": "Reverse Engineering Agent",
     "agent_type": "framework",
     "provider": "universal_provider",
-    "url": "TODO_UAT01_AGENT_URL_reverseeng-013",
+    "url": "https://dev01.riai-le.accenture.com/riai/ih-agent/orchestrator",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "Reverse Engineering Agent",
       "description": "A2A agent that clones Git repositories (GitLab or GitHub), performs multi-stage code analysis through repository ingestion, static code analysis, runtime behavior inference, business semantics extraction, documentation synthesis, and verification critique, then produces comprehensive reverse-engineered documentation including functional specifications, technical appendices, and architecture diagrams.",
       "provider": "Reinvention AI",
-      "url": "TODO_UAT01_AGENT_URL_reverseeng-013",
+      "url": "https://dev01.riai-le.accenture.com/riai/ih-agent/orchestrator",
       "version": "1.0.0",
-      "documentationUrl": "TODO_UAT01_AGENT_DOCS_URL_reverseeng-013",
+      "documentationUrl": "https://dev01.riai-le.accenture.com/riai/ih-agent/orchestrator/docs",
       "capabilities": {
         "streaming": false,
         "pushNotifications": false,
@@ -2884,7 +2884,7 @@
       "type": "universal_provider",
       "protocol": "http",
       "http_config": {
-        "base_url": "TODO_UAT01_AGENT_BASE_URL_reverseeng-013",
+        "base_url": "https://dev01.riai-le.accenture.com/riai/ih-agent/orchestrator",
         "endpoints": {
           "execute": {
             "path": "/run"
@@ -3120,7 +3120,7 @@
     "registered_at": "2026-04-24T00:00:00.000000+00:00",
     "last_executed_at": null,
     "is_active": true,
-    "enabled": true,
+    "enabled": false,
     "tenant_id": "ihtenant1"
   },
   {
@@ -3130,15 +3130,15 @@
     "display_name": "ITSM Orchestrator Agent",
     "agent_type": "a2a",
     "provider": "universal_provider",
-    "url": "TODO_UAT01_AGENT_URL_itsm-orchestrator-001",
+    "url": "https://dev01.riai-le.accenture.com/riai/ih-agent/itsm-agent-a2a",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "ITSM Orchestrator Agent",
       "description": "A2A orchestrator agent for ITSM incident resolution. Pulls ServiceNow ticket details and history together, finds similar past resolutions, analyses the supplied GitHub repository to generate a fix plan, applies the approved fix via a pull request, resolves the ticket automatically, and emits a final resolution summary for audit.",
       "provider": "Integration Hub",
-      "url": "TODO_UAT01_AGENT_URL_itsm-orchestrator-001",
+      "url": "https://dev01.riai-le.accenture.com/riai/ih-agent/itsm-agent-a2a",
       "version": "1.0.0",
-      "documentationUrl": "TODO_UAT01_AGENT_DOCS_URL_itsm-orchestrator-001",
+      "documentationUrl": "https://dev01.riai-le.accenture.com/riai/ih-agent/itsm-agent-a2a/docs",
       "model": {
         "name": "Claude 3.5 Sonnet",
         "version": "20241022",
@@ -3254,7 +3254,7 @@
       "protocol": "a2a",
       "a2a_method": "message/send",
       "http_config": {
-        "base_url": "TODO_UAT01_AGENT_BASE_URL_itsm-orchestrator-001",
+        "base_url": "https://dev01.riai-le.accenture.com/riai/ih-agent/itsm-agent-a2a",
         "endpoints": {
           "execute": {
             "path": "/a2a"
@@ -3371,15 +3371,15 @@
     "display_name": "RCA Cross Signal Analyzer",
     "agent_type": "framework",
     "provider": "universal_provider",
-    "url": "TODO_UAT01_AGENT_URL_rca-cross-signal-001",
+    "url": "https://dhuat-agentmanagerstandalonestaging.atrmywizard-aiops.com/am-gateway/orchestrator/api/v1/teams/execute",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "RCA Cross Signal Analyzer",
       "description": "Root Cause Analysis agent that performs Cross Signal Analysis across enterprise IT services. Collects data from telemetry systems, correlates incident signals, identifies root causes, and recommends corrective and preventive actions.",
       "provider": "ATR myWizard AIOps",
-      "url": "TODO_UAT01_AGENT_URL_rca-cross-signal-001",
+      "url": "https://dhuat-agentmanagerstandalonestaging.atrmywizard-aiops.com/am-gateway/orchestrator/api/v1/teams/execute",
       "version": "1.0.0",
-      "documentationUrl": "TODO_UAT01_AGENT_DOCS_URL_rca-cross-signal-001",
+      "documentationUrl": "https://dhuat-agentmanagerstandalonestaging.atrmywizard-aiops.com/docs",
       "model": {
         "name": "AIOps RCA Engine",
         "version": "1.0",
@@ -3495,7 +3495,7 @@
       "type": "universal_provider",
       "protocol": "http",
       "http_config": {
-        "base_url": "TODO_UAT01_AGENT_BASE_URL_rca-cross-signal-001",
+        "base_url": "https://dhuat-agentmanagerstandalonestaging.atrmywizard-aiops.com/am-gateway/orchestrator/api/v1/teams",
         "endpoints": {
           "execute": {
             "path": "/execute"
