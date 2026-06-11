@@ -3,25 +3,23 @@ A2A Step Executor
 =================
 
 Calls an A2A-compliant agent (generated and deployed via the ASL agent generator)
-using the official ``a2a-sdk`` (>=0.3.x, Pydantic-based API).
+using the official ``a2a-sdk`` (1.0.x, protobuf-based API).
 
 Entry point:
     output_text = await call_a2a_agent(base_url, message_text, timeout=300)
 
 The agent URL comes from agent.runtime["http_config"]["base_url"], populated
-after ASL deploy.  We build a minimal SDK card from that URL (JSONRPC at POST /)
-and send the message — no card discovery round-trip needed since we already have
-the URL.
+after ASL deploy.  We build a minimal card from that URL (JSONRPC at POST /)
+and send the message via SendMessageRequest — no card discovery needed.
 
-SDK API notes (0.3.x):
-- ClientFactory.create(card) picks transport from card.preferred_transport
-  (defaults to "JSONRPC").
-- client.send_message(Message) -> AsyncIterator[tuple[Task, UpdateEvent] | Message]
-  where ClientEvent = tuple[Task, UpdateEvent]
-        UpdateEvent = TaskStatusUpdateEvent | TaskArtifactUpdateEvent | None
-- Part is a RootModel wrapping TextPart / FilePart / DataPart.
-- Role enum: Role.user / Role.agent
-- TaskState: TaskState.submitted / .working / .input_required / .auth_required
+SDK API notes (1.0.x — protobuf):
+- Part is a protobuf Message; set text via part.text = "..."
+- Message.parts is a repeated field; add via msg.parts.add().text = "..."
+- Role: Role.Value('ROLE_USER') / Role.Value('ROLE_AGENT')
+- TaskState: TaskState.Value('TASK_STATE_COMPLETED') etc.
+- send_message takes SendMessageRequest, yields AsyncIterator[StreamResponse]
+- StreamResponse has oneof payload: .task, .message, .status_update, .artifact_update
+- AgentCard uses supported_interfaces=[AgentInterface(protocol_binding="JSONRPC", url=...)]
 """
 
 from __future__ import annotations
@@ -33,21 +31,34 @@ from uuid import uuid4
 
 import httpx
 from a2a.client import ClientConfig, ClientFactory
-from a2a.client.client_factory import minimal_agent_card
 from a2a.client.errors import A2AClientError
 from a2a.types import (
-    Artifact,
+    AgentCapabilities,
+    AgentCard,
+    AgentInterface,
     Message,
     Part,
     Role,
+    SendMessageRequest,
+    StreamResponse,
     Task,
     TaskArtifactUpdateEvent,
     TaskState,
     TaskStatusUpdateEvent,
-    TextPart,
 )
 
 logger = logging.getLogger(__name__)
+
+# Protobuf enum values (cached for readability)
+_ROLE_USER = Role.Value('ROLE_USER')
+
+# States where the task is still in progress
+_ACTIVE_STATES = {
+    TaskState.Value('TASK_STATE_SUBMITTED'),
+    TaskState.Value('TASK_STATE_WORKING'),
+    TaskState.Value('TASK_STATE_INPUT_REQUIRED'),
+    TaskState.Value('TASK_STATE_AUTH_REQUIRED'),
+}
 
 
 # ── Session state ─────────────────────────────────────────────────────────────
@@ -56,43 +67,28 @@ logger = logging.getLogger(__name__)
 class _RemoteAgentSession:
     context_id: str | None = None
     task_id: str | None = None
-    task_state: str | None = None
+    task_state: int | None = None
     artifact_text: list[str] = field(default_factory=list)
     status_text: list[str] = field(default_factory=list)
     message_text: list[str] = field(default_factory=list)
 
-    def remember_task(self, task: Task) -> None:
-        self.task_id = task.id
-        self.context_id = task.context_id
-        if task.status and task.status.state:
-            self.task_state = task.status.state
-
     def should_continue_task(self) -> bool:
-        return self.task_state in {
-            TaskState.submitted,
-            TaskState.working,
-            TaskState.input_required,
-            TaskState.auth_required,
-        }
+        return self.task_state in _ACTIVE_STATES
 
 
 # ── Remote agent connection ───────────────────────────────────────────────────
 
 class RemoteAgentConnection:
     """
-    Wraps the a2a-sdk 0.3.x client to send a message to a remote A2A agent and
+    Wraps the a2a-sdk 1.0.x client to send a message to a remote A2A agent and
     stream back the aggregated text response.
 
-    Mirrors agent_generator/orchestrator/app/remote_agent_connection.py,
-    adapted for the Pydantic-based SDK.
-
-    SDK 0.3.x streaming model:
-      client.send_message(Message) -> AsyncIterator[ClientEvent | Message]
-      ClientEvent = tuple[Task, UpdateEvent]
-      UpdateEvent = TaskStatusUpdateEvent | TaskArtifactUpdateEvent | None
+    SDK 1.0.x streaming model:
+      client.send_message(SendMessageRequest) -> AsyncIterator[StreamResponse]
+      StreamResponse.payload oneof: task | message | status_update | artifact_update
     """
 
-    def __init__(self, agent_card, base_url: str | None = None):
+    def __init__(self, agent_card: AgentCard, base_url: str | None = None):
         self.agent_card = agent_card
         self.base_url = base_url
         self.session = _RemoteAgentSession()
@@ -110,7 +106,7 @@ class RemoteAgentConnection:
         self.session.status_text.clear()
         self.session.message_text.clear()
 
-        message = self._build_message(text)
+        request = self._build_request(text)
         http_client = httpx.AsyncClient(timeout=300)
         config = ClientConfig(
             streaming=True,
@@ -121,7 +117,7 @@ class RemoteAgentConnection:
 
         try:
             async with http_client:
-                async for event in client.send_message(message):
+                async for event in client.send_message(request):
                     chunk = self._record_and_extract(event)
                     if chunk and chunk != last_stream_text:
                         last_stream_text = chunk
@@ -135,90 +131,87 @@ class RemoteAgentConnection:
         modes = list(self.agent_card.default_output_modes or [])
         return modes or ["text", "text/plain"]
 
-    def _build_message(self, text: str) -> Message:
-        """Build a Message, threading task/context IDs for conversation continuity."""
-        return Message(
-            message_id=str(uuid4()),
-            role=Role.user,
-            parts=[Part(root=TextPart(text=text))],
-            context_id=self.session.context_id,
-            task_id=(
-                self.session.task_id
-                if self.session.task_id and self.session.should_continue_task()
-                else None
-            ),
-        )
+    def _build_request(self, text: str) -> SendMessageRequest:
+        """Build a SendMessageRequest with a user message."""
+        req = SendMessageRequest()
+        req.message.message_id = str(uuid4())
+        req.message.role = _ROLE_USER
+        part = req.message.parts.add()
+        part.text = text
+        if self.session.context_id:
+            req.message.context_id = self.session.context_id
+        if self.session.task_id and self.session.should_continue_task():
+            req.message.task_id = self.session.task_id
+        return req
 
-    def _record_and_extract(self, event) -> str | None:
+    def _record_and_extract(self, event: StreamResponse) -> str | None:
         """
-        Handle one item from AsyncIterator[ClientEvent | Message].
-        ClientEvent = tuple[Task, UpdateEvent]
-          UpdateEvent = TaskStatusUpdateEvent | TaskArtifactUpdateEvent | None
+        Handle one StreamResponse from the async iterator.
+        StreamResponse.payload oneof: task | message | status_update | artifact_update
         """
-        if isinstance(event, tuple):
-            task, update = event
-            self.session.remember_task(task)
+        which = event.WhichOneof('payload')
 
-            # Prefer artifact text from the Task snapshot
+        if which == 'task':
+            task: Task = event.task
+            self.session.task_id = task.id
+            if task.status.state:
+                self.session.task_state = task.status.state
             if task.artifacts:
                 for artifact in task.artifacts:
-                    text = self._text_from_parts(artifact.parts)
+                    text = self._text_from_parts(list(artifact.parts))
                     if text:
                         self.session.artifact_text.append(text)
                         return text
-
-            # Fall back to status message text
-            if task.status and task.status.message:
-                text = self._text_from_message(task.status.message)
+            if task.status.message.parts:
+                text = self._text_from_parts(list(task.status.message.parts))
                 if text:
                     self.session.status_text.append(text)
                     return text
 
-            # Extract from the update delta if present
-            if isinstance(update, TaskArtifactUpdateEvent):
-                if update.artifact:
-                    text = self._text_from_parts(update.artifact.parts)
-                    if text:
-                        self.session.artifact_text.append(text)
-                        return text
-            elif isinstance(update, TaskStatusUpdateEvent):
-                if update.status and update.status.state:
-                    self.session.task_state = update.status.state
-                if update.context_id:
-                    self.session.context_id = update.context_id
-                if update.status and update.status.message:
-                    text = self._text_from_message(update.status.message)
-                    if text:
-                        self.session.status_text.append(text)
-                        return text
+        elif which == 'status_update':
+            update: TaskStatusUpdateEvent = event.status_update
+            self.session.task_id = update.task_id
+            self.session.context_id = update.context_id
+            if update.status.state:
+                self.session.task_state = update.status.state
+            if update.status.message.parts:
+                text = self._text_from_parts(list(update.status.message.parts))
+                if text:
+                    self.session.status_text.append(text)
+                    return text
 
-        elif isinstance(event, Message):
-            if event.context_id:
-                self.session.context_id = event.context_id
-            if event.task_id:
-                self.session.task_id = event.task_id
-            text = self._text_from_message(event)
+        elif which == 'artifact_update':
+            update: TaskArtifactUpdateEvent = event.artifact_update
+            self.session.task_id = update.task_id
+            self.session.context_id = update.context_id
+            if update.artifact.parts:
+                text = self._text_from_parts(list(update.artifact.parts))
+                if text:
+                    self.session.artifact_text.append(text)
+                    return text
+
+        elif which == 'message':
+            msg: Message = event.message
+            if msg.context_id:
+                self.session.context_id = msg.context_id
+            if msg.task_id:
+                self.session.task_id = msg.task_id
+            text = self._text_from_parts(list(msg.parts))
             if text:
                 self.session.message_text.append(text)
                 return text
 
         return None
 
-    def _text_from_message(self, message: Message) -> str | None:
-        if not message or not message.parts:
-            return None
-        return self._text_from_parts(message.parts)
-
-    def _text_from_parts(self, parts) -> str | None:
-        """Extract text from a list of Part (RootModel) instances."""
+    def _text_from_parts(self, parts: list) -> str | None:
+        """Extract text from a list of protobuf Part instances."""
         if not parts:
             return None
         texts = []
         for part in parts:
-            # Part is a RootModel; .root is the underlying TextPart/FilePart/DataPart
-            inner = getattr(part, "root", part)
-            if isinstance(inner, TextPart) and inner.text:
-                texts.append(inner.text)
+            which = part.WhichOneof('content')
+            if which == 'text' and part.text:
+                texts.append(part.text)
         return "\n".join(texts) if texts else None
 
     def _best_response_text(self) -> str:
@@ -231,6 +224,24 @@ class RemoteAgentConnection:
         return "Remote agent completed without returning text."
 
 
+# ── Card builder ──────────────────────────────────────────────────────────────
+
+def _build_agent_card(base_url: str) -> AgentCard:
+    """Build a minimal AgentCard for JSONRPC at base_url (1.0.x protobuf API)."""
+    return AgentCard(
+        supported_interfaces=[
+            AgentInterface(protocol_binding="JSONRPC", url=base_url + "/")
+        ],
+        capabilities=AgentCapabilities(),
+        default_input_modes=[],
+        default_output_modes=[],
+        description="",
+        skills=[],
+        version="",
+        name="",
+    )
+
+
 # ── Public entry point ────────────────────────────────────────────────────────
 
 async def call_a2a_agent(base_url: str, message_text: str, timeout: int = 300) -> str:
@@ -238,12 +249,11 @@ async def call_a2a_agent(base_url: str, message_text: str, timeout: int = 300) -
     Send *message_text* to an A2A agent at *base_url* via the a2a-sdk JSONRPC
     transport.  Returns the aggregated response text.
 
-    We already have the URL from agent.runtime["http_config"]["base_url"] — no
-    card discovery round-trip is needed.  A minimal SDK card is built from the
-    URL; JSONRPC is served at POST / on the agent base URL.
+    base_url comes from agent.runtime["http_config"]["base_url"] — already in
+    the execution payload after ASL deploy and LiteLLM registration.
 
     Args:
-        base_url:     Deployed agent base URL (e.g. http://my-agent:9042).
+        base_url:     Deployed agent base URL (e.g. http://localhost:64629).
         message_text: Step description to send as the user message.
         timeout:      HTTP timeout in seconds.
 
@@ -253,7 +263,7 @@ async def call_a2a_agent(base_url: str, message_text: str, timeout: int = 300) -
     base_url = base_url.rstrip("/")
     logger.info("[A2A] Sending message to agent at %s (%d chars)", base_url, len(message_text))
 
-    agent_card = minimal_agent_card(base_url)
+    agent_card = _build_agent_card(base_url)
     connection = RemoteAgentConnection(agent_card, base_url=base_url)
     result = await connection.send_message(message_text)
 

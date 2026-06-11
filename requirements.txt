@@ -19,7 +19,7 @@ aiohttp
 PyJWT[cryptography]>=2.8.0
 
 # A2A Protocol SDK (Agent-to-Agent communication)
-a2a-sdk[http-server]>=0.3.23
+a2a-sdk==1.0.3
 
 # Temporal (workflow orchestration)
 temporalio>=1.7.0
