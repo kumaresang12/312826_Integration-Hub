@@ -14,3 +14,11 @@
 # cognee's native specialized loaders.
 cognee==1.1.0
 cognee[docling]
+
+# Docling enables OCR by default (needed for scanned / image-only PDFs).
+# Its OCR engine is RapidOCR, which prefers the ONNX Runtime backend. Without
+# `onnxruntime` RapidOCR falls back to a broken `torch` engine that ships
+# without `inference_engine/pytorch/networks/arch_config.yaml`, so every PDF
+# dies with FileNotFoundError during OCR init. Installing onnxruntime makes
+# RapidOCR use its default ONNX engine (models auto-download on first use).
+onnxruntime

@@ -1371,6 +1371,11 @@ def main() -> None:
     # Route document formats (COGNEE_DOCLING_EXTENSIONS) through Docling;
     # all other file types keep cognee's native loader selection.
     _apply_docling_document_loader_patch()
+    # OCR is left ENABLED (Docling's default) so scanned / image-only PDFs are
+    # still read. The previous FileNotFoundError came from RapidOCR falling
+    # back to its broken `torch` engine because `onnxruntime` was missing;
+    # installing `onnxruntime` (see requirements-upstream.txt) makes RapidOCR
+    # use its default ONNX engine, which downloads its models on demand.
 
     # Uvicorn 0.47.0 on Python 3.14.3 has a confirmed-broken ASGI
     # lifespan handler — the lifespan reaches ``yield`` (verified by
