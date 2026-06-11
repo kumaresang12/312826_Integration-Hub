@@ -1162,9 +1162,10 @@ class JourneyBuilderService:
                                 )
                             elif _action_type == "mapAgent":
                                 _ov_mapping = _action["agentMapping"]
-                                _ov_agent_meta = self._resolve_agent_metadata(
+                                _ov_agent_meta = await self._resolve_agent_metadata(
                                     _ov_mapping["agentId"],
                                     _ov_mapping.get("agentName"),
+                                    tenant_id=tenant_id,
                                 )
                                 _ov_workflow, _ov_meta = _planning_svc.map_agent(
                                     workflow_id=_ov_wf_id,
@@ -1255,6 +1256,20 @@ class JourneyBuilderService:
                                     _ov_new_ver,
                                     _ov_wf_id,
                                 )
+
+                            # ── FE payload dump (full) ────────────────────────
+                            # Logs the exact frames streamed to the FE for this
+                            # mapping action so the payload can be inspected in logs.
+                            logger.info(
+                                "[PLANNING][FE_DUMP] action=%s wf=%s step=%s\n"
+                                "  content frame: %s\n"
+                                "  execution_payload_ready event: %s",
+                                _action_type,
+                                _ov_wf_id,
+                                _ov_meta.get("step_number"),
+                                json.dumps({'type': 'content', 'content': _ov_msg}),
+                                json.dumps(_ov_ep_event, indent=2, default=str),
+                            )
 
                             yield f"data: {json.dumps({'type': 'content', 'content': _ov_msg})}\n\n"
                             yield f"data: {json.dumps(_ov_ep_event)}\n\n"
@@ -1535,6 +1550,15 @@ class JourneyBuilderService:
                             _artifact["namespace"] = deploy_response.get("namespace", "")
                             if agent_url:
                                 _artifact["agent_url"] = agent_url
+                            # The URL the executor must call is the LiteLLM-registered
+                            # URL (port-forward or public override), NOT the in-cluster
+                            # Service DNS in agent_url — that is unreachable from outside
+                            # the cluster. See ASL deploy_agent_k8s: registration.registered_agent_url.
+                            _registered_url = (
+                                deploy_response.get("registration") or {}
+                            ).get("registered_agent_url", "")
+                            if _registered_url:
+                                _artifact["registered_agent_url"] = _registered_url
                         except HTTPException as e:
                             logger.error(
                                 "[ADAPTIVE_AGENT] Deploy failed via ASL: %s", e.detail
@@ -1656,6 +1680,10 @@ class JourneyBuilderService:
                                             "output_folder": asl_response.get("output_folder", ""),
                                             "docker_image": asl_response.get("docker_image", ""),
                                             "agent_url": asl_response.get("agent_url", ""),
+                                            # Persist name + card so a later mapAgent can build
+                                            # full primaryAgent metadata (skills, modes, URL).
+                                            "agent_name": result.get("agent_name", ""),
+                                            "agent_card": result.get("agent_card") or {},
                                         }
                                         logger.info(
                                             "[ADAPTIVE_AGENT] Stored artifacts for agent_id '%s': %s",
@@ -3530,14 +3558,26 @@ class JourneyBuilderService:
 
         return data
 
-    def _resolve_agent_metadata(self, agent_id: str, agent_name: str | None) -> dict:
+    async def _resolve_agent_metadata(
+        self, agent_id: str, agent_name: str | None, tenant_id: str | None = None
+    ) -> dict:
         """Resolve full primaryAgent metadata for a mapAgent action.
 
-        Looks the agent up in the registry by id and serialises it to the same
-        shape used for ``primaryAgent`` in the execution payload. Falls back to a
-        minimal ``{agentId, agentName}`` mapping when the agent is not found or
-        the lookup fails.
+        Resolution order:
+          1. Local agent registry (mock file / DB).
+          2. Adaptive-agent artifact store — a deployed adaptive agent is NOT in
+             the registry or LiteLLM; it is tracked here keyed by agent_id with
+             its deployed ``agent_url`` (and card). We build full primaryAgent
+             metadata from it, crucially setting ``runtime.http_config.base_url``
+             — the field the executor reads to call the agent.
+          3. LiteLLM A2A source — other agents the matcher knows about, with full
+             metadata (agentCard, runtime.http_config.base_url, skills, modes).
+          4. Minimal ``{agentId, agentName}`` fallback when no source has it.
+
+        Serialises to the same shape used for ``primaryAgent`` in the execution
+        payload via :meth:`WorkflowMatchingService._serialise_agent_metadata`.
         """
+        # 1. Local registry (mock/DB)
         try:
             registry = getattr(
                 self.workflow_matching_service, "_agent_registry_service", None
@@ -3547,16 +3587,134 @@ class JourneyBuilderService:
                 meta = WorkflowMatchingService._serialise_agent_metadata(agent_model)
                 if meta:
                     return meta
-            logger.info(
-                "[AGENT_ACTION] mapAgent: agent %r not found in registry — "
-                "storing minimal metadata", agent_id,
-            )
         except Exception as exc:
             logger.warning(
                 "[AGENT_ACTION] mapAgent registry lookup failed for %r: %s",
                 agent_id, exc,
             )
+
+        # 2. Adaptive-agent artifact store (deployed adaptive agents)
+        try:
+            artifact = self._adaptive_agent_artifacts.get(agent_id)
+            if artifact and (
+                artifact.get("registered_agent_url") or artifact.get("agent_url")
+            ):
+                meta = self._metadata_from_adaptive_artifact(
+                    agent_id, agent_name, artifact
+                )
+                logger.info(
+                    "[AGENT_ACTION] mapAgent: resolved agent %r from adaptive-agent "
+                    "artifact store (base_url=%s)",
+                    agent_id,
+                    (meta.get("runtime") or {}).get("http_config", {}).get("base_url"),
+                )
+                return meta
+        except Exception as exc:
+            logger.warning(
+                "[AGENT_ACTION] mapAgent artifact-store lookup failed for %r: %s",
+                agent_id, exc,
+            )
+
+        # 3. LiteLLM A2A source (agents the matcher knows about)
+        try:
+            from agent_matching.single_shot_agent_matcher import _AGENT_SOURCE
+
+            if _AGENT_SOURCE == "litellm_a2a":
+                from agent_matching.litellm_agent_source import LiteLLMAgentSource
+
+                tenant_config = (
+                    self.tenant_repo.get_tenant_config(tenant_id)
+                    if tenant_id
+                    else None
+                )
+                source = LiteLLMAgentSource(
+                    proxy_url=getattr(tenant_config, "litellm_proxy_url", None),
+                    api_key=getattr(tenant_config, "litellm_api_key", None),
+                )
+                agents = await source.get_all_agents()
+                for agent_model in agents:
+                    if agent_model.agent_id == agent_id:
+                        meta = WorkflowMatchingService._serialise_agent_metadata(
+                            agent_model
+                        )
+                        if meta:
+                            logger.info(
+                                "[AGENT_ACTION] mapAgent: resolved agent %r from "
+                                "LiteLLM source (full metadata incl. URL)", agent_id,
+                            )
+                            return meta
+        except Exception as exc:
+            logger.warning(
+                "[AGENT_ACTION] mapAgent LiteLLM lookup failed for %r: %s",
+                agent_id, exc,
+            )
+
+        # 4. Minimal fallback
+        logger.warning(
+            "[AGENT_ACTION] mapAgent: agent %r not found in registry, artifact "
+            "store, or LiteLLM — storing minimal metadata (no URL; executor will "
+            "fail this step until the agent is resolvable)", agent_id,
+        )
         return {"agentId": agent_id, "agentName": agent_name or agent_id}
+
+    def _metadata_from_adaptive_artifact(
+        self, agent_id: str, agent_name: str | None, artifact: dict
+    ) -> dict:
+        """Build full primaryAgent metadata from a deployed adaptive agent's artifact.
+
+        Mirrors :meth:`WorkflowMatchingService._serialise_agent_metadata`. The
+        critical field is ``runtime.http_config.base_url`` — the URL the executor
+        uses to call the agent (see executor/activity.py). We prefer the
+        LiteLLM-registered URL (``registered_agent_url``: port-forward or public
+        override) over the in-cluster Service DNS (``agent_url``), which is not
+        reachable from outside the cluster. Skills / modes / description are
+        populated from the stored agent card when available.
+        """
+        base_url = (
+            artifact.get("registered_agent_url")
+            or artifact.get("agent_url")
+            or ""
+        )
+        card = artifact.get("agent_card") or {}
+
+        # Convert A2A card skills → the {id, name, description} shape used elsewhere.
+        skills = None
+        raw_skills = card.get("skills") or []
+        if raw_skills:
+            skills = [
+                {
+                    "id": s.get("id") or s.get("name"),
+                    "name": s.get("name") or s.get("id"),
+                    "description": s.get("description"),
+                }
+                for s in raw_skills
+                if isinstance(s, dict)
+            ] or None
+
+        in_modes = card.get("defaultInputModes") or ["text", "text/plain"]
+        out_modes = card.get("defaultOutputModes") or ["text", "text/plain"]
+
+        return {
+            "agentId": agent_id,
+            "agentName": (
+                agent_name or card.get("name") or artifact.get("agent_name") or agent_id
+            ),
+            "agentType": "a2a",
+            "provider": "universal_provider",
+            "agentCard": card or None,
+            # The field the executor requires to reach the agent.
+            "runtime": {"http_config": {"base_url": base_url}} if base_url else None,
+            "skills": skills,
+            "supportedInputModes": in_modes,
+            "supportedOutputModes": out_modes,
+            "description": card.get("description"),
+            "version": card.get("version", "1.0.0"),
+            "tags": None,
+            "marketplaceInfo": {},
+            "isActive": True,
+            "createdAt": None,
+            "updatedAt": None,
+        }
 
     # ── End Cluster 4 helpers ─────────────────────────────────────────────────
 
