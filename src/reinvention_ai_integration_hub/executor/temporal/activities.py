@@ -2,14 +2,10 @@
 Temporal Activities for Journey Execution
 
 Each activity is a unit of work that runs on a Temporal worker.
-Activities can perform I/O (database lookups, HTTP calls, LLM invocations).
+Activities perform the A2A agent call for each step.
 
-These activities reuse the existing executor business logic:
-- ExecuteStepActivity for LLM/direct-API invocation
-- MCPConnector for LiteLLM proxy communication
-
-Agent metadata is now carried through the payload from the matching stage,
-eliminating the need for DB lookups during execution.
+Agent metadata (including runtime.http_config.base_url) is carried through
+the payload from the matching stage — no DB lookups during execution.
 """
 
 import logging
@@ -42,7 +38,6 @@ from executor.models import (  # noqa: E402
     StepResult,
 )
 from executor.temporal.errors import classify_step_failure  # noqa: E402
-from repositories.tenant_config_repository import TenantConfigRepository  # noqa: E402
 
 
 def _resolve_agent_from_metadata(step: NormalizedStep) -> ResolvedAgent:
@@ -74,21 +69,6 @@ def _resolve_agent_from_metadata(step: NormalizedStep) -> ResolvedAgent:
     )
 
 
-# ── Tenant config cache (same tenant for all steps in one journey) ──────
-_tenant_config_cache: dict[str, Any] = {}
-
-
-def _get_tenant_config(tenant_id: str):
-    """Return cached tenant config, fetching from DB only on first call per tenant."""
-    if tenant_id not in _tenant_config_cache:
-        repo = TenantConfigRepository()
-        config = repo.get_tenant_config(tenant_id)
-        if not config:
-            raise ValueError(f"Tenant config not found for tenant: {tenant_id}")
-        _tenant_config_cache[tenant_id] = config
-    return _tenant_config_cache[tenant_id]
-
-
 @activity.defn
 async def resolve_and_execute_step(
     step_dict: dict[str, Any],
@@ -97,18 +77,16 @@ async def resolve_and_execute_step(
     previous_results: list[dict[str, Any]],
 ) -> dict[str, Any]:
     """
-    Resolve an agent and execute a single step.
+    Resolve an agent from the step payload and execute the step via A2A SDK.
 
-    Agent resolution now uses the agent_metadata carried in the step payload
-    instead of querying the database on every invocation.
-
-    Tenant config is cached per tenant_id across steps (same tenant within a journey).
+    Agent metadata (including runtime.http_config.base_url) is carried in the
+    step payload — no database lookup is performed.
 
     Args:
         step_dict: Serialized NormalizedStep as dict
-        tenant_id: Tenant ID for config lookup
+        tenant_id: Tenant ID for tracking only
         execution_id: Execution ID for tracking
-        previous_results: Serialized list of previous StepResult dicts
+        previous_results: Accepted for interface compatibility (not used)
 
     Returns:
         Serialized StepResult as dict
@@ -140,29 +118,18 @@ async def resolve_and_execute_step(
         # Heartbeat before LLM call
         activity.heartbeat(f"🚀 {step.name}: Calling agent API")
 
-        # 2. Deserialize previous results
-        deserialized_previous = []
-        for prev_dict in previous_results:
-            try:
-                deserialized_previous.append(StepResult(**prev_dict))
-            except Exception:
-                pass  # Skip malformed previous results
-
-        # 3. Build StepContext
+        # 2. Build StepContext
         context = StepContext(
             step=step,
             agent=agent,
             tenant_id=tenant_id,
             execution_id=execution_id,
-            previous_results=deserialized_previous,
+            previous_results=[],
             metadata={"executor_backend": "temporal"},
         )
 
-        # 4. Load tenant config (cached after first call for this tenant)
-        tenant_config = _get_tenant_config(tenant_id)
-
-        # 5. Execute via existing business logic
-        step_activity = ExecuteStepActivity(tenant_config)
+        # 3. Execute via A2A SDK
+        step_activity = ExecuteStepActivity()
         result = await step_activity.execute(context)
 
         # ── Translate application-level failures into Temporal signals ────────

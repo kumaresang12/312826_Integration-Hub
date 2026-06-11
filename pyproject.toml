@@ -28,6 +28,7 @@ dependencies = [
     "fastapi>=0.115.0",
     "uvicorn[standard]>=0.32.0",
     "httpx>=0.28.0",
+    "a2a-sdk==1.0.3",
     "pydantic>=2.10.0",
     "pydantic-settings>=2.7.0",
     "structlog>=24.4.0",

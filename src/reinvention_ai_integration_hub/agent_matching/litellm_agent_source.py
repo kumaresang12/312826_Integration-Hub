@@ -145,6 +145,9 @@ def _adapt_a2a_card(card: Dict[str, Any]) -> Optional[AgentRegistry]:
         is_active=True,
         # Preserve the raw card for downstream reference
         agent_card=card,
+        # Populate runtime.http_config.base_url so the executor can reach
+        # this agent via the A2A SDK without a DB lookup.
+        runtime={"http_config": {"base_url": url}} if url else None,
     )
 
 
