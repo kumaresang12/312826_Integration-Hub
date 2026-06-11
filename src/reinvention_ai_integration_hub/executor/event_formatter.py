@@ -113,6 +113,7 @@ def format_step_event_as_sse(event: StepEvent, tenant_id: str) -> str:
             event_data["steps_failed"] = event.execution_summary.get("steps_failed", 0)
             event_data["steps_skipped"] = event.execution_summary.get("steps_skipped", 0)
             event_data["total_steps"] = event.execution_summary.get("total_steps", 0)
+            event_data["cumulative_completed_count"] = event.execution_summary.get("cumulative_completed_count", 0)
 
         lifecycle_event: dict[str, Any] = {
             "type": "event",
@@ -159,6 +160,30 @@ def format_step_event_as_sse(event: StepEvent, tenant_id: str) -> str:
             hitl_ctx.get("resolution_type", ""),
         )
         return f"data: {json.dumps(event_data)}\n\n"
+
+    if event_type == "execution_dep_info":
+        # Emitted when the user requested a subset of steps and the workflow
+        # auto-expanded the selection to include transitive dependencies.
+        # Surfaced as a content message so the user sees the dep notice in chat
+        # before step events start streaming.
+        hitl_ctx = event.hitl_context or {}
+        auto_added = hitl_ctx.get("auto_added_deps", [])
+        dep_info_data = {
+            "type": "dep_info",
+            "timestamp": ts,
+            "message": event.message,
+            "requested_steps": hitl_ctx.get("requested_steps", []),
+            "auto_added_deps": auto_added,
+        }
+        logger.info(
+            "SSE emit: execution_dep_info | auto_added=%s",
+            [d.get("step_id") if isinstance(d, dict) else d for d in auto_added],
+        )
+        # Emit as two SSE frames: a structured dep_info event for the frontend
+        # and a plain content chunk so it also appears in the chat transcript.
+        content_sse = f"data: {json.dumps({'type': 'content', 'content': event.message or ''})}\n\n"
+        info_sse = f"data: {json.dumps(dep_info_data)}\n\n"
+        return content_sse + info_sse
 
     if event_type == "step_awaiting_approval":
         # Sent when a step is paused mid-execution for human sign-off.
@@ -221,6 +246,21 @@ def format_step_event_as_sse(event: StepEvent, tenant_id: str) -> str:
                 "matched_agent_id": step.matched_agent_id,
                 "matched_agent_name": step.matched_agent_name,
             }
+
+            # For failed steps: surface the error reason in eventMessage so the
+            # frontend/UI board can display it directly without parsing data.error.
+            if event_type == "step_failed":
+                _err_brief = ""
+                if event.result and event.result.error:
+                    _err_brief = event.result.error[:150]
+                elif event.message:
+                    _err_brief = event.message[:150]
+                lifecycle_event["eventMessage"] = (
+                    f"Step {step_num or step.step_id} ({step.name}): failed"
+                    + (f" — {_err_brief}" if _err_brief else "")
+                )
+                # Always include a top-level `error` field for easy frontend access
+                lifecycle_event["error"] = _err_brief or "Step execution failed"
 
             # Result sub-object + convenience `step_output` field
             if event.result:

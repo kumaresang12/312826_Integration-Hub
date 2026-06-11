@@ -34,6 +34,12 @@ class StepEventType(str, Enum):
     # HITL event types
     EXECUTION_AWAITING_SELECTION = "execution_awaiting_selection"
     STEP_AWAITING_APPROVAL = "step_awaiting_approval"
+    # Dep-expansion notification: emitted when selected steps have unresolved deps
+    # that were automatically included before execution started.
+    EXECUTION_DEP_INFO = "execution_dep_info"
+    # Execution control lifecycle
+    EXECUTION_PAUSED = "execution_paused"
+    EXECUTION_RESUMED = "execution_resumed"
 
 
 class NormalizedStep(BaseModel):

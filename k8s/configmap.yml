@@ -24,9 +24,9 @@ data:
   MOCK_CONFIG: "true"
 
   # Model Configuration
-  CHAT_MODEL: "sonnet-4-5"
-  SUMMARIZATION_MODEL: "sonnet-4-5"
-  AGENT_MATCHING_MODEL: "haiku-4-5"
+  CHAT_MODEL: "bedrock-claude-sonnet-4-6"
+  SUMMARIZATION_MODEL: "bedrock-claude-sonnet-4-6"
+  AGENT_MATCHING_MODEL: "bedrock-claude-sonnet-4-6"
 
   # Authentication
   ENABLE_API_KEY_AUTH: "true"
@@ -63,7 +63,7 @@ data:
   TOKEN_EXCHANGE_AUDIENCES: "enterprise-memory-backend-core"
   DECISION_API_URL: ""
 
-  EXECUTOR_BACKEND: "local"
+  EXECUTOR_BACKEND: "temporal"
   EXECUTOR_ACTIVITY_RETRY_MAX_ATTEMPTS: "3"
   EXECUTOR_TEMPORAL_ADDRESS: "temporal-frontend-headless.temporal.svc.cluster.local:7233"
   # EXECUTOR_TEMPORAL_NAMESPACE: '${TEMPORAL_NAMESPACE}'
@@ -76,8 +76,8 @@ data:
   IH_EXTENDED_THINKING_ENABLED: "true"
   IH_EXTENDED_THINKING_BUDGET_TOKENS: "50000"
   IH_EXTENDED_THINKING_DISPLAY: "summarized" #can put ommitted for detailed thinking
-  IH_EXTENDED_THINKING_MODELS: "claude-3-7-sonnet,sonnet-4,opus-4,haiku-4,sonnet-4-5"
-  AGENT_SOURCE: "registry" # change to "litellm_a2a" only when feature fully ready
+  IH_EXTENDED_THINKING_MODELS: "bedrock-claude-sonnet-4-6,bedrock-claude-haiku-4-5,bedrock-claude-sonnet-4-5"
+  AGENT_SOURCE: "registry"
 
   # Agentic Mode
   AGENTIC_MODE_ENABLED: "true"

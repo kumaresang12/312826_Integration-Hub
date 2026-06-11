@@ -90,6 +90,7 @@ class JourneyExecutionWorkflow:
         self._steps_skipped: int = 0
         self._total_steps: int = 0
         self._abort_flag: bool = False
+        self._paused: bool = False
         # ── HITL (delegated) ────────────────────────────────────────────────
         self._hitl = HITLHandler(emit_event_fn=self._emit_event)
         # ── DAG execution state ─────────────────────────────────────────────
@@ -104,6 +105,7 @@ class JourneyExecutionWorkflow:
         tenant_id: str,
         execution_id: str,
         initial_step_selection: dict[str, Any] | None = None,
+        prior_completed_ids: list[str] | None = None,
     ) -> dict[str, Any]:
         """
         Execute a normalized plan with throttled parallel Temporal activities.
@@ -183,6 +185,8 @@ class JourneyExecutionWorkflow:
             # Build DAG from ALL steps (not the filtered list) so that deps
             # pointing outside the current selection are still visible.
             dag_for_expand = build_execution_dag(self._hitl.all_steps)
+            # Remember the original selection before expansion (for the dep message)
+            _original_selected = set(self._hitl.selected_step_ids)
             expanded, auto_added = expand_selection_with_deps(
                 dag_for_expand, self._hitl.selected_step_ids, steps
             )
@@ -190,14 +194,41 @@ class JourneyExecutionWorkflow:
                 self._hitl.selected_step_ids = expanded
                 steps = [s for s in self._hitl.all_steps if self._hitl.is_step_selected(s)]
                 self._total_steps = len(steps)
+
+                # Build name lookup for human-readable output
+                _name_map = {
+                    s.get("step_id", ""): s.get("name", s.get("step_id", ""))
+                    for s in self._hitl.all_steps
+                }
+                # Build dep detail list: {step_id, name}
+                _dep_details: list[dict] = [
+                    {
+                        "step_id": dep_sid,
+                        "name": _name_map.get(dep_sid, dep_sid),
+                    }
+                    for dep_sid in auto_added
+                ]
+
+                _orig_names = [_name_map.get(s, s) for s in sorted(_original_selected)]
+                _dep_names = [d["name"] for d in _dep_details]
+                _orig_str = ", ".join(_orig_names)
+                _dep_str = ", ".join(_dep_names)
+                _count = len(auto_added)
+
                 self._emit_event(
                     StepEvent(
-                        type=StepEventType.EXECUTION_AWAITING_SELECTION,
+                        type=StepEventType.EXECUTION_DEP_INFO,
                         message=(
-                            f"⚠️ Auto-added missing dependency steps: {auto_added}. "
-                            "Execution will include these to maintain a valid DAG."
+                            f"**Dependency notice:** {_orig_str} "
+                            f"{'depends' if len(_orig_names) == 1 else 'depend'} on "
+                            f"{_dep_str}. "
+                            f"Automatically including {_count} prerequisite "
+                            f"{'step' if _count == 1 else 'steps'} to ensure execution succeeds."
                         ),
-                        hitl_context={"auto_added_deps": auto_added},
+                        hitl_context={
+                            "requested_steps": sorted(_original_selected),
+                            "auto_added_deps": _dep_details,
+                        },
                     )
                 )
                 workflow.logger.info(f"Auto-expanded selection with deps: {auto_added}")
@@ -297,7 +328,6 @@ class JourneyExecutionWorkflow:
                         )
                     else:
                         self._steps_failed += 1
-                        self._abort_flag = True
                         self._emit_event(
                             StepEvent(
                                 type=StepEventType.STEP_FAILED,
@@ -310,14 +340,23 @@ class JourneyExecutionWorkflow:
                     return step_result
 
                 except Exception as e:
-                    # Activity failed after all retries
+                    # Activity failed after all retries.
+                    # Unwrap Temporal's ActivityError wrapper to surface the clean
+                    # application-level error message to the frontend instead of
+                    # the verbose "Activity error: NonRetryableStepError: ..." string.
+                    clean_error = str(e)
+                    cause = getattr(e, "cause", None)
+                    if cause is not None:
+                        # Peel one more layer if the cause itself wraps another error
+                        inner = getattr(cause, "cause", None)
+                        clean_error = str(inner) if inner is not None else str(cause)
+
                     self._steps_failed += 1
-                    self._abort_flag = True
                     error_result = StepResult(
                         step_id=step_id,
                         status=ExecutionStatus.FAILED,
                         output=None,
-                        error=str(e),
+                        error=clean_error,
                         duration_ms=0,
                         agent_used=step_dict.get("matched_agent_id"),
                         metadata={"error_type": type(e).__name__},
@@ -328,11 +367,11 @@ class JourneyExecutionWorkflow:
                             type=StepEventType.STEP_FAILED,
                             step=NormalizedStep.model_validate(step_dict),
                             result=error_result,
-                            message=f"Step failed after retries: {e}",
+                            message=f"Step failed: {clean_error}",
                         )
                     )
 
-                    workflow.logger.error(f"Step {step_id} failed after all retries: {e}")
+                    workflow.logger.error(f"Step {step_id} failed after all retries: {clean_error}")
 
                     return error_result.model_dump(mode="json")
 
@@ -352,7 +391,11 @@ class JourneyExecutionWorkflow:
                   4. HITL pre-approval gate (if configured).
                   5. Acquire serial lock if isParallelizable=False (serialises
                      non-parallel steps among themselves; other chains proceed).
-                  6. Acquire concurrency semaphore slot.
+                     ↳ Re-check pause gate INSIDE the lock (catches steps that
+                       raced past the outer gate before the signal arrived).
+                  6. Acquire concurrency semaphore slot (parallelizable path).
+                     ↳ Re-check pause gate BEFORE the semaphore (so paused steps
+                       do not consume concurrency slots).
                   7. Execute the step activity.
                   8. Release semaphore + serial lock (if held).
                   9. HITL post-review gate (if configured).
@@ -428,6 +471,39 @@ class JourneyExecutionWorkflow:
                     _mark_done("skipped")
                     return skip_result
 
+                # ── 3.5 Mid-run step-selection filter ────────────────────────
+                # A step_selection_signal sent to a running workflow updates
+                # self._hitl.selected_step_ids mid-flight.  Any step not yet
+                # past this point (still waiting for deps or the semaphore) is
+                # checked here and skipped if it is no longer in scope.
+                # Steps that are already executing (past semaphore acquire) are
+                # not affected — they complete normally.
+                if not self._hitl.is_step_selected(step_dict):
+                    self._steps_skipped += 1
+                    self._emit_event(
+                        StepEvent(
+                            type=StepEventType.STEP_SKIPPED,
+                            step=NormalizedStep.model_validate(step_dict),
+                            message=f"Skipped — not in step selection: {step_name}",
+                        )
+                    )
+                    workflow.logger.info(
+                        f"Skipped step (mid-run selection filter): {step_id} ({step_name})"
+                    )
+                    skip_result = StepResult(
+                        step_id=step_id,
+                        status=ExecutionStatus.SKIPPED,
+                        duration_ms=0,
+                        metadata={"skipped_reason": "not_in_selection"},
+                    ).model_dump(mode="json")
+                    _mark_done("skipped")
+                    return skip_result
+
+                # ── 3.7 Pause gate ─────────────────────────────────────────────
+                # If paused, hold steps that have not started yet. In-flight
+                # activities continue and complete naturally.
+                await workflow.wait_condition(lambda: not self._paused or self._abort_flag)
+
                 # ── 4. HITL pre-execution approval gate ───────────────────────
                 hitl = self._hitl.get_hitl_config(step_dict)
                 if hitl and hitl.approval_mode == "pre":
@@ -456,17 +532,126 @@ class JourneyExecutionWorkflow:
                 # ── 5+6. Acquire locks then execute ───────────────────────────
                 # Non-parallelizable steps take the serial lock first so at most
                 # one of them runs at a time.  Parallelizable steps skip the lock.
+                #
+                # Gate 3.5 is re-checked INSIDE each lock below.  This handles
+                # sequential plans where all steps have no depends_on and rush
+                # past the first gate 3.5 (above) before the signal arrives.
+                # Steps queued behind the serial lock / semaphore will see the
+                # updated selected_step_ids after the signal has been processed.
                 result: dict[str, Any]
                 if not is_parallelizable:
                     async with self._serial_lock:
                         workflow.logger.info(
                             f"Serial lock acquired for non-parallelizable step: {step_id}"
                         )
+                        # ── Pause re-check INSIDE serial lock (critical) ─────────────
+                        # Steps that raced past the outer pause gate (3.7) before the
+                        # signal was processed block here WITH the lock held. This
+                        # prevents any subsequent step from acquiring the lock and
+                        # starting — giving true pause-on-step-boundary semantics.
+                        if self._paused:
+                            workflow.logger.info(
+                                f"Step {step_id} waiting for resume signal (paused inside serial lock)"
+                            )
+                        await workflow.wait_condition(lambda: not self._paused or self._abort_flag)
+                        if self._abort_flag:
+                            self._steps_skipped += 1
+                            self._emit_event(
+                                StepEvent(
+                                    type=StepEventType.STEP_SKIPPED,
+                                    step=NormalizedStep.model_validate(step_dict),
+                                    message=f"Skipped (aborted while paused): {step_name}",
+                                )
+                            )
+                            workflow.logger.info(
+                                f"Skipped step (abort flag set while paused): {step_id} ({step_name})"
+                            )
+                            _skip = StepResult(
+                                step_id=step_id,
+                                status=ExecutionStatus.SKIPPED,
+                                duration_ms=0,
+                                metadata={"skipped_reason": "aborted_while_paused"},
+                            ).model_dump(mode="json")
+                            _mark_done("skipped")
+                            return _skip
+                        # ── Gate 3.5 (re-check after lock, catches mid-run signal) ──
+                        if not self._hitl.is_step_selected(step_dict):
+                            self._steps_skipped += 1
+                            self._emit_event(
+                                StepEvent(
+                                    type=StepEventType.STEP_SKIPPED,
+                                    step=NormalizedStep.model_validate(step_dict),
+                                    message=f"Skipped — not in step selection: {step_name}",
+                                )
+                            )
+                            workflow.logger.info(
+                                f"Skipped step (mid-run selection filter, inside lock): {step_id} ({step_name})"
+                            )
+                            _skip = StepResult(
+                                step_id=step_id,
+                                status=ExecutionStatus.SKIPPED,
+                                duration_ms=0,
+                                metadata={"skipped_reason": "not_in_selection"},
+                            ).model_dump(mode="json")
+                            _mark_done("skipped")
+                            return _skip
+                        # ─────────────────────────────────────────────────────────
                         async with semaphore:
                             result = await execute_step_with_tracking(step_dict)
                 else:
+                    # ── Pause re-check BEFORE semaphore slot (parallelizable) ────────
+                    # Avoids holding a semaphore slot while paused. Steps that raced
+                    # past the outer pause gate (3.7) queue here without consuming
+                    # concurrency slots, so a resume won't flood the semaphore.
+                    if self._paused:
+                        workflow.logger.info(
+                            f"Step {step_id} waiting for resume signal (paused, pre-semaphore)"
+                        )
+                    await workflow.wait_condition(lambda: not self._paused or self._abort_flag)
+                    if self._abort_flag:
+                        self._steps_skipped += 1
+                        self._emit_event(
+                            StepEvent(
+                                type=StepEventType.STEP_SKIPPED,
+                                step=NormalizedStep.model_validate(step_dict),
+                                message=f"Skipped (aborted while paused): {step_name}",
+                            )
+                        )
+                        workflow.logger.info(
+                            f"Skipped step (abort flag set while paused): {step_id} ({step_name})"
+                        )
+                        _skip = StepResult(
+                            step_id=step_id,
+                            status=ExecutionStatus.SKIPPED,
+                            duration_ms=0,
+                            metadata={"skipped_reason": "aborted_while_paused"},
+                        ).model_dump(mode="json")
+                        _mark_done("skipped")
+                        return _skip
                     async with semaphore:
                         workflow.logger.info(f"Acquiring slot to execute: {step_id} ({step_name})")
+                        # ── Gate 3.5 (re-check after semaphore, catches mid-run signal) ──
+                        if not self._hitl.is_step_selected(step_dict):
+                            self._steps_skipped += 1
+                            self._emit_event(
+                                StepEvent(
+                                    type=StepEventType.STEP_SKIPPED,
+                                    step=NormalizedStep.model_validate(step_dict),
+                                    message=f"Skipped — not in step selection: {step_name}",
+                                )
+                            )
+                            workflow.logger.info(
+                                f"Skipped step (mid-run selection filter, inside semaphore): {step_id} ({step_name})"
+                            )
+                            _skip = StepResult(
+                                step_id=step_id,
+                                status=ExecutionStatus.SKIPPED,
+                                duration_ms=0,
+                                metadata={"skipped_reason": "not_in_selection"},
+                            ).model_dump(mode="json")
+                            _mark_done("skipped")
+                            return _skip
+                        # ──────────────────────────────────────────────────────────────
                         result = await execute_step_with_tracking(step_dict)
                         workflow.logger.info(f"Released slot for: {step_id}")
 
@@ -503,12 +688,12 @@ class JourneyExecutionWorkflow:
 
                 return result
 
+            # Launch all steps concurrently (DAG-ordered, semaphore-throttled)
             for step_dict in steps:
                 task = asyncio.create_task(throttled_execute(step_dict))
                 tasks.append(task)
 
-            # Wait for all steps to complete
-            results = await asyncio.gather(*tasks, return_exceptions=False)
+            results = list(await asyncio.gather(*tasks, return_exceptions=False))
 
             # ── Calculate final stats ──────────────────────────────────────
             workflow_end = workflow.now()
@@ -532,7 +717,12 @@ class JourneyExecutionWorkflow:
                 "steps_completed": self._steps_completed,
                 "steps_failed": self._steps_failed,
                 "steps_skipped": self._steps_skipped,
+                "total_steps": self._total_steps,
                 "error": error_msg,
+                # Include the full step-lifecycle event log so Temporal's stored
+                # return value is the single source of truth for history replay.
+                # handle.result() on a completed workflow returns this dict intact.
+                "events": list(self._events),
                 "metadata": {
                     "executor_backend": "temporal",
                     "execution_mode": "dag_ordered",
@@ -541,6 +731,21 @@ class JourneyExecutionWorkflow:
                     "model": model,
                     "tenant_id": tenant_id,
                     "execution_id": execution_id,
+                    # Stored so reconnect logic can compare against an incoming
+                    # step_selection and decide replay vs. fresh execution.
+                    "initial_step_selection": initial_step_selection,
+                    # Cumulative set of step_ids completed across ALL partial runs
+                    # of this canvas workflow (this run + all previous runs).
+                    # Used by the continuation-run logic to compute remaining steps.
+                    "cumulative_completed_ids": list(
+                        set(prior_completed_ids or [])
+                        | {
+                            (ev.get("step_id") or (ev.get("step") or {}).get("step_id"))
+                            for ev in self._events
+                            if ev.get("type") == "step_completed"
+                        }
+                        - {None}
+                    ),
                 },
             }
 
@@ -558,6 +763,18 @@ class JourneyExecutionWorkflow:
                         "steps_failed": self._steps_failed,
                         "steps_skipped": self._steps_skipped,
                         "total_steps": self._total_steps,
+                        # Cumulative count across ALL partial runs (prior + this run).
+                        # Used by journey_builder_service COMPLETE gate so it fires
+                        # correctly even across server restarts or multi-run sessions.
+                        "cumulative_completed_count": len(
+                            set(prior_completed_ids or [])
+                            | {
+                                (ev.get("step_id") or (ev.get("step") or {}).get("step_id"))
+                                for ev in self._events
+                                if ev.get("type") == "step_completed"
+                            }
+                            - {None}
+                        ),
                     },
                 )
             )
@@ -568,16 +785,14 @@ class JourneyExecutionWorkflow:
                 f"duration={total_duration_ms}ms"
             )
 
-            if overall_status == "failed":
-                raise ApplicationError(
-                    f"Journey execution failed: {error_msg} — "
-                    f"{self._steps_failed} step(s) failed, "
-                    f"{self._steps_completed} completed successfully. "
-                    f"See workflow event history for per-step details.",
-                    non_retryable=True,
-                    type="JourneyExecutionFailed",
-                )
-
+            # Always return execution_result — whether success or failed steps.
+            # A journey where some steps failed is a valid business outcome, not
+            # an infrastructure crash.  Returning (not raising) means:
+            #   1. Temporal marks the workflow as COMPLETED (not FAILED).
+            #   2. handle.result() can retrieve the full execution_result + events
+            #      even after the workflow closes, enabling history replay.
+            # Infrastructure crashes (unexpected exceptions) still propagate via
+            # the outer except block and Temporal marks those as FAILED.
             return execution_result
 
         except Exception as e:
@@ -611,6 +826,32 @@ class JourneyExecutionWorkflow:
         """Signal: approve or reject a paused step."""
         self._hitl.handle_approval_signal(decision)
 
+    @workflow.signal
+    async def pause_signal(self) -> None:
+        """Signal: pause workflow execution for steps not yet started."""
+        if not self._paused:
+            self._paused = True
+            self._status = "paused"
+            self._emit_event(
+                StepEvent(
+                    type=StepEventType.EXECUTION_PAUSED,
+                    message="Execution paused — waiting for resume signal.",
+                )
+            )
+
+    @workflow.signal
+    async def resume_signal(self) -> None:
+        """Signal: resume a paused workflow execution."""
+        if self._paused:
+            self._paused = False
+            self._status = "running"
+            self._emit_event(
+                StepEvent(
+                    type=StepEventType.EXECUTION_RESUMED,
+                    message="Execution resumed.",
+                )
+            )
+
     @workflow.query
     def get_events(self) -> list[dict[str, Any]]:
         """
@@ -635,6 +876,7 @@ class JourneyExecutionWorkflow:
             "steps_failed": self._steps_failed,
             "steps_skipped": self._steps_skipped,
             "total_steps": self._total_steps,
+            "paused": self._paused,
             # HITL state (used by intent detectors in execution_orchestrator)
             "awaiting_selection": self._hitl.awaiting_selection,
             "awaiting_approval_for": self._hitl.awaiting_approval_for,
@@ -659,6 +901,7 @@ class JourneyExecutionWorkflow:
             "steps_skipped": self._steps_skipped,
             "total_steps": self._total_steps,
             "abort_flag": self._abort_flag,
+            "paused": self._paused,
             "events": list(self._events),
             # HITL state
             "awaiting_selection": self._hitl.awaiting_selection,

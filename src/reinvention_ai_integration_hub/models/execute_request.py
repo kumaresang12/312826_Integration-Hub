@@ -13,14 +13,13 @@ class ExecuteRequest(BaseModel):
 
     workflow_id must reference a workflow in APPROVED state.
 
-    step_selection restricts which subset of the plan to run:
-      - { "phases": [1] }           — run a single phase by 1-based number
-      - { "step_ids": ["Step: 1"] } — run a single step by its raw stepNumber string
-      - None                        — run the full plan
-
-    The step_ids format uses the raw stepNumber string exactly as stored in the
-    agent-matching payload (e.g. "Step: 1"), which maps 1-to-1 to the step_id
-    the normalizer assigns — no translation needed.
+    step_selection restricts which subset of the plan to run.
+    Accepted formats (all equivalent — the service normalises them):
+      - { "phases": ["1"] }          — run Phase 1 by number
+      - { "phases": ["Discovery"] }  — run a named phase
+      - { "step_ids": ["18"] }       — run step 18 (plain number, preferred)
+      - { "step_ids": ["Step: 18"] } — same step using raw stepNumber format
+      - None                         — run the full plan
     """
 
     workflow_id: str

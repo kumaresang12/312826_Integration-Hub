@@ -46,8 +46,41 @@ class HITLHandler:
         Resolve a {phases, step_ids} selection payload into a concrete set of
         step_id strings.  Returns None (meaning "run all") when both lists are
         empty.
+
+        Step ID matching is normalised: the caller may pass any of these formats
+        and they will all correctly match ``"Step: 18"`` in the plan:
+            "18", "step 18", "Step 18", "Step: 18", "step-18"
         """
-        resolved: set[str] = set(step_ids)
+        import re as _re
+
+        def _extract_num(s: str) -> str | None:
+            """Pull the leading/only integer out of a step reference."""
+            m = _re.search(r"(\d+)", str(s))
+            return m.group(1) if m else None
+
+        # Build a lookup: numeric string → canonical step_id from the plan
+        # e.g. {"1": "Step: 1", "18": "Step: 18", ...}
+        num_to_step_id: dict[str, str] = {}
+        for s in steps:
+            sid = s.get("step_id")
+            if sid:
+                n = _extract_num(sid)
+                if n:
+                    num_to_step_id[n] = sid
+
+        # Resolve explicit step_ids using normalised matching
+        resolved: set[str] = set()
+        for raw in step_ids:
+            raw_str = str(raw).strip()
+            # Try exact match first (e.g. caller already has "Step: 18")
+            if any(s.get("step_id") == raw_str for s in steps):
+                resolved.add(raw_str)
+            else:
+                # Fall back to numeric match
+                n = _extract_num(raw_str)
+                if n and n in num_to_step_id:
+                    resolved.add(num_to_step_id[n])
+
         phases = [str(p) for p in phases]  # normalise — callers may pass ints from JSON
         if phases:
             for s in steps:

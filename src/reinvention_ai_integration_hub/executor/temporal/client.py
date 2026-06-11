@@ -10,6 +10,8 @@ import logging
 import uuid
 from typing import Any
 
+from temporalio.common import WorkflowIDConflictPolicy
+
 from services.temporal_service.client import TemporalClientWrapper
 
 from .workflow import JourneyExecutionWorkflow
@@ -56,12 +58,105 @@ class ExecutorTemporalClient(TemporalClientWrapper):
         """
         return f"journey-{tenant_id}-{execution_id}"
 
+    def get_workflow_id(self, tenant_id: str, execution_id: str) -> str:
+        """Public accessor for the deterministic workflow ID."""
+        return self._get_workflow_id(tenant_id, execution_id)
+
+    async def check_existing_execution(self, tenant_id: str, execution_id: str) -> dict[str, Any] | None:
+        """
+        Check whether a Temporal workflow already exists for this execution.
+
+        Used by TemporalExecutionStreamHelper to detect SSE-reconnect scenarios.
+        Returns a status dict with ``workflow_id`` key on three possible paths:
+
+        - RUNNING   → {"workflow_id": ..., "status": "running", ...live query data}
+                      stream_helper will reconnect + live-poll.
+        - COMPLETED → {"workflow_id": ..., "status": "success"|"failed", "events": [...], ...}
+                      stream_helper will replay stored events as a burst and close.
+        - not found → None — stream_helper starts a fresh execution.
+
+        Args:
+            tenant_id: Tenant identifier
+            execution_id: Stable execution identifier (e.g. derived from Canvas wf_id)
+
+        Returns:
+            Status dict (including ``workflow_id`` key) if the workflow exists,
+            or ``None`` if it has never been started.
+        """
+        workflow_id = self._get_workflow_id(tenant_id, execution_id)
+        client = self._get_client()
+        handle = client.get_workflow_handle(workflow_id)
+
+        # Step 1: describe() works for both running AND completed workflows within
+        # the Temporal namespace retention window.  Use it to branch without making
+        # a query call (which only works on RUNNING workflows).
+        try:
+            desc = await handle.describe()
+            status_name = desc.status.name  # "RUNNING", "COMPLETED", "FAILED", etc.
+        except Exception as exc:
+            logger.debug(
+                f"check_existing_execution: no existing workflow {workflow_id}: {exc}"
+            )
+            return None
+
+        if status_name == "RUNNING":
+            # Live reconnect: query for current status (includes HITL state)
+            try:
+                status = await self.query_status(workflow_id)
+                logger.info(
+                    f"check_existing_execution: found RUNNING workflow {workflow_id}"
+                )
+                return {"workflow_id": workflow_id, **status}
+            except Exception as exc:
+                logger.warning(
+                    f"check_existing_execution: failed to query RUNNING workflow {workflow_id}: {exc}"
+                )
+                return None
+
+        if status_name == "COMPLETED":
+            # History replay: workflow finished — retrieve its return value from
+            # Temporal's DB.  execution_result now includes "events" (Change 1).
+            # This only works because we return instead of raise for failed journeys
+            # (Change 2); Temporal marks those as COMPLETED, not FAILED.
+            try:
+                result = await handle.result()
+                logger.info(
+                    f"check_existing_execution: found COMPLETED workflow {workflow_id}, "
+                    f"status={result.get('status')}, events={len(result.get('events', []))}"
+                )
+                return {
+                    "workflow_id": workflow_id,
+                    "status": result.get("status", "success"),  # "success" or "failed"
+                    "events": result.get("events", []),
+                    "steps_completed": result.get("steps_completed", 0),
+                    "steps_failed": result.get("steps_failed", 0),
+                    "steps_skipped": result.get("steps_skipped", 0),
+                    "total_steps": result.get("total_steps", 0),
+                    # Stored so stream_helper can compare against the incoming
+                    # step_selection to decide replay vs. fresh execution.
+                    "stored_step_selection": (result.get("metadata") or {}).get("initial_step_selection"),
+                    # Cumulative completed step IDs across all partial runs.
+                    "cumulative_completed_ids": (result.get("metadata") or {}).get("cumulative_completed_ids") or [],
+                }
+            except Exception as exc:
+                logger.warning(
+                    f"check_existing_execution: failed to fetch result for {workflow_id}: {exc}"
+                )
+                return None
+
+        # FAILED (actual crash), CANCELED, TIMED_OUT, etc. — don't replay, allow fresh run
+        logger.debug(
+            f"check_existing_execution: workflow {workflow_id} is {status_name}, skipping"
+        )
+        return None
+
     async def start_execution(
         self,
         plan_dict: dict[str, Any],
         tenant_id: str,
         execution_id: str | None = None,
         step_selection: dict[str, Any] | None = None,
+        prior_completed_ids: list[str] | None = None,
     ) -> str:
         """
         Start a journey execution workflow on Temporal.
@@ -88,12 +183,16 @@ class ExecutorTemporalClient(TemporalClientWrapper):
             f"step_selection={step_selection}"
         )
 
-        # Start the workflow (non-blocking)
+        # Start the workflow (non-blocking).
+        # USE_EXISTING: if this workflow ID is already RUNNING, return a handle
+        # to the existing run instead of raising WorkflowAlreadyStartedError.
+        # This is the safe reconnect path — no duplicate execution is spawned.
         handle = await client.start_workflow(
             JourneyExecutionWorkflow.run,
-            args=[plan_dict, tenant_id, execution_id, step_selection],
+            args=[plan_dict, tenant_id, execution_id, step_selection, prior_completed_ids],
             id=workflow_id,
             task_queue=task_queue,
+            id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
             # Note: search_attributes require pre-registration in Temporal namespace
             # To enable: tctl search-attribute create --name tenant_id --type Keyword
             # search_attributes={"tenant_id": [tenant_id]},
@@ -231,6 +330,20 @@ class ExecutorTemporalClient(TemporalClientWrapper):
             f"Sending step_approval_signal to {workflow_id}: step={step_id}, decision={decision}"
         )
         await handle.signal(JourneyExecutionWorkflow.step_approval_signal, payload)
+
+    async def pause_execution(self, workflow_id: str) -> None:
+        """Send pause_signal to a running workflow."""
+        client = self._get_client()
+        handle = client.get_workflow_handle(workflow_id)
+        logger.info(f"Sending pause_signal to {workflow_id}")
+        await handle.signal(JourneyExecutionWorkflow.pause_signal)
+
+    async def resume_execution(self, workflow_id: str) -> None:
+        """Send resume_signal to a paused workflow."""
+        client = self._get_client()
+        handle = client.get_workflow_handle(workflow_id)
+        logger.info(f"Sending resume_signal to {workflow_id}")
+        await handle.signal(JourneyExecutionWorkflow.resume_signal)
 
     async def get_result(self, workflow_id: str) -> dict[str, Any]:
         """
