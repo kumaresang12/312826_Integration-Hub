@@ -371,7 +371,7 @@ async def build_adaptive_agent_via_asl(
     Calls POST {ASL_URL}/v1/adaptive-agents/build.
 
     Args:
-        agent_folder: Relative path returned by the /create endpoint (e.g. "agents/agent_foo")
+        agent_folder: Relative path returned by the /create endpoint (e.g. "tmp/agents/agent_foo")
         image_name: Optional Docker image name override
 
     Returns:
