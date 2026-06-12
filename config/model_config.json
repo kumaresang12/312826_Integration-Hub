@@ -2,9 +2,9 @@
   "_doc": "Per-model parameter compatibility. First group whose match_patterns contains a substring of the lowercased model name wins. More-specific groups MUST be listed before generic ones.",
   "model_groups": {
     "litellm-auto": {
-      "_doc": "LiteLLM 'auto' router — routes to tier-based models (COMPLEX/MEDIUM/REASONING/SIMPLE). Since the underlying model is unknown at request time, drop params that are unsupported by most non-OpenAI backends.",
+      "_doc": "LiteLLM 'auto' router — routes to tier-based models (COMPLEX/MEDIUM/REASONING/SIMPLE). Since the underlying model is unknown at request time, drop params that are unsupported by most backends. Temperature is dropped because COMPLEX (gpt-5.5) and REASONING (opus-4-7) reject non-default values.",
       "match_patterns": ["auto"],
-      "drop_params": ["presence_penalty", "frequency_penalty", "top_p", "n", "user"]
+      "drop_params": ["presence_penalty", "frequency_penalty", "top_p", "temperature", "n", "user"]
     },
     "claude-opus-4-thinking": {
       "_doc": "Claude Opus 4+ with mandatory thinking — rejects temperature entirely. Bedrock requires 'adaptive' thinking type instead of 'enabled'.",
