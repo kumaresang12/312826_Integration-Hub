@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: redis-data-pvc
+  namespace: integration-hub
+  labels:
+    app.kubernetes.io/name: integration-hub
+    app.kubernetes.io/component: redis
+    app.kubernetes.io/part-of: integration-hub
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: gp2-encrypted
+  resources:
+    requests:
+      storage: 5Gi

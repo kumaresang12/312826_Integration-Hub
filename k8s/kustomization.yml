@@ -16,6 +16,9 @@ resources:
   - serviceaccount.yml
   - configmap.yml
   - secret.yml
+  - redis-pvc.yml
+  - redis-deployment.yml
+  - redis-service.yml
   - deployment.yml
   - service.yml
   # - hpa.yml

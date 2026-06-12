@@ -95,5 +95,10 @@ data:
   #ARC retrieval threshold
   ASK_MODE_MIN_SIMILARITY: "50"
 
+  # Redis Cache
+  REDIS_HOST: "integration-hub-redis.integration-hub.svc.cluster.local"
+  REDIS_PORT: "6379"
+  REDIS_URL: "redis://integration-hub-redis.integration-hub.svc.cluster.local:6379"
+
   # Enable Control Tower Events
   CT_EVENTS_ENABLED: "false"
