@@ -304,6 +304,39 @@ async def chat_completions_stream(
         raise HTTPException(status_code=500, detail="An internal error occurred. Please try again later.")
 
 
+@router.get("/journeys/{journey_id}/reconnect/stream")
+async def reconnect_journey_stream(
+    journey_id: str,
+    token_claims: TokenClaims = Depends(get_token_claims),
+    tenant_id: str = Header(..., alias="tenant-id", description="Tenant ID"),
+    x_product_caller: str | None = Header(None, alias="x-productCaller"),
+    x_transaction_id: str | None = Header(None, alias="x-transactionId"),
+    trace_id: str | None = Header(None, alias="trace-id"),
+):
+    """Reconnect to an executing or completed journey and replay execution events + PPT flow."""
+    validate_product_caller(x_product_caller)
+    validate_transaction_id(x_transaction_id)
+    validate_trace_id(trace_id)
+
+    stream = _journey_builder_service.reconnect_workflow_stream(
+        workflow_id=journey_id,
+        tenant_id=tenant_id,
+        transaction_id=x_transaction_id,
+        product_caller=x_product_caller,
+        subject_token=token_claims.token_str,
+    )
+
+    return StreamingResponse(
+        stream,
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
 @router.post("/cache/invalidate")
 async def invalidate_chat_cache(
     token_claims: TokenClaims = Depends(get_token_claims),

@@ -14,6 +14,8 @@ from fastapi.responses import StreamingResponse
 
 from execution_service.routers.journeys import _get_journey_store
 from execution_service.routers.execute import _get_execution_client
+from execution_service.executor.models import StepEvent
+from execution_service.executor.event_formatter import format_step_event_as_sse
 from execution_service.utils.validation import validate_product_caller, validate_trace_id, validate_transaction_id
 
 logger = logging.getLogger(__name__)
@@ -64,17 +66,22 @@ async def stream_journey_events(
         )
 
     async def event_stream():
-        """Poll execution workflow events and yield as SSE."""
+        """Poll execution workflow events and yield as canonical SSE."""
         seen_events = 0
 
-        # Emit initial execution metadata
-        metadata = {
-            "type": "execution_metadata",
-            "journey_id": journey_id,
-            "executor_backend": "temporal",
-            "status": state.get("status", "running"),
+        # Emit bootstrap event matching POST /execute/stream structure
+        bootstrap_event = {
+            "type": "event",
+            "eventName": "journey_lifecycle",
+            "eventStatus": "journey_run_started",
+            "eventMessage": "Journey Run Started",
+            "data": {
+                "journey_id": journey_id,
+                "workflow_id": exec_workflow_id,
+                "tenant_id": tenant_id,
+            },
         }
-        yield f"data: {json.dumps(metadata)}\n\n"
+        yield f"data: {json.dumps(bootstrap_event)}\n\n"
 
         try:
             while True:
@@ -83,14 +90,14 @@ async def stream_journey_events(
                 events = await client.query_execution_events(exec_workflow_id)
                 new_events = events[seen_events:]
                 for event in new_events:
-                    yield f"data: {json.dumps(event)}\n\n"
+                    yield _format_event(event, tenant_id)
                 seen_events = len(events)
 
                 status_resp = await client.query_execution_status(exec_workflow_id)
                 if status_resp.get("status") in ("success", "failed"):
                     final_events = await client.query_execution_events(exec_workflow_id)
                     for event in final_events[seen_events:]:
-                        yield f"data: {json.dumps(event)}\n\n"
+                        yield _format_event(event, tenant_id)
                     break
         except Exception as poll_err:
             logger.error(
@@ -110,3 +117,19 @@ async def stream_journey_events(
         yield "data: [DONE]\n\n"
 
     return StreamingResponse(event_stream(), media_type="text/event-stream")
+
+
+def _format_event(event: dict, tenant_id: str) -> str:
+    """
+    Format a workflow event dict as a canonical SSE event string.
+
+    Reconstructs a StepEvent from the serialized dict and passes it through
+    the shared event_formatter for byte-identical output to the POST endpoint.
+    Falls back to raw JSON for events that cannot be deserialized.
+    """
+    try:
+        step_event = StepEvent.model_validate(event)
+        return format_step_event_as_sse(step_event, tenant_id)
+    except Exception:
+        safe = {k: v for k, v in event.items() if k != "event_index"}
+        return f"data: {json.dumps(safe)}\n\n"

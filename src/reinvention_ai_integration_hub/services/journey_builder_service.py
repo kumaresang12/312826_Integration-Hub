@@ -6461,6 +6461,196 @@ class JourneyBuilderService:
                 status_code=500, detail=f"Error processing execute stream: {e!s}"
             )
 
+    async def reconnect_workflow_stream(
+        self,
+        workflow_id: str,
+        tenant_id: str,
+        transaction_id: str | None = None,
+        product_caller: str | None = None,
+        subject_token: str | None = None,
+    ):
+        """
+        Reconnect to a journey that is currently executing or already complete.
+
+        Replays all execution events via the Execution Service GET /stream
+        endpoint, then emits the same post-execution flow (stream_lifecycle,
+        executing_completed, journey_complete, ppt_generated, PPT offer, [DONE])
+        so the UI gets the full experience on reconnection after timeout.
+        """
+        import time as _exec_time
+
+        try:
+            tenant_config = self.tenant_repo.get_tenant_config(tenant_id)
+            if not tenant_config:
+                raise HTTPException(
+                    status_code=404, detail=f"Tenant not found: {tenant_id}"
+                )
+
+            _exec_client = get_execution_service_client()
+            _planning_token: str | None = subject_token
+
+            try:
+                _state_dict = await _exec_client.get_journey_state(
+                    tenant_id=tenant_id,
+                    journey_id=workflow_id,
+                    token=_planning_token,
+                )
+                wf = _state_dict_to_workflow(_state_dict, journey_id=workflow_id)
+            except Exception:
+                raise HTTPException(
+                    status_code=404, detail=f"Workflow {workflow_id} not found."
+                )
+
+            raw_status = _state_dict.get("status", "")
+            # Allow reconnection only when the journey is running or finished
+            allowed_statuses = {"EXECUTING", "running", "success", "failed", "COMPLETE"}
+            if wf.state not in (WorkflowState.APPROVED,) and raw_status not in allowed_statuses:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        f"Workflow {workflow_id} is in state {raw_status}; "
+                        "reconnect is only supported for executing or completed journeys."
+                    ),
+                )
+
+            execution_failed = False
+            execution_counts = {
+                "steps_completed": 0,
+                "steps_failed": 0,
+                "steps_skipped": 0,
+                "total_steps": 0,
+            }
+            _exec_emitter = AgentActivityEmitter(workflow_id=workflow_id)
+            _exec_start = _exec_time.time()
+
+            try:
+                async for event_str in _exec_client.stream_journey_events(
+                    tenant_id=tenant_id,
+                    journey_id=workflow_id,
+                    token=_planning_token,
+                ):
+                    # Skip [DONE] from the inner stream — we emit our own at the end
+                    if event_str.strip() == "data: [DONE]":
+                        continue
+                    yield event_str
+                    # Parse journey_run_completed for PPT detection
+                    try:
+                        if event_str.startswith("data: "):
+                            event_json = json.loads(event_str[6:].strip())
+                            is_journey_run_completed = (
+                                event_json.get("type") == "event"
+                                and event_json.get("eventName") == "journey_lifecycle"
+                                and event_json.get("eventStatus")
+                                == "journey_run_completed"
+                            )
+                            if is_journey_run_completed:
+                                ev_data = event_json.get("data", {})
+                                execution_failed = ev_data.get("status") == "failed"
+                                execution_counts["steps_completed"] = ev_data.get(
+                                    "steps_completed", 0
+                                )
+                                execution_counts["steps_failed"] = ev_data.get(
+                                    "steps_failed", 0
+                                )
+                                execution_counts["steps_skipped"] = ev_data.get(
+                                    "steps_skipped", 0
+                                )
+                                execution_counts["total_steps"] = ev_data.get(
+                                    "total_steps", 0
+                                )
+                    except Exception:
+                        pass
+            except Exception as _exec_err:
+                logger.error("Reconnect stream failed: %s", _exec_err, exc_info=True)
+                execution_failed = True
+
+            _stream_end_event = {
+                'type': 'event',
+                'eventName': 'stream_lifecycle',
+                'eventStatus': 'completed',
+                'eventMessage': 'Execution stream ended (reconnect)',
+                'task_name': 'execution',
+                'task_response': 'EXECUTOR',
+                'is_task_complete': not execution_failed,
+                'journey_status': 'failed' if execution_failed else 'success',
+                'steps_completed': execution_counts['steps_completed'],
+                'steps_failed': execution_counts['steps_failed'],
+                'steps_skipped': execution_counts['steps_skipped'],
+                'total_steps': execution_counts['total_steps'],
+                'total_time_ms': int((_exec_time.time() - _exec_start) * 1000),
+                'total_chunks': 0,
+                'total_characters': 0,
+                'timestamp': datetime.utcnow().isoformat(),
+            }
+            emit_control_team_event(_stream_end_event)
+            yield f"data: {json.dumps(_stream_end_event)}\n\n"
+
+            if execution_failed:
+                yield _exec_emitter.executing_completed(
+                    total_steps=execution_counts.get("total_steps", 0),
+                )
+                logger.warning(
+                    "Reconnect stream ended with failure for tenant: %s, "
+                    "failed: %d, skipped: %d",
+                    tenant_id,
+                    execution_counts["steps_failed"],
+                    execution_counts["steps_skipped"],
+                )
+                try:
+                    await asyncio.sleep(0.5)
+                    failure_content = (
+                        "\n\nExecution encountered a failure and was stopped. "
+                        "Please review the error details above before retrying."
+                    )
+                    yield f"data: {json.dumps({'type': 'content', 'content': failure_content})}\n\n"
+                except Exception:
+                    pass
+                yield "data: [DONE]\n\n"
+                return
+
+            # ── POST-EXECUTION (success): auto-emit ppt_generated ────────
+            yield _exec_emitter.executing_completed(
+                total_steps=execution_counts.get("total_steps", 0),
+            )
+            yield _exec_emitter.journey_complete()
+
+            logger.info(
+                "Reconnect stream complete for tenant: %s, auto-emitting ppt_generated event",
+                tenant_id,
+            )
+            yield f"data: {json.dumps({'type': 'ppt_generated', 'workflow_id': workflow_id, 'timestamp': datetime.utcnow().isoformat()})}\n\n"
+            logger.info("ppt_generated event emitted for workflow (reconnect): %s", workflow_id)
+
+            try:
+                await asyncio.sleep(1.0)
+                ppt_offer_content = (
+                    "\n\nAll journey steps have been executed successfully! 🎉\n\n"
+                    "```json\n"
+                    "{\n"
+                    '  "question": "Would you like me to generate a comprehensive presentation deck summarizing this entire transformation journey?",\n'
+                    '  "options": [\n'
+                    '    {"value": "0", "label": "Yes, Generate PPT"},\n'
+                    '    {"value": "1", "label": "No, Thank You"}\n'
+                    "  ]\n"
+                    "}\n"
+                    "```"
+                )
+                yield f"data: {json.dumps({'type': 'content', 'content': ppt_offer_content})}\n\n"
+            except Exception as _ppt_offer_err:
+                logger.error(
+                    "Reconnect PPT offer failed: %s", _ppt_offer_err, exc_info=True
+                )
+
+            yield "data: [DONE]\n\n"
+
+        except HTTPException:
+            raise
+        except Exception as e:
+            logger.error("Error in reconnect_workflow_stream: %s", e, exc_info=True)
+            raise HTTPException(
+                status_code=500, detail=f"Error processing reconnect stream: {e!s}"
+            )
+
     # ── Cluster 4 Stage A/B helpers ──────────────────────────────────────────
 
     def _render_plan_markdown(self, wf) -> str:

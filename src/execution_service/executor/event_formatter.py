@@ -13,6 +13,7 @@ workflow state before calling here.
 import contextlib
 import json
 import sys
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -264,6 +265,23 @@ def format_step_event_as_sse(event: StepEvent, tenant_id: str) -> str:
         if builder_event_type:
             step_num = _parse_step_number(getattr(step, "step_number", None))
 
+            # Derive a deterministic session_id from step identity so that
+            # both the POST (real-time) and GET (replay) paths produce the
+            # same value for the same step event.
+            deterministic_session_id = str(
+                uuid.uuid5(
+                    uuid.NAMESPACE_DNS,
+                    f"{tenant_id}:{step.step_id}:{event_type}",
+                )
+            )
+
+            # Use the StepEvent's execution timestamp (preserved in Temporal)
+            # rather than time.time() so replayed events show when the step
+            # actually ran, not when the formatter was called.
+            original_timestamp = (
+                event.timestamp.timestamp() if event.timestamp else None
+            )
+
             lifecycle_event = EventBuilder.create_step_event(
                 step_name=step.name,
                 event_type=builder_event_type,
@@ -272,10 +290,18 @@ def format_step_event_as_sse(event: StepEvent, tenant_id: str) -> str:
                 step_number=step_num,
                 agent_id=step.matched_agent_id,
                 agent_name=step.matched_agent_name,
+                session_id=deterministic_session_id,
                 output=event.result.output if event.result else None,
                 error=event.result.error if event.result else None,
                 duration_ms=event.result.duration_ms if event.result else None,
             )
+
+            # Override the freshly-generated metadata timestamp with the
+            # original execution timestamp preserved in the StepEvent.
+            if original_timestamp and "data" in lifecycle_event:
+                metadata = lifecycle_event["data"].get("metadata")
+                if isinstance(metadata, dict):
+                    metadata["timestamp"] = original_timestamp
 
             # Backward-compatible `step` sub-object
             lifecycle_event["step"] = {
