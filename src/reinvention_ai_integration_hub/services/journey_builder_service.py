@@ -559,13 +559,13 @@ class JourneyBuilderService:
                                         )
                                         yield f"data: {json.dumps({'type': 'content', 'content': 'Execution resumed — streaming remaining steps...'})}\n\n"
                                         try:
-                                            async for _exec_chunk in self.execute_workflow_stream(
+                                            async for _exec_chunk in (await self.execute_workflow_stream(
                                                 workflow_id=_logical_exec_id,
                                                 step_selection=None,
                                                 tenant_id=tenant_id,
                                                 transaction_id=transaction_id,
                                                 product_caller=product_caller,
-                                            ):
+                                            )):
                                                 yield _exec_chunk
                                         except Exception as _resume_stream_err:
                                             logger.warning(
@@ -611,13 +611,13 @@ class JourneyBuilderService:
                                     _logical_exec_id,
                                 )
                                 try:
-                                    async for _exec_chunk in self.execute_workflow_stream(
+                                    async for _exec_chunk in (await self.execute_workflow_stream(
                                         workflow_id=_logical_exec_id,
                                         step_selection=None,  # stream_helper computes remaining steps
                                         tenant_id=tenant_id,
                                         transaction_id=transaction_id,
                                         product_caller=product_caller,
-                                    ):
+                                    )):
                                         yield _exec_chunk
                                     return
                                 except Exception as _cont_err:
@@ -2994,69 +2994,90 @@ class JourneyBuilderService:
         product_caller: str | None = None,
     ):
         """
-        Stream execution of an already-approved workflow via the Temporal executor.
+        Validate workflow and return an SSE async-generator for execution.
 
-        This mirrors the execution block inside chat_completion_stream exactly:
-        same helper, same event interception, same HITL registration, same
-        stream_lifecycle / PPT offer logic — minus the pre-execution LLM reasoning.
-
-        The caller (execute router) passes execution_payload_ready workflow_id
-        and optionally a step_selection to run a phase or individual step.
+        Validation runs eagerly before StreamingResponse starts, so HTTPException
+        propagates as a proper HTTP error response instead of crashing a live stream.
         """
+        tenant_config = self.tenant_repo.get_tenant_config(tenant_id)
+        if not tenant_config:
+            raise HTTPException(
+                status_code=404, detail=f"Tenant not found: {tenant_id}"
+            )
+
+        _planning_svc = PlanningService(
+            tenant_config=tenant_config, repository=self.workflow_repo
+        )
+
+        try:
+            wf = _planning_svc.get_workflow(workflow_id)
+        except WorkflowNotFoundError:
+            raise HTTPException(
+                status_code=404, detail=f"Workflow {workflow_id} not found."
+            )
+
+        if wf.state != WorkflowState.APPROVED:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"Workflow {workflow_id} is in state {_wf_state_val(wf.state)}; "
+                    "must be APPROVED to execute."
+                ),
+            )
+
+        matching_payload = wf.execution_payload
+        if not matching_payload:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Workflow {workflow_id} has no stored execution payload.",
+            )
+
+        _unmapped_steps = self._find_unmapped_steps(matching_payload)
+        if _unmapped_steps:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "Execution blocked: one or more steps have no mapped "
+                    "agent/tool. Assign mappings for all steps before execution. "
+                    f"Unmapped steps: {', '.join(_unmapped_steps)}"
+                ),
+            )
+
+        temporal_client = get_temporal_client()
+        if temporal_client is None:
+            raise HTTPException(
+                status_code=503,
+                detail="Temporal executor is not available. Check EXECUTOR_BACKEND configuration.",
+            )
+
+        return self._stream_execution_events(
+            workflow_id=workflow_id,
+            step_selection=step_selection,
+            tenant_id=tenant_id,
+            transaction_id=transaction_id,
+            product_caller=product_caller,
+            tenant_config=tenant_config,
+            _planning_svc=_planning_svc,
+            temporal_client=temporal_client,
+            matching_payload=matching_payload,
+        )
+
+    async def _stream_execution_events(
+        self,
+        workflow_id: str,
+        step_selection: dict | None,
+        tenant_id: str,
+        transaction_id: str | None,
+        product_caller: str | None,
+        tenant_config,
+        _planning_svc,
+        temporal_client,
+        matching_payload: dict,
+    ):
+        """Async generator that streams SSE events for a validated workflow execution."""
         import time as _exec_time
 
         try:
-            tenant_config = self.tenant_repo.get_tenant_config(tenant_id)
-            if not tenant_config:
-                raise HTTPException(
-                    status_code=404, detail=f"Tenant not found: {tenant_id}"
-                )
-
-            _planning_svc = PlanningService(
-                tenant_config=tenant_config, repository=self.workflow_repo
-            )
-
-            try:
-                wf = _planning_svc.get_workflow(workflow_id)
-            except WorkflowNotFoundError:
-                raise HTTPException(
-                    status_code=404, detail=f"Workflow {workflow_id} not found."
-                )
-
-            if wf.state != WorkflowState.APPROVED:
-                raise HTTPException(
-                    status_code=409,
-                    detail=(
-                        f"Workflow {workflow_id} is in state {_wf_state_val(wf.state)}; "
-                        "must be APPROVED to execute."
-                    ),
-                )
-
-            matching_payload = wf.execution_payload
-            if not matching_payload:
-                raise HTTPException(
-                    status_code=409,
-                    detail=f"Workflow {workflow_id} has no stored execution payload.",
-                )
-
-            _unmapped_steps = self._find_unmapped_steps(matching_payload)
-            if _unmapped_steps:
-                raise HTTPException(
-                    status_code=409,
-                    detail=(
-                        "Execution blocked: one or more steps have no mapped "
-                        "agent/tool. Assign mappings for all steps before execution. "
-                        f"Unmapped steps: {', '.join(_unmapped_steps)}"
-                    ),
-                )
-
-            temporal_client = get_temporal_client()
-            if temporal_client is None:
-                raise HTTPException(
-                    status_code=503,
-                    detail="Temporal executor is not available. Check EXECUTOR_BACKEND configuration.",
-                )
-
             helper = TemporalExecutionStreamHelper(
                 tenant_config=tenant_config,
                 tenant_id=tenant_id,
@@ -3274,13 +3295,13 @@ class JourneyBuilderService:
 
             yield "data: [DONE]\n\n"
 
-        except HTTPException:
-            raise
         except Exception as e:
-            logger.error("Error in execute_workflow_stream: %s", e, exc_info=True)
-            raise HTTPException(
-                status_code=500, detail=f"Error processing execute stream: {e!s}"
-            )
+            logger.error("Error in _stream_execution_events: %s", e, exc_info=True)
+            try:
+                yield f"data: {json.dumps({'type': 'error', 'error': str(e)})}\n\n"
+                yield "data: [DONE]\n\n"
+            except Exception:
+                pass
 
     # ── Cluster 4 Stage A/B helpers ──────────────────────────────────────────
 

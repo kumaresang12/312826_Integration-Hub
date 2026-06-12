@@ -45,7 +45,7 @@ async def execute_stream(
             x_transaction_id,
         )
 
-        stream = _journey_builder_service.execute_workflow_stream(
+        stream = await _journey_builder_service.execute_workflow_stream(
             workflow_id=request.workflow_id,
             step_selection=request.step_selection,
             tenant_id=tenant_id,
