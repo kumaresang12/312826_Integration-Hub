@@ -83,9 +83,9 @@ data:
   EXECUTOR_SSE_POLL_INTERVAL_MS: "500"
   JOURNEY_STORE_IDLE_TTL_HOURS: "168"
   IH_EXTENDED_THINKING_ENABLED: "true"
-  IH_EXTENDED_THINKING_BUDGET_TOKENS: "1024"
+  IH_EXTENDED_THINKING_BUDGET_TOKENS: "10000"
   IH_EXTENDED_THINKING_DISPLAY: "summarized"
-  IH_EXTENDED_THINKING_MODELS: "claude-3-7-sonnet,sonnet-4,opus-4,haiku-4,sonnat"
+  IH_EXTENDED_THINKING_MODELS: "claude-3-7-sonnet,sonnet-4,opus-4,haiku-4"
   # TODO : Need to update based on ENV
   #EXECUTION_SERVICE_URL: "${ENVIRONMENT_URL}/riai/integration-hub"
   EXECUTION_SERVICE_URL: "http://integration-hub.integration-hub.svc.cluster.local:8000"

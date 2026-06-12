@@ -638,14 +638,47 @@ class MCPConnector:
 
         return any(pattern in model for pattern in patterns)
 
-    @staticmethod
-    def _build_thinking_config() -> dict[str, str | int]:
+    @classmethod
+    def _build_thinking_config(cls, model_name: str = "") -> dict[str, str | int]:
         """Build thinking config with broad provider compatibility.
 
         Some LiteLLM backends (notably Bedrock pass-through for Claude model
         groups) reject the optional `display` field. To avoid 400s in shared
         deployments we send only the stable keys here.
+
+        The thinking ``type`` is determined from model_config.json:
+        - Models with ``"thinking_type": "adaptive"`` (e.g. opus-4 on Bedrock)
+          use ``{"type": "adaptive"}`` which requires no budget_tokens.
+        - All other thinking-capable models default to
+          ``{"type": "enabled", "budget_tokens": ...}``.
         """
+        # Determine thinking type from model config
+        thinking_type = "enabled"
+        config_data = cls._load_model_config()
+        model_groups = config_data.get("model_groups", {})
+        model_lower = (model_name or "").lower()
+        for _group_name, group_cfg in model_groups.items():
+            if not isinstance(group_cfg, dict):
+                continue
+            patterns = group_cfg.get("match_patterns", []) or []
+            for pattern in patterns:
+                if isinstance(pattern, str) and pattern.lower() in model_lower:
+                    cfg_type = group_cfg.get("thinking_type")
+                    if cfg_type:
+                        thinking_type = cfg_type
+                    break
+            else:
+                continue
+            break
+
+        if thinking_type == "adaptive":
+            config: dict[str, str | int] = {"type": "adaptive"}
+            logger.info(
+                "[EXTENDED_THINKING] Using adaptive thinking for model=%s",
+                model_name,
+            )
+            return config
+
         budget_raw = os.getenv("IH_EXTENDED_THINKING_BUDGET_TOKENS", "1024")
         try:
             budget_tokens = max(1024, int(budget_raw))
@@ -656,7 +689,7 @@ class MCPConnector:
             )
             budget_tokens = 1024
 
-        config: dict[str, str | int] = {
+        config = {
             "type": "enabled",
             "budget_tokens": budget_tokens,
         }
@@ -740,12 +773,12 @@ class MCPConnector:
         # calls (e.g., agent matching) should remain unaffected.
         if self._extended_thinking_enabled() and stream:
             if self._supports_extended_thinking(model_name):
-                payload["thinking"] = self._build_thinking_config()
+                payload["thinking"] = self._build_thinking_config(model_name)
                 # Anthropic requires max_tokens > budget_tokens when thinking is
-                # enabled. Ensure max_tokens has enough headroom above budget.
+                # enabled (only relevant for type=enabled, not adaptive).
                 _budget = payload["thinking"].get("budget_tokens", 0)
                 _current_max = payload.get("max_tokens", 8192)
-                if _current_max <= _budget:
+                if _budget and _current_max <= _budget:
                     payload["max_tokens"] = _budget + 4096
                     logger.info(
                         "[EXTENDED_THINKING] Bumped max_tokens from %d to %d "
