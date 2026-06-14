@@ -272,6 +272,89 @@ VECTOR_DB_PROVIDER=pgvector
 VECTOR_DB_URL=postgresql://user:pass@localhost:5432/cognee
 ```
 
+#### Milvus vector store (vendored adapter, gRPC **or** REST)
+
+cognee 1.1's core `create_vector_engine` factory has **no Milvus branch**
+— Milvus is a *community adapter*. The published
+`cognee-community-vector-adapter-milvus` package can't be installed in
+this stack (it hard-pins `cognee==0.5.5` and caps Python at 3.13, which
+would downgrade `cognee==1.1.0` and is rejected on Python 3.14). So the
+adapter is **vendored** and registered at startup by `run_upstream_cognee.py`
+(`_apply_milvus_vector_adapter_patch` → `use_vector_adapter("milvus", …)`,
+which the factory consults *before* its built-in providers).
+
+Two transports share the `milvus` provider, selected by `MILVUS_TRANSPORT`:
+
+| `MILVUS_TRANSPORT` | Module | Wire protocol | When to use |
+| --- | --- | --- | --- |
+| `grpc` (default) | `upstream_ext/milvus_adapter.py` (pymilvus) | gRPC / HTTP2 | Cloud / prod (incl. Zilliz over TLS); needs a direct `host:19530` or VPN. Requires `pymilvus` (in `requirements-upstream.txt`). |
+| `rest` | `upstream_ext/milvus_rest_adapter.py` (httpx) | REST `/v2/vectordb/*` over HTTP | Local testing when only an HTTP path exists (e.g. a Dev Tunnels web URL that can't carry gRPC). No extra deps. |
+
+Why two: gRPC needs a raw HTTP/2 socket end-to-end. An HTTP web relay (like
+a Microsoft Dev Tunnels web-forwarding URL) carries Milvus's REST API fine
+but mangles gRPC (the first RPC returns `UNIMPLEMENTED`). `pymilvus` has no
+REST mode and an `https://` URI only switches it to TLS-gRPC — *not* REST —
+so the REST adapter exists for those HTTP-only paths. `milvus-lite` (local
+`*.db` file mode) is **not** installable on Windows.
+
+```env
+# (upstream Cognee .env — NOT in this proxy's .env)
+# Cloud / production (gRPC):
+VECTOR_DB_PROVIDER=milvus
+MILVUS_TRANSPORT=grpc
+VECTOR_DB_URL=https://<cluster>.zillizcloud.com   # or http://host:19530
+VECTOR_DB_KEY=<milvus-or-zilliz-token>            # blank if auth disabled
+
+# Local testing over an HTTP-only tunnel (REST):
+# MILVUS_TRANSPORT=rest
+# VECTOR_DB_URL=https://<tunnel-host>             # Milvus REST reachable here
+
+# Multi-tenant access control with Milvus:
+ENABLE_BACKEND_ACCESS_CONTROL=true
+VECTOR_DATASET_DATABASE_HANDLER=milvus
+MILVUS_DATASET_ISOLATION=collection   # collection (default) | database
+MILVUS_DATABASE=default               # shared db for collection mode
+```
+
+##### Per-dataset isolation (`ENABLE_BACKEND_ACCESS_CONTROL=true`)
+
+cognee core ships dataset-database handlers only for `lancedb` / `pgvector`,
+so access control with Milvus needs a custom handler. `run_upstream_cognee.py`
+(`_apply_milvus_dataset_database_handler_patch`) registers a vendored
+`MilvusDatasetDatabaseHandler` (`upstream_ext/milvus_dataset_database_handler.py`)
+via `use_dataset_database_handler("milvus", …)`. It assigns every dataset a
+token `ds_<uuid>`; how that token maps onto Milvus is **configurable** via
+`MILVUS_DATASET_ISOLATION` (resolved by `upstream_ext/_milvus_isolation.py`’s
+`NamingStrategy`, honored by both transports):
+
+| Mode | Layout | Isolation | Scaling limit |
+|------|--------|-----------|---------------|
+| `collection` (default) | One shared database (`MILVUS_DATABASE`, default `default`); each dataset's collections prefixed `ds_<uuid>__` | Per-dataset by collection-name namespace | Milvus per-instance collection cap (~65k) |
+| `database` | One Milvus database per dataset (`ds_<uuid>`) | Per-dataset by database namespace | Milvus max-database cap (~64 by default) |
+
+The same number of collections exists either way — the modes differ only in
+whether they're grouped into many databases or namespaced by a prefix in one.
+`collection` is preferred for many datasets/tenants because it avoids the
+database cap. The handler stays mode-agnostic: `create_dataset` ensures the
+backing database, and dataset delete drops only that dataset's collections (and
+its database in `database` mode). Enable by setting
+`VECTOR_DATASET_DATABASE_HANDLER=milvus` alongside
+`ENABLE_BACKEND_ACCESS_CONTROL=true`.
+
+Caveats:
+
+- Switching stores does **not** migrate existing LanceDB vectors — a full
+  re-`add` + re-`cognify` is required, against a fresh Milvus database.
+- Collections are created at `EMBEDDING_DIMENSIONS` (3072 for
+  `text-embedding-3-large`); the Milvus server must be empty so the
+  dimension is set on first write.
+- Turning on access control (or changing `MILVUS_DATASET_ISOLATION`) re-routes
+  where vectors live, so data written under the previous layout becomes
+  invisible — `reset_db` + re-ingest after flipping it on or switching modes.
+- Dataset-level isolation **is** enforced in both modes. Finer NodeSet-level
+  (`belongs_to_set` / `node_name`) filtering *within* a dataset is not yet
+  implemented; it is not required for dataset isolation.
+
 This proxy doesn't know or care which engines upstream chose. The
 HTTP contract is identical.
 

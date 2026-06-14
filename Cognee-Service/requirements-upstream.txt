@@ -22,3 +22,13 @@ cognee[docling]
 # dies with FileNotFoundError during OCR init. Installing onnxruntime makes
 # RapidOCR use its default ONNX engine (models auto-download on first use).
 onnxruntime
+
+# Milvus vector store (optional — only when VECTOR_DB_PROVIDER=milvus).
+# cognee 1.1's core factory has no Milvus branch, and the published
+# `cognee-community-vector-adapter-milvus` package can't be installed here
+# (it hard-pins cognee==0.5.5 and caps Python at 3.13). We instead VENDOR the
+# adapter at upstream_ext/milvus_adapter.py and register it from
+# run_upstream_cognee.py, so only the pymilvus client is needed. `milvus-lite`
+# is intentionally NOT listed: it is Linux/Mac-only and we target a remote /
+# cloud Milvus endpoint (VECTOR_DB_URL=http(s)://host:19530 + VECTOR_DB_KEY).
+pymilvus>=2.5.0,<3

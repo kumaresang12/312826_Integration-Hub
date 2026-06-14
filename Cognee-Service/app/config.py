@@ -39,7 +39,20 @@ class Settings(BaseSettings):
     # upstream Cognee process via ITS own env vars, not here.
     upstream_url: str = "http://localhost:8091"
     upstream_token: str = ""
+    # Default read/connect timeout (seconds) for SNAPPY upstream calls
+    # (``/search``, ``/datasets``, ``/visualize``, auth). These should
+    # return quickly; 120s is a generous ceiling that still surfaces a
+    # genuinely hung upstream.
     upstream_timeout: int = 120
+    # Separate, much larger timeout (seconds) for HEAVY ingestion calls
+    # (``/add``, ``/cognify``). With the Docling loader + a remote/cloud
+    # Milvus (esp. over a Dev Tunnel), a single ``/add`` can spend many
+    # minutes converting/OCR-ing a PDF and embedding chunks before it
+    # responds — far longer than ``upstream_timeout``. Using the short
+    # timeout there caused ReadTimeout mid-ingest and a wasteful retry
+    # that re-ran the whole conversion. Default 1800s (30 min); raise for
+    # very large documents or a slow tunnel.
+    upstream_ingest_timeout: int = 1800
 
     # ── HTTP connection pooling (proxy → upstream) ──────────────────────
     # The forwarder uses a single, long-lived ``httpx.AsyncClient`` per

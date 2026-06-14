@@ -469,11 +469,15 @@ class CogneeClient:
         )
 
         async def _do_post() -> httpx.Response:
+            # Heavy op (Docling conversion/OCR + embedding + remote Milvus):
+            # use the long ingest timeout, not the short default, or httpx
+            # raises ReadTimeout mid-conversion and we wastefully re-ingest.
             return await self._http.post(
                 settings.upstream_add_path,
                 data=form_fields,
                 files=_build_multipart(),
                 headers=self._auth_headers(),
+                timeout=settings.upstream_ingest_timeout,
             )
 
         resp = await self._run(_do_post)
@@ -501,10 +505,13 @@ class CogneeClient:
         )
 
         async def _do_post() -> httpx.Response:
+            # Heavy op (full graph + embedding build): use the long ingest
+            # timeout, not the short default.
             return await self._http.post(
                 settings.upstream_cognify_path,
                 json=body,
                 headers=self._auth_headers(),
+                timeout=settings.upstream_ingest_timeout,
             )
 
         resp = await self._run(_do_post)

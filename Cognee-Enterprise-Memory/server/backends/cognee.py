@@ -231,11 +231,17 @@ class CogneeBackend(MemoryBackend):
         ]
         if not multipart:
             raise BackendError(400, "no files provided")
+        # Heavy op: the Docling loader can spend minutes converting/OCR-ing a
+        # PDF (+ embedding + remote/cloud Milvus writes) before upstream
+        # responds — far longer than the short default upstream_timeout, which
+        # caused ReadTimeout mid-ingest and a wasteful retry. Disable the
+        # per-call timeout to match cognify/search/code_* (all timeout=None).
         resp = await self._request(
             "POST",
             settings.upstream_add_path,
             data={settings.add_dataset_param: dataset_name},
             files=multipart,
+            timeout=None,
         )
         if resp.status_code >= 400:
             raise BackendError(resp.status_code, resp.text)

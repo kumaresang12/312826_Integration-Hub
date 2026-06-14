@@ -1352,6 +1352,151 @@ def _apply_docling_document_loader_patch() -> None:
     )
 
 
+def _apply_milvus_vector_adapter_patch() -> None:
+    """Register the vendored Milvus adapter so ``VECTOR_DB_PROVIDER=milvus`` works.
+
+    cognee 1.1's ``create_vector_engine`` only knows LanceDB / PGVector /
+    ChromaDB / Neptune natively; every other store is a *community adapter*
+    registered into the ``supported_databases`` dict (which the factory
+    checks BEFORE its built-in branches). The published
+    ``cognee-community-vector-adapter-milvus`` package can't be installed
+    here (it hard-pins ``cognee==0.5.5`` and caps Python at 3.13), so we
+    ship the adapter in ``upstream_ext/milvus_adapter.py`` and register it
+    ourselves.
+
+    No-op unless ``VECTOR_DB_PROVIDER`` is ``milvus`` — so a LanceDB /
+    PGVector deployment pays nothing. Must run before the first
+    ``create_vector_engine`` call (i.e. before any add/cognify/search),
+    which startup easily satisfies. Idempotent: ``use_vector_adapter`` just
+    overwrites the registry entry.
+    """
+    if os.getenv("VECTOR_DB_PROVIDER", "").strip().lower() != "milvus":
+        return
+
+    try:
+        from cognee.infrastructure.databases.vector.use_vector_adapter import (
+            use_vector_adapter,
+        )
+    except ImportError as exc:
+        print(
+            "[run_upstream_cognee] could not import cognee use_vector_adapter "
+            f"({exc}); cannot register Milvus adapter.",
+            file=sys.stderr,
+        )
+        return
+
+    # MILVUS_TRANSPORT picks how we talk to the SAME server:
+    #   grpc (default) -> pymilvus, for cloud / prod (incl. Zilliz over TLS).
+    #   rest           -> httpx against /v2/vectordb/*, for local testing via
+    #                     an HTTP-only path (e.g. a Dev Tunnels web URL) where
+    #                     gRPC can't traverse the relay.
+    transport = os.getenv("MILVUS_TRANSPORT", "grpc").strip().lower()
+
+    if transport == "rest":
+        try:
+            from upstream_ext.milvus_rest_adapter import MilvusRestAdapter as _Adapter
+        except ImportError as exc:
+            print(
+                "[run_upstream_cognee] MILVUS_TRANSPORT=rest but the REST Milvus "
+                f"adapter could not be imported ({exc}). httpx ships with cognee, "
+                "so this usually means a syntax/import error in the module.",
+                file=sys.stderr,
+            )
+            return
+        adapter_path = "upstream_ext.milvus_rest_adapter.MilvusRestAdapter"
+    else:
+        try:
+            from upstream_ext.milvus_adapter import MilvusAdapter as _Adapter
+        except ImportError as exc:
+            print(
+                "[run_upstream_cognee] VECTOR_DB_PROVIDER=milvus (transport=grpc) "
+                f"but the Milvus adapter could not be imported ({exc}). Install "
+                "pymilvus in the cognee venv: pip install 'pymilvus>=2.5.0,<3'. "
+                "Cognee will fail to build a vector engine until this is fixed.",
+                file=sys.stderr,
+            )
+            return
+        adapter_path = "upstream_ext.milvus_adapter.MilvusAdapter"
+
+    use_vector_adapter("milvus", _Adapter)
+    print(
+        f"[run_upstream_cognee] registered Milvus vector adapter "
+        f"(VECTOR_DB_PROVIDER=milvus, MILVUS_TRANSPORT={transport} -> {adapter_path})"
+    )
+
+
+def _apply_milvus_dataset_database_handler_patch() -> None:
+    """Register a Milvus dataset-database handler so access control works.
+
+    cognee core ships dataset-database handlers only for ``lancedb`` /
+    ``pgvector`` (vector). With ``VECTOR_DB_PROVIDER=milvus`` and
+    ``ENABLE_BACKEND_ACCESS_CONTROL=true``, ``multi_user_support_possible()``
+    raises because no ``milvus`` handler is registered. We register one
+    (mapping each dataset to its own Milvus database) via cognee's
+    ``use_dataset_database_handler`` hook, and point
+    ``VECTOR_DATASET_DATABASE_HANDLER=milvus`` at it in the env.
+
+    We also add ``milvus`` to ``VECTOR_DBS_WITH_MULTI_USER_SUPPORT``, which
+    ``is_multi_user_support_possible()`` consults on the dataset-delete path
+    (``delete_dataset_nodes_and_edges``); without it, deletes take the
+    non-multi-user branch and fetch the wrong (global) nodes.
+
+    No-op unless ``VECTOR_DB_PROVIDER`` is ``milvus``. Must run before the
+    first ``backend_access_control_enabled()`` / ``create_vector_engine``
+    call (startup lifespan migrations satisfy this). Idempotent.
+    """
+    if os.getenv("VECTOR_DB_PROVIDER", "").strip().lower() != "milvus":
+        return
+
+    try:
+        from cognee.infrastructure.databases.dataset_database_handler import (
+            use_dataset_database_handler,
+        )
+    except ImportError as exc:
+        print(
+            "[run_upstream_cognee] could not import cognee "
+            f"use_dataset_database_handler ({exc}); cannot register Milvus "
+            "dataset-database handler. ENABLE_BACKEND_ACCESS_CONTROL=true will fail.",
+            file=sys.stderr,
+        )
+        return
+
+    try:
+        from upstream_ext.milvus_dataset_database_handler import (
+            MilvusDatasetDatabaseHandler,
+        )
+    except ImportError as exc:
+        print(
+            "[run_upstream_cognee] could not import MilvusDatasetDatabaseHandler "
+            f"({exc}); cannot enable Milvus access control.",
+            file=sys.stderr,
+        )
+        return
+
+    use_dataset_database_handler("milvus", MilvusDatasetDatabaseHandler, "milvus")
+
+    # Keep the list-based multi-user gate (used by the dataset-delete path)
+    # consistent with the handler registration.
+    try:
+        import cognee.context_global_variables as _cgv
+
+        if "milvus" not in _cgv.VECTOR_DBS_WITH_MULTI_USER_SUPPORT:
+            _cgv.VECTOR_DBS_WITH_MULTI_USER_SUPPORT.append("milvus")
+    except Exception as exc:  # noqa: BLE001
+        print(
+            "[run_upstream_cognee] registered Milvus handler but could not add "
+            f"'milvus' to VECTOR_DBS_WITH_MULTI_USER_SUPPORT ({exc}); dataset "
+            "delete may use the wrong branch.",
+            file=sys.stderr,
+        )
+
+    print(
+        "[run_upstream_cognee] registered Milvus dataset-database handler "
+        "(set VECTOR_DATASET_DATABASE_HANDLER=milvus to enable per-dataset "
+        "databases under ENABLE_BACKEND_ACCESS_CONTROL=true)"
+    )
+
+
 def main() -> None:
     # Order matters: .env first → os.environ correct → storage paths
     # resolve to the configured locations, not the defaults. Alembic
@@ -1376,6 +1521,15 @@ def main() -> None:
     # back to its broken `torch` engine because `onnxruntime` was missing;
     # installing `onnxruntime` (see requirements-upstream.txt) makes RapidOCR
     # use its default ONNX engine, which downloads its models on demand.
+
+    # Register the vendored Milvus community adapter when VECTOR_DB_PROVIDER=
+    # milvus (no-op otherwise). Must precede the first create_vector_engine
+    # call so the provider resolves to our adapter.
+    _apply_milvus_vector_adapter_patch()
+    # Register the Milvus dataset-database handler so per-dataset isolation
+    # works under ENABLE_BACKEND_ACCESS_CONTROL=true (no-op otherwise). Must
+    # run before the first backend_access_control_enabled() check.
+    _apply_milvus_dataset_database_handler_patch()
 
     # Uvicorn 0.47.0 on Python 3.14.3 has a confirmed-broken ASGI
     # lifespan handler — the lifespan reaches ``yield`` (verified by

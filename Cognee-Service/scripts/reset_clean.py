@@ -7,6 +7,12 @@ NOT import cognee at all. It:
   1. DROPs + CREATEs the Postgres relational DB (asyncpg only).
   2. Deletes the embedded vector (LanceDB) + graph (Kuzu) stores under
      SYSTEM_ROOT_DIRECTORY, plus DATA_ROOT_DIRECTORY and CACHE_ROOT_DIRECTORY.
+  3. If VECTOR_DB_PROVIDER=milvus, WIPES the remote Milvus server via its REST
+     API (drops every non-default database and every collection in 'default').
+     This clears the per-dataset databases / ds_<uuid>__ prefixed collections
+     the MilvusDatasetDatabaseHandler creates, which otherwise survive a
+     Postgres reset as orphans. Mode-agnostic (covers both
+     MILVUS_DATASET_ISOLATION=database and =collection).
 
 PREREQUISITE: the upstream cognee server MUST be stopped (otherwise the DB drop
 will block on active connections and the store files are locked).
@@ -39,6 +45,10 @@ STORE_DIRS = [
     Path(r"C:\Projects\Reinv.AI\cognee\data"),
     Path(r"C:\Projects\Reinv.AI\cognee\cache"),
 ]
+
+# Upstream cognee .env — read (not imported) to discover the Milvus endpoint so
+# the remote vector store can be wiped alongside the local stores.
+COGNEE_ENV = Path(r"C:\Projects\Reinv.AI\cognee\.env")
 
 
 async def reset_database() -> None:
@@ -74,6 +84,79 @@ async def reset_database() -> None:
         await conn.close()
 
 
+def _read_env(path: Path) -> dict[str, str]:
+    """Minimal KEY=VALUE .env parser (no cognee/dotenv import)."""
+    env: dict[str, str] = {}
+    if not path.exists():
+        return env
+    for raw in path.read_text(encoding="utf-8", errors="ignore").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        env[key.strip()] = value.strip().strip('"').strip("'")
+    return env
+
+
+async def reset_milvus() -> None:
+    """Drop all Milvus databases (except 'default') and all collections in
+    'default'. Mode-agnostic full wipe so re-ingest starts from a clean server.
+
+    Skipped unless cognee\\.env has VECTOR_DB_PROVIDER=milvus and a URL. Uses the
+    REST API over httpx (works through an HTTP-only Dev Tunnel and against a
+    cloud endpoint); failures are warned, not fatal.
+    """
+    env = _read_env(COGNEE_ENV)
+    if env.get("VECTOR_DB_PROVIDER", "").lower() != "milvus":
+        print("[reset] Milvus not active (VECTOR_DB_PROVIDER != milvus), skipped")
+        return
+
+    url = env.get("VECTOR_DB_URL", "").strip()
+    if not url:
+        print("[reset] VECTOR_DB_URL not set, skipping Milvus reset")
+        return
+    token = env.get("VECTOR_DB_KEY", "").strip()
+
+    try:
+        import httpx
+    except ImportError:
+        print("[reset] WARN httpx not available, skipping Milvus reset")
+        return
+
+    base = url.rstrip("/")
+    if not base.endswith("/v2/vectordb"):
+        base = f"{base}/v2/vectordb"
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+
+    async def post(client: "httpx.AsyncClient", path: str, payload: dict) -> object:
+        resp = await client.post(path, json=payload)
+        resp.raise_for_status()
+        body = resp.json()
+        if body.get("code") not in (0, 200):
+            raise RuntimeError(f"{path} -> {body}")
+        return body.get("data")
+
+    try:
+        async with httpx.AsyncClient(base_url=base, headers=headers, timeout=60.0) as client:
+            databases = await post(client, "/databases/list", {}) or ["default"]
+            dropped_colls = 0
+            for db in databases:
+                collections = await post(client, "/collections/list", {"dbName": db}) or []
+                for coll in collections:
+                    await post(
+                        client, "/collections/drop", {"collectionName": coll, "dbName": db}
+                    )
+                    dropped_colls += 1
+                if db != "default":
+                    await post(client, "/databases/drop", {"dbName": db})
+            print(
+                f"[reset] Milvus wiped: dropped {dropped_colls} collection(s) across "
+                f"{len(databases)} database(s)"
+            )
+    except Exception as exc:  # noqa: BLE001
+        print(f"[reset] WARN Milvus reset failed (continuing): {exc}")
+
+
 def reset_stores() -> None:
     for d in STORE_DIRS:
         if not d.exists():
@@ -92,6 +175,7 @@ def reset_stores() -> None:
 
 async def main() -> int:
     await reset_database()
+    await reset_milvus()
     reset_stores()
     print("[reset] DONE. Start the upstream server to recreate the schema.")
     return 0
