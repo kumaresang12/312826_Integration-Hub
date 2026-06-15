@@ -62,6 +62,14 @@ class ExecuteJourneyRequest(BaseModel):
         None,
         description="Presigned URLs to fetch file data from and provide as file context to agents",
     )
+    conversation_summary: str | None = Field(
+        None,
+        description=(
+            "Optional conversation summary text propagated to downstream execution "
+            "metadata. Used only as additional context for pre-payload LLM "
+            "argument/input-schema preparation, not sent as a direct agent input field."
+        ),
+    )
 
 
 class SendJourneyInputRequest(BaseModel):

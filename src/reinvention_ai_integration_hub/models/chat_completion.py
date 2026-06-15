@@ -182,7 +182,7 @@ class ConversationSummary(BaseModel):
         parts: list[str] = []
 
         if self.summary:
-            parts.append(self.summary)
+            parts.append(f"[Conversation Summary]\n{self.summary}")
 
         if self.recent_messages:
             _role_map = {"user": "User", "assistant": "Assistant", "system": "System"}
@@ -190,7 +190,7 @@ class ConversationSummary(BaseModel):
                 role = _role_map.get(msg.get("role", ""), msg.get("role", "").capitalize())
                 content = msg.get("content") or ""
                 if content:
-                    parts.append(f"[{role}] {content}")
+                    parts.append(f"[Recent {role} Message]\n{content}")
 
         if not parts:
             return None
