@@ -2029,7 +2029,7 @@
           "Accept": "application/json",
           "X-API-KEY": "ihagentkey123"
         },
-        "timeout": 620,
+        "timeout": 1820,
         "auth": {
           "type": "api_key",
           "api_key": "ihagentkey123"
