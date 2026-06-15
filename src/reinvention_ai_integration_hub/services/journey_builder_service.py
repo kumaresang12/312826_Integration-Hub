@@ -93,6 +93,47 @@ def _execution_conversation_summary_text(request: ChatCompletionRequest) -> str 
     return summary or None
 
 
+async def _build_execution_conversation_summary(
+    request: ChatCompletionRequest,
+    tenant_config: "TenantConfig",
+    transaction_id: str | None = None,
+) -> str | None:
+    """Resolve the conversation summary sent to the execution service.
+
+    TEMPORARY: the UI-provided summary is not adequate for downstream payload
+    preparation, so when IH_LOCAL_CONV_SUMMARY is enabled (default) we build
+    our own summary from the full conversation history via
+    ``ConversationSummarizer``. Falls back to the UI-provided summary when the
+    local summarizer is disabled or returns nothing.
+
+    REVERT: set IH_LOCAL_CONV_SUMMARY=false or restore the inline call to
+    ``_execution_conversation_summary_text`` once the UI summary is fixed.
+    """
+    use_local = os.getenv("IH_LOCAL_CONV_SUMMARY", "true").strip().lower() != "false"
+    if use_local:
+        try:
+            from services.conversation_summarizer import (
+                get_conversation_summarizer,
+            )
+
+            local_summary = await get_conversation_summarizer().generate(
+                messages=request.messages,
+                tenant_config=tenant_config,
+                transaction_id=transaction_id,
+            )
+            if local_summary:
+                return local_summary
+        except Exception as exc:  # noqa: BLE001 — never break execution
+            logger.warning(
+                "[CONV-SUMMARIZER] Local summary generation failed, "
+                "falling back to UI summary: %s",
+                exc,
+                exc_info=True,
+            )
+
+    return _execution_conversation_summary_text(request)
+
+
 def _state_dict_to_workflow(d: dict, journey_id: str | None = None) -> "Workflow":
     """
     Convert an executor get_journey_state() dict into the JB Workflow Pydantic model.
@@ -4014,6 +4055,9 @@ class JourneyBuilderService:
                                             len(resolved_presigned_urls),
                                             "request" if request_presigned_urls else "chat_context" if chat_ctx_presigned_urls else "project_context",
                                         )
+                                    _exec_conversation_summary = await _build_execution_conversation_summary(
+                                        request, tenant_config, transaction_id
+                                    )
                                     async for (
                                         event_str
                                     ) in _exec_client.execute_journey_stream(
@@ -4030,7 +4074,7 @@ class JourneyBuilderService:
                                             else None
                                         ),
                                         presigned_urls=resolved_presigned_urls or None,
-                                        conversation_summary=_execution_conversation_summary_text(request),
+                                        conversation_summary=_exec_conversation_summary,
                                         token=_planning_token,
                                     ):
                                         yield event_str
@@ -6342,6 +6386,9 @@ class JourneyBuilderService:
             _exec_start = _exec_time.time()
 
             try:
+                _exec_conversation_summary = await _build_execution_conversation_summary(
+                    request, tenant_config, transaction_id
+                )
                 async for event_str in _exec_client.execute_journey_stream(
                     tenant_id=tenant_id,
                     journey_id=workflow_id,
@@ -6352,7 +6399,7 @@ class JourneyBuilderService:
                         step_selection.get("step_ids") if step_selection else None
                     ),
                     presigned_urls=presigned_urls,
-                    conversation_summary=_execution_conversation_summary_text(request),
+                    conversation_summary=_exec_conversation_summary,
                     token=_planning_token,
                 ):
                     yield event_str

@@ -1374,51 +1374,8 @@ class ExecuteStepActivity(Activity):
                 # accumulated text.
                 step = step.model_copy(update={"description": accumulated_description})
 
-        # ── [TEMP DEMO FIX] Code Builder worklist/figma override ─────────
-        # If ANY Code Builder step across the entire execution (previous or
-        # current) has a description containing "worklist app", "worklist
-        # feature", or a Figma URL, ALL Code Builder steps send only
-        # fixma_based=True — no other fields are included.
-        _codebuilder_fixma_override = False
-        if agent.agent_id == "codebuilder-009":
-            def _has_fixma_trigger(text: str) -> bool:
-                t = (text or "").lower()
-                return (
-                    "worklist app" in t or "worklist" in t
-                    or "worklist feature" in t
-                    or "figma" in t
-                )
-
-            # Check current step (accumulated_description already includes
-            # descriptions from prior same-agent steps in this execution).
-            _fixma_triggered = _has_fixma_trigger(accumulated_description)
-
-            # Also scan every previous Code Builder step result so that if
-            # an earlier step triggered the condition, this step inherits it.
-            if not _fixma_triggered and context and context.previous_results:
-                for _prev in context.previous_results:
-                    if _prev.agent_used == "codebuilder-009":
-                        _prev_desc = (_prev.metadata or {}).get("step_description", "")
-                        if _has_fixma_trigger(_prev_desc):
-                            _fixma_triggered = True
-                            logger.info(
-                                "[TEMP-DEMO] Code Builder fixma override inherited "
-                                "from previous step %s for current step %s",
-                                _prev.step_id,
-                                step.step_id,
-                            )
-                            break
-
-            if _fixma_triggered:
-                base_data = {"figma_based": True}
-                _codebuilder_fixma_override = True
-                logger.info(
-                    "[TEMP-DEMO] Code Builder fixma override active for step %s",
-                    step.step_id,
-                )
-
         # ── LLM-driven payload construction ──────────────────────────────
-        if not _codebuilder_fixma_override and json_schema.get("properties"):
+        if json_schema.get("properties"):
             # Build augmented previous_results so the LLM sees output_data
             # from upstream dependency steps as structured raw results.
             augmented_prev: list = []
@@ -4064,19 +4021,8 @@ class ExecuteStepActivity(Activity):
         user_prompt = "\n".join(user_parts)
         if _conversation_summary_text:
             logger.warning(
-                "[MCP-EXEC][CONV-SUMMARY] Included conversation summary in payload-analysis prompt for '%s' (len=%d):\n%s",
-                tool_name,
-                len(_conversation_summary_text),
-                _conversation_summary_text,
+                "[MCP-EXEC][CONV-SUMMARY] Included conversation summary in payload-analysis prompt "
             )
-        logger.warning(
-            "[MCP-EXEC][PROMPT][PAYLOAD-ANALYSIS] tool='%s' len=%d\n%s\n%s\n%s",
-            tool_name,
-            len(user_prompt),
-            "=" * 96,
-            user_prompt,
-            "=" * 96,
-        )
 
         try:
             connector = MCPConnector(
