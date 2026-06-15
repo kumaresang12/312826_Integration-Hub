@@ -2306,7 +2306,7 @@
         },
         "http_method": "POST",
         "headers": {
-          "Content-Type": "application/json",
+          "Content-Type": "multipart/form-data",
           "Accept": "application/json",
           "X-API-KEY": "ihagentkey123"
         },

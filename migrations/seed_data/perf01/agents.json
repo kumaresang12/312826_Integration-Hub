@@ -2311,7 +2311,7 @@
         },
         "http_method": "POST",
         "headers": {
-          "Content-Type": "application/json",
+          "Content-Type": "multipart/form-data",
           "Accept": "application/json",
           "X-API-KEY": "TODO_PERF01_AGENT_API_KEY_deployer-010"
         },
