@@ -268,6 +268,17 @@ async def execute_journey_stream(
     plan = normalizer.normalize(payload)
     plan_dict = plan.model_dump()
 
+    if request and request.conversation_summary:
+        metadata = plan_dict.get("metadata")
+        if not isinstance(metadata, dict):
+            metadata = {}
+            plan_dict["metadata"] = metadata
+        metadata["conversation_summary"] = request.conversation_summary
+        logger.warning(
+            "[EXECUTE][CONV-SUMMARY] Added conversation summary to execution metadata (len=%d)",
+            len(request.conversation_summary),
+        )
+
     # ── Inject user-provided identifiers into step descriptions ──────────
     # The planning LLM is instructed to append `Context: incident=XXXX.` to
     # step descriptions, but it doesn't always follow the rule.  As a safety

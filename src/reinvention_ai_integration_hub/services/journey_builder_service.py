@@ -82,6 +82,17 @@ from reinvention_ai_integration_hub.core.workflow_state_machine import (
 )
 
 
+def _execution_conversation_summary_text(request: ChatCompletionRequest) -> str | None:
+    summary_obj = getattr(request, "conversation_summary", None)
+    if not summary_obj:
+        return None
+    summary = getattr(summary_obj, "summary", None)
+    if not isinstance(summary, str):
+        return None
+    summary = summary.strip()
+    return summary or None
+
+
 def _state_dict_to_workflow(d: dict, journey_id: str | None = None) -> "Workflow":
     """
     Convert an executor get_journey_state() dict into the JB Workflow Pydantic model.
@@ -4019,6 +4030,7 @@ class JourneyBuilderService:
                                             else None
                                         ),
                                         presigned_urls=resolved_presigned_urls or None,
+                                        conversation_summary=_execution_conversation_summary_text(request),
                                         token=_planning_token,
                                     ):
                                         yield event_str
@@ -6340,6 +6352,7 @@ class JourneyBuilderService:
                         step_selection.get("step_ids") if step_selection else None
                     ),
                     presigned_urls=presigned_urls,
+                    conversation_summary=_execution_conversation_summary_text(request),
                     token=_planning_token,
                 ):
                     yield event_str

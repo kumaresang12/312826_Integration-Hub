@@ -3933,12 +3933,31 @@ class ExecuteStepActivity(Activity):
                 ]
             )
 
+        # Include conversation summary as an explicit context block so the LLM
+        # can consistently use it during input-schema/argument preparation.
+        _conversation_summary_text = ""
+        if context_metadata:
+            _conversation_summary_raw = context_metadata.get("conversation_summary")
+            if isinstance(_conversation_summary_raw, str):
+                _conversation_summary_text = _conversation_summary_raw.strip()
+
+        if _conversation_summary_text:
+            user_parts.extend(
+                [
+                    "",
+                    "## Conversation summary context",
+                    "Use this summary as additional context while preparing tool input/schema arguments.",
+                    _conversation_summary_text,
+                ]
+            )
+
         if context_metadata:
             # Filter out internal keys and secrets before exposing to LLM
             _safe_metadata = {
                 k: ("<redacted>" if "token" in k.lower() or "secret" in k.lower() else v)
                 for k, v in context_metadata.items()
-                if not k.startswith("_") and k not in ("executor_backend",)
+                if not k.startswith("_")
+                and k not in ("executor_backend", "conversation_summary")
             }
             if _safe_metadata:
                 user_parts.extend(
@@ -4042,6 +4061,22 @@ class ExecuteStepActivity(Activity):
             f"context={'chain_raw' if raw_outputs else 'step_description'}, "
             f"prev_results={len(previous_results)}"
         )
+        user_prompt = "\n".join(user_parts)
+        if _conversation_summary_text:
+            logger.warning(
+                "[MCP-EXEC][CONV-SUMMARY] Included conversation summary in payload-analysis prompt for '%s' (len=%d):\n%s",
+                tool_name,
+                len(_conversation_summary_text),
+                _conversation_summary_text,
+            )
+        logger.warning(
+            "[MCP-EXEC][PROMPT][PAYLOAD-ANALYSIS] tool='%s' len=%d\n%s\n%s\n%s",
+            tool_name,
+            len(user_prompt),
+            "=" * 96,
+            user_prompt,
+            "=" * 96,
+        )
 
         try:
             connector = MCPConnector(
@@ -4056,7 +4091,7 @@ class ExecuteStepActivity(Activity):
                 model=effective_model,
                 messages=[
                     ChatMessage(role="system", content=system_content),
-                    ChatMessage(role="user", content="\n".join(user_parts)),
+                    ChatMessage(role="user", content=user_prompt),
                 ],
                 max_tokens=4096,
                 temperature=0.0,

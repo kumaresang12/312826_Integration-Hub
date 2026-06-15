@@ -184,6 +184,7 @@ class ExecutionServiceClient:
         phase_ids: list[str] | None = None,
         step_ids: list[str] | None = None,
         presigned_urls: list[str] | None = None,
+        conversation_summary: str | None = None,
         token: str | None = None,
     ) -> AsyncIterator[str]:
         """
@@ -197,6 +198,8 @@ class ExecutionServiceClient:
             body["step_ids"] = step_ids
         if presigned_urls:
             body["presigned_urls"] = presigned_urls
+        if conversation_summary:
+            body["conversation_summary"] = conversation_summary
 
         client = await self._get_client()
         try:
