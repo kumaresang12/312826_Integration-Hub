@@ -36,3 +36,6 @@ __pycache__/
 *.tfvars.json
 *.env
 
+#developer productivity tools
+.code_review_agent.md
+
