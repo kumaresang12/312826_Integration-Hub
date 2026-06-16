@@ -213,8 +213,13 @@ def configure_adaptive_agent(config: dict[str, Any] | None) -> dict[str, Any]:
             "outputModes": ["text/plain"]
         })
     
-    # Generate system prompt from agent description and skills
-    system_prompt = f"""You are a {agent_name} with expertise in {agent_description}
+    # Use provided instructions as system prompt; fall back to auto-generated prompt
+    instructions = agent_config.get("instructions", "")
+    if instructions:
+        system_prompt = instructions
+        logger.info("[A2A_ADAPTER] Using provided instructions as system_prompt (%d chars)", len(instructions))
+    else:
+        system_prompt = f"""You are a {agent_name} with expertise in {agent_description}
 
 ## Core Competencies
 {chr(10).join(f'- {skill["name"]}: {skill["description"]}' for skill in skills_input)}
@@ -226,6 +231,7 @@ def configure_adaptive_agent(config: dict[str, Any] | None) -> dict[str, Any]:
 - **Context awareness** — consider the broader implications of recommendations
 
 When given a request, analyze the context, ask clarifying questions if needed, and provide comprehensive, well-structured responses with clear sections and actionable recommendations."""
+        logger.info("[A2A_ADAPTER] No instructions provided — using auto-generated system_prompt")
     
     # Construct A2A Protocol v1.0 compliant AgentCard
     agent_card = {
