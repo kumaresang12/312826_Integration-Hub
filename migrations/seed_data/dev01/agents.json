@@ -1802,7 +1802,7 @@
         "files": {
           "type": "array",
           "required": false,
-          "description": "Optional file attachment, not urls"
+          "description": "Optional multipart file attachments with additional supporting docs such as architecture.pdf or requirements.docx, Do not include URL"
         }
       },
       "output_schema": {
