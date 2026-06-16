@@ -157,12 +157,6 @@ class JourneyBuilderService:
         # Lives for the duration of the server process — acceptable for current phase.
         self._workflow_doc_context: dict[str, str] = {}
 
-        # Adaptive agent artifact store — persists output_folder and docker_image
-        # from a successful /create call so the /build step can resolve them
-        # automatically by agent_id without the FE needing to re-supply them.
-        # Keyed by agent_id (e.g. "agent_random_step_agent").
-        self._adaptive_agent_artifacts: dict[str, dict[str, str]] = {}
-
         # Ask Mode session store — per-chat refinement context persisted across
         # up to 3 Ask turns.  Read by Planning Mode for handoff enrichment.
         self._ask_sessions = get_ask_session_store()
@@ -1320,31 +1314,14 @@ class JourneyBuilderService:
                             "[ADAPTIVE_AGENT] Failed to parse build payload: %s", e
                         )
 
-                    # Resolve agent_folder: FE may supply it directly or only pass agent_id,
-                    # in which case we look it up from the artifact store populated at create time.
-                    if build_payload and not build_payload.get("agent_folder"):
-                        agent_id_key = build_payload.get("agent_id", "")
-                        stored = self._adaptive_agent_artifacts.get(agent_id_key, {})
-                        if stored.get("output_folder"):
-                            build_payload["agent_folder"] = stored["output_folder"]
-                            # Also carry over docker_image as default image_name if not overridden
-                            if not build_payload.get("image_name") and stored.get("docker_image"):
-                                build_payload["image_name"] = stored["docker_image"]
-                            logger.info(
-                                "[ADAPTIVE_AGENT] Resolved agent_folder from artifact store: %s",
-                                build_payload["agent_folder"],
-                            )
-                        else:
-                            logger.warning(
-                                "[ADAPTIVE_AGENT] No stored artifact for agent_id '%s' — FE must supply agent_folder",
-                                agent_id_key,
-                            )
-
                     _build_agent_id = (build_payload or {}).get("agent_id", "")
                     build_success = False
                     build_result: dict | None = None
                     build_error: str | None = None
-                    response_msg = "⚠️ Build failed: agent_folder is required (supply agent_folder or agent_id from the create response)"
+                    response_msg = (
+                        "⚠️ Build failed: FE must send agent_folder. "
+                        "Optional: agent_id, image_name."
+                    )
                     if build_payload and build_payload.get("agent_folder"):
                         try:
                             logger.info(
@@ -1368,19 +1345,6 @@ class JourneyBuilderService:
                                 "image_name": image_name,
                                 "agent_folder": build_payload.get("agent_folder"),
                             }
-
-                            # Persist the built image so the deploy step can
-                            # resolve image_name automatically from agent_id.
-                            if _build_agent_id and image_name:
-                                _artifact = self._adaptive_agent_artifacts.setdefault(
-                                    _build_agent_id, {}
-                                )
-                                _artifact["docker_image"] = image_name
-                                logger.info(
-                                    "[ADAPTIVE_AGENT] Stored built image for agent_id '%s': %s",
-                                    _build_agent_id,
-                                    image_name,
-                                )
                         except HTTPException as e:
                             logger.error(
                                 "[ADAPTIVE_AGENT] Build failed via ASL: %s", e.detail
@@ -1456,44 +1420,14 @@ class JourneyBuilderService:
                             "[ADAPTIVE_AGENT] Failed to parse deploy payload: %s", e
                         )
 
-                    # Resolve image_name / agent_port / agent_folder from the artifact
-                    # store (populated at create/build time) when FE only sends agent_id.
-                    if deploy_payload:
-                        agent_id_key = deploy_payload.get("agent_id", "")
-                        stored = self._adaptive_agent_artifacts.get(agent_id_key, {})
-
-                        if not deploy_payload.get("image_name") and stored.get("docker_image"):
-                            deploy_payload["image_name"] = stored["docker_image"]
-                            logger.info(
-                                "[ADAPTIVE_AGENT] Resolved image_name from artifact store: %s",
-                                deploy_payload["image_name"],
-                            )
-                        if not deploy_payload.get("agent_folder") and stored.get("output_folder"):
-                            deploy_payload["agent_folder"] = stored["output_folder"]
-                        # Parse port from the stored agent_url (http://host:port) when absent
-                        if not deploy_payload.get("agent_port") and stored.get("agent_url"):
-                            try:
-                                from urllib.parse import urlparse
-                                _parsed_port = urlparse(stored["agent_url"]).port
-                                if _parsed_port:
-                                    deploy_payload["agent_port"] = _parsed_port
-                                    logger.info(
-                                        "[ADAPTIVE_AGENT] Resolved agent_port from artifact store: %s",
-                                        _parsed_port,
-                                    )
-                            except Exception as e:
-                                logger.warning(
-                                    "[ADAPTIVE_AGENT] Failed to parse port from agent_url: %s", e
-                                )
-
                     # Validate the minimum required fields before calling ASL.
                     _deploy_agent_id = (deploy_payload or {}).get("agent_id", "")
                     deploy_success = False
                     deploy_result: dict | None = None
                     deploy_error: str | None = None
                     response_msg = (
-                        "⚠️ Deploy failed: agent_id, image_name and agent_port are required "
-                        "(supply them directly or create+build the agent first so they can be resolved from agent_id)"
+                        "⚠️ Deploy failed: FE must send agent_id, image_name, and agent_port. "
+                        "Optional: namespace, runtime_secrets, env_config, agent_folder, litellm_url, litellm_api_key."
                     )
                     if (
                         deploy_payload
@@ -1540,25 +1474,6 @@ class JourneyBuilderService:
                                 "agent_url": agent_url,
                                 "registration": deploy_response.get("registration", {}),
                             }
-
-                            # Persist deployment info for subsequent steps (e.g. test).
-                            _artifact = self._adaptive_agent_artifacts.setdefault(
-                                _deploy_agent_id, {}
-                            )
-                            _artifact["deployment_name"] = deploy_response.get("deployment_name", "")
-                            _artifact["service_name"] = deploy_response.get("service_name", "")
-                            _artifact["namespace"] = deploy_response.get("namespace", "")
-                            if agent_url:
-                                _artifact["agent_url"] = agent_url
-                            # The URL the executor must call is the LiteLLM-registered
-                            # URL (port-forward or public override), NOT the in-cluster
-                            # Service DNS in agent_url — that is unreachable from outside
-                            # the cluster. See ASL deploy_agent_k8s: registration.registered_agent_url.
-                            _registered_url = (
-                                deploy_response.get("registration") or {}
-                            ).get("registered_agent_url", "")
-                            if _registered_url:
-                                _artifact["registered_agent_url"] = _registered_url
                         except HTTPException as e:
                             logger.error(
                                 "[ADAPTIVE_AGENT] Deploy failed via ASL: %s", e.detail
@@ -1672,25 +1587,6 @@ class JourneyBuilderService:
                                         result.get("agent_name"),
                                     )
 
-                                    # Store output artifacts keyed by agent_id so the
-                                    # build step can resolve agent_folder automatically.
-                                    _agent_id = result.get("agent_id", "")
-                                    if _agent_id:
-                                        self._adaptive_agent_artifacts[_agent_id] = {
-                                            "output_folder": asl_response.get("output_folder", ""),
-                                            "docker_image": asl_response.get("docker_image", ""),
-                                            "agent_url": asl_response.get("agent_url", ""),
-                                            # Persist name + card so a later mapAgent can build
-                                            # full primaryAgent metadata (skills, modes, URL).
-                                            "agent_name": result.get("agent_name", ""),
-                                            "agent_card": result.get("agent_card") or {},
-                                        }
-                                        logger.info(
-                                            "[ADAPTIVE_AGENT] Stored artifacts for agent_id '%s': %s",
-                                            _agent_id,
-                                            self._adaptive_agent_artifacts[_agent_id],
-                                        )
-                                    
                             except HTTPException as e:
                                 logger.error(
                                     "[ADAPTIVE_AGENT] Failed to create agent via ASL: %s",
@@ -3584,16 +3480,11 @@ class JourneyBuilderService:
     ) -> dict:
         """Resolve full primaryAgent metadata for a mapAgent action.
 
-        Resolution order:
-          1. Local agent registry (mock file / DB).
-          2. Adaptive-agent artifact store — a deployed adaptive agent is NOT in
-             the registry or LiteLLM; it is tracked here keyed by agent_id with
-             its deployed ``agent_url`` (and card). We build full primaryAgent
-             metadata from it, crucially setting ``runtime.http_config.base_url``
-             — the field the executor reads to call the agent.
-          3. LiteLLM A2A source — other agents the matcher knows about, with full
-             metadata (agentCard, runtime.http_config.base_url, skills, modes).
-          4. Minimal ``{agentId, agentName}`` fallback when no source has it.
+          Resolution order:
+             1. Local agent registry (mock file / DB).
+             2. LiteLLM A2A source — agents the matcher knows about, with full
+                 metadata (agentCard, runtime.http_config.base_url, skills, modes).
+             3. Minimal ``{agentId, agentName}`` fallback when no source has it.
 
         Serialises to the same shape used for ``primaryAgent`` in the execution
         payload via :meth:`WorkflowMatchingService._serialise_agent_metadata`.
@@ -3614,29 +3505,7 @@ class JourneyBuilderService:
                 agent_id, exc,
             )
 
-        # 2. Adaptive-agent artifact store (deployed adaptive agents)
-        try:
-            artifact = self._adaptive_agent_artifacts.get(agent_id)
-            if artifact and (
-                artifact.get("registered_agent_url") or artifact.get("agent_url")
-            ):
-                meta = self._metadata_from_adaptive_artifact(
-                    agent_id, agent_name, artifact
-                )
-                logger.info(
-                    "[AGENT_ACTION] mapAgent: resolved agent %r from adaptive-agent "
-                    "artifact store (base_url=%s)",
-                    agent_id,
-                    (meta.get("runtime") or {}).get("http_config", {}).get("base_url"),
-                )
-                return meta
-        except Exception as exc:
-            logger.warning(
-                "[AGENT_ACTION] mapAgent artifact-store lookup failed for %r: %s",
-                agent_id, exc,
-            )
-
-        # 3. LiteLLM A2A source (agents the matcher knows about)
+        # 2. LiteLLM A2A source (agents the matcher knows about)
         try:
             from agent_matching.single_shot_agent_matcher import _AGENT_SOURCE
 
@@ -3661,81 +3530,25 @@ class JourneyBuilderService:
                         if meta:
                             logger.info(
                                 "[AGENT_ACTION] mapAgent: resolved agent %r from "
-                                "LiteLLM source (full metadata incl. URL)", agent_id,
+                                "LiteLLM source (full metadata incl. URL)",
+                                agent_id,
                             )
                             return meta
         except Exception as exc:
             logger.warning(
                 "[AGENT_ACTION] mapAgent LiteLLM lookup failed for %r: %s",
-                agent_id, exc,
+                agent_id,
+                exc,
             )
 
-        # 4. Minimal fallback
+        # 3. Minimal fallback
         logger.warning(
-            "[AGENT_ACTION] mapAgent: agent %r not found in registry, artifact "
-            "store, or LiteLLM — storing minimal metadata (no URL; executor will "
-            "fail this step until the agent is resolvable)", agent_id,
+            "[AGENT_ACTION] mapAgent: agent %r not found in registry or LiteLLM "
+            "— storing minimal metadata (no URL; executor will "
+            "fail this step until the agent is resolvable)",
+            agent_id,
         )
         return {"agentId": agent_id, "agentName": agent_name or agent_id}
-
-    def _metadata_from_adaptive_artifact(
-        self, agent_id: str, agent_name: str | None, artifact: dict
-    ) -> dict:
-        """Build full primaryAgent metadata from a deployed adaptive agent's artifact.
-
-        Mirrors :meth:`WorkflowMatchingService._serialise_agent_metadata`. The
-        critical field is ``runtime.http_config.base_url`` — the URL the executor
-        uses to call the agent (see executor/activity.py). We prefer the
-        LiteLLM-registered URL (``registered_agent_url``: port-forward or public
-        override) over the in-cluster Service DNS (``agent_url``), which is not
-        reachable from outside the cluster. Skills / modes / description are
-        populated from the stored agent card when available.
-        """
-        base_url = (
-            artifact.get("registered_agent_url")
-            or artifact.get("agent_url")
-            or ""
-        )
-        card = artifact.get("agent_card") or {}
-
-        # Convert A2A card skills → the {id, name, description} shape used elsewhere.
-        skills = None
-        raw_skills = card.get("skills") or []
-        if raw_skills:
-            skills = [
-                {
-                    "id": s.get("id") or s.get("name"),
-                    "name": s.get("name") or s.get("id"),
-                    "description": s.get("description"),
-                }
-                for s in raw_skills
-                if isinstance(s, dict)
-            ] or None
-
-        in_modes = card.get("defaultInputModes") or ["text", "text/plain"]
-        out_modes = card.get("defaultOutputModes") or ["text", "text/plain"]
-
-        return {
-            "agentId": agent_id,
-            "agentName": (
-                agent_name or card.get("name") or artifact.get("agent_name") or agent_id
-            ),
-            "agentType": "a2a",
-            "provider": "universal_provider",
-            "agentCard": card or None,
-            # The field the executor requires to reach the agent.
-            "runtime": {"http_config": {"base_url": base_url}} if base_url else None,
-            "skills": skills,
-            "supportedInputModes": in_modes,
-            "supportedOutputModes": out_modes,
-            "description": card.get("description"),
-            "version": card.get("version", "1.0.0"),
-            "tags": None,
-            "marketplaceInfo": {},
-            "isActive": True,
-            "createdAt": None,
-            "updatedAt": None,
-        }
 
     # ── End Cluster 4 helpers ─────────────────────────────────────────────────
 
