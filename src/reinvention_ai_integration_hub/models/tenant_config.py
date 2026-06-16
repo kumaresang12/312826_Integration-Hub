@@ -123,6 +123,22 @@ class LlmCacheConfig(BaseModel):
         default=None,
         description="Maximum characters sent for embedding",
     )
+    LLM_SEMANTIC_RERANK_ENABLED: Optional[bool] = Field(
+        default=None,
+        description="Enable/disable LLM reranking over semantic cache candidates",
+    )
+    LLM_SEMANTIC_RERANK_MODEL: Optional[str] = Field(
+        default=None,
+        description="Model used for semantic cache reranking",
+    )
+    LLM_SEMANTIC_RERANK_TOP_K: Optional[int] = Field(
+        default=None,
+        description="Maximum candidate count passed to LLM reranker",
+    )
+    LLM_SEMANTIC_RERANK_TIMEOUT_SECONDS: Optional[int] = Field(
+        default=None,
+        description="Timeout in seconds for semantic rerank LLM call",
+    )
 
 
 class TenantConfig(BaseModel):
@@ -192,6 +208,22 @@ class TenantConfig(BaseModel):
     LLM_SEMANTIC_EMBEDDING_MAX_CHARS: Optional[int] = Field(
         default=None,
         description="Maximum characters sent for embedding",
+    )
+    LLM_SEMANTIC_RERANK_ENABLED: Optional[bool] = Field(
+        default=None,
+        description="Enable/disable LLM reranking over semantic cache candidates",
+    )
+    LLM_SEMANTIC_RERANK_MODEL: Optional[str] = Field(
+        default=None,
+        description="Model used for semantic cache reranking",
+    )
+    LLM_SEMANTIC_RERANK_TOP_K: Optional[int] = Field(
+        default=None,
+        description="Maximum candidate count passed to LLM reranker",
+    )
+    LLM_SEMANTIC_RERANK_TIMEOUT_SECONDS: Optional[int] = Field(
+        default=None,
+        description="Timeout in seconds for semantic rerank LLM call",
     )
     mcp_server_urls: List[str] = Field(
         default_factory=list,

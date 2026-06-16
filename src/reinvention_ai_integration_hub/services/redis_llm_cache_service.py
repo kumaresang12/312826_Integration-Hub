@@ -58,6 +58,10 @@ class _TenantCacheSettings:
     embedding_dims: int | None
     embedding_max_input_chars: int
     semantic_debug_top_k: int
+    semantic_rerank_enabled: bool
+    semantic_rerank_model: str
+    semantic_rerank_top_k: int
+    semantic_rerank_timeout_seconds: int
 
 
 _DEFAULT_CACHE_SETTINGS = _TenantCacheSettings(
@@ -73,6 +77,10 @@ _DEFAULT_CACHE_SETTINGS = _TenantCacheSettings(
     embedding_dims=None,
     embedding_max_input_chars=2048,
     semantic_debug_top_k=3,
+    semantic_rerank_enabled=False,
+    semantic_rerank_model="",
+    semantic_rerank_top_k=3,
+    semantic_rerank_timeout_seconds=10,
 )
 
 _SEMANTIC_STOP_WORDS = {
@@ -251,6 +259,84 @@ def _extract_distance_from_row(row: dict[str, Any]) -> float | None:
         value = _coerce_distance(row.get(key))
         if value is not None:
             return value
+    return None
+
+
+def _strip_semantic_signatures_for_log(text: str) -> str:
+    """Remove internal semantic signature fragments from log-friendly prompt text."""
+    parts = [p.strip() for p in str(text or "").split(" | ") if p.strip()]
+    filtered = [
+        p
+        for p in parts
+        if not (
+            p.lower().startswith("phase-step-meta:")
+            or p.lower().startswith("migration-direction-meta:")
+        )
+    ]
+    if not filtered:
+        return str(text or "")
+    return " | ".join(filtered)
+
+
+def _candidate_match_kind(query_text: str, candidate_text: str) -> str:
+    phase_ok = _phase_step_compatible(query_text, candidate_text)
+    direction_ok = _migration_direction_compatible(query_text, candidate_text)
+    if phase_ok and direction_ok:
+        return "phase_and_direction"
+    if phase_ok and not direction_ok:
+        return "phase_only"
+    if not phase_ok and direction_ok:
+        return "direction_only"
+    return "no_structured_match"
+
+
+def _candidate_label(index: int) -> str:
+    if 0 <= index < 26:
+        return chr(ord("a") + index)
+    return str(index + 1)
+
+
+def _semantic_candidate_debug_rows(
+    query_text: str,
+    rows: list[dict[str, Any]],
+    limit: int,
+) -> list[dict[str, Any]]:
+    debug_rows: list[dict[str, Any]] = []
+    for idx, row in enumerate(rows[: max(1, limit)]):
+        candidate_prompt = str(row.get("prompt") or "")
+        candidate_prompt_for_log = _strip_semantic_signatures_for_log(candidate_prompt)
+        distance = _extract_distance_from_row(row)
+        similarity = _distance_to_similarity(distance)
+        debug_row: dict[str, Any] = {
+            "idx": idx,
+            "label": _candidate_label(idx),
+            "entry_id": str(row.get("entry_id") or ""),
+            "match_kind": _candidate_match_kind(query_text, candidate_prompt),
+            "prompt": candidate_prompt_for_log,
+        }
+        if distance is not None:
+            debug_row["distance"] = round(distance, 6)
+        if similarity is not None:
+            debug_row["similarity"] = round(similarity, 6)
+        debug_rows.append(debug_row)
+    return debug_rows
+
+
+def _format_candidate_list_pretty(rows: list[dict[str, Any]]) -> str:
+    lines: list[str] = []
+    for row in rows:
+        lines.append(
+            f"{row.get('label')}) similarity={row.get('similarity', 'n/a')} distance={row.get('distance', 'n/a')} kind={row.get('match_kind', 'unknown')} prompt={row.get('prompt', '')}"
+        )
+    return "\n".join(lines)
+
+
+def _match_prompt_and_kind(rows: list[dict[str, Any]], entry_id: str) -> tuple[str, str] | None:
+    if not entry_id:
+        return None
+    for row in rows:
+        if str(row.get("entry_id") or "") == entry_id:
+            return str(row.get("prompt") or ""), str(row.get("match_kind") or "unknown")
     return None
 
 
@@ -628,6 +714,213 @@ class LiteLLMTextVectorizer:
         return self.dims
 
 
+class LiteLLMSemanticReranker:
+    """Select the best semantic candidate using a LiteLLM chat completion."""
+
+    def __init__(
+        self,
+        model: str,
+        proxy_url: str,
+        api_key: str,
+        timeout_seconds: int,
+    ) -> None:
+        self.model = model.strip()
+        self.proxy_url = proxy_url.rstrip("/")
+        self.api_key = api_key
+        self.timeout_seconds = max(1, int(timeout_seconds))
+        self._last_model_response = ""
+        self._last_decision: int | None = None
+
+    def get_last_trace(self) -> tuple[str, int | None]:
+        return self._last_model_response, self._last_decision
+
+    def _headers(self) -> dict[str, str]:
+        headers = {"Content-Type": "application/json"}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+        return headers
+
+    def _chat_completions_endpoints(self) -> list[str]:
+        # Match the connector's working path first, then try OpenAI-style /v1 fallback.
+        primary = f"{self.proxy_url}/chat/completions"
+        if self.proxy_url.endswith("/v1"):
+            return [primary]
+        return [primary, f"{self.proxy_url}/v1/chat/completions"]
+
+    def _payload_variants(self, payload: dict[str, Any]) -> list[dict[str, Any]]:
+        variants: list[dict[str, Any]] = [payload]
+
+        # Some providers behind LiteLLM reject temperature for specific models.
+        no_temperature = dict(payload)
+        no_temperature.pop("temperature", None)
+        variants.append(no_temperature)
+
+        # Keep the response small and deterministic if provider expects explicit cap.
+        with_token_cap = dict(no_temperature)
+        with_token_cap["max_tokens"] = 64
+        variants.append(with_token_cap)
+        return variants
+
+    def _post_chat_with_fallback(self, payload: dict[str, Any]) -> dict[str, Any]:
+        last_error: Exception | None = None
+        for endpoint in self._chat_completions_endpoints():
+            for attempt_idx, payload_variant in enumerate(self._payload_variants(payload), start=1):
+                resp = requests.post(
+                    endpoint,
+                    headers=self._headers(),
+                    json=payload_variant,
+                    timeout=self.timeout_seconds,
+                )
+                try:
+                    resp.raise_for_status()
+                    if attempt_idx > 1:
+                        logger.info(
+                            "[LLM_CACHE][semantic][rerank] fallback_payload_succeeded endpoint=%s attempt=%s",
+                            endpoint,
+                            attempt_idx,
+                        )
+                    return resp.json()
+                except requests.HTTPError as exc:
+                    last_error = exc
+                    body_preview = ""
+                    try:
+                        body_preview = (resp.text or "")[:1000]
+                    except Exception:
+                        body_preview = "<unavailable>"
+                    logger.warning(
+                        "[LLM_CACHE][semantic][rerank] chat_completion_http_error endpoint=%s attempt=%s status=%s body=%s",
+                        endpoint,
+                        attempt_idx,
+                        resp.status_code,
+                        body_preview,
+                    )
+                    # Try next variant/endpoint; only fail after all attempts.
+                    continue
+
+        if last_error is not None:
+            raise last_error
+        raise RuntimeError("Rerank LiteLLM request failed without HTTP response")
+
+    def _extract_best_index(self, content: str, max_index: int) -> int | None:
+        if not content:
+            return None
+
+        try:
+            parsed = json.loads(content)
+            if isinstance(parsed, dict):
+                value = parsed.get("best_index")
+                if isinstance(value, int) and 0 <= value < max_index:
+                    return value
+                if isinstance(value, str) and value.strip().isdigit():
+                    idx = int(value.strip())
+                    if 0 <= idx < max_index:
+                        return idx
+        except Exception:
+            pass
+
+        match = re.search(r'"best_index"\s*:\s*(\d+)', content)
+        if not match:
+            match = re.search(r"\b(\d+)\b", content)
+        if not match:
+            return None
+        idx = int(match.group(1))
+        return idx if 0 <= idx < max_index else None
+
+    def _extract_rerank_decision(self, content: str, max_index: int) -> int | None:
+        """Return best index, or -1 when model explicitly says no semantic match."""
+        if not content:
+            return None
+
+        try:
+            parsed = json.loads(content)
+            if isinstance(parsed, dict):
+                is_match = parsed.get("is_match")
+                if isinstance(is_match, bool) and not is_match:
+                    return -1
+
+                value = parsed.get("best_index")
+                if isinstance(value, int):
+                    if value == -1:
+                        return -1
+                    if 0 <= value < max_index:
+                        return value
+                if isinstance(value, str):
+                    stripped = value.strip().lower()
+                    if stripped in {"-1", "none", "no_match", "nomatch"}:
+                        return -1
+                    if stripped.isdigit():
+                        idx = int(stripped)
+                        if 0 <= idx < max_index:
+                            return idx
+        except Exception:
+            pass
+
+        lowered = content.lower()
+        if "no_match" in lowered or '"best_index":-1' in lowered or '"best_index": -1' in lowered:
+            return -1
+
+        return self._extract_best_index(content, max_index)
+
+    def pick_best_index(self, query: str, candidates: list[str]) -> int | None:
+        if not candidates:
+            self._last_model_response = ""
+            self._last_decision = None
+            return None
+
+        prompt = {
+            "query": query,
+            "candidates": [
+                {"index": idx, "text": text}
+                for idx, text in enumerate(candidates)
+            ],
+            "task": (
+                "Select the candidate index that is the best semantic match to the query. "
+                "If no candidate is semantically equivalent, return -1 and set is_match=false. "
+                "Prioritize intent and constraints over surface wording."
+            ),
+            "output": {
+                "best_index": "integer (0..N-1 or -1)",
+                "is_match": "boolean",
+            },
+        }
+        payload = {
+            "model": self.model,
+            "temperature": 0,
+            "messages": [
+                {
+                    "role": "system",
+                    "content": (
+                        "You are a semantic reranker. Respond only as strict JSON with one key: "
+                        "best_index and one key is_match. Use best_index=-1 and is_match=false when no candidate truly matches."
+                    ),
+                },
+                {
+                    "role": "user",
+                    "content": json.dumps(prompt, ensure_ascii=True),
+                },
+            ],
+        }
+
+        body = self._post_chat_with_fallback(payload)
+        choices = body.get("choices") or []
+        if not choices:
+            self._last_model_response = ""
+            self._last_decision = None
+            return None
+        message = choices[0].get("message") or {}
+        content = message.get("content")
+        if isinstance(content, list):
+            content = " ".join(
+                str(item.get("text", "")) if isinstance(item, dict) else str(item)
+                for item in content
+            )
+        response_text = str(content or "")
+        decision = self._extract_rerank_decision(response_text, len(candidates))
+        self._last_model_response = response_text
+        self._last_decision = decision
+        return decision
+
+
 class RedisLlmCacheService:
     """Exact-match cache around request payloads and chat completion responses."""
 
@@ -645,6 +938,10 @@ class RedisLlmCacheService:
         self.embedding_dims = self._default_settings.embedding_dims
         self.embedding_max_input_chars = self._default_settings.embedding_max_input_chars
         self.semantic_debug_top_k = self._default_settings.semantic_debug_top_k
+        self.semantic_rerank_enabled = self._default_settings.semantic_rerank_enabled
+        self.semantic_rerank_model = self._default_settings.semantic_rerank_model
+        self.semantic_rerank_top_k = self._default_settings.semantic_rerank_top_k
+        self.semantic_rerank_timeout_seconds = self._default_settings.semantic_rerank_timeout_seconds
         self._semantic_indexes: dict[tuple[str, str], Any] = {}
         self._redis_search_supported_urls: dict[str, bool] = {}
         self._vectorizers: dict[tuple[str, str, str], LiteLLMTextVectorizer] = {}
@@ -735,6 +1032,34 @@ class RedisLlmCacheService:
             else settings.semantic_debug_top_k
         )
 
+        rerank_enabled_value = _get_cache_value("LLM_SEMANTIC_RERANK_ENABLED")
+        semantic_rerank_enabled = (
+            bool(rerank_enabled_value)
+            if rerank_enabled_value is not None
+            else settings.semantic_rerank_enabled
+        )
+
+        rerank_model_value = _get_cache_value("LLM_SEMANTIC_RERANK_MODEL")
+        semantic_rerank_model = (
+            (rerank_model_value or "").strip()
+            if rerank_model_value is not None
+            else settings.semantic_rerank_model
+        )
+
+        rerank_top_k_value = _get_cache_value("LLM_SEMANTIC_RERANK_TOP_K")
+        semantic_rerank_top_k = (
+            int(rerank_top_k_value)
+            if rerank_top_k_value is not None
+            else settings.semantic_rerank_top_k
+        )
+
+        rerank_timeout_value = _get_cache_value("LLM_SEMANTIC_RERANK_TIMEOUT_SECONDS")
+        semantic_rerank_timeout_seconds = (
+            int(rerank_timeout_value)
+            if rerank_timeout_value is not None
+            else settings.semantic_rerank_timeout_seconds
+        )
+
         timeout_seconds_value = _get_cache_value("LLM_SEMANTIC_EMBEDDING_TIMEOUT_SECONDS")
         embedding_timeout_seconds = (
             int(timeout_seconds_value)
@@ -789,6 +1114,10 @@ class RedisLlmCacheService:
             embedding_dims=embedding_dims,
             embedding_max_input_chars=max(1, embedding_max_input_chars),
             semantic_debug_top_k=max(1, semantic_debug_top_k),
+            semantic_rerank_enabled=semantic_rerank_enabled,
+            semantic_rerank_model=semantic_rerank_model,
+            semantic_rerank_top_k=max(1, semantic_rerank_top_k),
+            semantic_rerank_timeout_seconds=max(1, semantic_rerank_timeout_seconds),
         )
 
     def _get_tenant_config_repo(self) -> TenantConfigRepository:
@@ -828,6 +1157,170 @@ class RedisLlmCacheService:
         if not proxy_url or not api_key or not model:
             return None
         return proxy_url, api_key, model
+
+    def _resolve_tenant_litellm_connection(
+        self,
+        tenant_id: str,
+    ) -> tuple[str, str] | None:
+        try:
+            tenant_config = self._get_tenant_config_repo().get_tenant_config(tenant_id)
+        except Exception as exc:
+            logger.debug(
+                "[LLM_CACHE] Tenant config lookup failed for tenant=%s: %s",
+                tenant_id,
+                exc,
+            )
+            return None
+
+        if tenant_config is None:
+            return None
+
+        proxy_url = (tenant_config.litellm_proxy_url or "").strip()
+        api_key = (tenant_config.litellm_api_key or "").strip()
+        if not proxy_url or not api_key:
+            return None
+        return proxy_url, api_key
+
+    def _select_best_semantic_candidate(
+        self,
+        tenant_id: str,
+        prompt: str,
+        candidates: list[dict[str, Any]],
+        settings: _TenantCacheSettings,
+        payload_type: str,
+        variant: str,
+    ) -> dict[str, Any] | None:
+        if not candidates:
+            return None
+        if not settings.semantic_rerank_enabled:
+            logger.info(
+                "[LLM_CACHE][semantic][%s] rerank_skipped tenant=%s variant=%s reason=disabled candidates=%s",
+                payload_type,
+                tenant_id,
+                variant,
+                len(candidates),
+            )
+            return candidates[0]
+        if not settings.semantic_rerank_model:
+            logger.info(
+                "[LLM_CACHE][semantic][%s] rerank_skipped tenant=%s variant=%s reason=missing_model candidates=%s",
+                payload_type,
+                tenant_id,
+                variant,
+                len(candidates),
+            )
+            return candidates[0]
+
+        litellm_connection = self._resolve_tenant_litellm_connection(tenant_id)
+        if litellm_connection is None:
+            logger.info(
+                "[LLM_CACHE][semantic][%s] rerank_skipped tenant=%s variant=%s reason=missing_litellm_connection candidates=%s",
+                payload_type,
+                tenant_id,
+                variant,
+                len(candidates),
+            )
+            return candidates[0]
+
+        proxy_url, api_key = litellm_connection
+        rerank_limit = max(1, min(settings.semantic_rerank_top_k, len(candidates)))
+        rerank_candidates = candidates[:rerank_limit]
+        rerank_texts = [str(item.get("prompt") or "") for item in rerank_candidates]
+        rerank_rows = _semantic_candidate_debug_rows(prompt, rerank_candidates, rerank_limit)
+        logger.info(
+            "[LLM_CACHE][semantic][%s] rerank_start tenant=%s variant=%s enabled=%s model=%s configured_top_k=%s candidate_count=%s rerank_limit=%s",
+            payload_type,
+            tenant_id,
+            variant,
+            settings.semantic_rerank_enabled,
+            settings.semantic_rerank_model,
+            settings.semantic_rerank_top_k,
+            len(candidates),
+            rerank_limit,
+        )
+        logger.info(
+            "[LLM_CACHE][semantic][%s] rerank_input tenant=%s variant=%s user_query=%s candidates=%s",
+            payload_type,
+            tenant_id,
+            variant,
+            _strip_semantic_signatures_for_log(prompt),
+            rerank_rows,
+        )
+        logger.info(
+            "[LLM_CACHE][semantic][%s] rerank_candidates_pretty tenant=%s variant=%s\n%s",
+            payload_type,
+            tenant_id,
+            variant,
+            _format_candidate_list_pretty(rerank_rows),
+        )
+        reranker = LiteLLMSemanticReranker(
+            model=settings.semantic_rerank_model,
+            proxy_url=proxy_url,
+            api_key=api_key,
+            timeout_seconds=settings.semantic_rerank_timeout_seconds,
+        )
+
+        try:
+            picked_index = reranker.pick_best_index(prompt, rerank_texts)
+            model_response, decision = reranker.get_last_trace()
+            logger.info(
+                "[LLM_CACHE][semantic][%s] rerank_output tenant=%s variant=%s model_response=%s decision=%s decision_status=%s",
+                payload_type,
+                tenant_id,
+                variant,
+                model_response,
+                decision,
+                "not_matching" if decision == -1 else ("matching" if isinstance(decision, int) else "unknown"),
+            )
+            if picked_index == -1:
+                logger.info(
+                    "[LLM_CACHE][semantic][%s] rerank_rejected tenant=%s variant=%s model=%s rerank_top_k=%s reason=no_semantic_match",
+                    payload_type,
+                    tenant_id,
+                    variant,
+                    settings.semantic_rerank_model,
+                    rerank_limit,
+                )
+                logger.info(
+                    "[LLM_CACHE][semantic][%s] This is matched with this kind of none",
+                    payload_type,
+                )
+                return None
+            if picked_index is None:
+                logger.info(
+                    "[LLM_CACHE][semantic][%s] rerank_fallback tenant=%s variant=%s reason=unparsed_response",
+                    payload_type,
+                    tenant_id,
+                    variant,
+                )
+                return candidates[0]
+            picked = rerank_candidates[picked_index]
+            logger.info(
+                "[LLM_CACHE][semantic][%s] rerank_selected tenant=%s variant=%s model=%s rerank_top_k=%s selected_index=%s selected_similarity=%.6f",
+                payload_type,
+                tenant_id,
+                variant,
+                settings.semantic_rerank_model,
+                rerank_limit,
+                picked_index,
+                _distance_to_similarity(_extract_distance_from_row(picked)) or 0.0,
+            )
+            logger.info(
+                "[LLM_CACHE][semantic][%s] This is matched with this kind of prompt=%s",
+                payload_type,
+                str(rerank_rows[picked_index].get("prompt") or ""),
+            )
+            return picked
+        except Exception as exc:
+            logger.warning(
+                "[LLM_CACHE][semantic][%s] rerank_failed tenant=%s variant=%s model=%s error=%s",
+                payload_type,
+                tenant_id,
+                variant,
+                settings.semantic_rerank_model,
+                exc,
+            )
+            return candidates[0]
 
     def _get_vectorizer_for_tenant(
         self,
@@ -1217,12 +1710,15 @@ class RedisLlmCacheService:
             return None, 0.0
 
         logger.info(
-            "[LLM_CACHE][semantic][completion] lookup tenant=%s variant=%s prompt_chars=%s top_k=%s distance_threshold=%.6f",
+            "[LLM_CACHE][semantic][completion] lookup tenant=%s variant=%s prompt_chars=%s top_k=%s distance_threshold=%.6f rerank_enabled=%s rerank_model=%s rerank_top_k=%s",
             tenant_id,
             variant,
             len(prompt),
             max(1, settings.semantic_debug_top_k),
             settings.semantic_distance_threshold,
+            settings.semantic_rerank_enabled,
+            settings.semantic_rerank_model or "",
+            settings.semantic_rerank_top_k,
         )
 
         try:
@@ -1256,6 +1752,20 @@ class RedisLlmCacheService:
             tenant_id,
             variant,
             len(results),
+        )
+
+        retrieval_rows = _semantic_candidate_debug_rows(prompt, results, len(results))
+        logger.info(
+            "[LLM_CACHE][semantic][completion] retrieval_list tenant=%s variant=%s candidates=%s",
+            tenant_id,
+            variant,
+            retrieval_rows,
+        )
+        logger.info(
+            "[LLM_CACHE][semantic][completion] retrieval_list_pretty tenant=%s variant=%s\n%s",
+            tenant_id,
+            variant,
+            _format_candidate_list_pretty(retrieval_rows),
         )
 
         if settings.semantic_debug_top_k > 0:
@@ -1293,7 +1803,31 @@ class RedisLlmCacheService:
             )
             return None, 0.0
 
-        item = compatible_results[0]
+        item = self._select_best_semantic_candidate(
+            tenant_id=tenant_id,
+            prompt=prompt,
+            candidates=compatible_results,
+            settings=settings,
+            payload_type="completion",
+            variant=variant,
+        )
+        if item is None:
+            return None, 0.0
+
+        selected_summary = _match_prompt_and_kind(retrieval_rows, str(item.get("entry_id") or ""))
+        if selected_summary is not None:
+            selected_prompt, selected_kind = selected_summary
+            logger.info(
+                "[LLM_CACHE][semantic][completion] retrieval_match_summary tenant=%s variant=%s this_is_matched_with_prompt=%s kind=%s",
+                tenant_id,
+                variant,
+                selected_prompt,
+                selected_kind,
+            )
+            logger.info(
+                "[LLM_CACHE][semantic][completion] This is matched with this kind of prompt=%s",
+                selected_prompt,
+            )
         response_raw = item.get("response")
         if not response_raw:
             return None, 0.0
@@ -1450,12 +1984,15 @@ class RedisLlmCacheService:
             return None, 0.0
 
         logger.info(
-            "[LLM_CACHE][semantic][stream] lookup tenant=%s variant=%s prompt_chars=%s top_k=%s distance_threshold=%.6f",
+            "[LLM_CACHE][semantic][stream] lookup tenant=%s variant=%s prompt_chars=%s top_k=%s distance_threshold=%.6f rerank_enabled=%s rerank_model=%s rerank_top_k=%s",
             tenant_id,
             variant,
             len(prompt),
             max(1, settings.semantic_debug_top_k),
             settings.semantic_distance_threshold,
+            settings.semantic_rerank_enabled,
+            settings.semantic_rerank_model or "",
+            settings.semantic_rerank_top_k,
         )
 
         try:
@@ -1489,6 +2026,20 @@ class RedisLlmCacheService:
             tenant_id,
             variant,
             len(results),
+        )
+
+        retrieval_rows = _semantic_candidate_debug_rows(prompt, results, len(results))
+        logger.info(
+            "[LLM_CACHE][semantic][stream] retrieval_list tenant=%s variant=%s candidates=%s",
+            tenant_id,
+            variant,
+            retrieval_rows,
+        )
+        logger.info(
+            "[LLM_CACHE][semantic][stream] retrieval_list_pretty tenant=%s variant=%s\n%s",
+            tenant_id,
+            variant,
+            _format_candidate_list_pretty(retrieval_rows),
         )
 
         if settings.semantic_debug_top_k > 0:
@@ -1526,7 +2077,31 @@ class RedisLlmCacheService:
             )
             return None, 0.0
 
-        item = compatible_results[0]
+        item = self._select_best_semantic_candidate(
+            tenant_id=tenant_id,
+            prompt=prompt,
+            candidates=compatible_results,
+            settings=settings,
+            payload_type="stream",
+            variant=variant,
+        )
+        if item is None:
+            return None, 0.0
+
+        selected_summary = _match_prompt_and_kind(retrieval_rows, str(item.get("entry_id") or ""))
+        if selected_summary is not None:
+            selected_prompt, selected_kind = selected_summary
+            logger.info(
+                "[LLM_CACHE][semantic][stream] retrieval_match_summary tenant=%s variant=%s this_is_matched_with_prompt=%s kind=%s",
+                tenant_id,
+                variant,
+                selected_prompt,
+                selected_kind,
+            )
+            logger.info(
+                "[LLM_CACHE][semantic][stream] This is matched with this kind of prompt=%s",
+                selected_prompt,
+            )
         stream_payload = item.get("response")
         if stream_payload is None:
             return None, 0.0

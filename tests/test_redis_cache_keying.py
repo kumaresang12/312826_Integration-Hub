@@ -245,3 +245,31 @@ def test_resolve_tenant_embedding_settings_falls_back_to_legacy_model():
     resolved = cache._resolve_tenant_embedding_settings("tenant-d")
 
     assert resolved == ("http://proxy", "key", "legacy-model")
+
+
+def test_resolve_tenant_cache_settings_reads_rerank_config():
+    cache = RedisLlmCacheService()
+    tenant_config = TenantConfig(
+        tenant_id="tenant-e",
+        tenant_name="Tenant E",
+        litellm_proxy_url="http://proxy",
+        litellm_api_key="key",
+        llm_cache_config=LlmCacheConfig(
+            LLM_SEMANTIC_RERANK_ENABLED=True,
+            LLM_SEMANTIC_RERANK_MODEL="gpt-5-mini",
+            LLM_SEMANTIC_RERANK_TOP_K=5,
+            LLM_SEMANTIC_RERANK_TIMEOUT_SECONDS=12,
+        ),
+    )
+
+    class _Repo:
+        def get_tenant_config(self, tenant_id: str):
+            return tenant_config
+
+    cache._tenant_config_repo = _Repo()
+    settings = cache._resolve_tenant_cache_settings("tenant-e")
+
+    assert settings.semantic_rerank_enabled is True
+    assert settings.semantic_rerank_model == "gpt-5-mini"
+    assert settings.semantic_rerank_top_k == 5
+    assert settings.semantic_rerank_timeout_seconds == 12
