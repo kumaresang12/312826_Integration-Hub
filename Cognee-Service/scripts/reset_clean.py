@@ -13,6 +13,10 @@ NOT import cognee at all. It:
      the MilvusDatasetDatabaseHandler creates, which otherwise survive a
      Postgres reset as orphans. Mode-agnostic (covers both
      MILVUS_DATASET_ISOLATION=database and =collection).
+  4. If GRAPH_DATABASE_PROVIDER=memgraph, WIPES the remote Memgraph graph over
+     Bolt (MATCH (n) DETACH DELETE n). The shared Memgraph graph is not stored
+     under SYSTEM_ROOT_DIRECTORY, so it would otherwise survive a reset as
+     orphaned graph data.
 
 PREREQUISITE: the upstream cognee server MUST be stopped (otherwise the DB drop
 will block on active connections and the store files are locked).
@@ -157,6 +161,44 @@ async def reset_milvus() -> None:
         print(f"[reset] WARN Milvus reset failed (continuing): {exc}")
 
 
+async def reset_memgraph() -> None:
+    """Wipe the shared Memgraph graph (MATCH (n) DETACH DELETE n) over Bolt.
+
+    Skipped unless cognee\\.env has GRAPH_DATABASE_PROVIDER=memgraph and a URL.
+    Uses the neo4j Bolt driver; failures are warned, not fatal.
+    """
+    env = _read_env(COGNEE_ENV)
+    if env.get("GRAPH_DATABASE_PROVIDER", "").lower() != "memgraph":
+        print("[reset] Memgraph not active (GRAPH_DATABASE_PROVIDER != memgraph), skipped")
+        return
+
+    url = env.get("GRAPH_DATABASE_URL", "").strip()
+    if not url:
+        print("[reset] GRAPH_DATABASE_URL not set, skipping Memgraph reset")
+        return
+
+    username = env.get("GRAPH_DATABASE_USERNAME", "").strip()
+    password = env.get("GRAPH_DATABASE_PASSWORD", "").strip()
+    auth = (username, password) if username and password else None
+
+    try:
+        from neo4j import AsyncGraphDatabase
+    except ImportError:
+        print("[reset] WARN neo4j driver not available, skipping Memgraph reset")
+        return
+
+    try:
+        driver = AsyncGraphDatabase.driver(url, auth=auth)
+        try:
+            async with driver.session() as session:
+                await session.run("MATCH (n) DETACH DELETE n")
+            print(f"[reset] Memgraph wiped (MATCH (n) DETACH DELETE n) at {url}")
+        finally:
+            await driver.close()
+    except Exception as exc:  # noqa: BLE001
+        print(f"[reset] WARN Memgraph reset failed (continuing): {exc}")
+
+
 def reset_stores() -> None:
     for d in STORE_DIRS:
         if not d.exists():
@@ -176,6 +218,7 @@ def reset_stores() -> None:
 async def main() -> int:
     await reset_database()
     await reset_milvus()
+    await reset_memgraph()
     reset_stores()
     print("[reset] DONE. Start the upstream server to recreate the schema.")
     return 0

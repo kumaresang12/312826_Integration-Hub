@@ -1497,6 +1497,134 @@ def _apply_milvus_dataset_database_handler_patch() -> None:
     )
 
 
+def _apply_memgraph_graph_adapter_patch() -> None:
+    """Register the vendored Memgraph adapter so ``GRAPH_DATABASE_PROVIDER=memgraph`` works.
+
+    cognee 1.1's ``get_graph_engine`` only knows Ladybug/Kuzu / Neo4j /
+    Postgres / Neptune natively; every other store is a *community adapter*
+    registered into the graph ``supported_databases`` dict (which the factory
+    checks BEFORE its built-in branches). The published
+    ``cognee-community-graph-adapter-memgraph`` package can't be installed
+    here (it hard-pins ``cognee[neo4j]==0.5.5`` and caps Python at 3.13), so
+    we ship the adapter in ``upstream_ext/memgraph_adapter.py`` and register
+    it ourselves.
+
+    No-op unless ``GRAPH_DATABASE_PROVIDER`` is ``memgraph`` — so a
+    Ladybug/Kuzu deployment pays nothing. Must run before the first
+    ``get_graph_engine`` call (i.e. before any add/cognify/search), which
+    startup easily satisfies. Idempotent: ``use_graph_adapter`` just
+    overwrites the registry entry.
+    """
+    if os.getenv("GRAPH_DATABASE_PROVIDER", "").strip().lower() != "memgraph":
+        return
+
+    try:
+        from cognee.infrastructure.databases.graph.use_graph_adapter import (
+            use_graph_adapter,
+        )
+    except ImportError as exc:
+        print(
+            "[run_upstream_cognee] could not import cognee use_graph_adapter "
+            f"({exc}); cannot register Memgraph adapter.",
+            file=sys.stderr,
+        )
+        return
+
+    try:
+        from upstream_ext.memgraph_adapter import MemgraphAdapter
+    except ImportError as exc:
+        print(
+            "[run_upstream_cognee] GRAPH_DATABASE_PROVIDER=memgraph but the "
+            f"Memgraph adapter could not be imported ({exc}). Install the neo4j "
+            "Bolt driver in the cognee venv: pip install neo4j. Cognee will fail "
+            "to build a graph engine until this is fixed.",
+            file=sys.stderr,
+        )
+        return
+
+    use_graph_adapter("memgraph", MemgraphAdapter)
+    print(
+        "[run_upstream_cognee] registered Memgraph graph adapter "
+        "(GRAPH_DATABASE_PROVIDER=memgraph -> "
+        "upstream_ext.memgraph_adapter.MemgraphAdapter)"
+    )
+
+
+def _apply_memgraph_dataset_database_handler_patch() -> None:
+    """Register a Memgraph dataset-database handler so access control works.
+
+    cognee core ships graph dataset-database handlers only for ``ladybug`` /
+    ``kuzu`` / ``postgres`` / ``neo4j_aura_dev``. With
+    ``GRAPH_DATABASE_PROVIDER=memgraph`` and
+    ``ENABLE_BACKEND_ACCESS_CONTROL=true``, ``multi_user_support_possible()``
+    raises because no ``memgraph`` handler is registered (and the configured
+    handler's provider would not match ``memgraph``). We register a
+    PASS-THROUGH handler (every dataset maps to the single shared Memgraph
+    instance — CE has no per-tenant databases) via cognee's
+    ``use_dataset_database_handler`` hook, and point
+    ``GRAPH_DATASET_DATABASE_HANDLER=memgraph`` at it in the env.
+
+    We also add ``memgraph`` to ``GRAPH_DBS_WITH_MULTI_USER_SUPPORT``, which
+    ``is_multi_user_support_possible()`` consults on the dataset-delete path;
+    without it, deletes take the non-multi-user branch.
+
+    No-op unless ``GRAPH_DATABASE_PROVIDER`` is ``memgraph``. Must run before
+    the first ``backend_access_control_enabled()`` / ``get_graph_engine``
+    call (startup lifespan migrations satisfy this). Idempotent.
+    """
+    if os.getenv("GRAPH_DATABASE_PROVIDER", "").strip().lower() != "memgraph":
+        return
+
+    try:
+        from cognee.infrastructure.databases.dataset_database_handler import (
+            use_dataset_database_handler,
+        )
+    except ImportError as exc:
+        print(
+            "[run_upstream_cognee] could not import cognee "
+            f"use_dataset_database_handler ({exc}); cannot register Memgraph "
+            "dataset-database handler. ENABLE_BACKEND_ACCESS_CONTROL=true will fail.",
+            file=sys.stderr,
+        )
+        return
+
+    try:
+        from upstream_ext.memgraph_dataset_database_handler import (
+            MemgraphDatasetDatabaseHandler,
+        )
+    except ImportError as exc:
+        print(
+            "[run_upstream_cognee] could not import MemgraphDatasetDatabaseHandler "
+            f"({exc}); cannot enable Memgraph access control.",
+            file=sys.stderr,
+        )
+        return
+
+    use_dataset_database_handler("memgraph", MemgraphDatasetDatabaseHandler, "memgraph")
+
+    # Keep the list-based multi-user gate (used by the dataset-delete path)
+    # consistent with the handler registration.
+    try:
+        import cognee.context_global_variables as _cgv
+
+        if "memgraph" not in _cgv.GRAPH_DBS_WITH_MULTI_USER_SUPPORT:
+            _cgv.GRAPH_DBS_WITH_MULTI_USER_SUPPORT.append("memgraph")
+    except Exception as exc:  # noqa: BLE001
+        print(
+            "[run_upstream_cognee] registered Memgraph handler but could not add "
+            f"'memgraph' to GRAPH_DBS_WITH_MULTI_USER_SUPPORT ({exc}); dataset "
+            "delete may use the wrong branch.",
+            file=sys.stderr,
+        )
+
+    print(
+        "[run_upstream_cognee] registered Memgraph dataset-database handler "
+        "(set GRAPH_DATASET_DATABASE_HANDLER=memgraph to keep access control "
+        "enabled under ENABLE_BACKEND_ACCESS_CONTROL=true; all datasets share "
+        "one Memgraph graph)"
+    )
+
+
 def main() -> None:
     # Order matters: .env first → os.environ correct → storage paths
     # resolve to the configured locations, not the defaults. Alembic
@@ -1530,6 +1658,16 @@ def main() -> None:
     # works under ENABLE_BACKEND_ACCESS_CONTROL=true (no-op otherwise). Must
     # run before the first backend_access_control_enabled() check.
     _apply_milvus_dataset_database_handler_patch()
+
+    # Register the vendored Memgraph graph adapter when GRAPH_DATABASE_PROVIDER=
+    # memgraph (no-op otherwise). Must precede the first get_graph_engine call
+    # so the provider resolves to our adapter.
+    _apply_memgraph_graph_adapter_patch()
+    # Register the Memgraph dataset-database handler so access control stays
+    # enabled with the (shared) Memgraph graph under
+    # ENABLE_BACKEND_ACCESS_CONTROL=true (no-op otherwise). Must run before the
+    # first backend_access_control_enabled() check.
+    _apply_memgraph_dataset_database_handler_patch()
 
     # Uvicorn 0.47.0 on Python 3.14.3 has a confirmed-broken ASGI
     # lifespan handler — the lifespan reaches ``yield`` (verified by

@@ -355,6 +355,75 @@ Caveats:
   (`belongs_to_set` / `node_name`) filtering *within* a dataset is not yet
   implemented; it is not required for dataset isolation.
 
+#### Memgraph graph store (vendored adapter, Bolt)
+
+cognee 1.1's core `get_graph_engine` factory ships only **Ladybug/Kuzu**
+(default, embedded file DB), **Neo4j**, **Postgres** and **Neptune** — there is
+**no Memgraph branch**. Memgraph is a *community adapter*, and the published
+`cognee-community-graph-adapter-memgraph` package can't be installed in this
+stack (it hard-pins `cognee[neo4j]==0.5.5` and caps Python at 3.13, which would
+downgrade `cognee==1.1.0` and is rejected on Python 3.14). So the adapter is
+**vendored** at `upstream_ext/memgraph_adapter.py` and registered at startup by
+`run_upstream_cognee.py` (`_apply_memgraph_graph_adapter_patch` →
+`use_graph_adapter("memgraph", …)`, which the factory consults *before* its
+built-in providers).
+
+Memgraph speaks the **Bolt** protocol, so the adapter reuses the official
+`neo4j` async driver (`neo4j>=5,<6` in `requirements-upstream.txt`) — no Neo4j
+server is involved. The vendored adapter was re-implemented against cognee 1.1's
+`GraphDBInterface` (the 0.5.5-era community version was missing the
+`get_neighborhood` abstractmethod and returned internal node ids). It uses
+**plain Cypher** for labels and relationships because Memgraph does not ship the
+APOC/GDS procedures (`apoc.create.addLabels`, `apoc.merge.relationship`,
+`gds.graph.project`) that cognee's bundled `Neo4jAdapter` relies on.
+
+```env
+# (upstream Cognee .env — NOT in this proxy's .env)
+GRAPH_DATABASE_PROVIDER=memgraph
+GRAPH_DATABASE_URL=bolt://localhost:7687    # Memgraph Bolt endpoint
+GRAPH_DATABASE_USERNAME=                     # blank if auth disabled (CE default)
+GRAPH_DATABASE_PASSWORD=
+# Access control (keep enabled for Milvus per-dataset vectors):
+ENABLE_BACKEND_ACCESS_CONTROL=true
+GRAPH_DATASET_DATABASE_HANDLER=memgraph
+```
+
+A local test instance: `docker run -p 7687:7687 memgraph/memgraph`.
+
+##### Access control & the single shared graph
+
+With `ENABLE_BACKEND_ACCESS_CONTROL=true`, cognee's `multi_user_support_possible()`
+requires a graph dataset-database handler whose provider matches
+`GRAPH_DATABASE_PROVIDER`. cognee core ships none for `memgraph`, so
+`run_upstream_cognee.py` (`_apply_memgraph_dataset_database_handler_patch`)
+registers a vendored `MemgraphDatasetDatabaseHandler`
+(`upstream_ext/memgraph_dataset_database_handler.py`) via
+`use_dataset_database_handler("memgraph", …)` and adds `memgraph` to
+`GRAPH_DBS_WITH_MULTI_USER_SUPPORT`. **Without `GRAPH_DATASET_DATABASE_HANDLER=memgraph`,
+startup raises** `The selected graph dataset to database handler does not work
+with the configured graph database provider`.
+
+Unlike Milvus (which isolates each dataset by collection/database), **Memgraph
+Community edition is single-database**, so the handler is a **pass-through**:
+every dataset maps to the *same* shared Memgraph graph and `delete_dataset` is a
+no-op. All datasets co-mingle in one graph. Vector isolation (Milvus) is
+unaffected — only the graph layer is shared. (Per-dataset graph isolation would
+require Memgraph Enterprise multi-tenancy or a labelling scheme cognee does not
+drive today.)
+
+Caveats:
+
+- Switching the graph store does **not** migrate existing Ladybug/Kuzu data — a
+  full re-`add` + re-`cognify` is required against the (empty) Memgraph graph.
+- To wipe the graph use `scripts/reset_clean.py` (runs `MATCH (n) DETACH DELETE
+  n` on Memgraph when `GRAPH_DATABASE_PROVIDER=memgraph`).
+- `belongs_to_set` is not unioned across re-cognify (no APOC `coll.toSet`); the
+  latest write wins for that node property.
+- `get_graph_metrics` reports basic counts only (no GDS connected-component /
+  clustering analytics).
+- To revert to the embedded graph, remove/comment the `GRAPH_*` env lines
+  (provider defaults back to `ladybug`) and restart.
+
 This proxy doesn't know or care which engines upstream chose. The
 HTTP contract is identical.
 

@@ -32,3 +32,13 @@ onnxruntime
 # is intentionally NOT listed: it is Linux/Mac-only and we target a remote /
 # cloud Milvus endpoint (VECTOR_DB_URL=http(s)://host:19530 + VECTOR_DB_KEY).
 pymilvus>=2.5.0,<3
+
+# Memgraph graph store (optional — only when GRAPH_DATABASE_PROVIDER=memgraph).
+# cognee 1.1's core factory has no Memgraph branch, and the published
+# `cognee-community-graph-adapter-memgraph` package can't be installed here
+# (it hard-pins cognee[neo4j]==0.5.5 and caps Python at 3.13). We instead VENDOR
+# the adapter at upstream_ext/memgraph_adapter.py and register it from
+# run_upstream_cognee.py. Memgraph speaks the Bolt protocol, so only the official
+# `neo4j` async driver is required (no neo4j server). Point GRAPH_DATABASE_URL at
+# the Memgraph Bolt endpoint (bolt://host:7687).
+neo4j>=5.0,<6
