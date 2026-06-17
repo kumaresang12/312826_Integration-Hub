@@ -3523,7 +3523,15 @@ class JourneyBuilderService:
                 )
                 agents = await source.get_all_agents()
                 for agent_model in agents:
-                    if agent_model.agent_id == agent_id:
+                    # Match by IH agent_id OR by display name — LiteLLM assigns its
+                    # own UUID as agent_id so adaptive agents only match by name.
+                    name_match = (
+                        agent_name
+                        and agent_model.agent_name
+                        and agent_model.agent_name.strip().lower()
+                        == agent_name.strip().lower()
+                    )
+                    if agent_model.agent_id == agent_id or name_match:
                         meta = WorkflowMatchingService._serialise_agent_metadata(
                             agent_model
                         )
