@@ -162,12 +162,30 @@ class JourneyExecutionWorkflow:
         # ── Apply inline step-selection filter (NLP-driven, no pause) ─────────
         # Selection was resolved by the service layer from the user's execution
         # command (e.g. "run only phase 2") before starting the workflow.
+        #
+        # workflow.patched("resolve_selection_v2") gates the normalized step-ID
+        # matching introduced in HITLHandler.resolve_selection.  Old running
+        # workflows replay with the legacy raw-set behavior so they produce the
+        # same activity-scheduling order their history recorded.
         if initial_step_selection:
-            self._hitl.selected_step_ids = self._hitl.resolve_selection(
-                steps,
-                phases=initial_step_selection.get("phases") or [],
-                step_ids=initial_step_selection.get("step_ids") or [],
-            )
+            if workflow.patched("resolve_selection_v2"):
+                self._hitl.selected_step_ids = self._hitl.resolve_selection(
+                    steps,
+                    phases=initial_step_selection.get("phases") or [],
+                    step_ids=initial_step_selection.get("step_ids") or [],
+                )
+            else:
+                # Legacy path: add step_ids verbatim (no normalisation) then
+                # match phases exactly — mirrors the old resolve_selection body.
+                _raw_ids = initial_step_selection.get("step_ids") or []
+                _raw_phases = [str(p) for p in (initial_step_selection.get("phases") or [])]
+                _legacy: set[str] = set(_raw_ids)
+                for _s in steps:
+                    if _s.get("phase") in _raw_phases:
+                        _sid = _s.get("step_id")
+                        if _sid:
+                            _legacy.add(_sid)
+                self._hitl.selected_step_ids = _legacy if _legacy else None
         else:
             self._hitl.selected_step_ids = None  # run all
 
@@ -502,7 +520,11 @@ class JourneyExecutionWorkflow:
                 # ── 3.7 Pause gate ─────────────────────────────────────────────
                 # If paused, hold steps that have not started yet. In-flight
                 # activities continue and complete naturally.
-                await workflow.wait_condition(lambda: not self._paused or self._abort_flag)
+                # workflow.patched() guards existing running workflows: old history
+                # has no wait_condition before ActivityTaskScheduled, so replaying
+                # with the new code without this guard would cause nondeterminism.
+                if workflow.patched("pause_gate_v1"):
+                    await workflow.wait_condition(lambda: not self._paused or self._abort_flag)
 
                 # ── 4. HITL pre-execution approval gate ───────────────────────
                 hitl = self._hitl.get_hitl_config(step_dict)
@@ -549,11 +571,12 @@ class JourneyExecutionWorkflow:
                         # signal was processed block here WITH the lock held. This
                         # prevents any subsequent step from acquiring the lock and
                         # starting — giving true pause-on-step-boundary semantics.
-                        if self._paused:
-                            workflow.logger.info(
-                                f"Step {step_id} waiting for resume signal (paused inside serial lock)"
-                            )
-                        await workflow.wait_condition(lambda: not self._paused or self._abort_flag)
+                        if workflow.patched("pause_gate_v1"):
+                            if self._paused:
+                                workflow.logger.info(
+                                    f"Step {step_id} waiting for resume signal (paused inside serial lock)"
+                                )
+                            await workflow.wait_condition(lambda: not self._paused or self._abort_flag)
                         if self._abort_flag:
                             self._steps_skipped += 1
                             self._emit_event(
@@ -603,11 +626,12 @@ class JourneyExecutionWorkflow:
                     # Avoids holding a semaphore slot while paused. Steps that raced
                     # past the outer pause gate (3.7) queue here without consuming
                     # concurrency slots, so a resume won't flood the semaphore.
-                    if self._paused:
-                        workflow.logger.info(
-                            f"Step {step_id} waiting for resume signal (paused, pre-semaphore)"
-                        )
-                    await workflow.wait_condition(lambda: not self._paused or self._abort_flag)
+                    if workflow.patched("pause_gate_v1"):
+                        if self._paused:
+                            workflow.logger.info(
+                                f"Step {step_id} waiting for resume signal (paused, pre-semaphore)"
+                            )
+                        await workflow.wait_condition(lambda: not self._paused or self._abort_flag)
                     if self._abort_flag:
                         self._steps_skipped += 1
                         self._emit_event(
