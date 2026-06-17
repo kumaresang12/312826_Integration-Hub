@@ -1139,6 +1139,8 @@ class JourneyBuilderService:
             # planning/ppt intents for a general question).
             # Gated by ENABLE_PROMPT_BASED_ROUTING. This will be migrated to
             # a separate service in the future.
+            _ask_mode_set_by_classifier = False
+
             if (
                 _prompt_routing_enabled
                 and not getattr(request, "ask_mode", False)
@@ -1166,6 +1168,7 @@ class JourneyBuilderService:
                     )
                     try:
                         request.ask_mode = True
+                        _ask_mode_set_by_classifier = True
                     except Exception:
                         pass
 
@@ -1296,7 +1299,9 @@ class JourneyBuilderService:
             # The unified classifier already handles has_active_form, but if
             # ask_mode was set by the CLIENT (not by our classifier), we need
             # this guard to catch form answers.
-            if getattr(request, "ask_mode", False) and not _unified_routing:
+            # Skip this guard when the mid-journey classifier set ask_mode,
+            # because it already considered has_active_form when classifying.
+            if getattr(request, "ask_mode", False) and not _unified_routing and not _ask_mode_set_by_classifier:
                 _guard_has_form = self._conversation_has_context_form(
                     request.messages
                 )
