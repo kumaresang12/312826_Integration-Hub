@@ -2,7 +2,7 @@
 """update semantic rerank and embedding config
 
 Revision ID: 6f4d9b2c1e10
-Revises: 0287d6e5a1a1
+Revises: aeaf145a9a65
 Create Date: 2026-06-16 10:30:00.000000
 
 """
@@ -20,7 +20,7 @@ import sqlalchemy as sa
 
 # revision identifiers, used by Alembic.
 revision: str = "6f4d9b2c1e10"
-down_revision: Union[str, None] = "0287d6e5a1a1"
+down_revision: Union[str, None] = "aeaf145a9a65"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
