@@ -383,6 +383,26 @@ class TestClassifyUnifiedIntentLLMPath:
 class TestUnifiedIntentResultProperties:
     """Tests for UnifiedIntentResult helper properties and to_execution_result."""
 
+    def test_no_changes_prompt_does_not_bias_execute(self):
+        detector = ConversationIntentDetector()
+
+        plan_ready_constraints = detector._build_unified_state_constraints(
+            workflow_state="PLAN_READY",
+            has_execution_data=False,
+            execution_progress=None,
+            has_active_form=False,
+        )
+        assert "then 'yes', 'y', 'yes please', 'proceed', 'go ahead', 'sure', 'ok' → 'modify'" in plan_ready_constraints
+        assert "declining modifications, meaning they are satisfied with the plan" in plan_ready_constraints
+
+        system_prompt = detector._build_unified_system_prompt("dummy constraints")
+        assert "dummy constraints" in system_prompt
+        assert (
+            'Examples: "looks good", "approved", "lgtm", "I agree", "that works", "yes", "proceed", "go ahead", "sure"'
+            not in system_prompt
+        )
+        assert "context-dependent" in system_prompt
+
     def test_approve_properties(self):
         r = UnifiedIntentResult(intent="approve")
         assert r.is_approve is True

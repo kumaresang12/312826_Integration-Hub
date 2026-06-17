@@ -3748,9 +3748,11 @@ class JourneyBuilderService:
                                     )
 
                                     reply_text = (
-                                        f"Your plan has been approved! "
-                                        f"Would you like to review step by step, execute the plan, "
-                                        f"or do you have any final amendments? "
+                                        f"Your plan has been approved! To confirm, would you like to:\n\n"
+                                        f"1. Review step by step - Walk through each step in detail before execution\n"
+                                        f"2. Execute the plan - start running all steps\n"
+                                        f"3. Make amendments - Adjust any steps in the journey\n\n"
+                                        f"Please let me know how you'd like to proceed."
                                         f"{payload_comment}{wf_id_marker}"
                                     )
                             else:  # request_changes
@@ -4344,26 +4346,16 @@ class JourneyBuilderService:
                     else:
                         # No classification available — safe default
                         _last_intent = "neither"
-                    # If the last intent is 'review', do not block LLM
-                    # Also allow through when the assistant's last message
-                    # asked a question — the user is likely providing
-                    # requested information (e.g. ticket number, details).
-                    _assistant_asked_question = False
-                    if _last_intent == "neither":
-                        for _msg in reversed(request.messages):
-                            if getattr(_msg, "role", None) == "assistant" and getattr(
-                                _msg, "content", None
-                            ):
-                                _assistant_asked_question = "?" in _msg.content
-                                break
+                    # For APPROVED/PLAN_READY workflows, ambiguous replies
+                    # must always be clarified instead of falling through to
+                    # free-form LLM responses.
                     if (
                         _fallback_guard_state
                         in (
                             WorkflowState.APPROVED,
                             WorkflowState.PLAN_READY,
                         )
-                        and _last_intent != "review"
-                        and not _assistant_asked_question
+                        and _last_intent == "neither"
                     ):
                         logger.warning(
                             "\n############################################# FALLBACK GUARD BLOCKED ###################################\n"
@@ -4387,12 +4379,12 @@ class JourneyBuilderService:
                             )
                         else:  # APPROVED
                             clarify_msg = (
-                                "Your plan is approved and ready. "
-                                "Please let me know what you'd like to do:\n\n"
-                                "1. **Execute the plan** — start running all steps\n"
-                                "2. **Review step by step** — walk through each step before execution\n\n"
-                                "3. **Make amendments** — modify or adjust the plan\n\n"
-                                "Just say 'execute' or 'review'."
+                                "I want to make sure I understand correctly. "
+                                "You've approved the plan - Would you like me to:\n\n"
+                                "1. **Review step by step** — walk through each step in detail before execution\n"
+                                "2. **Execute the plan** — start running all steps\n"
+                                "3. **Make amendments** — adjust any steps in the journey\n\n"
+                                "Please let me know how you'd like to proceed."
                             )
                         yield f"data: {json.dumps({'type': 'content', 'content': clarify_msg})}\n\n"
                         yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=False, task_name='planning', task_response='awaiting_clarification', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(clarify_msg)))}\n\n"

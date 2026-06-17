@@ -1129,9 +1129,11 @@ class ConversationIntentDetector:
                 )
                 lines.append(
                     "RULES:\n"
-                    "- If user says execute/run/go/proceed/yes → 'execute'\n"
-                    "- If user says no/nope/no changes/nothing/I'm good (declining amendments) → 'execute' "
-                    "(they have no amendments, so proceed with execution)\n"
+                    "- If user explicitly says execute/run/start execution/run the plan/execute now → 'execute'\n"
+                    "- If user says yes/sure/okay/proceed/go ahead/sounds good (bare agreement without explicit execute) → 'neither' "
+                    "(ambiguous agreement: ask which of the three options they mean)\n"
+                    "- If user says no/nope/no changes/nothing/I'm good (declining amendments) → 'neither' "
+                    "(ambiguous decline: ask which option they prefer)\n"
                     "- If user wants to change the plan → 'modify'\n"
                     "- If user wants to review/inspect → 'review'\n"
                     "- If user asks for PPT/presentation/Word document generation → 'ppt_request'\n"
@@ -1216,7 +1218,7 @@ class ConversationIntentDetector:
             "IMPORTANT RULES:\n"
             "- Focus on the USER'S INTENT, not exact spelling. Users often make typos.\n"
             "- Interpret misspellings like 'exeute', 'excute', 'exicute' as 'execute'.\n"
-            "- Understand negation: 'no changes needed' after approval prompt means they want to proceed.\n"
+            "- Treat negation (for example, 'no changes needed') as ambiguous unless the user explicitly says execute/run.\n"
             "- Use the conversation context to understand what the assistant last asked.\n"
             "- RESPECT STATE CONSTRAINTS — never return an intent marked as INVALID.\n\n"
             "INTENT DEFINITIONS:\n\n"
