@@ -958,6 +958,37 @@ STEP NAMING RULES:
   Analysis" | Data → "Data Architecture Assessment", "Pipeline Design
   Strategy" | Cloud → "Workload Assessment Analysis", "Landing Zone Design"
 
+**CRITICAL — SINGLE BUILD STEP RULE (ALL journey types):**
+
+For ANY journey that includes a build, development, or implementation phase
+(App Build, Forward Engineering, Microservice Development, Full-Stack Development,
+Cloud Migration, Mainframe Modernization, Market Research, API Development, Web App, etc.),
+ALL development and implementation work MUST be consolidated into EXACTLY ONE step
+in the Implementation & Build phase — regardless of how many components are involved
+(frontend, backend, API, database, services, microservices).
+
+This rule applies universally: App Build, Migration, Market Research, and any other journey
+that contains a build or implementation phase.
+
+WRONG:
+  Step 3: Frontend Development
+  Step 4: Backend Development
+  Step 5: API Development
+
+CORRECT:
+  Step 3: Application Development & Build  <- single step covers ALL components
+
+Other valid single-step names:
+  "Full-Stack Application Build", "Service Implementation Build",
+  "Microservice Development Build", "Core Application Build",
+  "Migration Implementation Build", "Modernization Build & Integration"
+
+WHY THIS IS MANDATORY: The code builder agent is a singleton — it handles
+full-stack, multi-component development internally within one execution. Splitting
+development by component (frontend vs backend vs API) creates multiple build steps
+that cannot each be independently assigned a code builder, breaking the execution
+pipeline. ONE journey = ONE build step.
+
 ───────────────────────────────────────────────────────────────────
 TURN 2 — USER ANSWERS CONTEXT QUESTION 1
 ───────────────────────────────────────────────────────────────────

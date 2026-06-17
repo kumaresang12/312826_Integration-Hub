@@ -2334,20 +2334,65 @@
           "display": true,
           "description": "Whether the deployment completed successfully"
         },
+        "deployment_id": {
+          "type": "string",
+          "display": true,
+          "description": "Unique deployment identifier"
+        },
+        "build_number": {
+          "type": "string",
+          "display": true,
+          "description": "Build identifier that was deployed"
+        },
+        "cloud_provider": {
+          "type": "string",
+          "display": true,
+          "description": "Cloud provider used for deployment"
+        },
+        "service_name": {
+          "type": "string",
+          "display": true,
+          "description": "Deployed service or application name"
+        },
+        "cluster_name": {
+          "type": "string",
+          "display": true,
+          "description": "Cluster name if applicable"
+        },
+        "task_definition": {
+          "type": "string",
+          "display": true,
+          "description": "Task definition ARN if ECS-based"
+        },
+        "image_uri": {
+          "type": "string",
+          "display": true,
+          "description": "Container image URI if applicable"
+        },
         "app_url": {
           "type": "string",
           "display": true,
-          "description": "Live application URL after deployment, for example https://devops18-codegen-apps.riai-le.accenture.com/danish/fullstack-4a7fd9"
+          "description": "Live application URL after deployment"
         },
-        "build_id": {
+        "status": {
           "type": "string",
           "display": true,
-          "description": "CI/CD pipeline run identifier for the deployment"
+          "description": "Deployment status such as ACTIVE, FAILED"
         },
-        "deployed_url": {
+        "health_check": {
           "type": "string",
           "display": true,
-          "description": "GitHub Actions run URL for the deployment pipeline, for example https://github.com/Accenture-NEU/312826_ci-cd/actions/runs/27422327755"
+          "description": "Post-deployment health check result"
+        },
+        "message": {
+          "type": "string",
+          "display": true,
+          "description": "Deployment summary for display to the user"
+        },
+        "timestamp": {
+          "type": "string",
+          "display": true,
+          "description": "ISO-8601 timestamp of deployment completion"
         },
         "error": {
           "type": "string",
