@@ -34,6 +34,47 @@ import threading
 # occurs when an ALB closes an idle keep-alive socket while urllib3 still
 # considers it open.  The trade-off is one TCP handshake per agent call,
 # which is acceptable given the long per-step timeouts (up to 620 s).
+#
+# TCPKeepaliveAdapter additionally enables OS-level TCP keepalive probes on
+# every socket.  In production (k8s + AWS ALB), the ALB may silently drop
+# the TCP connection while the agent is processing (ALB idle timeout fires,
+# RST is sent, but NAT/conntrack absorbs the packet before it reaches the
+# IH pod socket).  Without keepalive, the IH socket stays ESTABLISHED and
+# requests.recv() blocks forever — causing Temporal to hit start_to_close_timeout
+# and retry the activity (duplicate agent calls).  With keepalive:
+#   • OS sends probe after TCP_KEEPIDLE seconds of silence (30 s)
+#   • If no ACK, re-probes every TCP_KEEPINTVL seconds (10 s)
+#   • After TCP_KEEPCNT failures (5), OS closes socket → requests raises ConnectionError
+# Total detection time: 30 + 5×10 = 80 seconds — vs. hanging until timeout (1820 s).
+import socket as _socket
+
+from requests.adapters import HTTPAdapter as _HTTPAdapter
+
+
+class _TCPKeepaliveAdapter(_HTTPAdapter):
+    """HTTPAdapter that enables TCP keepalive on every socket it creates."""
+
+    # Socket options for Linux (k8s pods).  TCP_KEEPIDLE / TCP_KEEPINTVL /
+    # TCP_KEEPCNT are Linux-specific; hasattr guards make this safe on other OSes.
+    _KEEPALIVE_OPTS = [
+        (_socket.SOL_SOCKET, _socket.SO_KEEPALIVE, 1),
+        *([(_socket.IPPROTO_TCP, _socket.TCP_KEEPIDLE, 30)]
+          if hasattr(_socket, "TCP_KEEPIDLE") else []),
+        *([(_socket.IPPROTO_TCP, _socket.TCP_KEEPINTVL, 10)]
+          if hasattr(_socket, "TCP_KEEPINTVL") else []),
+        *([(_socket.IPPROTO_TCP, _socket.TCP_KEEPCNT, 5)]
+          if hasattr(_socket, "TCP_KEEPCNT") else []),
+    ]
+
+    def init_poolmanager(self, *args, **kwargs):
+        kwargs["socket_options"] = self._KEEPALIVE_OPTS
+        super().init_poolmanager(*args, **kwargs)
+
+    def proxy_manager_for(self, proxy, **proxy_kwargs):
+        proxy_kwargs["socket_options"] = self._KEEPALIVE_OPTS
+        return super().proxy_manager_for(proxy, **proxy_kwargs)
+
+
 _thread_local = threading.local()
 
 
@@ -43,10 +84,17 @@ def _get_session() -> requests.Session:
     ``Connection: close`` instructs both urllib3 and the remote ALB to
     close the socket after each response, preventing stale-connection
     errors on subsequent requests.
+
+    ``_TCPKeepaliveAdapter`` enables OS-level TCP keepalive probes so that
+    silently-dropped connections (ALB idle timeout + k8s NAT absorbing RST)
+    are detected within ~80 s instead of hanging until the request timeout.
     """
     if not hasattr(_thread_local, "session"):
         session = requests.Session()
         session.headers.update({"Connection": "close"})
+        adapter = _TCPKeepaliveAdapter()
+        session.mount("http://", adapter)
+        session.mount("https://", adapter)
         _thread_local.session = session
     return _thread_local.session
 

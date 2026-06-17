@@ -122,7 +122,13 @@ async def stream_journey_events(
 
         yield "data: [DONE]\n\n"
 
-    return StreamingResponse(event_stream(), media_type="text/event-stream")
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "X-Accel-Buffering": "no",  # Tells nginx to flush SSE bytes immediately
+        },
+    )
 
 
 def _format_event(event: dict, tenant_id: str) -> str:

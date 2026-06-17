@@ -347,40 +347,7 @@ async def resolve_and_execute_step(
 
         context.metadata["_signal_tool_result"] = _signal_tool_result
 
-        # ── Background heartbeat while agent HTTP call is in flight ───────────
-        # The agent call inside execute() blocks the asyncio event loop on a
-        # thread (run_in_executor). Without continuous heartbeats, Temporal fires
-        # TIMEOUT_TYPE_HEARTBEAT after 15 min and retries the activity — causing
-        # the agent (e.g. CodeBuilder) to run a second time unnecessarily.
-        # This coroutine sends a heartbeat every 30 s so Temporal always sees a
-        # live worker. If the thread is genuinely stuck, heartbeats stop and
-        # Temporal retries correctly with full retry-after visibility.
-        _heartbeat_stop = asyncio.Event()
-
-        async def _background_heartbeat() -> None:
-            elapsed = 0
-            while not _heartbeat_stop.is_set():
-                try:
-                    await asyncio.wait_for(
-                        asyncio.shield(_heartbeat_stop.wait()), timeout=30
-                    )
-                except asyncio.TimeoutError:
-                    elapsed += 30
-                    activity.heartbeat(
-                        f"🚀 {step.name}: Calling agent API ({elapsed}s elapsed)"
-                    )
-
-        _heartbeat_task = asyncio.create_task(_background_heartbeat())
-        try:
-            result = await step_activity.execute(context)
-        finally:
-            _heartbeat_stop.set()
-            _heartbeat_task.cancel()
-            try:
-                await _heartbeat_task
-            except asyncio.CancelledError:
-                pass
-        # ── End background heartbeat ──────────────────────────────────────────
+        result = await step_activity.execute(context)
 
         # ── Translate application-level failures into Temporal signals ────────
         # ExecuteStepActivity.execute() never raises — it always returns a
