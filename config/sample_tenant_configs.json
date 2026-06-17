@@ -5,7 +5,7 @@
     "litellm_proxy_url": "https://dev01.riai-le.accenture.com/litellm",
     "litellm_api_key": "sk-$lQNxQ2Mnf(s*{]kW5kAX2s0+{uZXd&>",
     "llm_cache_config": {
-      "semantic_cache_embedding_model": "cohere.embed-multilingual-v3",
+      "semantic_cache_embedding_model": "azure-openai-text-embedding-3-large",
       "LLM_CACHE_ENABLED": true,
       "LLM_SEMANTIC_CACHE_ENABLED": true,
       "LLM_SEMANTIC_CACHE_INDEX": "llmcache",
@@ -17,7 +17,11 @@
       "REDIS_URL": "redis://localhost:6379/0",
       "LLM_CACHE_KEY_PREFIX": "ih:llm-cache:v1",
       "LLM_SEMANTIC_EMBEDDING_DIMS": 0,
-      "LLM_SEMANTIC_EMBEDDING_MAX_CHARS": 2048
+      "LLM_SEMANTIC_EMBEDDING_MAX_CHARS": 2048,
+      "LLM_SEMANTIC_RERANK_ENABLED": true,
+      "LLM_SEMANTIC_RERANK_MODEL": "gpt-5-mini",
+      "LLM_SEMANTIC_RERANK_TOP_K": 3,
+      "LLM_SEMANTIC_RERANK_TIMEOUT_SECONDS": 10
     },
     "mcp_server_urls": [
       "0c5efad106e7e912ae179d0e91315d39",
