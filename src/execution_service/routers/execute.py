@@ -327,10 +327,16 @@ async def execute_journey_stream(
                     exec_workflow_id, run_id=exec_run_id
                 )
                 new_events = events[seen_events:]
-                for event in new_events:
-                    sse_str = _format_event(event, tenant_id)
-                    yield sse_str
-                seen_events = len(events)
+                if new_events:
+                    for event in new_events:
+                        sse_str = _format_event(event, tenant_id)
+                        yield sse_str
+                    seen_events = len(events)
+                else:
+                    # SSE comment — invisible to browsers/Canvas, but sends bytes
+                    # through nginx so the proxy never treats this as an idle
+                    # connection and resets it mid-journey.
+                    yield ": keepalive\n\n"
 
                 status = await client.query_execution_status(
                     exec_workflow_id, run_id=exec_run_id
