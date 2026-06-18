@@ -4,6 +4,8 @@ Handles configuration of adaptive agents for A2A integration.
 Transforms simplified user input into complete A2A AgentCard following the A2A Protocol specification.
 """
 
+import base64
+import json
 import logging
 import os
 import re
@@ -339,6 +341,17 @@ When given a request, analyze the context, ask clarifying questions if needed, a
     }
 
 
+def _user_id_from_token(token: str) -> str:
+    """Extract the sub claim from a JWT without verifying the signature."""
+    try:
+        payload_b64 = token.split(".")[1]
+        payload_b64 += "=" * (-len(payload_b64) % 4)
+        payload = json.loads(base64.urlsafe_b64decode(payload_b64))
+        return payload.get("sub") or payload.get("user_id") or ""
+    except Exception:
+        return ""
+
+
 async def create_adaptive_agent_via_asl(
     agent_card: dict[str, Any],
     access_token: str,
@@ -346,28 +359,29 @@ async def create_adaptive_agent_via_asl(
 ) -> dict[str, Any]:
     """
     Call the Adaptive Agent Server (ASL) to create an agent from the AgentCard.
-    
+
     Args:
         agent_card: The generated agent card configuration
         access_token: Bearer token for authentication
         overwrite: Whether to overwrite existing agent
-        
+
     Returns:
         Response from ASL create endpoint containing agent_id and status
-        
+
     Raises:
         HTTPException: If ASL call fails (re-raised from httpx errors)
     """
     from fastapi import HTTPException
-    
-    asl_url = os.getenv("ASL_URL", "http://localhost:8003")
-    
+
+    asl_url = os.getenv("ASL_URL", "http://localhost:8001")
+    user_id = _user_id_from_token(access_token)
+
     try:
         logger.info(
             "[A2A_ADAPTER] Calling ASL create endpoint: %s",
             f"{asl_url}/v1/adaptive-agents/create-from-agentcard",
         )
-        
+
         async with httpx.AsyncClient() as client:
             resp = await client.post(
                 f"{asl_url}/v1/adaptive-agents/create-from-agentcard",
@@ -378,12 +392,13 @@ async def create_adaptive_agent_via_asl(
                 json={
                     "agent_card": agent_card,
                     "overwrite": overwrite,
+                    "user_id": user_id,
                 },
-                timeout=30.0,
+                timeout=120.0,
             )
             resp.raise_for_status()
             result = resp.json()
-            
+
             logger.info(
                 "[A2A_ADAPTER] ASL create successful: agent_id=%s",
                 result.get("agent_id", "unknown"),

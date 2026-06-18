@@ -1551,7 +1551,7 @@ class JourneyBuilderService:
                             inner_config = adaptive_config.get("config", {})
                             if inner_config:
                                 logger.info(
-                                    "[ADAPTIVE_AGENT] Inner config keys have been set),
+                                    "[ADAPTIVE_AGENT] Inner config keys have been set)"
                                 )
                     except Exception as e:
                         logger.warning(
