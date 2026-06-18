@@ -3623,5 +3623,177 @@
     "is_active": true,
     "enabled": true,
     "tenant_id": "ihtenant1"
+  },
+  {
+    "agent_id": "aep-ai-assistant-014",
+    "agent_name": "AEP AI Assistant",
+    "display_name": "AEP AI Assistant",
+    "agent_type": "a2a",
+    "provider": "universal_provider",
+    "url": "https://aep-ai-ama.adobe.io/a2a",
+    "protocol_version": "2.0",
+    "agent_card": {
+      "name": "AEP AI Assistant",
+      "description": "Adobe Experience Platform AI Assistant for marketing, data, and content tasks. Supports org/sandbox/dataview context management, AEP platform queries, and Adobe Marketing use cases via A2A JSON-RPC protocol.",
+      "provider": "Adobe",
+      "url": "https://aep-ai-ama.adobe.io/a2a",
+      "version": "1.0.0",
+      "documentationUrl": "https://experience.adobe.com/thunderbird/solutions/exc-dx-agent-ui",
+      "capabilities": {
+        "streaming": false,
+        "pushNotifications": false,
+        "stateTransitionHistory": false
+      },
+      "skills": [
+        {
+          "id": "aep-assistant",
+          "name": "AEP AI Assistant",
+          "description": "Answer questions about Adobe Experience Platform, marketing, data, and content tasks.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text"
+          ],
+          "examples": [
+            "Help me understand my customer segments in AEP",
+            "What data is available in my AEP sandbox?"
+          ]
+        },
+        {
+          "id": "context-management",
+          "name": "Context Management",
+          "description": "Switch and manage AEP organizational context including org, sandbox, and dataview settings using /context commands.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text"
+          ],
+          "examples": [
+            "/context org list",
+            "/context sandbox set production",
+            "/context dataview list"
+          ]
+        },
+        {
+          "id": "aep-data-analytics",
+          "name": "AEP Data & Analytics",
+          "description": "Query and analyse data within Adobe Experience Platform including segments, schemas, datasets, and analytics workspaces.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text"
+          ],
+          "examples": [
+            "List all datasets in my sandbox",
+            "Show me the schema for my customer profile dataset"
+          ]
+        }
+      ],
+      "defaultInputModes": [
+        "text"
+      ],
+      "defaultOutputModes": [
+        "text"
+      ]
+    },
+    "runtime": {
+      "type": "universal_provider",
+      "protocol": "a2a",
+      "a2a_method": "message/send",
+      "http_config": {
+        "base_url": "https://aep-ai-ama.adobe.io/a2a",
+        "http_method": "POST",
+        "headers": {
+          "Content-Type": "application/json",
+          "Accept": "application/json"
+        },
+        "timeout": 60,
+        "auth": {
+          "type": "oauth2_client_credentials",
+          "token_url": "https://ims-na1.adobelogin.com/ims/token/v3",
+          "client_id": "01540ca07c47445cb74c661f5dd60798",
+          "client_secret": "p8e-VDo-LJ8FVZfwit2vj4oNSijmIrywKKLF",
+          "scope": "openid,AdobeID,additional_info.projectedProductContext,read_organizations,aem.frontend.all"
+        }
+      },
+      "input_schema": {
+        "input": {
+          "type": "string",
+          "required": true,
+          "description": "The message or question for the AEP AI Assistant"
+        },
+        "context_id": {
+          "type": "string",
+          "required": false,
+          "description": "Conversation context identifier (contextId) returned from a prior response, used to continue an existing session"
+        },
+        "reset_session": {
+          "type": "boolean",
+          "required": false,
+          "default": false,
+          "description": "Whether to reset session state before processing the request"
+        }
+      },
+      "output_schema": {
+        "context_id": {
+          "type": "string",
+          "description": "Conversation context identifier for session continuity"
+        },
+        "message_id": {
+          "type": "string",
+          "description": "Unique message identifier"
+        },
+        "output": {
+          "type": "string",
+          "description": "The AI assistant's response text"
+        }
+      }
+    },
+    "skills": [
+      {
+        "id": "aep-assistant",
+        "name": "AEP AI Assistant",
+        "description": "Answer questions about Adobe Experience Platform, marketing, data, and content tasks."
+      },
+      {
+        "id": "context-management",
+        "name": "Context Management",
+        "description": "Switch and manage AEP organizational context including org, sandbox, and dataview settings."
+      },
+      {
+        "id": "aep-data-analytics",
+        "name": "AEP Data & Analytics",
+        "description": "Query and analyse data within Adobe Experience Platform including segments, schemas, datasets, and analytics workspaces."
+      }
+    ],
+    "supported_input_modes": [
+      "text"
+    ],
+    "supported_output_modes": [
+      "text"
+    ],
+    "description": "Adobe Experience Platform AI Assistant for marketing, data, and content tasks. Connects via A2A JSON-RPC protocol with OAuth2 client credentials authentication to Adobe IMS. Supports AEP context management (org, sandbox, dataview) and platform queries.",
+    "version": "1.0.0",
+    "tags": [
+      "adobe",
+      "aep",
+      "experience-platform",
+      "marketing",
+      "a2a",
+      "jsonrpc",
+      "data-management",
+      "analytics",
+      "oauth2"
+    ],
+    "metadata": {},
+    "status": "active",
+    "registered_at": "2026-06-18T00:00:00.000000+00:00",
+    "last_executed_at": null,
+    "is_active": true,
+    "enabled": false,
+    "tenant_id": "ihtenant1"
   }
 ]
