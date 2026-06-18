@@ -1,6 +1,7 @@
 """Chat completion endpoints (streaming and non-streaming)."""
 
 import logging
+import re
 import time
 from collections import OrderedDict
 from collections.abc import AsyncIterator
@@ -22,6 +23,50 @@ _journey_builder_service = JourneyBuilderService()
 _llm_cache_service = get_llm_cache_service()
 _semantic_first_prompt_seen: OrderedDict[str, None] = OrderedDict()
 _semantic_first_prompt_seen_max = 10000
+_WORKFLOW_ID_RE = re.compile(
+    r"(?:[\"']?\bworkflow_id\b[\"']?\s*[:=]\s*`?[\"']?)"
+    r"(?P<workflow_id>[A-Za-z][A-Za-z0-9_-]*-[A-Za-z0-9_-]+)",
+    re.I,
+)
+
+
+def _extract_workflow_id(payload: str) -> str | None:
+    match = _WORKFLOW_ID_RE.search(payload or "")
+    if match is None:
+        return None
+    return match.group("workflow_id")
+
+
+def _refresh_cached_payload_workflow_id(
+    payload: str,
+    new_workflow_id: str | None,
+) -> tuple[str, str | None, str | None]:
+    cached_workflow_id = _extract_workflow_id(payload)
+    if not cached_workflow_id or not new_workflow_id:
+        return payload, None, None
+
+    return (
+        payload.replace(cached_workflow_id, new_workflow_id),
+        cached_workflow_id,
+        new_workflow_id,
+    )
+
+
+def _refresh_cached_completion_workflow_id(
+    response: ChatCompletionResponse,
+    new_workflow_id: str | None,
+) -> tuple[ChatCompletionResponse, str | None, str | None]:
+    payload = response.model_dump_json()
+    refreshed_payload, cached_workflow_id, new_workflow_id = (
+        _refresh_cached_payload_workflow_id(payload, new_workflow_id)
+    )
+    if not new_workflow_id:
+        return response, cached_workflow_id, None
+    return (
+        ChatCompletionResponse.model_validate_json(refreshed_payload),
+        cached_workflow_id,
+        new_workflow_id,
+    )
 
 
 def _ms_since(start: float) -> str:
@@ -78,6 +123,12 @@ async def _capture_stream_and_cache(
 
     if chunks:
         payload = "".join(chunks)
+        miss_workflow_id = _extract_workflow_id(payload)
+        logger.info(
+            "[LLM_CACHE][workflow_id][stream] cache_miss tenant=%s workflow_id=%s",
+            tenant_id,
+            miss_workflow_id,
+        )
         if hasattr(_llm_cache_service, "store_semantic_stream"):
             try:
                 _ = await _llm_cache_service.store_semantic_stream(
@@ -139,12 +190,37 @@ async def chat_completions(
                         )
                     )
                     if semantic_response is not None:
+                        cached_payload = semantic_response.model_dump_json()
+                        service_workflow_id = (
+                            await _journey_builder_service.create_cached_hit_workflow_id(
+                                tenant_id=tenant_id,
+                                cached_payload=cached_payload,
+                                previous_workflow_id=_extract_workflow_id(
+                                    cached_payload
+                                ),
+                                subject_token=token_claims.token_str,
+                            )
+                        )
+                        semantic_response, cached_workflow_id, refreshed_workflow_id = (
+                            _refresh_cached_completion_workflow_id(
+                                semantic_response,
+                                service_workflow_id,
+                            )
+                        )
+                        logger.info(
+                            "[LLM_CACHE][workflow_id][completion] cache_hit tenant=%s previous_workflow_id=%s new_workflow_id=%s",
+                            tenant_id,
+                            cached_workflow_id,
+                            refreshed_workflow_id,
+                        )
                         response.headers["X-Cache"] = "HIT"
                         response.headers["X-Cache-Match"] = "semantic"
                         response.headers["X-Cache-Similarity"] = f"{semantic_score:.4f}"
                         response.headers["X-Cache-Hit-Time-Ms"] = _ms_since(
                             request_started
                         )
+                        if refreshed_workflow_id:
+                            response.headers["X-Cache-Workflow-Id"] = refreshed_workflow_id
                         return semantic_response
                 except Exception as exc:
                     logger.warning(
@@ -161,6 +237,13 @@ async def chat_completions(
             subject_token=token_claims.token_str,
             trace_id=trace_id,
         )
+        if semantic_cache_allowed:
+            miss_workflow_id = _extract_workflow_id(completion_response.model_dump_json())
+            logger.info(
+                "[LLM_CACHE][workflow_id][completion] cache_miss tenant=%s workflow_id=%s",
+                tenant_id,
+                miss_workflow_id,
+            )
 
         if semantic_cache_allowed and hasattr(_llm_cache_service, "store_semantic_completion"):
             try:
@@ -238,18 +321,43 @@ async def chat_completions_stream(
                         variant="stream",
                     )
                     if semantic_sse is not None:
+                        service_workflow_id = (
+                            await _journey_builder_service.create_cached_hit_workflow_id(
+                                tenant_id=tenant_id,
+                                cached_payload=semantic_sse,
+                                previous_workflow_id=_extract_workflow_id(
+                                    semantic_sse
+                                ),
+                                subject_token=token_claims.token_str,
+                            )
+                        )
+                        semantic_sse, cached_workflow_id, refreshed_workflow_id = (
+                            _refresh_cached_payload_workflow_id(
+                                semantic_sse,
+                                service_workflow_id,
+                            )
+                        )
+                        logger.info(
+                            "[LLM_CACHE][workflow_id][stream] cache_hit tenant=%s previous_workflow_id=%s new_workflow_id=%s",
+                            tenant_id,
+                            cached_workflow_id,
+                            refreshed_workflow_id,
+                        )
+                        headers = {
+                            "Cache-Control": "no-cache",
+                            "Connection": "keep-alive",
+                            "X-Accel-Buffering": "no",
+                            "X-Cache": "HIT",
+                            "X-Cache-Match": "semantic",
+                            "X-Cache-Similarity": f"{semantic_score:.4f}",
+                            "X-Cache-Hit-Time-Ms": _ms_since(request_started),
+                        }
+                        if refreshed_workflow_id:
+                            headers["X-Cache-Workflow-Id"] = refreshed_workflow_id
                         return StreamingResponse(
                             _yield_cached_sse(semantic_sse),
                             media_type="text/event-stream",
-                            headers={
-                                "Cache-Control": "no-cache",
-                                "Connection": "keep-alive",
-                                "X-Accel-Buffering": "no",
-                                "X-Cache": "HIT",
-                                "X-Cache-Match": "semantic",
-                                "X-Cache-Similarity": f"{semantic_score:.4f}",
-                                "X-Cache-Hit-Time-Ms": _ms_since(request_started),
-                            },
+                            headers=headers,
                         )
                 except Exception as exc:
                     logger.warning(

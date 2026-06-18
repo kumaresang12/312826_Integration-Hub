@@ -459,6 +459,177 @@ class JourneyBuilderService:
                 )
                 self.workflow_repo = None
 
+    async def create_cached_hit_workflow_id(
+        self,
+        tenant_id: str,
+        cached_payload: str,
+        previous_workflow_id: str | None = None,
+        subject_token: str | None = None,
+    ) -> str | None:
+        """Reserve a fresh journey ID for a Redis cache hit via Execution Service."""
+        try:
+            execution_payload = self._extract_cached_payload_field(
+                cached_payload,
+                "execution_payload",
+            )
+            plan = self._extract_cached_payload_field(cached_payload, "plan")
+
+            planning_svc = get_execution_service_client()
+            created = await planning_svc.create_journey(
+                tenant_id=tenant_id,
+                token=subject_token,
+            )
+            new_workflow_id = str(
+                created.get("journey_id") or created.get("workflow_id") or ""
+            ).strip()
+            if not new_workflow_id:
+                logger.warning(
+                    "[LLM_CACHE][workflow_id] cache_hit create_journey returned no id tenant=%s response=%s",
+                    tenant_id,
+                    created,
+                )
+                return None
+
+            logger.info(
+                "[LLM_CACHE][workflow_id] cache_hit reserved workflow_id tenant=%s previous_workflow_id=%s new_workflow_id=%s",
+                tenant_id,
+                previous_workflow_id,
+                new_workflow_id,
+            )
+
+            if isinstance(execution_payload, dict):
+                patched_execution_payload = self._replace_cached_workflow_id_refs(
+                    execution_payload,
+                    previous_workflow_id,
+                    new_workflow_id,
+                )
+                patched_plan = self._replace_cached_workflow_id_refs(
+                    plan if isinstance(plan, dict) else {},
+                    previous_workflow_id,
+                    new_workflow_id,
+                )
+                try:
+                    await planning_svc.attach_plan(
+                        tenant_id=tenant_id,
+                        journey_id=new_workflow_id,
+                        plan_data={
+                            "plan": (
+                                patched_plan if isinstance(patched_plan, dict) else {}
+                            ),
+                            "execution_payload": patched_execution_payload,
+                        },
+                        token=subject_token,
+                    )
+                    logger.info(
+                        "[LLM_CACHE][workflow_id] cache_hit attached cached payload tenant=%s workflow_id=%s",
+                        tenant_id,
+                        new_workflow_id,
+                    )
+                except Exception as attach_exc:
+                    logger.warning(
+                        "[LLM_CACHE][workflow_id] cache_hit payload attach failed tenant=%s workflow_id=%s error=%s",
+                        tenant_id,
+                        new_workflow_id,
+                        attach_exc,
+                    )
+
+            return new_workflow_id
+        except Exception as exc:
+            logger.warning(
+                "[LLM_CACHE][workflow_id] cache_hit workflow id reservation failed tenant=%s previous_workflow_id=%s error=%s",
+                tenant_id,
+                previous_workflow_id,
+                exc,
+            )
+            return None
+
+    @classmethod
+    def _extract_cached_payload_field(cls, cached_payload: str, field_name: str):
+        for item in cls._iter_cached_payload_json(cached_payload):
+            found = cls._find_field_recursive(item, field_name)
+            if found is not None:
+                return found
+
+        if field_name != "execution_payload":
+            return None
+
+        match = re.search(
+            r"EXECUTION_PAYLOAD[\s\S]*?```json\s*([\s\S]*?)```",
+            cached_payload or "",
+            re.I,
+        )
+        if not match:
+            return None
+        try:
+            parsed = json.loads(match.group(1).strip())
+        except Exception:
+            return None
+        return parsed if isinstance(parsed, dict) else None
+
+    @staticmethod
+    def _iter_cached_payload_json(cached_payload: str):
+        try:
+            yield json.loads(cached_payload)
+        except Exception:
+            pass
+
+        for raw_line in (cached_payload or "").splitlines():
+            line = raw_line.strip()
+            if not line.startswith("data:"):
+                continue
+            data = line[5:].strip()
+            if not data or data == "[DONE]":
+                continue
+            try:
+                yield json.loads(data)
+            except Exception:
+                continue
+
+    @classmethod
+    def _find_field_recursive(cls, value, field_name: str):
+        if isinstance(value, dict):
+            if field_name in value:
+                return value[field_name]
+            for child in value.values():
+                found = cls._find_field_recursive(child, field_name)
+                if found is not None:
+                    return found
+        elif isinstance(value, list):
+            for child in value:
+                found = cls._find_field_recursive(child, field_name)
+                if found is not None:
+                    return found
+        return None
+
+    @classmethod
+    def _replace_cached_workflow_id_refs(
+        cls,
+        value,
+        previous_workflow_id: str | None,
+        new_workflow_id: str,
+    ):
+        if isinstance(value, dict):
+            return {
+                key: cls._replace_cached_workflow_id_refs(
+                    child,
+                    previous_workflow_id,
+                    new_workflow_id,
+                )
+                for key, child in value.items()
+            }
+        if isinstance(value, list):
+            return [
+                cls._replace_cached_workflow_id_refs(
+                    child,
+                    previous_workflow_id,
+                    new_workflow_id,
+                )
+                for child in value
+            ]
+        if isinstance(value, str) and previous_workflow_id:
+            return value.replace(previous_workflow_id, new_workflow_id)
+        return value
+
     def _conversation_has_context_form(self, messages: list) -> bool:
         """Check if the most recent journey-builder assistant message has a context form.
 
