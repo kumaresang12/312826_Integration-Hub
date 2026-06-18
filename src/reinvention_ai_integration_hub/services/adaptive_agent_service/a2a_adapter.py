@@ -125,11 +125,57 @@ def validate_agent_card(agent_card: dict[str, Any]) -> tuple[bool, list[str]]:
     return len(errors) == 0, errors
 
 
-def configure_adaptive_agent(config: dict[str, Any] | None) -> dict[str, Any]:
+def _fill_llm_secrets(tenant_config: Any | None) -> dict[str, str]:
+    """Build LLM runtime secrets that point the adaptive agent at IH's LiteLLM proxy.
+
+    The generated agent code reads three env vars at startup:
+      - LLM_MODEL    — "openai/<alias>" format required when calling LiteLLM proxy
+                       via the OpenAI-compatible API (e.g. "openai/bedrock-claude-sonnet-4-6")
+      - LLM_API_BASE — OpenAI-compatible base URL; points at IH's proxy
+      - LLM_API_KEY  — Bearer key for the proxy (may be empty/None)
+
+    By reusing IH's own LiteLLM proxy the adaptive agent piggybacks on the same
+    model routing, auth, and rate-limiting that IH uses for its own completions —
+    no separate provider credentials are needed inside the agent's K8s Secret.
+    """
+    proxy_url: str = (
+        getattr(tenant_config, "litellm_proxy_url", None)
+        or os.getenv("LITELLM_PROXY_URL", "")
+    )
+    api_key: str = (
+        getattr(tenant_config, "litellm_api_key", None)
+        or os.getenv("LITELLM_PROXY_API_KEY", "")
+        or ""
+    )
+    # CHAT_MODEL holds the bare alias (e.g. "bedrock-claude-sonnet-4-6").
+    # The adaptive agent calls the proxy via the OpenAI-compatible API, so
+    # the "openai/" prefix is always required.
+    _chat_model = os.getenv("CHAT_MODEL", "bedrock-claude-sonnet-4-6")
+    model: str = _chat_model if _chat_model.startswith("openai/") else f"openai/{_chat_model}"
+
+    secrets: dict[str, str] = {"LLM_MODEL": model, "LLM_API_BASE": proxy_url}
+    if api_key:
+        secrets["LLM_API_KEY"] = api_key
+
+    logger.info(
+        "[A2A_ADAPTER] Filled LLM secrets from IH LiteLLM proxy — model=%s api_base=%s key_set=%s",
+        model,
+        proxy_url,
+        bool(api_key),
+    )
+    # TODO: remove before merging — debug only
+    logger.info("[A2A_ADAPTER] DEBUG secrets: %s", secrets)
+    return secrets
+
+
+def configure_adaptive_agent(
+    config: dict[str, Any] | None,
+    tenant_config: Any | None = None,
+) -> dict[str, Any]:
     """
     Configure an adaptive agent from user input.
     Transforms simplified user input into a complete A2A AgentCard.
-    
+
     Args:
         config: Configuration dictionary containing agent details
             Expected structure: {
@@ -144,7 +190,9 @@ def configure_adaptive_agent(config: dict[str, Any] | None) -> dict[str, Any]:
                     }]
                 }
             }
-        
+        tenant_config: Optional TenantConfig — used to source LiteLLM proxy
+            credentials when runtime_secrets are absent from the config.
+
     Returns:
         dict: Result containing status, agent_card, and validation info
     """
@@ -271,12 +319,15 @@ When given a request, analyze the context, ask clarifying questions if needed, a
     )
     
     # Log credential keys provided (without revealing values)
-    runtime_secrets = agent_config.get("runtime_secrets", {})
+    runtime_secrets = agent_config.get("runtime_secrets") or {}
     if runtime_secrets:
-        secret_keys = list(runtime_secrets.keys())
-        logger.info("[A2A_ADAPTER] Runtime secrets provided: %s", secret_keys)
+        logger.info("[A2A_ADAPTER] Runtime secrets provided: %s", list(runtime_secrets.keys()))
     else:
-        logger.warning("[A2A_ADAPTER] No runtime secrets provided - agent may not be runnable")
+        logger.warning("[A2A_ADAPTER] No runtime secrets provided — filling from IH LiteLLM proxy config")
+        runtime_secrets = _fill_llm_secrets(tenant_config)
+
+    # Inject resolved secrets back so agent_card carries them forward
+    agent_card["runtime_secrets"] = runtime_secrets
     
     return {
         "status": "success",

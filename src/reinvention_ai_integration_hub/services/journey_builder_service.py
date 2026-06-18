@@ -1544,9 +1544,15 @@ class JourneyBuilderService:
                             json_str = last_user_msg[json_start:]
                             adaptive_config = json_module.loads(json_str)
                             logger.info(
-                                "[ADAPTIVE_AGENT] Parsed adaptive agent config: %s keys",
+                                "[ADAPTIVE_AGENT] Parsed adaptive agent config: %s keys — %s",
                                 len(adaptive_config) if adaptive_config else 0,
+                                list(adaptive_config.keys()) if adaptive_config else [],
                             )
+                            inner_config = adaptive_config.get("config", {})
+                            if inner_config:
+                                logger.info(
+                                    "[ADAPTIVE_AGENT] Inner config keys have been set),
+                                )
                     except Exception as e:
                         logger.warning(
                             "[ADAPTIVE_AGENT] Failed to parse adaptive agent config: %s", e
@@ -1555,7 +1561,7 @@ class JourneyBuilderService:
                     
                     if adaptive_config:
                         # Step 1: Transform config to AgentCard format using a2a_adapter
-                        result = configure_adaptive_agent(adaptive_config)
+                        result = configure_adaptive_agent(adaptive_config, tenant_config=tenant_config)
                         
                         response_msg = result.get("message", "Configuration processed.")
                         asl_response = None
