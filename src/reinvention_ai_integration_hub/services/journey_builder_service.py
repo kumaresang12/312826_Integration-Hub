@@ -468,6 +468,10 @@ class JourneyBuilderService:
         "question" key).  This is used to detect when a user in ask-mode is
         actually answering a context-form question from a prior agent turn.
         """
+        return self._extract_last_context_form(messages) is not None
+
+    def _extract_last_context_form(self, messages: list) -> str | None:
+        """Return the raw ```json ... ``` block of the last context form, or None."""
         import re as _re
 
         for msg in reversed(messages):
@@ -486,10 +490,10 @@ class JourneyBuilderService:
             if not _re.search(r"```\s*json", content, _re.IGNORECASE):
                 continue
             # Found a journey-builder response — check for context form
-            for raw in _re.findall(
+            for match in _re.finditer(
                 r"```\s*json\s*\n?([\s\S]*?)```", content, _re.IGNORECASE
             ):
-                raw = raw.strip()
+                raw = match.group(1).strip()
                 try:
                     parsed = json.loads(raw)
                 except Exception:
@@ -499,9 +503,9 @@ class JourneyBuilderService:
                     and "question" in parsed
                     and "metadata" not in parsed
                 ):
-                    return True
-            return False
-        return False
+                    return match.group(0)
+            return None
+        return None
 
     def _inject_passthrough_prompt(self, request: ChatCompletionRequest) -> None:
         """Inject MCP passthrough system prompt into the request messages"""
@@ -3841,6 +3845,25 @@ class JourneyBuilderService:
                         yield "data: [DONE]\n\n"
                         return
 
+                # ── Context-gathering modification flag ──────────────────────────
+                # When the workflow is still THINKING (context gathering active)
+                # and the user modifies the plan, we must update the plan (agent
+                # matching + PATCH) but stay in THINKING so context gathering
+                # continues.  This flag signals the post-stream logic to take the
+                # DRAFT path instead of FINAL/REVISED.
+                _context_gather_modify = (
+                    _unified_routing is not None
+                    and _unified_routing.is_modify
+                    and _approval_wf_state == WorkflowState.THINKING
+                    and self._conversation_has_context_form(request.messages)
+                )
+                if _context_gather_modify:
+                    logger.info(
+                        "[PLANNING] Workflow %s — modify during THINKING with "
+                        "active context form, will stay THINKING after plan update",
+                        _approval_wf_id,
+                    )
+
                 # ── Guard: PLAN_READY + unrecognised message ────────────────────────
                 # If the unified routing classified the intent as a planning action
                 # (approve, modify, review) and the approval gate already handled it,
@@ -4986,6 +5009,33 @@ class JourneyBuilderService:
                         request.model,
                     )
 
+                # ── Context-gather modify: instruct LLM to continue questions ──
+                # When the user modifies the plan during context gathering, the
+                # LLM tends to just acknowledge the change without continuing to
+                # ask questions.  Inject a system message reminding it to re-ask
+                # the current context question after making the modification.
+                if _context_gather_modify:
+                    request.messages.append(
+                        ChatMessage(
+                            role="system",
+                            content=(
+                                "The user is modifying the plan during context gathering. "
+                                "If the user's request is ambiguous or references something "
+                                "that does not exist (e.g. a phase number that is out of "
+                                "range), you MUST ask the user for clarification instead of "
+                                "assuming intent. Do NOT make assumptions about what the "
+                                "user meant — ask them to confirm. "
+                                "If the request is clear, acknowledge the change and emit "
+                                "the updated EXECUTION_PAYLOAD. "
+                                "In either case, you MUST continue by re-asking the "
+                                "same context-gathering question (the ```json block with "
+                                "\"question\" key) that the user has not yet answered. "
+                                "Do NOT stop after acknowledging the modification or "
+                                "asking for clarification."
+                            ),
+                        )
+                    )
+
                 # Stream LLM response through StreamResponseBuilder.
                 # Re-planning (inline plan modification) disables MCP tools: the LLM
                 # only needs the existing plan in conversation context to revise JSON.
@@ -5527,7 +5577,7 @@ class JourneyBuilderService:
                     or _plan_steps_current
                 ):
                     if _plan_steps_current and (
-                        _has_context_form or _is_presynth_rescue
+                        _has_context_form or _is_presynth_rescue or _context_gather_modify
                     ):
                         # ── DRAFT: first time a plan has been generated ───────────
                         # No existing plan on workflow → this is the initial draft.
@@ -5610,6 +5660,29 @@ class JourneyBuilderService:
                         _eval_phase = EvaluationPhase.INDICATIVE
                         _eval_pending = True
                         _eval_with_context = _full_content
+                        # ── Re-emit context form if LLM didn't ───────────────
+                        # When modifying during context gathering, the LLM may
+                        # only acknowledge + emit the updated plan without
+                        # re-asking the context question.  Re-emit the last
+                        # known context form so the frontend includes it in the
+                        # next turn's messages (otherwise phase detection falls
+                        # to INDICATIVE_JOURNEY and triggers a new plan).
+                        if _context_gather_modify and not _has_context_form:
+                            _last_form = self._extract_last_context_form(
+                                request.messages
+                            )
+                            if _last_form:
+                                yield _response_builder.format_sse_event(
+                                    {
+                                        "type": "content",
+                                        "content": "\n\nNow, let's continue with context gathering:\n\n" + _last_form + "\n",
+                                    }
+                                )
+                                logger.info(
+                                    "[PLANNING] Workflow %s — re-emitted last context "
+                                    "form after modify (LLM did not re-ask)",
+                                    wf.id,
+                                )
                         yield _emitter.thinking_in_progress()
 
                     elif _plan_steps_current:
