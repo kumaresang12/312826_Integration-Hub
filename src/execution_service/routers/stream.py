@@ -94,7 +94,8 @@ async def stream_journey_events(
                     for event in new_events:
                         event_name = event.get("type", "unknown")
                         event_status = event.get("eventStatus") or event.get("status", "")
-                        step_id = event.get("step_id") or (event.get("data") or {}).get("step_id", "")
+                        step_obj = event.get("step") or {}
+                        step_id = step_obj.get("step_id") or step_obj.get("step_number") or event.get("step_id", "")
                         logger.info(
                             "[GET][SSE-EMIT] journey=%s step=%s | event=%s status=%s | seq=%d",
                             journey_id, step_id, event_name, event_status, seen_events + 1,
