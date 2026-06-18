@@ -330,6 +330,14 @@ async def execute_journey_stream(
                 if new_events:
                     for event in new_events:
                         sse_str = _format_event(event, tenant_id)
+                        # Log every event emission so we can confirm IH is sending
+                        event_name = event.get("type", "unknown")
+                        event_status = event.get("eventStatus") or event.get("status", "")
+                        step_id = event.get("step_id") or (event.get("data") or {}).get("step_id", "")
+                        logger.info(
+                            "[POST][SSE-EMIT] journey=%s step=%s | event=%s status=%s | seq=%d",
+                            journey_id, step_id, event_name, event_status, seen_events + 1,
+                        )
                         yield sse_str
                     seen_events = len(events)
                 else:
@@ -342,8 +350,17 @@ async def execute_journey_stream(
                     exec_workflow_id, run_id=exec_run_id
                 )
                 current_status = status.get("status", "running")
+                logger.debug(
+                    "[POST][SSE-POLL] journey=%s | wf_status=%s events_seen=%d",
+                    journey_id, current_status, seen_events,
+                )
 
                 if current_status in terminal_states:
+                    logger.info(
+                        "[POST][SSE-TERMINAL] journey=%s | status=%s | completed=%s failed=%s skipped=%s | closing stream",
+                        journey_id, current_status,
+                        status.get("steps_completed"), status.get("steps_failed"), status.get("steps_skipped"),
+                    )
                     # Final poll to catch any remaining events
                     final_events = await client.query_execution_events(
                         exec_workflow_id, run_id=exec_run_id
@@ -453,9 +470,16 @@ async def execute_journey_stream(
                     except Exception as e:
                         logger.warning(f"Failed to finalize journey {journey_id}: {e}")
                     break
+        except asyncio.CancelledError:
+            # Client disconnected (nginx dropped the connection, browser tab closed, etc.)
+            logger.warning(
+                "[POST][SSE-CANCELLED] journey=%s | stream cancelled by client/proxy | events_seen=%d",
+                journey_id, seen_events,
+            )
+            raise  # Must re-raise so asyncio can clean up the task
         except Exception as poll_err:
             logger.error(
-                "SSE event_stream error for journey %s (exec_wf=%s): %s",
+                "[POST][SSE-ERROR] journey=%s exec_wf=%s | error=%s",
                 journey_id,
                 exec_workflow_id,
                 poll_err,
