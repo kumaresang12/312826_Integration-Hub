@@ -779,9 +779,9 @@ REVIEW GATE — MANDATORY BEFORE EXECUTION
 2. Ask this EXACT question (word-for-word — backend detects keywords):
   **"Your plan has been approved! To confirm, would you like to:**
 
-  **1. Review step by step - Walk through each step in detail before execution**
-  **2. Execute the plan - start running all steps**
-  **3. Make amendments - Adjust any steps in the journey**
+  ** • Review step by step - Walk through each step in detail before execution**
+  ** • Execute the plan - start running all steps**
+  ** • Make amendments - Adjust any steps in the journey**
 
   **Please let me know how you'd like to proceed."**
    Do NOT paraphrase. Do NOT say "Shall we proceed?" or any variation.
