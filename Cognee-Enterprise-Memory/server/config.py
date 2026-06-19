@@ -8,6 +8,8 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 
+from .metrics import DEFAULT_CHUNK_TYPES, DEFAULT_DOCUMENT_TYPES
+
 try:
     from dotenv import load_dotenv  # type: ignore
     load_dotenv()
@@ -22,12 +24,40 @@ def _int(name: str, default: int) -> int:
         return default
 
 
+def _float(name: str, default: float) -> float:
+    try:
+        return float(os.getenv(name, str(default)))
+    except ValueError:
+        return default
+
+
+def _floats(name: str, default: tuple[float, ...]) -> tuple[float, ...]:
+    """Parse a comma-separated env var into a tuple of floats."""
+    raw = os.getenv(name)
+    if not raw:
+        return default
+    try:
+        parts = tuple(float(p.strip()) for p in raw.split(",") if p.strip())
+    except ValueError:
+        return default
+    return parts or default
+
+
 def _csv(name: str, default: tuple[str, ...]) -> tuple[str, ...]:
     """Parse a comma-separated env var into a tuple (frozen-dataclass safe)."""
     raw = os.getenv(name)
     if not raw:
         return default
     parts = tuple(p.strip().lower() for p in raw.split(",") if p.strip())
+    return parts or default
+
+
+def _frozenset(name: str, default: frozenset[str]) -> frozenset[str]:
+    """Parse a comma-separated env var into a lowercased frozenset."""
+    raw = os.getenv(name)
+    if not raw:
+        return default
+    parts = frozenset(p.strip().lower() for p in raw.split(",") if p.strip())
     return parts or default
 
 
@@ -86,6 +116,13 @@ class Settings:
     upstream_code_fix_plan_path: str = os.getenv(
         "COGNEE_UPSTREAM_CODE_FIX_PLAN_PATH", "/api/v1/code/fix-plan"
     )
+    # SDK-free semantic near-duplicate endpoint: the upstream wrapper embeds +
+    # clusters a dataset's chunks server-side and returns only the clusters (no
+    # embeddings on the wire). Mounted upstream by run_upstream_cognee.py;
+    # absent on older upstreams (detector degrades to a no-op).
+    upstream_chunks_duplicates_path: str = os.getenv(
+        "COGNEE_UPSTREAM_CHUNKS_DUPLICATES_PATH", "/api/v1/chunks/duplicates"
+    )
 
     # Upstream multipart / payload field names
     add_file_field: str = os.getenv("COGNEE_UPSTREAM_ADD_FILE_FIELD", "data")
@@ -137,6 +174,138 @@ class Settings:
     code_write_batch_size: int = _int("EM_CODE_WRITE_BATCH_SIZE", 500)
     code_clone_root: str = os.getenv("EM_CODE_CLONE_ROOT", "")
     code_github_token: str = os.getenv("EM_CODE_GITHUB_TOKEN", "")
+
+    # ── Per-collection metrics (server/routers/metrics.py) ───────────
+    # All metrics are derived on-read from data we already have (the
+    # upstream knowledge graph + local collection timestamps); nothing is
+    # persisted and no external tooling is required. Tunables below let an
+    # operator calibrate the heuristics to their corpus without code edits.
+    #
+    # Freshness buckets a collection by the age (in days) of its last
+    # successful graph build: fresh <= FRESH_DAYS < aging <= AGING_DAYS < stale.
+    metrics_fresh_days: int = _int("EM_METRICS_FRESH_DAYS", 30)
+    metrics_aging_days: int = _int("EM_METRICS_AGING_DAYS", 90)
+    # Quality-index target baselines: the per-document / per-entity ratios
+    # at which each quality sub-score saturates to 1.0. Tune to your corpus.
+    #   chunks_per_doc   (C*) — extraction completeness
+    #   edges_per_entity (K*) — graph connectivity
+    #   entities_per_doc (E*) — entity richness
+    metrics_target_chunks_per_doc: float = _float("EM_METRICS_TARGET_CHUNKS_PER_DOC", 5.0)
+    metrics_target_edges_per_entity: float = _float("EM_METRICS_TARGET_EDGES_PER_ENTITY", 1.5)
+    metrics_target_entities_per_doc: float = _float("EM_METRICS_TARGET_ENTITIES_PER_DOC", 10.0)
+    # Quality-index weights (extraction, connectivity, richness). Normalised
+    # at use, so they need not sum to 1.
+    metrics_quality_weights: tuple[float, ...] = _floats(
+        "EM_METRICS_QUALITY_WEIGHTS", (0.3, 0.4, 0.3)
+    )
+    # Bound the per-collection graph fan-out when computing metrics in bulk.
+    metrics_max_concurrency: int = _int("EM_METRICS_MAX_CONCURRENCY", 5)
+    # Node ``type`` vocabulary used to classify graph nodes as chunks /
+    # documents (everything else is an entity). Defaults match cognee; a
+    # different memory backend can override these (comma-separated, lower-cased)
+    # so the metrics + duplicate detectors keep working without code changes.
+    metrics_chunk_types: frozenset[str] = _frozenset(
+        "EM_METRICS_CHUNK_TYPES", DEFAULT_CHUNK_TYPES
+    )
+    metrics_document_types: frozenset[str] = _frozenset(
+        "EM_METRICS_DOCUMENT_TYPES", DEFAULT_DOCUMENT_TYPES
+    )
+
+    # ── Alerts module (server/alerts/) ───────────────────────────────
+    # A separate alerts plane (persistence + lifecycle + detectors) layered
+    # on top of EM. Detectors can run on ingestion (after a successful
+    # cognify) and/or on demand via POST /api/v1/alerts/scan; external
+    # detectors (PII scanner, hallucination eval, policy guard) feed alerts
+    # in via POST /api/v1/alerts.
+    alerts_enabled: bool = os.getenv("EM_ALERTS_ENABLED", "true").lower() == "true"
+    # Run the built-in detectors automatically after a successful cognify.
+    alerts_scan_on_cognify: bool = (
+        os.getenv("EM_ALERTS_SCAN_ON_COGNIFY", "true").lower() == "true"
+    )
+    # Stale-content detector: flag a collection whose last successful build is
+    # older than this many days.
+    alerts_stale_days: int = _int("EM_ALERTS_STALE_DAYS", 90)
+    # Default SLAs (seconds) used when an alert doesn't carry its own.
+    alerts_ack_sla_seconds: int = _int("EM_ALERTS_ACK_SLA_SECONDS", 1800)       # 30m
+    alerts_resolve_sla_seconds: int = _int("EM_ALERTS_RESOLVE_SLA_SECONDS", 14400)  # 4h
+
+    # ── PII detector (server/alerts/pii.py) ──────────────────────────
+    # Config-driven PII/PHI scanner. TODAY this is a dependency-free regex/
+    # heuristic scanner over graph node text; the PERMANENT plan is Microsoft
+    # Presidio (scanner="presidio"), which swaps in without touching the
+    # detector — it only depends on the PiiScanner protocol. If "presidio" is
+    # selected but unavailable, we log a warning and fall back to "regex".
+    alerts_pii_enabled: bool = os.getenv("EM_ALERTS_PII_ENABLED", "true").lower() == "true"
+    alerts_pii_scanner: str = os.getenv("EM_ALERTS_PII_SCANNER", "regex").strip().lower()
+    # Active recognizers (comma-separated, lower-cased). Empty/unset = all
+    # built-in recognizers. e.g. EM_ALERTS_PII_ENTITIES=email,us_ssn,credit_card
+    alerts_pii_entities: tuple[str, ...] = _csv("EM_ALERTS_PII_ENTITIES", ())
+
+    # ── Policy detector (server/alerts/policy.py) ────────────────────
+    # Config-driven governance rule engine. TODAY this is a built-in rule
+    # engine over collection metadata + metrics; the PERMANENT plan is an
+    # external governance engine (e.g. OPA / GxP-Policy-Guard) selected via
+    # EM_ALERTS_POLICY_ENGINE=external, which swaps in without touching the
+    # detector. If "external" is selected but unavailable, we log a warning and
+    # fall back to the built-in "rules" engine (mirrors the PII Presidio path).
+    alerts_policy_enabled: bool = os.getenv("EM_ALERTS_POLICY_ENABLED", "true").lower() == "true"
+    alerts_policy_engine: str = os.getenv("EM_ALERTS_POLICY_ENGINE", "rules").strip().lower()
+    # Active rules (comma-separated). Empty/unset = all built-in rules.
+    # Known: restricted_document, banned_filetype, low_trust.
+    alerts_policy_rules: tuple[str, ...] = _csv("EM_ALERTS_POLICY_RULES", ())
+    # restricted_document: document basenames CONTAINING any of these
+    # (case-insensitive substrings) are flagged for governed handling.
+    alerts_policy_restricted_patterns: tuple[str, ...] = _csv(
+        "EM_ALERTS_POLICY_RESTRICTED_PATTERNS", ("confidential", "restricted", "secret"),
+    )
+    # banned_filetype: document extensions (no dot) that must not be ingested.
+    # Empty = rule is a no-op. e.g. EM_ALERTS_POLICY_BANNED_EXTENSIONS=exe,zip,bin
+    alerts_policy_banned_extensions: tuple[str, ...] = _csv(
+        "EM_ALERTS_POLICY_BANNED_EXTENSIONS", (),
+    )
+    # low_trust: flag a built collection whose trust score is below this.
+    # 0 disables the rule (default) to avoid noise.
+    alerts_policy_min_trust: int = _int("EM_ALERTS_POLICY_MIN_TRUST", 0)
+
+    # ── Semantic near-duplicate detector (server/alerts/semdup.py) ───
+    # Cognify-time check: the upstream /api/v1/chunks/duplicates wrapper embeds +
+    # clusters a collection's chunks server-side (only clusters cross the wire)
+    # and flags chunks whose cosine similarity >= threshold — near-duplicate
+    # CONTENT (same or across files) that Cognee's content-hash dedup does NOT
+    # catch. Runs only on a SCOPED scan (e.g. after cognify). Requires the
+    # upstream wrapper; no-op (logged) if it's unavailable.
+    alerts_semdup_enabled: bool = (
+        os.getenv("EM_ALERTS_SEMDUP_ENABLED", "true").lower() == "true"
+    )
+    # Cosine threshold to call two chunks near-duplicates (0..1).
+    alerts_semdup_threshold: float = _float("EM_ALERTS_SEMDUP_THRESHOLD", 0.92)
+    # Ignore chunks shorter than this (headers/boilerplate over-match).
+    alerts_semdup_min_chars: int = _int("EM_ALERTS_SEMDUP_MIN_CHARS", 80)
+    # Safety cap on chunks compared per collection (pairwise cosine is O(n²)).
+    alerts_semdup_max_chunks: int = _int("EM_ALERTS_SEMDUP_MAX_CHUNKS", 2000)
+
+    # ── Pre-cognify ingest guard (server/alerts/ingest_guard.py) ─────
+    # Governance + PII checks run AT FILE UPLOAD (before content is embedded
+    # into the graph/vector store), reusing the same policy + pii engines. The
+    # enforcement ACTION is config-driven (no hard-coded route):
+    #   off | alert | block | block_alert
+    # - governance (banned_filetype / restricted_document): defaults to
+    #   block_alert (reject the upload AND raise an alert).
+    # - pii (raw text of text-like files): defaults to alert (allow + alert).
+    alerts_scan_on_upload: bool = os.getenv("EM_ALERTS_SCAN_ON_UPLOAD", "true").lower() == "true"
+    alerts_upload_policy_action: str = os.getenv(
+        "EM_ALERTS_UPLOAD_POLICY_ACTION", "block_alert"
+    ).strip().lower()
+    alerts_upload_pii_action: str = os.getenv(
+        "EM_ALERTS_UPLOAD_PII_ACTION", "alert"
+    ).strip().lower()
+    # Extensions (no dot) treated as text for upload-time PII scanning. Binary
+    # formats (pdf/docx/…) need text extraction → deferred to the Presidio path.
+    alerts_pii_text_extensions: tuple[str, ...] = _csv(
+        "EM_ALERTS_PII_TEXT_EXTENSIONS",
+        ("txt", "md", "markdown", "csv", "tsv", "json", "log", "text",
+         "yaml", "yml", "xml", "html", "htm", "ini", "rst"),
+    )
 
 
 settings = Settings()

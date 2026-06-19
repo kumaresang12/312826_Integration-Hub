@@ -313,7 +313,18 @@ class MemgraphAdapter(GraphDBInterface):
             ],
         }
         results = await self.query(query, params)
-        return [result["edge_exists"] for result in results]
+        # cognee's retrieve_existing_edges expects the existing edges as
+        # (source_id, target_id, relationship_name) tuples (it indexes edge[0..2]),
+        # not booleans. The MATCH only returns rows for edges that exist.
+        return [
+            (
+                result["from_node"],
+                result["to_node"],
+                result["relationship_name"],
+            )
+            for result in results
+            if result.get("edge_exists")
+        ]
 
     async def add_edge(
         self,

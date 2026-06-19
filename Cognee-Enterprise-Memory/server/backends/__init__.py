@@ -141,6 +141,25 @@ class MemoryBackend(abc.ABC):
         """
         raise BackendError(501, f"{self.name} backend has no code_fix_plan")
 
+    async def get_chunk_duplicates(
+        self,
+        dataset_name: str,
+        *,
+        threshold: float = 0.92,
+        min_chars: int = 0,
+        limit: int = 2000,
+    ) -> dict[str, Any]:
+        """Semantic near-duplicate chunk clusters for a dataset.
+
+        The backend embeds + clusters chunks server-side and returns ONLY the
+        clusters (not embeddings), so this scales to large datasets:
+        ``{'count', 'compared', 'model', 'truncated', 'clusters': [{'max_score',
+        'members': [{id, file_path, chunk_index, text}]}]}``. Powers the
+        semantic near-duplicate detector. Backends without this surface raise
+        501 (the detector then degrades to a no-op).
+        """
+        raise BackendError(501, f"{self.name} backend has no get_chunk_duplicates")
+
     @abc.abstractmethod
     async def get_graph_json(self, dataset_name: str) -> dict[str, Any]:
         """Return ``{'subgraph': {'nodes': [...], 'edges': [...]}}``."""

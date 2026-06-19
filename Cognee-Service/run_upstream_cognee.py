@@ -1241,6 +1241,25 @@ def _mount_code_wrapper_endpoints(app: Any) -> None:
         flush=True,
     )
 
+    # Chunk-export wrapper (SDK-free semantic near-duplicate detection in EM).
+    # Mounted independently so a failure here doesn't disable /api/v1/code/*.
+    try:
+        from upstream_ext.chunks_router import router as _chunks_router
+    except Exception as exc:  # noqa: BLE001
+        print(
+            "[run_upstream_cognee] WARNING: could not mount chunks wrapper "
+            f"endpoints ({type(exc).__name__}: {exc}). /api/v1/chunks/* will "
+            "be unavailable; semantic near-duplicate detection is disabled.",
+            flush=True,
+        )
+    else:
+        app.include_router(_chunks_router)
+        print(
+            "[run_upstream_cognee] mounted chunk near-duplicate wrapper at "
+            "/api/v1/chunks/duplicates (server-side cosine clustering over HTTP)",
+            flush=True,
+        )
+
 
 def _apply_docling_document_loader_patch() -> None:
     """Route *document* formats through Docling; leave everything else on

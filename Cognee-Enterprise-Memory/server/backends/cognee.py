@@ -454,6 +454,39 @@ class CogneeBackend(MemoryBackend):
             )
         return body
 
+    async def get_chunk_duplicates(
+        self,
+        dataset_name: str,
+        *,
+        threshold: float = 0.92,
+        min_chars: int = 0,
+        limit: int = 2000,
+    ) -> dict[str, Any]:
+        """Proxy to the upstream ``/api/v1/chunks/duplicates`` wrapper.
+
+        The wrapper embeds + clusters server-side and returns only the clusters
+        (no vectors), so the payload is small. Re-embedding upstream can be slow
+        for large datasets, so the per-call timeout is disabled. A 404 path
+        (older upstream) surfaces as BackendError(404) → "unavailable".
+        """
+        resp = await self._request(
+            "POST",
+            settings.upstream_chunks_duplicates_path,
+            json_body={
+                "dataset_name": dataset_name,
+                "threshold": threshold,
+                "min_chars": min_chars,
+                "limit": limit,
+            },
+            timeout=None,
+        )
+        if resp.status_code >= 400:
+            raise BackendError(resp.status_code, resp.text)
+        try:
+            return resp.json()
+        except ValueError:
+            return {"dataset": dataset_name, "count": 0, "clusters": []}
+
     async def get_graph_json(self, dataset_name: str) -> dict[str, Any]:
         html = await self.get_graph_html(dataset_name)
         nodes, edges = _extract_graph(html)

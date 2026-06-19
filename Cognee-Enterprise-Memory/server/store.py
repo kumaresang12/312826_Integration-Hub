@@ -193,6 +193,21 @@ def _get_pool() -> asyncpg.Pool:
     return _pool
 
 
+def get_pool() -> asyncpg.Pool:
+    """Public accessor for the shared asyncpg pool.
+
+    Used by sibling modules (e.g. ``server.alerts.store``) that persist into
+    the same Postgres DB + ``em`` schema and want to reuse the one pool
+    created by :func:`init_store` rather than opening their own.
+    """
+    return _get_pool()
+
+
+def get_schema() -> str:
+    """Validated ``em`` schema name (matches the tables created here)."""
+    return _validate_ident(settings.local_db_schema)
+
+
 # \u2500\u2500 Public API (unchanged signatures vs. previous JSON store) \u2500\u2500\u2500\u2500\u2500
 async def list_all() -> list[dict[str, Any]]:
     pool = _get_pool()

@@ -101,6 +101,15 @@ Collections are addressed by their **public id** (`EM-DS-NNNNNN`), returned as `
 | `POST`   | `/api/v1/collections/{id}/search`                     | **knowledge search** over the dataset (proxy to upstream `/search`) |
 | `POST`   | `/api/v1/collections/{id}/impact`                     | **code impact** — reverse-edge traversal over the code graph |
 | `POST`   | `/api/v1/collections/{id}/fix-plan`                   | **fix plan** — impact analysis + one LLM call (graph-evidenced) |
+| `GET`    | `/api/v1/collections/{id}/metrics`                    | **per-collection metrics** — stats, quality index, trust, health, freshness |
+| `GET`    | `/api/v1/metrics`                                      | metrics for **all** collections + aggregate `summary` block |
+| `GET`    | `/api/v1/alerts/summary`                              | **alerts dashboard cards** + by-type/severity/status breakdowns |
+| `GET`    | `/api/v1/alerts`                                       | **list alerts** (filters: type, severity, status, source, collection) |
+| `POST`   | `/api/v1/alerts`                                       | **create / ingest** an alert (detectors + external systems; fingerprint dedup) |
+| `GET`    | `/api/v1/alerts/{uid}`                                | full alert detail (RCA, remediation, SLA, lifecycle) |
+| `POST`   | `/api/v1/alerts/{uid}/acknowledge` · `/resolve` · `/dismiss` · `/assign` | lifecycle transitions |
+| `GET`/`POST` | `/api/v1/alerts/{uid}/activity`                  | activity log (list / add note) |
+| `POST`   | `/api/v1/alerts/scan` · `/seed`                       | run detectors / seed demo data — see **[ALERTS.md](ALERTS.md)** |
 | `GET`    | `/api/v1/_traces?limit=N`                              | recent request/response traces (newest first) |
 | `DELETE` | `/api/v1/_traces`                                      | clear the trace buffer |
 
@@ -149,6 +158,53 @@ A second cognify while one is already `running` returns `409`. If `EM_RUN_IMPROV
 - **`health`** — `active` (succeeded, has entities) · `review` (succeeded, no entities) · `pending` (not yet built) · `failed`.
 
 These are heuristics meant for the UI; replace them with a real signal when one is available.
+
+### Metrics API — per-collection analytics
+
+`GET /api/v1/collections/{id}/metrics` returns a full, **live** metric bundle for one
+collection; `GET /api/v1/metrics` returns the same per-collection objects for every
+collection plus an aggregate `summary` (totals, averages, health & freshness breakdowns)
+for dashboards. Everything is derived on-read from data the stack already has — the
+upstream knowledge graph + the collection's local timestamps — so **nothing is persisted
+and no external services are called**.
+
+Per-collection shape:
+
+```json
+{
+  "id": "EM-DS-123456", "name": "retail_banking_kyc",
+  "health": "active", "trust": 88,
+  "quality_index": { "score": 72.4, "components": { "extraction": 0.9, "connectivity": 0.6, "richness": 0.71 } },
+  "stats": { "documents": 3, "chunks": 42, "entities": 118, "edges": 205, "nodes": 163 },
+  "ratios": { "chunks_per_document": 14.0, "entities_per_document": 39.33, "edges_per_entity": 1.74, "graph_density": 1.26 },
+  "freshness": { "bucket": "fresh", "age_days": 2.1, "last_built_at": "2026-06-16T…" },
+  "build": { "status": "succeeded", "started_at": "…", "finished_at": "…", "duration_seconds": 41.2, "error": null }
+}
+```
+
+Formulas (see `server/metrics.py`):
+
+- **stats** — `documents` = distinct `file_path` across chunk/document nodes; `chunks`/`entities` = node counts by type; `edges`/`nodes` = list lengths.
+- **quality_index** — `100 · (w₁·q_extract + w₂·q_connect + w₃·q_rich)` where `q_extract=min(1, chunks/(docs·C*))`, `q_connect=min(1, edges/(entities·K*))`, `q_rich=min(1, entities/(docs·E*))`. Targets `C*/K*/E*` and weights `w₁,w₂,w₃` are operator-tunable (see below).
+- **trust** — `0` unless cognify `succeeded` with ≥1 doc; else `min(99, 70 + ⌊min(25, 1.5·entities/docs)⌋)` (parity with `/datasets`).
+- **health** — `active`/`review`/`pending`/`failed` (same rules as `/datasets`).
+- **freshness** — collection-level: bucket by age of the **last successful build** — `fresh ≤ FRESH_DAYS < aging ≤ AGING_DAYS < stale`; `unknown` if never cognified.
+
+**Out of scope** (need external tooling / per-document timestamps, not provided here):
+hallucination rate (LLM-judge eval), PII detections (PII scanner at ingest), and
+per-document ingestion throughput. Freshness is therefore collection-level, not per-doc.
+
+Tunables (env, with defaults):
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `EM_METRICS_FRESH_DAYS` | `30` | fresh/aging boundary (days) |
+| `EM_METRICS_AGING_DAYS` | `90` | aging/stale boundary (days) |
+| `EM_METRICS_TARGET_CHUNKS_PER_DOC` | `5.0` | `C*` — extraction saturation |
+| `EM_METRICS_TARGET_EDGES_PER_ENTITY` | `1.5` | `K*` — connectivity saturation |
+| `EM_METRICS_TARGET_ENTITIES_PER_DOC` | `10.0` | `E*` — richness saturation |
+| `EM_METRICS_QUALITY_WEIGHTS` | `0.3,0.4,0.3` | weights (extraction, connectivity, richness); normalised at use |
+| `EM_METRICS_MAX_CONCURRENCY` | `5` | bound on concurrent graph fetches for `/metrics` |
 
 ### Loadgraph response
 
@@ -245,6 +301,57 @@ have run with `run_summaries=true`).
 
 Status mapping: `400` empty target (`/impact` only) · `404` dataset/graph
 not found · `502` LLM/graph fetch failed.
+
+## Alerts & governance
+
+The alerts plane (`server/alerts/`) turns collection signals into a triagable
+inbox: persisted alerts with severity, lifecycle, RCA / remediation / key
+signals, and a per-collection **correlation id** (`em:collection:<name>`) that
+links siblings into "related alerts" at read time. Alerts are persisted in
+Postgres (`em.em_alerts`, same schema as collections), deduped by
+**fingerprint**, and surfaced via `/api/v1/alerts*` and the dashboard cards.
+Full design + ops detail lives in **[ALERTS.md](ALERTS.md)**.
+
+### Two-phase detection
+
+Signals fire at the **earliest** point they can be known — governance and PII
+don't need the graph, so they run **at upload**, before content is chunked,
+embedded and made retrievable:
+
+| Phase | When | Module | Signals |
+|---|---|---|---|
+| **Ingest guard** | file **upload** | `alerts/ingest_guard.py` | `policy` (banned filetype / restricted filename) · `pii_flag` (raw text of text-like files) |
+| **Detectors** | after **cognify** / on `/scan` | `alerts/detectors.py` | `stale_content` · `duplicate` (intra-doc, entity, cross-collection) · `pii_flag` (graph text) · `policy` (metrics + node metadata) |
+
+Upload-phase enforcement is **config-driven** (no hard-coded route):
+`off | alert | block | block_alert` per family — so a banned filetype can be
+rejected at the door while PII is allowed-but-flagged, purely from `.env`.
+
+### Pluggable, single-source engines
+
+`pii_flag` and `policy` are backed by swappable engines that are the **single
+source of truth** for both their core logic *and* how a finding renders as an
+alert — the upload guard and the cognify detector are thin adapters that call
+the same `build_alert(..., scope="upload"|"cognify")`:
+
+| Family | Engine module | Today | Drop-in later (via env) |
+|---|---|---|---|
+| **PII** | `alerts/pii.py` | regex/heuristic scanner (email, SSN, credit card w/ Luhn, phone, IP, AWS key) | Presidio — `EM_ALERTS_PII_SCANNER` |
+| **Policy** | `alerts/policy.py` | built-in rule engine (`restricted_document`, `banned_filetype`, `low_trust`) | external governance (e.g. OPA) — `EM_ALERTS_POLICY_ENGINE` |
+
+`stale_content` and `duplicate` are self-contained (deterministic over the
+metrics + graph JSON, no external dependency on the roadmap). All detectors
+no-op when their feature flag is off, and one failing detector never breaks the
+scan. See `.env.example` for every `EM_ALERTS_*` / `EM_METRICS_*` key; key flags:
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `EM_ALERTS_ENABLED` | `true` | master switch for the alerts plane |
+| `EM_ALERTS_SCAN_ON_UPLOAD` | `true` | run the ingest guard at file upload |
+| `EM_ALERTS_UPLOAD_POLICY_ACTION` | `block_alert` | upload policy enforcement (`off`/`alert`/`block`/`block_alert`) |
+| `EM_ALERTS_UPLOAD_PII_ACTION` | `alert` | upload PII enforcement |
+| `EM_ALERTS_PII_ENABLED` / `EM_ALERTS_PII_SCANNER` | `true` / `regex` | PII detector + scanner backend |
+| `EM_ALERTS_POLICY_ENABLED` / `EM_ALERTS_POLICY_ENGINE` | `true` / `rules` | policy detector + engine backend |
 
 ## How upstream auth works
 

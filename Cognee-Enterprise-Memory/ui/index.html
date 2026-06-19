@@ -148,6 +148,181 @@
     /* ════════════════════════════════════════════════
        Datasets view (tile grid overview)
        ════════════════════════════════════════════════ */
+    /* ════════════════════════════════════════════════
+       Dashboard view (metrics overview)
+       ════════════════════════════════════════════════ */
+    #view-dashboard {
+      flex-direction: column;
+      overflow: auto;
+      padding: 18px 20px;
+      background: var(--bg);
+      gap: 16px;
+    }
+    .dash-header {
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .dash-kpis {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 12px;
+    }
+    .dash-kpi {
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 12px; padding: 14px 16px;
+    }
+    .dash-kpi .label {
+      color: var(--muted); font-size: 11px; letter-spacing: .08em;
+      text-transform: uppercase;
+    }
+    .dash-kpi .value {
+      color: var(--text); font-size: 26px; font-weight: 700; margin-top: 6px;
+    }
+    .dash-kpi .value small { font-size: 14px; font-weight: 600; color: var(--muted); }
+    .dash-row {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 16px;
+    }
+    @media (max-width: 900px) { .dash-row { grid-template-columns: 1fr; } }
+    .dash-panel {
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 12px; padding: 16px;
+    }
+    .dash-panel-title {
+      color: var(--muted); font-size: 11px; letter-spacing: .12em;
+      text-transform: uppercase; margin-bottom: 14px;
+    }
+    .dash-stack {
+      display: flex; height: 12px; border-radius: 6px; overflow: hidden;
+      background: var(--border); margin-bottom: 12px;
+    }
+    .dash-stack span { display: block; height: 100%; }
+    .dash-legend { display: flex; flex-wrap: wrap; gap: 14px; }
+    .dash-legend .item {
+      display: flex; align-items: center; gap: 7px;
+      font-size: 12px; color: var(--text);
+    }
+    .dash-legend .swatch { width: 10px; height: 10px; border-radius: 3px; }
+    .dash-legend .muted { color: var(--muted); }
+    .dash-table-wrap {
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 12px; overflow: auto;
+    }
+    .dash-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    .dash-table th {
+      text-align: left; color: var(--muted); font-weight: 600;
+      font-size: 11px; letter-spacing: .04em; text-transform: uppercase;
+      padding: 11px 14px; border-bottom: 1px solid var(--border);
+      position: sticky; top: 0; background: var(--panel);
+    }
+    .dash-table td {
+      padding: 10px 14px; border-bottom: 1px solid var(--border);
+      color: var(--text);
+    }
+    .dash-table tbody tr { cursor: pointer; }
+    .dash-table tbody tr:hover { background: var(--accent-soft); }
+    .dash-pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 2px 9px; border-radius: 999px; font-size: 11px;
+      border: 1px solid var(--border);
+    }
+    .dash-pill .dot { width: 7px; height: 7px; border-radius: 50%; }
+    .dash-num { font-variant-numeric: tabular-nums; }
+    .dash-empty { color: var(--muted); font-size: 12px; padding: 16px; }
+
+    /* ════════════════════════════════════════════════
+       Alerts view
+       ════════════════════════════════════════════════ */
+    #view-alerts {
+      flex-direction: column; overflow: auto;
+      padding: 18px 20px; background: var(--bg); gap: 16px;
+    }
+    .al-filters {
+      display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-end;
+    }
+    .al-filters label {
+      display: flex; flex-direction: column; gap: 4px;
+      font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em;
+    }
+    .al-filters select, .al-filters input {
+      background: var(--panel); color: var(--text);
+      border: 1px solid var(--border); border-radius: 6px;
+      padding: 7px 10px; font-size: 13px; min-width: 150px;
+    }
+    .al-sev { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
+    .al-sev .dot { width: 7px; height: 7px; border-radius: 50%; }
+    .al-type-tag {
+      display: inline-block; padding: 2px 9px; border-radius: 6px;
+      font-size: 11px; background: var(--accent-soft); color: var(--accent);
+      border: 1px solid var(--border);
+    }
+    .al-status {
+      display: inline-flex; align-items: center; gap: 6px; font-size: 12px;
+    }
+    .al-status .dot { width: 7px; height: 7px; border-radius: 50%; }
+
+    /* Slide-over drawer */
+    .al-drawer { position: fixed; inset: 0; z-index: 200; display: none; }
+    .al-drawer.open { display: block; }
+    .al-drawer-backdrop {
+      position: absolute; inset: 0; background: rgba(0,0,0,0.45);
+    }
+    .al-drawer-panel {
+      position: absolute; top: 0; right: 0; height: 100%;
+      width: min(760px, 94vw); background: var(--bg);
+      border-left: 1px solid var(--border-strong);
+      box-shadow: -8px 0 30px rgba(0,0,0,0.35);
+      overflow-y: auto; padding: 0;
+    }
+    .ad-head {
+      padding: 16px 20px; border-bottom: 1px solid var(--border);
+      position: sticky; top: 0; background: var(--bg); z-index: 1;
+    }
+    .ad-crumbs { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+    .ad-crumbs .dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
+    .ad-title { font-size: 16px; font-weight: 700; color: var(--text); }
+    .ad-actions { display: flex; gap: 8px; margin-top: 12px; }
+    .ad-body { padding: 18px 20px; display: flex; flex-direction: column; gap: 20px; }
+    .ad-section-title {
+      font-size: 11px; letter-spacing: .12em; text-transform: uppercase;
+      color: var(--muted); margin-bottom: 10px;
+    }
+    .ad-ai {
+      background: var(--accent-soft); border: 1px solid var(--border);
+      border-radius: 10px; padding: 14px; font-size: 13px; color: var(--text);
+    }
+    .ad-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+    .ad-chip { font-size: 11px; color: var(--muted); background: var(--panel); border: 1px solid var(--border); border-radius: 999px; padding: 3px 10px; }
+    .ad-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px 18px; }
+    @media (max-width: 640px) { .ad-grid { grid-template-columns: 1fr 1fr; } }
+    .ad-field .k { font-size: 11px; color: var(--muted); }
+    .ad-field .v { font-size: 13px; color: var(--text); margin-top: 2px; word-break: break-word; }
+    .ad-signals { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px,1fr)); gap: 12px; }
+    .ad-signal { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px; }
+    .ad-signal .k { font-size: 11px; color: var(--muted); }
+    .ad-signal .v { font-size: 18px; font-weight: 700; margin-top: 4px; }
+    .ad-signal .d { font-size: 11px; color: var(--muted); margin-top: 2px; }
+    .ad-factor { margin-bottom: 12px; }
+    .ad-factor-top { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 5px; }
+    .ad-factor-bar { height: 7px; border-radius: 4px; background: var(--border); overflow: hidden; }
+    .ad-factor-bar span { display: block; height: 100%; background: #22c55e; }
+    .ad-evidence { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; font-size: 12px; margin-bottom: 8px; }
+    .ad-evidence .tag { font-size: 10px; letter-spacing: .08em; color: var(--accent); margin-right: 8px; }
+    .ad-step { display: flex; gap: 9px; align-items: flex-start; font-size: 13px; padding: 6px 0; }
+    .ad-action { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px; margin-bottom: 10px; }
+    .ad-action-top { display: flex; justify-content: space-between; gap: 10px; }
+    .ad-action .meta { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+    .ad-event { display: flex; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--border); }
+    .ad-event .av { width: 26px; height: 26px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; flex: 0 0 auto; }
+    .ad-event .who { font-size: 12px; color: var(--text); }
+    .ad-event .who .kind { color: var(--muted); font-weight: 400; }
+    .ad-event .msg { font-size: 12px; color: var(--muted); margin-top: 2px; }
+    .ad-life { display: flex; flex-direction: column; gap: 0; }
+    .ad-life-row { display: grid; grid-template-columns: 22px 1fr auto; gap: 10px; align-items: center; padding: 7px 0; font-size: 13px; }
+    .ad-life-dot { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--border-strong); }
+    .ad-life-dot.on { background: #22c55e; border-color: #22c55e; }
+    .ad-sla { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px; margin-top: 10px; }
+    .ad-sla-bar { height: 8px; border-radius: 4px; background: var(--border); overflow: hidden; margin: 6px 0; }
+    .ad-sla-bar span { display: block; height: 100%; }
+
     #view-datasets {
       flex-direction: column;
       overflow: auto;
@@ -852,7 +1027,9 @@
        ═══════════════════════════════════════════════════════════════ -->
   <div id="topbar">
     <div class="brand"><span class="icon">⬡</span> Cognee Enterprise Memory</div>
-    <div class="tab active" data-view="collections">📚 Collections</div>
+    <div class="tab active" data-view="dashboard">📊 Dashboard</div>
+    <div class="tab" data-view="alerts">⚠ Alerts</div>
+    <div class="tab" data-view="collections">📚 Collections</div>
     <div class="tab" data-view="datasets">🗂 Datasets</div>
     <div class="tab" data-view="search">🔎 Search</div>
     <div class="tab" data-view="graph">⊕ Knowledge Graph</div>
@@ -865,9 +1042,114 @@
   </div>
 
   <!-- ═══════════════════════════════════════════════════════════════
-       VIEW 1 — COLLECTIONS
+       VIEW 0 — DASHBOARD (metrics overview)
        ═══════════════════════════════════════════════════════════════ -->
-  <div id="view-collections" class="view active">
+  <div id="view-dashboard" class="view active">
+    <div class="dash-header">
+      <div>
+        <div class="ds-title">Memory Overview</div>
+        <div class="ds-sub">Live quality, trust &amp; freshness across your collections — derived from the knowledge graph.</div>
+      </div>
+      <button class="btn" id="dash-refresh">↻ Refresh</button>
+    </div>
+
+    <div class="dash-kpis" id="dash-kpis"></div>
+
+    <div class="dash-row">
+      <div class="dash-panel">
+        <div class="dash-panel-title">Collection health</div>
+        <div id="dash-health"></div>
+      </div>
+      <div class="dash-panel">
+        <div class="dash-panel-title">Knowledge freshness</div>
+        <div id="dash-freshness"></div>
+      </div>
+    </div>
+
+    <div class="ds-section-label" id="dash-table-label">COLLECTIONS (0)</div>
+    <div class="dash-table-wrap">
+      <table class="dash-table">
+        <thead>
+          <tr>
+            <th>Collection</th><th>Health</th><th>Trust</th><th>Quality</th>
+            <th>Docs</th><th>Chunks</th><th>Entities</th><th>Edges</th>
+            <th>Freshness</th><th>Last built</th>
+          </tr>
+        </thead>
+        <tbody id="dash-tbody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════
+       VIEW — ALERTS (memory alerts plane)
+       ═══════════════════════════════════════════════════════════════ -->
+  <div id="view-alerts" class="view">
+    <div class="dash-header">
+      <div>
+        <div class="ds-title">Memory Alerts</div>
+        <div class="ds-sub">Hallucinations, stale content, PII flags and policy violations across the memory layer.</div>
+      </div>
+      <div style="display:flex; gap:8px;">
+        <button class="btn" id="al-seed" title="Create demo alerts">✨ Seed demo</button>
+        <button class="btn" id="al-refresh">↻ Refresh</button>
+      </div>
+    </div>
+
+    <div class="dash-kpis" id="al-cards"></div>
+
+    <div class="al-filters">
+      <label>Type
+        <select id="al-f-type">
+          <option value="">All</option>
+          <option value="hallucination">Hallucination</option>
+          <option value="stale_content">Stale content</option>
+          <option value="duplicate">Duplicate</option>
+          <option value="pii_flag">PII Flag</option>
+          <option value="policy">Policy</option>
+        </select>
+      </label>
+      <label>Severity
+        <select id="al-f-sev">
+          <option value="">All</option>
+          <option value="critical">Critical</option>
+          <option value="high">High</option>
+          <option value="medium">Medium</option>
+          <option value="low">Low</option>
+        </select>
+      </label>
+      <label>Source / Agent
+        <input id="al-f-source" type="text" placeholder="All" />
+      </label>
+      <label>Status
+        <select id="al-f-status">
+          <option value="">All</option>
+          <option value="open">Open</option>
+          <option value="acknowledged">Acknowledged</option>
+          <option value="resolved">Resolved</option>
+          <option value="dismissed">Dismissed</option>
+        </select>
+      </label>
+    </div>
+
+    <div class="ds-section-label" id="al-count-label">ALERTS (0)</div>
+    <div class="dash-table-wrap">
+      <table class="dash-table">
+        <thead>
+          <tr><th>Alert</th><th>Type</th><th>Severity</th><th>Source / Agent</th><th>Detected</th><th>Status</th></tr>
+        </thead>
+        <tbody id="al-tbody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Alert detail slide-over -->
+  <div id="al-drawer" class="al-drawer">
+    <div class="al-drawer-backdrop" id="al-drawer-backdrop"></div>
+    <div class="al-drawer-panel" id="al-drawer-panel"></div>
+  </div>
+
+  <div id="view-collections" class="view">
 
     <!-- Left rail: collection list -->
     <div id="collections-list">
@@ -1314,6 +1596,12 @@ document.querySelectorAll(".tab").forEach(t => {
     if (t.dataset.view === "datasets") {
       loadDatasets();
     }
+    if (t.dataset.view === "dashboard") {
+      loadDashboard();
+    }
+    if (t.dataset.view === "alerts") {
+      loadAlerts();
+    }
   });
 });
 
@@ -1511,6 +1799,408 @@ $("btn-create").addEventListener("click", async () => {
     $("btn-create").disabled = false;
     $("btn-create").textContent = "Create Collection";
   }
+});
+
+// ═══════════════════════════════════════════════════════════════════
+// ALERTS VIEW
+// ═══════════════════════════════════════════════════════════════════
+const SEV_COLORS = { critical: "#dc2626", high: "var(--danger)", medium: "var(--warn)", low: "var(--muted)" };
+const ALERT_STATUS_COLORS = { open: "var(--warn)", acknowledged: "var(--accent)", resolved: "#22c55e", dismissed: "var(--muted-2)" };
+const TYPE_LABELS = { hallucination: "Hallucination", stale_content: "Stale content", duplicate: "Duplicate", pii_flag: "PII Flag", policy: "Policy" };
+
+function _agoFromIso(iso) {
+  if (!iso) return "—";
+  const t = new Date(iso).getTime();
+  if (!Number.isFinite(t)) return "—";
+  const s = Math.max(0, (Date.now() - t) / 1000);
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+  return `${Math.floor(s / 86400)}d ago`;
+}
+function _fmtDuration(sec) {
+  if (sec == null) return "—";
+  const a = Math.abs(sec);
+  if (a < 60) return `${Math.round(a)}s`;
+  if (a < 3600) return `${Math.round(a / 60)}m`;
+  return `${(a / 3600).toFixed(1)}h`;
+}
+function _alertFilters() {
+  const p = new URLSearchParams();
+  const t = $("al-f-type").value; if (t) p.set("type", t);
+  const sv = $("al-f-sev").value; if (sv) p.set("severity", sv);
+  const st = $("al-f-status").value; if (st) p.set("status", st);
+  const src = ($("al-f-source").value || "").trim(); if (src) p.set("source", src);
+  const q = p.toString();
+  return q ? `?${q}` : "";
+}
+
+async function loadAlerts() {
+  const tbody = $("al-tbody");
+  tbody.innerHTML = '<tr><td colspan="6" class="dash-empty">Loading…</td></tr>';
+  try {
+    const [summary, list] = await Promise.all([
+      api("/api/v1/alerts/summary"),
+      api("/api/v1/alerts" + _alertFilters()),
+    ]);
+    renderAlertCards(summary);
+    renderAlertList(list);
+  } catch (err) {
+    tbody.innerHTML = `<tr><td colspan="6" class="dash-empty" style="color:var(--danger)">Failed to load: ${escapeHtml(err.message)}</td></tr>`;
+  }
+}
+
+function renderAlertCards(s) {
+  const c = (s && s.cards) || {};
+  const pct = (v) => (v == null ? "—" : `${v}<small>%</small>`);
+  $("al-cards").innerHTML = [
+    kpiCard("Open alerts", (c.open_alerts || 0).toLocaleString()),
+    `<div class="dash-kpi"><div class="label">Hallucination risk</div><div class="value" style="color:var(--warn)">${pct(c.hallucination_risk_pct)}</div></div>`,
+    `<div class="dash-kpi"><div class="label">PII detections</div><div class="value" style="color:var(--warn)">${(c.pii_detections || 0).toLocaleString()}</div></div>`,
+    `<div class="dash-kpi"><div class="label">Stale content</div><div class="value" style="color:var(--warn)">${pct(c.stale_content_pct)}</div></div>`,
+  ].join("");
+}
+
+function renderAlertList(items) {
+  const tbody = $("al-tbody");
+  $("al-count-label").textContent = `ALERTS (${items.length})`;
+  if (!items.length) {
+    tbody.innerHTML = '<tr><td colspan="6" class="dash-empty">No alerts match the current filters. Use “Seed demo” to create sample data.</td></tr>';
+    return;
+  }
+  tbody.innerHTML = items.map(a => {
+    const sc = SEV_COLORS[a.severity] || "var(--muted)";
+    const stc = ALERT_STATUS_COLORS[a.status] || "var(--muted)";
+    const sevLabel = (a.severity || "").charAt(0).toUpperCase() + (a.severity || "").slice(1);
+    const stLabel = (a.status || "").charAt(0).toUpperCase() + (a.status || "").slice(1);
+    return `
+      <tr data-id="${escapeAttr(a.uid)}">
+        <td><strong>${escapeHtml(a.title)}</strong></td>
+        <td><span class="al-type-tag">${escapeHtml(a.type_label || TYPE_LABELS[a.type] || a.type)}</span></td>
+        <td><span class="al-sev"><span class="dot" style="background:${sc}"></span>${escapeHtml(sevLabel)}</span></td>
+        <td style="color:var(--muted)">${escapeHtml(a.source_agent || "—")}</td>
+        <td style="color:var(--muted)">${escapeHtml(_agoFromIso(a.detected_at))}</td>
+        <td><span class="al-status"><span class="dot" style="background:${stc}"></span>${escapeHtml(stLabel)}</span></td>
+      </tr>`;
+  }).join("");
+  tbody.querySelectorAll("tr[data-id]").forEach(tr =>
+    tr.addEventListener("click", () => openAlertDetail(tr.dataset.id)));
+}
+
+// ── Detail drawer ─────────────────────────────────────────────────────
+async function openAlertDetail(uid) {
+  const drawer = $("al-drawer");
+  const panel = $("al-drawer-panel");
+  drawer.classList.add("open");
+  panel.innerHTML = '<div class="ad-body"><div class="dash-empty">Loading…</div></div>';
+  let d, events;
+  try {
+    [d, events] = await Promise.all([
+      api(`/api/v1/alerts/${encodeURIComponent(uid)}`),
+      api(`/api/v1/alerts/${encodeURIComponent(uid)}/activity`),
+    ]);
+  } catch (err) {
+    panel.innerHTML = `<div class="ad-body"><div class="dash-empty" style="color:var(--danger)">Failed: ${escapeHtml(err.message)}</div></div>`;
+    return;
+  }
+  renderAlertDetail(d, events);
+}
+
+function closeAlertDrawer() { $("al-drawer").classList.remove("open"); }
+
+function _field(k, v) {
+  return `<div class="ad-field"><div class="k">${escapeHtml(k)}</div><div class="v">${escapeHtml(v ?? "—")}</div></div>`;
+}
+
+function renderAlertDetail(d, events) {
+  const sc = SEV_COLORS[d.severity] || "var(--muted)";
+  const stc = ALERT_STATUS_COLORS[d.status] || "var(--muted)";
+  const own = d.ownership || {};
+  const rca = d.rca || {};
+  const rem = d.remediation || {};
+  const sla = d.sla || {};
+
+  const crumbs = [
+    `<strong style="color:var(--text)">${escapeHtml(d.uid)}</strong>`,
+    `<span class="al-sev"><span class="dot" style="background:${sc}"></span>${escapeHtml(d.severity)}</span>`,
+    `<span class="al-status"><span class="dot" style="background:${stc}"></span>${escapeHtml(d.status)}</span>`,
+    d.priority ? `<span>${escapeHtml(d.priority)}</span>` : "",
+    d.environment ? `<span>${escapeHtml(d.environment)}</span>` : "",
+    d.region ? `<span>${escapeHtml(d.region)}</span>` : "",
+  ].filter(Boolean).join('<span class="dot" style="background:var(--muted-2)"></span>');
+
+  // AI summary + blast-radius chips
+  const chips = [];
+  if (d.customer_facing) chips.push("Customer-facing");
+  if (d.blast_radius_queries != null) chips.push(`Blast radius · ${d.blast_radius_queries.toLocaleString()} queries`);
+  if (d.agents_affected != null) chips.push(`${d.agents_affected} agents affected`);
+  if (d.users_impacted != null) chips.push(`${d.users_impacted} users impacted`);
+  const aiBlock = d.ai_summary ? `
+    <div class="ad-ai">✨ ${escapeHtml(d.ai_summary)}
+      ${chips.length ? `<div class="ad-chips">${chips.map(c => `<span class="ad-chip">${escapeHtml(c)}</span>`).join("")}</div>` : ""}
+    </div>` : "";
+
+  // Identification grid
+  const ident = `<div class="ad-grid">
+    ${_field("Alert ID", d.uid)}${_field("Fingerprint", d.fingerprint)}${_field("Correlation ID", d.correlation_id)}
+    ${_field("Type", d.type_label || d.type)}${_field("Sub-type", d.sub_type)}${_field("Detector / rule", d.detector_rule)}
+    ${_field("Severity", d.severity)}${_field("Priority", d.priority)}${_field("Status", d.status)}
+    ${_field("Environment", d.environment)}${_field("Region", d.region)}${_field("Tenant", d.tenant)}
+    ${_field("First seen", d.first_seen)}${_field("Last seen", d.last_seen)}${_field("Occurrences", d.occurrences)}
+  </div>`;
+
+  // Affected assets
+  const assets = (d.collection || d.document) ? `<div class="ad-grid">
+    ${_field("Collection", d.collection)}${_field("Document", d.document ? `${d.document}${d.chunks ? " · " + d.chunks + " chunks" : ""}` : "—")}
+  </div>` : "";
+
+  // Key signals
+  const signals = (d.key_signals || []).length ? `
+    <div class="ad-signals">${d.key_signals.map(s => `
+      <div class="ad-signal"><div class="k">${escapeHtml(s.label)}</div>
+        <div class="v">${escapeHtml(s.value)}</div>
+        <div class="d">${escapeHtml(s.delta || "")}</div></div>`).join("")}
+    </div>` : '<div class="dash-empty">No signals.</div>';
+
+  // Ownership & SLA
+  const ackSla = sla.acknowledge || {}, resSla = sla.resolve || {};
+  const slaBar = (s) => {
+    const pct = s.sla_seconds ? Math.max(0, Math.min(100, 100 * (s.elapsed_seconds || 0) / s.sla_seconds)) : 0;
+    const col = s.state === "breached" ? "var(--danger)" : s.state === "met" ? "#22c55e" : "var(--accent)";
+    const label = s.state === "n/a" ? "—" : s.state === "breached" ? "Breached" : s.state === "met" ? "Met" : "On track";
+    const rem = s.remaining_seconds != null ? ` · ${_fmtDuration(s.remaining_seconds)} ${s.remaining_seconds < 0 ? "over" : "left"}` : "";
+    return `<div class="ad-sla-bar"><span style="width:${pct}%; background:${col}"></span></div><div style="font-size:11px;color:var(--muted)">${label}${rem}</div>`;
+  };
+  const ownership = `<div class="ad-grid">
+    ${_field("Owner team", own.owner_team)}${_field("On-call", own.on_call)}${_field("Escalation", own.escalation_policy)}
+  </div>
+  <div class="ad-sla"><div style="font-size:12px">Acknowledge SLA</div>${slaBar(ackSla)}</div>
+  <div class="ad-sla"><div style="font-size:12px">Resolve SLA</div>${slaBar(resSla)}</div>`;
+
+  // RCA
+  const factors = (rca.contributing_factors || []).map(f => `
+    <div class="ad-factor"><div class="ad-factor-top"><span>${escapeHtml(f.label)}</span><span style="color:var(--muted)">${escapeHtml(f.category)} · ${f.weight}%</span></div>
+      <div class="ad-factor-bar"><span style="width:${Math.max(0, Math.min(100, f.weight))}%"></span></div></div>`).join("");
+  const evidence = (rca.evidence || []).map(e => `
+    <div class="ad-evidence"><span class="tag">${escapeHtml(e.kind)}</span>${escapeHtml(e.label)} — ${escapeHtml(e.detail)}</div>`).join("");
+  const rcaBlock = (rca.summary || factors || evidence) ? `
+    ${rca.summary ? `<div class="ad-ai" style="background:var(--panel)">${escapeHtml(rca.summary)}${rca.confidence != null ? `<div style="margin-top:8px;font-size:11px;color:var(--muted)">RCA confidence ${rca.confidence}%${rca.signals_count != null ? ` · across ${rca.signals_count} signals` : ""}</div>` : ""}</div>` : ""}
+    ${factors ? `<div style="margin-top:12px">${factors}</div>` : ""}
+    ${evidence ? `<div style="margin-top:12px">${evidence}</div>` : ""}` : '<div class="dash-empty">No RCA.</div>';
+
+  // Remediation
+  const steps = (rem.runbook_steps || []).map(s => `
+    <label class="ad-step"><input type="checkbox" data-step="${s.id}" ${s.done ? "checked" : ""}/> <span>${escapeHtml(s.text)}</span></label>`).join("");
+  const actions = (rem.suggested_actions || []).map(a => `
+    <div class="ad-action"><div class="ad-action-top"><div><strong>${escapeHtml(a.title)}</strong> <span style="color:var(--muted);font-size:12px">· ${a.confidence}% confidence</span><div style="font-size:12px;color:var(--muted);margin-top:3px">${escapeHtml(a.description || "")}</div></div></div>
+      <div class="meta">${a.impact ? `<span class="ad-chip">${escapeHtml(a.impact)}</span>` : ""}${a.eta ? `<span class="ad-chip">⏱ ${escapeHtml(a.eta)}</span>` : ""}<span class="ad-chip">Risk ${escapeHtml(a.risk)}</span>${a.reversible ? '<span class="ad-chip">Reversible</span>' : ""}<span class="ad-chip">Approvals · ${escapeHtml(a.approvals)}</span></div></div>`).join("");
+  const remBlock = (steps || actions) ? `
+    ${rem.runbook_title ? `<div style="font-size:12px;color:var(--muted);margin-bottom:6px">Runbook · ${escapeHtml(rem.runbook_title)}</div>` : ""}
+    ${steps}${actions ? `<div style="margin-top:12px">${actions}</div>` : ""}` : '<div class="dash-empty">No remediation.</div>';
+
+  // Related alerts
+  const related = (d.related_alerts || []).length ? d.related_alerts.map(r => `
+    <div class="ad-evidence"><strong>${escapeHtml(r.uid)}</strong> ${escapeHtml(r.title)} <span style="float:right;color:var(--muted)">${escapeHtml(r.detected_at || "")}</span></div>`).join("") : "";
+
+  // Lifecycle
+  const life = (d.lifecycle || []).map(s => `
+    <div class="ad-life-row"><span class="ad-life-dot ${s.reached ? "on" : ""}"></span>
+      <span>${escapeHtml(s.stage.replace(/_/g, " "))}</span>
+      <span style="color:var(--muted);font-size:12px">${s.reached ? `${_agoFromIso(s.at)}${s.actor ? " · " + escapeHtml(s.actor) : ""}` : "—"}</span></div>`).join("");
+
+  // Activity log
+  const acts = (events || []).slice().reverse().map(e => `
+    <div class="ad-event"><div class="av">${escapeHtml((e.actor || "S").slice(0,2).toUpperCase())}</div>
+      <div><div class="who">${escapeHtml(e.actor || "System")} <span class="kind">· ${escapeHtml(e.actor_kind)} · ${escapeHtml(_agoFromIso(e.ts))}</span></div>
+      <div class="msg">${escapeHtml(e.message || e.action)}</div></div></div>`).join("");
+
+  const panel = $("al-drawer-panel");
+  panel.innerHTML = `
+    <div class="ad-head">
+      <div class="ad-crumbs">${crumbs}</div>
+      <div class="ad-title">${escapeHtml(d.title)}</div>
+      <div class="ad-actions">
+        <button class="btn" id="ad-ack" ${d.status !== "open" ? "disabled" : ""}>⊙ Acknowledge</button>
+        <button class="btn primary" id="ad-resolve" ${d.status === "resolved" ? "disabled" : ""}>✓ Resolve</button>
+        <button class="btn" id="ad-close" style="margin-left:auto">✕ Close</button>
+      </div>
+    </div>
+    <div class="ad-body">
+      ${aiBlock}
+      <div><div class="ad-section-title">Identification &amp; classification</div>${ident}</div>
+      ${assets ? `<div><div class="ad-section-title">Affected assets</div>${assets}</div>` : ""}
+      <div><div class="ad-section-title">Key signals</div>${signals}</div>
+      <div><div class="ad-section-title">Ownership &amp; SLA</div>${ownership}</div>
+      <div><div class="ad-section-title">Root cause analysis</div>${rcaBlock}</div>
+      <div><div class="ad-section-title">AI remediation</div>${remBlock}</div>
+      ${related ? `<div><div class="ad-section-title">Related alerts</div>${related}</div>` : ""}
+      <div><div class="ad-section-title">Lifecycle</div><div class="ad-life">${life}</div></div>
+      <div><div class="ad-section-title">Activity log</div>${acts || '<div class="dash-empty">No activity.</div>'}</div>
+    </div>`;
+
+  $("ad-close").addEventListener("click", closeAlertDrawer);
+  $("ad-ack").addEventListener("click", () => transitionAlert(d.uid, "acknowledge"));
+  $("ad-resolve").addEventListener("click", () => transitionAlert(d.uid, "resolve"));
+  panel.querySelectorAll('input[data-step]').forEach(cb =>
+    cb.addEventListener("change", () => toggleRunbookStep(d.uid, cb.dataset.step, cb.checked)));
+}
+
+async function transitionAlert(uid, action) {
+  try {
+    await api(`/api/v1/alerts/${encodeURIComponent(uid)}/${action}`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ actor: "console-user", actor_kind: "human" }),
+    });
+    toast(`Alert ${action}d`, "ok");
+    await openAlertDetail(uid);
+    loadAlerts();
+  } catch (err) { toast(err.message, "err"); }
+}
+
+async function toggleRunbookStep(uid, step, done) {
+  try {
+    await api(`/api/v1/alerts/${encodeURIComponent(uid)}/runbook/${step}?done=${done}`, { method: "POST" });
+  } catch (err) { toast(err.message, "err"); }
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  ["al-f-type", "al-f-sev", "al-f-status"].forEach(id => {
+    const el = $(id); if (el) el.addEventListener("change", loadAlerts);
+  });
+  const src = $("al-f-source"); if (src) src.addEventListener("input", () => { clearTimeout(src._t); src._t = setTimeout(loadAlerts, 300); });
+  const r = $("al-refresh"); if (r) r.addEventListener("click", loadAlerts);
+  const bd = $("al-drawer-backdrop"); if (bd) bd.addEventListener("click", closeAlertDrawer);
+  const sd = $("al-seed"); if (sd) sd.addEventListener("click", async () => {
+    if (!confirm("Create demo alerts? (Existing alerts are kept; duplicates are de-duped by fingerprint.)")) return;
+    try { busyOn("Seeding demo alerts…"); await api("/api/v1/alerts/seed", { method: "POST" }); toast("Demo alerts created", "ok"); loadAlerts(); }
+    catch (err) { toast(err.message, "err"); }
+    finally { busyOff(); }
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════
+// DASHBOARD VIEW (metrics overview)
+// ═══════════════════════════════════════════════════════════════════
+const HEALTH_COLORS = {
+  active: "#22c55e", review: "var(--warn)", pending: "var(--muted)", failed: "var(--danger)",
+};
+const FRESH_COLORS = {
+  fresh: "#22c55e", aging: "var(--warn)", stale: "var(--danger)", unknown: "var(--muted-2)",
+};
+
+function _fmtAge(days) {
+  if (days == null) return "—";
+  if (days < 1) return "today";
+  if (days < 2) return "1 day ago";
+  if (days < 30) return `${Math.round(days)} days ago`;
+  if (days < 60) return "1 month ago";
+  return `${Math.round(days / 30)} months ago`;
+}
+
+function _trustClass(t) { return t >= 80 ? "" : t >= 60 ? "warn" : "danger"; }
+
+async function loadDashboard() {
+  const kpis = $("dash-kpis");
+  const tbody = $("dash-tbody");
+  kpis.innerHTML = '<div class="dash-empty">Loading…</div>';
+  tbody.innerHTML = "";
+  let data;
+  try {
+    data = await api("/api/v1/metrics");
+  } catch (err) {
+    kpis.innerHTML = `<div class="dash-empty" style="color:var(--danger)">Failed to load: ${escapeHtml(err.message)}</div>`;
+    return;
+  }
+  renderDashboard(data);
+}
+
+function renderDashboard(data) {
+  const s = data.summary || {};
+  const totals = s.totals || {};
+  const avg = s.averages || {};
+
+  // KPI cards
+  $("dash-kpis").innerHTML = [
+    kpiCard("Collections", (s.collections || 0).toLocaleString()),
+    kpiCard("Documents", (totals.documents || 0).toLocaleString()),
+    kpiCard("Entities", (totals.entities || 0).toLocaleString()),
+    kpiCard("Edges", (totals.edges || 0).toLocaleString()),
+    kpiCard("Avg trust", `${avg.trust ?? 0}<small>%</small>`),
+    kpiCard("Avg quality", `${avg.quality_index ?? 0}<small>/100</small>`),
+  ].join("");
+
+  // Health + freshness breakdowns
+  $("dash-health").innerHTML = breakdown(s.health_breakdown || {}, HEALTH_COLORS, s.collections || 0);
+  const fb = s.freshness_breakdown || {};
+  $("dash-freshness").innerHTML = breakdown(fb.counts || {}, FRESH_COLORS, s.collections || 0, fb.percent || {});
+
+  // Per-collection table
+  const items = (data.collections || []).slice().sort((a, b) => (b.trust || 0) - (a.trust || 0));
+  $("dash-table-label").textContent = `COLLECTIONS (${items.length})`;
+  const tbody = $("dash-tbody");
+  if (!items.length) {
+    tbody.innerHTML = '<tr><td colspan="10" class="dash-empty">No collections yet — create one to see metrics.</td></tr>';
+    return;
+  }
+  tbody.innerHTML = items.map(rowFor).join("");
+  tbody.querySelectorAll("tr[data-id]").forEach(tr => {
+    tr.addEventListener("click", () => {
+      document.querySelector('.tab[data-view="collections"]').click();
+      selectCollection(tr.dataset.id);
+    });
+  });
+}
+
+function kpiCard(label, value) {
+  return `<div class="dash-kpi"><div class="label">${escapeHtml(label)}</div><div class="value">${value}</div></div>`;
+}
+
+function breakdown(counts, colors, total, percent) {
+  const order = Object.keys(colors);
+  const segs = order
+    .filter(k => (counts[k] || 0) > 0)
+    .map(k => {
+      const c = counts[k] || 0;
+      const w = total ? (100 * c / total) : 0;
+      return `<span style="width:${w}%; background:${colors[k]}"></span>`;
+    }).join("");
+  const legend = order.map(k => {
+    const c = counts[k] || 0;
+    const pctTxt = percent && percent[k] != null ? ` <span class="muted">(${percent[k]}%)</span>` : "";
+    return `<div class="item"><span class="swatch" style="background:${colors[k]}"></span>${escapeHtml(k)} <strong class="dash-num">${c}</strong>${pctTxt}</div>`;
+  }).join("");
+  return `<div class="dash-stack">${segs || '<span style="width:100%;background:var(--border)"></span>'}</div><div class="dash-legend">${legend}</div>`;
+}
+
+function rowFor(d) {
+  const st = d.stats || {};
+  const q = (d.quality_index || {}).score ?? 0;
+  const trust = d.trust || 0;
+  const health = d.health || "pending";
+  const fresh = (d.freshness || {}).bucket || "unknown";
+  const age = (d.freshness || {}).age_days;
+  const hc = HEALTH_COLORS[health] || "var(--muted)";
+  const fc = FRESH_COLORS[fresh] || "var(--muted)";
+  const tcolor = trust >= 80 ? "#22c55e" : trust >= 60 ? "var(--warn)" : "var(--danger)";
+  const qcolor = q >= 70 ? "#22c55e" : q >= 40 ? "var(--warn)" : "var(--danger)";
+  return `
+    <tr data-id="${escapeAttr(d.id || "")}">
+      <td><strong>${escapeHtml(d.name)}</strong></td>
+      <td><span class="dash-pill"><span class="dot" style="background:${hc}"></span>${escapeHtml(health)}</span></td>
+      <td class="dash-num" style="color:${tcolor}; font-weight:600">${trust}%</td>
+      <td class="dash-num" style="color:${qcolor}; font-weight:600">${q}</td>
+      <td class="dash-num">${(st.documents || 0).toLocaleString()}</td>
+      <td class="dash-num">${(st.chunks || 0).toLocaleString()}</td>
+      <td class="dash-num">${(st.entities || 0).toLocaleString()}</td>
+      <td class="dash-num">${(st.edges || 0).toLocaleString()}</td>
+      <td><span class="dash-pill"><span class="dot" style="background:${fc}"></span>${escapeHtml(fresh)}</span></td>
+      <td class="dash-num" style="color:var(--muted)">${_fmtAge(age)}</td>
+    </tr>`;
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  const r = $("dash-refresh");
+  if (r) r.addEventListener("click", loadDashboard);
 });
 
 // ═══════════════════════════════════════════════════════════════════
@@ -1927,6 +2617,8 @@ $("btn-delete").addEventListener("click", async () => {
 // Initial render
 resetForm();
 loadCollections();
+// Dashboard is the landing tab — populate it on first load.
+loadDashboard();
 
 // ═══════════════════════════════════════════════════════════════════
 // KNOWLEDGE GRAPH — D3 force-directed (Canvas 2D)

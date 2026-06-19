@@ -11,7 +11,8 @@
     { "key": "collectionName","value": "demo_collection",     "type": "string" },
     { "key": "repoJobId",    "value": "repo-xxxxxxxxxxxxxxxx",   "type": "string" },
     { "key": "codifyJobId",  "value": "codify-xxxxxxxxxxxxxxxx", "type": "string" },
-    { "key": "githubToken",  "value": "",                        "type": "string" }
+    { "key": "githubToken",  "value": "",                        "type": "string" },
+    { "key": "alertUid",     "value": "AL-000001",               "type": "string" }
   ],
   "item": [
     {
@@ -145,7 +146,8 @@
               "raw": "{{baseUrl}}/api/v1/collections/{{collectionId}}/files",
               "host": ["{{baseUrl}}"],
               "path": ["api", "v1", "collections", "{{collectionId}}", "files"]
-            }
+            },
+            "description": "Upload files (proxied to upstream /add). A pre-cognify INGEST GUARD runs first (when EM_ALERTS_ENABLED + EM_ALERTS_SCAN_ON_UPLOAD): governance checks on the filename (banned_filetype / restricted_document) and PII on the raw text of text-like files. Action is config-driven (off | alert | block | block_alert). If the upload is BLOCKED you get HTTP 422 with body `{ error, violations[], alerts[] }` and nothing is ingested; on 'alert' the upload proceeds and an alert is raised in the background. See the Alerts folder."
           }
         }
       ]
@@ -395,6 +397,258 @@
               "path": ["api", "v1", "collections", "{{collectionId}}", "fix-plan"]
             },
             "description": "Graph-evidenced fix plan: runs the same impact traversal as /impact, then ONE LLM call (via cognee's LLMGateway upstream) to produce a structured plan grounded in the seed + impacted-symbol snippets. `target` is OPTIONAL — when omitted (as in this example) the planner seeds the traversal from `intent` itself (free-text, resolved via the CodeSummary vector index, so /codify must have run with run_summaries=true). To pin the seed precisely, add `\"target\": { \"file\": \"src/auth/login.py\", \"symbol\": \"verify_password\" }`. Returns `{ id, collection, intent, seeds, plan: { summary, steps[], risks[], test_strategy }, subgraph }`; each step carries an `impact_edge_path` (seed -> file evidence chain). Blocks on the LLM call (proxy timeout disabled). 404 if the dataset isn't found, 502 if the LLM call fails."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Alerts",
+      "description": "Memory-quality alerts plane (persistence + lifecycle + detectors), all under /api/v1/alerts. Detectors run automatically after a successful cognify (EM_ALERTS_SCAN_ON_COGNIFY) and on demand via POST /scan. Types: hallucination | stale_content | duplicate | pii_flag | policy. Two-phase detection: filename governance + PII run at UPLOAD (ingest guard, see Files), the rest at cognify. Semantic near-duplicate (cosine over chunks) runs only on a SCOPED scan (single collection). The List request saves the first returned uid into the `alertUid` variable for the per-alert requests below.",
+      "item": [
+        {
+          "name": "GET /api/v1/alerts/summary — Cards + breakdowns",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/alerts/summary",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "alerts", "summary"]
+            },
+            "description": "Dashboard cards (open_alerts, hallucination_risk_pct, pii_detections, stale_content_pct) plus total and by_type / by_severity / by_status breakdowns."
+          }
+        },
+        {
+          "name": "GET /api/v1/alerts — List + filter",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const arr = pm.response.json();",
+                  "  if (Array.isArray(arr) && arr.length && arr[0].uid) {",
+                  "    pm.collectionVariables.set('alertUid', arr[0].uid);",
+                  "    console.log('saved alertUid =', arr[0].uid);",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/alerts?limit=100&offset=0",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "alerts"],
+              "query": [
+                { "key": "type",       "value": "",    "description": "hallucination|stale_content|duplicate|pii_flag|policy", "disabled": true },
+                { "key": "severity",   "value": "",    "description": "critical|high|medium|low", "disabled": true },
+                { "key": "status",     "value": "",    "description": "open|acknowledged|resolved|dismissed", "disabled": true },
+                { "key": "source",     "value": "",    "description": "substring match on source/agent", "disabled": true },
+                { "key": "collection", "value": "",    "description": "filter by collection name", "disabled": true },
+                { "key": "limit",      "value": "100", "description": "1-1000" },
+                { "key": "offset",     "value": "0",   "description": ">=0" }
+              ]
+            },
+            "description": "List alerts (newest first), with optional filters. Returns AlertListItem[]. Saves the first uid into `alertUid`."
+          }
+        },
+        {
+          "name": "POST /api/v1/alerts — Create / ingest",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "  const j = pm.response.json();",
+                  "  if (j.uid) pm.collectionVariables.set('alertUid', j.uid);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"policy\",\n  \"title\": \"External system alert (ingested via API)\",\n  \"severity\": \"high\",\n  \"source_agent\": \"external-governance-bot\",\n  \"detector_rule\": \"external.rule\",\n  \"sub_type\": \"Policy violation\",\n  \"fingerprint\": \"policy:external:{{collectionName}}\",\n  \"collection\": \"{{collectionName}}\",\n  \"ai_summary\": \"Ingested from an external detector to demonstrate the create contract.\",\n  \"key_signals\": [\n    { \"label\": \"Rule\", \"value\": \"external.rule\", \"trend\": \"flat\" }\n  ],\n  \"tags\": [\"external\", \"policy\"]\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/alerts",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "alerts"]
+            },
+            "description": "Ingest an alert from a detector or external system (AlertCreate). Repeated detections with the same `fingerprint` bump `occurrences` + `last_seen` instead of inserting a duplicate. Only `type` and `title` are required; the rich nested blocks (key_signals, ownership, rca_*, evidence, runbook_steps, suggested_actions, related_alerts, tags) are optional. Returns 201 + AlertDetail."
+          }
+        },
+        {
+          "name": "POST /api/v1/alerts/scan — Run detectors now",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"collection\": \"{{collectionName}}\",\n  \"types\": []\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/alerts/scan",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "alerts", "scan"]
+            },
+            "description": "Run the built-in detectors and persist any alerts. `collection` limits scope (null/omit = all collections); `types` limits which detectors run (empty = all enabled: stale_content, duplicate, pii_flag, policy, hallucination). NOTE: the semantic near-duplicate detector runs ONLY when `collection` is set (a scoped scan) — the all-collections sweep skips it to avoid re-embedding every dataset. Returns `{ drafts, created, deduped, uids[] }`."
+          }
+        },
+        {
+          "name": "POST /api/v1/alerts/seed — Demo data",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/alerts/seed?reset=false",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "alerts", "seed"],
+              "query": [
+                { "key": "reset", "value": "false", "description": "true = wipe existing alerts first" }
+              ]
+            },
+            "description": "Seed demo alerts for UI integration. Set reset=true to wipe existing alerts first."
+          }
+        },
+        {
+          "name": "GET /api/v1/alerts/{uid} — Detail",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/alerts/{{alertUid}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "alerts", "{{alertUid}}"]
+            },
+            "description": "Full AlertDetail: identification, AI summary, key signals, RCA, remediation (runbook + suggested actions), ownership + SLA tracker, lifecycle stages, and related alerts (resolved at read time via correlation_id). 404 if uid not found."
+          }
+        },
+        {
+          "name": "POST /api/v1/alerts/{uid}/acknowledge",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"actor\": \"jane.doe\",\n  \"actor_kind\": \"human\",\n  \"note\": \"Investigating now.\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/alerts/{{alertUid}}/acknowledge",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "alerts", "{{alertUid}}", "acknowledge"]
+            },
+            "description": "Transition to acknowledged (TransitionRequest: actor, actor_kind=system|ai|human|integration, note). Returns updated AlertDetail."
+          }
+        },
+        {
+          "name": "POST /api/v1/alerts/{uid}/resolve",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"actor\": \"jane.doe\",\n  \"actor_kind\": \"human\",\n  \"note\": \"Re-ingested source and re-ran cognify.\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/alerts/{{alertUid}}/resolve",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "alerts", "{{alertUid}}", "resolve"]
+            },
+            "description": "Transition to resolved (TransitionRequest). Returns updated AlertDetail."
+          }
+        },
+        {
+          "name": "POST /api/v1/alerts/{uid}/dismiss",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"actor\": \"jane.doe\",\n  \"actor_kind\": \"human\",\n  \"note\": \"False positive.\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/alerts/{{alertUid}}/dismiss",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "alerts", "{{alertUid}}", "dismiss"]
+            },
+            "description": "Transition to dismissed (TransitionRequest). Returns updated AlertDetail."
+          }
+        },
+        {
+          "name": "POST /api/v1/alerts/{uid}/assign",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"owner_team\": \"Memory Platform\",\n  \"on_call\": \"jane.doe\",\n  \"actor\": \"jane.doe\",\n  \"actor_kind\": \"human\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/alerts/{{alertUid}}/assign",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "alerts", "{{alertUid}}", "assign"]
+            },
+            "description": "Set ownership (AssignRequest: owner_team, on_call, actor, actor_kind). Returns updated AlertDetail with ownership filled in."
+          }
+        },
+        {
+          "name": "GET /api/v1/alerts/{uid}/activity — Log",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/alerts/{{alertUid}}/activity",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "alerts", "{{alertUid}}", "activity"],
+              "query": [
+                { "key": "actor_kind", "value": "", "description": "system|ai|human|integration", "disabled": true }
+              ]
+            },
+            "description": "Append-only activity + lifecycle log for an alert (AlertEvent[]). Optional `actor_kind` filter."
+          }
+        },
+        {
+          "name": "POST /api/v1/alerts/{uid}/activity — Add note",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"actor\": \"jane.doe\",\n  \"actor_kind\": \"human\",\n  \"action\": \"note\",\n  \"message\": \"Paged the data owner for the source refresh.\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/alerts/{{alertUid}}/activity",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "alerts", "{{alertUid}}", "activity"]
+            },
+            "description": "Add a manual entry to the activity log (NoteRequest: actor, actor_kind, action [default 'note'], message [required]). Returns 201 + AlertEvent."
+          }
+        },
+        {
+          "name": "POST /api/v1/alerts/{uid}/runbook/{step_id} — Toggle step",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/alerts/{{alertUid}}/runbook/1?done=true",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "alerts", "{{alertUid}}", "runbook", "1"],
+              "query": [
+                { "key": "done", "value": "true", "description": "true = mark step complete, false = reopen" }
+              ]
+            },
+            "description": "Toggle a remediation runbook step's done state (step_id is the integer id from remediation.runbook_steps). Returns updated AlertDetail."
           }
         }
       ]

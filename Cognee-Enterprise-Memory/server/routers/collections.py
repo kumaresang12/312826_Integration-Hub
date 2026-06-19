@@ -14,7 +14,9 @@ from typing import Any, Literal
 from fastapi import APIRouter, BackgroundTasks, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field, field_validator
 
+from .. import metrics as M
 from .. import store
+from ..config import settings
 from ..upstream import UpstreamError, get_upstream
 
 logger = logging.getLogger(__name__)
@@ -102,51 +104,24 @@ async def _require_by_id(collection_id: str) -> dict[str, Any]:
     return rec
 
 
-# Node ``type`` strings cognee emits for chunked source documents. We
-# count distinct ``file_path`` values across these types to derive the
-# document count; everything else that isn't a chunk/document is treated
-# as an entity. Lower-cased for case-insensitive matching.
-_CHUNK_TYPES = {"documentchunk", "textchunk", "chunk"}
-_DOCUMENT_TYPES = {"document", "textdocument", "pdfdocument", "audiodocument", "imagedocument"}
-
-
 async def _collect_stats(dataset_name: str) -> dict[str, int]:
     """Derive {documents, chunks, entities, edges} from the upstream graph.
 
     Returns zeros (not an error) when the graph hasn't been built yet or
-    the upstream call fails — stats are advisory, not authoritative.
+    the upstream call fails — stats are advisory, not authoritative. Node
+    classification uses the backend-configurable ``EM_METRICS_*_TYPES`` sets
+    via the shared :func:`server.metrics.derive_stats`.
     """
     try:
         data = await get_upstream().get_graph_json(dataset_name)
     except Exception as exc:  # noqa: BLE001
         logger.debug("stats: get_graph_json(%s) failed: %s", dataset_name, exc)
         return {"documents": 0, "chunks": 0, "entities": 0, "edges": 0, "nodes": 0}
-    sub = data.get("subgraph") or {}
-    nodes = sub.get("nodes") or []
-    edges = sub.get("edges") or []
-    doc_paths: set[str] = set()
-    chunks = 0
-    entities = 0
-    for n in nodes:
-        t = str(n.get("type") or "").lower()
-        if t in _CHUNK_TYPES:
-            chunks += 1
-            fp = n.get("file_path") or ""
-            if fp:
-                doc_paths.add(fp)
-        elif t in _DOCUMENT_TYPES:
-            fp = n.get("file_path") or n.get("id") or ""
-            if fp:
-                doc_paths.add(fp)
-        else:
-            entities += 1
-    return {
-        "documents": len(doc_paths),
-        "chunks": chunks,
-        "entities": entities,
-        "edges": len(edges),
-        "nodes": len(nodes),
-    }
+    return M.derive_stats(
+        data,
+        chunk_types=settings.metrics_chunk_types,
+        document_types=settings.metrics_document_types,
+    ).as_dict()
 
 
 # ── Endpoints ─────────────────────────────────────────────────────────
@@ -293,11 +268,40 @@ async def upload_files(
         (f.filename or "upload.bin", await f.read(), f.content_type or "application/octet-stream")
         for f in files
     ]
+
+    # Pre-cognify ingest guard: governance + PII checks on the RAW upload,
+    # before anything is sent upstream / embedded. Action is config-driven
+    # (block / alert / block_alert / off). Alerting is best-effort (non-fatal);
+    # blocking rejects the batch so nothing gets ingested.
+    from ..config import settings as _s
+    guard_alerts: list[str] = []
+    if _s.alerts_enabled and _s.alerts_scan_on_upload:
+        from ..alerts import ingest_guard as _guard, service as _alerts
+        scan = _guard.scan_upload(name, payload)
+        for draft in scan.alerts:
+            try:
+                row = await _alerts.create_alert(draft)
+                guard_alerts.append(row["uid"])
+            except Exception as gexc:  # noqa: BLE001 — alerting must not break upload
+                logger.warning("ingest-guard alert failed for %s: %s", name, gexc)
+        if scan.blocked:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "error": "upload blocked by ingest policy",
+                    "violations": scan.block_detail,
+                    "alerts": guard_alerts,
+                },
+            )
+
     try:
         result = await get_upstream().add_files(name, payload)
     except UpstreamError as exc:
         raise HTTPException(status_code=exc.status, detail=exc.detail) from exc
-    return {"id": collection_id, "collection": name, "uploaded": len(payload), "upstream": result}
+    return {
+        "id": collection_id, "collection": name, "uploaded": len(payload),
+        "upstream": result, "alerts": guard_alerts,
+    }
 
 
 @router.post("/collections/{collection_id}/cognify", status_code=202)
@@ -332,6 +336,18 @@ async def cognify_collection(
                 except Exception as iexc:  # noqa: BLE001
                     logger.warning("background improve %s failed (non-fatal): %s", n, iexc)
             await store.set_cognify_status(n, "succeeded", error=None, finished=True)
+            # Ingestion-time alert detection (non-fatal). Runs the built-in
+            # detectors (stale-content + duplicate) scoped to this collection.
+            # NOTE: scoped to one collection, so it catches intra-collection
+            # duplicates; cross-collection duplicates need a full POST /scan.
+            from ..config import settings as _s
+            if _s.alerts_enabled and _s.alerts_scan_on_cognify:
+                try:
+                    from ..alerts import service as _alerts
+                    res = await _alerts.run_scan(collection=n, types=None)
+                    logger.info("alert scan after cognify %s: %s", n, res)
+                except Exception as aexc:  # noqa: BLE001
+                    logger.warning("alert scan after cognify %s failed (non-fatal): %s", n, aexc)
         except Exception as exc:  # noqa: BLE001
             logger.warning("background cognify %s failed: %s", n, exc)
             await store.set_cognify_status(

@@ -13,9 +13,11 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from . import tracing
+from .alerts import router as alerts_router
+from .alerts.store import init_alerts_store
 from .config import settings
 from .rate_limit import RateLimitMiddleware
-from .routers import code_search, codify, collections, repos, search, traces
+from .routers import code_search, codify, collections, metrics, repos, search, traces
 from .store import init_store, shutdown_store
 from .upstream import shutdown_upstream
 
@@ -89,6 +91,9 @@ async def _lifespan(_: FastAPI):
         settings.upstream_url, settings.anyio_threads,
     )
     await init_store()
+    if settings.alerts_enabled:
+        # Reuses the base store's pool + em schema; safe to call after init_store.
+        await init_alerts_store()
     yield
     await shutdown_store()
     await shutdown_upstream()
@@ -117,6 +122,9 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
     app.include_router(collections.router)
+    # Read-only per-collection analytics (stats, quality, trust, freshness)
+    # derived live from the upstream graph + local timestamps.
+    app.include_router(metrics.router)
     app.include_router(traces.router)
     # Code-repo ingestion (both SDK-free, both write the collection's
     # dataset): /repos = text documents via /add+/cognify (semantic);
@@ -128,6 +136,9 @@ def create_app() -> FastAPI:
     # /impact, /fix-plan = repo code-graph retrieval via upstream_ext.
     app.include_router(search.router)
     app.include_router(code_search.router)
+    # Alerts plane (persistence + lifecycle + detectors) — separate module.
+    if settings.alerts_enabled:
+        app.include_router(alerts_router.router)
 
     @app.get("/health")
     async def health() -> dict[str, str]:

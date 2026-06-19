@@ -5,6 +5,9 @@ python-multipart>=0.0.9
 pydantic>=2.6
 python-dotenv>=1.0
 asyncpg>=0.29
+# Semantic near-duplicate detector (server/alerts/semdup.py): vectorised
+# cosine similarity over chunk embeddings. Falls back to pure Python if absent.
+numpy>=1.26
 # Code-repo ingestion (server/code/): clone + tree-sitter parse — pure
 # Python, NO cognee SDK. The parsed node/edge JSON is POSTed to the
 # upstream cognee server's /api/v1/code/datapoints wrapper endpoint.
