@@ -862,7 +862,9 @@ class LiteLLMSemanticReranker:
                     "role": "system",
                     "content": (
                         "You are a semantic reranker. Respond only as strict JSON with one key: "
-                        "best_index and one key is_match. Use best_index=-1 and is_match=false when no candidate truly matches."
+                        "best_index and one key is_match. Use best_index=-1 and is_match=false when no candidate truly matches. "
+                        "If the query or candidate contains numbers, treat those numbers as required intent constraints. "
+                        "Do not suggest a candidate when numbers are different, missing, or added; treat that as different intent."
                     ),
                 },
                 {
