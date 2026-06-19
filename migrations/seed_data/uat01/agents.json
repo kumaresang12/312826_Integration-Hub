@@ -395,7 +395,7 @@
         "files": {
           "type": "array",
           "required": false,
-          "description": "Optional multipart file attachments (e.g. architecture diagrams, requirement docs)"
+          "description": "Optional multipart file attachments with additional supporting docs such as architecture.pdf or requirements.docx, Do not include URL"
         }
       },
       "output_schema": {
@@ -630,7 +630,7 @@
         "files": {
           "type": "array",
           "required": false,
-          "description": "Optional multipart file attachments (e.g. business requirement documents, spreadsheets)"
+          "description": "Optional multipart file attachments with additional supporting docs such as architecture.pdf or requirements.docx, Do not include URL"
         }
       },
       "output_schema": {
@@ -864,7 +864,7 @@
         "files": {
           "type": "array",
           "required": false,
-          "description": "Optional multipart file attachments (e.g. code files, specs, design documents)"
+          "description": "Optional multipart file attachments with additional supporting docs such as architecture.pdf or requirements.docx, Do not include URL"
         }
       },
       "output_schema": {
@@ -1099,7 +1099,7 @@
         "files": {
           "type": "array",
           "required": false,
-          "description": "Optional multipart file attachments (e.g. backlog files, roadmap documents)"
+          "description": "Optional multipart file attachments with additional supporting docs such as architecture.pdf or requirements.docx, Do not include URL"
         }
       },
       "output_schema": {
@@ -1334,7 +1334,7 @@
         "files": {
           "type": "array",
           "required": false,
-          "description": "Optional multipart file attachments (e.g. test plans, requirement docs, bug reports)"
+          "description": "Optional multipart file attachments with additional supporting docs such as architecture.pdf or requirements.docx, Do not include URL"
         }
       },
       "output_schema": {
@@ -1568,7 +1568,7 @@
         "files": {
           "type": "array",
           "required": false,
-          "description": "Optional multipart file attachments (e.g. design mockups, wireframes, asset files)"
+          "description": "Optional multipart file attachments with additional supporting docs such as architecture.pdf or requirements.docx, Do not include URL"
         }
       },
       "output_schema": {
@@ -1802,7 +1802,7 @@
         "files": {
           "type": "array",
           "required": false,
-          "description": "Optional multipart file attachments (e.g. design specs, user research docs, mockups)"
+          "description": "Optional multipart file attachments with additional supporting docs such as architecture.pdf or requirements.docx, Do not include URL"
         }
       },
       "output_schema": {
@@ -2346,6 +2346,11 @@
         }
       },
       "output_schema": {
+        "success": {
+          "type": "boolean",
+          "display": true,
+          "description": "Whether the deployment completed successfully"
+        },
         "deployment_id": {
           "type": "string",
           "display": true,

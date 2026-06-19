@@ -2346,6 +2346,11 @@
         }
       },
       "output_schema": {
+        "success": {
+          "type": "boolean",
+          "display": true,
+          "description": "Whether the deployment completed successfully"
+        },
         "deployment_id": {
           "type": "string",
           "display": true,

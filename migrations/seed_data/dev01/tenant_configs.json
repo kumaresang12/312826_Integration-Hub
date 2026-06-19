@@ -2,8 +2,8 @@
   {
     "tenant_id": "ihtenant1",
     "tenant_name": "Integration Hub Tenant 1",
-    "litellm_proxy_url": "https://dev01.riai-le.accenture.com/litellm",
-    "litellm_api_key": "sk-$lQNxQ2Mnf(s*{]kW5kAX2s0+{uZXd&>",
+    "litellm_proxy_url": "${LITELLM_PROXY_URL}",
+    "litellm_api_key": "${LITELLM_API_KEY}",
     "llm_cache_config": {
       "semantic_cache_embedding_model": "azure-openai-text-embedding-3-large",
       "LLM_SEMANTIC_RERANK_ENABLED": true,
@@ -18,7 +18,7 @@
       "LLM_SEMANTIC_DEBUG_TOP_K": 20,
       "LLM_SEMANTIC_EMBEDDING_TIMEOUT_SECONDS": 15,
       "LLM_CACHE_TTL_SECONDS": 3600,
-      "REDIS_URL": "redis://:b6YRHh71mUQUAgW5owfSJuUN@redis.redis.svc.cluster.local:6379",
+      "REDIS_URL": "${REDIS_URL}",
       "LLM_CACHE_KEY_PREFIX": "ih:llm-cache:v1",
       "LLM_SEMANTIC_EMBEDDING_DIMS": 0,
       "LLM_SEMANTIC_EMBEDDING_MAX_CHARS": 2048
