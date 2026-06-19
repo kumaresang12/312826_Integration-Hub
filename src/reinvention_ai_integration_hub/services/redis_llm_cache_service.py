@@ -278,18 +278,6 @@ def _strip_semantic_signatures_for_log(text: str) -> str:
     return " | ".join(filtered)
 
 
-def _candidate_match_kind(query_text: str, candidate_text: str) -> str:
-    phase_ok = _phase_step_compatible(query_text, candidate_text)
-    direction_ok = _migration_direction_compatible(query_text, candidate_text)
-    if phase_ok and direction_ok:
-        return "phase_and_direction"
-    if phase_ok and not direction_ok:
-        return "phase_only"
-    if not phase_ok and direction_ok:
-        return "direction_only"
-    return "no_structured_match"
-
-
 def _candidate_label(index: int) -> str:
     if 0 <= index < 26:
         return chr(ord("a") + index)
@@ -297,7 +285,6 @@ def _candidate_label(index: int) -> str:
 
 
 def _semantic_candidate_debug_rows(
-    query_text: str,
     rows: list[dict[str, Any]],
     limit: int,
 ) -> list[dict[str, Any]]:
@@ -311,7 +298,6 @@ def _semantic_candidate_debug_rows(
             "idx": idx,
             "label": _candidate_label(idx),
             "entry_id": str(row.get("entry_id") or ""),
-            "match_kind": _candidate_match_kind(query_text, candidate_prompt),
             "prompt": candidate_prompt_for_log,
         }
         if distance is not None:
@@ -326,17 +312,17 @@ def _format_candidate_list_pretty(rows: list[dict[str, Any]]) -> str:
     lines: list[str] = []
     for row in rows:
         lines.append(
-            f"{row.get('label')}) similarity={row.get('similarity', 'n/a')} distance={row.get('distance', 'n/a')} kind={row.get('match_kind', 'unknown')} prompt={row.get('prompt', '')}"
+            f"{row.get('label')}) similarity={row.get('similarity', 'n/a')} distance={row.get('distance', 'n/a')} prompt={row.get('prompt', '')}"
         )
     return "\n".join(lines)
 
 
-def _match_prompt_and_kind(rows: list[dict[str, Any]], entry_id: str) -> tuple[str, str] | None:
+def _match_prompt(rows: list[dict[str, Any]], entry_id: str) -> str | None:
     if not entry_id:
         return None
     for row in rows:
         if str(row.get("entry_id") or "") == entry_id:
-            return str(row.get("prompt") or ""), str(row.get("match_kind") or "unknown")
+            return str(row.get("prompt") or "")
     return None
 
 
@@ -357,6 +343,10 @@ def _semantic_normalize_text(text: str) -> str:
         return ""
     # Bag-of-words style normalization makes equivalent phrasing more likely to map to one key.
     return " ".join(sorted(tokens))
+
+
+def _semantic_readable_text(text: str) -> str:
+    return " ".join(unicodedata.normalize("NFKC", text).split())
 
 
 def _normalize_count_token(token: str) -> str:
@@ -474,28 +464,6 @@ def _phase_step_signature(text: str) -> str:
     if not parts:
         return ""
     return "phase-step-meta:" + " ".join(parts)
-
-
-def _phase_step_compatible(query_text: str, candidate_text: str) -> bool:
-    """Require exact phase/step signature match when query carries those counts."""
-    query_sig = _phase_step_signature(query_text)
-    if not query_sig:
-        return True
-    candidate_sig = _phase_step_signature(candidate_text)
-    if not candidate_sig:
-        return False
-    return query_sig == candidate_sig
-
-
-def _migration_direction_compatible(query_text: str, candidate_text: str) -> bool:
-    """Require exact source/target direction match when query carries migration direction."""
-    query_sig = _migration_direction_signature(query_text)
-    if not query_sig:
-        return True
-    candidate_sig = _migration_direction_signature(candidate_text)
-    if not candidate_sig:
-        return False
-    return query_sig == candidate_sig
 
 
 def _semantic_text_with_signature(text: str) -> str:
@@ -876,6 +844,9 @@ class LiteLLMSemanticReranker:
             "task": (
                 "Select the candidate index that is the best semantic match to the query. "
                 "If no candidate is semantically equivalent, return -1 and set is_match=false. "
+                "When the query asks for a specific number of phases, steps, activities, or steps per phase, "
+                "treat those counts as required constraints. A candidate with different or missing phase/step "
+                "counts is not semantically equivalent. "
                 "Prioritize intent and constraints over surface wording."
             ),
             "output": {
@@ -891,7 +862,9 @@ class LiteLLMSemanticReranker:
                     "role": "system",
                     "content": (
                         "You are a semantic reranker. Respond only as strict JSON with one key: "
-                        "best_index and one key is_match. Use best_index=-1 and is_match=false when no candidate truly matches."
+                        "best_index and one key is_match. Use best_index=-1 and is_match=false when no candidate truly matches. "
+                        "If the query or candidate contains numbers, treat those numbers as required intent constraints. "
+                        "Do not suggest a candidate when numbers are different, missing, or added; treat that as different intent."
                     ),
                 },
                 {
@@ -1226,7 +1199,7 @@ class RedisLlmCacheService:
         rerank_limit = max(1, min(settings.semantic_rerank_top_k, len(candidates)))
         rerank_candidates = candidates[:rerank_limit]
         rerank_texts = [str(item.get("prompt") or "") for item in rerank_candidates]
-        rerank_rows = _semantic_candidate_debug_rows(prompt, rerank_candidates, rerank_limit)
+        rerank_rows = _semantic_candidate_debug_rows(rerank_candidates, rerank_limit)
         logger.info(
             "[LLM_CACHE][semantic][%s] rerank_start tenant=%s variant=%s enabled=%s model=%s configured_top_k=%s candidate_count=%s rerank_limit=%s",
             payload_type,
@@ -1282,7 +1255,7 @@ class RedisLlmCacheService:
                     rerank_limit,
                 )
                 logger.info(
-                    "[LLM_CACHE][semantic][%s] This is matched with this kind of none",
+                    "[LLM_CACHE][semantic][%s] no_prompt_match_selected",
                     payload_type,
                 )
                 return None
@@ -1306,7 +1279,7 @@ class RedisLlmCacheService:
                 _distance_to_similarity(_extract_distance_from_row(picked)) or 0.0,
             )
             logger.info(
-                "[LLM_CACHE][semantic][%s] This is matched with this kind of prompt=%s",
+                "[LLM_CACHE][semantic][%s] matched_prompt=%s",
                 payload_type,
                 str(rerank_rows[picked_index].get("prompt") or ""),
             )
@@ -1548,7 +1521,7 @@ class RedisLlmCacheService:
                 continue
             semantic_content = ""
             if isinstance(msg.content, str):
-                semantic_content = _semantic_text_with_signature(msg.content)
+                semantic_content = _semantic_readable_text(msg.content)
             elif isinstance(msg.content, list):
                 parts: list[str] = []
                 for item in msg.content:
@@ -1558,7 +1531,7 @@ class RedisLlmCacheService:
                         txt = item.get("text")
                         if isinstance(txt, str):
                             parts.append(txt)
-                semantic_content = _semantic_text_with_signature(" ".join(parts))
+                semantic_content = _semantic_readable_text(" ".join(parts))
             if semantic_content:
                 text_parts.append(f"{role}:{semantic_content}")
         return " | ".join(text_parts)
@@ -1754,7 +1727,7 @@ class RedisLlmCacheService:
             len(results),
         )
 
-        retrieval_rows = _semantic_candidate_debug_rows(prompt, results, len(results))
+        retrieval_rows = _semantic_candidate_debug_rows(results, len(results))
         logger.info(
             "[LLM_CACHE][semantic][completion] retrieval_list tenant=%s variant=%s candidates=%s",
             tenant_id,
@@ -1788,25 +1761,10 @@ class RedisLlmCacheService:
                     debug_rows,
                 )
 
-        compatible_results = [
-            row
-            for row in results
-            if _phase_step_compatible(prompt, str(row.get("prompt") or ""))
-            and _migration_direction_compatible(prompt, str(row.get("prompt") or ""))
-        ]
-        if not compatible_results:
-            logger.info(
-                "[LLM_CACHE][semantic][completion] phase_step_mismatch tenant=%s variant=%s candidates=%s",
-                tenant_id,
-                variant,
-                len(results),
-            )
-            return None, 0.0
-
         item = self._select_best_semantic_candidate(
             tenant_id=tenant_id,
             prompt=prompt,
-            candidates=compatible_results,
+            candidates=results,
             settings=settings,
             payload_type="completion",
             variant=variant,
@@ -1814,18 +1772,16 @@ class RedisLlmCacheService:
         if item is None:
             return None, 0.0
 
-        selected_summary = _match_prompt_and_kind(retrieval_rows, str(item.get("entry_id") or ""))
-        if selected_summary is not None:
-            selected_prompt, selected_kind = selected_summary
+        selected_prompt = _match_prompt(retrieval_rows, str(item.get("entry_id") or ""))
+        if selected_prompt is not None:
             logger.info(
-                "[LLM_CACHE][semantic][completion] retrieval_match_summary tenant=%s variant=%s this_is_matched_with_prompt=%s kind=%s",
+                "[LLM_CACHE][semantic][completion] retrieval_match_summary tenant=%s variant=%s this_is_matched_with_prompt=%s",
                 tenant_id,
                 variant,
                 selected_prompt,
-                selected_kind,
             )
             logger.info(
-                "[LLM_CACHE][semantic][completion] This is matched with this kind of prompt=%s",
+                "[LLM_CACHE][semantic][completion] This is matched with prompt=%s",
                 selected_prompt,
             )
         response_raw = item.get("response")
@@ -2028,7 +1984,7 @@ class RedisLlmCacheService:
             len(results),
         )
 
-        retrieval_rows = _semantic_candidate_debug_rows(prompt, results, len(results))
+        retrieval_rows = _semantic_candidate_debug_rows(results, len(results))
         logger.info(
             "[LLM_CACHE][semantic][stream] retrieval_list tenant=%s variant=%s candidates=%s",
             tenant_id,
@@ -2062,25 +2018,10 @@ class RedisLlmCacheService:
                     debug_rows,
                 )
 
-        compatible_results = [
-            row
-            for row in results
-            if _phase_step_compatible(prompt, str(row.get("prompt") or ""))
-            and _migration_direction_compatible(prompt, str(row.get("prompt") or ""))
-        ]
-        if not compatible_results:
-            logger.info(
-                "[LLM_CACHE][semantic][stream] phase_step_mismatch tenant=%s variant=%s candidates=%s",
-                tenant_id,
-                variant,
-                len(results),
-            )
-            return None, 0.0
-
         item = self._select_best_semantic_candidate(
             tenant_id=tenant_id,
             prompt=prompt,
-            candidates=compatible_results,
+            candidates=results,
             settings=settings,
             payload_type="stream",
             variant=variant,
@@ -2088,18 +2029,16 @@ class RedisLlmCacheService:
         if item is None:
             return None, 0.0
 
-        selected_summary = _match_prompt_and_kind(retrieval_rows, str(item.get("entry_id") or ""))
-        if selected_summary is not None:
-            selected_prompt, selected_kind = selected_summary
+        selected_prompt = _match_prompt(retrieval_rows, str(item.get("entry_id") or ""))
+        if selected_prompt is not None:
             logger.info(
-                "[LLM_CACHE][semantic][stream] retrieval_match_summary tenant=%s variant=%s this_is_matched_with_prompt=%s kind=%s",
+                "[LLM_CACHE][semantic][stream] retrieval_match_summary tenant=%s variant=%s this_is_matched_with_prompt=%s",
                 tenant_id,
                 variant,
                 selected_prompt,
-                selected_kind,
             )
             logger.info(
-                "[LLM_CACHE][semantic][stream] This is matched with this kind of prompt=%s",
+                "[LLM_CACHE][semantic][stream] This is matched with prompt=%s",
                 selected_prompt,
             )
         stream_payload = item.get("response")

@@ -3925,9 +3925,9 @@ class JourneyBuilderService:
 
                                     reply_text = (
                                         f"Your plan has been approved! To confirm, would you like to:\n\n"
-                                        f"1. Review step by step - Walk through each step in detail before execution\n"
-                                        f"2. Execute the plan - start running all steps\n"
-                                        f"3. Make amendments - Adjust any steps in the journey\n\n"
+                                        f" • Review step by step - Walk through each step in detail before execution\n"
+                                        f" • Execute the plan - start running all steps\n"
+                                        f" • Make amendments - Adjust any steps in the journey\n\n"
                                         f"Please let me know how you'd like to proceed."
                                         f"{payload_comment}{wf_id_marker}"
                                     )
@@ -4548,18 +4548,18 @@ class JourneyBuilderService:
                             clarify_msg = (
                                 "Your plan is ready for approval. "
                                 "Please let me know what you'd like to do:\n\n"
-                                "1. **Execute the plan** — start running all steps\n"
-                                "2. **Review step by step** — walk through each step before execution\n"
-                                "3. **Make amendments** — modify or adjust the plan\n\n"
+                                " • **Execute the plan** — start running all steps\n"
+                                " • **Review step by step** — walk through each step before execution\n"
+                                " • **Make amendments** — modify or adjust the plan\n\n"
                                 "Just say 'execute', 'review', or describe your changes."
                             )
                         else:  # APPROVED
                             clarify_msg = (
                                 "I want to make sure I understand correctly. "
                                 "You've approved the plan - Would you like me to:\n\n"
-                                "1. **Review step by step** — walk through each step in detail before execution\n"
-                                "2. **Execute the plan** — start running all steps\n"
-                                "3. **Make amendments** — adjust any steps in the journey\n\n"
+                                " • **Review step by step** — walk through each step in detail before execution\n"
+                                " • **Execute the plan** — start running all steps\n"
+                                " • **Make amendments** — adjust any steps in the journey\n\n"
                                 "Please let me know how you'd like to proceed."
                             )
                         yield f"data: {json.dumps({'type': 'content', 'content': clarify_msg})}\n\n"
