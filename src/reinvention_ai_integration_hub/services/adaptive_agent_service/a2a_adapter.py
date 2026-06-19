@@ -421,19 +421,20 @@ async def create_adaptive_agent_via_asl(
 
 async def build_adaptive_agent_via_asl(
     agent_id: str,
-    user_id: str,
+    access_token: str,
 ) -> dict[str, Any]:
     """
     Call the ASL to build a Docker image for an agent.
     
     Phase 2 Build: ASL delegates to Build Service for filesystem isolation.
     Agent code must already exist in S3 at: {s3_agent_prefix}/{user_id}/{agent_id}.tar.gz
+    Note: user_id is extracted from the Bearer token by ASL (not sent in payload).
 
     Calls POST {ASL_URL}/v1/adaptive-agents/build.
 
     Args:
         agent_id: Agent identifier (e.g. "weather_agent_3f9a1c2b")
-        user_id: User ID for S3 path scoping (from Keycloak token)
+        access_token: Bearer token for authentication (user_id extracted from this)
 
     Returns:
         ASL response: {image_name, build_id, build_output}
@@ -446,21 +447,28 @@ async def build_adaptive_agent_via_asl(
     """
     from fastapi import HTTPException
 
-    asl_url = os.getenv("ASL_URL", "http://localhost:8003").rstrip("/")
+    asl_url = os.getenv("ASL_URL", "http://localhost:8001").rstrip("/")
     endpoint = f"{asl_url}/v1/adaptive-agents/build"
 
-    payload: dict[str, Any] = {"agent_id": agent_id, "user_id": user_id}
+    payload: dict[str, Any] = {"agent_id": agent_id}
 
     try:
         logger.info(
-            "[A2A_ADAPTER] Calling ASL /v1/adaptive-agents/build: %s — agent_id=%s, user_id=%s",
+            "[A2A_ADAPTER] Calling ASL /v1/adaptive-agents/build: %s — agent_id=%s",
             endpoint,
             agent_id,
-            user_id,
         )
 
         async with httpx.AsyncClient() as client:
-            resp = await client.post(endpoint, json=payload, timeout=300.0)
+            resp = await client.post(
+                endpoint,
+                headers={
+                    "Authorization": f"Bearer {access_token}",
+                    "Content-Type": "application/json",
+                },
+                json=payload,
+                timeout=300.0
+            )
             resp.raise_for_status()
             result = resp.json()
 

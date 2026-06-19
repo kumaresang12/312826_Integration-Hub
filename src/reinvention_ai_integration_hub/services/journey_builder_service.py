@@ -1320,19 +1320,18 @@ class JourneyBuilderService:
                     build_result: dict | None = None
                     build_error: str | None = None
                     response_msg = (
-                        "⚠️ Build failed: FE must send agent_id and user_id. "
+                        "⚠️ Build failed: FE must send agent_id. "
                         "(Code must exist in S3 at: {s3_agent_prefix}/{user_id}/{agent_id}.tar.gz)"
                     )
-                    if build_payload and build_payload.get("agent_id") and build_payload.get("user_id"):
+                    if build_payload and build_payload.get("agent_id") and subject_token:
                         try:
                             logger.info(
-                                "[ADAPTIVE_AGENT] Calling ASL to build agent '%s' for user '%s'",
+                                "[ADAPTIVE_AGENT] Calling ASL to build agent '%s'",
                                 build_payload["agent_id"],
-                                build_payload["user_id"],
                             )
                             build_response = await build_adaptive_agent_via_asl(
                                 agent_id=build_payload["agent_id"],
-                                user_id=build_payload["user_id"],
+                                access_token=subject_token,
                             )
                             image_name = build_response.get("image_name", "")
                             build_id = build_response.get("build_id", "")
