@@ -8,6 +8,7 @@ import logging
 import os
 import re
 from typing import Any
+from uuid import uuid4
 
 import httpx
 
@@ -243,8 +244,8 @@ def configure_adaptive_agent(
         len(skills_input),
     )
     
-    # Generate agent ID
-    agent_id = generate_id(agent_name)
+    # Generate agent ID — UUID ensures uniqueness across users and name collisions
+    agent_id = str(uuid4())
     agent_url = generate_agent_url(agent_name)
     
     # Convert skills to A2A format
