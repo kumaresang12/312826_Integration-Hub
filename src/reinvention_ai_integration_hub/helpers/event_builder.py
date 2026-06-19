@@ -38,7 +38,7 @@ class StepEventType(str, Enum):
 
 
 class AdaptiveAgentEventType(str, Enum):
-    """Adaptive-agent lifecycle events (create / build / deploy)"""
+    """Adaptive-agent lifecycle events (create / build / deploy / refine)"""
 
     CREATE_COMPLETED = "create_completed"
     CREATE_FAILED = "create_failed"
@@ -46,6 +46,8 @@ class AdaptiveAgentEventType(str, Enum):
     BUILD_FAILED = "build_failed"
     DEPLOY_COMPLETED = "deploy_completed"
     DEPLOY_FAILED = "deploy_failed"
+    REFINE_COMPLETED = "refine_completed"
+    REFINE_FAILED = "refine_failed"
 
 
 class TaskType(str, Enum):

@@ -1679,6 +1679,142 @@ class JourneyBuilderService:
                         yield "data: [DONE]\n\n"
                         return
 
+                if "ADAPTIVE_AGENT_REFINE_INSTRUCTION" in last_user_msg:
+                    logger.info(
+                        "[ADAPTIVE_AGENT] Detected ADAPTIVE_AGENT_REFINE_INSTRUCTION command - processing immediately"
+                    )
+
+                    refine_payload: dict | None = None
+                    try:
+                        import json as json_module
+                        json_start = last_user_msg.find("{")
+                        if json_start != -1:
+                            refine_payload = json_module.loads(last_user_msg[json_start:])
+                            logger.info(
+                                "[ADAPTIVE_AGENT] Parsed refine payload keys: %s",
+                                list(refine_payload.keys()) if refine_payload else [],
+                            )
+                    except Exception as e:
+                        logger.warning("[ADAPTIVE_AGENT] Failed to parse refine payload: %s", e)
+
+                    refine_success = False
+                    refined_instructions: str | None = None
+                    refine_error: str | None = None
+                    response_msg = "⚠️ Refinement failed: could not parse request payload."
+
+                    if refine_payload:
+                        step_name = refine_payload.get("step_name") or ""
+                        step_description = refine_payload.get("step_description") or ""
+                        step_number = refine_payload.get("step_number") or ""
+                        current_instructions = refine_payload.get("current_instructions") or ""
+                        agent_name = refine_payload.get("agent_name") or ""
+                        agent_description = refine_payload.get("agent_description") or ""
+
+                        step_context_block = ""
+                        if step_name or step_number:
+                            label = f"Step {step_number}: {step_name}".strip(": ")
+                            step_context_block = f"\n\nJourney step context:\n- Step: {label}"
+                            if step_description:
+                                step_context_block += f"\n- Step description: {step_description}"
+
+                        system_prompt = (
+                            "You are an expert AI assistant helping to refine system prompt instructions "
+                            "for a specialized AI agent. Your task is to improve the provided agent instructions "
+                            "to make them more precise, comprehensive, and effective for the agent's role.\n\n"
+                            "Rules:\n"
+                            "- Preserve the original intent and domain focus\n"
+                            "- Add specificity, clarity, and actionable guidance\n"
+                            "- Structure the output with clear sections if appropriate\n"
+                            "- Output ONLY the refined instructions text — no preamble, no explanation, no markdown fences"
+                        )
+
+                        user_prompt = (
+                            f"Agent name: {agent_name}\n"
+                            f"Agent description: {agent_description}"
+                            f"{step_context_block}\n\n"
+                            f"Current instructions:\n{current_instructions}\n\n"
+                            "Please refine these instructions to be more specific, structured, and effective."
+                        )
+
+                        try:
+                            refine_connector = MCPConnector(
+                                tenant_config=tenant_config,
+                                transaction_id=transaction_id,
+                                product_caller=product_caller,
+                            )
+                            refine_model = request.model or os.getenv("CHAT_MODEL", "auto")
+                            refine_request = ChatCompletionRequest(
+                                model=refine_model,
+                                messages=[
+                                    ChatMessage(role="system", content=system_prompt),
+                                    ChatMessage(role="user", content=user_prompt),
+                                ],
+                                temperature=0.4,
+                                agentic_mode=False,
+                                planning_mode=False,
+                            )
+                            refine_response = await refine_connector.chat_completion(refine_request)
+                            refined_instructions = (
+                                refine_response.choices[0].message.text_content
+                                if refine_response.choices
+                                else None
+                            )
+                            if refined_instructions:
+                                refine_success = True
+                                response_msg = "✅ Agent instructions refined successfully."
+                                logger.info(
+                                    "[ADAPTIVE_AGENT] Instruction refinement successful (%d chars)",
+                                    len(refined_instructions),
+                                )
+                            else:
+                                refine_error = "LLM returned an empty response"
+                                response_msg = f"⚠️ Refinement failed: {refine_error}"
+                                logger.warning("[ADAPTIVE_AGENT] Refinement returned empty content")
+                        except Exception as e:
+                            refine_error = str(e)
+                            response_msg = f"⚠️ Refinement failed: {refine_error}"
+                            logger.error(
+                                "[ADAPTIVE_AGENT] Instruction refinement error: %s",
+                                refine_error,
+                                exc_info=True,
+                            )
+
+                    content_event = {"type": "content", "content": response_msg}
+                    yield f"data: {json.dumps(content_event)}\n\n"
+
+                    refine_result = {"refined_instructions": refined_instructions} if refined_instructions else None
+                    adaptive_event = EventBuilder.create_adaptive_agent_event(
+                        event_type=(
+                            AdaptiveAgentEventType.REFINE_COMPLETED
+                            if refine_success
+                            else AdaptiveAgentEventType.REFINE_FAILED
+                        ),
+                        tenant_id=tenant_id,
+                        transaction_id=transaction_id,
+                        session_id=getattr(request, "session_id", None),
+                        product_caller=product_caller,
+                        result=refine_result,
+                        error=refine_error,
+                        message=response_msg,
+                    )
+                    yield f"data: {json.dumps(adaptive_event)}\n\n"
+
+                    end_event = EventBuilder.create_stream_end_event(
+                        tenant_id=tenant_id,
+                        transaction_id=transaction_id,
+                        session_id=getattr(request, "session_id", None),
+                        product_caller=product_caller,
+                        is_task_complete=refine_success,
+                        task_name="adaptive_agent_refine_instruction",
+                        task_response="completed" if refine_success else "failed",
+                        total_time_ms=100,
+                        total_chunks=2,
+                        total_characters=len(response_msg),
+                    )
+                    yield f"data: {json.dumps(end_event)}\n\n"
+                    yield "data: [DONE]\n\n"
+                    return
+
                 # ── Approval / modification request for an existing workflow ───────
                 # Attempt approval detection when the active workflow is in THINKING
                 # (plan is attached, awaiting user approval or refinement).
