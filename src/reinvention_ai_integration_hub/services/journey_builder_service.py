@@ -1315,35 +1315,41 @@ class JourneyBuilderService:
                         )
 
                     _build_agent_id = (build_payload or {}).get("agent_id", "")
+                    _build_user_id = (build_payload or {}).get("user_id", "")  # TODO: Get from Keycloak token instead
                     build_success = False
                     build_result: dict | None = None
                     build_error: str | None = None
                     response_msg = (
-                        "⚠️ Build failed: FE must send agent_folder. "
-                        "Optional: agent_id, image_name."
+                        "⚠️ Build failed: FE must send agent_id and user_id. "
+                        "(Code must exist in S3 at: {s3_agent_prefix}/{user_id}/{agent_id}.tar.gz)"
                     )
-                    if build_payload and build_payload.get("agent_folder"):
+                    if build_payload and build_payload.get("agent_id") and build_payload.get("user_id"):
                         try:
                             logger.info(
-                                "[ADAPTIVE_AGENT] Calling ASL to build agent folder '%s'",
-                                build_payload["agent_folder"],
+                                "[ADAPTIVE_AGENT] Calling ASL to build agent '%s' for user '%s'",
+                                build_payload["agent_id"],
+                                build_payload["user_id"],
                             )
                             build_response = await build_adaptive_agent_via_asl(
-                                agent_folder=build_payload["agent_folder"],
-                                image_name=build_payload.get("image_name"),
+                                agent_id=build_payload["agent_id"],
+                                user_id=build_payload["user_id"],
                             )
                             image_name = build_response.get("image_name", "")
+                            build_id = build_response.get("build_id", "")
                             response_msg = (
-                                f"✅ Adaptive agent image built successfully"
-                                + (f": {image_name}" if image_name else "")
+                                f"✅ Adaptive agent image built successfully: {image_name}"
                             )
                             logger.info(
-                                "[ADAPTIVE_AGENT] Build successful: image_name=%s", image_name
+                                "[ADAPTIVE_AGENT] Build successful: image_name=%s, build_id=%s",
+                                image_name,
+                                build_id,
                             )
                             build_success = True
                             build_result = {
                                 "image_name": image_name,
-                                "agent_folder": build_payload.get("agent_folder"),
+                                "build_id": build_id,
+                                "agent_id": build_payload["agent_id"],
+                                "user_id": build_payload["user_id"],
                             }
                         except HTTPException as e:
                             logger.error(

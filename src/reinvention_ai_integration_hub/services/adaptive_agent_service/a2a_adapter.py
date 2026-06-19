@@ -420,20 +420,26 @@ async def create_adaptive_agent_via_asl(
 
 
 async def build_adaptive_agent_via_asl(
-    agent_folder: str,
-    image_name: str | None = None,
+    agent_id: str,
+    user_id: str,
 ) -> dict[str, Any]:
     """
-    Call the ASL to build a Docker image for a previously scaffolded agent.
+    Call the ASL to build a Docker image for an agent.
+    
+    Phase 2 Build: ASL delegates to Build Service for filesystem isolation.
+    Agent code must already exist in S3 at: {s3_agent_prefix}/{user_id}/{agent_id}.tar.gz
 
     Calls POST {ASL_URL}/v1/adaptive-agents/build.
 
     Args:
-        agent_folder: Relative path returned by the /create endpoint (e.g. "tmp/agents/agent_foo")
-        image_name: Optional Docker image name override
+        agent_id: Agent identifier (e.g. "weather_agent_3f9a1c2b")
+        user_id: User ID for S3 path scoping (from Keycloak token)
 
     Returns:
-        ASL response: {image_name, build_output}
+        ASL response: {image_name, build_id, build_output}
+        - image_name: Full image reference with tag (e.g. "localhost:5000/adaptive-agents/weather_agent:abc123")
+        - build_id: Unique 8-character hex build identifier
+        - build_output: Docker build logs
 
     Raises:
         HTTPException: On ASL service errors
@@ -443,16 +449,14 @@ async def build_adaptive_agent_via_asl(
     asl_url = os.getenv("ASL_URL", "http://localhost:8003").rstrip("/")
     endpoint = f"{asl_url}/v1/adaptive-agents/build"
 
-    payload: dict[str, Any] = {"agent_folder": agent_folder}
-    if image_name:
-        payload["image_name"] = image_name
+    payload: dict[str, Any] = {"agent_id": agent_id, "user_id": user_id}
 
     try:
         logger.info(
-            "[A2A_ADAPTER] Calling ASL /v1/adaptive-agents/build: %s — folder=%s image=%s",
+            "[A2A_ADAPTER] Calling ASL /v1/adaptive-agents/build: %s — agent_id=%s, user_id=%s",
             endpoint,
-            agent_folder,
-            image_name or "(auto)",
+            agent_id,
+            user_id,
         )
 
         async with httpx.AsyncClient() as client:
@@ -461,8 +465,9 @@ async def build_adaptive_agent_via_asl(
             result = resp.json()
 
         logger.info(
-            "[A2A_ADAPTER] ASL /build successful: image_name=%s",
+            "[A2A_ADAPTER] ASL /build successful: image_name=%s, build_id=%s",
             result.get("image_name", "unknown"),
+            result.get("build_id", "unknown"),
         )
         return result
 
