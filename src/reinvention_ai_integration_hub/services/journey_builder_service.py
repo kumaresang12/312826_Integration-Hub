@@ -74,6 +74,7 @@ from services.execution_service_client import (
     get_execution_service_client,
 )
 from services.evaluation_service import get_evaluation_service
+from ams import MethodOneTemplateService, stream_from_itsm_template, stream_itsm_turn2_acknowledgment
 from services.workflow_matching_service import WorkflowMatchingService
 from services.workflow_plan_parser import WorkflowPlanParser
 
@@ -415,6 +416,7 @@ class JourneyBuilderService:
         self._doc_processor = DocumentProcessor()
         self._context_builder = get_context_builder_service()
         self._conversation_builder = get_conversation_builder_service()
+        self._template_service = MethodOneTemplateService()
 
         # Cache for proactive proven_journey_preview results keyed by conversation_id
         # Allows MethodOne selection to reuse the pre-fetched MCP result
@@ -4874,6 +4876,33 @@ class JourneyBuilderService:
                                 len(_chat_doc_ctx),
                             )
 
+                # ── ITSM Method One Template Path ────────────────────────────────
+                # On Turn 1 for ITSM skill: fetch a pre-built journey template
+                # (currently hardcoded to ams_journey_template.json until the
+                # Method One API is ready).  If a template is returned, stream
+                # the response directly from the template — skip LLM streaming
+                # and agent matching entirely.  On None return the code falls
+                # through to the existing LLM flow unchanged.
+                if _is_first_turn and getattr(request, "active_skill", None) == "itsm_engineering":
+                    _m1_template = await self._template_service.fetch_template(
+                        query=goal or "",
+                        tenant_id=tenant_id,
+                        skill="itsm_engineering",
+                    )
+                    if _m1_template is not None:
+                        async for _tpl_evt in stream_from_itsm_template(
+                            template=_m1_template,
+                            request=request,
+                            wf=wf,
+                            tenant_id=tenant_id,
+                            transaction_id=transaction_id,
+                            product_caller=product_caller,
+                            subject_token=subject_token,
+                            journey_metadata=_journey_metadata,
+                        ):
+                            yield _tpl_evt
+                        return
+
                 # ── Context Builder: retrieve journey context from Enterprise Memory ──
                 logger.info(
                     "[CONTEXT_BUILDER_FLOW] Pre-phase-detect — workflow_id=%s, "
@@ -5025,6 +5054,32 @@ class JourneyBuilderService:
                     _context_result.has_sa_plan if _context_result else False,
                     _context_result.selected_sa if _context_result else None,
                 )
+
+                # ── ITSM Method One: skip LLM on follow-up turns ──────────────────────
+                # When Turn 1 used a pre-built AMS template (method_one_retrieval=True),
+                # subsequent turns (e.g. user supplying the incident number) must NOT
+                # re-run agent matching or LLM plan generation — route directly to a
+                # brief acknowledgment that confirms the plan and invites execution.
+                # Only applies during CONTEXT_GATHERING phase (incident-number turn);
+                # freeform turns (REFINED_JOURNEY) reach the LLM as normal so the
+                # user can ask questions or request plan amendments.
+                if (
+                    not _is_first_turn
+                    and getattr(request, "active_skill", None) == "itsm_engineering"
+                    and _context_result is not None
+                    and _context_result.method_one_retrieval
+                    and _journey_phase == JourneyPhase.CONTEXT_GATHERING
+                ):
+                    async for _tpl_evt in stream_itsm_turn2_acknowledgment(
+                        request=request,
+                        wf=wf,
+                        tenant_id=tenant_id,
+                        transaction_id=transaction_id,
+                        product_caller=product_caller,
+                        subject_token=subject_token,
+                    ):
+                        yield _tpl_evt
+                    return
 
                 # Detect skill before emitting journey_source so flow_name is available.
                 # During CONTEXT_GATHERING, skip LLM-based skill detection to avoid

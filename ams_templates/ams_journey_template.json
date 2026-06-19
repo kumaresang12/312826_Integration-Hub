@@ -1,0 +1,406 @@
+{
+  "template_id": "a1b2c3d4-0000-4a00-8a00-000000000001",
+  "template_name": "Application Managed Services",
+  "template_description": "Run-and-maintain journey for live applications: ITSM ticket discovery, root cause analysis, resolution planning, user approval, fix implementation via pull request, validation/regression, ticket resolution, and closure reporting.",
+  "execution_payload": {
+    "metadata": {},
+    "phases": [
+      {
+        "dependsOn": [],
+        "isParallelizable": false,
+        "justification": "",
+        "phase": "Phase 1: Ticket Discovery",
+        "phase_description": "Retrieve the ITSM incident details and full prior history from ServiceNow in a single consolidated fetch.",
+        "primaryAgent": {
+          "agentId": "itsm-orchestrator-001"
+        },
+        "primaryScore": 0.95,
+        "secondaryAgents": [
+          {
+            "agentId": "analyst-003",
+            "score": 0.62
+          },
+          {
+            "agentId": "master-005",
+            "score": 0.48
+          },
+          {
+            "agentId": "engineer-004",
+            "score": 0.42
+          }
+        ],
+        "skills": [
+          "itsm-ticket-analysis",
+          "code-fix-planning",
+          "code-fix-execution",
+          "source-control-integration",
+          "resolution-summary"
+        ],
+        "stepNumber": "Step: 1",
+        "step_description": "Fetch the ITSM incident details and the full work notes, comments, and resolution history from ServiceNow in a single consolidated call. Produce a structured incident summary with impact, affected components, and a timeline of prior actions and partial fixes.",
+        "step_name": "Collect Ticket Details & History",
+        "sub_phase": "ITSM Lookup & History",
+        "sub_phase_description": "Query ServiceNow for incident metadata, priority, affected systems, work notes, and prior comments together.",
+        "toolMetadata": {}
+      },
+      {
+        "dependsOn": [
+          "Step: 1"
+        ],
+        "isParallelizable": true,
+        "justification": "",
+        "phase": "Phase 2: Resolution Identification",
+        "phase_description": "Perform root cause analysis, identify resolution patterns, and analyze the environment to produce a resolution plan.",
+        "primaryAgent": {
+          "agentId": "itsm-orchestrator-001"
+        },
+        "primaryScore": 0.98,
+        "secondaryAgents": [
+          {
+            "agentId": "analyst-003",
+            "score": 0.68
+          },
+          {
+            "agentId": "architect-002",
+            "score": 0.55
+          },
+          {
+            "agentId": "engineer-004",
+            "score": 0.52
+          }
+        ],
+        "skills": [
+          "cross-signal-rca",
+          "incident-pattern-analysis",
+          "business-impact-assessment",
+          "remediation-recommendations"
+        ],
+        "stepNumber": "Step: 2",
+        "step_description": "Analyze the incident using cross-signal analysis to identify the root cause, detect incident patterns, and assess business impact. Produce an RCA report with root cause findings and remediation recommendations to guide the resolution strategy.",
+        "step_name": "Perform Root Cause Analysis",
+        "sub_phase": "Root Cause Analysis",
+        "sub_phase_description": "Perform cross-signal analysis on the incident to identify the underlying root cause, incident patterns, and business impact.",
+        "toolMetadata": {}
+      },
+      {
+        "dependsOn": [
+          "Step: 1"
+        ],
+        "isParallelizable": true,
+        "justification": "",
+        "phase": "Phase 2: Resolution Identification",
+        "phase_description": "Perform root cause analysis, identify resolution patterns, and analyze the environment to produce a resolution plan.",
+        "primaryAgent": {
+          "agentId": "itsm-orchestrator-001"
+        },
+        "primaryScore": 0.88,
+        "secondaryAgents": [
+          {
+            "agentId": "analyst-003",
+            "score": 0.72
+          },
+          {
+            "agentId": "engineer-004",
+            "score": 0.65
+          },
+          {
+            "agentId": "architect-002",
+            "score": 0.58
+          }
+        ],
+        "skills": [
+          "itsm-ticket-analysis",
+          "code-fix-planning",
+          "code-fix-execution",
+          "source-control-integration",
+          "resolution-summary"
+        ],
+        "stepNumber": "Step: 3",
+        "step_description": "Analyze resolutions from similar prior tickets to identify recurring resolution patterns and approaches. Produce a resolution strategy document mapping patterns to the affected components or code areas.",
+        "step_name": "Identify Resolution Patterns",
+        "sub_phase": "Resolution Analysis",
+        "sub_phase_description": "Synthesize resolution patterns from similar resolved tickets and map them to affected components or code areas.",
+        "toolMetadata": {}
+      },
+      {
+        "dependsOn": [
+          "Step: 2",
+          "Step: 3"
+        ],
+        "isParallelizable": false,
+        "justification": "",
+        "phase": "Phase 2: Resolution Identification",
+        "phase_description": "Perform root cause analysis, identify resolution patterns, and analyze the environment to produce a resolution plan.",
+        "primaryAgent": {
+          "agentId": "itsm-orchestrator-001"
+        },
+        "primaryScore": 0.9,
+        "secondaryAgents": [
+          {
+            "agentId": "architect-002",
+            "score": 0.75
+          },
+          {
+            "agentId": "engineer-004",
+            "score": 0.72
+          },
+          {
+            "agentId": "analyst-003",
+            "score": 0.58
+          }
+        ],
+        "skills": [
+          "itsm-ticket-analysis",
+          "code-fix-planning",
+          "code-fix-execution",
+          "source-control-integration",
+          "resolution-summary"
+        ],
+        "stepNumber": "Step: 4",
+        "step_description": "Inspect the supplied environment and repository to determine the required changes for the incident. Produce a detailed resolution plan specifying either exact code changes or operational instructions, with risk assessment and rollback strategy.",
+        "step_name": "Analyze & Generate Resolution Plan",
+        "sub_phase": "Plan Generation",
+        "sub_phase_description": "Inspect the supplied environment and source repository and produce a detailed resolution plan with code changes or operational instructions.",
+        "toolMetadata": {}
+      },
+      {
+        "dependsOn": [
+          "Step: 4"
+        ],
+        "isParallelizable": false,
+        "justification": "",
+        "phase": "Phase 3: Resolution Approval",
+        "phase_description": "Present the proposed resolution plan and obtain explicit user confirmation before any change.",
+        "primaryAgent": {
+          "agentId": "itsm-orchestrator-001"
+        },
+        "primaryScore": 0.82,
+        "secondaryAgents": [
+          {
+            "agentId": "master-005",
+            "score": 0.7
+          },
+          {
+            "agentId": "analyst-003",
+            "score": 0.68
+          },
+          {
+            "agentId": "architect-002",
+            "score": 0.45
+          }
+        ],
+        "skills": [
+          "itsm-ticket-analysis",
+          "code-fix-planning",
+          "code-fix-execution",
+          "source-control-integration",
+          "resolution-summary"
+        ],
+        "stepNumber": "Step: 5",
+        "step_description": "Present the resolution plan summary to the user and request explicit approval to proceed. Produce a confirmation gate ensuring no changes occur without user consent.",
+        "step_name": "Confirm Resolution",
+        "sub_phase": "User Approval",
+        "sub_phase_description": "Present the resolution plan to the user and obtain explicit confirmation before executing the resolution.",
+        "toolMetadata": {}
+      },
+      {
+        "dependsOn": [
+          "Step: 5"
+        ],
+        "isParallelizable": false,
+        "justification": "",
+        "phase": "Phase 4: Resolution Deployment",
+        "phase_description": "Apply the approved resolution (code fix via pull request or operational instructions), validate it, and resolve the ITSM ticket.",
+        "primaryAgent": {
+          "agentId": "itsm-orchestrator-001"
+        },
+        "primaryScore": 0.92,
+        "secondaryAgents": [
+          {
+            "agentId": "engineer-004",
+            "score": 0.7
+          },
+          {
+            "agentId": "codebuilder-009",
+            "score": 0.65
+          },
+          {
+            "agentId": "architect-002",
+            "score": 0.52
+          }
+        ],
+        "skills": [
+          "itsm-ticket-analysis",
+          "code-fix-planning",
+          "code-fix-execution",
+          "source-control-integration",
+          "resolution-summary"
+        ],
+        "stepNumber": "Step: 6",
+        "step_description": "Apply the approved resolution: create a branch and open a pull request for code changes, or carry out the operational instructions when no code change is needed. Produce a pull request URL for code fixes, or a record of the applied resolution steps otherwise.",
+        "step_name": "Implement Resolution",
+        "sub_phase": "Resolution Implementation",
+        "sub_phase_description": "For a code fix, create a feature branch, apply modifications, commit, and open a pull request; for an instruction-only resolution, record the applied operational steps.",
+        "toolMetadata": {}
+      },
+      {
+        "dependsOn": [
+          "Step: 6"
+        ],
+        "isParallelizable": false,
+        "justification": "ADDED STEP: closes the gap between applying a fix and resolving the ticket. Prevents closing an incident on an unverified change.",
+        "phase": "Phase 4: Resolution Deployment",
+        "phase_description": "Apply the approved resolution (code fix via pull request or operational instructions), validate it, and resolve the ITSM ticket.",
+        "primaryAgent": {
+          "agentId": "engineer-004"
+        },
+        "primaryScore": 0.9,
+        "secondaryAgents": [
+          {
+            "agentId": "codebuilder-009",
+            "score": 0.7
+          },
+          {
+            "agentId": "architect-002",
+            "score": 0.6
+          },
+          {
+            "agentId": "analyst-003",
+            "score": 0.5
+          }
+        ],
+        "skills": [
+          "regression-testing",
+          "code-fix-execution",
+          "source-control-integration",
+          "resolution-summary"
+        ],
+        "stepNumber": "Step: 7",
+        "step_description": "Validate the applied resolution by running the relevant unit/regression tests against the pull request branch (or verifying the operational change took effect). Produce a validation report confirming the fix resolves the incident without regressions; on failure, flag for re-planning.",
+        "step_name": "Validate Resolution",
+        "sub_phase": "Validation & Regression",
+        "sub_phase_description": "Run tests against the fix branch or verify the operational change, and confirm the incident is resolved without introducing regressions before closing the ticket.",
+        "toolMetadata": {}
+      },
+      {
+        "dependsOn": [
+          "Step: 7"
+        ],
+        "isParallelizable": false,
+        "justification": "",
+        "phase": "Phase 4: Resolution Deployment",
+        "phase_description": "Apply the approved resolution (code fix via pull request or operational instructions), validate it, and resolve the ITSM ticket.",
+        "primaryAgent": {
+          "agentId": "itsm-orchestrator-001"
+        },
+        "primaryScore": 0.94,
+        "secondaryAgents": [
+          {
+            "agentId": "master-005",
+            "score": 0.65
+          },
+          {
+            "agentId": "analyst-003",
+            "score": 0.62
+          },
+          {
+            "agentId": "engineer-004",
+            "score": 0.48
+          }
+        ],
+        "skills": [
+          "itsm-ticket-analysis",
+          "code-fix-planning",
+          "code-fix-execution",
+          "source-control-integration",
+          "resolution-summary"
+        ],
+        "stepNumber": "Step: 8",
+        "step_description": "Confirm with the user and update the ServiceNow incident with resolution notes and the pull request link or applied resolution steps, then transition it to resolved state. Produce a closed-loop confirmation that the incident is now resolved.",
+        "step_name": "Resolve Ticket",
+        "sub_phase": "ITSM Resolution",
+        "sub_phase_description": "Confirm with the user, then update the ServiceNow incident with resolution details and transition it to resolved.",
+        "toolMetadata": {}
+      },
+      {
+        "dependsOn": [
+          "Step: 8"
+        ],
+        "isParallelizable": false,
+        "justification": "",
+        "phase": "Phase 5: Closure & Reporting",
+        "phase_description": "Compile a consolidated resolution summary across all prior steps for audit and stakeholder communication.",
+        "primaryAgent": {
+          "agentId": "itsm-orchestrator-001"
+        },
+        "primaryScore": 0.96,
+        "secondaryAgents": [
+          {
+            "agentId": "analyst-003",
+            "score": 0.75
+          },
+          {
+            "agentId": "master-005",
+            "score": 0.68
+          },
+          {
+            "agentId": "architect-002",
+            "score": 0.55
+          }
+        ],
+        "skills": [
+          "itsm-ticket-analysis",
+          "code-fix-planning",
+          "code-fix-execution",
+          "source-control-integration",
+          "resolution-summary"
+        ],
+        "stepNumber": "Step: 9",
+        "step_description": "Synthesize the incident details, resolution plan, validation report, pull request reference or applied resolution steps, and ServiceNow resolution into a single end-to-end resolution summary. Produce a stakeholder-ready closure report consolidating all prior step outputs for audit.",
+        "step_name": "Summarize Resolution",
+        "sub_phase": "Final Summary",
+        "sub_phase_description": "Synthesize incident, resolution plan, validation, pull request or applied steps, and ticket-resolution outputs into a single closure report.",
+        "toolMetadata": {}
+      }
+    ]
+  },
+  "role": [
+    "application-support-lead",
+    "ams-delivery-manager"
+  ],
+  "buyer_persona": [
+    {
+      "title": "IT Operations Director",
+      "industry": "cross-industry",
+      "pain_point": "Sustained post-go-live support cost and SLA adherence"
+    },
+    {
+      "title": "Head of Application Support",
+      "industry": "cross-industry",
+      "pain_point": "Incident backlog and slow root cause analysis"
+    }
+  ],
+  "industry": [
+    "cross-industry",
+    "financial-services",
+    "utilities"
+  ],
+  "tags": [
+    "managed-services",
+    "application-managed-services",
+    "ams",
+    "run-and-maintain",
+    "itil",
+    "incident-management",
+    "rca",
+    "sla"
+  ],
+  "visibility": "private",
+  "status": "draft",
+  "version": 1,
+  "source_journey_id": "j-ams-template-v1",
+  "is_archived": false,
+  "approved_journey_version_id": null,
+  "pending_journey_version_id": null,
+  "em_template_id": "EM-AMS-0001"
+}

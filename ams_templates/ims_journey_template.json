@@ -1,0 +1,401 @@
+{
+  "template_id": "a1b2c3d4-0000-4a00-8a00-000000000002",
+  "template_name": "Infrastructure Managed Services",
+  "template_description": "Run-and-monitor journey for cloud/on-prem infrastructure: alert discovery, health assessment and root cause analysis, remediation planning, change approval, IaC/config remediation, service-restoration validation, ticket resolution, and closure reporting.",
+  "execution_payload": {
+    "metadata": {},
+    "phases": [
+      {
+        "dependsOn": [],
+        "isParallelizable": false,
+        "justification": "",
+        "phase": "Phase 1: Alert Discovery",
+        "phase_description": "Retrieve the infrastructure alert/incident and full prior history from the monitoring and ITSM systems in a single consolidated fetch.",
+        "primaryAgent": {
+          "agentId": "itsm-orchestrator-001"
+        },
+        "primaryScore": 0.95,
+        "secondaryAgents": [
+          {
+            "agentId": "analyst-003",
+            "score": 0.64
+          },
+          {
+            "agentId": "master-005",
+            "score": 0.5
+          },
+          {
+            "agentId": "engineer-004",
+            "score": 0.45
+          }
+        ],
+        "skills": [
+          "infra-alert-analysis",
+          "monitoring-integration",
+          "itsm-ticket-analysis",
+          "resolution-summary"
+        ],
+        "stepNumber": "Step: 1",
+        "step_description": "Fetch the infrastructure alert/incident details and the full work notes, monitoring signals, and prior history from the monitoring stack and ServiceNow in a single consolidated call. Produce a structured incident summary with impacted hosts/services, severity, and a timeline of prior actions.",
+        "step_name": "Collect Alert Details & History",
+        "sub_phase": "Monitoring & ITSM Lookup",
+        "sub_phase_description": "Query monitoring (SIEM/CloudWatch/Datadog) and ServiceNow for alert metadata, severity, affected resources, and prior notes together.",
+        "toolMetadata": {}
+      },
+      {
+        "dependsOn": [
+          "Step: 1"
+        ],
+        "isParallelizable": true,
+        "justification": "",
+        "phase": "Phase 2: Resolution Identification",
+        "phase_description": "Assess infrastructure health, perform root cause analysis, and analyze the environment to produce a remediation plan.",
+        "primaryAgent": {
+          "agentId": "itsm-orchestrator-001"
+        },
+        "primaryScore": 0.98,
+        "secondaryAgents": [
+          {
+            "agentId": "analyst-003",
+            "score": 0.7
+          },
+          {
+            "agentId": "architect-002",
+            "score": 0.58
+          },
+          {
+            "agentId": "engineer-004",
+            "score": 0.54
+          }
+        ],
+        "skills": [
+          "cross-signal-rca",
+          "incident-pattern-analysis",
+          "capacity-assessment",
+          "remediation-recommendations"
+        ],
+        "stepNumber": "Step: 2",
+        "step_description": "Assess asset health, capacity, and resiliency, then use cross-signal analysis to identify the root cause and detect incident patterns. Produce an RCA report with root cause findings and remediation recommendations to guide the resolution strategy.",
+        "step_name": "Assess Health & Perform Root Cause Analysis",
+        "sub_phase": "Health & Root Cause Analysis",
+        "sub_phase_description": "Evaluate infrastructure health and capacity, then perform cross-signal analysis to identify the underlying root cause and incident patterns.",
+        "toolMetadata": {}
+      },
+      {
+        "dependsOn": [
+          "Step: 1"
+        ],
+        "isParallelizable": true,
+        "justification": "",
+        "phase": "Phase 2: Resolution Identification",
+        "phase_description": "Assess infrastructure health, perform root cause analysis, and analyze the environment to produce a remediation plan.",
+        "primaryAgent": {
+          "agentId": "itsm-orchestrator-001"
+        },
+        "primaryScore": 0.88,
+        "secondaryAgents": [
+          {
+            "agentId": "analyst-003",
+            "score": 0.72
+          },
+          {
+            "agentId": "engineer-004",
+            "score": 0.66
+          },
+          {
+            "agentId": "architect-002",
+            "score": 0.6
+          }
+        ],
+        "skills": [
+          "infra-alert-analysis",
+          "runbook-matching",
+          "remediation-recommendations",
+          "resolution-summary"
+        ],
+        "stepNumber": "Step: 3",
+        "step_description": "Analyze remediations from similar prior incidents and matching runbooks to identify recurring resolution patterns. Produce a resolution strategy document mapping patterns to the affected resources or IaC components.",
+        "step_name": "Identify Remediation Patterns",
+        "sub_phase": "Remediation Analysis",
+        "sub_phase_description": "Synthesize remediation patterns from similar resolved incidents and runbooks, and map them to affected resources or IaC components.",
+        "toolMetadata": {}
+      },
+      {
+        "dependsOn": [
+          "Step: 2",
+          "Step: 3"
+        ],
+        "isParallelizable": false,
+        "justification": "",
+        "phase": "Phase 2: Resolution Identification",
+        "phase_description": "Assess infrastructure health, perform root cause analysis, and analyze the environment to produce a remediation plan.",
+        "primaryAgent": {
+          "agentId": "itsm-orchestrator-001"
+        },
+        "primaryScore": 0.9,
+        "secondaryAgents": [
+          {
+            "agentId": "architect-002",
+            "score": 0.76
+          },
+          {
+            "agentId": "engineer-004",
+            "score": 0.73
+          },
+          {
+            "agentId": "analyst-003",
+            "score": 0.6
+          }
+        ],
+        "skills": [
+          "infra-alert-analysis",
+          "iac-change-planning",
+          "iac-change-execution",
+          "source-control-integration",
+          "resolution-summary"
+        ],
+        "stepNumber": "Step: 4",
+        "step_description": "Inspect the supplied environment and IaC repository to determine the required changes for the incident. Produce a detailed remediation plan specifying either exact IaC/config changes or operational instructions, with risk assessment and rollback strategy.",
+        "step_name": "Analyze & Generate Remediation Plan",
+        "sub_phase": "Plan Generation",
+        "sub_phase_description": "Inspect the supplied environment and IaC repository and produce a detailed remediation plan with config/IaC changes or operational instructions.",
+        "toolMetadata": {}
+      },
+      {
+        "dependsOn": [
+          "Step: 4"
+        ],
+        "isParallelizable": false,
+        "justification": "",
+        "phase": "Phase 3: Resolution Approval",
+        "phase_description": "Present the proposed remediation plan and obtain explicit user confirmation before any impacting change.",
+        "primaryAgent": {
+          "agentId": "itsm-orchestrator-001"
+        },
+        "primaryScore": 0.82,
+        "secondaryAgents": [
+          {
+            "agentId": "master-005",
+            "score": 0.7
+          },
+          {
+            "agentId": "analyst-003",
+            "score": 0.68
+          },
+          {
+            "agentId": "architect-002",
+            "score": 0.48
+          }
+        ],
+        "skills": [
+          "infra-alert-analysis",
+          "iac-change-planning",
+          "change-approval",
+          "resolution-summary"
+        ],
+        "stepNumber": "Step: 5",
+        "step_description": "Present the remediation plan summary to the user and request explicit approval to proceed (change-management gate). Produce a confirmation gate ensuring no impacting infrastructure change occurs without user consent.",
+        "step_name": "Confirm Remediation",
+        "sub_phase": "User Approval",
+        "sub_phase_description": "Present the remediation plan to the user and obtain explicit confirmation before executing the infrastructure change.",
+        "toolMetadata": {}
+      },
+      {
+        "dependsOn": [
+          "Step: 5"
+        ],
+        "isParallelizable": false,
+        "justification": "",
+        "phase": "Phase 4: Resolution Deployment",
+        "phase_description": "Apply the approved remediation (IaC/config change via pull request or operational instructions), validate it, and resolve the ITSM ticket.",
+        "primaryAgent": {
+          "agentId": "itsm-orchestrator-001"
+        },
+        "primaryScore": 0.92,
+        "secondaryAgents": [
+          {
+            "agentId": "engineer-004",
+            "score": 0.72
+          },
+          {
+            "agentId": "codebuilder-009",
+            "score": 0.66
+          },
+          {
+            "agentId": "architect-002",
+            "score": 0.54
+          }
+        ],
+        "skills": [
+          "infra-alert-analysis",
+          "iac-change-execution",
+          "source-control-integration",
+          "resolution-summary"
+        ],
+        "stepNumber": "Step: 6",
+        "step_description": "Apply the approved remediation: create a branch and open a pull request for IaC/config changes, or carry out the operational instructions when no code change is needed. Produce a pull request URL for IaC changes, or a record of the applied resolution steps otherwise.",
+        "step_name": "Implement Remediation",
+        "sub_phase": "Remediation Implementation",
+        "sub_phase_description": "For an IaC change, create a branch, apply modifications, commit, and open a pull request; for an instruction-only remediation, record the applied operational steps.",
+        "toolMetadata": {}
+      },
+      {
+        "dependsOn": [
+          "Step: 6"
+        ],
+        "isParallelizable": false,
+        "justification": "ADDED STEP (aligned with AMS): validate service restoration before resolving the ticket, so an incident is never closed on an unverified infrastructure change.",
+        "phase": "Phase 4: Resolution Deployment",
+        "phase_description": "Apply the approved remediation (IaC/config change via pull request or operational instructions), validate it, and resolve the ITSM ticket.",
+        "primaryAgent": {
+          "agentId": "engineer-004"
+        },
+        "primaryScore": 0.9,
+        "secondaryAgents": [
+          {
+            "agentId": "codebuilder-009",
+            "score": 0.7
+          },
+          {
+            "agentId": "architect-002",
+            "score": 0.62
+          },
+          {
+            "agentId": "analyst-003",
+            "score": 0.5
+          }
+        ],
+        "skills": [
+          "health-check-validation",
+          "iac-change-execution",
+          "monitoring-integration",
+          "resolution-summary"
+        ],
+        "stepNumber": "Step: 7",
+        "step_description": "Validate the applied remediation by running health checks and confirming the monitoring alert has cleared (or verifying the operational change took effect). Produce a validation report confirming service restoration without new alerts; on failure, flag for re-planning.",
+        "step_name": "Validate Service Restoration",
+        "sub_phase": "Validation & Health Check",
+        "sub_phase_description": "Run health checks and confirm alert clearance (or verify the operational change) to confirm service restoration before closing the ticket.",
+        "toolMetadata": {}
+      },
+      {
+        "dependsOn": [
+          "Step: 7"
+        ],
+        "isParallelizable": false,
+        "justification": "",
+        "phase": "Phase 4: Resolution Deployment",
+        "phase_description": "Apply the approved remediation (IaC/config change via pull request or operational instructions), validate it, and resolve the ITSM ticket.",
+        "primaryAgent": {
+          "agentId": "itsm-orchestrator-001"
+        },
+        "primaryScore": 0.94,
+        "secondaryAgents": [
+          {
+            "agentId": "master-005",
+            "score": 0.66
+          },
+          {
+            "agentId": "analyst-003",
+            "score": 0.62
+          },
+          {
+            "agentId": "engineer-004",
+            "score": 0.5
+          }
+        ],
+        "skills": [
+          "infra-alert-analysis",
+          "itsm-ticket-analysis",
+          "source-control-integration",
+          "resolution-summary"
+        ],
+        "stepNumber": "Step: 8",
+        "step_description": "Confirm with the user and update the ServiceNow incident with resolution notes and the pull request link or applied resolution steps, then transition it to resolved state. Produce a closed-loop confirmation that the incident is now resolved.",
+        "step_name": "Resolve Ticket",
+        "sub_phase": "ITSM Resolution",
+        "sub_phase_description": "Confirm with the user, then update the ServiceNow incident with resolution details and transition it to resolved.",
+        "toolMetadata": {}
+      },
+      {
+        "dependsOn": [
+          "Step: 8"
+        ],
+        "isParallelizable": false,
+        "justification": "",
+        "phase": "Phase 5: Closure & Reporting",
+        "phase_description": "Compile a consolidated resolution summary across all prior steps for audit and stakeholder communication.",
+        "primaryAgent": {
+          "agentId": "itsm-orchestrator-001"
+        },
+        "primaryScore": 0.96,
+        "secondaryAgents": [
+          {
+            "agentId": "analyst-003",
+            "score": 0.75
+          },
+          {
+            "agentId": "master-005",
+            "score": 0.68
+          },
+          {
+            "agentId": "architect-002",
+            "score": 0.56
+          }
+        ],
+        "skills": [
+          "infra-alert-analysis",
+          "itsm-ticket-analysis",
+          "source-control-integration",
+          "resolution-summary"
+        ],
+        "stepNumber": "Step: 9",
+        "step_description": "Synthesize the incident details, remediation plan, validation report, pull request reference or applied resolution steps, and ServiceNow resolution into a single end-to-end resolution summary. Produce a stakeholder-ready closure report consolidating all prior step outputs for audit.",
+        "step_name": "Summarize Resolution",
+        "sub_phase": "Final Summary",
+        "sub_phase_description": "Synthesize incident, remediation plan, validation, pull request or applied steps, and ticket-resolution outputs into a single closure report.",
+        "toolMetadata": {}
+      }
+    ]
+  },
+  "role": [
+    "infrastructure-lead",
+    "ims-delivery-manager"
+  ],
+  "buyer_persona": [
+    {
+      "title": "Head of Cloud Operations",
+      "industry": "cross-industry",
+      "pain_point": "24x7 monitoring and uptime of cloud/on-prem estate"
+    },
+    {
+      "title": "Infrastructure Director",
+      "industry": "cross-industry",
+      "pain_point": "Reactive incident handling and capacity surprises"
+    }
+  ],
+  "industry": [
+    "cross-industry",
+    "utilities",
+    "telecom"
+  ],
+  "tags": [
+    "managed-services",
+    "infrastructure-managed-services",
+    "ims",
+    "run-and-monitor",
+    "itil",
+    "monitoring",
+    "capacity",
+    "sla",
+    "availability"
+  ],
+  "visibility": "private",
+  "status": "draft",
+  "version": 1,
+  "source_journey_id": "j-ims-template-v1",
+  "is_archived": false,
+  "approved_journey_version_id": null,
+  "pending_journey_version_id": null,
+  "em_template_id": "EM-IMS-0001"
+}
