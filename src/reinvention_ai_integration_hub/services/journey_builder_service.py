@@ -1315,13 +1315,12 @@ class JourneyBuilderService:
                         )
 
                     _build_agent_id = (build_payload or {}).get("agent_id", "")
-                    _build_user_id = (build_payload or {}).get("user_id", "")  # TODO: Get from Keycloak token instead
                     build_success = False
                     build_result: dict | None = None
                     build_error: str | None = None
                     response_msg = (
                         "⚠️ Build failed: FE must send agent_id. "
-                        "(Code must exist in S3 at: {s3_agent_prefix}/{user_id}/{agent_id}.tar.gz)"
+                        "(Code must exist in S3. User ID is extracted from auth token.)"
                     )
                     if build_payload and build_payload.get("agent_id") and subject_token:
                         try:
@@ -1348,7 +1347,6 @@ class JourneyBuilderService:
                                 "image_name": image_name,
                                 "build_id": build_id,
                                 "agent_id": build_payload["agent_id"],
-                                "user_id": build_payload["user_id"],
                             }
                         except HTTPException as e:
                             logger.error(
@@ -1631,6 +1629,7 @@ class JourneyBuilderService:
                         create_error = None
                         if create_success:
                             create_result = {
+                                "agent_id": asl_response.get("agent_id", ""),
                                 "output_folder": asl_response.get("output_folder", ""),
                                 "output_path": asl_response.get("output_path", ""),
                                 "agent_url": asl_response.get("agent_url", ""),
