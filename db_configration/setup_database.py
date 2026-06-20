@@ -94,7 +94,6 @@ def test_connection(config, use_admin_database=False):
 
     try:
         target = test_config.get("database")
-        print(f"🧪 Testing PostgreSQL connection to database '{target}'...")
         conn = psycopg2.connect(**test_config)
         conn.close()
         print("✅ PostgreSQL connection successful")
