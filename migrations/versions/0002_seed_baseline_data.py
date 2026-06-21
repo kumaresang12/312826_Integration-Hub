@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Sequence, Union
@@ -23,7 +24,50 @@ branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
 
+def _expand_env_placeholders(text: str) -> str:
+    """Resolve ${VAR_NAME} placeholders in seed-data files from environment variables.
+
+    Raises RuntimeError for any placeholder that is not set, so a misconfigured
+    environment fails loudly rather than inserting a literal '${VAR}' into the DB.
+    Only the curly-brace form ``${VAR}`` is matched — bare ``$word`` patterns are
+    left untouched, which avoids clobbering any literal dollar signs in the data.
+    """
+    def _resolve(match: re.Match) -> str:
+        var = match.group(1)
+        value = os.environ.get(var)
+        if value is None:
+            raise RuntimeError(
+                f"Seed data references env var ${{{var}}} but it is not set. "
+                f"Ensure this variable is available when running Alembic migrations."
+            )
+        return value
+
+    return re.sub(r"\$\{([^}]+)\}", _resolve, text)
+
+
 def _load_json_array(path: Path) -> list[dict[str, Any]]:
+    """Load a JSON array from *path*, resolving ${VAR} placeholders from env.
+
+    Used by upgrade() where secrets must be fully resolved before DB insertion.
+    Raises RuntimeError if any placeholder env var is not set.
+    """
+    if not path.exists():
+        return []
+    with path.open("r", encoding="utf-8") as handle:
+        raw = handle.read()
+    payload = json.loads(_expand_env_placeholders(raw))
+    if not isinstance(payload, list):
+        raise ValueError(f"Expected JSON array in {path}")
+    return payload
+
+
+def _load_json_array_raw(path: Path) -> list[dict[str, Any]]:
+    """Load a JSON array from *path* WITHOUT resolving ${VAR} placeholders.
+
+    Used by downgrade() which only needs static identifier fields (tenant_id,
+    agent_id) for row deletion — secret values are never read.  This avoids
+    requiring secret env vars to be set just to perform a downgrade.
+    """
     if not path.exists():
         return []
     with path.open("r", encoding="utf-8") as handle:
@@ -275,8 +319,8 @@ def downgrade() -> None:
     tenants_path = seed_dir / "tenant_configs.json"
     agents_path = seed_dir / "agents.json"
 
-    tenants = _load_json_array(tenants_path)
-    agents = _load_json_array(agents_path)
+    tenants = _load_json_array_raw(tenants_path)
+    agents = _load_json_array_raw(agents_path)
 
     tenant_ids = [tenant.get("tenant_id") for tenant in tenants if tenant.get("tenant_id")]
     agent_ids = [agent.get("agent_id") for agent in agents if agent.get("agent_id")]

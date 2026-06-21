@@ -595,8 +595,6 @@ class LiteLLMTextVectorizer:
             logger.debug(
                 "[LLM_CACHE] LiteLLM embeddings request failed status=%s model=%s body=%s",
                 resp.status_code,
-                self.model,
-                response_body,
             )
             raise exc
 
@@ -611,8 +609,6 @@ class LiteLLMTextVectorizer:
             preview_len = min(8, len(vectors[0]))
             logger.debug(
                 "[LLM_CACHE] LiteLLM embeddings success model=%s endpoint=%s vectors=%s dims=%s first_vector_preview=%s",
-                self.model,
-                endpoint,
                 len(vectors),
                 len(vectors[0]),
                 vectors[0][:preview_len],
@@ -744,7 +740,6 @@ class LiteLLMSemanticReranker:
                     if attempt_idx > 1:
                         logger.info(
                             "[LLM_CACHE][semantic][rerank] fallback_payload_succeeded endpoint=%s attempt=%s",
-                            endpoint,
                             attempt_idx,
                         )
                     return resp.json()
@@ -757,10 +752,8 @@ class LiteLLMSemanticReranker:
                         body_preview = "<unavailable>"
                     logger.warning(
                         "[LLM_CACHE][semantic][rerank] chat_completion_http_error endpoint=%s attempt=%s status=%s body=%s",
-                        endpoint,
                         attempt_idx,
                         resp.status_code,
-                        body_preview,
                     )
                     # Try next variant/endpoint; only fail after all attempts.
                     continue
@@ -1241,8 +1234,6 @@ class RedisLlmCacheService:
                 payload_type,
                 tenant_id,
                 variant,
-                model_response,
-                decision,
                 "not_matching" if decision == -1 else ("matching" if isinstance(decision, int) else "unknown"),
             )
             if picked_index == -1:
@@ -1275,7 +1266,6 @@ class RedisLlmCacheService:
                 variant,
                 settings.semantic_rerank_model,
                 rerank_limit,
-                picked_index,
                 _distance_to_similarity(_extract_distance_from_row(picked)) or 0.0,
             )
             logger.info(

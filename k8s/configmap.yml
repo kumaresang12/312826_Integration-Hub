@@ -100,3 +100,10 @@ data:
 
   # Enable Control Tower Events
   CT_EVENTS_ENABLED: "false"
+
+  # LiteLLM — resolved from SSM at deploy time
+  LITELLM_PROXY_URL: "${LITELLM_PROXY_URL}"
+
+
+  # Redis — resolved from SSM /riai/redis/url at deploy time
+  REDIS_URL: "${REDIS_URL}"

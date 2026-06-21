@@ -139,7 +139,7 @@ async def stream_journey_events(
             )
             error_event = {
                 "type": "error",
-                "error": f"Stream error: {poll_err}",
+                "error": "An internal error occurred while streaming events.",
                 "journey_id": journey_id,
             }
             yield f"data: {json.dumps(error_event)}\n\n"
