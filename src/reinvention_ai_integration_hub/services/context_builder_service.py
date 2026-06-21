@@ -1385,10 +1385,44 @@ Return ONLY a JSON array, no other text:
             # Each phase is processed separately by LLM to condense intelligently
             if result.method_one_retrieval:
                 if not result.sa_plan:
-                    logger.warning(
-                        "[CONTEXT_BUILDER] Method One source '%s' has no sa_plan - skipping",
-                        result.source_name,
-                    )
+                    # No pre-built sa_plan — inject raw chunks so the LLM has
+                    # real EM knowledge to work with instead of an empty context.
+                    if result.chunks:
+                        logger.info(
+                            "[CONTEXT_BUILDER] Method One source '%s' has no sa_plan "
+                            "— injecting %d raw chunk(s) as knowledge context",
+                            result.source_name,
+                            len(result.chunks),
+                        )
+                        chunk_budget = char_budget - chars_used - 100  # reserve footer
+                        chunk_chars = 0
+                        for chunk in result.chunks:
+                            if chunk_chars >= chunk_budget:
+                                break
+                            chunk_text = chunk.get("chunk_text", "").strip()
+                            if not chunk_text:
+                                continue
+                            file_name = chunk.get("file_name", "")
+                            entry = (
+                                f"\n[Ref: {file_name}]\n{chunk_text}\n"
+                                if file_name
+                                else f"\n{chunk_text}\n"
+                            )
+                            trimmed = entry[: chunk_budget - chunk_chars]
+                            parts.append(trimmed)
+                            chunk_chars += len(trimmed)
+                        chars_used += chunk_chars
+                        logger.info(
+                            "[CONTEXT_BUILDER] Injected %d raw chunk chars from '%s'",
+                            chunk_chars,
+                            result.source_name,
+                        )
+                    else:
+                        logger.warning(
+                            "[CONTEXT_BUILDER] Method One source '%s' has no sa_plan "
+                            "and no chunks — skipping",
+                            result.source_name,
+                        )
                     parts.append(f"--- End Source: {result.source_name} ---")
                     continue
 

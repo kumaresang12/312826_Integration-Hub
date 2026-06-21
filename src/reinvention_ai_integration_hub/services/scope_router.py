@@ -185,7 +185,20 @@ def _build_scoping_request(
     the preamble so the LLM knows what has already been asked.
     """
     req_copy = request.model_copy(deep=False)
-    req_copy.messages = list(request.messages)  # shallow copy of list
+    # Filter out any system messages injected by the client that contain
+    # tool-calling instructions (e.g. the Construct "project hash" message:
+    # "When a tool can advance or complete a task, prefer calling it…").
+    # These override the scoping preamble's "Do NOT call any tools" instruction
+    # and cause the LLM to emit XML tool calls instead of the scope decision
+    # JSON, leaving the bucket at S0 and bypassing M1 planning entirely.
+    req_copy.messages = [
+        msg for msg in request.messages
+        if not (
+            msg.role == "system"
+            and isinstance(msg.content, str)
+            and "project hash" in msg.content
+        )
+    ]
 
     prior_qa = ""
     if session.qa_turns:

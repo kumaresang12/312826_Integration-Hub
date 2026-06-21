@@ -20,6 +20,7 @@ import logging
 from collections.abc import AsyncIterator
 from typing import TYPE_CHECKING
 
+from helpers.event_builder import EventBuilder
 from helpers.stream_response_builder import StreamResponseBuilder
 from models.chat_completion import ChatMessage
 from models.context_builder import JourneyPhase
@@ -135,6 +136,7 @@ class M1PlanningHandler:
             messages=request.messages,
         )
         _context_result: ContextBuildResult | None = None
+        _em_exception = False
         if self._context_builder.should_retrieve(_journey_phase):
             try:
                 _context_result = await self._context_builder.build_context_with_metadata(
@@ -163,9 +165,9 @@ class M1PlanningHandler:
                     exc,
                     exc_info=True,
                 )
-                if not self._context_builder.config.fallback_to_llm_only:
-                    raise
-                logger.warning("[CONTEXT_BUILDER] Falling back to LLM-only (no EM context)")
+                # Do not fall back to LLM-only when EM retrieval fails.
+                # The planning turn should stop with an explicit EM-unavailable signal.
+                _em_exception = True
                 _context_result = None
 
         # Remove the temporary enriched-query message now that EM retrieval is done.
@@ -185,6 +187,12 @@ class M1PlanningHandler:
         # "not_entitled" is handled upstream in the classification gate before
         # prepare_context() is ever called — it is unreachable here.
         _em_signal: str | None = None
+        if _journey_phase == JourneyPhase.INDICATIVE_JOURNEY and _em_exception:
+            _em_signal = "[EM_UNAVAILABLE]"
+            logger.warning(
+                "[CONTEXT_BUILDER] EM retrieval raised exception for indicative_journey — injecting %s signal",
+                _em_signal,
+            )
         if _journey_phase == JourneyPhase.INDICATIVE_JOURNEY and _context_result is not None:
             if _context_result.retrieval_failed:
                 reason = _context_result.retrieval_failure_reason
@@ -200,55 +208,59 @@ class M1PlanningHandler:
                     _em_signal,
                 )
             elif _context_result.method_one_retrieval and not _context_result.has_sa_plan:
-                _em_signal = "[EM_NO_MATCH]"
-                logger.warning(
+                # EM was reachable and returned data (chunks) but no sa_plan.
+                # Do NOT inject [EM_NO_MATCH] — retrieval did not fail.  The LLM
+                # will generate the plan from its own knowledge (or whatever
+                # context was injected above) without being blocked by the signal.
+                logger.info(
                     "[CONTEXT_BUILDER] Method1 returned no sa_plan for indicative_journey "
-                    "— injecting [EM_NO_MATCH]"
+                    "but retrieval succeeded — proceeding without fallback signal"
                 )
 
         if _em_signal is not None:
-            # Stream a hardcoded error message directly — do NOT call the LLM.
-            # Passing [EM_UNAVAILABLE] / [EM_NO_MATCH] as a prompt instruction and
-            # relying on the LLM to comply is unreliable: the model may ignore the
-            # signal and generate a plan from conversation history instead.
-            _em_message = (
-                "I'm sorry, I'm unable to process your request right now. "
-                "The Reinvention AI knowledge base is currently unreachable, "
-                "so I cannot generate a journey plan. "
+            # No LLM fallback: stop this turn when EM is unavailable or has no match.
+            _user_msg = (
+                "I'm sorry, I'm unable to process your request right now. The Reinvention AI "
+                "knowledge base is currently unreachable, so I cannot generate a journey plan. "
                 "Please try again in a few moments, or contact support if the issue persists."
                 if _em_signal == "[EM_UNAVAILABLE]"
-                else (
-                    "I wasn't able to find a relevant methodology for your request "
-                    "in our knowledge base. This topic may be outside the scope of "
-                    "our current enterprise transformation capabilities. Please try "
-                    "rephrasing your request around a supported area (e.g. cloud "
-                    "migration, mainframe modernisation, SAP implementation, code "
-                    "migration, or greenfield development) or contact support if you "
-                    "believe this should be covered."
-                )
+                else "I wasn't able to find a relevant methodology for your request in our knowledge "
+                "base. This topic may be outside the scope of our current enterprise transformation "
+                "capabilities. Please try rephrasing your request around a supported area (e.g. "
+                "cloud migration, mainframe modernisation, SAP implementation, code migration, "
+                "or greenfield development) or contact support if you believe this should be covered."
             )
-            _rb = StreamResponseBuilder(
+            logger.warning(
+                "[M1_HANDLER] EM signal %s — aborting planning turn for %s (LLM fallback disabled)",
+                _em_signal,
+                wf.id if wf else "unknown",
+            )
+            _stream_end = EventBuilder.create_stream_end_event(
                 tenant_id=tenant_id,
                 transaction_id=transaction_id,
+                session_id=getattr(request, "session_id", None),
                 product_caller=product_caller,
-                model=request.model,
-                chat_id=request.chat_id,
-                enable_journey_context_tracking=False,
-                conversation_messages=request.messages,
+                is_task_complete=True,
+                task_name="planning",
+                task_response="error",
+                total_chunks=1,
+                total_time_ms=0,
+                total_characters=len(_user_msg),
             )
-            yield _rb.build_stream_start_event()
-            for _sse_event in _rb.buffer_content_event({"type": "content", "content": _em_message}):
-                yield _sse_event
-            for _flush_event in _rb.flush_content_buffer():
-                yield _flush_event
-            yield _rb.build_stream_end_event()
+            yield f"data: {json.dumps({'type': 'content', 'content': _user_msg})}\n\n"
+            yield f"data: {json.dumps(_stream_end)}\n\n"
             yield "data: [DONE]\n\n"
             self._abort = True
             return
 
         # ── journey_source event ──────────────────────────────────────────────
         if _context_result is not None and _context_result.method_one_retrieval:
-            _event_source = "Method1" if _context_result.has_sa_plan else "LLM"
+            # When retrieval succeeded (not failed) but produced no sa_plan,
+            # EM still contributed context — report source as Method1.
+            # Only report LLM when retrieval actually failed (no EM data at all).
+            _event_source = (
+                "LLM" if _context_result.retrieval_failed else "Method1"
+            )
             _journey_source_event = {
                 "type": "event",
                 "eventName": "journey_source",

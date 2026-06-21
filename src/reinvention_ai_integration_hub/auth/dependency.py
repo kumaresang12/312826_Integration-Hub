@@ -5,6 +5,12 @@ Validates the incoming Bearer token (issued by canvas-web-core) using
 ``validate_token()`` from the Keycloak module, runs the role-based decision
 check, and returns a ``TokenClaims`` object that endpoint handlers can consume.
 
+Auth modes (evaluated in order):
+  1. API-key mode  — ``x-api-key`` header matches ``VALID_API_KEYS`` (comma-separated).
+     No Bearer token required.  Suitable for VS Code extension / code-server deployments.
+  2. Keycloak disabled (``KEYCLOAK_ENABLED=false``) — returns dummy claims for local dev.
+  3. Keycloak enabled — full RS256 JWT validation.
+
 Usage in an endpoint::
 
     from auth import TokenClaims, get_token_claims
@@ -21,9 +27,10 @@ Usage in an endpoint::
 """
 
 import logging
+import os
 from dataclasses import dataclass, field
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from .keycloak import (
@@ -33,6 +40,17 @@ from .keycloak import (
 )
 
 logger = logging.getLogger(__name__)
+
+# ── API-key configuration ───────────────────────────────────────────────────
+# Set VALID_API_KEYS to a comma-separated list of accepted keys.
+# Example in .env:  VALID_API_KEYS=dev,my-secret-key
+# When a request presents x-api-key: <key> that matches any entry here,
+# it is treated as authenticated without requiring a Bearer token.
+_VALID_API_KEYS: frozenset[str] = frozenset(
+    k.strip()
+    for k in os.getenv("VALID_API_KEYS", "dev").split(",")
+    if k.strip()
+)
 
 # Shared HTTPBearer scheme — FastAPI infers the OpenAPI security requirement from
 # this, so all endpoints that Depend on get_token_claims show the Authorize button.
@@ -77,6 +95,7 @@ _bearer_optional = HTTPBearer(auto_error=False)
 
 
 def get_token_claims(
+    request: Request,
     credentials: HTTPAuthorizationCredentials | None = Depends(
         _bearer if KEYCLOAK_ENABLED else _bearer_optional
     ),
@@ -98,6 +117,28 @@ def get_token_claims(
         HTTPException 403: Role check denies the request.
         HTTPException 400: ``realm_id`` or ``user_id`` cannot be resolved from claims.
     """
+    # ── Mode 1: API-key bypass ──────────────────────────────────────────────
+    # If the request carries x-api-key and it matches a configured key, grant
+    # access immediately — no Bearer token or Keycloak round-trip needed.
+    # This covers VS Code extension / code-server deployments that use static
+    # API-key auth and send no Authorization header.
+    _api_key = request.headers.get("x-api-key", "").strip()
+    if _api_key:
+        if _api_key in _VALID_API_KEYS:
+            logger.info("[AUTH] API-key auth accepted (key=%.4s…)", _api_key)
+            return TokenClaims(
+                realm_id="apikey",
+                user_id=f"apikey:{_api_key}",
+                token_str="",
+                raw={"auth_method": "api_key"},
+            )
+        logger.warning("[AUTH] API-key rejected (key=%.4s…)", _api_key)
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid API key",
+        )
+
+    # ── Mode 2: Keycloak disabled (local dev) ───────────────────────────────
     if not KEYCLOAK_ENABLED:
         logger.warning(
             "[AUTH] Keycloak authentication is DISABLED (KEYCLOAK_ENABLED=false). "
