@@ -86,6 +86,8 @@ class JourneyExecutionWorkflow:
         # as previous_results context for LLM payload generation.
         self._step_result_dicts: dict[str, dict[str, Any]] = {}
         self._step_tool_result_checkpoints: dict[str, list[dict[str, Any]]] = {}
+        # ── Manual pause/resume ─────────────────────────────────────────────
+        self._manual_pause_flag: bool = False
 
     @workflow.run
     async def run(
@@ -541,6 +543,18 @@ class JourneyExecutionWorkflow:
         )
 
     @workflow.signal
+    async def manual_pause_signal(self) -> None:
+        """Signal: manually pause journey execution between steps."""
+        self._manual_pause_flag = True
+        workflow.logger.info("Manual pause signal received — execution will pause before next step")
+
+    @workflow.signal
+    async def manual_resume_signal(self) -> None:
+        """Signal: resume a manually paused journey."""
+        self._manual_pause_flag = False
+        workflow.logger.info("Manual resume signal received — execution resuming")
+
+    @workflow.signal
     async def tool_result_signal(self, tool_result: dict[str, Any]) -> None:
         """
         Signal: real-time per-tool result from within the running activity.
@@ -600,6 +614,8 @@ class JourneyExecutionWorkflow:
             "awaiting_selection": self._hitl.awaiting_selection,
             "awaiting_approval_for": self._hitl.awaiting_approval_for,
             "awaiting_tool_hitl_for": self._hitl.awaiting_tool_hitl_for,
+            # Manual pause state
+            "manually_paused": self._manual_pause_flag,
         }
 
     @workflow.query

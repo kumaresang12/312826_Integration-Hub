@@ -670,6 +670,31 @@ class ToolExecutionHandler:
             _mark_done("skipped")
             return skip_result
 
+        # ── 3b. Manual pause gate ─────────────────────────────────────
+        if wf._manual_pause_flag:
+            wf._emit_event(
+                StepEvent(
+                    type=StepEventType.EXECUTION_PAUSED,
+                    message=f"Journey paused manually before step: {step_name}",
+                    hitl_context={
+                        "pause_type": "manual",
+                        "next_step_id": step_id,
+                        "next_step_name": step_name,
+                    },
+                )
+            )
+            workflow.logger.info(
+                f"Manual pause active — holding before step {step_id} ({step_name})"
+            )
+            await workflow.wait_condition(lambda: not wf._manual_pause_flag)
+            wf._emit_event(
+                StepEvent(
+                    type=StepEventType.EXECUTION_RESUMED,
+                    message="Journey resumed",
+                )
+            )
+            workflow.logger.info(f"Manual pause lifted — resuming step {step_id}")
+
         # ── 4. HITL pre-execution approval gate ───────────────────────
         hitl = wf._hitl.get_hitl_config(step_dict)
         if hitl and hitl.approval_mode == "pre":

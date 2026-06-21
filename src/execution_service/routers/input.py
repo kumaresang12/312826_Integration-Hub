@@ -66,53 +66,63 @@ async def send_journey_input(
         )
 
     try:
+        _is_manual = request.payload and request.payload.get("type") == "manual"
+
         if request.signal == "resume":
-            # Check if this is a tool-level HITL response or step approval.
-            # Tool-level responses always carry tool_name; async_agent_polling
-            # may also carry scenario without tool_name — detect both.
-            _is_tool_hitl = (
-                request.payload
-                and (
-                    "tool_name" in request.payload
-                    or request.payload.get("scenario") in (
-                        "async_agent_polling",
-                        "tool_failure",
-                        "list_selection",
-                        "missing_input",
-                        "file_upload",
-                        "conversational",
-                        "approval",
+            if _is_manual:
+                # Manual resume — lift the workflow-level pause flag
+                await client.send_manual_resume(workflow_id=exec_workflow_id)
+            else:
+                # Check if this is a tool-level HITL response or step approval.
+                # Tool-level responses always carry tool_name; async_agent_polling
+                # may also carry scenario without tool_name — detect both.
+                _is_tool_hitl = (
+                    request.payload
+                    and (
+                        "tool_name" in request.payload
+                        or request.payload.get("scenario") in (
+                            "async_agent_polling",
+                            "tool_failure",
+                            "list_selection",
+                            "missing_input",
+                            "file_upload",
+                            "conversational",
+                            "approval",
+                        )
                     )
                 )
-            )
-            if _is_tool_hitl:
-                # Tool-level HITL response
-                hitl_payload: dict[str, Any] = {
-                    "step_id": request.step_id,
-                    **request.payload,
-                }
-                if request.comment:
-                    hitl_payload["comment"] = request.comment
-                await client.send_hitl_tool_response(
-                    workflow_id=exec_workflow_id,
-                    payload=hitl_payload,
-                )
+                if _is_tool_hitl:
+                    # Tool-level HITL response
+                    hitl_payload: dict[str, Any] = {
+                        "step_id": request.step_id,
+                        **request.payload,
+                    }
+                    if request.comment:
+                        hitl_payload["comment"] = request.comment
+                    await client.send_hitl_tool_response(
+                        workflow_id=exec_workflow_id,
+                        payload=hitl_payload,
+                    )
+                else:
+                    # Step-level approval
+                    await client.send_step_approval(
+                        workflow_id=exec_workflow_id,
+                        step_id=request.step_id,
+                        decision="approved",
+                        comment=request.comment,
+                    )
+        elif request.signal == "pause":
+            if _is_manual:
+                # Manual pause — set the workflow-level pause flag
+                await client.send_manual_pause(workflow_id=exec_workflow_id)
             else:
-                # Step-level approval
+                # HITL pause — rejection / hold signal on a specific step
                 await client.send_step_approval(
                     workflow_id=exec_workflow_id,
                     step_id=request.step_id,
-                    decision="approved",
+                    decision="rejected",
                     comment=request.comment,
                 )
-        elif request.signal == "pause":
-            # Pause is a rejection / hold signal
-            await client.send_step_approval(
-                workflow_id=exec_workflow_id,
-                step_id=request.step_id,
-                decision="rejected",
-                comment=request.comment,
-            )
         else:
             raise HTTPException(
                 status_code=400,

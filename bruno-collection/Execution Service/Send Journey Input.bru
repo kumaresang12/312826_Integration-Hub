@@ -33,6 +33,22 @@ body:json {
   }
 }
 
+// ── Manual Pause (use this body to pause the journey between steps) ──
+// body:json {
+//   {
+//     "signal": "pause",
+//     "payload": { "type": "manual" }
+//   }
+// }
+
+// ── Manual Resume (use this body to resume a manually paused journey) ──
+// body:json {
+//   {
+//     "signal": "resume",
+//     "payload": { "type": "manual" }
+//   }
+// }
+
 body:multipart-form {
   signal: resume
   step_id: {{step_id}}
@@ -54,22 +70,24 @@ tests {
 docs {
   ## Send Journey Input
 
-  Send input to a running journey step.
+  Send input to a running journey step, or manually pause/resume the entire journey.
 
   **Required fields:**
   - `signal` — `"resume"` or `"pause"`
-  - `step_id` — the step to send input to
 
-  **Optional fields (backend handles based on what's present):**
+  **Optional fields (backend routes based on what's present):**
+  - `step_id` — step to send input to (required for HITL operations, omit for manual pause/resume)
   - `comment` — free-text note from the reviewer
-  - `payload` — arbitrary JSON data for the step
+  - `payload` — arbitrary JSON data; use `{"type": "manual"}` to trigger manual pause/resume
   - `files` — file attachments (use `multipart/form-data` body type)
 
   **Body types:**
   - `application/json` — for JSON-only input
   - `multipart/form-data` — when files need to be uploaded alongside input
 
-  ### Sample Request — Resume
+  ---
+
+  ### HITL — Resume a paused step
   ```json
   {
     "signal": "resume",
@@ -78,7 +96,7 @@ docs {
   }
   ```
 
-  ### Sample Request — Pause
+  ### HITL — Reject / hold a specific step
   ```json
   {
     "signal": "pause",
@@ -87,7 +105,7 @@ docs {
   }
   ```
 
-  ### Sample Request — Resume with payload
+  ### HITL — Resume with tool-level payload
   ```json
   {
     "signal": "resume",
@@ -99,14 +117,43 @@ docs {
   }
   ```
 
-  ### Sample Request — Step selection
+  ---
+
+  ### Manual Pause — pause the journey between steps
+  No `step_id` needed. The workflow will hold before the next pending step.
+  ```json
+  {
+    "signal": "pause",
+    "payload": { "type": "manual" }
+  }
+  ```
+  SSE event emitted:
+  ```json
+  {
+    "type": "execution_paused",
+    "message": "Journey paused manually before step: <step_name>",
+    "hitl_context": {
+      "pause_type": "manual",
+      "next_step_id": "step_X",
+      "next_step_name": "<step_name>"
+    }
+  }
+  ```
+
+  ### Manual Resume — resume a manually paused journey
+  No `step_id` needed. Lifts the pause flag; all waiting steps are released.
   ```json
   {
     "signal": "resume",
-    "step_id": "step_1",
-    "step_ids": ["step_3", "step_5"]
+    "payload": { "type": "manual" }
   }
   ```
+  SSE event emitted:
+  ```json
+  { "type": "execution_resumed", "message": "Journey resumed" }
+  ```
+
+  ---
 
   ### Sample Response (200 OK)
   ```json
@@ -114,14 +161,7 @@ docs {
     "status": "ok",
     "journey_id": "journey-ihtenant1-exec-abc123def456",
     "signal": "resume",
-    "step_id": "step_3"
-  }
-  ```
-
-  ### Error — Missing step_id (400)
-  ```json
-  {
-    "error": {"message": "step_id is required", "type": "http_error", "code": 400}
+    "step_id": null
   }
   ```
 }
