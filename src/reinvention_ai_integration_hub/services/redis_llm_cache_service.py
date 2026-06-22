@@ -1162,24 +1162,24 @@ class RedisLlmCacheService:
             return candidates[0]
         if not settings.semantic_rerank_model:
             logger.info(
-                "[LLM_CACHE][semantic][%s] rerank_skipped tenant=%s variant=%s reason=missing_model candidates=%s",
+                "[LLM_CACHE][semantic][%s] rerank_cache_miss tenant=%s variant=%s reason=missing_model candidates=%s",
                 payload_type,
                 tenant_id,
                 variant,
                 len(candidates),
             )
-            return candidates[0]
+            return None
 
         litellm_connection = self._resolve_tenant_litellm_connection(tenant_id)
         if litellm_connection is None:
             logger.info(
-                "[LLM_CACHE][semantic][%s] rerank_skipped tenant=%s variant=%s reason=missing_litellm_connection candidates=%s",
+                "[LLM_CACHE][semantic][%s] rerank_cache_miss tenant=%s variant=%s reason=missing_litellm_connection candidates=%s",
                 payload_type,
                 tenant_id,
                 variant,
                 len(candidates),
             )
-            return candidates[0]
+            return None
 
         proxy_url, api_key = litellm_connection
         rerank_limit = max(1, min(settings.semantic_rerank_top_k, len(candidates)))
@@ -1246,12 +1246,12 @@ class RedisLlmCacheService:
                 return None
             if picked_index is None:
                 logger.info(
-                    "[LLM_CACHE][semantic][%s] rerank_fallback tenant=%s variant=%s reason=unparsed_response",
+                    "[LLM_CACHE][semantic][%s] rerank_cache_miss tenant=%s variant=%s reason=unparsed_response",
                     payload_type,
                     tenant_id,
                     variant,
                 )
-                return candidates[0]
+                return None
             picked = rerank_candidates[picked_index]
             logger.info(
                 "[LLM_CACHE][semantic][%s] rerank_selected tenant=%s variant=%s model=%s rerank_top_k=%s selected_index=%s selected_similarity=%.6f",
@@ -1271,14 +1271,14 @@ class RedisLlmCacheService:
             return picked
         except Exception as exc:
             logger.warning(
-                "[LLM_CACHE][semantic][%s] rerank_failed tenant=%s variant=%s model=%s error=%s",
+                "[LLM_CACHE][semantic][%s] rerank_cache_miss tenant=%s variant=%s model=%s reason=rerank_failed error=%s",
                 payload_type,
                 tenant_id,
                 variant,
                 settings.semantic_rerank_model,
                 exc,
             )
-            return candidates[0]
+            return None
 
     def _get_vectorizer_for_tenant(
         self,
