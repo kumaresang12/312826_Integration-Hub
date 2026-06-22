@@ -2232,6 +2232,17 @@ class JourneyBuilderService:
                         _wfask_full_reply = (
                             _wfask_resp.choices[0].message.content or ""
                         )
+                    if _wfask_resp and _wfask_resp.usage:
+                        logger.info(
+                            "[WF_ASK_MODE] Token usage — model=%s "
+                            "prompt_tokens=%d completion_tokens=%d total_tokens=%d",
+                            _wfask_resp.model,
+                            _wfask_resp.usage.prompt_tokens,
+                            _wfask_resp.usage.completion_tokens,
+                            _wfask_resp.usage.total_tokens,
+                        )
+                    else:
+                        logger.warning("[WF_ASK_MODE] Token usage not available in response")
                     if not _wfask_full_reply:
                         _wfask_full_reply = (
                             "I couldn't find specific execution data for your query. "
@@ -2879,6 +2890,17 @@ class JourneyBuilderService:
                                 reply = ""
                                 if _status_resp and _status_resp.choices:
                                     reply = _status_resp.choices[0].message.content or ""
+                                if _status_resp and _status_resp.usage:
+                                    logger.info(
+                                        "[JOURNEY_STATUS] Token usage — model=%s "
+                                        "prompt_tokens=%d completion_tokens=%d total_tokens=%d",
+                                        _status_resp.model,
+                                        _status_resp.usage.prompt_tokens,
+                                        _status_resp.usage.completion_tokens,
+                                        _status_resp.usage.total_tokens,
+                                    )
+                                else:
+                                    logger.warning("[JOURNEY_STATUS] Token usage not available in response")
                                 if not reply:
                                     reply = (
                                         f"Your journey is currently in {str(_j_status).upper()} state with "
@@ -2913,8 +2935,35 @@ class JourneyBuilderService:
                                     _latest_user_text_raw = str(_msg.content).strip()
                                     break
 
+                            # ── Phase filter: only include phases the user asked about ──
+                            # The unified classifier already extracted phase numbers/names
+                            # (e.g. phases=['1'] for "what is the output for phase 1?").
+                            # Filtering here avoids sending all 16-step / 5-phase outputs
+                            # when only one phase is needed — cuts prompt tokens ~70-80%.
+                            _requested_phases_raw: list[str] = (
+                                _unified_routing.phases
+                                if _unified_routing and _unified_routing.phases
+                                else []
+                            )
+                            # Normalise to lowercase for comparison
+                            _requested_phases_norm = [
+                                p.strip().lower() for p in _requested_phases_raw if p.strip()
+                            ]
+
+                            logger.info(
+                                "[PHASE_OUTPUT] Filter applied — requested_phases=%r "
+                                "(normalised=%r) | total_steps_available=%d",
+                                _requested_phases_raw or "all",
+                                _requested_phases_norm or "all",
+                                len(_steps),
+                            )
+
                             # Build per-phase output context from Temporal data
                             _phase_outputs: dict[str, list[dict]] = {}
+                            _phase_index: dict[str, int] = {}  # phase_name → 1-based index
+                            _ph_counter = 0
+                            _steps_included = 0
+                            _steps_skipped = 0
                             for _s in _steps:
                                 if not isinstance(_s, dict):
                                     continue
@@ -2928,16 +2977,33 @@ class JourneyBuilderService:
                                     or _s.get("_phase_name")
                                     or "Unknown Phase"
                                 )
+                                if _s_phase not in _phase_index:
+                                    _ph_counter += 1
+                                    _phase_index[_s_phase] = _ph_counter
                                 _s_sub = (
                                     _s.get("sub_phase")
                                     or _s.get("sub_phase_name")
                                     or ""
                                 )
-                                _s_desc = (
-                                    _s.get("description")
-                                    or _s.get("step_description")
-                                    or ""
-                                )
+                                # Skip phases not requested (when a filter exists)
+                                if _requested_phases_norm:
+                                    _ph_num_str = str(_phase_index[_s_phase])
+                                    _ph_name_norm = _s_phase.strip().lower()
+                                    _ph_matches = any(
+                                        r == _ph_num_str or r in _ph_name_norm
+                                        for r in _requested_phases_norm
+                                    )
+                                    if not _ph_matches:
+                                        logger.debug(
+                                            "[PHASE_OUTPUT] Skipping phase %d '%s' — "
+                                            "not in requested_phases=%r",
+                                            _phase_index[_s_phase],
+                                            _s_phase,
+                                            _requested_phases_raw,
+                                        )
+                                        _steps_skipped += 1
+                                        continue
+                                _steps_included += 1
                                 # Match step result by step_id
                                 _s_result = _result_by_key.get(
                                     str(_s_id).strip().lower(), {}
@@ -2968,14 +3034,17 @@ class JourneyBuilderService:
                                     _s_error = str(_s_error) if _s_error else ""
                                 _s_duration = _s_result.get("duration_ms")
 
+                                # Cap output at 1000 chars — the summarization LLM only
+                                # needs key facts, not the full raw tool output.
+                                _s_output_capped = _s_output[:1000] if _s_output else ""
+
                                 _phase_outputs.setdefault(_s_phase, []).append(
                                     {
                                         "step_id": _s_id,
                                         "step_name": _s_name,
                                         "sub_phase": _s_sub,
-                                        "description": _s_desc,
                                         "status": _s_status,
-                                        "output": _s_output[:4000] if _s_output else "",
+                                        "output": _s_output_capped,
                                         "error": _s_error or "",
                                         "duration_ms": _s_duration,
                                     }
@@ -2996,10 +3065,6 @@ class JourneyBuilderService:
                                     if _ps["sub_phase"]:
                                         _output_context_parts.append(
                                             f"Sub-phase: {_ps['sub_phase']}"
-                                        )
-                                    if _ps["description"]:
-                                        _output_context_parts.append(
-                                            f"Description: {_ps['description']}"
                                         )
                                     _output_context_parts.append(
                                         f"Status: {_ps['status']}"
@@ -3072,9 +3137,15 @@ class JourneyBuilderService:
                             )
 
                             logger.info(
-                                "[PHASE_OUTPUT] Context built: %d phases, %d chars. User query: '%s'",
+                                "[PHASE_OUTPUT] Context built: %d phases, %d chars "
+                                "| steps_included=%d steps_skipped=%d "
+                                "(phase_filter=%r, output_cap=1000) "
+                                "| User query: '%s'",
                                 len(_phase_outputs),
                                 len(_output_context),
+                                _steps_included,
+                                _steps_skipped,
+                                _requested_phases_raw or "all",
                                 _latest_user_text_raw[:100],
                             )
                             logger.debug(
@@ -3112,6 +3183,17 @@ class JourneyBuilderService:
                                     _po_full_reply = (
                                         _po_resp.choices[0].message.content or ""
                                     )
+                                if _po_resp and _po_resp.usage:
+                                    logger.info(
+                                        "[PHASE_OUTPUT] Token usage — model=%s "
+                                        "prompt_tokens=%d completion_tokens=%d total_tokens=%d",
+                                        _po_resp.model,
+                                        _po_resp.usage.prompt_tokens,
+                                        _po_resp.usage.completion_tokens,
+                                        _po_resp.usage.total_tokens,
+                                    )
+                                else:
+                                    logger.warning("[PHASE_OUTPUT] Token usage not available in response")
                                 if not _po_full_reply:
                                     _po_full_reply = (
                                         "I couldn't find specific output data for your query. "
