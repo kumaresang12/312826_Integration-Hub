@@ -2903,56 +2903,42 @@
         "timeout": 900
       },
       "input_schema": {
-        "repoUrl": {
-          "type": "string",
-          "required": true,
-          "description": "Git repository URL (GitLab or GitHub) to clone and analyse"
-        },
-        "branch": {
-          "type": "string",
-          "required": true,
-          "default": "main",
-          "description": "Branch to checkout for analysis"
-        },
-        "token": {
-          "type": "string",
-          "required": true,
-          "description": "Personal access token for authenticating with the Git provider"
-        },
-        "userIntent": {
-          "type": "string",
-          "required": true,
-          "description": "The documentation generation intent or instruction from the user"
-        },
-        "options": {
+        "source": {
           "type": "object",
           "required": true,
-          "description": "Optional flags controlling documentation output sections",
+          "description": "Source repository details for cloning and analysis",
           "properties": {
-            "includeDiagrams": {
-              "type": "boolean",
-              "default": true,
-              "description": "Whether to include architecture and flow diagrams"
+            "url": {
+              "type": "string",
+              "required": true,
+              "description": "Git repository URL (GitLab or GitHub) to clone and analyse"
             },
-            "includeCriticReview": {
-              "type": "boolean",
-              "default": true,
-              "description": "Whether to include the verification critic review"
+            "branch": {
+              "type": "string",
+              "required": true,
+              "default": "main",
+              "description": "Branch to checkout for analysis"
             },
-            "includeTechnicalAppendix": {
-              "type": "boolean",
-              "default": true,
-              "description": "Whether to include the detailed technical appendix"
+            "token": {
+              "type": "string",
+              "required": true,
+              "description": "Personal access token for authenticating with the Git provider"
             }
           }
         },
-        "waitForCompletion": {
+        "mode": {
+          "type": "string",
+          "required": true,
+          "default": "full-analysis",
+          "description": "Analysis mode to execute (e.g. full-analysis, reverse)"
+        },
+        "wait_for_completion": {
           "type": "boolean",
           "required": true,
           "default": true,
           "description": "Whether to wait for the full pipeline to complete before returning"
         },
-        "waitTimeoutMs": {
+        "wait_timeout_ms": {
           "type": "integer",
           "required": true,
           "default": 900000,
@@ -3125,7 +3111,7 @@
     "registered_at": "2026-04-24T00:00:00.000000+00:00",
     "last_executed_at": null,
     "is_active": true,
-    "enabled": false,
+    "enabled": true,
     "tenant_id": "ihtenant1"
   },
   {

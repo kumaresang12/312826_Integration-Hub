@@ -850,6 +850,7 @@ class LiteLLMSemanticReranker:
                         "Do not suggest a candidate when numbers are different, missing, or added; treat that as different intent."
                         "If the product name matches strictly, it should be considered a cache hit; otherwise, it should be a cache miss."
                         "Don't consider two product same if name is not same, even if they are similar."
+                        "If user query is vague or incomplete then it should go in cache miss, dont't assume anything from yourside"
                     ),
                 },
                 {
