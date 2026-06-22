@@ -79,9 +79,9 @@ class SendJourneyInputRequest(BaseModel):
         ...,
         description="Signal type: 'resume' | 'pause'",
     )
-    step_id: str = Field(
-        ...,
-        description="Step ID this input applies to",
+    step_id: str | None = Field(
+        None,
+        description="Step ID this input applies to (not required for manual pause/resume)",
     )
     comment: str | None = Field(None, description="Optional human comment")
     payload: dict[str, Any] | None = Field(

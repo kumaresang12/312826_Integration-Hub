@@ -2,8 +2,8 @@
   {
     "tenant_id": "ihtenant1",
     "tenant_name": "Integration Hub Tenant 1",
-    "litellm_proxy_url": "http://litellm.litellm.svc.cluster.local:4000",
-    "litellm_api_key": "sk-yPayR5{U4@JIsW<)toqTI#6Vl9Q#1?6G",
+    "litellm_proxy_url": "${LITELLM_PROXY_URL}",
+    "litellm_api_key": "${LITELLM_API_KEY}",
     "llm_cache_config": {
       "semantic_cache_embedding_model": "cohere.embed-multilingual-v3",
       "LLM_CACHE_ENABLED": true,
@@ -14,7 +14,7 @@
       "LLM_SEMANTIC_DEBUG_TOP_K": 3,
       "LLM_SEMANTIC_EMBEDDING_TIMEOUT_SECONDS": 15,
       "LLM_CACHE_TTL_SECONDS": 3600,
-      "REDIS_URL": "redis://localhost:6379/0",
+      "REDIS_URL": "${REDIS_URL}",
       "LLM_CACHE_KEY_PREFIX": "ih:llm-cache:v1",
       "LLM_SEMANTIC_EMBEDDING_DIMS": 0,
       "LLM_SEMANTIC_EMBEDDING_MAX_CHARS": 2048

@@ -56,6 +56,9 @@ class StepEventType(str, Enum):
     TOOL_AWAITING_AGENT_RESPONSE = "tool_awaiting_agent_response"
     # Per-tool real-time result event
     TOOL_RESULT = "tool_result"
+    # Manual pause/resume events
+    EXECUTION_PAUSED = "execution_paused"
+    EXECUTION_RESUMED = "execution_resumed"
 
 
 class NormalizedStep(BaseModel):

@@ -12,6 +12,7 @@ Agent metadata is now carried through the payload from the matching stage,
 eliminating the need for DB lookups during execution.
 """
 
+import asyncio
 import logging
 import os
 import time

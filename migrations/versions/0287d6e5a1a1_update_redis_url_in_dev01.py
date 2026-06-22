@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 from typing import Any
 from typing import Sequence, Union
@@ -38,7 +39,39 @@ def _require_app_env() -> str:
     return app_env
 
 
+def _expand_env_placeholders(text: str) -> str:
+    """Resolve ${VAR_NAME} placeholders from environment variables.
+
+    Raises RuntimeError for any placeholder that is not set.
+    Only the curly-brace form ``${VAR}`` is matched.
+    """
+    def _resolve(match: re.Match) -> str:
+        var = match.group(1)
+        value = os.environ.get(var)
+        if value is None:
+            raise RuntimeError(
+                f"Seed data references env var ${{{var}}} but it is not set. "
+                f"Ensure this variable is available when running Alembic migrations."
+            )
+        return value
+
+    return re.sub(r"\$\{([^}]+)\}", _resolve, text)
+
+
 def _load_json_array(path: Path) -> list[dict[str, Any]]:
+    """Load JSON array resolving ${VAR} placeholders. Used by upgrade()."""
+    if not path.exists():
+        return []
+    with path.open("r", encoding="utf-8") as handle:
+        raw = handle.read()
+    payload = json.loads(_expand_env_placeholders(raw))
+    if not isinstance(payload, list):
+        raise ValueError(f"Expected JSON array in {path}")
+    return payload
+
+
+def _load_json_array_raw(path: Path) -> list[dict[str, Any]]:
+    """Load JSON array WITHOUT placeholder expansion. Used by downgrade()."""
     if not path.exists():
         return []
     with path.open("r", encoding="utf-8") as handle:
@@ -48,14 +81,15 @@ def _load_json_array(path: Path) -> list[dict[str, Any]]:
     return payload
 
 
-def _load_seed_tenants(app_env: str) -> list[dict[str, Any]]:
+def _load_seed_tenants(app_env: str, raw: bool = False) -> list[dict[str, Any]]:
     seed_dir = Path(__file__).resolve().parents[2] / "migrations" / "seed_data" / app_env
     if not seed_dir.is_dir():
         raise RuntimeError(
             f"No seed data directory found for APP_ENV={app_env!r}. "
             f"Expected: {seed_dir}"
         )
-    return _load_json_array(seed_dir / "tenant_configs.json")
+    loader = _load_json_array_raw if raw else _load_json_array
+    return loader(seed_dir / "tenant_configs.json")
 
 
 def _iter_tenant_redis_urls(tenants: list[dict[str, Any]]) -> list[tuple[str, str]]:
@@ -74,7 +108,7 @@ def upgrade() -> None:
     app_env = _require_app_env()
 
     bind = op.get_bind()
-    tenants = _load_seed_tenants(app_env)
+    tenants = _load_seed_tenants(app_env, raw=False)
     tenant_redis_urls = _iter_tenant_redis_urls(tenants)
 
     update_stmt = sa.text(
@@ -99,7 +133,7 @@ def downgrade() -> None:
     app_env = _require_app_env()
 
     bind = op.get_bind()
-    tenants = _load_seed_tenants(app_env)
+    tenants = _load_seed_tenants(app_env, raw=True)
     tenant_redis_urls = _iter_tenant_redis_urls(tenants)
 
     update_stmt = sa.text(

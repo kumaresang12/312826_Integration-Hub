@@ -226,7 +226,7 @@ class ExecutionServiceClient:
                         journey_id,
                         stream_err,
                     )
-                    yield f'data: {{"type": "error", "error": "Stream interrupted: {stream_err}"}}\n\n'
+                    yield 'data: {"type": "error", "error": "Stream interrupted due to a connection issue."}\n\n'
                     yield "data: [DONE]\n\n"
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code == 409:
@@ -274,7 +274,7 @@ class ExecutionServiceClient:
                         journey_id,
                         stream_err,
                     )
-                    yield f'data: {{"type": "error", "error": "Stream interrupted: {stream_err}"}}\n\n'
+                    yield 'data: {"type": "error", "error": "Stream interrupted due to a connection issue."}\n\n'
                     yield "data: [DONE]\n\n"
         except httpx.HTTPStatusError:
             raise
@@ -285,7 +285,7 @@ class ExecutionServiceClient:
                 exc,
                 exc_info=True,
             )
-            yield f'data: {{"type": "error", "error": "Stream connection failed: {exc}"}}\n\n'
+            yield 'data: {"type": "error", "error": "Stream connection failed."}\n\n'
             yield "data: [DONE]\n\n"
 
     # ── HITL / Input ──────────────────────────────────────────────────

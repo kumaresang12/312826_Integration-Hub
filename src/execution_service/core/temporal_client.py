@@ -435,6 +435,34 @@ class ExecutionServiceTemporalClient(TemporalClientWrapper):
         handle = client.get_workflow_handle(workflow_id)
         await handle.signal(JourneyExecutionWorkflow.hitl_tool_response_signal, payload)
 
+    async def send_manual_pause(self, workflow_id: str) -> None:
+        """Send manual pause signal to execution workflow.
+
+        Sets the workflow-level pause flag so that execution holds
+        before the next step boundary.
+        """
+        from execution_service.executor.temporal.workflow import (
+            JourneyExecutionWorkflow,
+        )
+
+        client = self._get_client()
+        handle = client.get_workflow_handle(workflow_id)
+        await handle.signal(JourneyExecutionWorkflow.manual_pause_signal)
+
+    async def send_manual_resume(self, workflow_id: str) -> None:
+        """Send manual resume signal to execution workflow.
+
+        Clears the workflow-level pause flag so that all steps waiting
+        at the pause gate are released.
+        """
+        from execution_service.executor.temporal.workflow import (
+            JourneyExecutionWorkflow,
+        )
+
+        client = self._get_client()
+        handle = client.get_workflow_handle(workflow_id)
+        await handle.signal(JourneyExecutionWorkflow.manual_resume_signal)
+
     # ── Planning Signals (called via HTTP planning routes) ────────────
 
     async def attach_plan(

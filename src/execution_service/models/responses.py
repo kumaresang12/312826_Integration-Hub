@@ -75,4 +75,4 @@ class SendInputResponse(BaseModel):
     status: str = "ok"
     journey_id: str
     signal: str
-    step_id: str
+    step_id: str | None = None
