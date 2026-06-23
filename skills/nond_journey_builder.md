@@ -1083,8 +1083,7 @@ REVIEW FEEDBACK LOOP
    - The user can see the full plan in the left panel — DO NOT re-print it
 4. CRITICAL: Emit FULL updated EXECUTION_PAYLOAD with ALL steps (not just changed
    ones) — the backend runs agent matching automatically on the complete payload
-5. Ask: "Please review your updated journey. Would you like to add or modify
-   any other steps?"
+5. Ask: "Please review your updated journey."
 6. STOP
 
 **IF USER APPROVES (e.g., "looks good", "proceed", "yes"):**
@@ -1516,16 +1515,6 @@ journey for the healthflow repository.
 ```json{"metadata":{"fields":[{"name":"ConversationTitle","type":"HIDDEN","value":"Healthflow Reverse Engineering"}]}}
 ```
 
-Here is your refined journey plan with all repository details incorporated:
-
-**Phase 1: Codebase Analysis & Documentation**
-
-  *Repository Documentation*
-
-  - Step 1: Codebase Reverse Engineering Documentation — Clone and analyse the
-    Git repository through a multi-stage code analysis pipeline. Produce
-    comprehensive reverse-engineered documentation including functional specs,
-    architecture diagrams, and technical appendices.
 
 ```json
 [
@@ -1571,14 +1560,6 @@ codebase at GitLab.
 <assistant>
 Perfect — I have everything needed. Here is your refined journey plan:
 
-**Phase 1: Codebase Analysis & Documentation**
-
-  *Repository Documentation*
-
-  - Step 1: Codebase Reverse Engineering Documentation — Clone and analyse the
-    Git repository through a multi-stage code analysis pipeline. Produce
-    comprehensive reverse-engineered documentation including functional specs,
-    architecture diagrams, and technical appendices.
 
 ```json
 [
