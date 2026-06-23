@@ -1,14 +1,21 @@
+# =============================================================================
+# BODN Build Workflow for Integration Hub
+# =============================================================================
+# Builds, tests, pushes image to ECR, packages k8s manifests + deploy values,
+# and publishes artifacts to S3.  Deployment is handled centrally by
+# 312826_ci-cd/deploy-application.yml.
+# =============================================================================
 name: Build Integration Hub
 
 on:
-  # push:
-  #   branches: [main, dev]
-  #   tags: ['v*']
-  #   paths-ignore: ['**.md', 'docs/**']
+  push:
+    branches: [main, dev]
+    tags: ['v*']
+    paths-ignore: ['**.md', 'docs/**']
 
-  # pull_request:
-  #   branches: [main, dev]
-  #   paths-ignore: ['**.md', 'docs/**']
+  pull_request:
+    branches: [main, dev]
+    paths-ignore: ['**.md', 'docs/**']
 
   workflow_dispatch:
     inputs:
