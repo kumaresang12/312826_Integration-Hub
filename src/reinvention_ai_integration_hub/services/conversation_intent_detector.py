@@ -1324,13 +1324,11 @@ class ConversationIntentDetector:
 
         return intent
 
-    # ── Journey Subtype Classifier (forward_eng vs other) ──────────────────
+    # ── Journey Subtype Classifier (forward_eng / reverse_eng / other) ───────
 
     _JOURNEY_SUBTYPE_PROMPT = (
-        "You are a binary classifier for software journey requests.\n"
-        "Determine if the user wants to LAUNCH/BUILD/CREATE/DEVELOP net-new software functionality "
-        "(forward engineering) OR anything else (migration, modernization, "
-        "reverse engineering, market research, assessment, etc.).\n\n"
+        "You are a classifier for software journey requests.\n"
+        "Determine which of three categories best describes the user's primary intent.\n\n"
         "RULES:\n"
         "- 'forward_eng': User wants to LAUNCH/BUILD/CREATE/DEVELOP/IMPLEMENT something new — "
         "whether a brand-new standalone application OR a new feature, module, screen, "
@@ -1339,10 +1337,20 @@ class ConversationIntentDetector:
         "    Examples: 'build a new e-commerce platform', 'create a worklist feature in my app', "
         "'add a dashboard module to my system', 'implement task assignment in my AI tool', "
         "'develop a notification screen for my app'\n"
-        "- 'other': Everything else — analyse/document existing code, "
-        "migrate existing app, modernize legacy system, conduct market research, "
-        "assess current state, replatform, refactor, or any ambiguous request.\n\n"
-        "Output ONLY valid JSON: {\"subtype\": \"forward_eng\"} or {\"subtype\": \"other\"}\n"
+        "- 'reverse_eng': User wants to ANALYSE/DOCUMENT/REVERSE-ENGINEER an EXISTING codebase "
+        "or repository. Key signal: their primary goal is to understand, explore, or produce "
+        "documentation FROM existing code — not to transform, migrate, or modernize it.\n"
+        "    Examples: 'reverse engineer this repo', 'document my codebase', "
+        "'analyse this GitHub repository', 'generate documentation from code', "
+        "'reverse engineer https://github.com/org/repo', 'repo documentation', "
+        "'architecture documentation from this repo', 'analyze repository structure'\n"
+        "    NOT reverse_eng: 'migrate this legacy codebase to cloud', "
+        "'modernize this monolith', 'refactor this service' (those are 'other')\n"
+        "- 'other': Everything else — migrate existing app, modernize legacy system, "
+        "conduct market research, assess current state, replatform, refactor, "
+        "or any ambiguous request.\n\n"
+        "Output ONLY valid JSON: {\"subtype\": \"forward_eng\"} or "
+        "{\"subtype\": \"reverse_eng\"} or {\"subtype\": \"other\"}\n"
         "No explanation, no extra text."
     )
 
@@ -1351,10 +1359,11 @@ class ConversationIntentDetector:
         messages: list[ChatMessage],
         tenant_config: "TenantConfig",
     ) -> str:
-        """Classify whether the journey request is forward engineering or other.
+        """Classify the journey subtype for EM retrieval skip decisions.
 
-        Returns ``"forward_eng"`` or ``"other"``.  On any failure, defaults
-        to ``"other"`` so existing EM retrieval proceeds unchanged.
+        Returns one of ``"forward_eng"``, ``"reverse_eng"``, or ``"other"``.
+        On any failure, defaults to ``"other"`` so existing EM retrieval
+        proceeds unchanged.
         """
         try:
             context_block = _build_context_block(messages)
@@ -1395,7 +1404,7 @@ class ConversationIntentDetector:
 
             parsed = json.loads(raw)
             subtype = parsed.get("subtype", "other")
-            if subtype not in ("forward_eng", "other"):
+            if subtype not in ("forward_eng", "reverse_eng", "other"):
                 subtype = "other"
 
             logger.info("[JOURNEY_SUBTYPE] Classified as '%s'", subtype)

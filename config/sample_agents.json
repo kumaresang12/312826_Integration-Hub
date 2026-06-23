@@ -2883,7 +2883,7 @@
           "Content-Type": "application/json",
           "Accept": "application/json"
         },
-        "timeout": 900
+        "timeout": 1500
       },
       "input_schema": {
         "source": {
@@ -2935,7 +2935,7 @@
         }
       },
       "output_schema": {
-        "runId": {
+        "run_id": {
           "type": "string",
           "display": true,
           "description": "Unique identifier for this analysis run"
@@ -2943,112 +2943,58 @@
         "status": {
           "type": "string",
           "display": true,
-          "description": "Pipeline execution status (completed, failed, running)"
+          "description": "Pipeline execution status (completed, degraded, failed, running)"
         },
         "mode": {
           "type": "string",
           "display": true,
-          "description": "Analysis mode (e.g. reverse)"
+          "description": "Analysis mode executed (e.g. full-analysis, reverse)"
         },
-        "intent": {
-          "type": "string",
-          "display": true,
-          "description": "Resolved documentation intent (e.g. functional-doc, full-analysis)"
-        },
-        "repoUrl": {
-          "type": "string",
-          "display": true,
-          "description": "Repository URL that was analysed"
-        },
-        "source": {
+        "plan": {
           "type": "object",
-          "display": true,
-          "description": "Repository source details including provider type, branch, and authentication"
+          "display": false,
+          "description": "Execution plan listing the ordered pipeline stages",
+          "properties": {
+            "stages": {
+              "type": "array",
+              "description": "Ordered list of stage names executed (ingestion, static_analysis, runtime_behavior, business_semantics, diagram_generation, doc_synthesis, verification_critic)"
+            }
+          }
         },
-        "startedAt": {
+        "started_at": {
           "type": "string",
           "display": true,
           "description": "ISO-8601 timestamp when the pipeline started"
         },
-        "completedAt": {
+        "updated_at": {
+          "type": "string",
+          "display": false,
+          "description": "ISO-8601 timestamp of the last status update"
+        },
+        "completed_at": {
           "type": "string",
           "display": true,
           "description": "ISO-8601 timestamp when the pipeline completed"
-        },
-        "executionPlan": {
-          "type": "array",
-          "display": true,
-          "description": "Ordered list of agent step names executed in the pipeline"
-        },
-        "steps": {
-          "type": "array",
-          "display": true,
-          "description": "Detailed status of each pipeline step with timing (step, status, startedAt, completedAt)"
-        },
-        "outputDir": {
-          "type": "string",
-          "display": true,
-          "description": "Local output directory path where run artifacts and markdown files are stored"
-        },
-        "markdownFiles": {
-          "type": "array",
-          "display": true,
-          "description": "List of generated markdown documentation files with fileName, step, and downloadUrl"
-        },
-        "result": {
-          "type": "object",
-          "display": true,
-          "description": "Full pipeline output containing per-stage results",
-          "properties": {
-            "ingestion": {
-              "type": "object",
-              "description": "Repository ingestion results including tech stack profile, module map, entry points, bounded contexts, architecture style, repo signals, and domain insights"
-            },
-            "staticAnalysis": {
-              "type": "object",
-              "description": "Static code analysis results including dependency graph, entity candidates, key modules, architectural patterns, LLM module annotations, LLM entity relationships, LLM code quality insights, and confidence notes"
-            },
-            "runtimeInference": {
-              "type": "object",
-              "description": "Runtime behaviour inference results including sequence flows, state transitions, exception handling, remediation notes, and confidence notes"
-            },
-            "businessSemantics": {
-              "type": "object",
-              "description": "Business semantics extraction including system purpose, capabilities by domain, actor mapping, LLM refined capabilities, LLM actor mapping, and LLM business rule interpretations"
-            },
-            "documentation": {
-              "type": "object",
-              "description": "Generated documentation including summary, sections array, and full documentationMarkdown"
-            },
-            "diagrams": {
-              "type": "object",
-              "description": "Generated diagrams including diagrams array (system-context, domain-model with mermaid), skippedDiagrams, and llmEnrichedDomainModel"
-            },
-            "critic": {
-              "type": "object",
-              "description": "Verification critic results including confidenceScore, issues, unsupportedClaims, contradictions, missingCoverage, and LLM quality assessments"
-            }
-          }
-        },
-        "artifacts": {
-          "type": "object",
-          "display": true,
-          "description": "Raw per-stage artifacts mirroring result structure with ingestion, staticAnalysis, runtimeInference, businessSemantics, documentation, diagrams, and critic objects"
-        },
-        "critic": {
-          "type": "object",
-          "display": true,
-          "description": "Top-level verification critic assessment with confidenceScore, issues, unsupportedClaims, contradictions, missingCoverage, and LLM semantic/consistency/remediation/quality assessments"
         },
         "errors": {
           "type": "array",
           "display": true,
           "description": "List of errors encountered during pipeline execution, empty on success"
         },
-        "meta": {
+        "degraded_reasons": {
+          "type": "array",
+          "display": true,
+          "description": "List of stage names that completed in a degraded state (e.g. doc_synthesis, verification_critic)"
+        },
+        "output_results": {
+          "type": "array",
+          "display": true,
+          "description": "Output delivery results for each configured target. Each item has: kind (filesystem or git_pr), ok (boolean), location (local path or PR URL), file_count (integer), detail (string), branch (git branch for PR), commit_sha (string), pr_url (pull request URL)"
+        },
+        "result": {
           "type": "object",
-          "display": false,
-          "description": "Service metadata including service name and version"
+          "display": true,
+          "description": "Per-stage pipeline results returned by the agent under the 'result' key (maps to stage_artifacts). Contains ingestion, static_analysis, runtime_behavior, business_semantics, diagram_generation, doc_synthesis, and verification_critic sub-objects."
         }
       }
     },

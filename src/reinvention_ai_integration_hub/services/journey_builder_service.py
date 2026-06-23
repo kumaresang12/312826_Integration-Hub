@@ -4790,6 +4790,26 @@ class JourneyBuilderService:
                         _branch,
                         "<set>" if _project_ctx.github_token else "<unset>",
                     )
+                elif _project_ctx and _project_ctx.github_url:
+                    # Generic / non-ITSM project (empty type or e.g.
+                    # 'reverse_eng') that still pre-supplies repo coordinates.
+                    # Carry them to the executor so the agent receives
+                    # repo_url/branch/github_token without chat-visible echo.
+                    _branch = _project_ctx.github_branch or "main"
+                    _journey_metadata = {
+                        "repo_url": _project_ctx.github_url,
+                        "branch": _branch,
+                    }
+                    if _project_ctx.github_token:
+                        _journey_metadata["github_token"] = _project_ctx.github_token
+                    logger.info(
+                        "[PROJECT_CONTEXT] Captured journey-level metadata "
+                        "(no/non-ITSM type): repo_url=%s, branch=%s, "
+                        "github_token=%s",
+                        _project_ctx.github_url,
+                        _branch,
+                        "<set>" if _project_ctx.github_token else "<unset>",
+                    )
 
                 # ── RCA / generic journey-level metadata ──
                 # Fields consumed by agents via content_schema (nested inside
@@ -4953,12 +4973,15 @@ class JourneyBuilderService:
                 )
                 # ── Forward-engineering sub-classifier ────────────────────
                 # For nond journey builder on INDICATIVE phase, classify
-                # whether this is a forward-eng request.  Forward-eng flows
-                # don't benefit from Method One retrieval (no existing SA
-                # plans to match) so we skip the expensive EM lookup.
+                # whether this is a forward-eng or reverse-eng request.
+                # Neither flow benefits from Method One retrieval:
+                #   forward_eng — no existing SA plans for greenfield builds.
+                #   reverse_eng — the Reverse Engineering Agent handles the
+                #                 full pipeline internally; no SA plans apply.
                 # When ENABLE_PROMPT_BASED_ROUTING is off, active_skill stays
                 # None — fall back to SKILL_SET to determine eligibility.
                 _skip_retrieval_forward_eng = False
+                _skip_retrieval_reverse_eng = False
                 _active_skill = getattr(request, "active_skill", None)
                 _is_journey_builder_flow = (
                     _active_skill == "nond_journey_builder"
@@ -4980,6 +5003,7 @@ class JourneyBuilderService:
                         )
                     )
                     _skip_retrieval_forward_eng = _journey_subtype == "forward_eng"
+                    _skip_retrieval_reverse_eng = _journey_subtype == "reverse_eng"
 
                 if _skip_retrieval_itsm_skill:
                     logger.info(
@@ -4990,6 +5014,12 @@ class JourneyBuilderService:
                     logger.info(
                         "[CONTEXT_BUILDER_FLOW] SKIPPING retrieval — journey_subtype "
                         "is forward_eng for wf_id=%s. No Method1 SA plans for greenfield.",
+                        wf.id if wf else None,
+                    )
+                elif _skip_retrieval_reverse_eng:
+                    logger.info(
+                        "[CONTEXT_BUILDER_FLOW] SKIPPING retrieval — journey_subtype "
+                        "is reverse_eng for wf_id=%s. No Method1 SA plans for repo analysis.",
                         wf.id if wf else None,
                     )
                 elif _skip_retrieval_for_llm_source:

@@ -800,6 +800,22 @@ class DocumentProcessor:
                 "The access token is held securely server-side and "
                 "forwarded to the orchestrator at execution time."
             )
+        # ── Generic repository fields (no type, or non-ITSM type) ─────────
+        # When a repository URL is pre-supplied but the project is not tagged
+        # as ITSM (empty type, or a type like 'reverse_eng'), still surface
+        # the repo coordinates so the LLM uses them directly instead of
+        # asking the user. The token stays secret (execution metadata only).
+        elif project_context.github_url:
+            branch = project_context.github_branch or "main"
+            parts.append(f"GitHub Repository: {project_context.github_url}")
+            parts.append(f"GitHub Branch: {branch}")
+            parts.append(
+                "NOTE: The GitHub repository URL and branch are pre-supplied "
+                "above. Do NOT ask the user for the repository URL or branch "
+                "— use the values above directly and proceed. The access "
+                "token (if any) is held securely server-side and never "
+                "appears in the chat; never ask the user for it."
+            )
 
         # When client AND industry are already known, instruct the LLM to skip
         # context-gathering questions that duplicate this information.
