@@ -3,6 +3,8 @@ kind: Kustomization
 
 namespace: integration-hub
 
+# TODO: Re-enable networkpolicy.yaml after confirming it's not causing pod issues
+# Temporarily removed for RIAI-9999 BODM deployment debugging
 resources:
   - namespace.yaml
   - serviceaccount.yaml
@@ -13,7 +15,6 @@ resources:
   - ingress.yaml
   - hpa.yaml
   - pdb.yaml
-  - networkpolicy.yaml
 
 labels:
   - pairs:
