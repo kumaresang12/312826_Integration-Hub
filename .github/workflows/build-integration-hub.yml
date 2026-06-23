@@ -9,7 +9,10 @@ name: Build Integration Hub
 
 on:
   push:
-    branches: [main, dev]
+    branches:
+      - main
+      - dev
+      - 'feat/RIAI-9999-BODM'  # Temporary - for BODM testing, remove before PR merge to dev
     tags: ['v*']
     paths-ignore: ['**.md', 'docs/**']
 
