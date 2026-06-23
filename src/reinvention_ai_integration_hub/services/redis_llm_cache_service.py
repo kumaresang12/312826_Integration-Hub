@@ -1221,14 +1221,18 @@ class RedisLlmCacheService:
 
         try:
             picked_index = reranker.pick_best_index(prompt, rerank_texts)
-            _, decision = reranker.get_last_trace()
+            if picked_index == -1:
+                decision_status = "not_matching"
+            elif isinstance(picked_index, int):
+                decision_status = "matching"
+            else:
+                decision_status = "unknown"
             logger.info(
-                "[LLM_CACHE][semantic][%s] rerank_output tenant=%s variant=%s decision=%s decision_status=%s",
+                "[LLM_CACHE][semantic][%s] rerank_output tenant=%s variant=%s decision_status=%s",
                 payload_type,
                 tenant_id,
                 variant,
-                decision,
-                "not_matching" if decision == -1 else ("matching" if isinstance(decision, int) else "unknown"),
+                decision_status,
             )
             if picked_index == -1:
                 logger.info(
@@ -1254,19 +1258,13 @@ class RedisLlmCacheService:
                 return None
             picked = rerank_candidates[picked_index]
             logger.info(
-                "[LLM_CACHE][semantic][%s] rerank_selected tenant=%s variant=%s model=%s rerank_top_k=%s selected_index=%s selected_similarity=%.6f",
+                "[LLM_CACHE][semantic][%s] rerank_selected tenant=%s variant=%s model=%s rerank_top_k=%s selected_similarity=%.6f",
                 payload_type,
                 tenant_id,
                 variant,
                 settings.semantic_rerank_model,
                 rerank_limit,
-                picked_index,
                 _distance_to_similarity(_extract_distance_from_row(picked)) or 0.0,
-            )
-            logger.info(
-                "[LLM_CACHE][semantic][%s] matched_prompt=%s",
-                payload_type,
-                str(rerank_rows[picked_index].get("prompt") or ""),
             )
             return picked
         except Exception as exc:
