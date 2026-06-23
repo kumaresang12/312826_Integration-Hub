@@ -5191,18 +5191,20 @@ class JourneyBuilderService:
                             role="system",
                             content=(
                                 "The user is modifying the plan during context gathering. "
+                                "You MUST apply the modification to the plan IMMEDIATELY "
+                                "in this response — do NOT defer or postpone the change. "
                                 "If the user's request is ambiguous or references something "
                                 "that does not exist (e.g. a phase number that is out of "
-                                "range), you MUST ask the user for clarification instead of "
-                                "assuming intent. Do NOT make assumptions about what the "
-                                "user meant — ask them to confirm. "
-                                "If the request is clear, acknowledge the change and emit "
-                                "the updated EXECUTION_PAYLOAD. "
-                                "In either case, you MUST continue by re-asking the "
-                                "same context-gathering question (the ```json block with "
-                                "\"question\" key) that the user has not yet answered. "
-                                "Do NOT stop after acknowledging the modification or "
-                                "asking for clarification."
+                                "range), ask the user for clarification instead of assuming. "
+                                "If the request is clear, apply the change NOW and emit the "
+                                "updated EXECUTION_PAYLOAD ```json block with the modified "
+                                "plan reflecting the user's requested changes. "
+                                "After emitting the updated plan (or asking for clarification), "
+                                "you MUST also re-ask the same context-gathering question "
+                                "(the ```json block with \"question\" key) that the user "
+                                "has not yet answered. "
+                                "Do NOT just acknowledge the change for later — the plan "
+                                "must be updated in THIS response."
                             ),
                         )
                     )
