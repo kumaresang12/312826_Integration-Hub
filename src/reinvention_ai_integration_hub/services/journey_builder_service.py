@@ -1429,14 +1429,14 @@ class JourneyBuilderService:
                     deploy_result: dict | None = None
                     deploy_error: str | None = None
                     response_msg = (
-                        "⚠️ Deploy failed: FE must send agent_id, image_name, and agent_port. "
-                        "Optional: namespace, runtime_secrets, env_config, agent_folder, litellm_url, litellm_api_key."
+                        "⚠️ Deploy failed: FE must send agent_id and image_name. "
+                        "Optional: namespace, runtime_secrets, env_config, litellm_url, litellm_api_key."
                     )
                     if (
                         deploy_payload
                         and deploy_payload.get("agent_id")
                         and deploy_payload.get("image_name")
-                        and deploy_payload.get("agent_port")
+                        and subject_token
                     ):
                         try:
                             logger.info(
@@ -1446,11 +1446,11 @@ class JourneyBuilderService:
                             deploy_response = await deploy_adaptive_agent_via_asl(
                                 agent_id=deploy_payload["agent_id"],
                                 image_name=deploy_payload["image_name"],
-                                agent_port=int(deploy_payload["agent_port"]),
+                                access_token=subject_token,
                                 namespace=deploy_payload.get("namespace", "adaptive-agents"),
+                                deploy_mode=deploy_payload.get("deploy_mode", "local"),
                                 runtime_secrets=deploy_payload.get("runtime_secrets"),
                                 env_config=deploy_payload.get("env_config"),
-                                agent_folder=deploy_payload.get("agent_folder"),
                                 # LiteLLM details sourced from tenant config (FE may
                                 # override by including them in the deploy payload).
                                 litellm_url=deploy_payload.get("litellm_url")
@@ -3652,6 +3652,10 @@ class JourneyBuilderService:
             )
 
         # 2. LiteLLM A2A source (agents the matcher knows about)
+        # Retry because adaptive agents register with LiteLLM asynchronously after
+        # deploy — a query immediately after ASL returns 200 may find 0 agents.
+        _LITELLM_POLL_ATTEMPTS = 5
+        _LITELLM_POLL_DELAY_S = 3.0
         try:
             from agent_matching.single_shot_agent_matcher import _AGENT_SOURCE
 
@@ -3667,27 +3671,39 @@ class JourneyBuilderService:
                     proxy_url=getattr(tenant_config, "litellm_proxy_url", None),
                     api_key=getattr(tenant_config, "litellm_api_key", None),
                 )
-                agents = await source.get_all_agents()
-                for agent_model in agents:
-                    # Match by IH agent_id OR by display name — LiteLLM assigns its
-                    # own UUID as agent_id so adaptive agents only match by name.
-                    name_match = (
-                        agent_name
-                        and agent_model.agent_name
-                        and agent_model.agent_name.strip().lower()
-                        == agent_name.strip().lower()
-                    )
-                    if agent_model.agent_id == agent_id or name_match:
-                        meta = WorkflowMatchingService._serialise_agent_metadata(
-                            agent_model
+                for _attempt in range(1, _LITELLM_POLL_ATTEMPTS + 1):
+                    agents = await source.get_all_agents()
+                    for agent_model in agents:
+                        # Match by IH agent_id OR by display name — LiteLLM assigns its
+                        # own UUID as agent_id so adaptive agents only match by name.
+                        name_match = (
+                            agent_name
+                            and agent_model.agent_name
+                            and agent_model.agent_name.strip().lower()
+                            == agent_name.strip().lower()
                         )
-                        if meta:
-                            logger.info(
-                                "[AGENT_ACTION] mapAgent: resolved agent %r from "
-                                "LiteLLM source (full metadata incl. URL)",
-                                agent_id,
+                        if agent_model.agent_id == agent_id or name_match:
+                            meta = WorkflowMatchingService._serialise_agent_metadata(
+                                agent_model
                             )
-                            return meta
+                            if meta:
+                                logger.info(
+                                    "[AGENT_ACTION] mapAgent: resolved agent %r from "
+                                    "LiteLLM source (full metadata incl. URL) on attempt %d",
+                                    agent_id,
+                                    _attempt,
+                                )
+                                return meta
+                    if _attempt < _LITELLM_POLL_ATTEMPTS:
+                        logger.info(
+                            "[AGENT_ACTION] mapAgent: agent %r not yet visible in LiteLLM "
+                            "(attempt %d/%d) — retrying in %.1fs",
+                            agent_id,
+                            _attempt,
+                            _LITELLM_POLL_ATTEMPTS,
+                            _LITELLM_POLL_DELAY_S,
+                        )
+                        await asyncio.sleep(_LITELLM_POLL_DELAY_S)
         except Exception as exc:
             logger.warning(
                 "[AGENT_ACTION] mapAgent LiteLLM lookup failed for %r: %s",

@@ -500,11 +500,11 @@ async def build_adaptive_agent_via_asl(
 async def deploy_adaptive_agent_via_asl(
     agent_id: str,
     image_name: str,
-    agent_port: int,
+    access_token: str,
     namespace: str = "adaptive-agents",
+    deploy_mode: str = "local",
     runtime_secrets: dict[str, str] | None = None,
     env_config: dict[str, str] | None = None,
-    agent_folder: str | None = None,
     litellm_url: str | None = None,
     litellm_api_key: str | None = None,
 ) -> dict[str, Any]:
@@ -513,14 +513,17 @@ async def deploy_adaptive_agent_via_asl(
 
     Calls POST {ASL_URL}/v1/adaptive-agents/deploy.
 
+    Starting point: image_name is the full image reference returned by the
+    /build endpoint (stored in local registry or ECR).  The agent port is
+    hardcoded in the generated template — callers do not need to supply it.
+
     Args:
         agent_id: Agent ID (used for K8s resource names), e.g. "agent_foo"
-        image_name: Docker image name (must already be built via /build)
-        agent_port: Port the agent container listens on
+        image_name: Full Docker image reference with tag (output of /build)
+        access_token: Bearer token for ASL authentication
         namespace: Kubernetes namespace (default "adaptive-agents")
         runtime_secrets: Credentials (LLM keys, AWS creds, ...) for the K8s Secret
         env_config: Non-secret environment config for the K8s ConfigMap
-        agent_folder: Optional agent folder to read .env from (alternative to env_config)
         litellm_url: LiteLLM proxy URL the deployed agent should talk to (from tenant config)
         litellm_api_key: LiteLLM proxy API key (from tenant config)
 
@@ -532,14 +535,14 @@ async def deploy_adaptive_agent_via_asl(
     """
     from fastapi import HTTPException
 
-    asl_url = os.getenv("ASL_URL", "http://localhost:8003").rstrip("/")
+    asl_url = os.getenv("ASL_URL", "http://localhost:8001").rstrip("/")
     endpoint = f"{asl_url}/v1/adaptive-agents/deploy"
 
     payload: dict[str, Any] = {
         "agent_id": agent_id,
         "image_name": image_name,
-        "agent_port": agent_port,
         "namespace": namespace,
+        "deploy_mode": deploy_mode,
     }
     if litellm_url:
         payload["litellm_url"] = litellm_url
@@ -549,21 +552,17 @@ async def deploy_adaptive_agent_via_asl(
         payload["runtime_secrets"] = runtime_secrets
     if env_config:
         payload["env_config"] = env_config
-    if agent_folder:
-        payload["agent_folder"] = agent_folder
 
     try:
         logger.info(
-            "[A2A_ADAPTER] Calling ASL /v1/adaptive-agents/deploy: %s — agent_id=%s image=%s port=%s ns=%s litellm_url=%s litellm_key=%s",
+            "[A2A_ADAPTER] Calling ASL /v1/adaptive-agents/deploy: %s — agent_id=%s image=%s ns=%s litellm_url=%s litellm_key=%s",
             endpoint,
             agent_id,
             image_name,
-            agent_port,
             namespace,
             litellm_url or "(none)",
             "set" if litellm_api_key else "(none)",
         )
-        # Log secret keys only (never values)
         if runtime_secrets:
             logger.info(
                 "[A2A_ADAPTER] Deploy runtime_secrets keys: %s",
@@ -572,7 +571,15 @@ async def deploy_adaptive_agent_via_asl(
 
         async with httpx.AsyncClient() as client:
             # K8s deploy (image pull + pod readiness wait) can be slow
-            resp = await client.post(endpoint, json=payload, timeout=300.0)
+            resp = await client.post(
+                endpoint,
+                headers={
+                    "Authorization": f"Bearer {access_token}",
+                    "Content-Type": "application/json",
+                },
+                json=payload,
+                timeout=300.0,
+            )
             resp.raise_for_status()
             result = resp.json()
 
