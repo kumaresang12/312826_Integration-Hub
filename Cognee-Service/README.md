@@ -351,9 +351,15 @@ Caveats:
 - Turning on access control (or changing `MILVUS_DATASET_ISOLATION`) re-routes
   where vectors live, so data written under the previous layout becomes
   invisible — `reset_db` + re-ingest after flipping it on or switching modes.
-- Dataset-level isolation **is** enforced in both modes. Finer NodeSet-level
-  (`belongs_to_set` / `node_name`) filtering *within* a dataset is not yet
-  implemented; it is not required for dataset isolation.
+- Dataset-level isolation **is** enforced in both modes. NodeSet-level
+  (`belongs_to_set` / `node_name`) filtering *within* a dataset **is** now
+  supported: the collection schema carries a `belongs_to_set` array (populated
+  from `DataPoint.belongs_to_set`, unioned across re-cognify) and `search` /
+  `batch_search` translate a `node_name` filter into an `array_contains_any`
+  (OR) / `array_contains_all` (AND) expression. This lets multiple apps share
+  one dataset, tagged at `/add` via `node_set` and scoped at `/search` via
+  `node_name`. Adding the field changes the schema, so existing collections
+  must be reset + re-added + re-cognified to gain it.
 
 #### Memgraph graph store (vendored adapter, Bolt)
 

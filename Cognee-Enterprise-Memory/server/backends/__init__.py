@@ -67,8 +67,14 @@ class MemoryBackend(abc.ABC):
         self,
         dataset_name: str,
         files: Iterable[tuple[str, bytes, str]],
+        node_set: list[str] | None = None,
     ) -> dict[str, Any]:
-        """``files`` = iterable of (filename, content_bytes, content_type)."""
+        """``files`` = iterable of (filename, content_bytes, content_type).
+
+        ``node_set`` optionally tags every node ingested from this batch with
+        one or more NodeSet names (e.g. an ``app_id``), so multiple apps can
+        share one dataset and be scoped at query time via ``search(node_name=)``.
+        """
 
     async def add_data_points(
         self,
@@ -105,12 +111,15 @@ class MemoryBackend(abc.ABC):
         query: str,
         query_type: str = "GRAPH_COMPLETION",
         top_k: int = 10,
+        node_name: list[str] | None = None,
     ) -> list[dict[str, Any]]:
         """Search a built dataset; return ``[{text, score, metadata}, ...]``.
 
         ``query_type`` maps to the backend's native retrieval mode
-        (cognee: GRAPH_COMPLETION, CHUNKS, RAG_COMPLETION, ...). Backends
-        without a retrieval surface raise 501.
+        (cognee: GRAPH_COMPLETION, CHUNKS, RAG_COMPLETION, ...). ``node_name``
+        optionally scopes results to one or more NodeSets (e.g. an ``app_id``);
+        when omitted the search spans the whole dataset. Backends without a
+        retrieval surface raise 501.
         """
         raise BackendError(501, f"{self.name} backend has no search")
 

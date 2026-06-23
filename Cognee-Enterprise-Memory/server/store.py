@@ -40,6 +40,7 @@ logger = logging.getLogger(__name__)
 _pool: asyncpg.Pool | None = None
 _TABLE: str = '"em".em_collections'  # set in init_store()
 _JOBS_TABLE: str = '"em".em_repo_jobs'  # set in init_store()
+_FILES_TABLE: str = '"em".em_files'  # set in init_store()
 
 
 def _validate_ident(name: str) -> str:
@@ -84,6 +85,23 @@ CREATE TABLE IF NOT EXISTS {schema}.em_repo_jobs (
 );
 CREATE INDEX IF NOT EXISTS em_repo_jobs_collection_idx
     ON {schema}.em_repo_jobs (collection_name);
+
+-- Per-upload file records. Cognee does not attribute an app/NodeSet to its
+-- Data items, so we record (collection, app_id, filename) here at upload time
+-- to power the per-app file dashboard. ``app_id`` is NULL for untagged uploads.
+CREATE TABLE IF NOT EXISTS {schema}.em_files (
+    id              BIGSERIAL PRIMARY KEY,
+    collection_name TEXT NOT NULL,
+    app_id          TEXT,
+    filename        TEXT NOT NULL,
+    content_type    TEXT,
+    size_bytes      BIGINT NOT NULL DEFAULT 0,
+    uploaded_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS em_files_collection_idx
+    ON {schema}.em_files (collection_name);
+CREATE INDEX IF NOT EXISTS em_files_app_idx
+    ON {schema}.em_files (collection_name, app_id);
 
 -- Online migrations for em_repo_jobs tables created before these columns
 -- existed (CREATE TABLE IF NOT EXISTS won't add columns to an old table).
@@ -142,13 +160,14 @@ def _safe_dsn(dsn: str) -> str:
 
 async def init_store() -> None:
     """Create the asyncpg pool and ensure the schema. Idempotent."""
-    global _pool, _TABLE, _JOBS_TABLE
+    global _pool, _TABLE, _JOBS_TABLE, _FILES_TABLE
     if _pool is not None:
         return
     dsn = settings.local_db_dsn
     schema = _validate_ident(settings.local_db_schema)
     _TABLE = f'"{schema}".em_collections'
     _JOBS_TABLE = f'"{schema}".em_repo_jobs'
+    _FILES_TABLE = f'"{schema}".em_files'
     logger.info(
         "connecting local metadata store \u2014 %s schema=%s", _safe_dsn(dsn), schema
     )
@@ -309,11 +328,87 @@ async def update(name: str, patch: dict[str, Any]) -> dict[str, Any]:
 async def delete(name: str) -> bool:
     pool = _get_pool()
     async with pool.acquire() as conn:
+        # Drop the per-app file records alongside the collection row.
+        await conn.execute(f"DELETE FROM {_FILES_TABLE} WHERE collection_name = $1", name)
         res = await conn.execute(f"DELETE FROM {_TABLE} WHERE name = $1", name)
     try:
         return int(res.split()[-1]) > 0
     except (ValueError, IndexError):
         return False
+
+
+# ── Per-app uploaded files ────────────────────────────────────────────
+async def record_files(
+    collection_name: str,
+    app_id: str | None,
+    files: list[tuple[str, int, str | None]],
+) -> None:
+    """Insert one row per uploaded file (``(filename, size_bytes, content_type)``).
+
+    ``app_id`` is the NodeSet tag for this batch (NULL/None when untagged).
+    """
+    if not files:
+        return
+    pool = _get_pool()
+    rows = [
+        (collection_name, app_id, fn, ctype, int(size or 0))
+        for (fn, size, ctype) in files
+    ]
+    async with pool.acquire() as conn:
+        await conn.executemany(
+            f"""
+            INSERT INTO {_FILES_TABLE}
+                (collection_name, app_id, filename, content_type, size_bytes)
+            VALUES ($1, $2, $3, $4, $5)
+            """,
+            rows,
+        )
+
+
+async def list_files(
+    collection_name: str, app_id: str | None = None
+) -> list[dict[str, Any]]:
+    """List uploaded files for a collection, optionally scoped to one app."""
+    pool = _get_pool()
+    params: list[Any] = [collection_name]
+    where = "collection_name = $1"
+    if app_id is not None:
+        params.append(app_id)
+        where += " AND app_id = $2"
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            f"""
+            SELECT id, collection_name, app_id, filename, content_type,
+                   size_bytes, uploaded_at
+            FROM {_FILES_TABLE}
+            WHERE {where}
+            ORDER BY uploaded_at DESC, id DESC
+            """,
+            *params,
+        )
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        d = dict(r)
+        d["uploaded_at"] = _utc_iso(d.get("uploaded_at"))
+        out.append(d)
+    return out
+
+
+async def list_apps(collection_name: str) -> list[dict[str, Any]]:
+    """Distinct app_ids for a collection with file counts (NULL -> '')."""
+    pool = _get_pool()
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            f"""
+            SELECT COALESCE(app_id, '') AS app_id, COUNT(*) AS count
+            FROM {_FILES_TABLE}
+            WHERE collection_name = $1
+            GROUP BY COALESCE(app_id, '')
+            ORDER BY count DESC, app_id
+            """,
+            collection_name,
+        )
+    return [{"app_id": r["app_id"], "count": int(r["count"])} for r in rows]
 
 
 async def set_cognify_status(

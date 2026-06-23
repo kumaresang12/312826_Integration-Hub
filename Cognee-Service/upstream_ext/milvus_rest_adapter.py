@@ -44,11 +44,13 @@ how it maps onto Milvus:
 Either way data is isolated per dataset; collection mode avoids Milvus's
 max-database cap.
 
-Known limitations (same as the gRPC adapter)
+NodeSet filtering (same as the gRPC adapter)
 ===========================================
-* No ``belongs_to_set`` / ``node_name`` NodeSet sub-filtering *within* a
-  dataset — fixed ``id/vector/text/metadata`` schema. Dataset-level isolation
-  IS enforced; finer NodeSet scoping is a follow-on.
+* NodeSet (``node_name`` / ``belongs_to_set``) sub-filtering *within* a dataset
+  IS supported: the schema carries a ``belongs_to_set`` ``Array<VarChar>``
+  field (from ``DataPoint.belongs_to_set``, unioned across re-cognify) and
+  ``search`` translates ``node_name`` into an ``array_contains_any`` (OR) /
+  ``array_contains_all`` (AND) ``filter`` expression.
 * Inserts are HTTP round-trips (one ``/entities/upsert`` per batch); fine
   for testing, slower than gRPC for large cognify runs.
 """
@@ -72,6 +74,11 @@ from cognee.infrastructure.engine.utils import parse_id
 from cognee.shared.logging_utils import get_logger
 
 from upstream_ext._milvus_isolation import NamingStrategy
+from upstream_ext._milvus_nodeset import (
+    BELONGS_TO_SET_MAX_CAPACITY,
+    BELONGS_TO_SET_MAX_LENGTH,
+    belongs_to_set_filter as _belongs_to_set_filter,
+)
 
 logger = get_logger("MilvusRestAdapter")
 
@@ -316,6 +323,17 @@ class MilvusRestAdapter:
                             "elementTypeParams": {"max_length": 65535},
                         },
                         {"fieldName": "metadata", "dataType": "JSON"},
+                        # NodeSet membership (cognee ``DataPoint.belongs_to_set``)
+                        # so search() can scope results to one app's node_set.
+                        {
+                            "fieldName": "belongs_to_set",
+                            "dataType": "Array",
+                            "elementDataType": "VarChar",
+                            "elementTypeParams": {
+                                "max_capacity": BELONGS_TO_SET_MAX_CAPACITY,
+                                "max_length": BELONGS_TO_SET_MAX_LENGTH,
+                            },
+                        },
                     ],
                 },
                 # Creating the index inline makes Milvus auto-load the
@@ -346,24 +364,41 @@ class MilvusRestAdapter:
         if not data_points:
             return
 
-        if not await self.has_collection(collection_name):
+        existed = await self.has_collection(collection_name)
+        if not existed:
             await self.create_collection(collection_name)
 
         data_vectors = await self.embed_data(
             [DataPoint.get_embeddable_data(data_point) for data_point in data_points]
         )
 
-        rows = []
+        # Union prior ``belongs_to_set`` tags so re-cognify accumulates rather
+        # than overwrites them (upsert replaces the whole row). Skipped for a
+        # freshly created collection (nothing to merge). Best-effort.
+        incoming_ids = [str(data_point.id) for data_point in data_points]
+        existing_belongs_to_set = (
+            await self._fetch_belongs_to_set(collection_name, incoming_ids)
+            if existed
+            else {}
+        )
+
+        rows_by_id: dict[str, dict[str, Any]] = {}
         for data_point, embedding in zip(data_points, data_vectors, strict=False):
             index_fields = data_point.metadata.get("index_fields", ["text"]) or ["text"]
-            rows.append(
-                {
-                    "id": str(data_point.id),
-                    "vector": list(embedding),
-                    "text": getattr(data_point, index_fields[0], "") or "",
-                    "metadata": data_point.metadata,
-                }
-            )
+            dp_id = str(data_point.id)
+            incoming_tags = list(getattr(data_point, "belongs_to_set", None) or [])
+            prior_tags = existing_belongs_to_set.get(dp_id, [])
+            batch_tags = (rows_by_id.get(dp_id) or {}).get("belongs_to_set", [])
+            merged_tags = list(dict.fromkeys(prior_tags + batch_tags + incoming_tags))
+            rows_by_id[dp_id] = {
+                "id": dp_id,
+                "vector": list(embedding),
+                "text": getattr(data_point, index_fields[0], "") or "",
+                "metadata": data_point.metadata,
+                "belongs_to_set": merged_tags,
+            }
+
+        rows = list(rows_by_id.values())
 
         # upsert (not insert) keeps re-cognify idempotent on the VARCHAR PK.
         data = await self._post(
@@ -375,6 +410,35 @@ class MilvusRestAdapter:
             (data or {}).get("upsertCount", len(rows)),
             self._coll(collection_name),
         )
+
+    async def _fetch_belongs_to_set(
+        self, collection_name: str, ids: list[str]
+    ) -> dict[str, list[str]]:
+        """Return ``{id: belongs_to_set}`` for existing rows (best-effort).
+
+        Used to union NodeSet tags across re-cognify. Returns an empty mapping
+        if the collection/field is absent or the lookup fails.
+        """
+        if not ids:
+            return {}
+        try:
+            data = await self._post(
+                "/entities/get",
+                {
+                    "collectionName": self._coll(collection_name),
+                    "id": [str(i) for i in ids],
+                    "outputFields": ["id", "belongs_to_set"],
+                },
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("belongs_to_set merge lookup failed for %s: %s", collection_name, exc)
+            return {}
+        out: dict[str, list[str]] = {}
+        for row in data or []:
+            prior = list(row.get("belongs_to_set") or [])
+            if prior:
+                out[str(row.get("id"))] = prior
+        return out
 
     async def create_vector_index(
         self,
@@ -451,7 +515,9 @@ class MilvusRestAdapter:
         if limit is not None and limit <= 0:
             return []
 
-        output_fields = ["id", "text", "metadata"] if include_payload else ["id"]
+        output_fields = (
+            ["id", "text", "metadata", "belongs_to_set"] if include_payload else ["id"]
+        )
         if with_vector:
             output_fields.append("vector")
 
@@ -463,6 +529,9 @@ class MilvusRestAdapter:
             "outputFields": output_fields,
             "searchParams": {"metricType": "COSINE"},
         }
+        filter_expr = _belongs_to_set_filter(node_name, node_name_filter_operator)
+        if filter_expr:
+            payload["filter"] = filter_expr
         data = await self._post("/entities/search", payload)
         return [self._to_scored_result(hit, include_payload, with_vector) for hit in (data or [])]
 
@@ -474,6 +543,7 @@ class MilvusRestAdapter:
         with_vectors: bool = False,
         include_payload: bool = False,
         node_name: Optional[List[str]] = None,
+        node_name_filter_operator: str = "OR",
         **kwargs: object,
     ):
         query_vectors = await self.embed_data(query_texts)
@@ -486,6 +556,7 @@ class MilvusRestAdapter:
                     with_vector=with_vectors,
                     include_payload=include_payload,
                     node_name=node_name,
+                    node_name_filter_operator=node_name_filter_operator,
                 )
                 for query_vector in query_vectors
             ]
@@ -497,6 +568,7 @@ class MilvusRestAdapter:
             payload = {
                 "text": hit.get("text"),
                 "metadata": self._parse_metadata(hit.get("metadata")),
+                "belongs_to_set": hit.get("belongs_to_set"),
             }
         if with_vector:
             payload["vector"] = hit.get("vector")

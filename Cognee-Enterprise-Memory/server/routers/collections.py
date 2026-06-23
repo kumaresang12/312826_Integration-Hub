@@ -260,6 +260,14 @@ async def delete_collection(
 async def upload_files(
     collection_id: str,
     files: list[UploadFile] = File(...),
+    app_id: str | None = Query(
+        default=None,
+        description=(
+            "Optional NodeSet tag for this upload. Lets multiple apps share one "
+            "dataset; every node from this batch is tagged with app_id so search "
+            "can be scoped to it. Omit to ingest untagged (whole-dataset) data."
+        ),
+    ),
 ) -> dict[str, Any]:
     """Upload one or more files to a collection (proxies upstream /add)."""
     rec = await _require_by_id(collection_id)
@@ -294,13 +302,55 @@ async def upload_files(
                 },
             )
 
+    node_set = [app_id] if app_id else None
     try:
-        result = await get_upstream().add_files(name, payload)
+        result = await get_upstream().add_files(name, payload, node_set=node_set)
     except UpstreamError as exc:
         raise HTTPException(status_code=exc.status, detail=exc.detail) from exc
+
+    # Record the upload (filename + app tag) so the per-app file dashboard can
+    # list it. cognee does not attribute an app to its Data items, so EM is the
+    # only place that knows the app_id at upload time. Non-fatal.
+    try:
+        await store.record_files(
+            name,
+            app_id,
+            [(fn, len(content or b""), ctype) for (fn, content, ctype) in payload],
+        )
+    except Exception as rexc:  # noqa: BLE001 — bookkeeping must not break upload
+        logger.warning("failed to record file metadata for %s: %s", name, rexc)
+
     return {
         "id": collection_id, "collection": name, "uploaded": len(payload),
-        "upstream": result, "alerts": guard_alerts,
+        "app_id": app_id, "upstream": result, "alerts": guard_alerts,
+    }
+
+
+@router.get("/collections/{collection_id}/files")
+async def list_collection_files(
+    collection_id: str,
+    app_id: str | None = Query(
+        default=None,
+        description="Filter to one app's uploads. Omit for all files in the collection.",
+    ),
+) -> dict[str, Any]:
+    """List uploaded files for a collection, grouped by app.
+
+    Returns the per-app summary (``apps``: ``[{app_id, count}]``) plus the file
+    rows (``files``), optionally scoped to a single ``app_id``. Powers the
+    per-app file dashboard in the UI.
+    """
+    rec = await _require_by_id(collection_id)
+    name = rec["name"]
+    files = await store.list_files(name, app_id=app_id)
+    apps = await store.list_apps(name)
+    return {
+        "id": collection_id,
+        "collection": name,
+        "app_id": app_id,
+        "apps": apps,
+        "files": files,
+        "total": sum(a["count"] for a in apps),
     }
 
 

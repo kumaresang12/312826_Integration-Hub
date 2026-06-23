@@ -19,16 +19,30 @@ work with the configured graph database provider`` and access control cannot be
 enabled with Memgraph. This handler fills that gap so Milvus per-dataset VECTOR
 isolation keeps working with ACL on.
 
-Isolation model (shared graph)
-==============================
+Isolation model (shared graph + logical partitions)
+===================================================
 Memgraph Community edition is single-database (no per-tenant databases like
-Neo4j Enterprise / Milvus), so this handler is a PASS-THROUGH: every dataset
-maps to the SAME shared Memgraph instance configured globally
-(``GRAPH_DATABASE_URL`` + credentials). ``create_dataset`` returns that shared
-connection verbatim; ``delete_dataset`` is a no-op (we cannot drop a single
-dataset's slice of a shared graph). All datasets therefore co-mingle in one
-graph - an accepted limitation for this deployment. To wipe the graph use
-``scripts/reset_clean.py`` (``MATCH (n) DETACH DELETE n``).
+Neo4j Enterprise / Milvus), so a single physical graph is always shared. Two
+modes are supported:
+
+* Default (``GRAPH_DATASET_PARTITION`` unset/false) - PASS-THROUGH: every
+  dataset maps to the SAME ``graph_database_name`` and all data co-mingles in
+  one graph. ``delete_dataset`` is a no-op. Use ``scripts/reset_clean.py`` to
+  wipe everything.
+
+* Logical partitioning (``GRAPH_DATASET_PARTITION=true``) - this handler hands
+  each dataset a DISTINCT ``graph_database_name`` of ``ds_<dataset_id>``. That
+  string is forwarded to ``MemgraphAdapter`` (as ``database_name`` /
+  ``graph_database_name``) which stamps every node/edge with a ``__partition__``
+  property equal to that name and filters every query on it. The physical graph
+  is still one instance, but datasets are logically isolated.
+  ``delete_dataset`` then performs a real, partition-scoped
+  ``MATCH (n {__partition__: ...}) DETACH DELETE n``.
+
+Note: per-dataset routing only happens when cognee builds the graph engine from
+the stored ``DatasetDatabase`` row, i.e. with ``ENABLE_BACKEND_ACCESS_CONTROL``
+on. Without ACL every dataset uses the global ``graph_database_name`` and the
+partition collapses to a single bucket (effectively the legacy shared graph).
 
 Registered at startup via ``use_dataset_database_handler("memgraph", ...)`` in
 ``run_upstream_cognee.py`` (``_apply_memgraph_dataset_database_handler_patch``).
@@ -36,6 +50,7 @@ Registered at startup via ``use_dataset_database_handler("memgraph", ...)`` in
 
 from __future__ import annotations
 
+import os
 from typing import Optional
 from uuid import UUID
 
@@ -48,9 +63,21 @@ from cognee.shared.logging_utils import get_logger
 
 logger = get_logger("MemgraphDatasetDatabaseHandler")
 
+# Mirror the flag read by MemgraphAdapter so create/delete agree on the mode.
+_PARTITION_ENABLED = os.getenv("GRAPH_DATASET_PARTITION", "").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
+
 
 class MemgraphDatasetDatabaseHandler(DatasetDatabaseHandlerInterface):
-    """Maps every cognee dataset to one shared Memgraph instance (pass-through)."""
+    """Maps cognee datasets onto one shared Memgraph instance.
+
+    Pass-through by default; logical per-dataset partitions when
+    ``GRAPH_DATASET_PARTITION`` is enabled.
+    """
 
     @classmethod
     async def create_dataset(cls, dataset_id: Optional[UUID], user: Optional[User]) -> dict:
@@ -62,15 +89,27 @@ class MemgraphDatasetDatabaseHandler(DatasetDatabaseHandlerInterface):
                 f"graph database provider (got '{graph_config.graph_database_provider}')."
             )
 
-        # Single shared graph: every dataset resolves to the same connection.
-        logger.info(
-            "Mapping dataset %s to the shared Memgraph instance at %s",
-            dataset_id,
-            graph_config.graph_database_url,
-        )
+        # Logical partition: hand each dataset a distinct name (ds_<dataset_id>)
+        # that the adapter turns into a __partition__ tag. Falls back to the
+        # shared global name when partitioning is off or no dataset id is given.
+        if _PARTITION_ENABLED and dataset_id is not None:
+            graph_database_name = f"ds_{dataset_id}"
+            logger.info(
+                "Mapping dataset %s to Memgraph partition '%s' (shared instance at %s)",
+                dataset_id,
+                graph_database_name,
+                graph_config.graph_database_url,
+            )
+        else:
+            graph_database_name = graph_config.graph_database_name or "memgraph"
+            logger.info(
+                "Mapping dataset %s to the shared Memgraph instance at %s",
+                dataset_id,
+                graph_config.graph_database_url,
+            )
 
         return {
-            "graph_database_name": graph_config.graph_database_name or "memgraph",
+            "graph_database_name": graph_database_name,
             "graph_database_url": graph_config.graph_database_url,
             "graph_database_provider": "memgraph",
             "graph_database_key": graph_config.graph_database_key or "",
@@ -85,12 +124,46 @@ class MemgraphDatasetDatabaseHandler(DatasetDatabaseHandlerInterface):
 
     @classmethod
     async def delete_dataset(cls, dataset_database: DatasetDatabase) -> None:
-        # Shared single-database graph: a dataset's data cannot be dropped in
-        # isolation, so deletion is intentionally a no-op. Use reset_clean.py
-        # to wipe the whole Memgraph graph when needed.
-        logger.info(
-            "delete_dataset is a no-op for the shared Memgraph instance "
-            "(graph '%s' left intact)",
-            getattr(dataset_database, "graph_database_name", "memgraph"),
+        graph_database_name = getattr(dataset_database, "graph_database_name", None)
+
+        # Only a real per-dataset partition can be deleted in isolation. The
+        # shared global name (no "ds_" prefix) means legacy co-mingled data, so
+        # we keep the historical no-op there.
+        if not (_PARTITION_ENABLED and graph_database_name and str(graph_database_name).startswith("ds_")):
+            logger.info(
+                "delete_dataset is a no-op for the shared Memgraph instance "
+                "(graph '%s' left intact)",
+                graph_database_name or "memgraph",
+            )
+            return None
+
+        graph_config = get_graph_config()
+        try:
+            from upstream_ext.memgraph_adapter import MemgraphAdapter
+        except Exception as exc:  # pragma: no cover - import guard
+            logger.error("Could not import MemgraphAdapter for partition delete: %s", exc)
+            return None
+
+        # Build an adapter bound to this partition and drop only its slice.
+        adapter = MemgraphAdapter(
+            graph_database_url=graph_config.graph_database_url,
+            graph_database_username=graph_config.graph_database_username,
+            graph_database_password=graph_config.graph_database_password,
+            database_name=str(graph_database_name),
         )
+        try:
+            await adapter.delete_graph()
+            logger.info(
+                "Deleted Memgraph partition '%s' (nodes + edges)",
+                graph_database_name,
+            )
+        except Exception as exc:
+            logger.error("Failed to delete Memgraph partition '%s': %s", graph_database_name, exc)
+        finally:
+            close = getattr(getattr(adapter, "driver", None), "close", None)
+            if close is not None:
+                try:
+                    await close()
+                except Exception:
+                    pass
         return None

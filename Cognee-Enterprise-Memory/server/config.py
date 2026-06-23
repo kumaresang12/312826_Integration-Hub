@@ -128,6 +128,14 @@ class Settings:
     add_file_field: str = os.getenv("COGNEE_UPSTREAM_ADD_FILE_FIELD", "data")
     add_dataset_param: str = os.getenv("COGNEE_UPSTREAM_ADD_DATASET_PARAM", "datasetName")
     dataset_field: str = os.getenv("COGNEE_UPSTREAM_DATASET_FIELD", "datasets")
+    # NodeSet tag field on /add (multipart form) and the matching filter field
+    # on /search (JSON body). Lets multiple apps share one dataset, tagged at
+    # ingest by app_id and scoped at query time. See get_add_router /
+    # get_search_router upstream.
+    add_node_set_field: str = os.getenv("COGNEE_UPSTREAM_ADD_NODE_SET_FIELD", "node_set")
+    search_node_name_field: str = os.getenv(
+        "COGNEE_UPSTREAM_SEARCH_NODE_NAME_FIELD", "node_name"
+    )
 
     # Upstream service-account credentials (auto-registered on first use)
     upstream_email: str = os.getenv(

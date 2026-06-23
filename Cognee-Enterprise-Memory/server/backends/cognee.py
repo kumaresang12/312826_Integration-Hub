@@ -224,13 +224,23 @@ class CogneeBackend(MemoryBackend):
         return [d for d in (payload or []) if isinstance(d, dict)]
 
     async def add_files(
-        self, dataset_name: str, files: Iterable[tuple[str, bytes, str]]
+        self,
+        dataset_name: str,
+        files: Iterable[tuple[str, bytes, str]],
+        node_set: list[str] | None = None,
     ) -> dict[str, Any]:
         multipart = [
             (settings.add_file_field, (fn, content, ctype)) for fn, content, ctype in files
         ]
         if not multipart:
             raise BackendError(400, "no files provided")
+        # When app_id (node_set) is supplied, tag every node from this batch so
+        # multiple apps can share one dataset and be scoped at search time. A
+        # list value sends repeated form fields, matching upstream's
+        # ``node_set: Optional[List[str]] = Form(...)``.
+        form_data: dict[str, Any] = {settings.add_dataset_param: dataset_name}
+        if node_set:
+            form_data[settings.add_node_set_field] = list(node_set)
         # Heavy op: the Docling loader can spend minutes converting/OCR-ing a
         # PDF (+ embedding + remote/cloud Milvus writes) before upstream
         # responds — far longer than the short default upstream_timeout, which
@@ -239,7 +249,7 @@ class CogneeBackend(MemoryBackend):
         resp = await self._request(
             "POST",
             settings.upstream_add_path,
-            data={settings.add_dataset_param: dataset_name},
+            data=form_data,
             files=multipart,
             timeout=None,
         )
@@ -368,11 +378,14 @@ class CogneeBackend(MemoryBackend):
         query: str,
         query_type: str = "GRAPH_COMPLETION",
         top_k: int = 10,
+        node_name: list[str] | None = None,
     ) -> list[dict[str, Any]]:
         """Forward to upstream ``/search`` and normalise to chunk dicts.
 
         Long-running for completion modes (the upstream composes an
-        answer via the LLM), so the per-call timeout is disabled.
+        answer via the LLM), so the per-call timeout is disabled. When
+        ``node_name`` is given (an app's NodeSet/app_id) results are scoped to
+        that set; omitting it searches the whole dataset.
         """
         body = {
             "query": query,
@@ -380,6 +393,8 @@ class CogneeBackend(MemoryBackend):
             settings.dataset_field: [dataset_name],
             "top_k": top_k,
         }
+        if node_name:
+            body[settings.search_node_name_field] = list(node_name)
         resp = await self._request(
             "POST",
             settings.upstream_search_path,

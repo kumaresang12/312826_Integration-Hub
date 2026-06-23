@@ -150,7 +150,13 @@ def create_app() -> FastAPI:
 
         @app.get("/")
         async def root() -> FileResponse:
-            return FileResponse(UI_DIR / "index.html")
+            # No-store so UI changes always take effect on reload. The SPA is a
+            # single file with no build hash, so browsers would otherwise serve a
+            # stale index.html after every UI edit.
+            return FileResponse(
+                UI_DIR / "index.html",
+                headers={"Cache-Control": "no-store, must-revalidate"},
+            )
 
     return app
 

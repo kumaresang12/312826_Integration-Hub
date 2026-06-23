@@ -44,6 +44,14 @@ class SearchRequest(BaseModel):
     top_k: int = Field(
         default=10, ge=1, le=100, description="Max number of chunks/results to return."
     )
+    app_id: str | None = Field(
+        default=None,
+        description=(
+            "Optional NodeSet/app_id to scope the search to one app's data "
+            "within this shared dataset. Omit to search the whole dataset "
+            "(cross-app)."
+        ),
+    )
 
 
 class SearchChunk(BaseModel):
@@ -57,6 +65,7 @@ class SearchResponse(BaseModel):
     collection: str
     query: str
     query_type: str
+    app_id: str | None = None
     chunks: list[SearchChunk] = Field(default_factory=list)
 
 
@@ -90,6 +99,7 @@ async def search_collection(
             query=payload.query,
             query_type=payload.query_type,
             top_k=payload.top_k,
+            node_name=[payload.app_id] if payload.app_id else None,
         )
     except UpstreamError as exc:
         raise HTTPException(status_code=exc.status, detail=exc.detail) from exc
@@ -105,5 +115,6 @@ async def search_collection(
         collection=name,
         query=payload.query,
         query_type=payload.query_type,
+        app_id=payload.app_id,
         chunks=[SearchChunk(**c) for c in chunks],
     )

@@ -53,6 +53,7 @@ call below and run plain ``python -m cognee.api.client``.
 
 from __future__ import annotations
 
+import contextvars
 import os
 import runpy
 import sys
@@ -1444,6 +1445,131 @@ def _apply_milvus_vector_adapter_patch() -> None:
     )
 
 
+_RAG_NODE_NAME_CTX: "contextvars.ContextVar[Any]" = contextvars.ContextVar(
+    "_em_rag_node_name", default=None
+)
+_RAG_NODE_NAME_OP_CTX: "contextvars.ContextVar[str]" = contextvars.ContextVar(
+    "_em_rag_node_name_op", default="OR"
+)
+
+
+def _apply_retriever_node_name_patch() -> None:
+    """Make RAG_COMPLETION / CHUNKS honour the ``node_name`` (app_id) filter.
+
+    Upstream cognee only threads ``node_name`` into the graph-based retrievers
+    (GRAPH_COMPLETION & variants, TEMPORAL). ``CompletionRetriever``
+    (RAG_COMPLETION) and ``ChunksRetriever`` (CHUNKS) call
+    ``vector_engine.search("DocumentChunk_text", ...)`` WITHOUT ``node_name``,
+    so they always span every app that shares a dataset — a multi-tenant leak
+    (e.g. an ``app_id=AIG`` query returning another app's chunks).
+
+    DocumentChunks already carry ``belongs_to_set`` (classify_documents ->
+    extract_chunks_from_documents inherits the NodeSet from the document) and
+    our Milvus adapter's ``search`` applies an
+    ``array_contains_any/all(belongs_to_set, ...)`` filter when given
+    ``node_name``.
+
+    Mechanism: rather than depend on the retriever factory (which drops
+    ``node_name`` for these two types and is awkward to re-bind), we stash the
+    active ``node_name`` in a ContextVar at the top of the public
+    ``cognee.api.v1.search.search`` call. asyncio.gather copies the context into
+    the per-dataset search Tasks, so the patched ``get_retrieved_objects`` (read
+    side) sees it and forwards it to the vector search. No-op when no app filter
+    is supplied. Idempotent. Best-effort: any import error leaves upstream
+    behaviour intact.
+    """
+    try:
+        from cognee.modules.retrieval.completion_retriever import CompletionRetriever
+        from cognee.modules.retrieval.chunks_retriever import ChunksRetriever
+        from cognee.modules.retrieval.exceptions.exceptions import NoDataError
+        from cognee.infrastructure.databases.vector.exceptions import (
+            CollectionNotFoundError,
+        )
+        from cognee.infrastructure.databases.vector import get_vector_engine
+        from cognee.infrastructure.databases.unified import get_unified_engine
+        import cognee.api.v1.search as _search_pkg
+    except ImportError as exc:
+        print(
+            f"[run_upstream_cognee] retriever node_name patch skipped ({exc})",
+            file=sys.stderr,
+        )
+        return
+
+    if getattr(CompletionRetriever, "_node_name_patched", False):
+        return
+
+    def _active_node_name_kwargs() -> dict:
+        node_name = _RAG_NODE_NAME_CTX.get()
+        if not node_name:
+            return {}
+        return {
+            "node_name": node_name,
+            "node_name_filter_operator": _RAG_NODE_NAME_OP_CTX.get() or "OR",
+        }
+
+    async def _completion_get_retrieved_objects(self: Any, query: str) -> Any:
+        vector_engine = get_vector_engine()
+        nn_kwargs = _active_node_name_kwargs()
+        try:
+            return await vector_engine.search(
+                "DocumentChunk_text",
+                query,
+                limit=self.top_k,
+                include_payload=True,
+                **nn_kwargs,
+            )
+        except CollectionNotFoundError as error:
+            raise NoDataError(
+                "No data found in the system, please add data first."
+            ) from error
+
+    async def _chunks_get_retrieved_objects(self: Any, query: str) -> Any:
+        unified = await get_unified_engine()
+        vector_engine = unified.vector
+        nn_kwargs = _active_node_name_kwargs()
+        try:
+            return await vector_engine.search(
+                "DocumentChunk_text",
+                query,
+                limit=self.top_k,
+                include_payload=True,
+                **nn_kwargs,
+            )
+        except CollectionNotFoundError as error:
+            raise NoDataError(
+                "No data found in the system, please add data first."
+            ) from error
+
+    CompletionRetriever.get_retrieved_objects = _completion_get_retrieved_objects
+    ChunksRetriever.get_retrieved_objects = _chunks_get_retrieved_objects
+
+    # Set the ContextVar at the public search entrypoint. The search router
+    # imports this symbol at call time (``from cognee.api.v1.search import
+    # search``), so rebinding the package attribute is picked up.
+    _orig_search = _search_pkg.search
+
+    async def _patched_search(*args: Any, **kwargs: Any) -> Any:
+        node_name = kwargs.get("node_name")
+        op = kwargs.get("node_name_filter_operator", "OR")
+        token = _RAG_NODE_NAME_CTX.set(node_name)
+        token_op = _RAG_NODE_NAME_OP_CTX.set(op or "OR")
+        try:
+            return await _orig_search(*args, **kwargs)
+        finally:
+            _RAG_NODE_NAME_CTX.reset(token)
+            _RAG_NODE_NAME_OP_CTX.reset(token_op)
+
+    _patched_search._node_name_patched = True  # type: ignore[attr-defined]
+    _search_pkg.search = _patched_search
+
+    CompletionRetriever._node_name_patched = True  # type: ignore[attr-defined]
+    ChunksRetriever._node_name_patched = True  # type: ignore[attr-defined]
+    print(
+        "[run_upstream_cognee] patched RAG_COMPLETION/CHUNKS retrievers to honour "
+        "node_name (app_id) filtering via belongs_to_set (ContextVar)"
+    )
+
+
 def _apply_milvus_dataset_database_handler_patch() -> None:
     """Register a Milvus dataset-database handler so access control works.
 
@@ -1687,6 +1813,11 @@ def main() -> None:
     # ENABLE_BACKEND_ACCESS_CONTROL=true (no-op otherwise). Must run before the
     # first backend_access_control_enabled() check.
     _apply_memgraph_dataset_database_handler_patch()
+
+    # Thread node_name (app_id/NodeSet) into the RAG_COMPLETION & CHUNKS
+    # retrievers so app-scoped search stops leaking other apps' chunks.
+    # Provider-agnostic (no-op without an app filter); safe before serving.
+    _apply_retriever_node_name_patch()
 
     # Uvicorn 0.47.0 on Python 3.14.3 has a confirmed-broken ASGI
     # lifespan handler — the lifespan reaches ``yield`` (verified by
