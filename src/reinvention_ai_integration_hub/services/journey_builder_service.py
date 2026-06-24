@@ -1722,22 +1722,19 @@ class JourneyBuilderService:
                                 step_context_block += f"\n- Step description: {step_description}"
 
                         system_prompt = (
-                            "You are an expert AI assistant helping to refine system prompt instructions "
-                            "for a specialized AI agent. Your task is to improve the provided agent instructions "
-                            "to make them more precise, comprehensive, and effective for the agent's role.\n\n"
-                            "Rules:\n"
-                            "- Preserve the original intent and domain focus\n"
-                            "- Add specificity, clarity, and actionable guidance\n"
-                            "- Structure the output with clear sections if appropriate\n"
-                            "- Output ONLY the refined instructions text — no preamble, no explanation, no markdown fences"
+                            "You are an expert AI system prompt engineer. Rewrite the given agent instructions "
+                            "to be precise, actionable, and role-specific — in 6–7 lines or fewer.\n"
+                            "- Preserve the agent's original intent and domain focus\n"
+                            "- Improve clarity and specificity; remove redundancy\n"
+                            "- Use imperative voice; keep only what directly guides agent behavior\n"
+                            "- Output ONLY the refined instructions — no preamble, no explanation, no markdown fences"
                         )
 
                         user_prompt = (
-                            f"Agent name: {agent_name}\n"
-                            f"Agent description: {agent_description}"
+                            f"Agent: {agent_name} — {agent_description}"
                             f"{step_context_block}\n\n"
                             f"Current instructions:\n{current_instructions}\n\n"
-                            "Please refine these instructions to be more specific, structured, and effective."
+                            "Rewrite the instructions above to be concise, comprehensive, and no more than 6–7 lines."
                         )
 
                         try:
