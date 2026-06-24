@@ -783,7 +783,7 @@ class DocumentProcessor:
         if project_context.has_itsm_repo():
             parts.append("Project Type: itsm")
             parts.append(f"GitHub Repository: {project_context.github_url}")
-            branch = project_context.github_branch or "main"
+            branch = project_context.github_branch
             parts.append(f"GitHub Branch: {branch}")
             parts.append(
                 "NOTE: This is an ITSM engineering project and the GitHub "
@@ -800,22 +800,50 @@ class DocumentProcessor:
                 "The access token is held securely server-side and "
                 "forwarded to the orchestrator at execution time."
             )
-        # ── Generic repository fields (no type, or non-ITSM type) ─────────
-        # When a repository URL is pre-supplied but the project is not tagged
-        # as ITSM (empty type, or a type like 'reverse_eng'), still surface
-        # the repo coordinates so the LLM uses them directly instead of
-        # asking the user. The token stays secret (execution metadata only).
-        elif project_context.github_url:
-            branch = project_context.github_branch or "main"
-            parts.append(f"GitHub Repository: {project_context.github_url}")
-            parts.append(f"GitHub Branch: {branch}")
-            parts.append(
-                "NOTE: The GitHub repository URL and branch are pre-supplied "
-                "above. Do NOT ask the user for the repository URL or branch "
-                "— use the values above directly and proceed. The access "
-                "token (if any) is held securely server-side and never "
-                "appears in the chat; never ask the user for it."
-            )
+        # ── Generic / reverse_eng repository fields ───────────────────────
+        # When the project context carries a repo URL (type is empty or
+        # 'reverse_eng'), surface whatever is already known and instruct
+        # the LLM to ask the user for any of the three values that are
+        # still missing before proceeding.  All three fields share the
+        # same ask-if-missing behaviour for the reverse_eng flow.
+        elif project_context.github_url or (
+            (project_context.type or "").strip().lower() == "reverse_eng"
+        ):
+            branch = project_context.github_branch or ""
+            has_url = bool(project_context.github_url)
+            has_branch = bool(branch)
+            has_token = bool(project_context.github_token)
+
+            if has_url:
+                parts.append(f"GitHub Repository: {project_context.github_url}")
+            if has_branch:
+                parts.append(f"GitHub Branch: {branch}")
+
+            missing: list[str] = []
+            if not has_url:
+                missing.append("the GitHub repository URL")
+            if not has_branch:
+                missing.append("the branch name (default: main)")
+            if not has_token:
+                missing.append("a Personal Access Token (PAT) for the repository")
+
+            if missing:
+                missing_str = ", ".join(missing)
+                parts.append(
+                    f"NOTE: Before building the journey plan, ask the user "
+                    f"for the following missing information: {missing_str}. "
+                    "Collect ALL missing values in a single message before "
+                    "proceeding. Once all three values (repository URL, "
+                    "branch, and PAT token) are available — whether from "
+                    "the project context above or from the user's reply — "
+                    "use them directly and do not ask again."
+                )
+            else:
+                parts.append(
+                    "NOTE: The GitHub repository URL, branch, and PAT token "
+                    "are all pre-supplied above. Use them directly and do "
+                    "not ask the user for any repository credentials."
+                )
 
         # When client AND industry are already known, instruct the LLM to skip
         # context-gathering questions that duplicate this information.
