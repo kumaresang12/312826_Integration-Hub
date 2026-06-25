@@ -84,8 +84,12 @@ async def create_agent(
     """
     try:
         if manifest_type == ManifestType.MARKETPLACE:
-            # Transform marketplace manifest to IH format
-            agent_create = await transform_marketplace_manifest(body, tenant_id)
+            # Transform marketplace manifest to IH format. The caller token is
+            # used for the marketplace token exchange when fetching an
+            # authenticated agent card.
+            agent_create = await transform_marketplace_manifest(
+                body, tenant_id, token_claims.token_str
+            )
             agent_card_fetched = bool(agent_create.agent_card and agent_create.agent_card.get("name"))
         else:
             # Standard format — validate directly via Pydantic

@@ -295,6 +295,7 @@ async def execute_journey_stream(
         plan_dict=plan_dict,
         step_selection=step_selection,
         presigned_urls=presigned_urls,
+        caller_token=token_claims.token_str,
     )
 
     # Stream events via SSE polling with proper formatting

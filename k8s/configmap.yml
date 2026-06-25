@@ -70,6 +70,10 @@ data:
   TOKEN_EXCHANGE_AUDIENCES: "${TOKEN_EXCHANGE_AUDIENCES}"
   DECISION_API_URL: ""
 
+  # Marketplace secret API used for authenticated agent-card fetch
+  MARKETPLACE_API_URL: "${ENVIRONMENT_URL}/riai/marketplace-api/graphql/"
+  MARKETPLACE_TOKEN_EXCHANGE_AUDIENCE: "marketplace-backend-core"
+
   EXECUTOR_BACKEND: "temporal"
   EXECUTOR_ACTIVITY_RETRY_MAX_ATTEMPTS: "3"
   EXECUTOR_TEMPORAL_ADDRESS: "${TEMPORAL_ADDRESS}"
@@ -104,6 +108,8 @@ data:
   # LiteLLM — resolved from SSM at deploy time
   LITELLM_PROXY_URL: "${LITELLM_PROXY_URL}"
 
-
   # Redis — resolved from SSM /riai/redis/url at deploy time
   REDIS_URL: "${REDIS_URL}"
+
+  # Ephemeral caller-token store TTL (seconds) for marketplace OBO auth.
+  CALLER_TOKEN_TTL_SECONDS: "3600"
