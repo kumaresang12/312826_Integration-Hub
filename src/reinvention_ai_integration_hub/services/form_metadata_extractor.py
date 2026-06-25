@@ -704,11 +704,11 @@ class FormMetadataExtractor:
                 if not m:
                     continue
                 candidate = m.group(1)
-                if candidate.startswith(("j-", "wf-")):
+                if candidate.startswith(("wf-", "WF_")):
                     return candidate
 
-        # Strategy 2: Legacy pattern scan for wf- IDs in assistant text.
-        pattern = re.compile(r"`?(wf-[0-9a-f]{12})`?", re.IGNORECASE)
+        # Strategy 2: Legacy pattern scan for wf- / WF_ IDs in assistant text.
+        pattern = re.compile(r"`?(wf-[0-9a-f]{12}|WF_\d{6}_\d{2})`?", re.IGNORECASE)
         for msg in reversed(request.messages):
             _txt = (
                 msg.text_content

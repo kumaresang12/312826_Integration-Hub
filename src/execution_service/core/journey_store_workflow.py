@@ -58,7 +58,7 @@ _DEFAULT_IDLE_TTL_HOURS = int(os.getenv("JOURNEY_STORE_IDLE_TTL_HOURS", "168"))
 
 
 def _external_journey_id() -> str:
-    """Return public journey id (j-...) from internal workflow id."""
+    """Return public journey id (WF_...) from internal workflow id."""
     wf_id = workflow.info().workflow_id
     if wf_id.startswith("journey-"):
         parts = wf_id.split("-", 2)
