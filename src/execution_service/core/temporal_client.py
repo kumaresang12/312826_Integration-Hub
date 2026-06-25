@@ -8,6 +8,7 @@ Uses the ``execution`` namespace for clean isolation from JB planning workflows.
 
 import logging
 import os
+import random
 import uuid
 from datetime import timedelta
 from typing import Any
@@ -77,7 +78,7 @@ class ExecutionServiceTemporalClient(TemporalClientWrapper):
         Returns the journey_id.
         """
         client = self._get_client()
-        journey_id = journey_id or f"j-{uuid.uuid4().hex[:12]}"
+        journey_id = journey_id or f"WF_{random.randint(100000, 999999)}_{random.randint(10, 99)}"
         workflow_id = self._journey_workflow_id(tenant_id, journey_id)
         normalized_payload = self._normalize_journey_payload(payload)
 

@@ -154,7 +154,7 @@ def _state_dict_to_workflow(d: dict, journey_id: str | None = None) -> "Workflow
         state = WorkflowState.APPROVED
 
     wf_id = journey_id or d.get("journey_id", "")
-    # Strip Temporal workflow-ID prefix if present (e.g. "journey-tenant-j-abc" → "j-abc")
+    # Strip Temporal workflow-ID prefix if present (e.g. "journey-tenant-WF_123456_12" → "WF_123456_12")
     if wf_id and wf_id.startswith("journey-"):
         parts = wf_id.split("-", 2)
         wf_id = parts[2] if len(parts) == 3 else wf_id
@@ -326,7 +326,7 @@ def _format_workflow_context(ctx: dict, max_chars: int = 8000) -> str:
 # enterprise knowledge question (→ use enterprise memory as usual).
 
 _JOURNEY_ID_RE = re.compile(
-    r"\bj-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\b"
+    r"\bWF_\d{6}_\d{2}\b"
 )
 
 _WORKFLOW_QUESTION_KEYWORDS = {
@@ -431,7 +431,7 @@ class JourneyBuilderService:
         self._steps_completed_per_workflow: dict[str, int] = {}
         self._total_payload_steps_per_workflow: dict[str, int] = {}
         # NOTE: workflow_id resolution is now fully payload-driven — we scan
-        # the conversation for <!-- workflow_id: j-xxx --> markers.  No in-memory
+        # the conversation for <!-- workflow_id: WF_xxx --> markers.  No in-memory
         # dict is needed; if no marker is found → new journey.
 
         # journey_source ("Method1" or "LLM") is persisted in Temporal workflow
