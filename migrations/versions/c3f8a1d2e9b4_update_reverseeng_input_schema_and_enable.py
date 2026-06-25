@@ -44,7 +44,6 @@ _NEW_INPUT_SCHEMA: dict[str, Any] = {
             "branch": {
                 "type": "string",
                 "required": True,
-                "default": "main",
                 "description": "Branch to checkout for analysis",
             },
             "token": {
@@ -78,6 +77,11 @@ _NEW_INPUT_SCHEMA: dict[str, Any] = {
         "default": True,
         "description": "Whether to push generated documentation back to the repository",
     },
+    "output_docs_branch": {
+          "type": "string",
+          "required": True,
+          "description": "Branch where the generated documentation will be pushed . Must be a valid branch name."
+        }
 }
 
 # ---------------------------------------------------------------------------
