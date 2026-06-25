@@ -35,10 +35,18 @@ class SearchRequest(BaseModel):
 
     query: str = Field(..., min_length=1, description="The natural-language query.")
     query_type: str = Field(
-        default="GRAPH_COMPLETION",
+        default="AUTO",
         description=(
-            "Upstream cognee retrieval mode: GRAPH_COMPLETION (LLM answer over "
-            "the graph), CHUNKS (raw evidence), RAG_COMPLETION, INSIGHTS, etc."
+            "Retrieval mode. Defaults to AUTO — a profile-aware router (EM-side) "
+            "that inspects the collection's store-type composition (vector-only vs "
+            "vector+graph documents) and the query intent, then picks ONE cognee "
+            "built-in type: RAG_COMPLETION for factual/lookup queries (covers every "
+            "document) and GRAPH_COMPLETION for relational/multi-hop queries (graph "
+            "reasoning). This avoids FEELING_LUCKY's failure mode where a lookup "
+            "whose data lives only in a vector-only doc gets routed to the graph and "
+            "finds nothing. AUTO falls back to FEELING_LUCKY when it can't decide. "
+            "Override with FEELING_LUCKY, GRAPH_COMPLETION, RAG_COMPLETION, CHUNKS, "
+            "INSIGHTS, etc. to force a specific mode."
         ),
     )
     top_k: int = Field(
@@ -65,6 +73,17 @@ class SearchResponse(BaseModel):
     collection: str
     query: str
     query_type: str
+    resolved_query_type: str | None = Field(
+        default=None,
+        description=(
+            "When query_type=AUTO, the concrete cognee search type AUTO resolved "
+            "to (e.g. RAG_COMPLETION / GRAPH_COMPLETION / FEELING_LUCKY)."
+        ),
+    )
+    routing_reason: dict[str, Any] | None = Field(
+        default=None,
+        description="AUTO routing decision detail (composition + intent + reason).",
+    )
     app_id: str | None = None
     chunks: list[SearchChunk] = Field(default_factory=list)
 
@@ -93,28 +112,94 @@ async def search_collection(
     rec = await _require_by_id(collection_id)
     name = rec["name"]
 
-    try:
-        chunks = await get_upstream().search(
+    from ..config import settings as _s
+
+    is_auto = payload.query_type.strip().upper() == "AUTO"
+
+    # AUTO -> profile-aware resolution to a concrete cognee built-in search type.
+    effective_type = payload.query_type
+    routing_reason: dict[str, Any] | None = None
+    if is_auto:
+        if _s.auto_search_enabled:
+            from .. import retrieval
+
+            effective_type, routing_reason = await retrieval.resolve_auto_search_type(
+                name, payload.query
+            )
+            logger.info(
+                "[SEARCH][AUTO] collection=%s query=%r resolved=%s reason=%s",
+                name, (payload.query or "")[:120], effective_type, routing_reason,
+            )
+        else:
+            effective_type = _s.auto_search_fallback_type
+
+    async def _do_search(qtype: str) -> list[dict[str, Any]]:
+        return await get_upstream().search(
             dataset_name=name,
             query=payload.query,
-            query_type=payload.query_type,
+            query_type=qtype,
             top_k=payload.top_k,
             node_name=[payload.app_id] if payload.app_id else None,
         )
+
+    # FEELING_LUCKY can have cognee's selector pick a brittle retriever
+    # (e.g. NATURAL_LANGUAGE / CYPHER). Rather than ban those globally, we keep
+    # cognee's adaptive choice and, only if it ERRORS or returns NOTHING, re-run
+    # once with a robust retriever (GRAPH_COMPLETION by default).
+    is_lucky = str(effective_type).strip().upper() == "FEELING_LUCKY"
+    fb_type = _s.auto_search_lucky_fallback_type
+    can_fallback = is_lucky and _s.auto_search_lucky_fallback_enabled
+    fallback_applied: str | None = None
+
+    try:
+        chunks = await _do_search(effective_type)
     except UpstreamError as exc:
-        raise HTTPException(status_code=exc.status, detail=exc.detail) from exc
+        if can_fallback:
+            logger.warning(
+                "[SEARCH] FEELING_LUCKY errored (HTTP %s) for collection=%s — "
+                "falling back to %s", exc.status, name, fb_type,
+            )
+            try:
+                chunks = await _do_search(fb_type)
+            except UpstreamError as exc2:
+                raise HTTPException(status_code=exc2.status, detail=exc2.detail) from exc2
+            effective_type, fallback_applied = fb_type, "error"
+        else:
+            raise HTTPException(status_code=exc.status, detail=exc.detail) from exc
+
+    if not chunks and can_fallback and fallback_applied is None:
+        logger.info(
+            "[SEARCH] FEELING_LUCKY returned no results for collection=%s — "
+            "falling back to %s", name, fb_type,
+        )
+        try:
+            fb_chunks = await _do_search(fb_type)
+        except UpstreamError:
+            fb_chunks = []
+        if fb_chunks:
+            chunks, effective_type, fallback_applied = fb_chunks, fb_type, "empty"
+
+    if fallback_applied:
+        routing_reason = {**(routing_reason or {}), "lucky_fallback": fallback_applied,
+                          "lucky_fallback_to": fb_type}
 
     if not chunks:
         logger.info(
             "[SEARCH] empty/unrecognised result for collection=%s type=%s",
-            name, payload.query_type,
+            name, effective_type,
         )
+
+    # Surface the concrete type whenever AUTO ran OR a fallback changed it, so the
+    # UI can show "FEELING_LUCKY → GRAPH_COMPLETION".
+    resolved = effective_type if (is_auto or fallback_applied) else None
 
     return SearchResponse(
         id=collection_id,
         collection=name,
         query=payload.query,
         query_type=payload.query_type,
+        resolved_query_type=resolved,
+        routing_reason=routing_reason,
         app_id=payload.app_id,
         chunks=[SearchChunk(**c) for c in chunks],
     )

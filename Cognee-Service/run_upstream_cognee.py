@@ -901,6 +901,180 @@ def _apply_cohere_embedding_truncation_patch() -> None:
     )
 
 
+def _apply_embedding_concurrency_limit_patch() -> None:
+    """Serialize (or cap) concurrent embedding calls to the LiteLLM proxy.
+
+    Symptom this fixes
+    ------------------
+    During ``cognify`` the indexing stage fans out embedding work with
+    ``asyncio.Semaphore(4)`` (see cognee's
+    ``tasks/storage/index_data_points.py``), firing up to 4 simultaneous
+    ``litellm.aembedding`` HTTP calls at the shared proxy. Under that
+    parallelism the proxy intermittently stalls, and each in-flight call
+    is wrapped by cognee in a 30s ``asyncio.wait_for``; the stalled ones
+    blow the timeout and surface as::
+
+        EmbeddingException: Embedding request timed out.
+        Check EMBEDDING_ENDPOINT connectivity. (Status code: 422)
+
+    The ``422`` is just the default status on cognee's exception class —
+    not a real HTTP code. The true cause is the client-side
+    ``asyncio.TimeoutError`` from concurrent overload. Identical inputs
+    sent *sequentially* return in ~1-9s every time.
+
+    What this does
+    --------------
+    Wraps ``litellm.aembedding`` with a process-wide ``asyncio.Semaphore``
+    so at most ``EMBEDDING_MAX_CONCURRENCY`` (default 3) embedding calls hit
+    the proxy at once, regardless of how many tasks cognee schedules. This
+    caps load on the shared proxy while leaving cognee's own batching
+    untouched. Pair it with the request-timeout patch below: a bounded queue
+    drains in waves that finish inside the larger per-attempt timeout. Set to
+    1 to fully serialize (only safe with a generously raised timeout, since a
+    deep serialized queue can itself outlast the per-attempt timeout).
+
+    Must run AFTER the dimensions-strip and cohere-truncation patches so it
+    chains on top of them (its semaphore wraps the whole call).
+
+    Tuning / removal
+    ----------------
+    Raise throughput with ``EMBEDDING_MAX_CONCURRENCY=2`` once the proxy is
+    confirmed to tolerate it. Delete this function (and its ``main()`` call)
+    if the proxy is later sized to handle cognee's native fan-out.
+    """
+    import asyncio
+
+    try:
+        import litellm  # type: ignore
+    except ImportError:
+        print(
+            "[run_upstream_cognee] litellm not importable — skipping "
+            "embedding concurrency-limit patch",
+            file=sys.stderr,
+        )
+        return
+
+    if getattr(litellm.aembedding, "_concurrency_limit_patched", False):
+        return
+
+    try:
+        max_concurrency = int(os.getenv("EMBEDDING_MAX_CONCURRENCY", "3"))
+    except ValueError:
+        max_concurrency = 3
+    if max_concurrency < 1:
+        max_concurrency = 1
+
+    _original_aembedding = litellm.aembedding
+    # Lazily create the semaphore on first use so it binds to the running
+    # event loop (avoids "bound to a different loop" issues across loops).
+    _sem_holder: dict[str, "asyncio.Semaphore"] = {}
+
+    def _get_semaphore() -> "asyncio.Semaphore":
+        sem = _sem_holder.get("sem")
+        if sem is None:
+            sem = asyncio.Semaphore(max_concurrency)
+            _sem_holder["sem"] = sem
+        return sem
+
+    async def _patched_aembedding(*args: Any, **kwargs: Any) -> Any:
+        async with _get_semaphore():
+            return await _original_aembedding(*args, **kwargs)
+
+    _patched_aembedding._concurrency_limit_patched = True  # type: ignore[attr-defined]
+    # Preserve prior markers so re-running earlier patches stays a no-op.
+    _patched_aembedding._cohere_truncate_patched = getattr(  # type: ignore[attr-defined]
+        _original_aembedding, "_cohere_truncate_patched", False
+    )
+    _patched_aembedding._dim_strip_patched = getattr(  # type: ignore[attr-defined]
+        _original_aembedding, "_dim_strip_patched", False
+    )
+    _patched_aembedding.__wrapped__ = _original_aembedding  # type: ignore[attr-defined]
+
+    litellm.aembedding = _patched_aembedding
+    print(
+        f"[run_upstream_cognee] applied embedding concurrency-limit patch "
+        f"(max_concurrency={max_concurrency}) on litellm.aembedding"
+    )
+
+
+def _apply_embedding_request_timeout_patch() -> None:
+    """Raise cognee's hardcoded 30s per-attempt embedding timeout.
+
+    Symptom this fixes
+    ------------------
+    ``LiteLLMEmbeddingEngine.embed_text`` wraps every embedding call in::
+
+        await asyncio.wait_for(litellm.aembedding(**kwargs), timeout=30.0)
+
+    That 30s timer starts the instant the coroutine is created — *including*
+    any time it spends queued behind our concurrency semaphore or behind
+    cognee's own ``Semaphore(4)``. During ``cognify`` the indexer fans out
+    many embedding tasks at once; the ones waiting their turn burn their 30s
+    in the queue and fail with::
+
+        EmbeddingException: Embedding request timed out. (Status code: 422)
+
+    even though the endpoint is healthy (you can see successful upserts
+    interleaved with the timeouts). The ``422`` is just the default status on
+    cognee's exception class, not a real HTTP code.
+
+    What this does
+    --------------
+    Replaces the *module-local* ``asyncio`` reference inside
+    ``LiteLLMEmbeddingEngine`` with a thin proxy whose ``wait_for`` floors the
+    timeout to ``EMBEDDING_REQUEST_TIMEOUT`` (default 180s). Every other
+    ``asyncio`` attribute (gather, TimeoutError, sleep, ...) delegates to the
+    real module, and no other module's ``asyncio`` is touched.
+
+    Must run AFTER the concurrency-limit patch. Tune with
+    ``EMBEDDING_REQUEST_TIMEOUT``; remove this function once cognee exposes the
+    per-attempt timeout as configuration.
+    """
+    import asyncio
+
+    try:
+        from cognee.infrastructure.databases.vector.embeddings import (  # type: ignore
+            LiteLLMEmbeddingEngine as _engine_mod,
+        )
+    except Exception as exc:  # noqa: BLE001
+        print(
+            f"[run_upstream_cognee] could not import LiteLLMEmbeddingEngine — "
+            f"skipping embedding request-timeout patch ({exc})",
+            file=sys.stderr,
+        )
+        return
+
+    if getattr(_engine_mod, "_embed_timeout_patched", False):
+        return
+
+    try:
+        min_timeout = float(os.getenv("EMBEDDING_REQUEST_TIMEOUT", "180"))
+    except ValueError:
+        min_timeout = 180.0
+
+    _real_asyncio = asyncio
+    _orig_wait_for = asyncio.wait_for
+
+    class _AsyncioTimeoutProxy:
+        """Delegates to asyncio but floors embed_text's per-attempt timeout."""
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(_real_asyncio, name)
+
+        async def wait_for(self, aw: Any, timeout: Any = None) -> Any:
+            if timeout is not None and timeout < min_timeout:
+                timeout = min_timeout
+            return await _orig_wait_for(aw, timeout)
+
+    _engine_mod.asyncio = _AsyncioTimeoutProxy()  # type: ignore[attr-defined]
+    _engine_mod._embed_timeout_patched = True  # type: ignore[attr-defined]
+    print(
+        f"[run_upstream_cognee] applied embedding request-timeout patch "
+        f"(min per-attempt timeout={min_timeout:.0f}s) on "
+        f"LiteLLMEmbeddingEngine.embed_text"
+    )
+
+
 def _apply_uvicorn_lifespan_bypass_patch() -> None:
     """Bypass uvicorn's ASGI lifespan protocol — known broken on Py 3.14.
 
@@ -1258,6 +1432,45 @@ def _mount_code_wrapper_endpoints(app: Any) -> None:
         print(
             "[run_upstream_cognee] mounted chunk near-duplicate wrapper at "
             "/api/v1/chunks/duplicates (server-side cosine clustering over HTTP)",
+            flush=True,
+        )
+
+    # Document structure-aware routed cognify (per-document vector vs vector+graph).
+    # Independent mount so a failure here doesn't disable the other wrappers.
+    try:
+        from upstream_ext.cognify_router import router as _cognify_router
+    except Exception as exc:  # noqa: BLE001
+        print(
+            "[run_upstream_cognee] WARNING: could not mount routed-cognify wrapper "
+            f"endpoints ({type(exc).__name__}: {exc}). /api/v1/cognify/routed will "
+            "be unavailable; EM falls back to plain /api/v1/cognify.",
+            flush=True,
+        )
+    else:
+        app.include_router(_cognify_router)
+        print(
+            "[run_upstream_cognee] mounted routed-cognify wrapper at "
+            "/api/v1/cognify/routed (per-document vector vs vector+graph routing)",
+            flush=True,
+        )
+
+    # Dataset-level routing: sample a dataset's document text so EM can classify
+    # a subset and decide ONE store_type for the whole dataset. Independent mount.
+    try:
+        from upstream_ext.dataset_sample import router as _sample_router
+    except Exception as exc:  # noqa: BLE001
+        print(
+            "[run_upstream_cognee] WARNING: could not mount dataset-sample wrapper "
+            f"endpoints ({type(exc).__name__}: {exc}). /api/v1/datasets/sample_text "
+            "will be unavailable; EM dataset-mode cognify falls back to the default "
+            "store_type.",
+            flush=True,
+        )
+    else:
+        app.include_router(_sample_router)
+        print(
+            "[run_upstream_cognee] mounted dataset-sample wrapper at "
+            "/api/v1/datasets/sample_text (dataset-level store routing)",
             flush=True,
         )
 
@@ -1786,6 +1999,14 @@ def main() -> None:
     _apply_litellm_dimensions_patch()
     # Must run AFTER the dimensions-strip patch so it chains on top of it.
     _apply_cohere_embedding_truncation_patch()
+    # Cap simultaneous embedding HTTP calls to the shared LiteLLM proxy
+    # (EMBEDDING_MAX_CONCURRENCY, default 3) AND raise cognee's hardcoded 30s
+    # per-attempt timeout (EMBEDDING_REQUEST_TIMEOUT, default 180s). Together
+    # these stop the "Status code: 422" timeout floods during cognify: a
+    # bounded queue drains in waves that finish well inside the larger
+    # timeout. Both must run AFTER the dimensions/cohere patches above.
+    _apply_embedding_concurrency_limit_patch()
+    _apply_embedding_request_timeout_patch()
     # Route document formats (COGNEE_DOCLING_EXTENSIONS) through Docling;
     # all other file types keep cognee's native loader selection.
     _apply_docling_document_loader_patch()

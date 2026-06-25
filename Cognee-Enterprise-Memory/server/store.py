@@ -41,6 +41,27 @@ _pool: asyncpg.Pool | None = None
 _TABLE: str = '"em".em_collections'  # set in init_store()
 _JOBS_TABLE: str = '"em".em_repo_jobs'  # set in init_store()
 _FILES_TABLE: str = '"em".em_files'  # set in init_store()
+_PROFILES_TABLE: str = '"em".em_collection_profiles'  # set in init_store()
+
+# Valid per-document store types. ``vector`` embeds chunks only; ``vector_graph``
+# also builds the entity/relationship graph (see store-routing docs).
+STORE_TYPES = ("vector", "vector_graph")
+DEFAULT_STORE_TYPE = "vector_graph"
+# Sentinel store_type for files awaiting a deferred (dataset-mode) decision:
+# recorded at upload with NO per-file classification; overwritten for the whole
+# collection at cognify by the dataset-level majority vote. It is NOT a real
+# store type — composition/retrieval treat it as "unknown" until cognify runs.
+PENDING_STORE_TYPE = "pending"
+
+
+def normalize_store_type(value: str | None) -> str:
+    """Coerce an arbitrary string to a valid store type (default on miss)."""
+    v = (value or "").strip().lower()
+    if v in ("vector_graph", "graph", "both", "vector+graph", "vectorgraph"):
+        return "vector_graph"
+    if v in ("vector", "vector_only", "vectoronly"):
+        return "vector"
+    return DEFAULT_STORE_TYPE
 
 
 def _validate_ident(name: str) -> str:
@@ -89,6 +110,15 @@ CREATE INDEX IF NOT EXISTS em_repo_jobs_collection_idx
 -- Per-upload file records. Cognee does not attribute an app/NodeSet to its
 -- Data items, so we record (collection, app_id, filename) here at upload time
 -- to power the per-app file dashboard. ``app_id`` is NULL for untagged uploads.
+--
+-- Document structure-aware store routing (see docs/document_routing_store_types.md):
+-- each file also carries a ``store_type`` decided at upload by the classifier
+-- (``vector`` = embed only; ``vector_graph`` = embed + build the entity graph).
+-- ``docset_id`` is a stable per-document handle linking this row to its dataset
+-- and store_type; ``classify_source`` records which stage decided it
+-- (filetype|shape|ontology|ner|llm|default|manual), ``classify_confidence`` the
+-- 0..1 confidence, and ``classify_detail`` the per-stage signals (graph_value,
+-- predicate/class coverage, table_ratio, …) used to explain the decision.
 CREATE TABLE IF NOT EXISTS {schema}.em_files (
     id              BIGSERIAL PRIMARY KEY,
     collection_name TEXT NOT NULL,
@@ -102,6 +132,37 @@ CREATE INDEX IF NOT EXISTS em_files_collection_idx
     ON {schema}.em_files (collection_name);
 CREATE INDEX IF NOT EXISTS em_files_app_idx
     ON {schema}.em_files (collection_name, app_id);
+-- Online migrations for the store-routing columns (CREATE TABLE IF NOT EXISTS
+-- won't add columns to a pre-existing em_files table).
+ALTER TABLE {schema}.em_files ADD COLUMN IF NOT EXISTS docset_id           TEXT;
+ALTER TABLE {schema}.em_files ADD COLUMN IF NOT EXISTS store_type          TEXT NOT NULL DEFAULT 'vector_graph';
+ALTER TABLE {schema}.em_files ADD COLUMN IF NOT EXISTS classify_source     TEXT;
+ALTER TABLE {schema}.em_files ADD COLUMN IF NOT EXISTS classify_confidence DOUBLE PRECISION;
+-- ``classify_detail`` holds the per-stage routing signals (graph_value,
+-- predicate_coverage, table_ratio, shape_source, relations/entities, …) so the UI
+-- can explain WHY a document was routed the way it was.
+ALTER TABLE {schema}.em_files ADD COLUMN IF NOT EXISTS classify_detail     JSONB NOT NULL DEFAULT '{{}}'::jsonb;
+CREATE INDEX IF NOT EXISTS em_files_docset_idx
+    ON {schema}.em_files (collection_name, docset_id);
+
+-- Per-collection profile: ontology template (RDF/OWL/TTL) + routing policy.
+-- When an ontology template is attached, the classifier validates each document
+-- against it (conforms -> vector_graph, ontology-guided extraction) and the
+-- routed cognify passes the ontology to upstream cognee for graph docs.
+-- ``ontology_template`` holds the raw bytes; ``ontology_format`` is an rdflib
+-- parse format hint (xml|turtle|n3|...); ``default_store_type`` is the fallback
+-- when the classifier is inconclusive; ``classifier_config`` is a free-form
+-- JSONB blob for future tuning knobs.
+CREATE TABLE IF NOT EXISTS {schema}.em_collection_profiles (
+    collection_name    TEXT PRIMARY KEY,
+    ontology_template  BYTEA,
+    ontology_filename  TEXT,
+    ontology_format    TEXT,
+    default_store_type TEXT NOT NULL DEFAULT 'vector_graph',
+    classifier_config  JSONB NOT NULL DEFAULT '{{}}'::jsonb,
+    created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at         TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 
 -- Online migrations for em_repo_jobs tables created before these columns
 -- existed (CREATE TABLE IF NOT EXISTS won't add columns to an old table).
@@ -160,7 +221,7 @@ def _safe_dsn(dsn: str) -> str:
 
 async def init_store() -> None:
     """Create the asyncpg pool and ensure the schema. Idempotent."""
-    global _pool, _TABLE, _JOBS_TABLE, _FILES_TABLE
+    global _pool, _TABLE, _JOBS_TABLE, _FILES_TABLE, _PROFILES_TABLE
     if _pool is not None:
         return
     dsn = settings.local_db_dsn
@@ -168,6 +229,7 @@ async def init_store() -> None:
     _TABLE = f'"{schema}".em_collections'
     _JOBS_TABLE = f'"{schema}".em_repo_jobs'
     _FILES_TABLE = f'"{schema}".em_files'
+    _PROFILES_TABLE = f'"{schema}".em_collection_profiles'
     logger.info(
         "connecting local metadata store \u2014 %s schema=%s", _safe_dsn(dsn), schema
     )
@@ -328,8 +390,9 @@ async def update(name: str, patch: dict[str, Any]) -> dict[str, Any]:
 async def delete(name: str) -> bool:
     pool = _get_pool()
     async with pool.acquire() as conn:
-        # Drop the per-app file records alongside the collection row.
+        # Drop the per-app file records + collection profile alongside the row.
         await conn.execute(f"DELETE FROM {_FILES_TABLE} WHERE collection_name = $1", name)
+        await conn.execute(f"DELETE FROM {_PROFILES_TABLE} WHERE collection_name = $1", name)
         res = await conn.execute(f"DELETE FROM {_TABLE} WHERE name = $1", name)
     try:
         return int(res.split()[-1]) > 0
@@ -342,24 +405,56 @@ async def record_files(
     collection_name: str,
     app_id: str | None,
     files: list[tuple[str, int, str | None]],
+    routing: dict[str, dict[str, Any]] | None = None,
+    deferred: bool = False,
 ) -> None:
     """Insert one row per uploaded file (``(filename, size_bytes, content_type)``).
 
     ``app_id`` is the NodeSet tag for this batch (NULL/None when untagged).
+
+    ``routing`` optionally carries the store-routing decision per filename:
+    ``{filename: {"docset_id", "store_type", "classify_source",
+    "classify_confidence"}}``. Missing entries default to ``vector_graph`` so
+    behaviour is unchanged when routing is disabled.
+
+    ``deferred=True`` (dataset-mode upload): record files WITHOUT a per-file
+    decision — ``store_type`` is set to the ``pending`` sentinel and
+    ``classify_source='deferred'``. The dataset-level vote at cognify overwrites
+    every row via :func:`set_all_store_types`.
     """
     if not files:
         return
     pool = _get_pool()
-    rows = [
-        (collection_name, app_id, fn, ctype, int(size or 0))
-        for (fn, size, ctype) in files
-    ]
+    routing = routing or {}
+    rows = []
+    for (fn, size, ctype) in files:
+        info = routing.get(fn) or {}
+        if deferred:
+            store_type = PENDING_STORE_TYPE
+            classify_source = "deferred"
+        else:
+            store_type = normalize_store_type(info.get("store_type"))
+            classify_source = info.get("classify_source")
+        rows.append((
+            collection_name,
+            app_id,
+            fn,
+            ctype,
+            int(size or 0),
+            info.get("docset_id"),
+            store_type,
+            classify_source,
+            info.get("classify_confidence"),
+            json.dumps(info.get("classify_detail") or {}),
+        ))
     async with pool.acquire() as conn:
         await conn.executemany(
             f"""
             INSERT INTO {_FILES_TABLE}
-                (collection_name, app_id, filename, content_type, size_bytes)
-            VALUES ($1, $2, $3, $4, $5)
+                (collection_name, app_id, filename, content_type, size_bytes,
+                 docset_id, store_type, classify_source, classify_confidence,
+                 classify_detail)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb)
             """,
             rows,
         )
@@ -379,7 +474,9 @@ async def list_files(
         rows = await conn.fetch(
             f"""
             SELECT id, collection_name, app_id, filename, content_type,
-                   size_bytes, uploaded_at
+                   size_bytes, uploaded_at,
+                   docset_id, store_type, classify_source, classify_confidence,
+                   classify_detail
             FROM {_FILES_TABLE}
             WHERE {where}
             ORDER BY uploaded_at DESC, id DESC
@@ -390,8 +487,203 @@ async def list_files(
     for r in rows:
         d = dict(r)
         d["uploaded_at"] = _utc_iso(d.get("uploaded_at"))
+        detail = d.get("classify_detail")
+        if isinstance(detail, str):
+            try:
+                d["classify_detail"] = json.loads(detail)
+            except (ValueError, TypeError):
+                d["classify_detail"] = {}
+        elif detail is None:
+            d["classify_detail"] = {}
         out.append(d)
     return out
+
+
+async def get_file_store_types(collection_name: str) -> dict[str, str]:
+    """Return ``{filename: store_type}`` for a collection.
+
+    Used by the routed cognify to decide, per document, whether to build the
+    entity graph or only embed. The latest row wins when a filename was
+    re-uploaded.
+    """
+    pool = _get_pool()
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            f"""
+            SELECT DISTINCT ON (filename) filename, store_type
+            FROM {_FILES_TABLE}
+            WHERE collection_name = $1
+            ORDER BY filename, uploaded_at DESC, id DESC
+            """,
+            collection_name,
+        )
+    out: dict[str, str] = {}
+    for r in rows:
+        raw = r["store_type"]
+        # Preserve the ``pending`` sentinel (deferred dataset-mode files) so
+        # callers can tell "not yet decided" from a real store type; everything
+        # else is normalised to a valid store type.
+        out[r["filename"]] = (
+            PENDING_STORE_TYPE if raw == PENDING_STORE_TYPE
+            else normalize_store_type(raw)
+        )
+    return out
+
+
+async def set_file_store_type(
+    collection_name: str, filename: str, store_type: str
+) -> int:
+    """Manually override the store_type for a file (UI override). Returns rows hit."""
+    pool = _get_pool()
+    st = normalize_store_type(store_type)
+    async with pool.acquire() as conn:
+        res = await conn.execute(
+            f"""
+            UPDATE {_FILES_TABLE}
+            SET store_type = $3, classify_source = 'manual'
+            WHERE collection_name = $1 AND filename = $2
+            """,
+            collection_name, filename, st,
+        )
+    try:
+        return int(res.split()[-1])
+    except (ValueError, IndexError):
+        return 0
+
+
+async def set_all_store_types(collection_name: str, store_type: str) -> int:
+    """Stamp EVERY file in a collection with one store_type. Returns rows hit.
+
+    Used by dataset-mode cognify after the majority vote: all files (sampled or
+    not, including ``pending`` ones) get the single dataset decision so retrieval
+    sees a homogeneous collection. ``classify_source`` is set to ``dataset``.
+    """
+    pool = _get_pool()
+    st = normalize_store_type(store_type)
+    async with pool.acquire() as conn:
+        res = await conn.execute(
+            f"""
+            UPDATE {_FILES_TABLE}
+            SET store_type = $2, classify_source = 'dataset'
+            WHERE collection_name = $1
+            """,
+            collection_name, st,
+        )
+    try:
+        return int(res.split()[-1])
+    except (ValueError, IndexError):
+        return 0
+
+
+# ── Per-collection profile (ontology template + routing policy) ───────
+async def get_collection_profile(collection_name: str) -> dict[str, Any] | None:
+    """Return the collection profile row (without the ontology bytes) or None."""
+    pool = _get_pool()
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            f"""
+            SELECT collection_name, ontology_filename, ontology_format,
+                   default_store_type, classifier_config,
+                   (ontology_template IS NOT NULL) AS has_ontology,
+                   octet_length(ontology_template) AS ontology_size,
+                   created_at, updated_at
+            FROM {_PROFILES_TABLE}
+            WHERE collection_name = $1
+            """,
+            collection_name,
+        )
+    if row is None:
+        return None
+    d = dict(row)
+    cfg = d.get("classifier_config")
+    if isinstance(cfg, str):
+        try:
+            d["classifier_config"] = json.loads(cfg)
+        except ValueError:
+            d["classifier_config"] = {}
+    elif cfg is None:
+        d["classifier_config"] = {}
+    d["created_at"] = _utc_iso(d.get("created_at"))
+    d["updated_at"] = _utc_iso(d.get("updated_at"))
+    return d
+
+
+async def get_ontology_template(collection_name: str) -> tuple[bytes, str | None, str | None] | None:
+    """Return ``(bytes, filename, format)`` for the attached ontology, or None."""
+    pool = _get_pool()
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            f"""
+            SELECT ontology_template, ontology_filename, ontology_format
+            FROM {_PROFILES_TABLE}
+            WHERE collection_name = $1
+            """,
+            collection_name,
+        )
+    if row is None or row["ontology_template"] is None:
+        return None
+    return bytes(row["ontology_template"]), row["ontology_filename"], row["ontology_format"]
+
+
+async def upsert_collection_profile(
+    collection_name: str,
+    *,
+    default_store_type: str | None = None,
+    classifier_config: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Create/patch the routing policy fields of a collection profile."""
+    pool = _get_pool()
+    async with pool.acquire() as conn:
+        await conn.execute(
+            f"""
+            INSERT INTO {_PROFILES_TABLE} (collection_name) VALUES ($1)
+            ON CONFLICT (collection_name) DO NOTHING
+            """,
+            collection_name,
+        )
+        sets: list[str] = []
+        values: list[Any] = []
+        if default_store_type is not None:
+            sets.append(f"default_store_type = ${len(values) + 1}")
+            values.append(normalize_store_type(default_store_type))
+        if classifier_config is not None:
+            sets.append(f"classifier_config = ${len(values) + 1}::jsonb")
+            values.append(json.dumps(classifier_config))
+        if sets:
+            sets.append("updated_at = now()")
+            values.append(collection_name)
+            await conn.execute(
+                f"UPDATE {_PROFILES_TABLE} SET {', '.join(sets)} "
+                f"WHERE collection_name = ${len(values)}",
+                *values,
+            )
+    return (await get_collection_profile(collection_name)) or {}
+
+
+async def set_ontology_template(
+    collection_name: str,
+    data: bytes | None,
+    *,
+    filename: str | None = None,
+    fmt: str | None = None,
+) -> dict[str, Any]:
+    """Attach (or, with ``data=None``, clear) the ontology template for a collection."""
+    pool = _get_pool()
+    async with pool.acquire() as conn:
+        await conn.execute(
+            f"""
+            INSERT INTO {_PROFILES_TABLE}
+                (collection_name, ontology_template, ontology_filename, ontology_format)
+            VALUES ($1, $2, $3, $4)
+            ON CONFLICT (collection_name) DO UPDATE SET
+                ontology_template = EXCLUDED.ontology_template,
+                ontology_filename = EXCLUDED.ontology_filename,
+                ontology_format   = EXCLUDED.ontology_format,
+                updated_at        = now()
+            """,
+            collection_name, data, filename, fmt,
+        )
+    return (await get_collection_profile(collection_name)) or {}
 
 
 async def list_apps(collection_name: str) -> list[dict[str, Any]]:

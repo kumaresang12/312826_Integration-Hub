@@ -54,6 +54,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 from collections import defaultdict
 from contextlib import asynccontextmanager
 from textwrap import dedent
@@ -86,6 +87,37 @@ _PARTITION_ENABLED = os.getenv("GRAPH_DATASET_PARTITION", "").strip().lower() in
     "yes",
     "on",
 )
+
+
+# ── Memgraph regex compatibility ──────────────────────────────────────
+# cognee's NATURAL_LANGUAGE retriever (FEELING_LUCKY can pick it) asks an LLM to
+# write Cypher, and the LLM emits Neo4j-flavoured case-insensitive regex like
+#   n.name =~ '(?i).*CTO.*'
+# Memgraph's regex engine REJECTS the inline ``(?i)`` flag ("Invalid '(?...)'
+# zero-width assertion"), so the whole search fails. We rewrite the common form
+# to Memgraph-compatible Cypher by lowercasing BOTH sides:
+#   toLower(n.name) =~ '.*cto.*'
+# and strip any residual inline flags so a query never hard-fails on this.
+_CI_REGEX_CMP = re.compile(
+    r"(toLower\s*\([^)]*\)|[A-Za-z_][\w.]*)\s*=~\s*(['\"])\(\?i\)(.*?)\2",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def _memgraphify(query: str) -> str:
+    """Rewrite Neo4j-style ``=~ '(?i)…'`` regex into Memgraph-compatible Cypher."""
+    if not query or "(?i)" not in query:
+        return query
+
+    def _sub(m: "re.Match[str]") -> str:
+        operand, quote, pattern = m.group(1).strip(), m.group(2), m.group(3).lower()
+        left = operand if operand.lower().startswith("tolower") else f"toLower({operand})"
+        return f"{left} =~ {quote}{pattern}{quote}"
+
+    out = _CI_REGEX_CMP.sub(_sub, query)
+    # Defensive: drop any inline flags the rewrite above didn't cover so Memgraph
+    # never errors on them (case-insensitivity is already handled by toLower).
+    return out.replace("(?i)", "").replace("(?I)", "")
 
 
 def _escape_label(label: str) -> str:
@@ -187,9 +219,15 @@ class MemgraphAdapter(GraphDBInterface):
         query: str,
         params: Optional[Dict[str, Any]] = None,
     ) -> List[Dict[str, Any]]:
+        safe = _memgraphify(query)
+        if safe != query:
+            logger.info(
+                "[MEMGRAPH] rewrote Neo4j-style case-insensitive regex for "
+                "Memgraph compatibility"
+            )
         try:
             async with self.get_session() as session:
-                result = await session.run(query, parameters=params)
+                result = await session.run(safe, parameters=params)
                 return await result.data()
         except Neo4jError as error:
             logger.error("Memgraph query error: %s", error, exc_info=True)

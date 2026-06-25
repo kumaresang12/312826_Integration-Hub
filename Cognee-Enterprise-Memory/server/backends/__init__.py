@@ -99,6 +99,36 @@ class MemoryBackend(abc.ABC):
     async def cognify(self, dataset_name: str) -> dict[str, Any]:
         """Long-running. Build / refresh the knowledge graph."""
 
+    async def cognify_routed(
+        self,
+        dataset_name: str,
+        store_types: dict[str, str],
+        *,
+        default_store_type: str = "vector_graph",
+        ontology: tuple[bytes, str | None] | None = None,
+        custom_prompt: str | None = None,
+    ) -> dict[str, Any]:
+        """Document structure-aware cognify.
+
+        ``store_types`` maps ``filename -> 'vector' | 'vector_graph'``: ``vector``
+        documents are embedded only (graph extraction skipped); ``vector_graph``
+        documents run the full pipeline (optionally ontology-guided). Backends
+        without routing support fall back to the plain :meth:`cognify`.
+        """
+        return await self.cognify(dataset_name)
+
+    async def sample_dataset_texts(
+        self, dataset_name: str, k: int
+    ) -> list[tuple[str, bytes]]:
+        """Return raw bytes for a random sample of a dataset's documents.
+
+        Used by dataset-level store routing: EM classifies the returned sample
+        (``[(filename, content_bytes), ...]``) and majority-votes one store_type
+        for the whole dataset. Backends without sampling support return ``[]``
+        (the caller then falls back to the configured default store_type).
+        """
+        return []
+
     async def improve(self, dataset_name: str) -> dict[str, Any]:
         """Optional refinement pass. Backends without this concept
         return ``{'status': 'skipped'}``."""

@@ -1266,9 +1266,34 @@
             <div id="action-status" style="font-size: 12px; color: var(--muted);"></div>
           </div>
 
+          <div class="form-section" id="store-routing-section">
+            <h3>Document store routing</h3>
+            <div class="hint" style="margin-bottom:10px;">
+              Each document is classified at upload and routed to <b>vector</b> (embed only — tabular/records/CSV)
+              or <b>vector + graph</b> (embed + entity graph — prose). Attach an ontology template to guide graph
+              extraction for prose; override any file's store type below. Re-run cognify to apply changes.
+            </div>
+            <div class="form-row" style="align-items:flex-end; gap:12px; flex-wrap:wrap;">
+              <div class="sc-field" style="flex:0 0 200px;">
+                <label class="field-label">Default store type</label>
+                <select id="sr-default">
+                  <option value="vector_graph">vector + graph (prose)</option>
+                  <option value="vector">vector (tabular)</option>
+                </select>
+              </div>
+              <div class="sc-field" style="flex:1 1 240px;">
+                <label class="field-label">Ontology template (.owl/.rdf/.ttl/.n3)</label>
+                <input id="sr-ontology-file" type="file" accept=".owl,.rdf,.xml,.ttl,.n3,.nt" />
+              </div>
+              <button class="btn" id="sr-ontology-upload" type="button">Attach</button>
+              <button class="btn btn-ghost" id="sr-ontology-clear" type="button">Clear</button>
+            </div>
+            <div class="hint" id="sr-status" style="margin-top:8px;"></div>
+          </div>
+
           <div class="form-section" id="files-section">
             <h3>Uploaded files <span style="float:right; font-size: 11px; color: var(--muted); font-weight: normal;" id="files-count">0 files</span></h3>
-            <div class="hint" style="margin-bottom:10px;">Files recorded by Enterprise Memory at upload time, grouped by app tag. Filter by app to see what each application contributed.</div>
+            <div class="hint" style="margin-bottom:10px;">Files recorded by Enterprise Memory at upload time, grouped by app tag. The <b>Store</b> column shows each document's routing decision (hover for source); change it to override.</div>
             <div class="chip-row" id="files-app-chips" style="margin-bottom:10px;"></div>
             <div id="files-list"></div>
           </div>
@@ -1363,6 +1388,10 @@
           <div class="sc-field">
             <label>Query type</label>
             <select id="se-type">
+              <optgroup label="Auto (recommended)">
+                <option value="AUTO" selected>AUTO — profile-aware (picks RAG vs Graph by store types + intent)</option>
+                <option value="FEELING_LUCKY">FEELING_LUCKY — cognee LLM picks from query text only</option>
+              </optgroup>
               <optgroup label="Graph completion (LLM answer over graph)">
                 <option value="GRAPH_COMPLETION">GRAPH_COMPLETION</option>
                 <option value="GRAPH_COMPLETION_COT">GRAPH_COMPLETION_COT</option>
@@ -1384,7 +1413,6 @@
                 <option value="TEMPORAL">TEMPORAL — time-aware</option>
                 <option value="CYPHER">CYPHER — graph query</option>
                 <option value="NATURAL_LANGUAGE">NATURAL_LANGUAGE → Cypher</option>
-                <option value="FEELING_LUCKY">FEELING_LUCKY — auto-pick</option>
               </optgroup>
             </select>
           </div>
@@ -2421,9 +2449,7 @@ function selectCollection(id) {
     // Fetch latest stats so the user sees docs/chunks/entities without re-cognifying.
     api(`/api/v1/collections/${encodeURIComponent(c.id)}/cognify/status`)
       .then(s => {
-        const st = s.stats || {};
-        $("action-status").textContent =
-          `Knowledge graph ready — ${st.documents ?? 0} docs · ${st.chunks ?? 0} chunks · ${st.entities ?? 0} entities · ${st.edges ?? 0} edges.`;
+        $("action-status").textContent = cognifyResultMessage(s.stats || {}, 0).status;
       })
       .catch(() => { /* leave the generic message */ });
   } else if (c.cognify_status === "failed") {
@@ -2457,7 +2483,9 @@ $("f-upload").addEventListener("change", async (e) => {
     });
     const tag = r.app_id ? ` (app: ${r.app_id})` : "";
     toast(`Uploaded ${r.uploaded} file(s)${tag}`, "success");
-    $("action-status").textContent = `Uploaded ${r.uploaded} file(s)${tag}. Run Cognify to build the graph.`;
+    const summary = summarizeRouting(r.routing);
+    $("action-status").innerHTML =
+      `Uploaded ${r.uploaded} file(s)${tag}. ${summary} Run Cognify to build the graph.`;
     e.target.value = "";
     await Promise.all([loadCollections(), loadFiles(currentCollection.id)]);
   } catch (err) {
@@ -2468,6 +2496,53 @@ $("f-upload").addEventListener("change", async (e) => {
     busyOff();
   }
 });
+
+// Human-readable "why was this routed here" string from the classifier's
+// per-stage signals (graph_value, predicate/class coverage, table ratio, …).
+function routingWhy(source, detail) {
+  detail = detail || {};
+  const bits = [];
+  if (source) bits.push("decided by: " + source);
+  if (detail.graph_value != null) {
+    let g = `graph-value ${detail.graph_value}`;
+    if (detail.relations != null) g += ` (${detail.relations} relations, ${detail.entities ?? "?"} entities`
+      + (detail.provider ? `, ${detail.provider}` : "") + ")";
+    bits.push(g);
+  }
+  if (detail.predicate_coverage != null || detail.class_coverage != null) {
+    bits.push(`ontology: predicates ${pct(detail.predicate_coverage)}, classes ${pct(detail.class_coverage)}`);
+  }
+  if (detail.table_ratio != null) {
+    bits.push(`table-ratio ${detail.table_ratio}` + (detail.shape_source ? ` (${detail.shape_source})` : ""));
+  }
+  if (detail.ext) bits.push(`.${detail.ext}`);
+  if (detail.reason) bits.push(detail.reason);
+  if (detail.no_text) bits.push("no extractable text");
+  if (detail.ambiguous) bits.push("ambiguous");
+  return bits.join(" · ") || (source ? "decided by: " + source : "");
+}
+function pct(x) { return (x == null) ? "—" : Math.round(Number(x) * 100) + "%"; }
+
+// Build a short human summary of the per-file classification from the upload
+// response (e.g. "Classified: 2 vector+graph, 1 vector — charter.pdf→vector+graph (ner)").
+// Each file is hover-explained with routingWhy().
+function summarizeRouting(routing) {
+  if (!routing || typeof routing !== "object") return "";
+  const entries = Object.entries(routing);
+  if (!entries.length) return "";
+  let g = 0, v = 0;
+  const parts = entries.map(([fn, info]) => {
+    const st = (info && info.store_type) || "vector_graph";
+    if (st === "vector") v++; else g++;
+    const label = st === "vector" ? "vector" : "vector+graph";
+    const src = info && info.source ? info.source : "";
+    const conf = (info && info.confidence != null) ? ` ${Math.round(info.confidence * 100)}%` : "";
+    const srcTxt = src ? ` (${escapeHtml(src)}${conf})` : "";
+    const why = routingWhy(src, info && info.detail);
+    return `<span title="${escapeAttr(why)}" style="border-bottom:1px dotted var(--muted);cursor:help;">${escapeHtml(fn)}→${label}${srcTxt}</span>`;
+  });
+  return `Classified: ${g} vector+graph, ${v} vector — ${parts.join(", ")}.`;
+}
 
 // ── Per-app uploaded-files panel ──────────────────────────────────────
 // null = all apps; "" = untagged only; otherwise the selected app_id.
@@ -2485,6 +2560,89 @@ async function loadFiles(collectionId, appFilter) {
   } catch (err) {
     chipsEl.innerHTML = "";
     listEl.innerHTML = `<div class="files-empty">Could not load files: ${escapeHtml(err.message)}</div>`;
+  }
+  loadStoreRoutingProfile(collectionId);
+}
+
+// ── Document store-routing profile (default store type + ontology) ────
+function setStoreRoutingStatus(msg, kind) {
+  const el = $("sr-status");
+  if (!el) return;
+  const color = kind === "err" ? "var(--danger, #f0739a)" : kind === "ok" ? "var(--ok, #37d399)" : "var(--muted)";
+  el.style.color = color;
+  el.textContent = msg || "";
+}
+
+async function loadStoreRoutingProfile(collectionId) {
+  const sel = $("sr-default");
+  if (!sel) return;
+  wireStoreRoutingControls();
+  try {
+    const prof = await api(`/api/v1/collections/${encodeURIComponent(collectionId)}/profile`);
+    sel.value = prof.default_store_type || "vector_graph";
+    if (prof.ontology_attached) {
+      setStoreRoutingStatus(
+        `Ontology attached: ${prof.ontology_filename || "template"} (${prof.ontology_format || "?"}, ${prof.ontology_size || 0} bytes).`,
+        "ok",
+      );
+    } else {
+      setStoreRoutingStatus("No ontology template — generic structured/unstructured classification.", "");
+    }
+  } catch (e) {
+    setStoreRoutingStatus("", "");
+  }
+}
+
+function wireStoreRoutingControls() {
+  const selDefault = $("sr-default");
+  if (selDefault && !selDefault._wired) {
+    selDefault._wired = true;
+    selDefault.addEventListener("change", async () => {
+      if (!currentCollection) return;
+      try {
+        await api(`/api/v1/collections/${encodeURIComponent(currentCollection.id)}/profile`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ default_store_type: selDefault.value }),
+        });
+        setStoreRoutingStatus(`Default store type set to ${selDefault.value}.`, "ok");
+      } catch (e) {
+        setStoreRoutingStatus(`Could not set default: ${e.message || e}`, "err");
+      }
+    });
+  }
+  const up = $("sr-ontology-upload");
+  if (up && !up._wired) {
+    up._wired = true;
+    up.addEventListener("click", async () => {
+      if (!currentCollection) return;
+      const fileEl = $("sr-ontology-file");
+      const f = fileEl && fileEl.files && fileEl.files[0];
+      if (!f) { setStoreRoutingStatus("Choose an ontology file first.", "err"); return; }
+      const fd = new FormData();
+      fd.append("file", f, f.name);
+      try {
+        const prof = await api(`/api/v1/collections/${encodeURIComponent(currentCollection.id)}/ontology`, {
+          method: "POST", body: fd,
+        });
+        setStoreRoutingStatus(`Ontology attached: ${prof.ontology_filename} (${prof.ontology_format}). Re-run cognify to apply.`, "ok");
+      } catch (e) {
+        setStoreRoutingStatus(`Ontology upload failed: ${e.message || e}`, "err");
+      }
+    });
+  }
+  const clr = $("sr-ontology-clear");
+  if (clr && !clr._wired) {
+    clr._wired = true;
+    clr.addEventListener("click", async () => {
+      if (!currentCollection) return;
+      try {
+        await api(`/api/v1/collections/${encodeURIComponent(currentCollection.id)}/ontology`, { method: "DELETE" });
+        setStoreRoutingStatus("Ontology template removed.", "ok");
+      } catch (e) {
+        setStoreRoutingStatus(`Could not clear ontology: ${e.message || e}`, "err");
+      }
+    });
   }
 }
 
@@ -2528,14 +2686,47 @@ function renderFilesPanel(data) {
     <tr>
       <td class="fname">${escapeHtml(f.filename || "")}</td>
       <td>${appTagHtml(f.app_id)}</td>
+      <td>${storeTypeCell(f)}</td>
       <td>${fmtSize(f.size_bytes)}</td>
       <td>${escapeHtml((f.uploaded_at || "").replace("T", " ").replace("+00:00", " UTC"))}</td>
     </tr>`).join("");
   listEl.innerHTML = `
     <table class="files-table">
-      <thead><tr><th>File</th><th>App</th><th>Size</th><th>Uploaded</th></tr></thead>
+      <thead><tr><th>File</th><th>App</th><th>Store</th><th>Size</th><th>Uploaded</th></tr></thead>
       <tbody>${rows}</tbody>
     </table>`;
+  // Wire per-file store-type overrides (PATCH then refresh from server).
+  listEl.querySelectorAll("select.store-type-sel").forEach(sel => {
+    sel.addEventListener("change", async () => {
+      const filename = sel.getAttribute("data-file");
+      try {
+        await api(`/api/v1/collections/${encodeURIComponent(currentCollection.id)}/files/store-type`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ filename, store_type: sel.value }),
+        });
+        setStoreRoutingStatus(`Set ${filename} → ${sel.value}. Re-run cognify to apply.`, "ok");
+        if (currentCollection) loadFiles(currentCollection.id);
+      } catch (e) {
+        setStoreRoutingStatus(`Override failed: ${e.message || e}`, "err");
+      }
+    });
+  });
+}
+
+// Store-type badge + inline override dropdown + classification source for a row.
+function storeTypeCell(f) {
+  const st = (f.store_type || "vector_graph");
+  const src = f.classify_source || "";
+  const conf = (f.classify_confidence != null) ? ` ${Math.round(f.classify_confidence * 100)}%` : "";
+  const why = routingWhy(src, f.classify_detail);
+  const srcLabel = src
+    ? `<span class="store-src" title="${escapeAttr(why)}" style="font-size:10px; color:var(--muted); margin-left:6px; border-bottom:1px dotted var(--muted); cursor:help;">${escapeHtml(src)}${conf}</span>`
+    : "";
+  return `<select class="store-type-sel" data-file="${escapeAttr(f.filename || "")}">
+      <option value="vector_graph" ${st === "vector_graph" ? "selected" : ""}>vector + graph</option>
+      <option value="vector" ${st === "vector" ? "selected" : ""}>vector</option>
+    </select>${srcLabel}`;
 }
 
 function fmtSize(bytes) {
@@ -2564,6 +2755,40 @@ $("btn-cognify").addEventListener("click", async () => {
   }
 });
 
+// Build a store-type-aware completion message. Vector-only collections have an
+// intentionally empty knowledge graph, so "0 entities/edges" would be misleading.
+function cognifyResultMessage(stats, elapsed) {
+  const s = stats || {};
+  const mode = s.store_mode || "none";
+  const vec = s.vector_documents ?? 0;
+  const el = elapsed ? ` (${elapsed}s)` : "";
+  // Dataset-level routing applied one store type to the whole dataset (chosen by
+  // a sampled majority vote); see the server [COGNIFY-DATASET] log for counts.
+  const dsNote = s.routing_granularity === "dataset"
+    ? " Dataset-level routing: one store type chosen for the whole dataset from a sampled majority vote."
+    : "";
+  const graphSummary = `${s.documents ?? 0} docs · ${s.chunks ?? 0} chunks · ${s.entities ?? 0} entities · ${s.edges ?? 0} edges`;
+  if (mode === "vector") {
+    const n = vec || (s.documents ?? 0);
+    const t = `Vectorized ${n} vector-only document(s)`;
+    return {
+      toast: `Vectorization complete — ${t}`,
+      status: `Vector store ready${el} — ${t}. Knowledge graph not applicable (vector-only documents): facts are retrievable via vector / RAG search.${dsNote}`,
+    };
+  }
+  if (mode === "mixed") {
+    return {
+      toast: `Cognify complete — ${graphSummary}`,
+      status: `Ready${el} — graph: ${graphSummary}; plus ${vec} vector-only document(s) embedded (not in graph). Open the Knowledge Graph tab to visualise.${dsNote}`,
+    };
+  }
+  // vector_graph or none -> standard graph summary
+  return {
+    toast: `Cognify complete — ${graphSummary}`,
+    status: `Knowledge graph ready${el} — ${graphSummary}. Open the Knowledge Graph tab to visualise.${dsNote}`,
+  };
+}
+
 async function pollCognify(id) {
   const url = `/api/v1/collections/${encodeURIComponent(id)}/cognify/status`;
   const started = Date.now();
@@ -2583,9 +2808,9 @@ async function pollCognify(id) {
     }
     if (s.status === "succeeded") {
       const stats = s.stats || {};
-      const summary = `${stats.documents ?? 0} docs · ${stats.chunks ?? 0} chunks · ${stats.entities ?? 0} entities · ${stats.edges ?? 0} edges`;
-      toast(`Cognify complete — ${summary}`, "success");
-      $("action-status").textContent = `Knowledge graph ready (${elapsed}s) — ${summary}. Open the Knowledge Graph tab to visualise.`;
+      const msg = cognifyResultMessage(stats, elapsed);
+      toast(msg.toast, "success");
+      $("action-status").textContent = msg.status;
       await loadCollections();
     } else {
       toast("Cognify failed: " + (s.error || "unknown"), "error");
@@ -3356,17 +3581,38 @@ async function runSearch() {
   }
 }
 
+function modeLabelHtml(data) {
+  // Show "AUTO → RESOLVED" with the routing reason as a tooltip when AUTO ran.
+  const qt = data.query_type || "";
+  const resolved = data.resolved_query_type;
+  if (qt.toUpperCase() === "AUTO" && resolved) {
+    let tip = "profile-aware routing";
+    const r = data.routing_reason || {};
+    if (r.reason) {
+      const bits = [`reason=${r.reason}`];
+      if (r.kind) bits.push(`query=${r.kind}${r.kind_source ? " (" + r.kind_source + ")" : ""}`);
+      if (typeof r.has_graph === "boolean") bits.push(`graph=${r.has_graph}`);
+      if (typeof r.has_vector === "boolean") bits.push(`vector=${r.has_vector}`);
+      tip = bits.join(" · ");
+    }
+    return `<span title="${escapeAttr(tip)}">mode: <b style="color:var(--text);">AUTO → ${escapeHtml(resolved)}</b></span>`;
+  }
+  return `<span>mode: <b style="color:var(--text);">${escapeHtml(qt)}</b></span>`;
+}
+
 function renderSearchResults(data, ms) {
   const results = $("se-results");
   const chunks = data.chunks || [];
   if (!chunks.length) {
-    results.innerHTML = `<div class="empty-state"><h2>No results</h2><p>Upstream returned nothing for this query/mode. Try a different retrieval mode or make sure the collection has been cognified.</p></div>`;
+    const resolvedNote = (data.query_type || "").toUpperCase() === "AUTO" && data.resolved_query_type
+      ? ` AUTO resolved to <b>${escapeHtml(data.resolved_query_type)}</b>.` : "";
+    results.innerHTML = `<div class="empty-state"><h2>No results</h2><p>Upstream returned nothing for this query/mode.${resolvedNote} Try a different retrieval mode or make sure the collection has been cognified.</p></div>`;
     return;
   }
   const head = `<div class="se-summary">
     <span><b style="color:var(--text);">${chunks.length}</b> result${chunks.length !== 1 ? "s" : ""}</span>
     <span>collection: <b style="color:var(--text);">${escapeHtml(data.collection || "")}</b></span>
-    <span>mode: <b style="color:var(--text);">${escapeHtml(data.query_type || "")}</b></span>
+    ${modeLabelHtml(data)}
     <span>app: ${data.app_id ? appTagHtml(data.app_id) : '<span class="app-tag app-none">all apps</span>'}</span>
     <span>${Math.round(ms)} ms</span>
   </div>`;

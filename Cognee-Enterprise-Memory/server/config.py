@@ -116,12 +116,27 @@ class Settings:
     upstream_code_fix_plan_path: str = os.getenv(
         "COGNEE_UPSTREAM_CODE_FIX_PLAN_PATH", "/api/v1/code/fix-plan"
     )
+    # Document structure-aware routed cognify wrapper (mounted upstream by
+    # run_upstream_cognee.py). Runs a per-document task list: ``vector`` docs
+    # skip graph extraction (embed only); ``vector_graph`` docs run the full
+    # pipeline (optionally ontology-guided). Absent on older upstreams, in which
+    # case EM falls back to the plain /api/v1/cognify path.
+    upstream_cognify_routed_path: str = os.getenv(
+        "COGNEE_UPSTREAM_COGNIFY_ROUTED_PATH", "/api/v1/cognify/routed"
+    )
     # SDK-free semantic near-duplicate endpoint: the upstream wrapper embeds +
     # clusters a dataset's chunks server-side and returns only the clusters (no
     # embeddings on the wire). Mounted upstream by run_upstream_cognee.py;
     # absent on older upstreams (detector degrades to a no-op).
     upstream_chunks_duplicates_path: str = os.getenv(
         "COGNEE_UPSTREAM_CHUNKS_DUPLICATES_PATH", "/api/v1/chunks/duplicates"
+    )
+    # Dataset-level routing: sample a dataset's document text so EM can classify a
+    # subset and decide ONE store_type for the whole dataset. Mounted upstream by
+    # run_upstream_cognee.py; absent on older upstreams (dataset-mode cognify then
+    # falls back to the default store_type).
+    upstream_dataset_sample_path: str = os.getenv(
+        "COGNEE_UPSTREAM_DATASET_SAMPLE_PATH", "/api/v1/datasets/sample_text"
     )
 
     # Upstream multipart / payload field names
@@ -182,6 +197,236 @@ class Settings:
     code_write_batch_size: int = _int("EM_CODE_WRITE_BATCH_SIZE", 500)
     code_clone_root: str = os.getenv("EM_CODE_CLONE_ROOT", "")
     code_github_token: str = os.getenv("EM_CODE_GITHUB_TOKEN", "")
+
+    # ── Document structure-aware routing — MASTER feature flag ───────────
+    # Single switch for the whole feature set: per-document classification on
+    # ADD, the routed/custom cognify pipeline (vector vs vector+graph), and the
+    # AUTO search router. When OFF, EM behaves like the legacy build end-to-end:
+    #   * add     -> no classification (every file defaults to vector_graph)
+    #   * cognify -> plain /cognify (everything embedded + graphed)
+    #   * search  -> no AUTO routing (uses the fallback search type)
+    # ...regardless of the granular flags below. When ON, the granular flags
+    # apply, so individual stages can still be toggled independently.
+    feature_doc_routing_enabled: bool = (
+        os.getenv("EM_FEATURE_DOC_ROUTING", "true").lower() == "true"
+    )
+
+    # ── Document structure-aware store routing (server/ingest/) ──────
+    # At upload, classify each document and route it to ``vector`` (embed only,
+    # for tabular/record/CSV/structured data) or ``vector_graph`` (embed + build
+    # the entity graph, for entity-rich prose). The decision is stored per file
+    # and applied by the routed cognify. See docs/document_routing_store_types.md.
+    # Disable to keep the legacy behaviour (everything -> vector_graph via the
+    # plain /cognify path). Gated by the master feature flag above.
+    store_routing_enabled: bool = (
+        feature_doc_routing_enabled
+        and os.getenv("EM_STORE_ROUTING_ENABLED", "true").lower() == "true"
+    )
+    # Fallback when the classifier is inconclusive and no collection default is set.
+    store_routing_default: str = os.getenv(
+        "EM_STORE_ROUTING_DEFAULT", "vector_graph"
+    ).strip().lower()
+    # ── Routing granularity: per-document vs per-dataset ─────────────────
+    # ``document`` (default): classify every file at upload and route each one
+    # independently (vector vs vector_graph). ``dataset``: skip per-file
+    # classification at upload; at COGNIFY, pull a SAMPLE of the dataset's
+    # documents back from upstream, classify the sample, take a majority vote,
+    # and apply ONE store_type to the whole dataset (homogeneous collection).
+    # See docs/document_routing_store_types.md.
+    store_routing_granularity: str = os.getenv(
+        "EM_STORE_ROUTING_GRANULARITY", "document"
+    ).strip().lower()
+    # Dataset-mode sampling size: how many documents to classify to decide the
+    # whole dataset. k = clamp(round(fraction * n_files), sample_min, sample_max),
+    # then capped at n_files.
+    store_routing_sample_fraction: float = _float(
+        "EM_STORE_ROUTING_SAMPLE_FRACTION", 0.3
+    )
+    store_routing_sample_min: int = _int("EM_STORE_ROUTING_SAMPLE_MIN", 3)
+    store_routing_sample_max: int = _int("EM_STORE_ROUTING_SAMPLE_MAX", 25)
+    # Fraction of the SAMPLE that must classify as vector_graph (prose) for the
+    # whole dataset to be vector_graph; otherwise vector. 0.5 = simple majority.
+    # Raise toward 1.0 to bias toward vector (cheaper — needs a strong prose
+    # majority to build a graph); lower toward 0 to bias toward graph (safer
+    # recall — a prose minority pulls the whole dataset into the graph).
+    store_routing_dataset_graph_min_fraction: float = _float(
+        "EM_STORE_ROUTING_DATASET_GRAPH_MIN_FRACTION", 0.5
+    )
+    # File extensions (no dot) that are unambiguously tabular/structured and go
+    # straight to ``vector`` without deeper inspection.
+    store_routing_tabular_extensions: tuple[str, ...] = _csv(
+        "EM_STORE_ROUTING_TABULAR_EXTENSIONS",
+        ("csv", "tsv", "xlsx", "xls", "parquet", "json", "jsonl", "ndjson"),
+    )
+    # Extensions (no dot) treated as candidate prose -> inspected by the
+    # heuristic (and LLM) stages to decide vector vs vector_graph.
+    store_routing_prose_extensions: tuple[str, ...] = _csv(
+        "EM_STORE_ROUTING_PROSE_EXTENSIONS",
+        ("pdf", "docx", "doc", "txt", "md", "markdown", "html", "htm", "rtf", "rst"),
+    )
+    # Heuristic table-area thresholds (fraction of partitioned elements that are
+    # tables). At/above ``high`` -> vector; at/below ``low`` -> vector_graph; the
+    # band between is "ambiguous" and handed to the LLM stage (when enabled).
+    store_routing_table_ratio_high: float = _float("EM_STORE_ROUTING_TABLE_RATIO_HIGH", 0.6)
+    store_routing_table_ratio_low: float = _float("EM_STORE_ROUTING_TABLE_RATIO_LOW", 0.2)
+    # Use the LLM zero-shot classifier for ambiguous docs (hybrid mode). When
+    # false (or the endpoint below is unset), ambiguous docs fall back to the
+    # collection/global default. EM is SDK-free, so the LLM stage calls an
+    # OpenAI-compatible chat endpoint (e.g. the LiteLLM proxy already in the
+    # stack) over httpx; leave the URL empty to disable.
+    store_routing_llm_enabled: bool = (
+        os.getenv("EM_STORE_ROUTING_LLM_ENABLED", "true").lower() == "true"
+    )
+    # URL/key fall back to the shared LiteLLM proxy vars (LITELLM_URL /
+    # LITELLM_API_KEY) so the LLM stage works with the keys already in the
+    # environment without re-entering them.
+    store_routing_llm_url: str = (
+        os.getenv("EM_STORE_ROUTING_LLM_URL") or os.getenv("LITELLM_URL", "")
+    ).rstrip("/")
+    # Default to the Sonnet 4.5 alias on the LiteLLM proxy. NOTE: when calling the
+    # proxy's OpenAI-compatible /chat/completions directly, use the bare alias
+    # (NO 'openai/' prefix — that prefix is only for the litellm SDK's router).
+    store_routing_llm_model: str = os.getenv(
+        "EM_STORE_ROUTING_LLM_MODEL", "bedrock-claude-sonnet-4-5"
+    )
+    store_routing_llm_key: str = (
+        os.getenv("EM_STORE_ROUTING_LLM_KEY") or os.getenv("LITELLM_API_KEY", "")
+    )
+    store_routing_llm_timeout: int = _int("EM_STORE_ROUTING_LLM_TIMEOUT", 30)
+    # Max characters of a document sampled for heuristic/LLM classification.
+    store_routing_sample_chars: int = _int("EM_STORE_ROUTING_SAMPLE_CHARS", 8000)
+    # Ontology coverage (weighted fraction of ontology terms found in the
+    # document) at/above which the doc "conforms" -> vector_graph (ontology-guided).
+    store_routing_ontology_min_coverage: float = _float(
+        "EM_STORE_ROUTING_ONTOLOGY_MIN_COVERAGE", 0.15
+    )
+    # Ontology scoring weights relationship predicates (owl:ObjectProperty) far
+    # above class nouns: a TABLE matches the class nouns (Employee, Department)
+    # but rarely expresses the PREDICATES in sentences (reportsTo, partOf) — only
+    # prose does. score = w*predicate_coverage + (1-w)*class_coverage.
+    store_routing_ontology_predicate_weight: float = _float(
+        "EM_STORE_ROUTING_ONTOLOGY_PREDICATE_WEIGHT", 0.7
+    )
+
+    # ── Shape stage: Docling layout analysis (PDF/DOCX/PPTX) ──────────────
+    # When enabled and docling is installed, the shape (table-vs-narrative) ratio
+    # for complex binary docs is computed from docling's element labels instead of
+    # the cheap regex (which can't see tables inside a PDF). Degrades to the regex
+    # heuristic when docling is absent or conversion fails.
+    store_routing_docling_enabled: bool = (
+        os.getenv("EM_STORE_ROUTING_DOCLING_ENABLED", "true").lower() == "true"
+    )
+    store_routing_docling_extensions: tuple[str, ...] = _csv(
+        "EM_STORE_ROUTING_DOCLING_EXTENSIONS", ("pdf", "docx", "doc", "pptx", "ppt")
+    )
+
+    # ── Graph-value stage: entity/relationship density (NER) ─────────────
+    # For prose/ambiguous docs, measure how entity/relationship-rich the text is —
+    # the real signal for "will a knowledge graph add value". High -> vector_graph,
+    # low -> vector, middle band -> LLM. Degrades to the LLM stage when the chosen
+    # NER provider isn't installed.
+    store_routing_ner_enabled: bool = (
+        os.getenv("EM_STORE_ROUTING_NER_ENABLED", "true").lower() == "true"
+    )
+    # spacy | gliner | auto (auto tries spaCy then GLiNER). spaCy is the default:
+    # it yields subject-verb-object relations (a true relationship signal); GLiNER
+    # is zero-shot NER (entities only, relations approximated).
+    store_routing_ner_provider: str = os.getenv(
+        "EM_STORE_ROUTING_NER_PROVIDER", "spacy"
+    ).strip().lower()
+    store_routing_spacy_model: str = os.getenv(
+        "EM_STORE_ROUTING_SPACY_MODEL", "en_core_web_sm"
+    )
+    store_routing_gliner_model: str = os.getenv(
+        "EM_STORE_ROUTING_GLINER_MODEL", "urchade/gliner_mediumv2.1"
+    )
+    store_routing_gliner_labels: tuple[str, ...] = _csv(
+        "EM_STORE_ROUTING_GLINER_LABELS",
+        (
+            "person", "organization", "location", "date", "product", "event",
+            "role", "department", "project", "system", "technology",
+        ),
+    )
+    # Graph-value thresholds on the unified [0,1] axis (1 = relationship-rich prose,
+    # 0 = pure table). At/above high -> vector_graph; at/below low -> vector; the
+    # band between is handed to the LLM stage.
+    store_routing_graph_value_high: float = _float(
+        "EM_STORE_ROUTING_GRAPH_VALUE_HIGH", 0.5
+    )
+    store_routing_graph_value_low: float = _float(
+        "EM_STORE_ROUTING_GRAPH_VALUE_LOW", 0.2
+    )
+    # Weight of RELATIONS vs entities in the density score (relations justify a
+    # graph, so they dominate). score = w*rel_ratio + (1-w)*entity_ratio.
+    store_routing_relation_weight: float = _float(
+        "EM_STORE_ROUTING_RELATION_WEIGHT", 0.7
+    )
+
+    # ── AUTO retrieval router (server/retrieval.py) ──────────────────
+    # AUTO inspects the collection's store-type composition (vector vs
+    # vector_graph documents) and the query intent, then picks ONE cognee
+    # built-in search type — never a custom retriever. This avoids the
+    # FEELING_LUCKY failure mode where a relational guess routes a vector-only
+    # (e.g. CSV) lookup to GRAPH_COMPLETION, which has no data for it.
+    #   * pure-vector collection      -> RAG_COMPLETION (graph would be empty)
+    #   * pure-graph collection       -> GRAPH_COMPLETION
+    #   * mixed collection            -> relational query -> GRAPH_COMPLETION;
+    #                                    factual/lookup query -> RAG_COMPLETION
+    #                                    (biased to RAG: it covers EVERY document
+    #                                    because all chunks are embedded)
+    # Falls back to FEELING_LUCKY when resolution can't be completed.
+    auto_search_enabled: bool = (
+        feature_doc_routing_enabled
+        and os.getenv("EM_AUTO_SEARCH_ENABLED", "true").lower() == "true"
+    )
+    # Search type AUTO maps to for STRUCTURED/tabular queries (records, numbers,
+    # salaries, counts, comparisons) — vector covers every document.
+    auto_search_vector_type: str = os.getenv(
+        "EM_AUTO_SEARCH_VECTOR_TYPE", "RAG_COMPLETION"
+    ).strip().upper()
+    # Search type AUTO maps to for a homogeneous PURE-GRAPH collection (every doc
+    # is vector_graph). Defaults to FEELING_LUCKY so cognee's own router adapts per
+    # query (RAG vs graph). If that FEELING_LUCKY search errors or returns nothing
+    # (e.g. its SearchTypeSelector picked NATURAL_LANGUAGE), the search layer
+    # automatically RE-RUNS with auto_search_lucky_fallback_type — see below — so
+    # we keep cognee's adaptivity without globally banning any search type.
+    auto_search_graph_type: str = os.getenv(
+        "EM_AUTO_SEARCH_GRAPH_TYPE", "FEELING_LUCKY"
+    ).strip().upper()
+    # Search type AUTO maps to for a graph-target / entity-relationship query in a
+    # MIXED collection. FEELING_LUCKY (same adapt-then-fallback behaviour).
+    auto_search_mixed_graph_type: str = os.getenv(
+        "EM_AUTO_SEARCH_MIXED_GRAPH_TYPE", "FEELING_LUCKY"
+    ).strip().upper()
+    # Runtime safety net: when a FEELING_LUCKY search (whether AUTO-resolved or
+    # picked manually) ERRORS or returns NO results, transparently re-run the query
+    # once with this robust retriever instead. Keeps cognee's per-query routing as
+    # the primary path while guaranteeing graph collections still answer.
+    auto_search_lucky_fallback_enabled: bool = (
+        feature_doc_routing_enabled
+        and os.getenv("EM_AUTO_SEARCH_LUCKY_FALLBACK_ENABLED", "true").lower() == "true"
+    )
+    auto_search_lucky_fallback_type: str = os.getenv(
+        "EM_AUTO_SEARCH_LUCKY_FALLBACK_TYPE", "GRAPH_COMPLETION"
+    ).strip().upper()
+    # Document-identification probe (mixed collections only): run a cheap CHUNKS
+    # vector search, find which document(s) the query is most relevant to, read
+    # their store_type, and route on THAT (vector doc -> RAG; vector_graph doc ->
+    # mixed_graph_type). Falls back to the structured/unstructured query
+    # classifier when chunk->document mapping isn't available.
+    auto_search_probe_enabled: bool = (
+        os.getenv("EM_AUTO_SEARCH_PROBE_ENABLED", "true").lower() == "true"
+    )
+    auto_search_probe_top_k: int = _int("EM_AUTO_SEARCH_PROBE_TOP_K", 5)
+    # Type used when AUTO can't determine composition/intent (e.g. classifier down).
+    auto_search_fallback_type: str = os.getenv(
+        "EM_AUTO_SEARCH_FALLBACK_TYPE", "FEELING_LUCKY"
+    ).strip().upper()
+    # Use the LLM (Sonnet via LiteLLM, reusing the store-routing creds) to classify
+    # query intent for the ambiguous mixed case. Off -> heuristic keywords only.
+    auto_search_llm_enabled: bool = (
+        os.getenv("EM_AUTO_SEARCH_LLM_ENABLED", "true").lower() == "true"
+    )
 
     # ── Per-collection metrics (server/routers/metrics.py) ───────────
     # All metrics are derived on-read from data we already have (the

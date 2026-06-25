@@ -14,6 +14,8 @@ from typing import Any, Literal
 from fastapi import APIRouter, BackgroundTasks, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field, field_validator
 
+STORE_TYPE_VALUES = ("vector", "vector_graph")
+
 from .. import metrics as M
 from .. import store
 from ..config import settings
@@ -104,24 +106,59 @@ async def _require_by_id(collection_id: str) -> dict[str, Any]:
     return rec
 
 
+async def _store_composition(collection_name: str) -> dict[str, Any]:
+    """Per-collection store-type breakdown from ``em_files``.
+
+    Returns ``{vector_documents, graph_documents, store_mode}`` where
+    ``store_mode`` is one of ``vector`` (all docs embed-only), ``vector_graph``
+    (all docs build the graph), ``mixed``, or ``none`` (no routing metadata).
+    Used so the UI can explain why a vector-only collection has an empty graph.
+    """
+    try:
+        st = await store.get_file_store_types(collection_name)
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("composition: store_type lookup failed for %s: %s", collection_name, exc)
+        st = {}
+    vec = sum(1 for v in st.values() if v == "vector")
+    graph = sum(1 for v in st.values() if v == "vector_graph")
+    if not st:
+        mode = "none"
+    elif graph and not vec:
+        mode = "vector_graph"
+    elif vec and not graph:
+        mode = "vector"
+    else:
+        mode = "mixed"
+    from ..config import settings as _s
+    return {
+        "vector_documents": vec, "graph_documents": graph, "store_mode": mode,
+        "routing_granularity": _s.store_routing_granularity,
+    }
+
+
 async def _collect_stats(dataset_name: str) -> dict[str, int]:
-    """Derive {documents, chunks, entities, edges} from the upstream graph.
+    """Derive {documents, chunks, entities, edges} from the upstream graph,
+    plus the store-type composition (vector/graph doc counts + store_mode).
 
     Returns zeros (not an error) when the graph hasn't been built yet or
     the upstream call fails — stats are advisory, not authoritative. Node
     classification uses the backend-configurable ``EM_METRICS_*_TYPES`` sets
-    via the shared :func:`server.metrics.derive_stats`.
+    via the shared :func:`server.metrics.derive_stats`. For vector-only
+    collections the graph is intentionally empty, so the composition fields
+    let the caller render a "graph not applicable" message instead of "0".
     """
+    comp = await _store_composition(dataset_name)
     try:
         data = await get_upstream().get_graph_json(dataset_name)
     except Exception as exc:  # noqa: BLE001
         logger.debug("stats: get_graph_json(%s) failed: %s", dataset_name, exc)
-        return {"documents": 0, "chunks": 0, "entities": 0, "edges": 0, "nodes": 0}
-    return M.derive_stats(
+        return {"documents": 0, "chunks": 0, "entities": 0, "edges": 0, "nodes": 0, **comp}
+    base = M.derive_stats(
         data,
         chunk_types=settings.metrics_chunk_types,
         document_types=settings.metrics_document_types,
     ).as_dict()
+    return {**base, **comp}
 
 
 # ── Endpoints ─────────────────────────────────────────────────────────
@@ -149,6 +186,11 @@ class DatasetStats(BaseModel):
     entities: int = 0
     edges: int = 0
     nodes: int = 0
+    # Store-type composition (from em_files); explains an intentionally empty
+    # graph for vector-only collections.
+    vector_documents: int = 0
+    graph_documents: int = 0
+    store_mode: str = "none"  # vector | vector_graph | mixed | none
 
 
 class DatasetOut(CollectionOut):
@@ -302,20 +344,35 @@ async def upload_files(
                 },
             )
 
+    # Document structure-aware store routing: classify each file (tabular ->
+    # vector; entity-rich prose -> vector_graph; ontology-guided when a template
+    # is attached) so the routed cognify can build the graph only where it helps.
+    # Best-effort: any failure leaves the file at the default store_type.
+    # Granularity: in ``document`` mode classify each file now; in ``dataset``
+    # mode defer classification to cognify (sample + majority vote over the whole
+    # dataset), so files are recorded as ``pending`` here.
+    routing: dict[str, dict[str, Any]] = {}
+    dataset_mode = _s.store_routing_granularity == "dataset"
+    if _s.store_routing_enabled and not dataset_mode:
+        routing = await _classify_uploads(name, payload)
+
     node_set = [app_id] if app_id else None
     try:
         result = await get_upstream().add_files(name, payload, node_set=node_set)
     except UpstreamError as exc:
         raise HTTPException(status_code=exc.status, detail=exc.detail) from exc
 
-    # Record the upload (filename + app tag) so the per-app file dashboard can
-    # list it. cognee does not attribute an app to its Data items, so EM is the
-    # only place that knows the app_id at upload time. Non-fatal.
+    # Record the upload (filename + app tag + routing decision) so the per-app
+    # file dashboard can list it and the routed cognify can read each file's
+    # store_type. cognee does not attribute an app to its Data items, so EM is
+    # the only place that knows the app_id at upload time. Non-fatal.
     try:
         await store.record_files(
             name,
             app_id,
             [(fn, len(content or b""), ctype) for (fn, content, ctype) in payload],
+            routing=routing,
+            deferred=_s.store_routing_enabled and dataset_mode,
         )
     except Exception as rexc:  # noqa: BLE001 — bookkeeping must not break upload
         logger.warning("failed to record file metadata for %s: %s", name, rexc)
@@ -323,7 +380,68 @@ async def upload_files(
     return {
         "id": collection_id, "collection": name, "uploaded": len(payload),
         "app_id": app_id, "upstream": result, "alerts": guard_alerts,
+        "routing": {
+            fn: {
+                "store_type": info["store_type"],
+                "source": info["classify_source"],
+                "confidence": info.get("classify_confidence"),
+                "detail": info.get("classify_detail") or {},
+            }
+            for fn, info in routing.items()
+        },
     }
+
+
+async def _classify_uploads(
+    collection_name: str, payload: list[tuple[str, bytes, str | None]]
+) -> dict[str, dict[str, Any]]:
+    """Classify a batch of uploads into per-file store-routing records.
+
+    Returns ``{filename: {docset_id, store_type, classify_source,
+    classify_confidence}}``. Never raises — classification is advisory and must
+    not block ingestion.
+    """
+    from ..ingest import classify_document
+
+    # Load the collection's ontology template + default policy once per batch.
+    ontology: tuple[bytes, str | None] | None = None
+    default_store_type: str | None = None
+    try:
+        tpl = await store.get_ontology_template(collection_name)
+        if tpl is not None:
+            ontology = (tpl[0], tpl[2])
+        prof = await store.get_collection_profile(collection_name)
+        if prof:
+            default_store_type = prof.get("default_store_type")
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("store-routing: profile load failed for %s: %s", collection_name, exc)
+
+    out: dict[str, dict[str, Any]] = {}
+    for (fn, content, ctype) in payload:
+        try:
+            cls = await classify_document(
+                fn, content, ctype,
+                ontology=ontology,
+                default_store_type=default_store_type,
+            )
+            rec = cls.as_record()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("store-routing: classify failed for %s/%s: %s", collection_name, fn, exc)
+            rec = {
+                "store_type": store.normalize_store_type(default_store_type),
+                "classify_source": "default",
+                "classify_confidence": 0.0,
+            }
+        rec["docset_id"] = _new_docset_id()
+        out[fn] = rec
+    return out
+
+
+def _new_docset_id() -> str:
+    """Stable, opaque per-document handle (docset_id)."""
+    import secrets as _secrets
+
+    return f"DOC-{_secrets.token_hex(8)}"
 
 
 @router.get("/collections/{collection_id}/files")
@@ -354,6 +472,268 @@ async def list_collection_files(
     }
 
 
+async def _run_cognify(name: str) -> dict[str, Any]:
+    """Build the graph for a dataset, routing per document when enabled.
+
+    When store routing is on, each document is cognified to its recorded
+    ``store_type`` (``vector`` -> embed only; ``vector_graph`` -> embed + graph),
+    with the collection's ontology template forwarded for graph documents. Falls
+    back to the plain whole-dataset cognify when routing is disabled or no
+    per-file decisions exist.
+    """
+    from ..config import settings as _s
+
+    if not _s.store_routing_enabled:
+        return await get_upstream().cognify(name)
+
+    # Dataset granularity: decide ONE store_type for the whole dataset by
+    # sampling + majority vote (see _run_cognify_dataset), instead of per file.
+    if _s.store_routing_granularity == "dataset":
+        return await _run_cognify_dataset(name)
+
+    try:
+        store_types = await store.get_file_store_types(name)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("store-routing: store_type lookup failed for %s: %s", name, exc)
+        store_types = {}
+
+    if not store_types:
+        return await get_upstream().cognify(name)
+
+    ontology: tuple[bytes, str | None] | None = None
+    default_store_type = _s.store_routing_default
+    try:
+        tpl = await store.get_ontology_template(name)
+        if tpl is not None:
+            ontology = (tpl[0], tpl[2])
+        prof = await store.get_collection_profile(name)
+        if prof and prof.get("default_store_type"):
+            default_store_type = prof["default_store_type"]
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("store-routing: profile load failed for %s: %s", name, exc)
+
+    return await get_upstream().cognify_routed(
+        name,
+        store_types,
+        default_store_type=store.normalize_store_type(default_store_type),
+        ontology=ontology,
+    )
+
+
+async def _run_cognify_dataset(name: str) -> dict[str, Any]:
+    """Dataset-level routing: sample, majority-vote ONE store_type, apply to all.
+
+    Pulls a random SAMPLE of the dataset's documents from upstream, classifies
+    the sample with the same cascade used per-file, takes a majority vote
+    (``prose_fraction >= dataset_graph_min_fraction`` -> ``vector_graph``, else
+    ``vector``), stamps every file with that decision, and cognifies the whole
+    dataset accordingly. Empty/failed sample -> the configured default.
+    """
+    from ..config import settings as _s
+    from ..ingest import classify_document
+
+    try:
+        files = await store.get_file_store_types(name)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("store-routing(dataset): file list failed for %s: %s", name, exc)
+        files = {}
+    n = len(files)
+
+    # Ontology template + default policy (shared by classification + cognify).
+    ontology: tuple[bytes, str | None] | None = None
+    default_store_type = _s.store_routing_default
+    try:
+        tpl = await store.get_ontology_template(name)
+        if tpl is not None:
+            ontology = (tpl[0], tpl[2])
+        prof = await store.get_collection_profile(name)
+        if prof and prof.get("default_store_type"):
+            default_store_type = prof["default_store_type"]
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("store-routing(dataset): profile load failed for %s: %s", name, exc)
+    default_store_type = store.normalize_store_type(default_store_type)
+
+    # ── Sample k documents and classify them ─────────────────────────────
+    decision = default_store_type
+    vote: dict[str, Any] = {
+        "sampled": 0, "classified": 0, "vector_graph": 0, "vector": 0,
+        "prose_fraction": None,
+    }
+    if n > 0:
+        k = round(_s.store_routing_sample_fraction * n)
+        k = max(k, _s.store_routing_sample_min)
+        k = min(k, _s.store_routing_sample_max, n)
+        try:
+            samples = await get_upstream().sample_dataset_texts(name, k)
+        except Exception as exc:  # noqa: BLE001 — sampling is best-effort
+            logger.warning("store-routing(dataset): sampling failed for %s: %s", name, exc)
+            samples = []
+        vote["sampled"] = len(samples)
+        prose = 0
+        classified = 0
+        for (fn, content) in samples:
+            try:
+                cls = await classify_document(
+                    fn, content, None,
+                    ontology=ontology, default_store_type=default_store_type,
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("store-routing(dataset): classify failed for %s/%s: %s", name, fn, exc)
+                continue
+            classified += 1
+            if cls.store_type == "vector_graph":
+                prose += 1
+        vote["classified"] = classified
+        vote["vector_graph"] = prose
+        vote["vector"] = classified - prose
+        if classified > 0:
+            frac = prose / classified
+            vote["prose_fraction"] = round(frac, 4)
+            decision = (
+                "vector_graph"
+                if frac >= _s.store_routing_dataset_graph_min_fraction
+                else "vector"
+            )
+
+    # ── Apply the decision to EVERY file so retrieval sees a homogeneous set ─
+    try:
+        await store.set_all_store_types(name, decision)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("store-routing(dataset): set_all_store_types failed for %s: %s", name, exc)
+
+    logger.info(
+        "[COGNIFY-DATASET] dataset=%s files=%d sampled=%d classified=%d prose=%d "
+        "frac=%s min=%.2f -> decision=%s",
+        name, n, vote["sampled"], vote["classified"], vote["vector_graph"],
+        vote["prose_fraction"], _s.store_routing_dataset_graph_min_fraction, decision,
+    )
+
+    # ── Cognify the whole dataset with the single decision ───────────────
+    # Reuse the routed wrapper with a UNIFORM map so the ontology is forwarded for
+    # a vector_graph dataset and a vector dataset gets the strict zero-graph pass.
+    uniform = {fn: decision for fn in files}
+    result = await get_upstream().cognify_routed(
+        name, uniform, default_store_type=decision, ontology=ontology,
+    )
+    if isinstance(result, dict):
+        result = {
+            **result,
+            "dataset_routing": {"granularity": "dataset", "decision": decision,
+                                "files": n, **vote},
+        }
+    return result
+
+
+# ── Store-routing profile, ontology template, and overrides ───────────
+class ProfileOut(BaseModel):
+    collection: str
+    default_store_type: Literal["vector", "vector_graph"] = "vector_graph"
+    ontology_attached: bool = False
+    ontology_filename: str | None = None
+    ontology_format: str | None = None
+    ontology_size: int | None = None
+    classifier_config: dict[str, Any] = Field(default_factory=dict)
+
+
+class ProfilePatch(BaseModel):
+    default_store_type: Literal["vector", "vector_graph"] | None = None
+    classifier_config: dict[str, Any] | None = None
+
+
+class StoreTypeOverride(BaseModel):
+    filename: str = Field(..., min_length=1)
+    store_type: Literal["vector", "vector_graph"]
+
+
+def _profile_out(name: str, prof: dict[str, Any] | None) -> ProfileOut:
+    prof = prof or {}
+    return ProfileOut(
+        collection=name,
+        default_store_type=prof.get("default_store_type") or "vector_graph",
+        ontology_attached=bool(prof.get("has_ontology")),
+        ontology_filename=prof.get("ontology_filename"),
+        ontology_format=prof.get("ontology_format"),
+        ontology_size=prof.get("ontology_size"),
+        classifier_config=prof.get("classifier_config") or {},
+    )
+
+
+@router.get("/collections/{collection_id}/profile", response_model=ProfileOut)
+async def get_profile(collection_id: str) -> ProfileOut:
+    """Read the store-routing profile (default store_type + ontology status)."""
+    rec = await _require_by_id(collection_id)
+    prof = await store.get_collection_profile(rec["name"])
+    return _profile_out(rec["name"], prof)
+
+
+@router.put("/collections/{collection_id}/profile", response_model=ProfileOut)
+async def update_profile(collection_id: str, patch: ProfilePatch) -> ProfileOut:
+    """Set the default store_type and/or classifier tuning for a collection."""
+    rec = await _require_by_id(collection_id)
+    prof = await store.upsert_collection_profile(
+        rec["name"],
+        default_store_type=patch.default_store_type,
+        classifier_config=patch.classifier_config,
+    )
+    return _profile_out(rec["name"], prof)
+
+
+@router.post("/collections/{collection_id}/ontology", response_model=ProfileOut)
+async def upload_ontology(
+    collection_id: str,
+    file: UploadFile = File(..., description="Ontology template (.owl/.rdf/.ttl/.n3)"),
+) -> ProfileOut:
+    """Attach an ontology template to guide graph extraction for prose docs.
+
+    The format hint for rdflib is inferred from the extension (xml for
+    .owl/.rdf/.xml, turtle for .ttl, n3 for .n3) and stored alongside the bytes.
+    """
+    rec = await _require_by_id(collection_id)
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(status_code=422, detail="empty ontology file")
+    ext = (file.filename or "").lower().rsplit(".", 1)[-1]
+    fmt = {
+        "owl": "xml", "rdf": "xml", "xml": "xml",
+        "ttl": "turtle", "turtle": "turtle", "n3": "n3", "nt": "nt",
+    }.get(ext, "xml")
+    prof = await store.set_ontology_template(
+        rec["name"], raw, filename=file.filename, fmt=fmt
+    )
+    return _profile_out(rec["name"], prof)
+
+
+@router.delete("/collections/{collection_id}/ontology", response_model=ProfileOut)
+async def delete_ontology(collection_id: str) -> ProfileOut:
+    """Remove the ontology template from a collection."""
+    rec = await _require_by_id(collection_id)
+    prof = await store.set_ontology_template(rec["name"], None, filename=None, fmt=None)
+    return _profile_out(rec["name"], prof)
+
+
+@router.patch("/collections/{collection_id}/files/store-type")
+async def override_store_type(
+    collection_id: str, payload: StoreTypeOverride
+) -> dict[str, Any]:
+    """Manually override the store_type for a file (re-applied on next cognify)."""
+    rec = await _require_by_id(collection_id)
+    updated = await store.set_file_store_type(
+        rec["name"], payload.filename, payload.store_type
+    )
+    if updated == 0:
+        raise HTTPException(
+            status_code=404,
+            detail=f"file {payload.filename!r} not found in collection {collection_id!r}",
+        )
+    return {
+        "id": collection_id,
+        "collection": rec["name"],
+        "filename": payload.filename,
+        "store_type": payload.store_type,
+        "updated": updated,
+    }
+
+
 @router.post("/collections/{collection_id}/cognify", status_code=202)
 async def cognify_collection(
     collection_id: str,
@@ -376,7 +756,7 @@ async def cognify_collection(
 
     async def _run(n: str) -> None:
         try:
-            result = await get_upstream().cognify(n)
+            result = await _run_cognify(n)
             logger.info("background cognify %s succeeded: %s", n, str(result)[:200])
             from ..config import settings as _s
             if _s.run_improve_after_cognify:

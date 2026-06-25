@@ -274,6 +274,107 @@ class CogneeBackend(MemoryBackend):
         except ValueError:
             return {"status": "ok"}
 
+    async def cognify_routed(
+        self,
+        dataset_name: str,
+        store_types: dict[str, str],
+        *,
+        default_store_type: str = "vector_graph",
+        ontology: tuple[bytes, str | None] | None = None,
+        custom_prompt: str | None = None,
+    ) -> dict[str, Any]:
+        """Build the graph with per-document routing via the upstream wrapper.
+
+        Sends the ``{filename: store_type}`` map (+ optional ontology) to the
+        upstream ``/api/v1/cognify/routed`` endpoint, which runs a reduced
+        pipeline (no graph extraction) for ``vector`` documents and the full
+        pipeline for ``vector_graph`` documents. If the wrapper is missing on an
+        older upstream (404), transparently fall back to the plain cognify.
+        """
+        import base64
+
+        body: dict[str, Any] = {
+            "dataset_name": dataset_name,
+            "store_types": store_types or {},
+            "default_store_type": default_store_type,
+        }
+        if custom_prompt:
+            body["custom_prompt"] = custom_prompt
+        if ontology is not None:
+            body["ontology_b64"] = base64.b64encode(ontology[0]).decode("ascii")
+            body["ontology_format"] = ontology[1]
+        resp = await self._request(
+            "POST",
+            settings.upstream_cognify_routed_path,
+            json_body=body,
+            timeout=None,
+        )
+        if resp.status_code == 404:
+            logger.info(
+                "upstream %s missing (404) — falling back to plain cognify for %s",
+                settings.upstream_cognify_routed_path, dataset_name,
+            )
+            return await self.cognify(dataset_name)
+        if resp.status_code >= 400:
+            raise BackendError(resp.status_code, resp.text)
+        try:
+            return resp.json()
+        except ValueError:
+            return {"status": "ok"}
+
+    async def sample_dataset_texts(
+        self, dataset_name: str, k: int
+    ) -> list[tuple[str, bytes]]:
+        """Fetch raw bytes for a random sample of the dataset's documents.
+
+        Calls the upstream ``/api/v1/datasets/sample_text`` wrapper. Returns
+        ``[(filename, content_bytes), ...]``. If the wrapper is missing on an
+        older upstream (404) or the call fails, returns ``[]`` so the caller
+        falls back to the default store_type.
+        """
+        import base64
+
+        if k <= 0:
+            return []
+        try:
+            resp = await self._request(
+                "POST",
+                settings.upstream_dataset_sample_path,
+                json_body={"dataset_name": dataset_name, "k": int(k)},
+                timeout=None,
+            )
+        except Exception as exc:  # noqa: BLE001 — sampling is best-effort
+            logger.warning("dataset sample call failed for %s: %s", dataset_name, exc)
+            return []
+        if resp.status_code == 404:
+            logger.info(
+                "upstream %s missing (404) — dataset-mode cognify for %s will use "
+                "the default store_type",
+                settings.upstream_dataset_sample_path, dataset_name,
+            )
+            return []
+        if resp.status_code >= 400:
+            logger.warning(
+                "dataset sample HTTP %s for %s: %s",
+                resp.status_code, dataset_name, resp.text[:200],
+            )
+            return []
+        try:
+            body = resp.json()
+        except ValueError:
+            return []
+        out: list[tuple[str, bytes]] = []
+        for doc in body.get("documents", []) or []:
+            name = doc.get("name") or "document"
+            b64 = doc.get("content_b64")
+            if not b64:
+                continue
+            try:
+                out.append((name, base64.b64decode(b64)))
+            except (ValueError, TypeError):
+                continue
+        return out
+
     async def add_data_points(
         self,
         dataset_name: str,
