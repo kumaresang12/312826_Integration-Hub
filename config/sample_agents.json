@@ -2899,7 +2899,6 @@
             "branch": {
               "type": "string",
               "required": true,
-              "default": "main",
               "description": "Branch to checkout for analysis"
             },
             "token": {
@@ -2932,6 +2931,11 @@
           "required": true,
           "default": true,
           "description": "Whether to push generated documentation back to the repository"
+        },
+        "output_docs_branch": {
+          "type": "string",
+          "required": true,
+          "description": "Branch where the generated documentation will be pushed . Must be a valid branch name."
         }
       },
       "output_schema": {

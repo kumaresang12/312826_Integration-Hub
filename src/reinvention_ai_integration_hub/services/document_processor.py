@@ -813,11 +813,14 @@ class DocumentProcessor:
             has_url = bool(project_context.github_url)
             has_branch = bool(branch)
             has_token = bool(project_context.github_token)
+            has_output_doc_branch = bool(project_context.output_doc_branch)
 
             if has_url:
                 parts.append(f"GitHub Repository: {project_context.github_url}")
             if has_branch:
                 parts.append(f"GitHub Branch: {branch}")
+            if has_output_doc_branch:
+                parts.append(f"Output Doc Branch: {project_context.output_doc_branch}")
 
             missing: list[str] = []
             if not has_url:
@@ -826,6 +829,8 @@ class DocumentProcessor:
                 missing.append("the branch name (default: main)")
             if not has_token:
                 missing.append("a Personal Access Token (PAT) for the repository")
+            if not has_output_doc_branch:
+                missing.append("the output documentation branch (outputDocBranch)")
 
             if missing:
                 missing_str = ", ".join(missing)
@@ -833,16 +838,18 @@ class DocumentProcessor:
                     f"NOTE: Before building the journey plan, ask the user "
                     f"for the following missing information: {missing_str}. "
                     "Collect ALL missing values in a single message before "
-                    "proceeding. Once all three values (repository URL, "
-                    "branch, and PAT token) are available — whether from "
-                    "the project context above or from the user's reply — "
-                    "use them directly and do not ask again."
+                    "proceeding. Once all four values (repository URL, "
+                    "branch, PAT token, and output documentation branch) "
+                    "are available — whether from the project context above "
+                    "or from the user's reply — use them directly and do "
+                    "not ask again."
                 )
             else:
                 parts.append(
-                    "NOTE: The GitHub repository URL, branch, and PAT token "
-                    "are all pre-supplied above. Use them directly and do "
-                    "not ask the user for any repository credentials."
+                    "NOTE: The GitHub repository URL, branch, PAT token, and "
+                    "output documentation branch are all pre-supplied above. "
+                    "Use them directly and do not ask the user for any "
+                    "repository credentials."
                 )
 
         # When client AND industry are already known, instruct the LLM to skip
