@@ -4586,7 +4586,7 @@ class JourneyBuilderService:
                                 "Please let me know how you'd like to proceed."
                             )
                         yield f"data: {json.dumps({'type': 'content', 'content': clarify_msg})}\n\n"
-                        yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=False, task_name='planning', task_response='awaiting_clarification', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(clarify_msg)))}\n\n"
+                        yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='planning', task_response='awaiting_clarification', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(clarify_msg)))}\n\n"
                         yield "data: [DONE]\n\n"
                         return
 
