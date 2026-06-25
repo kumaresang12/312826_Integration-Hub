@@ -591,7 +591,9 @@ async def _fetch_agent_card(
                 headers["Authorization"] = f"Bearer {token}"
 
     try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
+        async with httpx.AsyncClient(
+            transport=_SSRFSafeTransport(), timeout=15.0
+        ) as client:
             response = await client.get(card_url, headers=headers)
     except httpx.TimeoutException as exc:
         logger.warning(
@@ -716,6 +718,42 @@ def _is_public_ip_address(ip_str: str) -> bool:
         or ip_obj.is_multicast
         or ip_obj.is_unspecified
     )
+
+
+class _SSRFSafeTransport(httpx.AsyncHTTPTransport):
+    """Custom async transport that re-validates the resolved IP at connection
+    time to prevent DNS rebinding attacks (TOCTOU between URL validation and
+    the actual HTTP request).
+    """
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        host = request.url.host
+        port = request.url.port or (443 if request.url.scheme == "https" else 80)
+
+        try:
+            addr_info = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        except socket.gaierror as exc:
+            raise httpx.ConnectError(
+                f"SSRF check: cannot resolve host '{host}': {exc}",
+                request=request,
+            )
+
+        if not addr_info:
+            raise httpx.ConnectError(
+                f"SSRF check: no addresses resolved for '{host}'",
+                request=request,
+            )
+
+        for item in addr_info:
+            resolved_ip = item[4][0]
+            if not _is_public_ip_address(resolved_ip):
+                raise httpx.ConnectError(
+                    f"SSRF blocked: '{host}' resolves to a private/internal "
+                    f"address '{resolved_ip}'",
+                    request=request,
+                )
+
+        return await super().handle_async_request(request)
 
 
 def _validate_and_normalize_base_url(base_url: str) -> str:
