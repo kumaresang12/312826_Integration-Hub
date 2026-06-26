@@ -68,7 +68,7 @@ _NEW_INPUT_SCHEMA: dict[str, Any] = {
     "wait_timeout_ms": {
         "type": "integer",
         "required": True,
-        "default": 900000,
+        "default": 1800000,
         "description": "Maximum time in milliseconds to wait for pipeline completion",
     },
     "pushOutputDocs": {
