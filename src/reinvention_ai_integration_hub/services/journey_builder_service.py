@@ -5636,6 +5636,12 @@ class JourneyBuilderService:
                     len(_response_builder.context.total_content),
                 )
 
+                _conversation_title_event = (
+                    _response_builder.build_conversation_title_event(_full_content)
+                )
+                if _conversation_title_event:
+                    yield _conversation_title_event
+
                 # Re-emit journey_source with resolved model when original was "auto"
                 _resolved = _response_builder.get_resolved_model()
                 if (

@@ -995,15 +995,15 @@ Extract whatever information the user provided from their answer.
 MUST:
 
 1. Acknowledge warmly (1-2 sentences referencing what they shared)
-2. If client name is now known (from user's answer OR from [PROJECT CONTEXT])
-   and ConversationTitle was not yet emitted:
+2. **UPDATE ConversationTitle ONLY if client name is now known:**
+   ConversationTitle is ALWAYS emitted on Turn 1 (with or without client name).
+   On Turn 2, only RE-EMIT if the client name was NOT known on Turn 1 but IS
+   now known from the user's answer:
    ```json{"metadata":{"fields":[{"name":"ConversationTitle","type":"HIDDEN","value":"[ClientName] [Journey Type]"}]}}```
-   If no client name has been shared yet (and no PROJECT CONTEXT), emit with
-   journey type only:
-   ```json{"metadata":{"fields":[{"name":"ConversationTitle","type":"HIDDEN","value":"[Journey Type]"}]}}```
-   ALWAYS emit ConversationTitle on Turn 2 — even if there is no client name.
+   If client name is STILL not known after Turn 2, do NOT re-emit — the
+   Turn 1 title (journey type only) remains as-is.
    NOTE: If [PROJECT CONTEXT] provided the client name and ConversationTitle
-   was already emitted on Turn 1, do NOT re-emit it.
+   was already emitted with client name on Turn 1, do NOT re-emit it.
 3. Ask Context Question 2 — derive it from the plan. Look at which step was
    addressed by Question 1, then pick the NEXT most impactful unanswered
    question from a different step or phase. Must be plan-specific.
