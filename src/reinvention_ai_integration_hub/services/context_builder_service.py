@@ -26,6 +26,7 @@ import uuid
 from collections import OrderedDict
 from pathlib import Path
 from typing import TYPE_CHECKING, Optional
+from urllib.parse import urlparse
 
 import aiohttp
 
@@ -1412,6 +1413,108 @@ class ContextBuilderService:
         return None
 
     @staticmethod
+    def extract_project_context_presigned_urls(messages: list[ChatMessage]) -> list[str]:
+        """Extract valid presigned URLs from ``<!-- PROJECT_CONTEXT -->`` blocks.
+
+        Supported JSON keys (top-level):
+        - ``presigned_urls`` (array)
+        - ``presignedUrls`` (array)
+        - ``presigned_url`` (single, treated as one-element array)
+
+        Returns de-duplicated URLs in message order, preserving first appearance.
+        """
+
+        def _is_valid_url(value: str) -> bool:
+            try:
+                parsed = urlparse(value)
+                return bool(parsed.scheme and parsed.netloc)
+            except Exception:
+                return False
+
+        urls: list[str] = []
+        seen: set[str] = set()
+        singular_url_keys = (
+            "presigned_url",
+            "presignedUrl",
+        )
+        array_url_keys = ("presigned_urls", "presignedUrls")
+
+        for msg in messages:
+            if msg.role != "user":
+                continue
+            content = msg.text_content
+            if not content:
+                continue
+
+            match = ContextBuilderService._PROJECT_CONTEXT_RE.search(content)
+            if not match:
+                continue
+
+            try:
+                data = json.loads(match.group(1))
+            except (json.JSONDecodeError, Exception):
+                continue
+
+            if not isinstance(data, dict):
+                continue
+
+            # Top-level presigned URL keys
+            for key in array_url_keys:
+                candidates = data.get(key)
+                if not isinstance(candidates, list):
+                    continue
+                for candidate in candidates:
+                    if not isinstance(candidate, str):
+                        continue
+                    normalized = candidate.strip()
+                    if normalized and _is_valid_url(normalized) and normalized not in seen:
+                        seen.add(normalized)
+                        urls.append(normalized)
+
+            for key in singular_url_keys:
+                candidate = data.get(key)
+                if not isinstance(candidate, str):
+                    continue
+                normalized = candidate.strip()
+                if normalized and _is_valid_url(normalized) and normalized not in seen:
+                    seen.add(normalized)
+                    urls.append(normalized)
+
+            # Nested: documents[].presigned_urls / presigned_url
+            documents = data.get("documents")
+            if isinstance(documents, list):
+                for doc in documents:
+                    if not isinstance(doc, dict):
+                        continue
+                    for key in array_url_keys:
+                        candidates = doc.get(key)
+                        if not isinstance(candidates, list):
+                            continue
+                        for candidate in candidates:
+                            if not isinstance(candidate, str):
+                                continue
+                            normalized = candidate.strip()
+                            if normalized and _is_valid_url(normalized) and normalized not in seen:
+                                seen.add(normalized)
+                                urls.append(normalized)
+                    for key in singular_url_keys:
+                        candidate = doc.get(key)
+                        if not isinstance(candidate, str):
+                            continue
+                        normalized = candidate.strip()
+                        if normalized and _is_valid_url(normalized) and normalized not in seen:
+                            seen.add(normalized)
+                            urls.append(normalized)
+
+        if urls:
+            logger.info(
+                "[PROJECT_CONTEXT] Presigned URL(s) detected in project context: count=%d",
+                len(urls),
+            )
+
+        return urls
+
+    @staticmethod
     def clean_project_context_from_content(content: str) -> str:
         """Strip ``<!-- PROJECT_CONTEXT -->`` block and ``<!-- USER_PROMPT_START -->``
         marker from a message's content, leaving only the user's actual prompt.
@@ -1469,6 +1572,111 @@ class ContextBuilderService:
         """Strip ``<!-- CHAT_CONTEXT -->`` block from a message's content."""
         cleaned = ContextBuilderService._CHAT_CONTEXT_RE.sub("", content)
         return cleaned.strip()
+
+    @staticmethod
+    def extract_chat_context_presigned_urls(messages: list[ChatMessage]) -> list[str]:
+        """Extract valid presigned URLs from ``<!-- CHAT_CONTEXT -->`` blocks.
+
+        Supported JSON keys (top-level):
+        - ``presigned_urls`` (array)
+        - ``presignedUrls`` (array)
+        - ``presigned_url`` (single, treated as one-element array)
+
+        Returns de-duplicated URLs in message order, preserving first appearance.
+        """
+
+        def _is_valid_url(value: str) -> bool:
+            try:
+                parsed = urlparse(value)
+                return bool(parsed.scheme and parsed.netloc)
+            except Exception:
+                return False
+
+        urls: list[str] = []
+        seen: set[str] = set()
+        singular_url_keys = (
+            "presigned_url",
+            "presignedUrl",
+        )
+        array_url_keys = ("presigned_urls", "presignedUrls")
+
+        for msg in messages:
+            if msg.role != "user":
+                continue
+            content = msg.text_content
+            if not content:
+                continue
+
+            for match in ContextBuilderService._CHAT_CONTEXT_RE.finditer(content):
+                try:
+                    data = json.loads(match.group(1))
+                except (json.JSONDecodeError, Exception):
+                    continue
+
+                if not isinstance(data, dict):
+                    continue
+
+                # Top-level presigned URL keys
+                for key in array_url_keys:
+                    candidates = data.get(key)
+                    if not isinstance(candidates, list):
+                        continue
+                    for candidate in candidates:
+                        if not isinstance(candidate, str):
+                            continue
+                        normalized = candidate.strip()
+                        if normalized and _is_valid_url(normalized) and normalized not in seen:
+                            seen.add(normalized)
+                            urls.append(normalized)
+
+                for key in singular_url_keys:
+                    candidate = data.get(key)
+                    if not isinstance(candidate, str):
+                        continue
+                    normalized = candidate.strip()
+                    if normalized and _is_valid_url(normalized) and normalized not in seen:
+                        seen.add(normalized)
+                        urls.append(normalized)
+
+                # Nested: documents[].presigned_urls / presigned_url
+                documents = data.get("documents")
+                if isinstance(documents, list):
+                    for doc in documents:
+                        if not isinstance(doc, dict):
+                            continue
+                        for key in array_url_keys:
+                            candidates = doc.get(key)
+                            if not isinstance(candidates, list):
+                                continue
+                            for candidate in candidates:
+                                if not isinstance(candidate, str):
+                                    continue
+                                normalized = candidate.strip()
+                                if normalized and _is_valid_url(normalized) and normalized not in seen:
+                                    seen.add(normalized)
+                                    urls.append(normalized)
+                        for key in singular_url_keys:
+                            candidate = doc.get(key)
+                            if not isinstance(candidate, str):
+                                continue
+                            normalized = candidate.strip()
+                            if normalized and _is_valid_url(normalized) and normalized not in seen:
+                                seen.add(normalized)
+                                urls.append(normalized)
+
+        if urls:
+            logger.info(
+                "[CHAT_CONTEXT] Presigned URL(s) detected in chat context: count=%d",
+                len(urls),
+            )
+
+        return urls
+
+    @staticmethod
+    def extract_chat_context_presigned_url(messages: list[ChatMessage]) -> str | None:
+        """Backward-compatible helper returning the latest presigned URL."""
+        urls = ContextBuilderService.extract_chat_context_presigned_urls(messages)
+        return urls[-1] if urls else None
 
     @staticmethod
     def _extract_chat_doc_text(messages: list) -> str:
@@ -3178,10 +3386,9 @@ Standard Approach: {sa_name}
   of the appropriate phase.
 - The step count in your refined ```json block MUST equal the original count below
   (plus any explicitly user-requested additions).
-- Output the refined plan with the preserved structure and enriched descriptions.
-- Then emit the EXECUTION_PAYLOAD JSON with the same structure.
-
-**Reference Plan (preserve EXACTLY — only enrich descriptions):**
+- Emit the EXECUTION_PAYLOAD JSON with the same structure as the ONLY representation
+  of the refined plan. DO NOT re-print the phase/sub-phase/step hierarchy as markdown
+  in chat.
 
 """
                 elif _chat_doc_text_fmt or _user_goal_fmt:
@@ -3202,16 +3409,15 @@ Standard Approach: {sa_name}
 {_goal_section}
 ⛔ MANDATORY INSTRUCTION — DO NOT IGNORE:
 This plan has ALREADY been adapted to the user's goal and context by the backend.
-You MUST copy this plan exactly into your Turn 1 response.
+You MUST copy the JSON Block below exactly into your Turn 1 response.
 Do NOT generate your own plan. Do NOT rename, summarise, condense, or rewrite it.
 Do NOT call any MCP tools. The plan is already complete and domain-specific.{_doc_note}
 Steps to follow:
 1. Write your welcome greeting (1-2 sentences)
-2. Copy the Markdown Plan below WORD-FOR-WORD (preserve Phase → Sub-Phase → Steps hierarchy)
-3. Copy the JSON Block below EXACTLY as shown
-4. Ask Context Question 1
-
-**Markdown Plan to Output (copy exactly — Phase → Sub-Phase → Steps):**
+2. Copy the JSON Block below EXACTLY (the ```json [...] ``` block) — this is the
+   ONLY representation of the plan you must emit. DO NOT also print the phase/
+   sub-phase/step hierarchy as markdown in chat.
+3. Ask Context Question 1
 
 """
                 else:
@@ -3221,35 +3427,18 @@ Steps to follow:
 Standard Approach: {sa_name}
 
 ⛔ MANDATORY INSTRUCTION — DO NOT IGNORE:
-You MUST copy this plan exactly into your Turn 1 response.
+You MUST copy the JSON Block below exactly into your Turn 1 response.
 Do NOT generate your own plan. Do NOT summarise, condense, or rewrite it.
 Do NOT call any MCP tools. The plan is already complete.
 
 Steps to follow:
 1. Write your welcome greeting (1-2 sentences)
-2. Copy the Markdown Plan below WORD-FOR-WORD (preserve Phase → Sub-Phase → Steps hierarchy)
-3. Copy the JSON Block below EXACTLY as shown
-4. Ask Context Question 1
-
-**Markdown Plan to Output (copy exactly — Phase → Sub-Phase → Steps):**
+2. Copy the JSON Block below EXACTLY (the ```json [...] ``` block) — this is the
+   ONLY representation of the plan you must emit. DO NOT also print the phase/
+   sub-phase/step hierarchy as markdown in chat.
+3. Ask Context Question 1
 
 """
-                # Build markdown representation
-                current_phase = ""
-                current_subphase = ""
-                for step in condensed_steps:
-                    if step["Phase"] != current_phase:
-                        current_phase = step["Phase"]
-                        current_subphase = ""
-                        pre_made_plan += f"\n**{current_phase}**\n\n"
-                    sub_phase = step.get("SubPhase", "")
-                    if sub_phase and sub_phase != current_subphase:
-                        current_subphase = sub_phase
-                        pre_made_plan += f"  *{current_subphase}*\n\n"
-                    step_no = step["Step No."].replace("Step: ", "")
-                    indent = "  " if sub_phase else ""
-                    pre_made_plan += f"{indent}- Step {step_no}: {step['Step Name']} — {step['Description']}\n"
-
                 # Build JSON representation
                 if _is_refinement:
                     pre_made_plan += f"""

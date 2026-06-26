@@ -183,7 +183,8 @@ class ExecutionServiceClient:
         journey_id: str,
         phase_ids: list[str] | None = None,
         step_ids: list[str] | None = None,
-        presigned_url: str | None = None,
+        presigned_urls: list[str] | None = None,
+        conversation_summary: str | None = None,
         token: str | None = None,
     ) -> AsyncIterator[str]:
         """
@@ -195,8 +196,10 @@ class ExecutionServiceClient:
             body["phase_ids"] = phase_ids
         if step_ids:
             body["step_ids"] = step_ids
-        if presigned_url:
-            body["presigned_url"] = presigned_url
+        if presigned_urls:
+            body["presigned_urls"] = presigned_urls
+        if conversation_summary:
+            body["conversation_summary"] = conversation_summary
 
         client = await self._get_client()
         try:
@@ -223,7 +226,7 @@ class ExecutionServiceClient:
                         journey_id,
                         stream_err,
                     )
-                    yield f'data: {{"type": "error", "error": "Stream interrupted: {stream_err}"}}\n\n'
+                    yield 'data: {"type": "error", "error": "Stream interrupted due to a connection issue."}\n\n'
                     yield "data: [DONE]\n\n"
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code == 409:
@@ -271,7 +274,7 @@ class ExecutionServiceClient:
                         journey_id,
                         stream_err,
                     )
-                    yield f'data: {{"type": "error", "error": "Stream interrupted: {stream_err}"}}\n\n'
+                    yield 'data: {"type": "error", "error": "Stream interrupted due to a connection issue."}\n\n'
                     yield "data: [DONE]\n\n"
         except httpx.HTTPStatusError:
             raise
@@ -282,7 +285,7 @@ class ExecutionServiceClient:
                 exc,
                 exc_info=True,
             )
-            yield f'data: {{"type": "error", "error": "Stream connection failed: {exc}"}}\n\n'
+            yield 'data: {"type": "error", "error": "Stream connection failed."}\n\n'
             yield "data: [DONE]\n\n"
 
     # ── HITL / Input ──────────────────────────────────────────────────

@@ -82,6 +82,58 @@ from reinvention_ai_integration_hub.core.workflow_state_machine import (
 )
 
 
+def _execution_conversation_summary_text(request: ChatCompletionRequest) -> str | None:
+    summary_obj = getattr(request, "conversation_summary", None)
+    if not summary_obj:
+        return None
+    summary = getattr(summary_obj, "summary", None)
+    if not isinstance(summary, str):
+        return None
+    summary = summary.strip()
+    return summary or None
+
+
+async def _build_execution_conversation_summary(
+    request: ChatCompletionRequest,
+    tenant_config: "TenantConfig",
+    transaction_id: str | None = None,
+) -> str | None:
+    """Resolve the conversation summary sent to the execution service.
+
+    TEMPORARY: the UI-provided summary is not adequate for downstream payload
+    preparation, so when IH_LOCAL_CONV_SUMMARY is enabled (default) we build
+    our own summary from the full conversation history via
+    ``ConversationSummarizer``. Falls back to the UI-provided summary when the
+    local summarizer is disabled or returns nothing.
+
+    REVERT: set IH_LOCAL_CONV_SUMMARY=false or restore the inline call to
+    ``_execution_conversation_summary_text`` once the UI summary is fixed.
+    """
+    use_local = os.getenv("IH_LOCAL_CONV_SUMMARY", "true").strip().lower() != "false"
+    if use_local:
+        try:
+            from services.conversation_summarizer import (
+                get_conversation_summarizer,
+            )
+
+            local_summary = await get_conversation_summarizer().generate(
+                messages=request.messages,
+                tenant_config=tenant_config,
+                transaction_id=transaction_id,
+            )
+            if local_summary:
+                return local_summary
+        except Exception as exc:  # noqa: BLE001 — never break execution
+            logger.warning(
+                "[CONV-SUMMARIZER] Local summary generation failed, "
+                "falling back to UI summary: %s",
+                exc,
+                exc_info=True,
+            )
+
+    return _execution_conversation_summary_text(request)
+
+
 def _state_dict_to_workflow(d: dict, journey_id: str | None = None) -> "Workflow":
     """
     Convert an executor get_journey_state() dict into the JB Workflow Pydantic model.
@@ -102,7 +154,7 @@ def _state_dict_to_workflow(d: dict, journey_id: str | None = None) -> "Workflow
         state = WorkflowState.APPROVED
 
     wf_id = journey_id or d.get("journey_id", "")
-    # Strip Temporal workflow-ID prefix if present (e.g. "journey-tenant-j-abc" → "j-abc")
+    # Strip Temporal workflow-ID prefix if present (e.g. "journey-tenant-WF_123456_12" → "WF_123456_12")
     if wf_id and wf_id.startswith("journey-"):
         parts = wf_id.split("-", 2)
         wf_id = parts[2] if len(parts) == 3 else wf_id
@@ -274,7 +326,7 @@ def _format_workflow_context(ctx: dict, max_chars: int = 8000) -> str:
 # enterprise knowledge question (→ use enterprise memory as usual).
 
 _JOURNEY_ID_RE = re.compile(
-    r"\bj-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\b"
+    r"\bWF_\d{6}_\d{2}\b"
 )
 
 _WORKFLOW_QUESTION_KEYWORDS = {
@@ -379,7 +431,7 @@ class JourneyBuilderService:
         self._steps_completed_per_workflow: dict[str, int] = {}
         self._total_payload_steps_per_workflow: dict[str, int] = {}
         # NOTE: workflow_id resolution is now fully payload-driven — we scan
-        # the conversation for <!-- workflow_id: j-xxx --> markers.  No in-memory
+        # the conversation for <!-- workflow_id: WF_xxx --> markers.  No in-memory
         # dict is needed; if no marker is found → new journey.
 
         # journey_source ("Method1" or "LLM") is persisted in Temporal workflow
@@ -407,6 +459,177 @@ class JourneyBuilderService:
                 )
                 self.workflow_repo = None
 
+    async def create_cached_hit_workflow_id(
+        self,
+        tenant_id: str,
+        cached_payload: str,
+        previous_workflow_id: str | None = None,
+        subject_token: str | None = None,
+    ) -> str | None:
+        """Reserve a fresh journey ID for a Redis cache hit via Execution Service."""
+        try:
+            execution_payload = self._extract_cached_payload_field(
+                cached_payload,
+                "execution_payload",
+            )
+            plan = self._extract_cached_payload_field(cached_payload, "plan")
+
+            planning_svc = get_execution_service_client()
+            created = await planning_svc.create_journey(
+                tenant_id=tenant_id,
+                token=subject_token,
+            )
+            new_workflow_id = str(
+                created.get("journey_id") or created.get("workflow_id") or ""
+            ).strip()
+            if not new_workflow_id:
+                logger.warning(
+                    "[LLM_CACHE][workflow_id] cache_hit create_journey returned no id tenant=%s response=%s",
+                    tenant_id,
+                    created,
+                )
+                return None
+
+            logger.info(
+                "[LLM_CACHE][workflow_id] cache_hit reserved workflow_id tenant=%s previous_workflow_id=%s new_workflow_id=%s",
+                tenant_id,
+                previous_workflow_id,
+                new_workflow_id,
+            )
+
+            if isinstance(execution_payload, dict):
+                patched_execution_payload = self._replace_cached_workflow_id_refs(
+                    execution_payload,
+                    previous_workflow_id,
+                    new_workflow_id,
+                )
+                patched_plan = self._replace_cached_workflow_id_refs(
+                    plan if isinstance(plan, dict) else {},
+                    previous_workflow_id,
+                    new_workflow_id,
+                )
+                try:
+                    await planning_svc.attach_plan(
+                        tenant_id=tenant_id,
+                        journey_id=new_workflow_id,
+                        plan_data={
+                            "plan": (
+                                patched_plan if isinstance(patched_plan, dict) else {}
+                            ),
+                            "execution_payload": patched_execution_payload,
+                        },
+                        token=subject_token,
+                    )
+                    logger.info(
+                        "[LLM_CACHE][workflow_id] cache_hit attached cached payload tenant=%s workflow_id=%s",
+                        tenant_id,
+                        new_workflow_id,
+                    )
+                except Exception as attach_exc:
+                    logger.warning(
+                        "[LLM_CACHE][workflow_id] cache_hit payload attach failed tenant=%s workflow_id=%s error=%s",
+                        tenant_id,
+                        new_workflow_id,
+                        attach_exc,
+                    )
+
+            return new_workflow_id
+        except Exception as exc:
+            logger.warning(
+                "[LLM_CACHE][workflow_id] cache_hit workflow id reservation failed tenant=%s previous_workflow_id=%s error=%s",
+                tenant_id,
+                previous_workflow_id,
+                exc,
+            )
+            return None
+
+    @classmethod
+    def _extract_cached_payload_field(cls, cached_payload: str, field_name: str):
+        for item in cls._iter_cached_payload_json(cached_payload):
+            found = cls._find_field_recursive(item, field_name)
+            if found is not None:
+                return found
+
+        if field_name != "execution_payload":
+            return None
+
+        match = re.search(
+            r"EXECUTION_PAYLOAD[\s\S]*?```json\s*([\s\S]*?)```",
+            cached_payload or "",
+            re.I,
+        )
+        if not match:
+            return None
+        try:
+            parsed = json.loads(match.group(1).strip())
+        except Exception:
+            return None
+        return parsed if isinstance(parsed, dict) else None
+
+    @staticmethod
+    def _iter_cached_payload_json(cached_payload: str):
+        try:
+            yield json.loads(cached_payload)
+        except Exception:
+            pass
+
+        for raw_line in (cached_payload or "").splitlines():
+            line = raw_line.strip()
+            if not line.startswith("data:"):
+                continue
+            data = line[5:].strip()
+            if not data or data == "[DONE]":
+                continue
+            try:
+                yield json.loads(data)
+            except Exception:
+                continue
+
+    @classmethod
+    def _find_field_recursive(cls, value, field_name: str):
+        if isinstance(value, dict):
+            if field_name in value:
+                return value[field_name]
+            for child in value.values():
+                found = cls._find_field_recursive(child, field_name)
+                if found is not None:
+                    return found
+        elif isinstance(value, list):
+            for child in value:
+                found = cls._find_field_recursive(child, field_name)
+                if found is not None:
+                    return found
+        return None
+
+    @classmethod
+    def _replace_cached_workflow_id_refs(
+        cls,
+        value,
+        previous_workflow_id: str | None,
+        new_workflow_id: str,
+    ):
+        if isinstance(value, dict):
+            return {
+                key: cls._replace_cached_workflow_id_refs(
+                    child,
+                    previous_workflow_id,
+                    new_workflow_id,
+                )
+                for key, child in value.items()
+            }
+        if isinstance(value, list):
+            return [
+                cls._replace_cached_workflow_id_refs(
+                    child,
+                    previous_workflow_id,
+                    new_workflow_id,
+                )
+                for child in value
+            ]
+        if isinstance(value, str) and previous_workflow_id:
+            return value.replace(previous_workflow_id, new_workflow_id)
+        return value
+
     def _conversation_has_context_form(self, messages: list) -> bool:
         """Check if the most recent journey-builder assistant message has a context form.
 
@@ -416,6 +639,10 @@ class JourneyBuilderService:
         "question" key).  This is used to detect when a user in ask-mode is
         actually answering a context-form question from a prior agent turn.
         """
+        return self._extract_last_context_form(messages) is not None
+
+    def _extract_last_context_form(self, messages: list) -> str | None:
+        """Return the raw ```json ... ``` block of the last context form, or None."""
         import re as _re
 
         for msg in reversed(messages):
@@ -434,10 +661,10 @@ class JourneyBuilderService:
             if not _re.search(r"```\s*json", content, _re.IGNORECASE):
                 continue
             # Found a journey-builder response — check for context form
-            for raw in _re.findall(
+            for match in _re.finditer(
                 r"```\s*json\s*\n?([\s\S]*?)```", content, _re.IGNORECASE
             ):
-                raw = raw.strip()
+                raw = match.group(1).strip()
                 try:
                     parsed = json.loads(raw)
                 except Exception:
@@ -447,9 +674,9 @@ class JourneyBuilderService:
                     and "question" in parsed
                     and "metadata" not in parsed
                 ):
-                    return True
-            return False
-        return False
+                    return match.group(0)
+            return None
+        return None
 
     def _inject_passthrough_prompt(self, request: ChatCompletionRequest) -> None:
         """Inject MCP passthrough system prompt into the request messages"""
@@ -1087,6 +1314,8 @@ class JourneyBuilderService:
             # planning/ppt intents for a general question).
             # Gated by ENABLE_PROMPT_BASED_ROUTING. This will be migrated to
             # a separate service in the future.
+            _ask_mode_set_by_classifier = False
+
             if (
                 _prompt_routing_enabled
                 and not getattr(request, "ask_mode", False)
@@ -1114,6 +1343,7 @@ class JourneyBuilderService:
                     )
                     try:
                         request.ask_mode = True
+                        _ask_mode_set_by_classifier = True
                     except Exception:
                         pass
 
@@ -1244,7 +1474,9 @@ class JourneyBuilderService:
             # The unified classifier already handles has_active_form, but if
             # ask_mode was set by the CLIENT (not by our classifier), we need
             # this guard to catch form answers.
-            if getattr(request, "ask_mode", False) and not _unified_routing:
+            # Skip this guard when the mid-journey classifier set ask_mode,
+            # because it already considered has_active_form when classifying.
+            if getattr(request, "ask_mode", False) and not _unified_routing and not _ask_mode_set_by_classifier:
                 _guard_has_form = self._conversation_has_context_form(
                     request.messages
                 )
@@ -3478,34 +3710,47 @@ class JourneyBuilderService:
                     except Exception as _appr_lookup_err:
                         # Surface HTTP errors so approval intent is not silently skipped.
                         _appr_is_http = False
+                        _appr_status_code = None
                         try:
                             import httpx as _httpx
 
                             _appr_is_http = isinstance(
                                 _appr_lookup_err, _httpx.HTTPStatusError
                             )
+                            if _appr_is_http and getattr(_appr_lookup_err, "response", None) is not None:
+                                _appr_status_code = _appr_lookup_err.response.status_code
                         except Exception:
                             pass
                         if _appr_is_http:
-                            logger.error(
-                                "[PLANNING] Workflow state lookup failed for %s: %s",
-                                _approval_wf_id,
-                                _appr_lookup_err,
-                                exc_info=True,
-                            )
-                            _appr_detail = getattr(
-                                getattr(_appr_lookup_err, "response", None),
-                                "text",
-                                str(_appr_lookup_err),
-                            )
-                            err_msg = (
-                                f"Unable to check workflow state: {_appr_detail}. "
-                                "Please try again."
-                            )
-                            yield f"data: {json.dumps({'type': 'content', 'content': err_msg})}\n\n"
-                            yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=False, task_name='planning', task_response='error', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(err_msg)))}\n\n"
-                            yield "data: [DONE]\n\n"
-                            return
+                            if _appr_status_code == 404:
+                                # Stale/missing workflow id in conversation context; continue as a normal prompt.
+                                logger.info(
+                                    "[PLANNING] Approval workflow missing (404) for %s; skipping approval gate and continuing.",
+                                    _approval_wf_id,
+                                )
+                                _approval_wf_id = None
+                                _approval_wf_state = None
+                                pass
+                            else:
+                                logger.error(
+                                    "[PLANNING] Workflow state lookup failed for %s: %s",
+                                    _approval_wf_id,
+                                    _appr_lookup_err,
+                                    exc_info=True,
+                                )
+                                _appr_detail = getattr(
+                                    getattr(_appr_lookup_err, "response", None),
+                                    "text",
+                                    str(_appr_lookup_err),
+                                )
+                                err_msg = (
+                                    f"Unable to check workflow state: {_appr_detail}. "
+                                    "Please try again."
+                                )
+                                yield f"data: {json.dumps({'type': 'content', 'content': err_msg})}\n\n"
+                                yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=False, task_name='planning', task_response='error', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(err_msg)))}\n\n"
+                                yield "data: [DONE]\n\n"
+                                return
                         # Non-HTTP (WorkflowNotFoundError, etc.) — safe to skip
                         logger.debug(
                             "[PLANNING] Approval state lookup skipped for %s: %s",
@@ -3683,9 +3928,11 @@ class JourneyBuilderService:
                                     )
 
                                     reply_text = (
-                                        f"Your plan has been approved! "
-                                        f"Would you like to review step by step, execute the plan, "
-                                        f"or do you have any final amendments? "
+                                        f"Your plan has been approved! To confirm, would you like to:\n\n"
+                                        f" • Review step by step - Walk through each step in detail before execution\n"
+                                        f" • Execute the plan - start running all steps\n"
+                                        f" • Make amendments - Adjust any steps in the journey\n\n"
+                                        f"Please let me know how you'd like to proceed."
                                         f"{payload_comment}{wf_id_marker}"
                                     )
                             else:  # request_changes
@@ -3768,6 +4015,25 @@ class JourneyBuilderService:
                         yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=False, task_name='planning', task_response='missing_workflow', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(err_text)))}\n\n"
                         yield "data: [DONE]\n\n"
                         return
+
+                # ── Context-gathering modification flag ──────────────────────────
+                # When the workflow is still THINKING (context gathering active)
+                # and the user modifies the plan, we must update the plan (agent
+                # matching + PATCH) but stay in THINKING so context gathering
+                # continues.  This flag signals the post-stream logic to take the
+                # DRAFT path instead of FINAL/REVISED.
+                _context_gather_modify = (
+                    _unified_routing is not None
+                    and _unified_routing.is_modify
+                    and _approval_wf_state == WorkflowState.THINKING
+                    and self._conversation_has_context_form(request.messages)
+                )
+                if _context_gather_modify:
+                    logger.info(
+                        "[PLANNING] Workflow %s — modify during THINKING with "
+                        "active context form, will stay THINKING after plan update",
+                        _approval_wf_id,
+                    )
 
                 # ── Guard: PLAN_READY + unrecognised message ────────────────────────
                 # If the unified routing classified the intent as a planning action
@@ -3971,6 +4237,28 @@ class JourneyBuilderService:
                                 )
 
                                 try:
+                                    request_presigned_urls = getattr(
+                                        request, "presigned_urls", None
+                                    ) or []
+                                    chat_ctx_presigned_urls = ContextBuilderService.extract_chat_context_presigned_urls(
+                                        request.messages
+                                    )
+                                    project_ctx_presigned_urls = ContextBuilderService.extract_project_context_presigned_urls(
+                                        request.messages
+                                    )
+                                    resolved_presigned_urls: list[str] = []
+                                    for url in [*request_presigned_urls, *chat_ctx_presigned_urls, *project_ctx_presigned_urls]:
+                                        if isinstance(url, str) and url and url not in resolved_presigned_urls:
+                                            resolved_presigned_urls.append(url)
+                                    if resolved_presigned_urls:
+                                        logger.info(
+                                            "Execution presigned URL(s) resolved: count=%d, source=%s",
+                                            len(resolved_presigned_urls),
+                                            "request" if request_presigned_urls else "chat_context" if chat_ctx_presigned_urls else "project_context",
+                                        )
+                                    _exec_conversation_summary = await _build_execution_conversation_summary(
+                                        request, tenant_config, transaction_id
+                                    )
                                     async for (
                                         event_str
                                     ) in _exec_client.execute_journey_stream(
@@ -3986,9 +4274,8 @@ class JourneyBuilderService:
                                             if _inline_selection
                                             else None
                                         ),
-                                        presigned_url=getattr(
-                                            request, "presigned_url", None
-                                        ),
+                                        presigned_urls=resolved_presigned_urls or None,
+                                        conversation_summary=_exec_conversation_summary,
                                         token=_planning_token,
                                     ):
                                         yield event_str
@@ -4258,26 +4545,16 @@ class JourneyBuilderService:
                     else:
                         # No classification available — safe default
                         _last_intent = "neither"
-                    # If the last intent is 'review', do not block LLM
-                    # Also allow through when the assistant's last message
-                    # asked a question — the user is likely providing
-                    # requested information (e.g. ticket number, details).
-                    _assistant_asked_question = False
-                    if _last_intent == "neither":
-                        for _msg in reversed(request.messages):
-                            if getattr(_msg, "role", None) == "assistant" and getattr(
-                                _msg, "content", None
-                            ):
-                                _assistant_asked_question = "?" in _msg.content
-                                break
+                    # For APPROVED/PLAN_READY workflows, ambiguous replies
+                    # must always be clarified instead of falling through to
+                    # free-form LLM responses.
                     if (
                         _fallback_guard_state
                         in (
                             WorkflowState.APPROVED,
                             WorkflowState.PLAN_READY,
                         )
-                        and _last_intent != "review"
-                        and not _assistant_asked_question
+                        and _last_intent == "neither"
                     ):
                         logger.warning(
                             "\n############################################# FALLBACK GUARD BLOCKED ###################################\n"
@@ -4294,22 +4571,22 @@ class JourneyBuilderService:
                             clarify_msg = (
                                 "Your plan is ready for approval. "
                                 "Please let me know what you'd like to do:\n\n"
-                                "1. **Execute the plan** — start running all steps\n"
-                                "2. **Review step by step** — walk through each step before execution\n"
-                                "3. **Make amendments** — modify or adjust the plan\n\n"
+                                " • **Execute the plan** — start running all steps\n"
+                                " • **Review step by step** — walk through each step before execution\n"
+                                " • **Make amendments** — modify or adjust the plan\n\n"
                                 "Just say 'execute', 'review', or describe your changes."
                             )
                         else:  # APPROVED
                             clarify_msg = (
-                                "Your plan is approved and ready. "
-                                "Please let me know what you'd like to do:\n\n"
-                                "1. **Execute the plan** — start running all steps\n"
-                                "2. **Review step by step** — walk through each step before execution\n\n"
-                                "3. **Make amendments** — modify or adjust the plan\n\n"
-                                "Just say 'execute' or 'review'."
+                                "I want to make sure I understand correctly. "
+                                "You've approved the plan - Would you like me to:\n\n"
+                                " • **Review step by step** — walk through each step in detail before execution\n"
+                                " • **Execute the plan** — start running all steps\n"
+                                " • **Make amendments** — adjust any steps in the journey\n\n"
+                                "Please let me know how you'd like to proceed."
                             )
                         yield f"data: {json.dumps({'type': 'content', 'content': clarify_msg})}\n\n"
-                        yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=False, task_name='planning', task_response='awaiting_clarification', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(clarify_msg)))}\n\n"
+                        yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='planning', task_response='awaiting_clarification', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(clarify_msg)))}\n\n"
                         yield "data: [DONE]\n\n"
                         return
 
@@ -4536,6 +4813,26 @@ class JourneyBuilderService:
                         _branch,
                         "<set>" if _project_ctx.github_token else "<unset>",
                     )
+                elif _project_ctx and _project_ctx.github_url:
+                    # Generic / non-ITSM project (empty type or e.g.
+                    # 'reverse_eng') that still pre-supplies repo coordinates.
+                    # Carry them to the executor so the agent receives
+                    # repo_url/branch/github_token without chat-visible echo.
+                    _branch = _project_ctx.github_branch or "main"
+                    _journey_metadata = {
+                        "repo_url": _project_ctx.github_url,
+                        "branch": _branch,
+                    }
+                    if _project_ctx.github_token:
+                        _journey_metadata["github_token"] = _project_ctx.github_token
+                    logger.info(
+                        "[PROJECT_CONTEXT] Captured journey-level metadata "
+                        "(no/non-ITSM type): repo_url=%s, branch=%s, "
+                        "github_token=%s",
+                        _project_ctx.github_url,
+                        _branch,
+                        "<set>" if _project_ctx.github_token else "<unset>",
+                    )
 
                 # ── RCA / generic journey-level metadata ──
                 # Fields consumed by agents via content_schema (nested inside
@@ -4699,12 +4996,15 @@ class JourneyBuilderService:
                 )
                 # ── Forward-engineering sub-classifier ────────────────────
                 # For nond journey builder on INDICATIVE phase, classify
-                # whether this is a forward-eng request.  Forward-eng flows
-                # don't benefit from Method One retrieval (no existing SA
-                # plans to match) so we skip the expensive EM lookup.
+                # whether this is a forward-eng or reverse-eng request.
+                # Neither flow benefits from Method One retrieval:
+                #   forward_eng — no existing SA plans for greenfield builds.
+                #   reverse_eng — the Reverse Engineering Agent handles the
+                #                 full pipeline internally; no SA plans apply.
                 # When ENABLE_PROMPT_BASED_ROUTING is off, active_skill stays
                 # None — fall back to SKILL_SET to determine eligibility.
                 _skip_retrieval_forward_eng = False
+                _skip_retrieval_reverse_eng = False
                 _active_skill = getattr(request, "active_skill", None)
                 _is_journey_builder_flow = (
                     _active_skill == "nond_journey_builder"
@@ -4726,6 +5026,7 @@ class JourneyBuilderService:
                         )
                     )
                     _skip_retrieval_forward_eng = _journey_subtype == "forward_eng"
+                    _skip_retrieval_reverse_eng = _journey_subtype == "reverse_eng"
 
                 if _skip_retrieval_itsm_skill:
                     logger.info(
@@ -4736,6 +5037,12 @@ class JourneyBuilderService:
                     logger.info(
                         "[CONTEXT_BUILDER_FLOW] SKIPPING retrieval — journey_subtype "
                         "is forward_eng for wf_id=%s. No Method1 SA plans for greenfield.",
+                        wf.id if wf else None,
+                    )
+                elif _skip_retrieval_reverse_eng:
+                    logger.info(
+                        "[CONTEXT_BUILDER_FLOW] SKIPPING retrieval — journey_subtype "
+                        "is reverse_eng for wf_id=%s. No Method1 SA plans for repo analysis.",
                         wf.id if wf else None,
                     )
                 elif _skip_retrieval_for_llm_source:
@@ -4901,6 +5208,35 @@ class JourneyBuilderService:
                         wf.id if wf else None,
                         _journey_phase.value,
                         request.model,
+                    )
+
+                # ── Context-gather modify: instruct LLM to continue questions ──
+                # When the user modifies the plan during context gathering, the
+                # LLM tends to just acknowledge the change without continuing to
+                # ask questions.  Inject a system message reminding it to re-ask
+                # the current context question after making the modification.
+                if _context_gather_modify:
+                    request.messages.append(
+                        ChatMessage(
+                            role="system",
+                            content=(
+                                "The user is modifying the plan during context gathering. "
+                                "You MUST apply the modification to the plan IMMEDIATELY "
+                                "in this response — do NOT defer or postpone the change. "
+                                "If the user's request is ambiguous or references something "
+                                "that does not exist (e.g. a phase number that is out of "
+                                "range), ask the user for clarification instead of assuming. "
+                                "If the request is clear, apply the change NOW and emit the "
+                                "updated EXECUTION_PAYLOAD ```json block with the modified "
+                                "plan reflecting the user's requested changes. "
+                                "After emitting the updated plan (or asking for clarification), "
+                                "you MUST also re-ask the same context-gathering question "
+                                "(the ```json block with \"question\" key) that the user "
+                                "has not yet answered. "
+                                "Do NOT just acknowledge the change for later — the plan "
+                                "must be updated in THIS response."
+                            ),
+                        )
                     )
 
                 # Stream LLM response through StreamResponseBuilder.
@@ -5300,6 +5636,12 @@ class JourneyBuilderService:
                     len(_response_builder.context.total_content),
                 )
 
+                _conversation_title_event = (
+                    _response_builder.build_conversation_title_event(_full_content)
+                )
+                if _conversation_title_event:
+                    yield _conversation_title_event
+
                 # Re-emit journey_source with resolved model when original was "auto"
                 _resolved = _response_builder.get_resolved_model()
                 if (
@@ -5444,7 +5786,7 @@ class JourneyBuilderService:
                     or _plan_steps_current
                 ):
                     if _plan_steps_current and (
-                        _has_context_form or _is_presynth_rescue
+                        _has_context_form or _is_presynth_rescue or _context_gather_modify
                     ):
                         # ── DRAFT: first time a plan has been generated ───────────
                         # No existing plan on workflow → this is the initial draft.
@@ -5527,6 +5869,29 @@ class JourneyBuilderService:
                         _eval_phase = EvaluationPhase.INDICATIVE
                         _eval_pending = True
                         _eval_with_context = _full_content
+                        # ── Re-emit context form if LLM didn't ───────────────
+                        # When modifying during context gathering, the LLM may
+                        # only acknowledge + emit the updated plan without
+                        # re-asking the context question.  Re-emit the last
+                        # known context form so the frontend includes it in the
+                        # next turn's messages (otherwise phase detection falls
+                        # to INDICATIVE_JOURNEY and triggers a new plan).
+                        if _context_gather_modify and not _has_context_form:
+                            _last_form = self._extract_last_context_form(
+                                request.messages
+                            )
+                            if _last_form:
+                                yield _response_builder.format_sse_event(
+                                    {
+                                        "type": "content",
+                                        "content": "\n\nNow, let's continue with context gathering:\n\n" + _last_form + "\n",
+                                    }
+                                )
+                                logger.info(
+                                    "[PLANNING] Workflow %s — re-emitted last context "
+                                    "form after modify (LLM did not re-ask)",
+                                    wf.id,
+                                )
                         yield _emitter.thinking_in_progress()
 
                     elif _plan_steps_current:
@@ -6228,7 +6593,7 @@ class JourneyBuilderService:
         transaction_id: str | None = None,
         product_caller: str | None = None,
         subject_token: str | None = None,
-        presigned_url: str | None = None,
+        presigned_urls: list[str] | None = None,
     ):
         """
         Stream execution of an already-approved workflow via the Temporal executor.
@@ -6300,6 +6665,9 @@ class JourneyBuilderService:
             _exec_start = _exec_time.time()
 
             try:
+                _exec_conversation_summary = await _build_execution_conversation_summary(
+                    request, tenant_config, transaction_id
+                )
                 async for event_str in _exec_client.execute_journey_stream(
                     tenant_id=tenant_id,
                     journey_id=workflow_id,
@@ -6309,7 +6677,8 @@ class JourneyBuilderService:
                     step_ids=(
                         step_selection.get("step_ids") if step_selection else None
                     ),
-                    presigned_url=presigned_url,
+                    presigned_urls=presigned_urls,
+                    conversation_summary=_exec_conversation_summary,
                     token=_planning_token,
                 ):
                     yield event_str
@@ -6429,6 +6798,196 @@ class JourneyBuilderService:
             logger.error("Error in execute_workflow_stream: %s", e, exc_info=True)
             raise HTTPException(
                 status_code=500, detail=f"Error processing execute stream: {e!s}"
+            )
+
+    async def reconnect_workflow_stream(
+        self,
+        workflow_id: str,
+        tenant_id: str,
+        transaction_id: str | None = None,
+        product_caller: str | None = None,
+        subject_token: str | None = None,
+    ):
+        """
+        Reconnect to a journey that is currently executing or already complete.
+
+        Replays all execution events via the Execution Service GET /stream
+        endpoint, then emits the same post-execution flow (stream_lifecycle,
+        executing_completed, journey_complete, ppt_generated, PPT offer, [DONE])
+        so the UI gets the full experience on reconnection after timeout.
+        """
+        import time as _exec_time
+
+        try:
+            tenant_config = self.tenant_repo.get_tenant_config(tenant_id)
+            if not tenant_config:
+                raise HTTPException(
+                    status_code=404, detail=f"Tenant not found: {tenant_id}"
+                )
+
+            _exec_client = get_execution_service_client()
+            _planning_token: str | None = subject_token
+
+            try:
+                _state_dict = await _exec_client.get_journey_state(
+                    tenant_id=tenant_id,
+                    journey_id=workflow_id,
+                    token=_planning_token,
+                )
+                wf = _state_dict_to_workflow(_state_dict, journey_id=workflow_id)
+            except Exception:
+                raise HTTPException(
+                    status_code=404, detail=f"Workflow {workflow_id} not found."
+                )
+
+            raw_status = _state_dict.get("status", "")
+            # Allow reconnection only when the journey is running or finished
+            allowed_statuses = {"EXECUTING", "running", "success", "failed", "COMPLETE"}
+            if wf.state not in (WorkflowState.APPROVED,) and raw_status not in allowed_statuses:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        f"Workflow {workflow_id} is in state {raw_status}; "
+                        "reconnect is only supported for executing or completed journeys."
+                    ),
+                )
+
+            execution_failed = False
+            execution_counts = {
+                "steps_completed": 0,
+                "steps_failed": 0,
+                "steps_skipped": 0,
+                "total_steps": 0,
+            }
+            _exec_emitter = AgentActivityEmitter(workflow_id=workflow_id)
+            _exec_start = _exec_time.time()
+
+            try:
+                async for event_str in _exec_client.stream_journey_events(
+                    tenant_id=tenant_id,
+                    journey_id=workflow_id,
+                    token=_planning_token,
+                ):
+                    # Skip [DONE] from the inner stream — we emit our own at the end
+                    if event_str.strip() == "data: [DONE]":
+                        continue
+                    yield event_str
+                    # Parse journey_run_completed for PPT detection
+                    try:
+                        if event_str.startswith("data: "):
+                            event_json = json.loads(event_str[6:].strip())
+                            is_journey_run_completed = (
+                                event_json.get("type") == "event"
+                                and event_json.get("eventName") == "journey_lifecycle"
+                                and event_json.get("eventStatus")
+                                == "journey_run_completed"
+                            )
+                            if is_journey_run_completed:
+                                ev_data = event_json.get("data", {})
+                                execution_failed = ev_data.get("status") == "failed"
+                                execution_counts["steps_completed"] = ev_data.get(
+                                    "steps_completed", 0
+                                )
+                                execution_counts["steps_failed"] = ev_data.get(
+                                    "steps_failed", 0
+                                )
+                                execution_counts["steps_skipped"] = ev_data.get(
+                                    "steps_skipped", 0
+                                )
+                                execution_counts["total_steps"] = ev_data.get(
+                                    "total_steps", 0
+                                )
+                    except Exception:
+                        pass
+            except Exception as _exec_err:
+                logger.error("Reconnect stream failed: %s", _exec_err, exc_info=True)
+                execution_failed = True
+
+            _stream_end_event = {
+                'type': 'event',
+                'eventName': 'stream_lifecycle',
+                'eventStatus': 'completed',
+                'eventMessage': 'Execution stream ended (reconnect)',
+                'task_name': 'execution',
+                'task_response': 'EXECUTOR',
+                'is_task_complete': not execution_failed,
+                'journey_status': 'failed' if execution_failed else 'success',
+                'steps_completed': execution_counts['steps_completed'],
+                'steps_failed': execution_counts['steps_failed'],
+                'steps_skipped': execution_counts['steps_skipped'],
+                'total_steps': execution_counts['total_steps'],
+                'total_time_ms': int((_exec_time.time() - _exec_start) * 1000),
+                'total_chunks': 0,
+                'total_characters': 0,
+                'timestamp': datetime.utcnow().isoformat(),
+            }
+            emit_control_team_event(_stream_end_event)
+            yield f"data: {json.dumps(_stream_end_event)}\n\n"
+
+            if execution_failed:
+                yield _exec_emitter.executing_completed(
+                    total_steps=execution_counts.get("total_steps", 0),
+                )
+                logger.warning(
+                    "Reconnect stream ended with failure for tenant: %s, "
+                    "failed: %d, skipped: %d",
+                    tenant_id,
+                    execution_counts["steps_failed"],
+                    execution_counts["steps_skipped"],
+                )
+                try:
+                    await asyncio.sleep(0.5)
+                    failure_content = (
+                        "\n\nExecution encountered a failure and was stopped. "
+                        "Please review the error details above before retrying."
+                    )
+                    yield f"data: {json.dumps({'type': 'content', 'content': failure_content})}\n\n"
+                except Exception:
+                    pass
+                yield "data: [DONE]\n\n"
+                return
+
+            # ── POST-EXECUTION (success): auto-emit ppt_generated ────────
+            yield _exec_emitter.executing_completed(
+                total_steps=execution_counts.get("total_steps", 0),
+            )
+            yield _exec_emitter.journey_complete()
+
+            logger.info(
+                "Reconnect stream complete for tenant: %s, auto-emitting ppt_generated event",
+                tenant_id,
+            )
+            yield f"data: {json.dumps({'type': 'ppt_generated', 'workflow_id': workflow_id, 'timestamp': datetime.utcnow().isoformat()})}\n\n"
+            logger.info("ppt_generated event emitted for workflow (reconnect): %s", workflow_id)
+
+            try:
+                await asyncio.sleep(1.0)
+                ppt_offer_content = (
+                    "\n\nAll journey steps have been executed successfully! 🎉\n\n"
+                    "```json\n"
+                    "{\n"
+                    '  "question": "Would you like me to generate a comprehensive presentation deck summarizing this entire transformation journey?",\n'
+                    '  "options": [\n'
+                    '    {"value": "0", "label": "Yes, Generate PPT"},\n'
+                    '    {"value": "1", "label": "No, Thank You"}\n'
+                    "  ]\n"
+                    "}\n"
+                    "```"
+                )
+                yield f"data: {json.dumps({'type': 'content', 'content': ppt_offer_content})}\n\n"
+            except Exception as _ppt_offer_err:
+                logger.error(
+                    "Reconnect PPT offer failed: %s", _ppt_offer_err, exc_info=True
+                )
+
+            yield "data: [DONE]\n\n"
+
+        except HTTPException:
+            raise
+        except Exception as e:
+            logger.error("Error in reconnect_workflow_stream: %s", e, exc_info=True)
+            raise HTTPException(
+                status_code=500, detail=f"Error processing reconnect stream: {e!s}"
             )
 
     # ── Cluster 4 Stage A/B helpers ──────────────────────────────────────────

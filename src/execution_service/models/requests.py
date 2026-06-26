@@ -58,9 +58,17 @@ class ExecuteJourneyRequest(BaseModel):
         None,
         description="Step IDs to execute (e.g. ['Step: 1', 'Step: 3'])",
     )
-    presigned_url: str | None = Field(
+    presigned_urls: list[str] | None = Field(
         None,
-        description="Presigned URL to fetch file data from (e.g. BRD document for A2A agents)",
+        description="Presigned URLs to fetch file data from and provide as file context to agents",
+    )
+    conversation_summary: str | None = Field(
+        None,
+        description=(
+            "Optional conversation summary text propagated to downstream execution "
+            "metadata. Used only as additional context for pre-payload LLM "
+            "argument/input-schema preparation, not sent as a direct agent input field."
+        ),
     )
 
 
@@ -71,9 +79,9 @@ class SendJourneyInputRequest(BaseModel):
         ...,
         description="Signal type: 'resume' | 'pause'",
     )
-    step_id: str = Field(
-        ...,
-        description="Step ID this input applies to",
+    step_id: str | None = Field(
+        None,
+        description="Step ID this input applies to (not required for manual pause/resume)",
     )
     comment: str | None = Field(None, description="Optional human comment")
     payload: dict[str, Any] | None = Field(

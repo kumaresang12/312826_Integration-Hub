@@ -53,6 +53,9 @@ class TenantConfigTable(Base):
     tenant_name = Column(String, nullable=False)
     litellm_proxy_url = Column(String, nullable=False)
     litellm_api_key = Column(String, nullable=True)
+    llm_cache_config = Column(
+        JSONB, nullable=True
+    )  # Single JSON object for LLM cache settings
     mcp_server_urls = Column(String, nullable=False)  # Comma-separated URLs
     mcp_allowed_tools = Column(
         String, nullable=True
@@ -71,6 +74,16 @@ class TenantConfigTable(Base):
     max_secondary_agents = Column(
         Integer, default=3, nullable=False
     )  # Max secondary agents per step
+    # Agentic workflow settings
+    agentic_mode_enabled = Column(
+        Boolean, default=True, nullable=False
+    )  # Enable agentic orchestration mode
+    max_agentic_iterations = Column(
+        Integer, default=10, nullable=False
+    )  # Max iteration count for agentic loop
+    tools_requiring_approval = Column(
+        String, nullable=True
+    )  # JSON array string of tools that require explicit approval
 
     # Model selection (RIAI-2581)
     # NULL means fall back to LiteLLM proxy list; populated = use this allowlist
@@ -120,6 +133,7 @@ class AgentRegistryTable(Base):
     description = Column(Text, nullable=True)
     version = Column(String(50), default="1.0.0")
     tags = Column(ARRAY(Text), nullable=True)  # Tags for categorization
+    namespace = Column(String(100), nullable=True)  # Optional logical namespace
     dependencies = Column(
         ARRAY(Text), nullable=True, default=[]
     )  # agent_ids that must be assigned to a preceding step before this agent can be used

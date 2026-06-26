@@ -34,6 +34,47 @@ import threading
 # occurs when an ALB closes an idle keep-alive socket while urllib3 still
 # considers it open.  The trade-off is one TCP handshake per agent call,
 # which is acceptable given the long per-step timeouts (up to 620 s).
+#
+# TCPKeepaliveAdapter additionally enables OS-level TCP keepalive probes on
+# every socket.  In production (k8s + AWS ALB), the ALB may silently drop
+# the TCP connection while the agent is processing (ALB idle timeout fires,
+# RST is sent, but NAT/conntrack absorbs the packet before it reaches the
+# IH pod socket).  Without keepalive, the IH socket stays ESTABLISHED and
+# requests.recv() blocks forever — causing Temporal to hit start_to_close_timeout
+# and retry the activity (duplicate agent calls).  With keepalive:
+#   • OS sends probe after TCP_KEEPIDLE seconds of silence (30 s)
+#   • If no ACK, re-probes every TCP_KEEPINTVL seconds (10 s)
+#   • After TCP_KEEPCNT failures (5), OS closes socket → requests raises ConnectionError
+# Total detection time: 30 + 5×10 = 80 seconds — vs. hanging until timeout (1820 s).
+import socket as _socket
+
+from requests.adapters import HTTPAdapter as _HTTPAdapter
+
+
+class _TCPKeepaliveAdapter(_HTTPAdapter):
+    """HTTPAdapter that enables TCP keepalive on every socket it creates."""
+
+    # Socket options for Linux (k8s pods).  TCP_KEEPIDLE / TCP_KEEPINTVL /
+    # TCP_KEEPCNT are Linux-specific; hasattr guards make this safe on other OSes.
+    _KEEPALIVE_OPTS = [
+        (_socket.SOL_SOCKET, _socket.SO_KEEPALIVE, 1),
+        *([(_socket.IPPROTO_TCP, _socket.TCP_KEEPIDLE, 30)]
+          if hasattr(_socket, "TCP_KEEPIDLE") else []),
+        *([(_socket.IPPROTO_TCP, _socket.TCP_KEEPINTVL, 10)]
+          if hasattr(_socket, "TCP_KEEPINTVL") else []),
+        *([(_socket.IPPROTO_TCP, _socket.TCP_KEEPCNT, 5)]
+          if hasattr(_socket, "TCP_KEEPCNT") else []),
+    ]
+
+    def init_poolmanager(self, *args, **kwargs):
+        kwargs["socket_options"] = self._KEEPALIVE_OPTS
+        super().init_poolmanager(*args, **kwargs)
+
+    def proxy_manager_for(self, proxy, **proxy_kwargs):
+        proxy_kwargs["socket_options"] = self._KEEPALIVE_OPTS
+        return super().proxy_manager_for(proxy, **proxy_kwargs)
+
+
 _thread_local = threading.local()
 
 
@@ -43,10 +84,17 @@ def _get_session() -> requests.Session:
     ``Connection: close`` instructs both urllib3 and the remote ALB to
     close the socket after each response, preventing stale-connection
     errors on subsequent requests.
+
+    ``_TCPKeepaliveAdapter`` enables OS-level TCP keepalive probes so that
+    silently-dropped connections (ALB idle timeout + k8s NAT absorbing RST)
+    are detected within ~80 s instead of hanging until the request timeout.
     """
     if not hasattr(_thread_local, "session"):
         session = requests.Session()
         session.headers.update({"Connection": "close"})
+        adapter = _TCPKeepaliveAdapter()
+        session.mount("http://", adapter)
+        session.mount("https://", adapter)
         _thread_local.session = session
     return _thread_local.session
 
@@ -54,6 +102,7 @@ def _get_session() -> requests.Session:
 # Import executor domain models
 from .agent_auth_provider import get_auth_provider
 from .hitl_detector import HITLDetector, HITLScenario
+from .marketplace_auth import resolve_marketplace_auth_headers
 from .models import (
     ExecutionStatus,
     StepContext,
@@ -1374,51 +1423,8 @@ class ExecuteStepActivity(Activity):
                 # accumulated text.
                 step = step.model_copy(update={"description": accumulated_description})
 
-        # ── [TEMP DEMO FIX] Code Builder worklist/figma override ─────────
-        # If ANY Code Builder step across the entire execution (previous or
-        # current) has a description containing "worklist app", "worklist
-        # feature", or a Figma URL, ALL Code Builder steps send only
-        # fixma_based=True — no other fields are included.
-        _codebuilder_fixma_override = False
-        if agent.agent_id == "codebuilder-009":
-            def _has_fixma_trigger(text: str) -> bool:
-                t = (text or "").lower()
-                return (
-                    "worklist app" in t or "worklist" in t
-                    or "worklist feature" in t
-                    or "figma" in t
-                )
-
-            # Check current step (accumulated_description already includes
-            # descriptions from prior same-agent steps in this execution).
-            _fixma_triggered = _has_fixma_trigger(accumulated_description)
-
-            # Also scan every previous Code Builder step result so that if
-            # an earlier step triggered the condition, this step inherits it.
-            if not _fixma_triggered and context and context.previous_results:
-                for _prev in context.previous_results:
-                    if _prev.agent_used == "codebuilder-009":
-                        _prev_desc = (_prev.metadata or {}).get("step_description", "")
-                        if _has_fixma_trigger(_prev_desc):
-                            _fixma_triggered = True
-                            logger.info(
-                                "[TEMP-DEMO] Code Builder fixma override inherited "
-                                "from previous step %s for current step %s",
-                                _prev.step_id,
-                                step.step_id,
-                            )
-                            break
-
-            if _fixma_triggered:
-                base_data = {"figma_based": True}
-                _codebuilder_fixma_override = True
-                logger.info(
-                    "[TEMP-DEMO] Code Builder fixma override active for step %s",
-                    step.step_id,
-                )
-
         # ── LLM-driven payload construction ──────────────────────────────
-        if not _codebuilder_fixma_override and json_schema.get("properties"):
+        if json_schema.get("properties"):
             # Build augmented previous_results so the LLM sees output_data
             # from upstream dependency steps as structured raw results.
             augmented_prev: list = []
@@ -1672,6 +1678,14 @@ class ExecuteStepActivity(Activity):
                 base_data[_field] = _val[len("rawtoken:"):]
                 logger.info(f"[PAYLOAD] Extracted rawtoken value for field '{_field}'")
 
+        presigned_data = context.metadata.get("presigned_data") if context else None
+        presigned_data_list = (
+            context.metadata.get("presigned_data_list") if context else None
+        )
+        has_presigned_content = bool(
+            isinstance(presigned_data, dict) and presigned_data.get("content")
+        )
+
         # Normalize content type (remove charset and other parameters)
         content_type_normalized = content_type.lower().split(";")[0].strip()
 
@@ -1680,15 +1694,104 @@ class ExecuteStepActivity(Activity):
         )
 
         if content_type_normalized == "application/json":
+            if has_presigned_content and input_schema:
+                raw_content = presigned_data.get("content", b"")
+                if isinstance(raw_content, str):
+                    raw_content = raw_content.encode("utf-8")
+
+                encoded_file = base64.b64encode(raw_content).decode("ascii")
+                file_name = presigned_data.get("filename") or "uploaded_file"
+                mime_type = presigned_data.get("content_type") or "application/octet-stream"
+
+                json_file_aliases = {
+                    "file_base64": encoded_file,
+                    "content_base64": encoded_file,
+                    "filename": file_name,
+                    "file_name": file_name,
+                    "mime_type": mime_type,
+                    "content_type": mime_type,
+                }
+
+                injected_fields: list[str] = []
+                for field_name in input_schema:
+                    if field_name in base_data:
+                        continue
+                    if field_name in json_file_aliases:
+                        base_data[field_name] = json_file_aliases[field_name]
+                        injected_fields.append(field_name)
+
+                if injected_fields:
+                    logger.info(
+                        "[PAYLOAD] Injected presigned file fields into JSON payload: %s",
+                        injected_fields,
+                    )
+
             return base_data, None
 
         if content_type_normalized == "multipart/form-data":
             form_data = dict(base_data)
             files = {}
 
+            if has_presigned_content and input_schema:
+                file_name = presigned_data.get("filename") or "uploaded_file"
+                mime_type = presigned_data.get("content_type") or "application/octet-stream"
+                file_content = presigned_data.get("content", b"")
+                if isinstance(file_content, str):
+                    file_content = file_content.encode("utf-8")
+
+                injected_multipart_fields: list[str] = []
+                for field_name in input_schema:
+                    field_lower = field_name.lower()
+                    if "file" in field_lower or field_lower in {
+                        "attachment",
+                        "attachments",
+                        "document",
+                        "documents",
+                        "upload",
+                        "uploads",
+                    }:
+                        files[field_name] = (file_name, file_content, mime_type)
+                        injected_multipart_fields.append(field_name)
+
+                if injected_multipart_fields:
+                    logger.info(
+                        "[PAYLOAD] Injected presigned file into multipart fields: %s",
+                        injected_multipart_fields,
+                    )
+
+            if isinstance(presigned_data_list, list) and presigned_data_list:
+                multipart_file_items = []
+                for _pd in presigned_data_list:
+                    if not isinstance(_pd, dict):
+                        continue
+                    _content = _pd.get("content", b"")
+                    if isinstance(_content, str):
+                        _content = _content.encode("utf-8")
+                    multipart_file_items.append(
+                        (
+                            _pd.get("filename") or "uploaded_file",
+                            _content,
+                            _pd.get("content_type") or "application/octet-stream",
+                        )
+                    )
+
+                if multipart_file_items:
+                    for field_name in input_schema:
+                        field_lower = field_name.lower()
+                        if field_lower in {"files", "attachments", "documents", "uploads"}:
+                            files[field_name] = multipart_file_items
+                            logger.info(
+                                "[PAYLOAD] Injected %d presigned files into multipart field '%s'",
+                                len(multipart_file_items),
+                                field_name,
+                            )
+                            break
+
             if agent.config.get("file_fields"):
                 file_fields = agent.config.get("file_fields", {})
                 for field_name, file_info in file_fields.items():
+                    if field_name in files:
+                        continue
                     files[field_name] = (
                         file_info.get("filename", "file.txt"),
                         file_info.get("content", ""),
@@ -1704,6 +1807,42 @@ class ExecuteStepActivity(Activity):
             f"Unknown Content-Type: {content_type_normalized}, defaulting to JSON"
         )
         return base_data, None
+
+    async def _resolve_marketplace_auth_headers(
+        self, context: StepContext
+    ) -> dict[str, str]:
+        """Resolve Marketplace agent auth headers for the current step.
+
+        Marketplace agents carry a ``contribution_id`` in ``marketplace_info``
+        but only a minimal ``{"type": ...}`` auth stub in ``http_config`` (no
+        credentials). When the agent declares a non-``none`` auth type we fetch
+        fresh credentials from the Marketplace secret API using the caller's
+        OBO-exchanged token and return the resulting Authorization header.
+
+        The caller token is not carried in Temporal workflow history; it is
+        looked up from the ephemeral Redis store by ``execution_id`` (falling
+        back to ``context.caller_token`` for the in-process executor path).
+
+        Returns an empty dict when the agent is not a Marketplace agent or its
+        auth type is ``none``. Raises on auth resolution failure so the step
+        fails with a clear error rather than calling the agent unauthenticated.
+        """
+        agent = context.agent
+        marketplace_info = getattr(agent, "marketplace_info", None) or {}
+        if not marketplace_info.get("contribution_id"):
+            return {}
+
+        # In-process executor passes the token directly on the context; the
+        # Temporal path stores it in Redis keyed by execution_id.
+        caller_token = context.caller_token
+        if not caller_token and context.execution_id:
+            from .caller_token_store import get_caller_token
+
+            caller_token = await get_caller_token(context.execution_id)
+
+        return await resolve_marketplace_auth_headers(
+            marketplace_info, caller_token
+        )
 
     async def _call_agent_api_directly(
         self, context: StepContext
@@ -1745,6 +1884,10 @@ class ExecuteStepActivity(Activity):
         auth_headers = await auth_provider.resolve_auth_headers(auth_cfg)
         headers.update(auth_headers)
 
+        # Marketplace agents: resolve credentials from the Marketplace secret API
+        # (overrides any static/provider auth headers for the agent call).
+        headers.update(await self._resolve_marketplace_auth_headers(context))
+
         # Build full URL
         api_url = f"{base_url}{execute_path}"
 
@@ -1783,9 +1926,20 @@ class ExecuteStepActivity(Activity):
             # requests library will set it automatically with the proper boundary.
             # IMPORTANT: pass fields via files= as (None, value) tuples — this forces
             # true multipart encoding. Using data= alone sends application/x-www-form-urlencoded.
-            multipart_fields = {k: (None, str(v)) for k, v in payload_data.items()}
+            multipart_fields: list[tuple[str, Any]] = [
+                (k, (None, str(v))) for k, v in payload_data.items()
+            ]
             if files:
-                multipart_fields.update(files)
+                for field_name, field_value in files.items():
+                    if (
+                        isinstance(field_value, list)
+                        and field_value
+                        and isinstance(field_value[0], tuple)
+                    ):
+                        for file_item in field_value:
+                            multipart_fields.append((field_name, file_item))
+                    else:
+                        multipart_fields.append((field_name, field_value))
             request_kwargs["files"] = multipart_fields
             request_kwargs["headers"] = {
                 k: v for k, v in headers.items() if k.lower() != "content-type"
@@ -2031,6 +2185,10 @@ class ExecuteStepActivity(Activity):
                     ):
                         extra_headers[key] = val
 
+        # ── Marketplace agents: resolve credentials from the Marketplace API ──
+        # (overrides any static/provider auth headers for the agent call).
+        extra_headers.update(await self._resolve_marketplace_auth_headers(context))
+
         # ── Resolve JSON-RPC method from runtime config ──
         # Agents can override via runtime.a2a_method; default is message/send.
         rpc_method = (agent.runtime or {}).get("a2a_method") or "message/send"
@@ -2270,6 +2428,85 @@ class ExecuteStepActivity(Activity):
                     data_part[field_name] = data_part[field_name] + stack_note
 
         if needs_file:
+            presigned_data = context.metadata.get("presigned_data") if context else None
+            has_presigned_content = bool(
+                isinstance(presigned_data, dict) and presigned_data.get("content")
+            )
+
+            if has_presigned_content:
+                raw_content = presigned_data.get("content", b"")
+                if isinstance(raw_content, str):
+                    raw_content = raw_content.encode("utf-8")
+
+                encoded_file = base64.b64encode(raw_content).decode("ascii")
+                source_filename = presigned_data.get("filename") or "uploaded_file"
+                source_mime_type = presigned_data.get("content_type") or "application/octet-stream"
+
+                if data_part is None:
+                    data_part = {}
+
+                presigned_aliases = {
+                    "file_base64": encoded_file,
+                    "content_base64": encoded_file,
+                    "filename": source_filename,
+                    "file_name": source_filename,
+                    "mime_type": source_mime_type,
+                    "content_type": source_mime_type,
+                }
+                presigned_injected: list[str] = []
+                for field_name in input_schema:
+                    if field_name in data_part:
+                        continue
+                    if field_name in presigned_aliases:
+                        data_part[field_name] = presigned_aliases[field_name]
+                        presigned_injected.append(field_name)
+
+                if presigned_injected:
+                    logger.info(
+                        "[A2A] Injected presigned file (%s, %d bytes) into fields: %s",
+                        source_filename,
+                        len(raw_content),
+                        presigned_injected,
+                    )
+
+                presigned_data_list = (
+                    context.metadata.get("presigned_data_list") if context else None
+                )
+                if isinstance(presigned_data_list, list) and presigned_data_list:
+                    a2a_files_payload = []
+                    for _pd in presigned_data_list:
+                        if not isinstance(_pd, dict):
+                            continue
+                        _content = _pd.get("content", b"")
+                        if isinstance(_content, str):
+                            _content = _content.encode("utf-8")
+                        a2a_files_payload.append(
+                            {
+                                "file_base64": base64.b64encode(_content).decode("ascii"),
+                                "filename": _pd.get("filename") or "uploaded_file",
+                                "mime_type": _pd.get("content_type")
+                                or "application/octet-stream",
+                            }
+                        )
+
+                    if a2a_files_payload:
+                        for field_name in input_schema:
+                            if field_name in data_part:
+                                continue
+                            if field_name.lower() in {
+                                "files",
+                                "attachments",
+                                "documents",
+                                "uploads",
+                            }:
+                                data_part[field_name] = a2a_files_payload
+                                logger.info(
+                                    "[A2A] Injected %d presigned files into field '%s'",
+                                    len(a2a_files_payload),
+                                    field_name,
+                                )
+                                break
+
             desc_text = context.step.description or context.step.name or prompt
             if brd_default_stack and desc_text:
                 stack_prefix = (
@@ -2283,7 +2520,8 @@ class ExecuteStepActivity(Activity):
                     "[A2A] Prepended BRD_DEFAULT_STACK=%s to description text",
                     brd_default_stack,
                 )
-            if desc_text:
+
+            if desc_text and not has_presigned_content:
                 synth_filename = f"step_{context.step.step_number}_requirements.pdf"
                 tmp_path = None
                 try:
@@ -3745,12 +3983,31 @@ class ExecuteStepActivity(Activity):
                 ]
             )
 
+        # Include conversation summary as an explicit context block so the LLM
+        # can consistently use it during input-schema/argument preparation.
+        _conversation_summary_text = ""
+        if context_metadata:
+            _conversation_summary_raw = context_metadata.get("conversation_summary")
+            if isinstance(_conversation_summary_raw, str):
+                _conversation_summary_text = _conversation_summary_raw.strip()
+
+        if _conversation_summary_text:
+            user_parts.extend(
+                [
+                    "",
+                    "## Conversation summary context",
+                    "Use this summary as additional context while preparing tool input/schema arguments.",
+                    _conversation_summary_text,
+                ]
+            )
+
         if context_metadata:
             # Filter out internal keys and secrets before exposing to LLM
             _safe_metadata = {
                 k: ("<redacted>" if "token" in k.lower() or "secret" in k.lower() else v)
                 for k, v in context_metadata.items()
-                if not k.startswith("_") and k not in ("executor_backend",)
+                if not k.startswith("_")
+                and k not in ("executor_backend", "conversation_summary")
             }
             if _safe_metadata:
                 user_parts.extend(
@@ -3854,6 +4111,11 @@ class ExecuteStepActivity(Activity):
             f"context={'chain_raw' if raw_outputs else 'step_description'}, "
             f"prev_results={len(previous_results)}"
         )
+        user_prompt = "\n".join(user_parts)
+        if _conversation_summary_text:
+            logger.warning(
+                "[MCP-EXEC][CONV-SUMMARY] Included conversation summary in payload-analysis prompt "
+            )
 
         try:
             connector = MCPConnector(
@@ -3868,7 +4130,7 @@ class ExecuteStepActivity(Activity):
                 model=effective_model,
                 messages=[
                     ChatMessage(role="system", content=system_content),
-                    ChatMessage(role="user", content="\n".join(user_parts)),
+                    ChatMessage(role="user", content=user_prompt),
                 ],
                 max_tokens=4096,
                 temperature=0.0,

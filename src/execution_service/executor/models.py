@@ -56,6 +56,9 @@ class StepEventType(str, Enum):
     TOOL_AWAITING_AGENT_RESPONSE = "tool_awaiting_agent_response"
     # Per-tool real-time result event
     TOOL_RESULT = "tool_result"
+    # Manual pause/resume events
+    EXECUTION_PAUSED = "execution_paused"
+    EXECUTION_RESUMED = "execution_resumed"
 
 
 class NormalizedStep(BaseModel):
@@ -164,6 +167,12 @@ class ResolvedAgent(BaseModel):
     # Runtime configuration (includes http_config, input_schema, output_schema)
     runtime: dict[str, Any] | None = Field(
         None, description="Complete runtime configuration"
+    )
+
+    # Marketplace metadata (carries contribution_id / auth_type for agents
+    # onboarded from the SynOps marketplace; used to resolve auth at runtime).
+    marketplace_info: dict[str, Any] = Field(
+        default_factory=dict, description="Marketplace metadata"
     )
 
     # Legacy fields for backward compatibility
@@ -426,6 +435,11 @@ class StepContext(BaseModel):
     execution_id: str = Field(..., description="Unique execution ID")
     previous_results: list[StepResult] = Field(
         default_factory=list, description="Results from previous steps"
+    )
+    caller_token: str | None = Field(
+        None,
+        description="Caller's bearer token, used for on-behalf-of token exchange "
+        "when resolving marketplace agent credentials at runtime.",
     )
     metadata: dict[str, Any] = Field(
         default_factory=dict, description="Additional context metadata"

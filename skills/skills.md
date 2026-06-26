@@ -206,7 +206,7 @@ array — the backend populates it at runtime based on step intent matching.
 
 **Common (both scenarios, after constraints + step-refining):**
 - After ALL step-refining answered: Update descriptions -> EXECUTION_PAYLOAD -> Journey Review -> invite add/modify
-- Review Gate: "Your plan has been approved! Would you like to review step by step, execute the plan, or do you have any final amendments?"
+- Review Gate: "Your plan has been approved! To confirm, would you like to:  • Review step by step - Walk through each step in detail before execution  • Execute the plan - start running all steps  • Make amendments - Adjust any steps in the journey Please let me know how you'd like to proceed."
 - Execution: MCP inline + agent backend -> consolidated deliverable
 
 🚨 CONTEXT GATHERING — COLLECT ONLY, NO REFINEMENT:

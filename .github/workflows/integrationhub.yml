@@ -207,12 +207,12 @@ jobs:
       # ─────────────────────────────────────────────────────────────────────────
       ssm-parameters: |
         ENVIRONMENT_URL=/riai/environment/base_url
+        APP_ENV=/riai/environment/name
         KEYCLOAK_URL=/riai/integration_hub/keycloak/url
         KEYCLOAK_REALM=/riai/integration_hub/keycloak/realm
         REDIRECT_URI=/riai/integration_hub/external_url
         POST_LOGOUT_REDIRECT_URI=/riai/integration_hub/external_url
         POSTGRES_HOST=/riai/aurora/cluster_endpoint
-        POSTGRES_DB=/riai/aurora/database_name
         POSTGRES_USER=/riai/aurora/master_username
         POSTGRES_PASSWORD=/riai/aurora/master_password
         POSTGRES_PORT=/riai/aurora/port
@@ -226,6 +226,9 @@ jobs:
         KEYCLOAK_TOKEN_AUDIENCE=/riai/integration_hub/keycloak/backend_client_id
         TOKEN_EXCHANGE_AUDIENCES=/riai/enterprise_memory/keycloak/backend_client_id
         KEYCLOAK_CLIENT_SECRET=/riai/canvas/keycloak/backend_client_secret
+        LITELLM_PROXY_URL=/riai/litellm/url
+        LITELLM_API_KEY=/riai/litellm/master_key
+        REDIS_URL=/riai/redis/url
       # Whether to fail the workflow if an SSM parameter is not found
       # Default: false (missing parameters are skipped with a warning)
       # ssm-fail-on-missing: false

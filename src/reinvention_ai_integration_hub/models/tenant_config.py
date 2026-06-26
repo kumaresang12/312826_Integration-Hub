@@ -63,12 +63,168 @@ class WorkflowAskModeConfig(BaseModel):
     )
 
 
+class LlmCacheConfig(BaseModel):
+    """Single nested configuration object for tenant LLM cache settings."""
+
+    semantic_cache_embedding_model: Optional[str] = Field(
+        default=None,
+        description="Optional tenant override for semantic cache embedding model",
+    )
+    LOG_LEVEL: Optional[str] = Field(
+        default=None,
+        description="Optional tenant override for service log level",
+    )
+
+    LLM_CACHE_ENABLED: Optional[bool] = Field(
+        default=None,
+        description="Enable/disable exact LLM cache for this tenant",
+    )
+    LLM_SEMANTIC_CACHE_ENABLED: Optional[bool] = Field(
+        default=None,
+        description="Enable/disable semantic LLM cache for this tenant",
+    )
+    LLM_SEMANTIC_CACHE_INDEX: Optional[str] = Field(
+        default=None,
+        description="Semantic cache index name",
+    )
+    LLM_SEMANTIC_CACHE_DISTANCE_THRESHOLD: Optional[float] = Field(
+        default=None,
+        description="Max vector distance accepted for semantic cache hit",
+    )
+    LLM_SEMANTIC_CACHE_MIN_TEXT_LEN: Optional[int] = Field(
+        default=None,
+        description="Minimum text length eligible for semantic cache",
+    )
+    LLM_SEMANTIC_DEBUG_TOP_K: Optional[int] = Field(
+        default=None,
+        description="Top-K semantic candidates to inspect in debug mode",
+    )
+    LLM_SEMANTIC_EMBEDDING_TIMEOUT_SECONDS: Optional[int] = Field(
+        default=None,
+        description="Embedding request timeout in seconds",
+    )
+    LLM_CACHE_TTL_SECONDS: Optional[int] = Field(
+        default=None,
+        description="TTL for cached entries in seconds",
+    )
+    REDIS_URL: Optional[str] = Field(
+        default=None,
+        description="Tenant-scoped Redis connection URL override",
+    )
+    LLM_CACHE_KEY_PREFIX: Optional[str] = Field(
+        default=None,
+        description="Prefix used for tenant cache keys",
+    )
+    LLM_SEMANTIC_EMBEDDING_DIMS: Optional[int] = Field(
+        default=None,
+        description="Embedding dimensions override; 0 means auto-detect",
+    )
+    LLM_SEMANTIC_EMBEDDING_MAX_CHARS: Optional[int] = Field(
+        default=None,
+        description="Maximum characters sent for embedding",
+    )
+    LLM_SEMANTIC_RERANK_ENABLED: Optional[bool] = Field(
+        default=None,
+        description="Enable/disable LLM reranking over semantic cache candidates",
+    )
+    LLM_SEMANTIC_RERANK_MODEL: Optional[str] = Field(
+        default=None,
+        description="Model used for semantic cache reranking",
+    )
+    LLM_SEMANTIC_RERANK_TOP_K: Optional[int] = Field(
+        default=None,
+        description="Maximum candidate count passed to LLM reranker",
+    )
+    LLM_SEMANTIC_RERANK_TIMEOUT_SECONDS: Optional[int] = Field(
+        default=None,
+        description="Timeout in seconds for semantic rerank LLM call",
+    )
+
+
 class TenantConfig(BaseModel):
     """Tenant configuration with LiteLLM and MCP servers"""
     tenant_id: str = Field(..., description="Tenant identifier")
     tenant_name: str = Field(..., description="Tenant name")
     litellm_proxy_url: str = Field(..., description="LiteLLM proxy URL")
     litellm_api_key: Optional[str] = Field(None, description="API key for proxy")
+    # Legacy top-level fields retained for backwards compatibility.
+    semantic_cache_embedding_model: Optional[str] = Field(
+        default=None,
+        description="Optional tenant override for semantic cache embedding model",
+    )
+    llm_cache_config: Optional[LlmCacheConfig] = Field(
+        default=None,
+        description="Single nested object for all LLM cache settings",
+    )
+    LOG_LEVEL: Optional[str] = Field(
+        default=None,
+        description="Optional tenant override for service log level",
+    )
+    # Legacy top-level cache fields retained for backwards compatibility.
+    LLM_CACHE_ENABLED: Optional[bool] = Field(
+        default=None,
+        description="Enable/disable exact LLM cache for this tenant",
+    )
+    LLM_SEMANTIC_CACHE_ENABLED: Optional[bool] = Field(
+        default=None,
+        description="Enable/disable semantic LLM cache for this tenant",
+    )
+    LLM_SEMANTIC_CACHE_INDEX: Optional[str] = Field(
+        default=None,
+        description="Semantic cache index name",
+    )
+    LLM_SEMANTIC_CACHE_DISTANCE_THRESHOLD: Optional[float] = Field(
+        default=None,
+        description="Max vector distance accepted for semantic cache hit",
+    )
+    LLM_SEMANTIC_CACHE_MIN_TEXT_LEN: Optional[int] = Field(
+        default=None,
+        description="Minimum text length eligible for semantic cache",
+    )
+    LLM_SEMANTIC_DEBUG_TOP_K: Optional[int] = Field(
+        default=None,
+        description="Top-K semantic candidates to inspect in debug mode",
+    )
+    LLM_SEMANTIC_EMBEDDING_TIMEOUT_SECONDS: Optional[int] = Field(
+        default=None,
+        description="Embedding request timeout in seconds",
+    )
+    LLM_CACHE_TTL_SECONDS: Optional[int] = Field(
+        default=None,
+        description="TTL for cached entries in seconds",
+    )
+    REDIS_URL: Optional[str] = Field(
+        default=None,
+        description="Tenant-scoped Redis connection URL override",
+    )
+    LLM_CACHE_KEY_PREFIX: Optional[str] = Field(
+        default=None,
+        description="Prefix used for tenant cache keys",
+    )
+    LLM_SEMANTIC_EMBEDDING_DIMS: Optional[int] = Field(
+        default=None,
+        description="Embedding dimensions override; 0 means auto-detect",
+    )
+    LLM_SEMANTIC_EMBEDDING_MAX_CHARS: Optional[int] = Field(
+        default=None,
+        description="Maximum characters sent for embedding",
+    )
+    LLM_SEMANTIC_RERANK_ENABLED: Optional[bool] = Field(
+        default=None,
+        description="Enable/disable LLM reranking over semantic cache candidates",
+    )
+    LLM_SEMANTIC_RERANK_MODEL: Optional[str] = Field(
+        default=None,
+        description="Model used for semantic cache reranking",
+    )
+    LLM_SEMANTIC_RERANK_TOP_K: Optional[int] = Field(
+        default=None,
+        description="Maximum candidate count passed to LLM reranker",
+    )
+    LLM_SEMANTIC_RERANK_TIMEOUT_SECONDS: Optional[int] = Field(
+        default=None,
+        description="Timeout in seconds for semantic rerank LLM call",
+    )
     mcp_server_urls: List[str] = Field(
         default_factory=list,
         description=(

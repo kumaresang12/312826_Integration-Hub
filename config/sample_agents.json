@@ -140,7 +140,7 @@
       "type": "universal_provider",
       "protocol": "http",
       "http_config": {
-        "base_url": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com",
+        "base_url": "http://dev01-agent-alb-988670189.us-east-1.elb.amazonaws.com",
         "endpoints": {
           "execute": {
             "path": "/api/mixquery"
@@ -391,6 +391,11 @@
           "type": "string",
           "required": true,
           "description": "The query or instruction for the architect agent"
+        },
+        "files": {
+          "type": "array",
+          "required": false,
+          "description": "Optional multipart file attachments with additional supporting docs such as architecture.pdf or requirements.docx, Do not include URL"
         }
       },
       "output_schema": {
@@ -448,7 +453,7 @@
     "registered_at": "2026-03-23T10:00:00.000000+00:00",
     "last_executed_at": null,
     "is_active": true,
-    "enabled": false,
+    "enabled": true,
     "tenant_id": "ihtenant1"
   },
   {
@@ -621,6 +626,11 @@
           "type": "string",
           "required": true,
           "description": "The query or instruction for the business analyst agent"
+        },
+        "files": {
+          "type": "array",
+          "required": false,
+          "description": "Optional multipart file attachments with additional supporting docs such as architecture.pdf or requirements.docx, Do not include URL"
         }
       },
       "output_schema": {
@@ -678,7 +688,7 @@
     "registered_at": "2026-03-23T10:00:00.000000+00:00",
     "last_executed_at": null,
     "is_active": true,
-    "enabled": false,
+    "enabled": true,
     "tenant_id": "ihtenant1"
   },
   {
@@ -850,6 +860,11 @@
           "type": "string",
           "required": true,
           "description": "The query or instruction for the developer agent"
+        },
+        "files": {
+          "type": "array",
+          "required": false,
+          "description": "Optional multipart file attachments with additional supporting docs such as architecture.pdf or requirements.docx, Do not include URL"
         }
       },
       "output_schema": {
@@ -1080,6 +1095,11 @@
           "type": "string",
           "required": true,
           "description": "The query or instruction for the scrum master agent"
+        },
+        "files": {
+          "type": "array",
+          "required": false,
+          "description": "Optional multipart file attachments with additional supporting docs such as architecture.pdf or requirements.docx, Do not include URL"
         }
       },
       "output_schema": {
@@ -1310,6 +1330,11 @@
           "type": "string",
           "required": true,
           "description": "The query or instruction for the QA agent"
+        },
+        "files": {
+          "type": "array",
+          "required": false,
+          "description": "Optional multipart file attachments with additional supporting docs such as architecture.pdf or requirements.docx, Do not include URL"
         }
       },
       "output_schema": {
@@ -1539,6 +1564,11 @@
           "type": "string",
           "required": true,
           "description": "The query or instruction for the UI developer agent"
+        },
+        "files": {
+          "type": "array",
+          "required": false,
+          "description": "Optional multipart file attachments with additional supporting docs such as architecture.pdf or requirements.docx, Do not include URL"
         }
       },
       "output_schema": {
@@ -1768,6 +1798,11 @@
           "type": "string",
           "required": true,
           "description": "The query or instruction for the design architect agent"
+        },
+        "files": {
+          "type": "array",
+          "required": false,
+          "description": "Optional file attachment, not urlsOptional multipart file attachments with additional supporting docs such as architecture.pdf or requirements.docx, Do not include URL"
         }
       },
       "output_schema": {
@@ -1994,7 +2029,7 @@
           "Accept": "application/json",
           "X-API-KEY": "ihagentkey123"
         },
-        "timeout": 620,
+        "timeout": 1820,
         "auth": {
           "type": "api_key",
           "api_key": "ihagentkey123"
@@ -2003,13 +2038,8 @@
       "input_schema": {
         "product_requirements": {
           "type": "string",
-          "required": false,
-          "description": " text describing the application or feature to build"
-        },
-        "figma_based": {
-          "type": "boolean",
-          "required": false,
-          "description": "if fixma url given in the context this should be enabled to true, so that the agent can fetch the fixma data and use it for building the application"
+          "required": true,
+          "description": "Required text describing the application or feature to build"
         },
         "project_name": {
           "type": "string",
@@ -2019,10 +2049,25 @@
         "files": {
           "type": "array",
           "required": false,
-          "description": "Optional multipart file attachments such as architecture.pdf or requirements.docx"
+          "description": "Optional multipart file attachments with additional supporting docs such as architecture.pdf or requirements.docx"
+        },
+        "figma_url": {
+          "type": "string",
+          "required": false,
+          "description": "Optional Figma design URL. When provided, the agent fetches the Figma design and builds the UI from it. When omitted, the agent uses its own creativity and applies its own CSS styling."
+        },
+        "figma_page_name": {
+          "type": "string",
+          "required": false,
+          "description": "Optional Figma page name to build from. Only used together with figma_url and has no effect without it. Defaults to the first page when not specified, but it should be provided for accurate results."
         }
       },
       "output_schema": {
+        "success": {
+          "type": "boolean",
+          "display": true,
+          "description": "Whether the build completed successfully"
+        },
         "build_number": {
           "type": "string",
           "display": true,
@@ -2063,35 +2108,20 @@
           "display": true,
           "description": "Error message if the build failed, null on success"
         },
-        "gitlab_enabled": {
+        "github_enabled": {
           "type": "boolean",
           "display": true,
-          "description": "Whether GitLab integration was used"
+          "description": "Whether GitHub integration was used"
         },
-        "gitlab_repo_url": {
+        "github_repo_url": {
           "type": "string",
           "display": true,
-          "description": "GitLab repository URL"
+          "description": "GitHub repository URL"
         },
-        "gitlab_branch": {
+        "github_branch": {
           "type": "string",
           "display": true,
-          "description": "GitLab branch name for this build"
-        },
-        "gitlab_namespace": {
-          "type": "string",
-          "display": true,
-          "description": "GitLab namespace or group"
-        },
-        "gitlab_project_url": {
-          "type": "string",
-          "display": true,
-          "description": "GitLab project tree URL for this branch"
-        },
-        "gitlab_project_id": {
-          "type": "integer",
-          "display": true,
-          "description": "GitLab project ID"
+          "description": "GitHub branch name for this build"
         }
       }
     },
@@ -2276,41 +2306,34 @@
         },
         "http_method": "POST",
         "headers": {
-          "Content-Type": "application/json",
+          "Content-Type": "multipart/form-data",
           "Accept": "application/json",
           "X-API-KEY": "ihagentkey123"
         },
-        "timeout": 620,
+        "timeout": 1820,
         "auth": {
           "type": "api_key",
           "api_key": "ihagentkey123"
         }
       },
       "input_schema": {
-        "build_s3_path": {
+        "github_branch": {
           "type": "string",
           "required": true,
-          "description": "S3 URI to the build artifact, for example s3://builder-agent-artefacts/builds/generated-app/build-20260415065758-62f3f5"
+          "description": "GitHub branch produced by the Code Builder step, for example feat/RIAI-1111-build-20260615061630-ab515e. Retrieved from the Code Builder response (github_branch field)."
         },
-        "build_number": {
+        "project_name": {
           "type": "string",
           "required": true,
-          "description": "Unique build identifier, for example build-20260415065758-62f3f5"
-        },
-        "service_config": {
-          "type": "object",
-          "required": false,
-          "description": "Optional deployment service configuration",
-          "properties": {
-            "desired_count": {
-              "type": "integer",
-              "required": false,
-              "description": "Desired number of running service instances"
-            }
-          }
+          "description": "Project/repository folder name produced by the Code Builder step, for example fullstack-ab515e. Retrieved from the Code Builder response (project_name field)."
         }
       },
       "output_schema": {
+        "success": {
+          "type": "boolean",
+          "display": true,
+          "description": "Whether the deployment completed successfully"
+        },
         "deployment_id": {
           "type": "string",
           "display": true,
@@ -2860,59 +2883,44 @@
           "Content-Type": "application/json",
           "Accept": "application/json"
         },
-        "timeout": 900
+        "timeout": 1500
       },
       "input_schema": {
-        "repoUrl": {
-          "type": "string",
-          "required": true,
-          "description": "Git repository URL (GitLab or GitHub) to clone and analyse"
-        },
-        "branch": {
-          "type": "string",
-          "required": true,
-          "default": "main",
-          "description": "Branch to checkout for analysis"
-        },
-        "token": {
-          "type": "string",
-          "required": true,
-          "description": "Personal access token for authenticating with the Git provider"
-        },
-        "userIntent": {
-          "type": "string",
-          "required": true,
-          "description": "The documentation generation intent or instruction from the user"
-        },
-        "options": {
+        "source": {
           "type": "object",
           "required": true,
-          "description": "Optional flags controlling documentation output sections",
+          "description": "Source repository details for cloning and analysis",
           "properties": {
-            "includeDiagrams": {
-              "type": "boolean",
-              "default": true,
-              "description": "Whether to include architecture and flow diagrams"
+            "url": {
+              "type": "string",
+              "required": true,
+              "description": "Git repository URL (GitLab or GitHub) to clone and analyse"
             },
-            "includeCriticReview": {
-              "type": "boolean",
-              "default": true,
-              "description": "Whether to include the verification critic review"
+            "branch": {
+              "type": "string",
+              "required": true,
+              "description": "Branch to checkout for analysis"
             },
-            "includeTechnicalAppendix": {
-              "type": "boolean",
-              "default": true,
-              "description": "Whether to include the detailed technical appendix"
+            "token": {
+              "type": "string",
+              "required": true,
+              "description": "Personal access token for authenticating with the Git provider"
             }
           }
         },
-        "waitForCompletion": {
+        "mode": {
+          "type": "string",
+          "required": true,
+          "default": "full-analysis",
+          "description": "Analysis mode to execute (e.g. full-analysis, reverse)"
+        },
+        "wait_for_completion": {
           "type": "boolean",
           "required": true,
           "default": true,
           "description": "Whether to wait for the full pipeline to complete before returning"
         },
-        "waitTimeoutMs": {
+        "wait_timeout_ms": {
           "type": "integer",
           "required": true,
           "default": 900000,
@@ -2923,10 +2931,15 @@
           "required": true,
           "default": true,
           "description": "Whether to push generated documentation back to the repository"
+        },
+        "output_docs_branch": {
+          "type": "string",
+          "required": true,
+          "description": "Branch where the generated documentation will be pushed . Must be a valid branch name."
         }
       },
       "output_schema": {
-        "runId": {
+        "run_id": {
           "type": "string",
           "display": true,
           "description": "Unique identifier for this analysis run"
@@ -2934,112 +2947,58 @@
         "status": {
           "type": "string",
           "display": true,
-          "description": "Pipeline execution status (completed, failed, running)"
+          "description": "Pipeline execution status (completed, degraded, failed, running)"
         },
         "mode": {
           "type": "string",
           "display": true,
-          "description": "Analysis mode (e.g. reverse)"
+          "description": "Analysis mode executed (e.g. full-analysis, reverse)"
         },
-        "intent": {
-          "type": "string",
-          "display": true,
-          "description": "Resolved documentation intent (e.g. functional-doc, full-analysis)"
-        },
-        "repoUrl": {
-          "type": "string",
-          "display": true,
-          "description": "Repository URL that was analysed"
-        },
-        "source": {
+        "plan": {
           "type": "object",
-          "display": true,
-          "description": "Repository source details including provider type, branch, and authentication"
+          "display": false,
+          "description": "Execution plan listing the ordered pipeline stages",
+          "properties": {
+            "stages": {
+              "type": "array",
+              "description": "Ordered list of stage names executed (ingestion, static_analysis, runtime_behavior, business_semantics, diagram_generation, doc_synthesis, verification_critic)"
+            }
+          }
         },
-        "startedAt": {
+        "started_at": {
           "type": "string",
           "display": true,
           "description": "ISO-8601 timestamp when the pipeline started"
         },
-        "completedAt": {
+        "updated_at": {
+          "type": "string",
+          "display": false,
+          "description": "ISO-8601 timestamp of the last status update"
+        },
+        "completed_at": {
           "type": "string",
           "display": true,
           "description": "ISO-8601 timestamp when the pipeline completed"
-        },
-        "executionPlan": {
-          "type": "array",
-          "display": true,
-          "description": "Ordered list of agent step names executed in the pipeline"
-        },
-        "steps": {
-          "type": "array",
-          "display": true,
-          "description": "Detailed status of each pipeline step with timing (step, status, startedAt, completedAt)"
-        },
-        "outputDir": {
-          "type": "string",
-          "display": true,
-          "description": "Local output directory path where run artifacts and markdown files are stored"
-        },
-        "markdownFiles": {
-          "type": "array",
-          "display": true,
-          "description": "List of generated markdown documentation files with fileName, step, and downloadUrl"
-        },
-        "result": {
-          "type": "object",
-          "display": true,
-          "description": "Full pipeline output containing per-stage results",
-          "properties": {
-            "ingestion": {
-              "type": "object",
-              "description": "Repository ingestion results including tech stack profile, module map, entry points, bounded contexts, architecture style, repo signals, and domain insights"
-            },
-            "staticAnalysis": {
-              "type": "object",
-              "description": "Static code analysis results including dependency graph, entity candidates, key modules, architectural patterns, LLM module annotations, LLM entity relationships, LLM code quality insights, and confidence notes"
-            },
-            "runtimeInference": {
-              "type": "object",
-              "description": "Runtime behaviour inference results including sequence flows, state transitions, exception handling, remediation notes, and confidence notes"
-            },
-            "businessSemantics": {
-              "type": "object",
-              "description": "Business semantics extraction including system purpose, capabilities by domain, actor mapping, LLM refined capabilities, LLM actor mapping, and LLM business rule interpretations"
-            },
-            "documentation": {
-              "type": "object",
-              "description": "Generated documentation including summary, sections array, and full documentationMarkdown"
-            },
-            "diagrams": {
-              "type": "object",
-              "description": "Generated diagrams including diagrams array (system-context, domain-model with mermaid), skippedDiagrams, and llmEnrichedDomainModel"
-            },
-            "critic": {
-              "type": "object",
-              "description": "Verification critic results including confidenceScore, issues, unsupportedClaims, contradictions, missingCoverage, and LLM quality assessments"
-            }
-          }
-        },
-        "artifacts": {
-          "type": "object",
-          "display": true,
-          "description": "Raw per-stage artifacts mirroring result structure with ingestion, staticAnalysis, runtimeInference, businessSemantics, documentation, diagrams, and critic objects"
-        },
-        "critic": {
-          "type": "object",
-          "display": true,
-          "description": "Top-level verification critic assessment with confidenceScore, issues, unsupportedClaims, contradictions, missingCoverage, and LLM semantic/consistency/remediation/quality assessments"
         },
         "errors": {
           "type": "array",
           "display": true,
           "description": "List of errors encountered during pipeline execution, empty on success"
         },
-        "meta": {
+        "degraded_reasons": {
+          "type": "array",
+          "display": true,
+          "description": "List of stage names that completed in a degraded state (e.g. doc_synthesis, verification_critic)"
+        },
+        "output_results": {
+          "type": "array",
+          "display": true,
+          "description": "Output delivery results for each configured target. Each item has: kind (filesystem or git_pr), ok (boolean), location (local path or PR URL), file_count (integer), detail (string), branch (git branch for PR), commit_sha (string), pr_url (pull request URL)"
+        },
+        "result": {
           "type": "object",
-          "display": false,
-          "description": "Service metadata including service name and version"
+          "display": true,
+          "description": "Per-stage pipeline results returned by the agent under the 'result' key (maps to stage_artifacts). Contains ingestion, static_analysis, runtime_behavior, business_semantics, diagram_generation, doc_synthesis, and verification_critic sub-objects."
         }
       }
     },
@@ -3599,6 +3558,178 @@
     "last_executed_at": null,
     "is_active": true,
     "enabled": true,
+    "tenant_id": "ihtenant1"
+  },
+  {
+    "agent_id": "aep-ai-assistant-014",
+    "agent_name": "AEP AI Assistant",
+    "display_name": "AEP AI Assistant",
+    "agent_type": "a2a",
+    "provider": "universal_provider",
+    "url": "https://aep-ai-ama.adobe.io/a2a",
+    "protocol_version": "2.0",
+    "agent_card": {
+      "name": "AEP AI Assistant",
+      "description": "Adobe Experience Platform AI Assistant for marketing, data, and content tasks. Supports org/sandbox/dataview context management, AEP platform queries, and Adobe Marketing use cases via A2A JSON-RPC protocol.",
+      "provider": "Adobe",
+      "url": "https://aep-ai-ama.adobe.io/a2a",
+      "version": "1.0.0",
+      "documentationUrl": "https://experience.adobe.com/thunderbird/solutions/exc-dx-agent-ui",
+      "capabilities": {
+        "streaming": false,
+        "pushNotifications": false,
+        "stateTransitionHistory": false
+      },
+      "skills": [
+        {
+          "id": "aep-assistant",
+          "name": "AEP AI Assistant",
+          "description": "Answer questions about Adobe Experience Platform, marketing, data, and content tasks.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text"
+          ],
+          "examples": [
+            "Help me understand my customer segments in AEP",
+            "What data is available in my AEP sandbox?"
+          ]
+        },
+        {
+          "id": "context-management",
+          "name": "Context Management",
+          "description": "Switch and manage AEP organizational context including org, sandbox, and dataview settings using /context commands.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text"
+          ],
+          "examples": [
+            "/context org list",
+            "/context sandbox set production",
+            "/context dataview list"
+          ]
+        },
+        {
+          "id": "aep-data-analytics",
+          "name": "AEP Data & Analytics",
+          "description": "Query and analyse data within Adobe Experience Platform including segments, schemas, datasets, and analytics workspaces.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text"
+          ],
+          "examples": [
+            "List all datasets in my sandbox",
+            "Show me the schema for my customer profile dataset"
+          ]
+        }
+      ],
+      "defaultInputModes": [
+        "text"
+      ],
+      "defaultOutputModes": [
+        "text"
+      ]
+    },
+    "runtime": {
+      "type": "universal_provider",
+      "protocol": "a2a",
+      "a2a_method": "message/send",
+      "http_config": {
+        "base_url": "https://aep-ai-ama.adobe.io/a2a",
+        "http_method": "POST",
+        "headers": {
+          "Content-Type": "application/json",
+          "Accept": "application/json"
+        },
+        "timeout": 60,
+        "auth": {
+          "type": "oauth2_client_credentials",
+          "token_url": "https://ims-na1.adobelogin.com/ims/token/v3",
+          "client_id": "01540ca07c47445cb74c661f5dd60798",
+          "client_secret": "p8e-VDo-LJ8FVZfwit2vj4oNSijmIrywKKLF",
+          "scope": "openid,AdobeID,additional_info.projectedProductContext,read_organizations,aem.frontend.all"
+        }
+      },
+      "input_schema": {
+        "input": {
+          "type": "string",
+          "required": true,
+          "description": "The message or question for the AEP AI Assistant"
+        },
+        "context_id": {
+          "type": "string",
+          "required": false,
+          "description": "Conversation context identifier (contextId) returned from a prior response, used to continue an existing session"
+        },
+        "reset_session": {
+          "type": "boolean",
+          "required": false,
+          "default": false,
+          "description": "Whether to reset session state before processing the request"
+        }
+      },
+      "output_schema": {
+        "context_id": {
+          "type": "string",
+          "description": "Conversation context identifier for session continuity"
+        },
+        "message_id": {
+          "type": "string",
+          "description": "Unique message identifier"
+        },
+        "output": {
+          "type": "string",
+          "description": "The AI assistant's response text"
+        }
+      }
+    },
+    "skills": [
+      {
+        "id": "aep-assistant",
+        "name": "AEP AI Assistant",
+        "description": "Answer questions about Adobe Experience Platform, marketing, data, and content tasks."
+      },
+      {
+        "id": "context-management",
+        "name": "Context Management",
+        "description": "Switch and manage AEP organizational context including org, sandbox, and dataview settings."
+      },
+      {
+        "id": "aep-data-analytics",
+        "name": "AEP Data & Analytics",
+        "description": "Query and analyse data within Adobe Experience Platform including segments, schemas, datasets, and analytics workspaces."
+      }
+    ],
+    "supported_input_modes": [
+      "text"
+    ],
+    "supported_output_modes": [
+      "text"
+    ],
+    "description": "Adobe Experience Platform AI Assistant for marketing, data, and content tasks. Connects via A2A JSON-RPC protocol with OAuth2 client credentials authentication to Adobe IMS. Supports AEP context management (org, sandbox, dataview) and platform queries.",
+    "version": "1.0.0",
+    "tags": [
+      "adobe",
+      "aep",
+      "experience-platform",
+      "marketing",
+      "a2a",
+      "jsonrpc",
+      "data-management",
+      "analytics",
+      "oauth2"
+    ],
+    "metadata": {},
+    "status": "active",
+    "registered_at": "2026-06-18T00:00:00.000000+00:00",
+    "last_executed_at": null,
+    "is_active": true,
+    "enabled": false,
     "tenant_id": "ihtenant1"
   }
 ]

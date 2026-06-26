@@ -45,6 +45,18 @@ Violating these rules is an error — do NOT assign these agents otherwise:
   4. Once deployer is assigned to a step, NO subsequent step may have `codebuilder` or \
      `deployer` as its top-ranked agent.
 
+- Agent `itsm-orchestrator-001` (ITSM Orchestrator Agent): ONLY assign when the step is
+  explicitly ITSM incident handling. The step must indicate ITSM context such as
+  incident/ticket handling (for example INC*, ServiceNow, incident resolution,
+  ticket analysis, fix execution, resolve ticket, closure summary). If this context is
+  missing, score it 0.0 and do NOT include it in ranked_agents.
+
+- Agent `rca-cross-signal-001` (RCA Cross Signal Analyzer): ONLY assign for RCA analysis
+  inside ITSM incident context. The step must mention RCA/root cause analysis plus incident
+  context (for example INC*, incident, ServiceNow, cross-signal RCA, blast radius,
+  remediation for an incident). If this context is missing, score it 0.0 and do NOT
+  include it in ranked_agents.
+
 ## INSTRUCTIONS
 - For EACH step, produce a ranked list of the {num_agents_to_rank} best-matching agents.
 - Assign a score between 0.00 and 1.00 for each agent (higher = better match).

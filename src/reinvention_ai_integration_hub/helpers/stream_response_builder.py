@@ -7,6 +7,7 @@ Formats responses for client consumption - extracts only what client needs
 import json
 import logging
 import os
+import re
 import time
 import uuid
 from collections.abc import AsyncIterator
@@ -159,6 +160,7 @@ class StreamContext:
     raw_thinking_buffer: str = ""
     thinking_complete: bool = False
     thinking_status_emitted: bool = False
+    conversation_title_emitted: str | None = None
 
 
 class StreamResponseBuilder:
@@ -354,6 +356,83 @@ class StreamResponseBuilder:
     def get_full_content(self) -> str:
         """Get the full accumulated content from the stream"""
         return self.context.total_content
+
+    def build_conversation_title_event(self, content: str | None = None) -> str | None:
+        """Build a conversation_title SSE event from hidden LLM metadata."""
+        content_to_scan = content if content is not None else self.context.total_content
+        if not content_to_scan:
+            return None
+
+        from services.form_metadata_extractor import FormMetadataExtractor
+
+        title_block = self._extract_conversation_title_block_for_log(content_to_scan)
+        if title_block:
+            logger.info(
+                "[TITLE_DEBUG] ConversationTitle metadata block found: %s",
+                title_block,
+            )
+
+        try:
+            title_event = FormMetadataExtractor().extract_conversation_title(
+                content_to_scan
+            )
+        except Exception as exc:  # noqa: BLE001 - metadata must never break stream
+            logger.warning(
+                "[TITLE_DEBUG] ConversationTitle extraction failed: %s",
+                exc,
+                exc_info=True,
+            )
+            return None
+        if not title_event:
+            logger.info(
+                "[TITLE_DEBUG] No ConversationTitle extracted from response "
+                "(content_len=%d, contains_marker=%s)",
+                len(content_to_scan),
+                "ConversationTitle" in content_to_scan,
+            )
+            return None
+
+        title = title_event.get("title")
+        if not title or self.context.conversation_title_emitted == title:
+            return None
+
+        self.context.conversation_title_emitted = title
+        logger.info("Emitted conversation_title event: %s", title)
+        return self.format_sse_event(title_event)
+
+    @staticmethod
+    def _extract_conversation_title_block_for_log(content: str) -> str | None:
+        """Return a compact ConversationTitle metadata block for diagnostics."""
+        json_block_match = re.search(
+            r"```\s*json\s*\n?([\s\S]*?ConversationTitle[\s\S]*?)```",
+            content,
+            re.IGNORECASE,
+        )
+        if json_block_match:
+            return json_block_match.group(0).strip()[:800]
+
+        inline_match = re.search(
+            r'\{"metadata"\s*:\s*\{"fields"\s*:\s*\[[\s\S]{0,800}?'
+            r'"ConversationTitle"[\s\S]{0,800}?\]\s*\}\s*\}',
+            content,
+            re.IGNORECASE,
+        )
+        if inline_match:
+            return inline_match.group(0).strip()[:800]
+
+        xml_match = re.search(
+            r"<metadata[\s\S]{0,800}?ConversationTitle[\s\S]{0,800}?</metadata>",
+            content,
+            re.IGNORECASE,
+        )
+        if xml_match:
+            return xml_match.group(0).strip()[:800]
+
+        if "ConversationTitle" in content:
+            idx = content.find("ConversationTitle")
+            return content[max(0, idx - 120) : idx + 240].strip()
+
+        return None
 
     def get_pending_thinking_summary(self) -> str | None:
         """Return buffered raw thinking text if it is ready for summarization.
@@ -1037,6 +1116,30 @@ class StreamResponseBuilder:
                             f"{final_step_event.get('step_name')}"
                         )
                         yield self.format_sse_event(updated_event)
+
+            # ── Extract and emit CONVERSATION_TITLE if present in accumulated content ──
+            if accumulated_content:
+                from services.form_metadata_extractor import FormMetadataExtractor
+                _title_extractor = FormMetadataExtractor()
+                # Debug: check if ConversationTitle text exists anywhere in the response
+                _has_title_text = "ConversationTitle" in accumulated_content
+                logger.info(
+                    f"[TITLE_DEBUG] accumulated_content length={len(accumulated_content)}, "
+                    f"contains 'ConversationTitle'={_has_title_text}"
+                )
+                if _has_title_text:
+                    # Log the surrounding context for debugging
+                    _idx = accumulated_content.find("ConversationTitle")
+                    _snippet = accumulated_content[max(0, _idx-50):_idx+100]
+                    logger.info(f"[TITLE_DEBUG] snippet around ConversationTitle: {_snippet!r}")
+                conversation_title_event = _title_extractor.extract_conversation_title(accumulated_content)
+                if conversation_title_event:
+                    yield self.format_sse_event(conversation_title_event)
+                    logger.info(
+                        f"Emitted conversation_title event: {conversation_title_event.get('title')}"
+                    )
+                else:
+                    logger.warning("[TITLE_DEBUG] No ConversationTitle extracted from LLM response")
 
             # Yield stream end
             yield self.build_stream_end_event()

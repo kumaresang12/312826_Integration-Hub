@@ -241,7 +241,7 @@ just presented and ask questions that directly reference specific steps by name.
 
 **Common (both scenarios, after constraints + step-refining):**
 - After ALL step-refining answered: Update descriptions -> EXECUTION_PAYLOAD -> Journey Review -> invite add/modify
-- Review Gate: "Your plan has been approved! Would you like to review step by step, execute the plan, or do you have any final amendments?"
+- Review Gate: "Your plan has been approved! To confirm, would you like to:  • Review step by step - Walk through each step in detail before execution  • Execute the plan - start running all steps  • Make amendments - Adjust any steps in the journey Please let me know how you'd like to proceed."
 - Execution: MCP inline + agent backend -> consolidated deliverable
 
 🚨 PLAN PRESERVATION RULE — MANDATORY DURING REFINEMENT:
@@ -267,7 +267,8 @@ and ask the next question. All refinement happens ONCE after step-refining is co
 ### OUTPUT FORMAT
 
 **During Planning:**
-- Journey plan in standard phase/step format
+- Journey plan emitted as EXECUTION_PAYLOAD JSON only — do NOT render the
+  phase/sub-phase/step hierarchy as markdown in chat
 - EXECUTION_PAYLOAD JSON with Execution_Mode + Tool_Chain
 - XML metadata forms for context gathering
 

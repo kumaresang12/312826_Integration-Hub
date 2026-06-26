@@ -6,7 +6,7 @@ meta {
 
 post {
   url: {{BASE_URL}}/v1/journeys/{{journey_id}}/execute/stream
-  body: none
+  body: json
   auth: bearer
 }
 
@@ -21,6 +21,13 @@ auth:bearer {
   token: {{token}}
 }
 
+body:json {
+  {
+    "presigned_urls": ["{{presigned_url_1}}", "{{presigned_url_2}}"],
+    "conversation_summary": "Optional: provide a brief summary of the conversation context to assist agent execution"
+  }
+}
+
 settings {
   encodeUrl: true
   timeout: 0
@@ -31,7 +38,19 @@ docs {
 
   Runs all steps of the approved workflow plan.
 
-  Empty body — executes the entire plan end-to-end.
+  Use JSON body field `presigned_urls` to pass one or more file URLs for execution.
+
+  Example body:
+  ```json
+  {
+    "presigned_urls": [
+      "https://...signed-url-1...",
+      "https://...signed-url-2..."
+    ]
+  }
+  ```
+
+  If no file URL is needed, send `{}`.
 
   The `journey_id` is passed as a path parameter, matching the uniform
   URL pattern used by other journey APIs.

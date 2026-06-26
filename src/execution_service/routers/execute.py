@@ -18,7 +18,7 @@ from fastapi.responses import StreamingResponse
 from execution_service.models.requests import ExecuteJourneyRequest
 from execution_service.routers.journeys import _get_journey_store
 from execution_service.core.temporal_client import ExecutionServiceTemporalClient
-from reinvention_ai_integration_hub.utils.validation import validate_product_caller, validate_trace_id, validate_transaction_id
+from execution_service.utils.validation import validate_product_caller, validate_trace_id, validate_transaction_id
 from execution_service.executor.models import StepEvent
 from execution_service.executor.event_formatter import format_step_event_as_sse
 from utils.control_team_event_emitter import (
@@ -252,14 +252,14 @@ async def execute_journey_stream(
 
     # Build step selection from request
     step_selection: dict[str, Any] | None = None
-    presigned_url: str | None = None
+    presigned_urls: list[str] | None = None
     if request:
         if request.phase_ids or request.step_ids:
             step_selection = {
                 "phases": request.phase_ids or [],
                 "step_ids": request.step_ids or [],
             }
-        presigned_url = request.presigned_url
+        presigned_urls = request.presigned_urls
 
     # Normalize stored payload — PlanNormalizer handles both phases and matches formats
     from execution_service.executor.normalizer import PlanNormalizer
@@ -267,6 +267,17 @@ async def execute_journey_stream(
     normalizer = PlanNormalizer()
     plan = normalizer.normalize(payload)
     plan_dict = plan.model_dump()
+
+    if request and request.conversation_summary:
+        metadata = plan_dict.get("metadata")
+        if not isinstance(metadata, dict):
+            metadata = {}
+            plan_dict["metadata"] = metadata
+        metadata["conversation_summary"] = request.conversation_summary
+        logger.warning(
+            "[EXECUTE][CONV-SUMMARY] Added conversation summary to execution metadata (len=%d)",
+            len(request.conversation_summary),
+        )
 
     # ── Inject user-provided identifiers into step descriptions ──────────
     # The planning LLM is instructed to append `Context: incident=XXXX.` to
@@ -283,7 +294,8 @@ async def execute_journey_stream(
         journey_id=journey_id,
         plan_dict=plan_dict,
         step_selection=step_selection,
-        presigned_url=presigned_url,
+        presigned_urls=presigned_urls,
+        caller_token=token_claims.token_str,
     )
 
     # Stream events via SSE polling with proper formatting
@@ -316,17 +328,41 @@ async def execute_journey_stream(
                     exec_workflow_id, run_id=exec_run_id
                 )
                 new_events = events[seen_events:]
-                for event in new_events:
-                    sse_str = _format_event(event, tenant_id)
-                    yield sse_str
-                seen_events = len(events)
+                if new_events:
+                    for event in new_events:
+                        sse_str = _format_event(event, tenant_id)
+                        # Log every event emission so we can confirm IH is sending
+                        event_name = event.get("type", "unknown")
+                        event_status = event.get("eventStatus") or event.get("status", "")
+                        step_obj = event.get("step") or {}
+                        step_id = step_obj.get("step_id") or step_obj.get("step_number") or event.get("step_id", "")
+                        logger.info(
+                            "[POST][SSE-EMIT] journey=%s step=%s | event=%s status=%s | seq=%d",
+                            journey_id, step_id, event_name, event_status, seen_events + 1,
+                        )
+                        yield sse_str
+                    seen_events = len(events)
+                else:
+                    # SSE comment — invisible to browsers/Canvas, but sends bytes
+                    # through nginx so the proxy never treats this as an idle
+                    # connection and resets it mid-journey.
+                    yield ": keepalive\n\n"
 
                 status = await client.query_execution_status(
                     exec_workflow_id, run_id=exec_run_id
                 )
                 current_status = status.get("status", "running")
+                logger.debug(
+                    "[POST][SSE-POLL] journey=%s | wf_status=%s events_seen=%d",
+                    journey_id, current_status, seen_events,
+                )
 
                 if current_status in terminal_states:
+                    logger.info(
+                        "[POST][SSE-TERMINAL] journey=%s | status=%s | completed=%s failed=%s skipped=%s | closing stream",
+                        journey_id, current_status,
+                        status.get("steps_completed"), status.get("steps_failed"), status.get("steps_skipped"),
+                    )
                     # Final poll to catch any remaining events
                     final_events = await client.query_execution_events(
                         exec_workflow_id, run_id=exec_run_id
@@ -436,9 +472,16 @@ async def execute_journey_stream(
                     except Exception as e:
                         logger.warning(f"Failed to finalize journey {journey_id}: {e}")
                     break
+        except asyncio.CancelledError:
+            # Client disconnected (nginx dropped the connection, browser tab closed, etc.)
+            logger.warning(
+                "[POST][SSE-CANCELLED] journey=%s | stream cancelled by client/proxy | events_seen=%d",
+                journey_id, seen_events,
+            )
+            raise  # Must re-raise so asyncio can clean up the task
         except Exception as poll_err:
             logger.error(
-                "SSE event_stream error for journey %s (exec_wf=%s): %s",
+                "[POST][SSE-ERROR] journey=%s exec_wf=%s | error=%s",
                 journey_id,
                 exec_workflow_id,
                 poll_err,
@@ -446,12 +489,18 @@ async def execute_journey_stream(
             )
             error_event = {
                 "type": "error",
-                "error": f"Execution stream error: {poll_err}",
+                "error": "Execution stream encountered an internal error.",
                 "journey_id": journey_id,
             }
             yield f"data: {json.dumps(error_event)}\n\n"
 
-    return StreamingResponse(event_stream(), media_type="text/event-stream")
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "X-Accel-Buffering": "no",  # Tells nginx to flush SSE bytes immediately
+        },
+    )
 
 
 def _format_event(event: dict[str, Any], tenant_id: str) -> str:

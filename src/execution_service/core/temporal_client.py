@@ -8,6 +8,7 @@ Uses the ``execution`` namespace for clean isolation from JB planning workflows.
 
 import logging
 import os
+import random
 import uuid
 from datetime import timedelta
 from typing import Any
@@ -77,7 +78,7 @@ class ExecutionServiceTemporalClient(TemporalClientWrapper):
         Returns the journey_id.
         """
         client = self._get_client()
-        journey_id = journey_id or f"j-{uuid.uuid4().hex[:12]}"
+        journey_id = journey_id or f"WF_{random.randint(100000, 999999)}_{random.randint(10, 99)}"
         workflow_id = self._journey_workflow_id(tenant_id, journey_id)
         normalized_payload = self._normalize_journey_payload(payload)
 
@@ -254,7 +255,8 @@ class ExecutionServiceTemporalClient(TemporalClientWrapper):
         journey_id: str,
         plan_dict: dict[str, Any],
         step_selection: dict[str, Any] | None = None,
-        presigned_url: str | None = None,
+        presigned_urls: list[str] | None = None,
+        caller_token: str | None = None,
     ) -> str:
         """
         Start the execution workflow for a journey.
@@ -275,6 +277,17 @@ class ExecutionServiceTemporalClient(TemporalClientWrapper):
         execution_id = f"exec-{uuid.uuid4().hex[:12]}"
         exec_workflow_id = self._execution_workflow_id(tenant_id, journey_id)
         task_queue = self._execution_task_queue(tenant_id)
+
+        # Stash the caller's bearer token in Redis (keyed by execution_id) so the
+        # activity can resolve marketplace-agent credentials via on-behalf-of
+        # token exchange — WITHOUT persisting a live credential in durable
+        # Temporal workflow history. It auto-expires via a short TTL.
+        if caller_token:
+            from execution_service.executor.caller_token_store import (
+                store_caller_token,
+            )
+
+            await store_caller_token(execution_id, caller_token)
 
         logger.info(
             f"Starting execution workflow: id={exec_workflow_id}, "
@@ -310,7 +323,7 @@ class ExecutionServiceTemporalClient(TemporalClientWrapper):
                 tenant_id,
                 execution_id,
                 step_selection,
-                presigned_url,
+                presigned_urls,
                 prior_step_results,
             ],
             id=exec_workflow_id,
@@ -434,6 +447,34 @@ class ExecutionServiceTemporalClient(TemporalClientWrapper):
         client = self._get_client()
         handle = client.get_workflow_handle(workflow_id)
         await handle.signal(JourneyExecutionWorkflow.hitl_tool_response_signal, payload)
+
+    async def send_manual_pause(self, workflow_id: str) -> None:
+        """Send manual pause signal to execution workflow.
+
+        Sets the workflow-level pause flag so that execution holds
+        before the next step boundary.
+        """
+        from execution_service.executor.temporal.workflow import (
+            JourneyExecutionWorkflow,
+        )
+
+        client = self._get_client()
+        handle = client.get_workflow_handle(workflow_id)
+        await handle.signal(JourneyExecutionWorkflow.manual_pause_signal)
+
+    async def send_manual_resume(self, workflow_id: str) -> None:
+        """Send manual resume signal to execution workflow.
+
+        Clears the workflow-level pause flag so that all steps waiting
+        at the pause gate are released.
+        """
+        from execution_service.executor.temporal.workflow import (
+            JourneyExecutionWorkflow,
+        )
+
+        client = self._get_client()
+        handle = client.get_workflow_handle(workflow_id)
+        await handle.signal(JourneyExecutionWorkflow.manual_resume_signal)
 
     # ── Planning Signals (called via HTTP planning routes) ────────────
 

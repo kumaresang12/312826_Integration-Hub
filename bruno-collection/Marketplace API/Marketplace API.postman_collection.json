@@ -1,0 +1,77 @@
+{
+    "info": {
+        "name": "Marketplace API",
+        "_postman_id": "marketplace-api-collection",
+        "description": "Reinvention AI Marketplace API - GraphQL endpoints",
+        "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+    },
+    "variable": [
+        {
+            "key": "BASE_URL",
+            "value": "https://reinvention-marketplace.gvsmb.com",
+            "type": "string"
+        },
+        {
+            "key": "token",
+            "value": "<your-bearer-token>",
+            "type": "string"
+        },
+        {
+            "key": "contribution_id",
+            "value": "b548f7d7-67d7-43db-9cc2-4e8aaaae72c4",
+            "type": "string"
+        }
+    ],
+    "item": [
+        {
+            "name": "Fetch Secret Details",
+            "request": {
+                "method": "POST",
+                "header": [
+                    {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                    },
+                    {
+                        "key": "Authorization",
+                        "value": "Bearer {{token}}"
+                    }
+                ],
+                "url": {
+                    "raw": "{{BASE_URL}}/riai/marketplace-api/graphql/",
+                    "host": [
+                        "{{BASE_URL}}"
+                    ],
+                    "path": [
+                        "riai",
+                        "marketplace-api",
+                        "graphql",
+                        ""
+                    ]
+                },
+                "body": {
+                    "mode": "graphql",
+                    "graphql": {
+                        "query": "query FetchSecretDetails {\n  fetchSecretDetails(contributionId: \"{{contribution_id}}\") {\n    success\n    message\n    data\n  }\n}",
+                        "variables": ""
+                    }
+                },
+                "description": "Fetches secret details from AWS Secrets Manager for the given contribution ID via MCP.\n\n**Sample response:**\n```json\n{\n  \"data\": {\n    \"fetchSecretDetails\": {\n      \"success\": true,\n      \"message\": \"Secret retrieved from AWS Secrets Manager via MCP.\",\n      \"data\": \"{\\\"client_id\\\": \\\"abc\\\", \\\"client_secret\\\": \\\"xyz\\\", \\\"token_endpoint\\\": \\\"https://jkl.accenture.com/auth/realms/asd/protocol/openid-connect/token\\\", \\\"scope\\\": \\\"openid\\\", \\\"headers\\\": null}\"\n    }\n  }\n}\n```\n\nThe `data` field is a JSON string containing:\n- `client_id` — OAuth client ID\n- `client_secret` — OAuth client secret\n- `token_endpoint` — Token endpoint URL\n- `scope` — OAuth scope\n- `headers` — Optional additional headers"
+            },
+            "response": [
+                {
+                    "name": "200 OK — Secret retrieved",
+                    "status": "OK",
+                    "code": 200,
+                    "header": [
+                        {
+                            "key": "Content-Type",
+                            "value": "application/json"
+                        }
+                    ],
+                    "body": "{\n  \"data\": {\n    \"fetchSecretDetails\": {\n      \"success\": true,\n      \"message\": \"Secret retrieved from AWS Secrets Manager via MCP.\",\n      \"data\": \"{\\\"client_id\\\": \\\"abc\\\", \\\"client_secret\\\": \\\"xyz\\\", \\\"token_endpoint\\\": \\\"https://jkl.accenture.com/auth/realms/asd/protocol/openid-connect/token\\\", \\\"scope\\\": \\\"openid\\\", \\\"headers\\\": null}\"\n    }\n  }\n}"
+                }
+            ]
+        }
+    ]
+}

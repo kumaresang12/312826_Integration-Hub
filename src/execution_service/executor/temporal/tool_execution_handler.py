@@ -68,13 +68,13 @@ class ToolExecutionHandler:
         tenant_id: str,
         execution_id: str,
         semaphore: asyncio.Semaphore,
-        presigned_url: str | None = None,
+        presigned_urls: list[str] | None = None,
     ) -> None:
         self._wf = wf
         self._tenant_id = tenant_id
         self._execution_id = execution_id
         self._semaphore = semaphore
-        self._presigned_url = presigned_url
+        self._presigned_urls = presigned_urls
 
     async def execute_step_with_tracking(
         self, step_dict: dict[str, Any]
@@ -132,7 +132,7 @@ class ToolExecutionHandler:
                         tenant_id,
                         execution_id,
                         previous_results_for_step,
-                        self._presigned_url,
+                        self._presigned_urls,
                     ],
                     activity_id=_sanitize_activity_id(_current_step_dict),
                     # Covers 3 attempts × (agent call ≤ ~5 min) + backoff headroom.
@@ -669,6 +669,31 @@ class ToolExecutionHandler:
             ).model_dump(mode="json")
             _mark_done("skipped")
             return skip_result
+
+        # ── 3b. Manual pause gate ─────────────────────────────────────
+        if wf._manual_pause_flag:
+            wf._emit_event(
+                StepEvent(
+                    type=StepEventType.EXECUTION_PAUSED,
+                    message=f"Journey paused manually before step: {step_name}",
+                    hitl_context={
+                        "pause_type": "manual",
+                        "next_step_id": step_id,
+                        "next_step_name": step_name,
+                    },
+                )
+            )
+            workflow.logger.info(
+                f"Manual pause active — holding before step {step_id} ({step_name})"
+            )
+            await workflow.wait_condition(lambda: not wf._manual_pause_flag)
+            wf._emit_event(
+                StepEvent(
+                    type=StepEventType.EXECUTION_RESUMED,
+                    message="Journey resumed",
+                )
+            )
+            workflow.logger.info(f"Manual pause lifted — resuming step {step_id}")
 
         # ── 4. HITL pre-execution approval gate ───────────────────────
         hitl = wf._hitl.get_hitl_config(step_dict)

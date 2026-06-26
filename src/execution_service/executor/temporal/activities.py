@@ -12,6 +12,7 @@ Agent metadata is now carried through the payload from the matching stage,
 eliminating the need for DB lookups during execution.
 """
 
+import asyncio
 import logging
 import os
 import time
@@ -114,6 +115,9 @@ def _resolve_agent_from_metadata(step: NormalizedStep) -> ResolvedAgent:
         url=meta.get("url"),
         agent_card=meta.get("agentCard") or meta.get("agent_card"),
         runtime=meta.get("runtime"),
+        marketplace_info=meta.get("marketplaceInfo")
+        or meta.get("marketplace_info")
+        or {},
         api_base=meta.get("apiBase"),
         api_endpoint=meta.get("apiEndpoint"),
         config=meta.get("configJson") or {},
@@ -138,6 +142,9 @@ def _resolve_agent_from_metadata(step: NormalizedStep) -> ResolvedAgent:
                 resolved.agent_name = resolved.agent_name or full_agent.agent_name
                 resolved.description = resolved.description or full_agent.description
                 resolved.skills = resolved.skills or (full_agent.skills or [])
+                resolved.marketplace_info = (
+                    resolved.marketplace_info or full_agent.marketplace_info or {}
+                )
                 logger.info(
                     f"[AGENT_HYDRATION] Loaded full agent {agent_id} from registry: "
                     f"runtime={'http_config' in str(resolved.runtime).lower()}"
@@ -172,7 +179,7 @@ async def resolve_and_execute_step(
     tenant_id: str,
     execution_id: str,
     previous_results: list[dict[str, Any]],
-    presigned_url: str | None = None,
+    presigned_urls: list[str] | None = None,
 ) -> dict[str, Any]:
     """
     Resolve an agent and execute a single step.
@@ -187,7 +194,7 @@ async def resolve_and_execute_step(
         tenant_id: Tenant ID for config lookup
         execution_id: Execution ID for tracking
         previous_results: Serialized list of previous StepResult dicts
-        presigned_url: Optional presigned URL to fetch file data from
+        presigned_urls: Optional list of presigned URLs to fetch file data from
 
     Returns:
         Serialized StepResult as dict
@@ -282,24 +289,40 @@ async def resolve_and_execute_step(
             },
         )
 
-        # Fetch presigned URL data and inject into context for A2A file agents
-        if presigned_url:
+        # Fetch presigned URL data and inject into context for file-capable agents.
+        # Backward compatibility: include both presigned_data (first item) and
+        # presigned_data_list (all fetched items).
+        all_presigned_urls: list[str] = [
+            u for u in (presigned_urls or []) if isinstance(u, str) and u
+        ]
+
+        if all_presigned_urls:
             from execution_service.executor.presigned_url_fetcher import (
                 PresignedURLFetcher,
             )
 
             fetcher = PresignedURLFetcher(timeout=30)
-            fetch_result = await fetcher.fetch(presigned_url)
-            if fetch_result:
+            resolved_data: list[dict[str, Any]] = []
+            for url in all_presigned_urls:
+                fetch_result = await fetcher.fetch(url)
+                if not fetch_result:
+                    continue
                 content_bytes, content_type, filename = fetch_result
-                context.metadata["presigned_data"] = {
-                    "content": content_bytes,
-                    "content_type": content_type,
-                    "filename": filename,
-                }
+                resolved_data.append(
+                    {
+                        "content": content_bytes,
+                        "content_type": content_type,
+                        "filename": filename,
+                    }
+                )
+
+            if resolved_data:
+                context.metadata["presigned_data_list"] = resolved_data
+                context.metadata["presigned_data"] = resolved_data[0]
                 activity.logger.info(
-                    f"Fetched presigned data for step {step.step_id}: "
-                    f"{len(content_bytes)} bytes ({content_type}, {filename})"
+                    "Fetched presigned data for step %s: files=%d",
+                    step.step_id,
+                    len(resolved_data),
                 )
 
         # 4. Load tenant config (cached after first call for this tenant)
