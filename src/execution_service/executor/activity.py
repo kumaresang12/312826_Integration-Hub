@@ -102,6 +102,7 @@ def _get_session() -> requests.Session:
 # Import executor domain models
 from .agent_auth_provider import get_auth_provider
 from .hitl_detector import HITLDetector, HITLScenario
+from .marketplace_auth import resolve_marketplace_auth_headers
 from .models import (
     ExecutionStatus,
     StepContext,
@@ -1807,6 +1808,42 @@ class ExecuteStepActivity(Activity):
         )
         return base_data, None
 
+    async def _resolve_marketplace_auth_headers(
+        self, context: StepContext
+    ) -> dict[str, str]:
+        """Resolve Marketplace agent auth headers for the current step.
+
+        Marketplace agents carry a ``contribution_id`` in ``marketplace_info``
+        but only a minimal ``{"type": ...}`` auth stub in ``http_config`` (no
+        credentials). When the agent declares a non-``none`` auth type we fetch
+        fresh credentials from the Marketplace secret API using the caller's
+        OBO-exchanged token and return the resulting Authorization header.
+
+        The caller token is not carried in Temporal workflow history; it is
+        looked up from the ephemeral Redis store by ``execution_id`` (falling
+        back to ``context.caller_token`` for the in-process executor path).
+
+        Returns an empty dict when the agent is not a Marketplace agent or its
+        auth type is ``none``. Raises on auth resolution failure so the step
+        fails with a clear error rather than calling the agent unauthenticated.
+        """
+        agent = context.agent
+        marketplace_info = getattr(agent, "marketplace_info", None) or {}
+        if not marketplace_info.get("contribution_id"):
+            return {}
+
+        # In-process executor passes the token directly on the context; the
+        # Temporal path stores it in Redis keyed by execution_id.
+        caller_token = context.caller_token
+        if not caller_token and context.execution_id:
+            from .caller_token_store import get_caller_token
+
+            caller_token = await get_caller_token(context.execution_id)
+
+        return await resolve_marketplace_auth_headers(
+            marketplace_info, caller_token
+        )
+
     async def _call_agent_api_directly(
         self, context: StepContext
     ) -> tuple[str, dict[str, Any]]:
@@ -1846,6 +1883,10 @@ class ExecuteStepActivity(Activity):
         auth_provider = get_auth_provider()
         auth_headers = await auth_provider.resolve_auth_headers(auth_cfg)
         headers.update(auth_headers)
+
+        # Marketplace agents: resolve credentials from the Marketplace secret API
+        # (overrides any static/provider auth headers for the agent call).
+        headers.update(await self._resolve_marketplace_auth_headers(context))
 
         # Build full URL
         api_url = f"{base_url}{execute_path}"
@@ -2143,6 +2184,10 @@ class ExecuteStepActivity(Activity):
                         k.lower() == key.lower() for k in extra_headers
                     ):
                         extra_headers[key] = val
+
+        # ── Marketplace agents: resolve credentials from the Marketplace API ──
+        # (overrides any static/provider auth headers for the agent call).
+        extra_headers.update(await self._resolve_marketplace_auth_headers(context))
 
         # ── Resolve JSON-RPC method from runtime config ──
         # Agents can override via runtime.a2a_method; default is message/send.

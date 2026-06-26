@@ -176,6 +176,7 @@ class JourneyExecutionWorkflow:
                 f"keys={list(_plan_metadata.keys())}"
             )
 
+
         max_concurrent = MAX_CONCURRENT_ACTIVITIES
 
         workflow.logger.info(

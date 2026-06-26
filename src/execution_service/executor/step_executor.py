@@ -100,6 +100,7 @@ class StepExecutor:
         on_step_event: Callable[[StepEvent], Awaitable[None]],
         execution_id: str | None = None,
         presigned_data: dict | None = None,
+        caller_token: str | None = None,
     ) -> ExecutionResult:
         """
         Execute a normalized plan sequentially.
@@ -202,6 +203,7 @@ class StepExecutor:
                     tenant_id=tenant_id,
                     execution_id=execution_id,
                     previous_results=previous_results,
+                    caller_token=caller_token,
                     metadata={},
                 )
 
@@ -445,6 +447,7 @@ class StepExecutor:
                     url=registry_agent.url,
                     agent_card=registry_agent.agent_card,
                     runtime=registry_agent.runtime,
+                    marketplace_info=registry_agent.marketplace_info or {},
                     api_base=registry_agent.url,
                     api_endpoint=None,
                     config={},

@@ -25,7 +25,7 @@ _semantic_first_prompt_seen: OrderedDict[str, None] = OrderedDict()
 _semantic_first_prompt_seen_max = 10000
 _WORKFLOW_ID_RE = re.compile(
     r"(?:[\"']?\bworkflow_id\b[\"']?\s*[:=]\s*`?[\"']?)"
-    r"(?P<workflow_id>[A-Za-z][A-Za-z0-9_-]*-[A-Za-z0-9_-]+)",
+    r"(?P<workflow_id>WF_\d{6}_\d{2})",
     re.I,
 )
 
