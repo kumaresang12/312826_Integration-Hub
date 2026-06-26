@@ -2762,11 +2762,25 @@ function cognifyResultMessage(stats, elapsed) {
   const mode = s.store_mode || "none";
   const vec = s.vector_documents ?? 0;
   const el = elapsed ? ` (${elapsed}s)` : "";
-  // Dataset-level routing applied one store type to the whole dataset (chosen by
-  // a sampled majority vote); see the server [COGNIFY-DATASET] log for counts.
-  const dsNote = s.routing_granularity === "dataset"
-    ? " Dataset-level routing: one store type chosen for the whole dataset from a sampled majority vote."
-    : "";
+  // Dataset-level routing applied ONE store type to the whole dataset, chosen by
+  // a sampled majority vote. Surface the actual decision + how it was reached
+  // (sampled/classified counts + prose fraction vs threshold) when available.
+  let dsNote = "";
+  if (s.routing_granularity === "dataset") {
+    const dr = s.dataset_routing;
+    if (dr && dr.decision) {
+      const label = dr.decision === "vector_graph" ? "vector + graph" : "vector-only";
+      const frac = (dr.prose_fraction === null || dr.prose_fraction === undefined)
+        ? "n/a" : dr.prose_fraction;
+      const thr = (dr.graph_min_fraction === null || dr.graph_min_fraction === undefined)
+        ? "0.5" : dr.graph_min_fraction;
+      dsNote = ` Dataset-level routing: chose ${label} (${dr.decision}) for all ${dr.files ?? "?"} file(s)`
+             + ` — sampled ${dr.sampled ?? 0}, classified ${dr.classified ?? 0},`
+             + ` prose fraction ${frac} vs threshold ${thr}.`;
+    } else {
+      dsNote = " Dataset-level routing: one store type chosen for the whole dataset from a sampled majority vote.";
+    }
+  }
   const graphSummary = `${s.documents ?? 0} docs · ${s.chunks ?? 0} chunks · ${s.entities ?? 0} entities · ${s.edges ?? 0} edges`;
   if (mode === "vector") {
     const n = vec || (s.documents ?? 0);

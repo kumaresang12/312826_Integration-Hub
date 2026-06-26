@@ -68,19 +68,26 @@ def _filename(data: Any) -> str:
     return name or "document"
 
 
-def _read_bytes(data: Any, max_bytes: int) -> bytes | None:
-    """Read up to ``max_bytes`` from a Data item's raw_data_location."""
+async def _read_bytes(data: Any, max_bytes: int) -> bytes | None:
+    """Read up to ``max_bytes`` of a Data item's content, storage-agnostic.
+
+    Uses cognee's own ``open_data_file`` abstraction rather than ``open()`` so
+    this works for EVERY storage backend cognee supports — local disk
+    (``file://`` / plain paths), and S3/blob (``s3://``) in production — and so
+    Windows drive-letter URLs are normalized the same way cognee normalizes them
+    internally. Reading the raw OS path directly would only work on a single
+    local host and is wrong for a distributed/production deployment.
+    """
     loc = getattr(data, "raw_data_location", None)
     if not loc:
         return None
-    path = str(loc)
-    if path.startswith("file://"):
-        path = path[len("file://"):]
     try:
-        with open(path, "rb") as fh:
+        from cognee.infrastructure.files.utils.open_data_file import open_data_file
+
+        async with open_data_file(str(loc), mode="rb") as fh:
             return fh.read(max_bytes)
-    except OSError as exc:
-        logger.warning("[DATASET-SAMPLE] could not read %r: %s", path, exc)
+    except Exception as exc:  # noqa: BLE001 — best-effort sampling
+        logger.warning("[DATASET-SAMPLE] could not read %r: %s", loc, exc)
         return None
 
 
@@ -111,7 +118,7 @@ async def sample_text(
 
     documents: list[dict[str, str]] = []
     for d in sample:
-        raw = _read_bytes(d, max_bytes)
+        raw = await _read_bytes(d, max_bytes)
         if raw is None:
             continue
         documents.append(

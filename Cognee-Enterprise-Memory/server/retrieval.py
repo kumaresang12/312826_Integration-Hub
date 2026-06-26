@@ -291,6 +291,30 @@ async def resolve_auto_search_type(
     mixed_graph_type = settings.auto_search_mixed_graph_type  # graph/unstructured
     fallback = settings.auto_search_fallback_type
 
+    # ── DATASET granularity: one decision was made for the whole dataset at
+    # cognify and persisted in the collection profile. Resolve AUTO straight from
+    # that single value — no file scan, no per-query chunk probe — so every query
+    # reuses the dataset's search type. Falls through to the per-file logic below
+    # only when no decision is persisted yet (collection not cognified).
+    if settings.store_routing_granularity == "dataset":
+        try:
+            prof = await store.get_collection_profile(collection_name)
+        except Exception as exc:  # noqa: BLE001
+            prof = None
+            logger.warning("auto-search profile lookup failed for %s: %s", collection_name, exc)
+        cfg = prof.get("classifier_config") if isinstance(prof, dict) else None
+        ds = cfg.get("dataset_routing") if isinstance(cfg, dict) else None
+        if isinstance(ds, dict) and ds.get("decision") in ("vector", "vector_graph"):
+            decision = ds["decision"]
+            chosen = vec_type if decision == "vector" else graph_type
+            return chosen, {
+                "reason": "dataset_decision",
+                "granularity": "dataset",
+                "decision": decision,
+                "files": ds.get("files"),
+                "prose_fraction": ds.get("prose_fraction"),
+            }
+
     try:
         store_types = await store.get_file_store_types(collection_name)
     except Exception as exc:  # noqa: BLE001

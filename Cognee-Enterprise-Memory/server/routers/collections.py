@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+from datetime import datetime, timezone
 from typing import Any, Literal
 
 from fastapi import APIRouter, BackgroundTasks, File, HTTPException, Query, UploadFile
@@ -130,10 +131,23 @@ async def _store_composition(collection_name: str) -> dict[str, Any]:
     else:
         mode = "mixed"
     from ..config import settings as _s
-    return {
+    out: dict[str, Any] = {
         "vector_documents": vec, "graph_documents": graph, "store_mode": mode,
         "routing_granularity": _s.store_routing_granularity,
     }
+    # In dataset mode, surface HOW the single decision was taken (decision +
+    # sample/vote counts) so the UI can explain it. Persisted at cognify time
+    # under classifier_config["dataset_routing"]; see _run_cognify_dataset.
+    if _s.store_routing_granularity == "dataset":
+        try:
+            prof = await store.get_collection_profile(collection_name)
+            cfg = prof.get("classifier_config") if isinstance(prof, dict) else None
+            ds = cfg.get("dataset_routing") if isinstance(cfg, dict) else None
+            if isinstance(ds, dict):
+                out["dataset_routing"] = ds
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("composition: dataset_routing lookup failed for %s: %s", collection_name, exc)
+    return out
 
 
 async def _collect_stats(dataset_name: str) -> dict[str, int]:
@@ -542,6 +556,7 @@ async def _run_cognify_dataset(name: str) -> dict[str, Any]:
     # Ontology template + default policy (shared by classification + cognify).
     ontology: tuple[bytes, str | None] | None = None
     default_store_type = _s.store_routing_default
+    prof: dict[str, Any] | None = None
     try:
         tpl = await store.get_ontology_template(name)
         if tpl is not None:
@@ -607,6 +622,28 @@ async def _run_cognify_dataset(name: str) -> dict[str, Any]:
         name, n, vote["sampled"], vote["classified"], vote["vector_graph"],
         vote["prose_fraction"], _s.store_routing_dataset_graph_min_fraction, decision,
     )
+
+    # ── Persist the single dataset decision in the collection profile ────
+    # Retrieval (AUTO) reads this one value directly in dataset mode — no file
+    # scan, no per-query chunk probe — so every query reuses the dataset's
+    # search type. Stored under classifier_config["dataset_routing"]; merged so
+    # we never clobber other classifier_config keys.
+    try:
+        existing_cfg: dict[str, Any] = {}
+        if prof and isinstance(prof.get("classifier_config"), dict):
+            existing_cfg = dict(prof["classifier_config"])
+        existing_cfg["dataset_routing"] = {
+            "decision": decision,
+            "files": n,
+            "sampled": vote["sampled"],
+            "classified": vote["classified"],
+            "prose_fraction": vote["prose_fraction"],
+            "graph_min_fraction": _s.store_routing_dataset_graph_min_fraction,
+            "decided_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        }
+        await store.upsert_collection_profile(name, classifier_config=existing_cfg)
+    except Exception as exc:  # noqa: BLE001 — persistence is best-effort
+        logger.warning("store-routing(dataset): persist decision failed for %s: %s", name, exc)
 
     # ── Cognify the whole dataset with the single decision ───────────────
     # Reuse the routed wrapper with a UNIFORM map so the ontology is forwarded for
