@@ -556,6 +556,7 @@ async def _fetch_agent_card(
 
     # SSRF protection — only allow public http/https destinations.
     safe_card_url = _validate_and_normalize_base_url(card_url)
+    _enforce_agent_card_url_allowlist(safe_card_url)
 
     authentication = server.get("authentication", {})
     headers = {"Accept": "application/json"}
@@ -792,6 +793,38 @@ def _validate_and_normalize_base_url(base_url: str) -> str:
                 )
 
     return base_url.rstrip("/")
+
+
+def _get_allowed_agent_card_hosts() -> set[str]:
+    """Return configured allowlisted hostnames for agent card fetches."""
+    raw = os.getenv("AGENT_CARD_ALLOWED_HOSTS", "")
+    return {h.strip().lower() for h in raw.split(",") if h.strip()}
+
+
+def _enforce_agent_card_url_allowlist(url: str) -> None:
+    """
+    Enforce server-side allowlist for outbound agent-card URL hostnames.
+
+    Exact host and subdomain-of-allowlisted-host matches are allowed.
+    """
+    allowed_hosts = _get_allowed_agent_card_hosts()
+    if not allowed_hosts:
+        raise ValueError(
+            "Agent card fetch is not configured: AGENT_CARD_ALLOWED_HOSTS is empty"
+        )
+
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+    if not host:
+        raise ValueError("Invalid agent card URL: hostname is required")
+
+    for allowed in allowed_hosts:
+        if host == allowed or host.endswith(f".{allowed}"):
+            return
+
+    raise ValueError(
+        f"Invalid agent card URL host '{host}': not in AGENT_CARD_ALLOWED_HOSTS"
+    )
 
 
 def _validate_marketplace_manifest(manifest: Dict[str, Any]) -> None:
