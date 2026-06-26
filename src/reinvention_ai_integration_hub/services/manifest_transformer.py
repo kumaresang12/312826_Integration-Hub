@@ -555,7 +555,7 @@ async def _fetch_agent_card(
         )
 
     # SSRF protection — only allow public http/https destinations.
-    _validate_and_normalize_base_url(card_url)
+    safe_card_url = _validate_and_normalize_base_url(card_url)
 
     authentication = server.get("authentication", {})
     headers = {"Accept": "application/json"}
@@ -594,37 +594,37 @@ async def _fetch_agent_card(
         async with httpx.AsyncClient(
             transport=_SSRFSafeTransport(), timeout=15.0
         ) as client:
-            response = await client.get(card_url, headers=headers)
+            response = await client.get(safe_card_url, headers=headers)
     except httpx.TimeoutException as exc:
         logger.warning(
             "Agent card fetch timed out for %s — proceeding without card: %s",
-            card_url, exc,
+            safe_card_url, exc,
         )
         return {}
     except httpx.ConnectError as exc:
         logger.warning(
             "Agent card fetch connection error for %s — proceeding without card: %s",
-            card_url, exc,
+            safe_card_url, exc,
         )
         return {}
     except httpx.RequestError as exc:
         logger.warning(
             "Agent card fetch network error for %s — proceeding without card: %s (%s)",
-            card_url, type(exc).__name__, exc,
+            safe_card_url, type(exc).__name__, exc,
         )
         return {}
 
     if response.status_code in (401, 403):
         if not headers.get("Authorization"):
             raise ValueError(
-                f"Agent card at {card_url} requires authentication "
+                f"Agent card at {safe_card_url} requires authentication "
                 f"(HTTP {response.status_code}) but no caller token was provided. "
                 "Ensure the registration request includes a valid Authorization header, "
                 "or set authentication.enabled=false in agentcarddetails if the "
                 "card endpoint is public."
             )
         raise ValueError(
-            f"Agent card at {card_url} rejected the resolved auth token "
+            f"Agent card at {safe_card_url} rejected the resolved auth token "
             f"(HTTP {response.status_code}). Check the agent's authType and "
             "that its secret is correctly stored in the Marketplace."
         )
