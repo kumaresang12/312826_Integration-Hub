@@ -1983,6 +1983,87 @@ def _apply_memgraph_dataset_database_handler_patch() -> None:
     )
 
 
+def _apply_neptune_analytics_dataset_database_handler_patch() -> None:
+    """Register a Neptune Analytics dataset-database handler so access control works.
+
+    cognee core ships graph dataset-database handlers only for ``ladybug`` /
+    ``kuzu`` / ``postgres`` / ``neo4j_aura_dev``. With
+    ``GRAPH_DATABASE_PROVIDER=neptune_analytics`` and
+    ``ENABLE_BACKEND_ACCESS_CONTROL=true``, ``multi_user_support_possible()``
+    raises because no ``neptune_analytics`` handler is registered and the
+    provider is not in ``GRAPH_DBS_WITH_MULTI_USER_SUPPORT``. We register a
+    PASS-THROUGH handler (every dataset maps to the single shared Neptune
+    Analytics graph — it is one managed AWS resource, addressed by graph id)
+    via cognee's ``use_dataset_database_handler`` hook, and point
+    ``GRAPH_DATASET_DATABASE_HANDLER=neptune_analytics`` at it in the env.
+
+    We also add ``neptune_analytics`` to ``GRAPH_DBS_WITH_MULTI_USER_SUPPORT``,
+    which ``is_multi_user_support_possible()`` consults on the dataset-delete
+    path; without it, deletes take the non-multi-user branch.
+
+    No-op unless ``GRAPH_DATABASE_PROVIDER`` is ``neptune_analytics``. Must run
+    before the first ``backend_access_control_enabled()`` / ``get_graph_engine``
+    call (startup lifespan migrations satisfy this). Idempotent.
+    """
+    if os.getenv("GRAPH_DATABASE_PROVIDER", "").strip().lower() != "neptune_analytics":
+        return
+
+    try:
+        from cognee.infrastructure.databases.dataset_database_handler import (
+            use_dataset_database_handler,
+        )
+    except ImportError as exc:
+        print(
+            "[run_upstream_cognee] could not import cognee "
+            f"use_dataset_database_handler ({exc}); cannot register Neptune "
+            "Analytics dataset-database handler. ENABLE_BACKEND_ACCESS_CONTROL="
+            "true will fail.",
+            file=sys.stderr,
+        )
+        return
+
+    try:
+        from upstream_ext.neptune_analytics_dataset_database_handler import (
+            NeptuneAnalyticsDatasetDatabaseHandler,
+        )
+    except ImportError as exc:
+        print(
+            "[run_upstream_cognee] could not import "
+            f"NeptuneAnalyticsDatasetDatabaseHandler ({exc}); cannot enable "
+            "Neptune Analytics access control.",
+            file=sys.stderr,
+        )
+        return
+
+    use_dataset_database_handler(
+        "neptune_analytics",
+        NeptuneAnalyticsDatasetDatabaseHandler,
+        "neptune_analytics",
+    )
+
+    # Keep the list-based multi-user gate (used by the dataset-delete path)
+    # consistent with the handler registration.
+    try:
+        import cognee.context_global_variables as _cgv
+
+        if "neptune_analytics" not in _cgv.GRAPH_DBS_WITH_MULTI_USER_SUPPORT:
+            _cgv.GRAPH_DBS_WITH_MULTI_USER_SUPPORT.append("neptune_analytics")
+    except Exception as exc:  # noqa: BLE001
+        print(
+            "[run_upstream_cognee] registered Neptune Analytics handler but could "
+            f"not add 'neptune_analytics' to GRAPH_DBS_WITH_MULTI_USER_SUPPORT "
+            f"({exc}); dataset delete may use the wrong branch.",
+            file=sys.stderr,
+        )
+
+    print(
+        "[run_upstream_cognee] registered Neptune Analytics dataset-database "
+        "handler (set GRAPH_DATASET_DATABASE_HANDLER=neptune_analytics to keep "
+        "access control enabled under ENABLE_BACKEND_ACCESS_CONTROL=true; all "
+        "datasets share one Neptune Analytics graph)"
+    )
+
+
 def main() -> None:
     # Order matters: .env first → os.environ correct → storage paths
     # resolve to the configured locations, not the defaults. Alembic
@@ -2034,6 +2115,11 @@ def main() -> None:
     # ENABLE_BACKEND_ACCESS_CONTROL=true (no-op otherwise). Must run before the
     # first backend_access_control_enabled() check.
     _apply_memgraph_dataset_database_handler_patch()
+    # Same, for Neptune Analytics: cognee uses its native neptune_analytics graph
+    # adapter (no graph-adapter registration needed), but ships no dataset handler
+    # for it — register a pass-through one so access control stays enabled with the
+    # (shared) Neptune Analytics graph (no-op unless provider=neptune_analytics).
+    _apply_neptune_analytics_dataset_database_handler_patch()
 
     # Thread node_name (app_id/NodeSet) into the RAG_COMPLETION & CHUNKS
     # retrievers so app-scoped search stops leaking other apps' chunks.

@@ -430,6 +430,83 @@ Caveats:
 - To revert to the embedded graph, remove/comment the `GRAPH_*` env lines
   (provider defaults back to `ladybug`) and restart.
 
+#### Amazon Neptune Analytics graph store (native adapter, vendored handler)
+
+Unlike Memgraph, cognee 1.1 **does** ship a native `neptune_analytics` graph
+adapter (`get_graph_engine` knows the provider), so **no graph adapter is
+vendored** — `run_upstream_cognee.py` only needs to install
+`langchain_aws` into the venv. What cognee core is missing is a *dataset-database
+handler* for it, so with `ENABLE_BACKEND_ACCESS_CONTROL=true` and
+`GRAPH_DATABASE_PROVIDER=neptune_analytics`, `multi_user_support_possible()`
+would raise. `run_upstream_cognee.py`
+(`_apply_neptune_analytics_dataset_database_handler_patch`) registers a vendored
+`NeptuneAnalyticsDatasetDatabaseHandler`
+(`upstream_ext/neptune_analytics_dataset_database_handler.py`) via
+`use_dataset_database_handler("neptune_analytics", …)` and adds
+`neptune_analytics` to `GRAPH_DBS_WITH_MULTI_USER_SUPPORT`.
+
+```env
+# (upstream Cognee .env — NOT in this proxy's .env)
+GRAPH_DATABASE_PROVIDER=neptune_analytics
+GRAPH_DATABASE_URL=neptune-graph://g-xxxxxxxxxx   # Neptune Analytics graph id
+GRAPH_DATABASE_USERNAME=                           # blank — AWS SDK auth
+GRAPH_DATABASE_PASSWORD=                           # blank — AWS SDK auth
+# Access control (keep enabled for Milvus per-dataset vectors):
+ENABLE_BACKEND_ACCESS_CONTROL=true
+GRAPH_DATASET_DATABASE_HANDLER=neptune_analytics
+# AWS auth via the default credential chain — use a PROFILE, not inline keys:
+AWS_PROFILE=your-neptune-profile                   # ~/.aws/credentials profile
+AWS_DEFAULT_REGION=us-east-1
+```
+
+The URL **must** be the bare `neptune-graph://<graph-id>` form — cognee strips
+the `neptune-graph://` prefix and validates the remainder as a graph id, so do
+**not** append `?region=…` (set `AWS_DEFAULT_REGION` instead). This is Neptune
+**Analytics** (a serverless graph addressed by `g-…`), **not** a Neptune
+**Database** cluster endpoint (`neptune://…amazonaws.com`) — different service,
+different driver.
+
+##### Auth: use an AWS profile, never inline keys
+
+Neptune Analytics authenticates through botocore's default credential chain, so
+the adapter stores no secrets. **Prefer `AWS_PROFILE`** (creds in
+`~/.aws/credentials`, outside the repo and process env). Do **not** set
+`AWS_ACCESS_KEY_ID` + `AWS_SECRET_ACCESS_KEY` in the env: when *both* are present
+cognee's `resolve_data_directories()` assumes you're ingesting from S3 and
+eagerly runs `import s3fs`, which crashes with
+`ModuleNotFoundError: No module named 's3fs'` if that package isn't installed. A
+profile sidesteps that branch entirely (and is the better security posture).
+
+The IAM principal needs the `neptune-graph` **data-plane** actions
+(`ReadDataViaQuery`, `WriteDataViaQuery`, `DeleteDataViaQuery`) plus
+`GetGraphSummary` / `GetQueryStatus` / `ListGraphs` on the graph ARN. Note the
+AWS-managed `NeptuneFullAccess` policy grants `neptune:*` (Neptune **Database**),
+**not** `neptune-graph:*` — Neptune Analytics needs an explicit `neptune-graph`
+policy. A `SignatureDoesNotMatch` error means the secret key is wrong;
+`AccessDeniedException ... not authorized to perform: neptune-graph:*` means the
+attached policy's **default version** lacks those actions (watch the 5-version
+cap) or an SCP/boundary denies them — `aws iam simulate-principal-policy` is the
+quickest way to tell which.
+
+##### Access control & the single shared graph
+
+Like the Memgraph handler, this is a **pass-through**: a Neptune Analytics graph
+is a single managed AWS resource (no per-tenant sub-databases), so every dataset
+maps to the *same* graph id and `delete_dataset` is a no-op. All datasets
+co-mingle in one Neptune Analytics graph; per-dataset logical scoping is via
+cognee's `belongs_to_set` / `node_set` filtering at query time. Vector isolation
+(Milvus) is unaffected — only the graph layer is shared.
+
+Caveats:
+
+- Switching the graph store does **not** migrate existing data — reset +
+  re-`add` + re-`cognify` against the (empty) Neptune Analytics graph.
+- `delete_dataset` won't drop one dataset's graph (it would destroy everyone's
+  data); reset the graph out-of-band if you need a clean slate.
+- To revert to Memgraph: `GRAPH_DATABASE_PROVIDER=memgraph`,
+  `GRAPH_DATABASE_URL=bolt://localhost:7687`,
+  `GRAPH_DATASET_DATABASE_HANDLER=memgraph`.
+
 This proxy doesn't know or care which engines upstream chose. The
 HTTP contract is identical.
 
