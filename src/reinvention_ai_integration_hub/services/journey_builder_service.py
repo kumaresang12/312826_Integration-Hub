@@ -5284,10 +5284,15 @@ class JourneyBuilderService:
                 # validate the ```json step count BEFORE sending content to
                 # the UI.  Buffer all SSE events during streaming, validate
                 # after the stream ends, correct if mismatched, then yield.
-                _m1_buffer_mode = (
+                # Also buffer REFINED_JOURNEY responses so we can strip any
+                # markdown plan hierarchy the model emits before the JSON block.
+                _m1_has_condensed_plan = (
                     _context_result is not None
                     and _context_result.has_sa_plan
                     and _context_result.condensed_sa_plan
+                )
+                _m1_buffer_mode = _m1_has_condensed_plan or (
+                    _journey_phase == JourneyPhase.REFINED_JOURNEY
                 )
                 _m1_buffered_events: list[str] = []
 
@@ -5397,186 +5402,158 @@ class JourneyBuilderService:
                     else:
                         yield _flush_event
 
-                # ── Method One: validate step count before sending to UI ──
-                # If the LLM's ```json block has a different step count than
-                # the authoritative condensed plan, replace it in the
-                # buffered content so the UI only ever sees the correct plan.
+                # ── Method One: validate step count and strip markdown before UI send ──
+                # For Method One plans: validate ```json step count against the
+                # authoritative condensed plan and correct if mismatched.
+                # For ALL buffered responses (including REFINED_JOURNEY): strip any
+                # markdown plan hierarchy the model emitted before the JSON block.
                 if _m1_buffer_mode:
                     _full_content_pre = _response_builder.get_full_content()
-                    _llm_steps_pre = self._try_extract_plan_steps(_full_content_pre)
-                    _llm_count_pre = len(_llm_steps_pre) if _llm_steps_pre else 0
-                    _condensed_count = len(_context_result.condensed_sa_plan)
 
-                    if _llm_count_pre != _condensed_count:
-                        logger.info(
-                            "[PLANNING] Step count validation FAILED: LLM=%d, "
-                            "condensed=%d — rebuilding narrative + JSON from "
-                            "condensed plan before UI send",
-                            _llm_count_pre,
-                            _condensed_count,
-                        )
-                        # Build corrected ```json block
-                        _corrected_json_str = json.dumps(
-                            list(_context_result.condensed_sa_plan), indent=2
-                        )
+                    if _m1_has_condensed_plan:
+                        _llm_steps_pre = self._try_extract_plan_steps(_full_content_pre)
+                        _llm_count_pre = len(_llm_steps_pre) if _llm_steps_pre else 0
+                        _condensed_count = len(_context_result.condensed_sa_plan)
 
-                        # ── Rebuild narrative from condensed plan ─────────────
-                        # The UI renders the markdown narrative (Phase headings,
-                        # Step bullet points) as the visual plan.  The ```json
-                        # block is data for downstream processing.  When the LLM
-                        # generates a wrong step count, its narrative describes
-                        # steps that don't match the condensed plan.  We must
-                        # rebuild the narrative from the condensed plan data so
-                        # the visual display matches the JSON.
-
-                        # Keep the LLM's intro paragraphs (before first **Phase)
-                        _phase_heading_match = re.search(
-                            r"\n\*\*Phase\s+\d+",
-                            _full_content_pre,
-                        )
-                        if _phase_heading_match:
-                            _intro_text = _full_content_pre[
-                                : _phase_heading_match.start()
-                            ].rstrip()
-                        else:
-                            # No phase heading found — use text before ```json
-                            _json_block_start = _full_content_pre.find("```")
-                            if _json_block_start > 0:
-                                _intro_text = _full_content_pre[
-                                    :_json_block_start
-                                ].rstrip()
-                            else:
-                                _intro_text = ""
-
-                        # Extract tail text after the ```json array block
-                        # (closing line + question form)
-                        _array_block_match = re.search(
-                            r"```(?:json)?\s*\[[\s\S]*?\]\s*```",
-                            _full_content_pre,
-                        )
-                        _tail_text = ""
-                        if _array_block_match:
-                            _tail_text = _full_content_pre[
-                                _array_block_match.end() :
-                            ].strip()
-
-                        # Count phases
-                        _phase_names_ordered: list[str] = []
-                        _seen_phases: set[str] = set()
-                        for _cs in _context_result.condensed_sa_plan:
-                            _p = _cs.get("Phase", "")
-                            if _p and _p not in _seen_phases:
-                                _phase_names_ordered.append(_p)
-                                _seen_phases.add(_p)
-                        _num_phases = len(_phase_names_ordered)
-
-                        # Fix step/phase count in intro text
-                        _intro_text = re.sub(
-                            r"(\d+)\s+phases?,\s*(\d+)\s+steps",
-                            f"{_num_phases} phases, {_condensed_count} steps",
-                            _intro_text,
-                        )
-
-                        # Build narrative from condensed plan steps
-                        _narrative_lines: list[str] = []
-                        _current_phase = ""
-                        _current_subphase = ""
-                        for _step_idx, _cs in enumerate(
-                            _context_result.condensed_sa_plan
-                        ):
-                            _s_phase = _cs.get("Phase", "")
-                            _s_subphase = _cs.get("SubPhase", "")
-                            _s_name = _cs.get("Step Name", "")
-                            _s_desc = _cs.get("Description", "")
-                            _s_no = _step_idx + 1
-
-                            if _s_phase != _current_phase:
-                                _current_phase = _s_phase
-                                _current_subphase = ""
-                                if _narrative_lines:
-                                    _narrative_lines.append("")
-                                _narrative_lines.append(f"**{_s_phase}**")
-                                _narrative_lines.append("")
-
-                            if _s_subphase and _s_subphase != _current_subphase:
-                                _current_subphase = _s_subphase
-                                _narrative_lines.append(f"  *{_s_subphase}*")
-                                _narrative_lines.append("")
-
-                            # Truncate description to first sentence for narrative
-                            _short_desc = (
-                                _s_desc.split(". ")[0] + "." if _s_desc else ""
-                            )
-                            _narrative_lines.append(
-                                f"  - Step {_s_no}: {_s_name} \u2014 {_short_desc}"
-                            )
-                            _narrative_lines.append("")
-
-                        _narrative_text = "\n".join(_narrative_lines)
-
-                        # Assemble corrected content:
-                        # intro + narrative + ```json block + tail
-                        _corrected_content = _intro_text
-                        if _narrative_text:
-                            _corrected_content += f"\n\n{_narrative_text}"
-                        _corrected_content += f"\n```json\n{_corrected_json_str}\n```"
-                        if _tail_text:
-                            _corrected_content += f"\n\n{_tail_text}"
-
-                        # Verify the corrected content has the right step count
-                        _post_steps = self._try_extract_plan_steps(_corrected_content)
-                        _post_count = len(_post_steps) if _post_steps else 0
-                        if _post_count != _condensed_count:
-                            logger.warning(
-                                "[PLANNING] Post-rebuild verification FAILED: "
-                                "post_count=%d, expected=%d",
-                                _post_count,
+                        if _llm_count_pre != _condensed_count:
+                            logger.info(
+                                "[PLANNING] Step count mismatch: LLM=%d, condensed=%d — "
+                                "replacing JSON block and stripping markdown narrative",
+                                _llm_count_pre,
                                 _condensed_count,
                             )
-
-                        logger.info(
-                            "[PLANNING] Rebuilt narrative from condensed plan: "
-                            "phases=%d, steps=%d, intro_len=%d, "
-                            "narrative_len=%d, tail_len=%d, total_len=%d",
-                            _num_phases,
-                            _condensed_count,
-                            len(_intro_text),
-                            len(_narrative_text),
-                            len(_tail_text),
-                            len(_corrected_content),
-                        )
-
-                        # Re-emit as line-by-line SSE events so the UI can
-                        # render incrementally (matching the original stream format).
-                        _m1_buffered_events.clear()
-                        for _line in _corrected_content.split("\n"):
-                            _m1_buffered_events.append(
-                                _response_builder.format_sse_event(
-                                    {"type": "content", "content": _line + "\n"}
-                                )
+                            # Build corrected ```json block
+                            _corrected_json_str = json.dumps(
+                                list(_context_result.condensed_sa_plan), indent=2
                             )
 
-                        # Update the response builder's accumulated content
-                        # so downstream code (_full_content) sees the fix.
-                        _response_builder.context.total_content = _corrected_content
-                        _ui_steps_post = self._try_extract_plan_steps(
-                            _response_builder.context.total_content
-                        )
-                        logger.info(
-                            "[PLANNING] Corrected ```json block: %d steps "
-                            "(was %d from LLM, outbound=%d, events=%d)",
-                            _condensed_count,
-                            _llm_count_pre,
-                            len(_ui_steps_post) if _ui_steps_post else 0,
-                            len(_m1_buffered_events),
-                        )
+                            # Extract intro text (before markdown plan or JSON block)
+                            _phase_heading_match = re.search(
+                                r"\n(?:- )?\*\*Phase[\s:]",
+                                _full_content_pre,
+                                re.IGNORECASE,
+                            )
+                            if _phase_heading_match:
+                                _intro_text = _full_content_pre[
+                                    : _phase_heading_match.start()
+                                ].rstrip()
+                            else:
+                                _json_block_start = _full_content_pre.find("```")
+                                if _json_block_start > 0:
+                                    _intro_text = _full_content_pre[
+                                        :_json_block_start
+                                    ].rstrip()
+                                else:
+                                    _intro_text = ""
+
+                            # Extract tail text after the ```json array block
+                            _array_block_match = re.search(
+                                r"```(?:json)?\s*\[[\s\S]*?\]\s*```",
+                                _full_content_pre,
+                            )
+                            _tail_text = ""
+                            if _array_block_match:
+                                _tail_text = _full_content_pre[
+                                    _array_block_match.end() :
+                                ].strip()
+
+                            # Fix step/phase count mentions in intro text
+                            _phase_names_ordered: list[str] = []
+                            _seen_phases: set[str] = set()
+                            for _cs in _context_result.condensed_sa_plan:
+                                _p = _cs.get("Phase", "")
+                                if _p and _p not in _seen_phases:
+                                    _phase_names_ordered.append(_p)
+                                    _seen_phases.add(_p)
+                            _num_phases = len(_phase_names_ordered)
+                            _intro_text = re.sub(
+                                r"(\d+)\s+phases?,\s*(\d+)\s+steps",
+                                f"{_num_phases} phases, {_condensed_count} steps",
+                                _intro_text,
+                            )
+
+                            # Assemble corrected content: intro + JSON block only
+                            # (no markdown narrative — frontend renders from JSON)
+                            _corrected_content = _intro_text
+                            _corrected_content += (
+                                f"\n\n```json\n{_corrected_json_str}\n```"
+                            )
+                            if _tail_text:
+                                _corrected_content += f"\n\n{_tail_text}"
+
+                            _post_steps = self._try_extract_plan_steps(_corrected_content)
+                            _post_count = len(_post_steps) if _post_steps else 0
+                            if _post_count != _condensed_count:
+                                logger.warning(
+                                    "[PLANNING] Post-correction verification FAILED: "
+                                    "post_count=%d, expected=%d",
+                                    _post_count,
+                                    _condensed_count,
+                                )
+
+                            logger.info(
+                                "[PLANNING] Corrected JSON block: condensed=%d steps "
+                                "(was %d from LLM), post=%d, intro_len=%d, tail_len=%d",
+                                _condensed_count,
+                                _llm_count_pre,
+                                _post_count,
+                                len(_intro_text),
+                                len(_tail_text),
+                            )
+
+                            _m1_buffered_events.clear()
+                            for _line in _corrected_content.split("\n"):
+                                _m1_buffered_events.append(
+                                    _response_builder.format_sse_event(
+                                        {"type": "content", "content": _line + "\n"}
+                                    )
+                                )
+                            _response_builder.context.total_content = _corrected_content
+
+                        else:
+                            # Step count is correct — strip markdown plan if present
+                            _stripped_pre = self._strip_plan_markdown(_full_content_pre)
+                            if _stripped_pre != _full_content_pre:
+                                logger.info(
+                                    "[PLANNING] Step count OK (%d), stripped markdown "
+                                    "narrative from Method One content (%d->%d chars)",
+                                    _llm_count_pre,
+                                    len(_full_content_pre),
+                                    len(_stripped_pre),
+                                )
+                                _m1_buffered_events.clear()
+                                for _line in _stripped_pre.split("\n"):
+                                    _m1_buffered_events.append(
+                                        _response_builder.format_sse_event(
+                                            {"type": "content", "content": _line + "\n"}
+                                        )
+                                    )
+                                _response_builder.context.total_content = _stripped_pre
+                            else:
+                                logger.info(
+                                    "[PLANNING] Step count OK (%d), no markdown to strip",
+                                    _llm_count_pre,
+                                )
+
                     else:
-                        logger.info(
-                            "[PLANNING] Step count validation OK: LLM=%d matches "
-                            "condensed=%d — sending as-is",
-                            _llm_count_pre,
-                            _condensed_count,
-                        )
+                        # Non-Method-One buffer mode (e.g., REFINED_JOURNEY) —
+                        # strip any markdown plan hierarchy the model emitted
+                        _stripped_pre = self._strip_plan_markdown(_full_content_pre)
+                        if _stripped_pre != _full_content_pre:
+                            logger.info(
+                                "[PLANNING] Stripped markdown plan from buffered "
+                                "response (%d->%d chars)",
+                                len(_full_content_pre),
+                                len(_stripped_pre),
+                            )
+                            _m1_buffered_events.clear()
+                            for _line in _stripped_pre.split("\n"):
+                                _m1_buffered_events.append(
+                                    _response_builder.format_sse_event(
+                                        {"type": "content", "content": _line + "\n"}
+                                    )
+                                )
+                            _response_builder.context.total_content = _stripped_pre
 
                     for _buf_idx, _buffered_evt in enumerate(_m1_buffered_events):
                         # Log first event's content (the corrected full block)
@@ -7337,6 +7314,43 @@ class JourneyBuilderService:
     def _try_extract_plan_steps(self, content: str) -> list[dict] | None:
         """Detect if the LLM output looks like a structured plan with phases/steps."""
         return self._plan_parser.try_extract_plan_steps(content)
+
+    @staticmethod
+    def _strip_plan_markdown(content: str) -> str:
+        """Remove markdown plan hierarchy from LLM response.
+
+        Keeps intro prose + JSON code blocks + tail text (question JSON, etc.).
+        Strips phase/subphase bullet lists, Activity N: sections, and <des> tags
+        that some models emit alongside the EXECUTION_PAYLOAD JSON block.
+        """
+        # Match the start of a markdown plan section:
+        # "- **Phase 1:" or "**Phase 1:" (with or without leading bullet)
+        plan_start = re.search(
+            r"\n(?:- )?\*\*Phase[\s:]",
+            content,
+            re.IGNORECASE,
+        )
+        # Fallback: detect "- Activity N:" or "- Step N:" bullet lists
+        if not plan_start:
+            plan_start = re.search(
+                r"\n\s{0,6}[-*] (?:Activity|Step) \d+[:\.]",
+                content,
+                re.IGNORECASE,
+            )
+
+        # Find the first code fence (``` marks the start of the JSON block)
+        code_fence_pos = content.find("```")
+
+        if (
+            plan_start is not None
+            and code_fence_pos > 0
+            and code_fence_pos > plan_start.start()
+        ):
+            intro = content[: plan_start.start()].rstrip()
+            remainder = content[code_fence_pos:]
+            return (intro + "\n\n" + remainder) if intro else remainder
+
+        return content
 
     def _extract_context_gathering(
         self,
