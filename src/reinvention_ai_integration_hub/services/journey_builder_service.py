@@ -5433,18 +5433,27 @@ class JourneyBuilderService:
                                 _full_content_pre,
                                 re.IGNORECASE,
                             )
+                            if not _phase_heading_match:
+                                # Fallback: look for Activity N: / Step N: bullet lines
+                                _phase_heading_match = re.search(
+                                    r"\n\s{0,6}[-*] (?:Activity|Step) \d+[:\.]",
+                                    _full_content_pre,
+                                    re.IGNORECASE,
+                                )
                             if _phase_heading_match:
                                 _intro_text = _full_content_pre[
                                     : _phase_heading_match.start()
                                 ].rstrip()
                             else:
+                                # No plan heading found — check for code fence
                                 _json_block_start = _full_content_pre.find("```")
                                 if _json_block_start > 0:
                                     _intro_text = _full_content_pre[
                                         :_json_block_start
                                     ].rstrip()
                                 else:
-                                    _intro_text = ""
+                                    # total_content is all prose (no fences) — keep it all
+                                    _intro_text = _full_content_pre.rstrip()
 
                             # Extract tail text after the ```json array block
                             _array_block_match = re.search(
@@ -7319,9 +7328,9 @@ class JourneyBuilderService:
     def _strip_plan_markdown(content: str) -> str:
         """Remove markdown plan hierarchy from LLM response.
 
-        Keeps intro prose + JSON code blocks + tail text (question JSON, etc.).
-        Strips phase/subphase bullet lists, Activity N: sections, and <des> tags
-        that some models emit alongside the EXECUTION_PAYLOAD JSON block.
+        Note: total_content (what this receives) contains only prose text from the
+        LLM delta stream. JSON code blocks go through a separate SSE path and are
+        NOT present here, so we strip from the plan heading to end-of-content.
         """
         # Match the start of a markdown plan section:
         # "- **Phase 1:" or "**Phase 1:" (with or without leading bullet)
@@ -7338,19 +7347,21 @@ class JourneyBuilderService:
                 re.IGNORECASE,
             )
 
-        # Find the first code fence (``` marks the start of the JSON block)
-        code_fence_pos = content.find("```")
+        if plan_start is None:
+            return content  # No markdown plan found — nothing to strip
 
-        if (
-            plan_start is not None
-            and code_fence_pos > 0
-            and code_fence_pos > plan_start.start()
-        ):
-            intro = content[: plan_start.start()].rstrip()
+        intro = content[: plan_start.start()].rstrip()
+
+        # If a code fence appears AFTER the plan heading, keep intro + from fence.
+        # (Rare case where JSON is somehow in total_content.)
+        code_fence_pos = content.find("```", plan_start.start())
+        if code_fence_pos > plan_start.start():
             remainder = content[code_fence_pos:]
             return (intro + "\n\n" + remainder) if intro else remainder
 
-        return content
+        # No code fence after plan — strip markdown plan to end of content.
+        # Frontend renders the plan from EXECUTION_PAYLOAD in the logger/IH event.
+        return intro
 
     def _extract_context_gathering(
         self,
