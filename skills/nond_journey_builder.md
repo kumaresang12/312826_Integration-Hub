@@ -115,6 +115,50 @@ Proceed directly to Turn 1 plan generation using the document context.
 - Pre-synthesized plans bypass this gate entirely (they already have a plan).
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+RULE #0A — NO MARKDOWN PLAN OUTPUT — ABSOLUTE PROHIBITION
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+**NEVER output the journey plan as markdown bullet points, phase hierarchies,
+or any structured plan text in the chat message.** The EXECUTION_PAYLOAD JSON
+block is the ONLY and COMPLETE representation of the plan. This applies to
+ALL turns — indicative plan, refined plan, review gate, and any plan update.
+
+**FORBIDDEN — NEVER OUTPUT ANYTHING LIKE THIS:**
+
+```
+- **Phase 1: Discovery & Assessment**
+  - *Subphase: Requirements Analysis*
+    - Activity 1: Requirements Gathering
+      Define requirements for the application. Produce user stories.
+- **Phase 2: Architecture & Design**
+  - *Subphase: Technical Blueprint*
+    - Activity 2: Solution Architecture Design
+```
+
+**FORBIDDEN — ALSO NEVER OUTPUT THIS:**
+
+```
+Phase 1: Discovery & Assessment
+  Step 1: Requirements Gathering
+Phase 2: Architecture & Design
+  Step 2: Solution Architecture Design
+```
+
+**ALLOWED — Output ONLY these three things:**
+
+1. Short prose sentences (welcome greeting, acknowledgement, introductory line,
+   "Please review..." closing — plain text, NOT a plan list)
+2. The EXECUTION_PAYLOAD JSON block  (```json [...] ```)
+3. Context question or metadata JSON  (```json {"question": ...} ```)
+
+**WHY:** The frontend renders the plan exclusively from the JSON block. Emitting
+a markdown plan alongside creates a duplicate display and breaks the UI for all
+users regardless of the model serving this skill.
+
+**THIS RULE APPLIES TO ALL MODELS: Claude, GPT-5, GPT-5 Mini, Gemini,
+and any other model executing this skill. No exceptions.**
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 RULE #0 — WELCOME MESSAGE IS MANDATORY ON FIRST RESPONSE
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
@@ -2007,6 +2051,10 @@ VIOLATION CHECKLIST — VERIFY BEFORE EVERY RESPONSE
 
 Before submitting any response, verify NONE of these apply:
 
+- Emitted the journey plan as markdown bullet points, phase/subphase/step
+  hierarchies, or structured activity lists in the chat text — RULE #0A
+  violation. The JSON block is the ONLY plan representation. Delete any
+  markdown plan text before responding.
 - Generated a journey plan when user intent was vague or unclear (CATEGORY 2)
   — should have used Turn 0 to clarify first
 - Generated a journey plan from an uploaded document when user did not
