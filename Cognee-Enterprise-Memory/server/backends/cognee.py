@@ -480,13 +480,17 @@ class CogneeBackend(MemoryBackend):
         query_type: str = "GRAPH_COMPLETION",
         top_k: int = 10,
         node_name: list[str] | None = None,
+        session_id: str | None = None,
     ) -> list[dict[str, Any]]:
         """Forward to upstream ``/search`` and normalise to chunk dicts.
 
         Long-running for completion modes (the upstream composes an
         answer via the LLM), so the per-call timeout is disabled. When
         ``node_name`` is given (an app's NodeSet/app_id) results are scoped to
-        that set; omitting it searches the whole dataset.
+        that set; omitting it searches the whole dataset. When ``session_id``
+        is given it is forwarded to the upstream so cognee threads it into
+        ``cognee.search`` for conversational/short-term memory (requires
+        upstream caching + a session-aware completion type).
         """
         body = {
             "query": query,
@@ -496,6 +500,8 @@ class CogneeBackend(MemoryBackend):
         }
         if node_name:
             body[settings.search_node_name_field] = list(node_name)
+        if session_id:
+            body[settings.search_session_id_field] = session_id
         resp = await self._request(
             "POST",
             settings.upstream_search_path,

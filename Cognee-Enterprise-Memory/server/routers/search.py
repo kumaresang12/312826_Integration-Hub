@@ -60,6 +60,17 @@ class SearchRequest(BaseModel):
             "(cross-app)."
         ),
     )
+    session_id: str | None = Field(
+        default=None,
+        description=(
+            "Optional conversation/session id. Reuse the same id across calls "
+            "to get stateful follow-up answers (Cognee short-term memory). When "
+            "set, EM coerces the effective query_type to a session-aware "
+            "completion type (default GRAPH_COMPLETION) so memory engages, since "
+            "FEELING_LUCKY/CHUNKS do not use session history. Requires upstream "
+            "caching."
+        ),
+    )
 
 
 class SearchChunk(BaseModel):
@@ -85,6 +96,10 @@ class SearchResponse(BaseModel):
         description="AUTO routing decision detail (composition + intent + reason).",
     )
     app_id: str | None = None
+    session_id: str | None = Field(
+        default=None,
+        description="Echoes the conversation/session id when session search was used.",
+    )
     chunks: list[SearchChunk] = Field(default_factory=list)
 
 
@@ -133,6 +148,24 @@ async def search_collection(
         else:
             effective_type = _s.auto_search_fallback_type
 
+    # Session/conversation memory: cognee only applies session history to
+    # completion search types. If a session_id is supplied but the effective
+    # type is not session-aware (e.g. AUTO -> FEELING_LUCKY/CHUNKS), coerce it
+    # to a session-aware completion type so memory actually engages.
+    _SESSION_AWARE_TYPES = {"GRAPH_COMPLETION", "RAG_COMPLETION", "TRIPLET_COMPLETION"}
+    session_routing: dict[str, Any] | None = None
+    if payload.session_id and str(effective_type).strip().upper() not in _SESSION_AWARE_TYPES:
+        session_routing = {
+            "session_coerced_from": effective_type,
+            "session_coerced_to": _s.session_search_default_type,
+        }
+        logger.info(
+            "[SEARCH][SESSION] collection=%s session=%s coercing type %s -> %s "
+            "(non session-aware)",
+            name, payload.session_id, effective_type, _s.session_search_default_type,
+        )
+        effective_type = _s.session_search_default_type
+
     async def _do_search(qtype: str) -> list[dict[str, Any]]:
         return await get_upstream().search(
             dataset_name=name,
@@ -140,6 +173,7 @@ async def search_collection(
             query_type=qtype,
             top_k=payload.top_k,
             node_name=[payload.app_id] if payload.app_id else None,
+            session_id=payload.session_id,
         )
 
     # FEELING_LUCKY can have cognee's selector pick a brittle retriever
@@ -183,15 +217,19 @@ async def search_collection(
         routing_reason = {**(routing_reason or {}), "lucky_fallback": fallback_applied,
                           "lucky_fallback_to": fb_type}
 
+    if session_routing:
+        routing_reason = {**(routing_reason or {}), **session_routing}
+
     if not chunks:
         logger.info(
             "[SEARCH] empty/unrecognised result for collection=%s type=%s",
             name, effective_type,
         )
 
-    # Surface the concrete type whenever AUTO ran OR a fallback changed it, so the
-    # UI can show "FEELING_LUCKY → GRAPH_COMPLETION".
-    resolved = effective_type if (is_auto or fallback_applied) else None
+    # Surface the concrete type whenever AUTO ran OR a fallback changed it OR a
+    # session coercion changed it, so the UI can show e.g.
+    # "FEELING_LUCKY → GRAPH_COMPLETION".
+    resolved = effective_type if (is_auto or fallback_applied or session_routing) else None
 
     return SearchResponse(
         id=collection_id,
@@ -201,5 +239,6 @@ async def search_collection(
         resolved_query_type=resolved,
         routing_reason=routing_reason,
         app_id=payload.app_id,
+        session_id=payload.session_id,
         chunks=[SearchChunk(**c) for c in chunks],
     )

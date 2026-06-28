@@ -130,6 +130,10 @@ def _extract_text(filename: str, content: bytes, ext: str) -> str | None:
 # ── Stage 2 heuristic: "table ratio" ──────────────────────────────────
 _MD_TABLE_ROW = re.compile(r"^\s*\|.*\|\s*$")
 _MD_TABLE_SEP = re.compile(r"^\s*\|?\s*:?-{2,}.*$")
+# Labeled-record exports (e.g. cognee's CSV->text rendering): "Row 12:" /
+# "Record 3:" style separator lines, and "key: value, key: value, ..." rows.
+_RECORD_LABEL = re.compile(r"^\s*(?:row|record|entry|item)\s*\d+\s*:?\s*$", re.IGNORECASE)
+_KV_COLON = re.compile(r":\s")
 
 
 def table_ratio(text: str, ext: str) -> float:
@@ -178,6 +182,18 @@ def table_ratio(text: str, ext: str) -> float:
         delim_lines = [c for c in counts if c >= 2]
         if len(delim_lines) >= max(3, 0.5 * len(lines)):
             best = max(best, len(delim_lines) / len(lines))
+
+    # Labeled-record text (structured exports rendered as prose, e.g. cognee's
+    # CSV->text "Row N: key: value, ..."). Drop "Row/Record N:" label lines from
+    # the denominator and count lines carrying >=2 "key: value" pairs as rows, so
+    # a converted CSV still reads as tabular (-> vector) instead of prose. The
+    # 0.6 majority keeps ordinary prose with a stray colon (e.g. "Note: ...")
+    # from being mistaken for a table.
+    content_lines = [ln for ln in lines if not _RECORD_LABEL.match(ln)]
+    if content_lines:
+        record_rows = sum(1 for ln in content_lines if len(_KV_COLON.findall(ln)) >= 2)
+        if record_rows >= max(3, 0.6 * len(content_lines)):
+            best = max(best, record_rows / len(content_lines))
     return best
 
 

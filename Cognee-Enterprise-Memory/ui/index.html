@@ -796,6 +796,53 @@
     }
     .se-card.open .se-meta { display: block; }
 
+    /* ── Conversation (stateful session) mode ── */
+    .se-conv-switch {
+      display: flex; align-items: center; gap: 6px; cursor: pointer;
+      font-size: 13px; color: var(--text); padding: 8px 12px;
+      background: var(--surface-2); border: 1px solid var(--border);
+      border-radius: 6px; user-select: none; height: 100%;
+    }
+    .se-conv-switch input { width: auto; cursor: pointer; accent-color: var(--accent); }
+    .se-conv-bar {
+      display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+      margin-bottom: 12px; font-size: 12px; color: var(--muted);
+    }
+    .se-conv-bar code {
+      font-family: ui-monospace, Menlo, Consolas, monospace;
+      color: var(--accent); background: var(--accent-soft);
+      border: 1px solid var(--border); border-radius: 6px; padding: 2px 8px;
+    }
+    .se-conv-status { color: var(--muted); }
+    .se-conv-newbtn {
+      margin-left: auto; cursor: pointer; font: inherit; font-size: 12px;
+      color: var(--text); background: var(--surface-2);
+      border: 1px solid var(--border); border-radius: 6px; padding: 6px 12px;
+    }
+    .se-conv-newbtn:hover { border-color: var(--accent); color: var(--accent); }
+    .se-conv-log { display: flex; flex-direction: column; gap: 12px; }
+    .se-msg { display: flex; flex-direction: column; max-width: 82%; }
+    .se-msg.user { align-self: flex-end; align-items: flex-end; }
+    .se-msg.bot { align-self: flex-start; align-items: flex-start; }
+    .se-bubble {
+      border-radius: 12px; padding: 10px 14px; font-size: 13px; line-height: 1.55;
+      white-space: pre-wrap; word-break: break-word;
+    }
+    .se-msg.user .se-bubble {
+      background: var(--accent-soft); border: 1px solid var(--accent);
+      color: var(--text); border-bottom-right-radius: 4px;
+    }
+    .se-msg.bot .se-bubble {
+      background: var(--surface); border: 1px solid var(--border);
+      color: var(--text); border-bottom-left-radius: 4px;
+    }
+    .se-msg.bot.pending .se-bubble { color: var(--muted); }
+    .se-msg-meta {
+      font-size: 10.5px; color: var(--muted); margin-top: 4px;
+      font-family: ui-monospace, Menlo, Consolas, monospace;
+    }
+    .se-msg .spinner { vertical-align: -2px; }
+
     /* ════════════════════════════════════════════════
        Knowledge Graph view (the GraphViz)
        ════════════════════════════════════════════════ */
@@ -1426,6 +1473,12 @@
               <option value="">All apps</option>
             </select>
           </div>
+          <div class="sc-field" style="flex:0 0 150px;">
+            <label>Mode</label>
+            <label class="se-conv-switch" title="Stateful chat: reuses one session_id so follow-up questions remember prior turns (Cognee short-term memory).">
+              <input type="checkbox" id="se-conv-mode" /> <span>Conversation</span>
+            </label>
+          </div>
         </div>
         <div class="sc-row">
           <div class="sc-field" style="flex:1;">
@@ -1439,6 +1492,19 @@
         <div class="empty-state">
           <h2>Search a collection</h2>
           <p>Pick a collection, type a query, and choose a retrieval mode. Results stream from upstream Cognee.</p>
+        </div>
+      </div>
+      <div id="se-conv" class="search-results" style="display:none;">
+        <div class="se-conv-bar">
+          <span class="se-conv-sid">session: <code id="se-conv-sid">—</code></span>
+          <span id="se-conv-status" class="se-conv-status"></span>
+          <button id="se-conv-new" class="se-conv-newbtn" title="Start a fresh session (clears short-term memory)">New conversation</button>
+        </div>
+        <div id="se-conv-log" class="se-conv-log">
+          <div class="empty-state">
+            <h2>Conversation mode</h2>
+            <p>Ask a question, then follow up — Cognee remembers prior turns in this session. Try “What is X?” then “Tell me more about that.”</p>
+          </div>
         </div>
       </div>
     </div>
@@ -3565,6 +3631,7 @@ async function populateSearchAppList(collectionId) {
 }
 
 async function runSearch() {
+  if ($("se-conv-mode") && $("se-conv-mode").checked) { return runConversationTurn(); }
   const id = $("se-collection").value;
   const query = ($("se-query").value || "").trim();
   const queryType = $("se-type").value;
@@ -3659,12 +3726,148 @@ function renderSearchResults(data, ms) {
   });
 }
 
+// ── Conversation (stateful session) mode ──
+let _convSessionId = null;
+
+function convGenSessionId() {
+  return "ui-conv-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
+}
+
+function convNewSession() {
+  _convSessionId = convGenSessionId();
+  const sid = $("se-conv-sid");
+  if (sid) sid.textContent = _convSessionId;
+  const log = $("se-conv-log");
+  if (log) {
+    log.innerHTML = `<div class="empty-state">
+      <h2>Conversation mode</h2>
+      <p>Ask a question, then follow up — Cognee remembers prior turns in this session. Try “What is X?” then “Tell me more about that.”</p>
+    </div>`;
+  }
+  const st = $("se-conv-status");
+  if (st) st.textContent = "";
+}
+
+function setConvMode(on) {
+  const results = $("se-results");
+  const conv = $("se-conv");
+  const btn = $("se-btn");
+  const q = $("se-query");
+  if (on) {
+    if (!_convSessionId) convNewSession();
+    if (results) results.style.display = "none";
+    if (conv) conv.style.display = "";
+    if (btn) btn.textContent = "Send";
+    if (q) q.placeholder = "Ask a follow-up question, then press Enter…";
+  } else {
+    if (conv) conv.style.display = "none";
+    if (results) results.style.display = "";
+    if (btn) btn.textContent = "Search";
+    if (q) q.placeholder = "Ask a question or enter keywords, then press Enter…";
+  }
+}
+
+function convAnswerFromChunks(chunks) {
+  // Completion modes return one synthesised answer; evidence modes return many
+  // chunks. Join non-empty texts so both render sensibly in the bubble.
+  return (chunks || []).map(c => (c && c.text ? String(c.text) : "")).filter(Boolean).join("\n\n");
+}
+
+function convAppendUser(text) {
+  const log = $("se-conv-log");
+  const es = log.querySelector(".empty-state");
+  if (es) es.remove();
+  const el = document.createElement("div");
+  el.className = "se-msg user";
+  el.innerHTML = `<div class="se-bubble">${escapeHtml(text)}</div>`;
+  log.appendChild(el);
+  log.scrollTop = log.scrollHeight;
+}
+
+function convAppendPending() {
+  const log = $("se-conv-log");
+  const el = document.createElement("div");
+  el.className = "se-msg bot pending";
+  el.innerHTML = `<div class="se-bubble"><span class="spinner"></span> thinking…</div>`;
+  log.appendChild(el);
+  log.scrollTop = log.scrollHeight;
+  return el;
+}
+
+function convResolveBubble(el, data, ms) {
+  const chunks = (data && data.chunks) || [];
+  const answer = convAnswerFromChunks(chunks);
+  el.classList.remove("pending");
+  if (!answer) {
+    el.querySelector(".se-bubble").innerHTML =
+      `<span style="color:var(--muted);">No answer returned for this turn. Try a different mode or confirm the collection is cognified.</span>`;
+  } else {
+    el.querySelector(".se-bubble").textContent = answer;
+  }
+  const bits = [];
+  const resolved = data && data.resolved_query_type;
+  if (resolved) bits.push("mode: " + resolved);
+  else if (data && data.query_type) bits.push("mode: " + data.query_type);
+  const rr = (data && data.routing_reason) || {};
+  if (rr.session_coerced_from && rr.session_coerced_to) {
+    bits.push(`session→${rr.session_coerced_to}`);
+  }
+  if (chunks.length) bits.push(chunks.length + " chunk" + (chunks.length !== 1 ? "s" : ""));
+  bits.push(Math.round(ms) + " ms");
+  const meta = document.createElement("div");
+  meta.className = "se-msg-meta";
+  meta.textContent = bits.join(" · ");
+  el.appendChild(meta);
+  $("se-conv-log").scrollTop = $("se-conv-log").scrollHeight;
+}
+
+async function runConversationTurn() {
+  const id = $("se-collection").value;
+  const query = ($("se-query").value || "").trim();
+  const queryType = $("se-type").value;
+  const topK = parseInt($("se-topk").value, 10) || 10;
+  const appId = ($("se-app").value || "").trim();
+  if (!id) { toast("Select a collection first", "error"); return; }
+  if (!query) { toast("Enter a question first", "error"); return; }
+  if (!_convSessionId) convNewSession();
+
+  convAppendUser(query);
+  $("se-query").value = "";
+  const pending = convAppendPending();
+  const btn = $("se-btn");
+  btn.disabled = true;
+  const st = $("se-conv-status");
+  const started = Date.now();
+  try {
+    const body = { query, query_type: queryType, top_k: topK, session_id: _convSessionId };
+    if (appId) body.app_id = appId;
+    const data = await api(`/api/v1/collections/${encodeURIComponent(id)}/search`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    convResolveBubble(pending, data, Date.now() - started);
+    if (st) st.textContent = "last turn ok";
+  } catch (err) {
+    pending.classList.remove("pending");
+    pending.querySelector(".se-bubble").innerHTML =
+      `<span style="color:var(--danger);">Turn failed: ${escapeHtml(err.message)}</span>`;
+    if (st) st.textContent = "last turn failed";
+    toast("Conversation turn failed: " + err.message, "error");
+  } finally {
+    btn.disabled = false;
+    $("se-query").focus();
+  }
+}
+
 $("se-btn").addEventListener("click", runSearch);
 $("se-query").addEventListener("keydown", (e) => { if (e.key === "Enter") runSearch(); });
 $("se-collection").addEventListener("change", (e) => {
   $("se-app").value = "";
   populateSearchAppList(e.target.value);
 });
+$("se-conv-mode").addEventListener("change", (e) => setConvMode(e.target.checked));
+$("se-conv-new").addEventListener("click", () => { convNewSession(); $("se-query").focus(); });
 
 // ═══════════════════════════════════════════════════════════════════
 // TRACES  — live API/upstream observability

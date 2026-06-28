@@ -142,14 +142,18 @@ class MemoryBackend(abc.ABC):
         query_type: str = "GRAPH_COMPLETION",
         top_k: int = 10,
         node_name: list[str] | None = None,
+        session_id: str | None = None,
     ) -> list[dict[str, Any]]:
         """Search a built dataset; return ``[{text, score, metadata}, ...]``.
 
         ``query_type`` maps to the backend's native retrieval mode
         (cognee: GRAPH_COMPLETION, CHUNKS, RAG_COMPLETION, ...). ``node_name``
         optionally scopes results to one or more NodeSets (e.g. an ``app_id``);
-        when omitted the search spans the whole dataset. Backends without a
-        retrieval surface raise 501.
+        when omitted the search spans the whole dataset. ``session_id``
+        optionally enables conversational/short-term memory: reusing the same
+        id across calls lets the backend answer follow-ups using prior turns
+        (cognee: requires caching + a session-aware completion type). Backends
+        without a retrieval surface raise 501.
         """
         raise BackendError(501, f"{self.name} backend has no search")
 

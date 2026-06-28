@@ -1783,6 +1783,293 @@ def _apply_retriever_node_name_patch() -> None:
     )
 
 
+_SEARCH_SESSION_ID_CTX: "contextvars.ContextVar[Any]" = contextvars.ContextVar(
+    "_em_search_session_id", default=None
+)
+
+
+def _ensure_search_session_id_dto() -> bool:
+    """Add an optional ``session_id`` field to cognee's ``SearchPayloadDTO``.
+
+    CRITICAL TIMING: this MUST run BEFORE the cognee FastAPI app is built (i.e.
+    before ``import cognee.api.client``). FastAPI compiles the request-body
+    validator (and OpenAPI schema) for ``SearchPayloadDTO`` when
+    ``get_search_router()`` runs during app construction. Mutating the DTO AFTER
+    that point does NOT affect the live route — the body validator is already
+    snapshotted — so an incoming ``session_id`` is silently dropped
+    (``extra='ignore'``) and every search falls back to ``default_session``.
+    Adding the field up-front makes FastAPI build the validator WITH it; cognee's
+    DTO uses ``populate_by_name=True`` so EM's snake_case ``session_id`` is
+    accepted by field name (the camelCase ``sessionId`` alias also works).
+
+    Idempotent and best-effort: returns True if the field is present afterwards.
+    """
+    from typing import Optional
+
+    try:
+        import cognee.api.v1.search.routers.get_search_router as _gsr
+        from pydantic.fields import FieldInfo
+    except ImportError as exc:
+        print(
+            f"[run_upstream_cognee] session_id DTO patch skipped ({exc})",
+            file=sys.stderr,
+        )
+        return False
+
+    DTO = getattr(_gsr, "SearchPayloadDTO", None)
+    if DTO is None or not hasattr(DTO, "model_fields"):
+        print(
+            "[run_upstream_cognee] SearchPayloadDTO not found / not a pydantic v2 "
+            "model — session_id DTO patch skipped",
+            file=sys.stderr,
+        )
+        return False
+
+    if "session_id" in DTO.model_fields:
+        return True
+
+    try:
+        DTO.model_fields["session_id"] = FieldInfo(
+            annotation=Optional[str], default=None
+        )
+        if hasattr(DTO, "__annotations__"):
+            DTO.__annotations__["session_id"] = Optional[str]
+        DTO.model_rebuild(force=True)
+        print("[run_upstream_cognee] added optional session_id field to SearchPayloadDTO")
+        return True
+    except Exception as exc:  # noqa: BLE001
+        print(
+            "[run_upstream_cognee] could not add session_id to SearchPayloadDTO "
+            f"({exc}) — session_id DTO patch skipped",
+            file=sys.stderr,
+        )
+        return False
+
+
+def _register_search_session_id_middleware(app: Any) -> None:
+    """Capture ``session_id`` from the raw ``POST /api/v1/search`` body.
+
+    This is the ROBUST path and does NOT depend on the ``SearchPayloadDTO``
+    field surviving FastAPI's body-validation snapshot (which is sensitive to
+    patch/import ordering — if anything builds the app before
+    ``_ensure_search_session_id_dto`` runs, the field is dropped and every
+    search collapses to ``default_session``).
+
+    A pure-ASGI middleware reads (and replays) the request body, extracts
+    ``session_id`` / ``sessionId``, and sets ``_SEARCH_SESSION_ID_CTX`` for the
+    duration of the request. Because it runs in the SAME task/context as the
+    endpoint (no ``BaseHTTPMiddleware`` task hop), the ContextVar propagates to
+    the wrapped ``cognee.search`` call (and ``asyncio.gather`` copies the
+    context into per-dataset child tasks). Idempotent and best-effort.
+    """
+    if getattr(app, "_session_id_mw_added", False):
+        return
+
+    import json as _json
+
+    class _SessionIdCaptureMiddleware:
+        def __init__(self, inner: Any) -> None:
+            self.inner = inner
+
+        async def __call__(self, scope: Any, receive: Any, send: Any) -> Any:
+            if (
+                scope.get("type") != "http"
+                or scope.get("method") != "POST"
+                or scope.get("path") != "/api/v1/search"
+            ):
+                await self.inner(scope, receive, send)
+                return
+
+            # Buffer the full body so we can both parse it and replay it for
+            # the downstream endpoint (which reads the body again).
+            chunks: list[bytes] = []
+            while True:
+                message = await receive()
+                if message.get("type") == "http.request":
+                    chunks.append(message.get("body", b"") or b"")
+                    if not message.get("more_body", False):
+                        break
+                elif message.get("type") == "http.disconnect":
+                    break
+            body = b"".join(chunks)
+
+            sid: Any = None
+            try:
+                if body:
+                    data = _json.loads(body)
+                    if isinstance(data, dict):
+                        raw = data.get("session_id") or data.get("sessionId")
+                        if isinstance(raw, str) and raw.strip():
+                            sid = raw.strip()
+            except Exception:  # noqa: BLE001
+                sid = None
+
+            replayed = False
+
+            async def _replay_receive() -> Any:
+                nonlocal replayed
+                if not replayed:
+                    replayed = True
+                    return {"type": "http.request", "body": body, "more_body": False}
+                return await receive()
+
+            token = _SEARCH_SESSION_ID_CTX.set(sid)
+            try:
+                await self.inner(scope, _replay_receive, send)
+            finally:
+                _SEARCH_SESSION_ID_CTX.reset(token)
+
+    try:
+        app.add_middleware(_SessionIdCaptureMiddleware)
+        app._session_id_mw_added = True  # type: ignore[attr-defined]
+        print(
+            "[run_upstream_cognee] registered session_id capture middleware for "
+            "POST /api/v1/search"
+        )
+    except Exception as exc:  # noqa: BLE001
+        print(
+            f"[run_upstream_cognee] could not add session_id middleware ({exc}); "
+            "relying on the DTO field instead",
+            file=sys.stderr,
+        )
+
+
+def _apply_search_session_id_patch(app: Any) -> None:
+    """Make ``POST /api/v1/search`` accept ``session_id`` and forward it to ``cognee.search``.
+
+    Why the patch?
+    ==============
+
+    Stock cognee's ``SearchPayloadDTO`` (in
+    ``cognee.api.v1.search.routers.get_search_router``) has NO ``session_id``
+    field, and the HTTP search router never passes one to the SDK
+    ``cognee.api.v1.search.search`` call. As a result, HTTP callers cannot
+    use Cognee's session / short-term conversational memory even though the
+    SDK ``search()`` fully supports ``session_id``. Pydantic drops the unknown
+    field during body validation, so the value never reaches the handler.
+
+    How the patch works
+    ===================
+
+    Three layers, all best-effort and idempotent:
+
+      1. Add an optional ``session_id`` field to ``SearchPayloadDTO`` (so
+         FastAPI stops dropping it during request-body validation).
+      2. Wrap the ``POST /api/v1/search`` route's ``dependant.call`` to stash
+         ``payload.session_id`` into a ContextVar for the duration of the
+         request. FastAPI reads ``dependant.call`` at request time, so the
+         already-compiled route handler picks up the wrapper.
+      3. Wrap ``cognee.api.v1.search.search`` to inject the ContextVar's
+         ``session_id`` when the caller did not pass one explicitly. The
+         router imports this symbol at call time, and asyncio.gather copies
+         the context into per-dataset child tasks, so the session id reaches
+         the retrieval/completion path. This chains cleanly on top of the
+         node_name wrapper installed by ``_apply_retriever_node_name_patch``.
+
+    Operational requirement
+    =======================
+
+    Sessions require caching in the cognee process: set ``CACHING=true`` and
+    a cache backend (``CACHE_BACKEND=fs`` for filesystem, or ``redis``) in the
+    cognee ``.env``. Without caching the search still works but session memory
+    silently no-ops.
+
+    Any import / shape mismatch (e.g. a cognee version bump) is logged and
+    leaves upstream behaviour unchanged.
+    """
+    # ── 0. ROBUST capture: ASGI middleware reads session_id from the raw body
+    #       and sets the ContextVar, independent of the DTO field. This is what
+    #       makes per-session memory actually work even if the DTO patch below
+    #       loses the race with app construction.
+    _register_search_session_id_middleware(app)
+
+    # ── 1. Best-effort: also add session_id to the DTO so it appears in the
+    #       OpenAPI schema and is parsed into ``payload.session_id``. NOT
+    #       required for correctness (the middleware already captured it), so a
+    #       failure here must NOT abort the SDK-injection step below.
+    _ensure_search_session_id_dto()
+
+    # ── 2. Wrap the POST /api/v1/search route to capture session_id ──
+    try:
+        from fastapi.routing import APIRoute
+    except ImportError as exc:
+        print(
+            f"[run_upstream_cognee] fastapi APIRoute not importable ({exc}) — "
+            "route-level session_id capture skipped (middleware still active)",
+            file=sys.stderr,
+        )
+        APIRoute = None  # type: ignore[assignment]
+
+    target: Any = None
+    if APIRoute is not None:
+        for route in getattr(app, "routes", []):
+            if (
+                isinstance(route, APIRoute)
+                and route.path == "/api/v1/search"
+                and "POST" in (route.methods or set())
+            ):
+                target = route
+                break
+
+    if target is not None and not getattr(target.dependant.call, "_session_id_patched", False):
+        _orig_call = target.dependant.call
+
+        async def _call_with_session(*args: Any, **kwargs: Any) -> Any:
+            payload = kwargs.get("payload")
+            if payload is None:
+                for a in args:
+                    if type(a).__name__ == "SearchPayloadDTO":
+                        payload = a
+                        break
+            session_id = getattr(payload, "session_id", None) if payload is not None else None
+            # Only OVERRIDE the ContextVar when the parsed payload actually
+            # carries a session_id — otherwise leave the value the middleware
+            # already captured from the raw body (do not clobber it with None).
+            if session_id:
+                token = _SEARCH_SESSION_ID_CTX.set(session_id)
+                try:
+                    return await _orig_call(*args, **kwargs)
+                finally:
+                    _SEARCH_SESSION_ID_CTX.reset(token)
+            return await _orig_call(*args, **kwargs)
+
+        _call_with_session._session_id_patched = True  # type: ignore[attr-defined]
+        target.dependant.call = _call_with_session
+
+    # ── 3. Wrap the SDK search to inject session_id from the ctxvar ──
+    try:
+        import cognee.api.v1.search as _search_pkg
+    except ImportError as exc:
+        print(
+            f"[run_upstream_cognee] cognee.api.v1.search not importable ({exc}) — "
+            "session_id injection skipped",
+            file=sys.stderr,
+        )
+        return
+
+    if not getattr(_search_pkg.search, "_session_id_injected", False):
+        _orig_search = _search_pkg.search
+
+        async def _search_with_session(*args: Any, **kwargs: Any) -> Any:
+            if kwargs.get("session_id") is None:
+                sid = _SEARCH_SESSION_ID_CTX.get()
+                if sid:
+                    kwargs["session_id"] = sid
+            return await _orig_search(*args, **kwargs)
+
+        _search_with_session._session_id_injected = True  # type: ignore[attr-defined]
+        # Preserve the node_name patch marker so a re-run of that patch is a no-op.
+        _search_with_session._node_name_patched = getattr(  # type: ignore[attr-defined]
+            _orig_search, "_node_name_patched", False
+        )
+        _search_pkg.search = _search_with_session
+
+    print(
+        "[run_upstream_cognee] patched POST /api/v1/search to forward session_id "
+        "into cognee.search (conversational memory; requires CACHING=true)"
+    )
+
+
 def _apply_milvus_dataset_database_handler_patch() -> None:
     """Register a Milvus dataset-database handler so access control works.
 
@@ -2132,6 +2419,12 @@ def main() -> None:
     # ``Application startup complete`` callback, so the port is never
     # bound. The bypass below runs the lifespan in our own event loop
     # and tells uvicorn ``lifespan="off"`` to skip its broken code path.
+    # Add session_id to SearchPayloadDTO BEFORE the app is built (the next
+    # import constructs the FastAPI app + search route). FastAPI snapshots the
+    # request-body validator and OpenAPI schema at route-build time, so the DTO
+    # field MUST exist now or the live route would keep dropping session_id and
+    # every conversational search would collapse to cognee's 'default_session'.
+    _ensure_search_session_id_dto()
     import cognee.api.client as _cognee_api  # type: ignore[import-not-found]
     _apply_uvicorn_lifespan_bypass_patch()
 
@@ -2141,6 +2434,13 @@ def main() -> None:
     # safe. This is the single place the structural code path touches the
     # cognee SDK; siblings reach it over plain HTTP.
     _mount_code_wrapper_endpoints(_cognee_api.app)
+
+    # Make the stock POST /api/v1/search accept a session_id and forward it
+    # into cognee.search so HTTP callers (EM -> IH) get Cognee's session /
+    # short-term conversational memory. Runs AFTER the app + node_name patch so
+    # it wraps the route handler and chains on top of the node_name search wrap.
+    # No-op (logged) on any cognee shape mismatch; requires CACHING=true.
+    _apply_search_session_id_patch(_cognee_api.app)
 
     # IMPORTANT: do NOT use runpy.run_module here. ``runpy.run_module(
     # "cognee.api.client", run_name="__main__")`` re-executes the

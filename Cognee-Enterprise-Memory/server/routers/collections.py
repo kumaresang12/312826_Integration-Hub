@@ -568,13 +568,34 @@ async def _run_cognify_dataset(name: str) -> dict[str, Any]:
         logger.warning("store-routing(dataset): profile load failed for %s: %s", name, exc)
     default_store_type = store.normalize_store_type(default_store_type)
 
-    # ── Sample k documents and classify them ─────────────────────────────
+    # ── Decide store type: original-extension filetype rule + sample vote ─
+    # Classify by the ORIGINAL uploaded filenames first (em_files keeps the real
+    # extension, e.g. ``.csv``). Sampling pulls the doc back from upstream cognee,
+    # but cognee may have CONVERTED a structured file into a prose-style text doc
+    # (e.g. CSV -> ``Row N: key: value, ...`` stored as ``.txt``), which defeats
+    # the cheap tabular short-circuit and skews the vote toward ``vector_graph``.
+    # Honoring the original extension makes a tabular-only dataset route to
+    # ``vector`` exactly like document mode does.
+    from ..ingest.document_classifier import _ext
+
+    tabular_exts = set(_s.store_routing_tabular_extensions)
+    n_tabular = sum(1 for fn in files if _ext(fn) in tabular_exts)
+    n_prose_candidate = n - n_tabular
+
     decision = default_store_type
     vote: dict[str, Any] = {
         "sampled": 0, "classified": 0, "vector_graph": 0, "vector": 0,
-        "prose_fraction": None,
+        "prose_fraction": None, "tabular_files": n_tabular, "source": "default",
     }
-    if n > 0:
+
+    if n > 0 and n_prose_candidate == 0:
+        # Every file is an unambiguously tabular type -> vector (no sampling;
+        # avoids the lossy CSV->text round-trip through upstream cognee).
+        decision = "vector"
+        vote["source"] = "filetype"
+        vote["prose_fraction"] = 0.0
+    elif n > 0:
+        vote["source"] = "sample"
         k = round(_s.store_routing_sample_fraction * n)
         k = max(k, _s.store_routing_sample_min)
         k = min(k, _s.store_routing_sample_max, n)
@@ -601,8 +622,12 @@ async def _run_cognify_dataset(name: str) -> dict[str, Any]:
         vote["classified"] = classified
         vote["vector_graph"] = prose
         vote["vector"] = classified - prose
-        if classified > 0:
-            frac = prose / classified
+        # Fold the known-tabular ORIGINAL files in as ``vector`` votes so a
+        # tabular majority biases a mixed dataset toward ``vector`` (the cheaper,
+        # safer-to-downgrade direction).
+        total = classified + n_tabular
+        if total > 0:
+            frac = prose / total
             vote["prose_fraction"] = round(frac, 4)
             decision = (
                 "vector_graph"
@@ -634,7 +659,9 @@ async def _run_cognify_dataset(name: str) -> dict[str, Any]:
             existing_cfg = dict(prof["classifier_config"])
         existing_cfg["dataset_routing"] = {
             "decision": decision,
+            "source": vote.get("source", "sample"),
             "files": n,
+            "tabular_files": n_tabular,
             "sampled": vote["sampled"],
             "classified": vote["classified"],
             "prose_fraction": vote["prose_fraction"],

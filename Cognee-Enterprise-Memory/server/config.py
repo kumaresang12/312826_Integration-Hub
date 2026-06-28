@@ -151,6 +151,13 @@ class Settings:
     search_node_name_field: str = os.getenv(
         "COGNEE_UPSTREAM_SEARCH_NODE_NAME_FIELD", "node_name"
     )
+    # Field name carrying the conversation session id in the upstream /search
+    # JSON body. The upstream cognee server (run_upstream_cognee.py) patches its
+    # SearchPayloadDTO to accept this and forwards it into cognee.search so
+    # session/short-term conversational memory engages.
+    search_session_id_field: str = os.getenv(
+        "COGNEE_UPSTREAM_SEARCH_SESSION_FIELD", "session_id"
+    )
 
     # Upstream service-account credentials (auto-registered on first use)
     upstream_email: str = os.getenv(
@@ -421,6 +428,15 @@ class Settings:
     # Type used when AUTO can't determine composition/intent (e.g. classifier down).
     auto_search_fallback_type: str = os.getenv(
         "EM_AUTO_SEARCH_FALLBACK_TYPE", "FEELING_LUCKY"
+    ).strip().upper()
+    # ── Conversational (session) search ──────────────────────────────────
+    # Cognee only applies session/short-term memory to completion search types
+    # (GRAPH_COMPLETION, RAG_COMPLETION, TRIPLET_COMPLETION). When a request
+    # carries a session_id but the effective type is not session-aware (e.g.
+    # AUTO -> FEELING_LUCKY / CHUNKS), EM coerces it to this type so memory
+    # actually engages.
+    session_search_default_type: str = os.getenv(
+        "EM_SESSION_SEARCH_DEFAULT_TYPE", "GRAPH_COMPLETION"
     ).strip().upper()
     # Use the LLM (Sonnet via LiteLLM, reusing the store-routing creds) to classify
     # query intent for the ambiguous mixed case. Off -> heuristic keywords only.
