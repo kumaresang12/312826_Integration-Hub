@@ -5284,15 +5284,20 @@ class JourneyBuilderService:
                 # validate the ```json step count BEFORE sending content to
                 # the UI.  Buffer all SSE events during streaming, validate
                 # after the stream ends, correct if mismatched, then yield.
-                # Also buffer REFINED_JOURNEY responses so we can strip any
-                # markdown plan hierarchy the model emits before the JSON block.
+                # Buffer ALL journey phases so we can strip any markdown plan
+                # hierarchy the model emits — GPT/Gemini ignore RULE #0A and
+                # emit markdown for both indicative and refined journeys.
                 _m1_has_condensed_plan = (
                     _context_result is not None
                     and _context_result.has_sa_plan
                     and _context_result.condensed_sa_plan
                 )
                 _m1_buffer_mode = _m1_has_condensed_plan or (
-                    _journey_phase == JourneyPhase.REFINED_JOURNEY
+                    _journey_phase
+                    in (
+                        JourneyPhase.REFINED_JOURNEY,
+                        JourneyPhase.INDICATIVE_JOURNEY,
+                    )
                 )
                 _m1_buffered_events: list[str] = []
 
@@ -5520,49 +5525,55 @@ class JourneyBuilderService:
                             _response_builder.context.total_content = _corrected_content
 
                         else:
-                            # Step count is correct — strip markdown plan if present
-                            _stripped_pre = self._strip_plan_markdown(_full_content_pre)
-                            if _stripped_pre != _full_content_pre:
+                            # Step count is correct — filter plan markdown from events
+                            _before = len(_m1_buffered_events)
+                            _m1_buffered_events = self._filter_plan_events(
+                                _m1_buffered_events
+                            )
+                            _after = len(_m1_buffered_events)
+                            if _after < _before:
                                 logger.info(
-                                    "[PLANNING] Step count OK (%d), stripped markdown "
-                                    "narrative from Method One content (%d->%d chars)",
+                                    "[PLANNING] Step count OK (%d), filtered %d plan "
+                                    "markdown events from Method One content",
                                     _llm_count_pre,
-                                    len(_full_content_pre),
-                                    len(_stripped_pre),
+                                    _before - _after,
                                 )
-                                _m1_buffered_events.clear()
-                                for _line in _stripped_pre.split("\n"):
-                                    _m1_buffered_events.append(
-                                        _response_builder.format_sse_event(
-                                            {"type": "content", "content": _line + "\n"}
-                                        )
-                                    )
-                                _response_builder.context.total_content = _stripped_pre
+                                _response_builder.context.total_content = (
+                                    self._strip_plan_markdown(_full_content_pre)
+                                )
                             else:
                                 logger.info(
-                                    "[PLANNING] Step count OK (%d), no markdown to strip",
+                                    "[PLANNING] Step count OK (%d), no plan markdown "
+                                    "events found",
                                     _llm_count_pre,
                                 )
 
                     else:
-                        # Non-Method-One buffer mode (e.g., REFINED_JOURNEY) —
-                        # strip any markdown plan hierarchy the model emitted
-                        _stripped_pre = self._strip_plan_markdown(_full_content_pre)
-                        if _stripped_pre != _full_content_pre:
+                        # Non-Method-One buffer mode (REFINED_JOURNEY / INDICATIVE_JOURNEY)
+                        # — filter plan markdown events the model emitted
+                        _before = len(_m1_buffered_events)
+                        _m1_buffered_events = self._filter_plan_events(
+                            _m1_buffered_events
+                        )
+                        _after = len(_m1_buffered_events)
+                        if _after < _before:
                             logger.info(
-                                "[PLANNING] Stripped markdown plan from buffered "
-                                "response (%d->%d chars)",
-                                len(_full_content_pre),
-                                len(_stripped_pre),
+                                "[PLANNING] Filtered %d plan markdown events from "
+                                "buffered response (was %d, now %d events)",
+                                _before - _after,
+                                _before,
+                                _after,
                             )
-                            _m1_buffered_events.clear()
-                            for _line in _stripped_pre.split("\n"):
-                                _m1_buffered_events.append(
-                                    _response_builder.format_sse_event(
-                                        {"type": "content", "content": _line + "\n"}
-                                    )
-                                )
-                            _response_builder.context.total_content = _stripped_pre
+                            _response_builder.context.total_content = (
+                                self._strip_plan_markdown(_full_content_pre)
+                            )
+                        else:
+                            logger.info(
+                                "[PLANNING] No plan markdown events found in buffered "
+                                "response (%d events, content_len=%d)",
+                                _before,
+                                len(_full_content_pre),
+                            )
 
                     for _buf_idx, _buffered_evt in enumerate(_m1_buffered_events):
                         # Log first event's content (the corrected full block)
@@ -7362,6 +7373,66 @@ class JourneyBuilderService:
         # No code fence after plan — strip markdown plan to end of content.
         # Frontend renders the plan from EXECUTION_PAYLOAD in the logger/IH event.
         return intro
+
+    @staticmethod
+    def _filter_plan_events(events: list[str]) -> list[str]:
+        """Filter buffered SSE events to remove plan markdown content lines.
+
+        Scans line-level content events. On detecting a plan section header
+        (Phase / Activity / Step), suppresses that event and all subsequent
+        content events. Non-content events (metadata, logger, etc.) are always
+        kept so the EXECUTION_PAYLOAD and other signals are preserved.
+        """
+        in_plan = False
+        filtered: list[str] = []
+
+        for evt in events:
+            if not evt.startswith("data: "):
+                filtered.append(evt)
+                continue
+
+            data_str = evt[6:].strip()
+            if not data_str or data_str == "[DONE]":
+                filtered.append(evt)
+                continue
+
+            try:
+                evt_data = json.loads(data_str)
+            except (ValueError, KeyError):
+                filtered.append(evt)
+                continue
+
+            if evt_data.get("type") != "content":
+                # Always keep non-content events (metadata, logger/IH, etc.)
+                filtered.append(evt)
+                continue
+
+            line = evt_data.get("content", "")
+            stripped_line = line.strip()
+
+            if not in_plan:
+                # Detect plan section start — cover all model formats:
+                #   - **Phase 1:   (Claude / GPT bullet bold)
+                #   - **Phase 1**  (bold without colon)
+                #   ## Phase 1:   (heading syntax)
+                #   - Activity 1: (no Phase heading, direct Activity list)
+                #   - Step 1:
+                if (
+                    re.search(r"^-?\s*\*\*Phase[\s:\*]", stripped_line, re.IGNORECASE)
+                    or re.search(r"^#{1,4}\s+Phase[\s:]", stripped_line, re.IGNORECASE)
+                    or re.search(
+                        r"^-\s+(?:Activity|Step)\s+\d+[:\.]",
+                        stripped_line,
+                        re.IGNORECASE,
+                    )
+                ):
+                    in_plan = True
+
+            if not in_plan:
+                filtered.append(evt)
+            # else: drop — it's part of the plan markdown the model emitted
+
+        return filtered
 
     def _extract_context_gathering(
         self,
