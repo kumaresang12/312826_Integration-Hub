@@ -2231,6 +2231,39 @@ class JourneyBuilderService:
                                         yield "data: [DONE]\n\n"
                                         return
 
+                                    _adaptive_steps = self._find_adaptive_primary_steps(
+                                        matching_payload
+                                    )
+                                    if _adaptive_steps:
+                                        _blocked_msg = (
+                                            "Execution is blocked because one or more steps have an adaptive "
+                                            "agent as the primary assignment. Please select a concrete agent "
+                                            f"for all steps before execution. Affected steps: {', '.join(_adaptive_steps)}"
+                                        )
+                                        _blocked_event = {
+                                            "type": "event",
+                                            "eventName": "execution_blocked",
+                                            "eventStatus": "blocked",
+                                            "eventMessage": "Execution blocked - adaptive agents are primary",
+                                            "data": {
+                                                "workflow_id": _approval_wf_id,
+                                                "reason": "adaptive_agent_primary",
+                                                "adaptive_step_count": len(_adaptive_steps),
+                                                "adaptive_steps": _adaptive_steps,
+                                                "execution_payload": matching_payload,
+                                            },
+                                        }
+                                        logger.warning(
+                                            "[PLANNING] Execution blocked for %s - adaptive agent primary steps: %s",
+                                            _approval_wf_id,
+                                            _adaptive_steps,
+                                        )
+                                        yield f"data: {json.dumps({'type': 'content', 'content': _blocked_msg})}\n\n"
+                                        yield f"data: {json.dumps(_blocked_event)}\n\n"
+                                        yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=False, task_name='execution', task_response='blocked_adaptive_agent_primary', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(_blocked_msg)))}\n\n"
+                                        yield "data: [DONE]\n\n"
+                                        return
+
                                     logger.info(
                                         f"APPROVED workflow {_approval_wf_id} — routing to executor "
                                         f"for tenant {tenant_id}"
@@ -3082,6 +3115,17 @@ class JourneyBuilderService:
                 ),
             )
 
+        _adaptive_steps = self._find_adaptive_primary_steps(matching_payload)
+        if _adaptive_steps:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "Execution blocked: one or more steps have an adaptive agent as the "
+                    "primary assignment. Select a concrete agent for all steps before execution. "
+                    f"Affected steps: {', '.join(_adaptive_steps)}"
+                ),
+            )
+
         temporal_client = get_temporal_client()
         if temporal_client is None:
             raise HTTPException(
@@ -3476,6 +3520,32 @@ class JourneyBuilderService:
                 unmapped_steps.append(step_number)
 
         return unmapped_steps
+
+    @staticmethod
+    def _find_adaptive_primary_steps(execution_payload: dict | None) -> list[str]:
+        """Return steps whose primary agent is an adaptive (fallback) agent.
+
+        Adaptive agents are assigned when no real agent scores above the
+        primary_agent_threshold.  Execution must be blocked until they are
+        replaced with a concrete agent.
+        """
+        if not execution_payload:
+            return []
+
+        adaptive_steps: list[str] = []
+        for match in execution_payload.get("matches", []) or []:
+            primary_agent = match.get("primaryAgent") or {}
+            agent_id = primary_agent.get("agentId") or ""
+            if agent_id and "adaptive-agent" in agent_id.lower():
+                step_number = (
+                    match.get("stepNumber")
+                    or match.get("Step No.")
+                    or match.get("step_number")
+                    or "Unknown Step"
+                )
+                adaptive_steps.append(step_number)
+
+        return adaptive_steps
 
     @staticmethod
     def _try_parse_agent_override_action(message_content: str) -> dict | None:
