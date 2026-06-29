@@ -555,7 +555,8 @@ async def _fetch_agent_card(
         )
 
     # SSRF protection — only allow public http/https destinations.
-    _validate_and_normalize_base_url(card_url)
+    safe_card_url = _validate_and_normalize_base_url(card_url)
+    _enforce_agent_card_url_allowlist(safe_card_url)
 
     authentication = server.get("authentication", {})
     headers = {"Accept": "application/json"}
@@ -594,37 +595,37 @@ async def _fetch_agent_card(
         async with httpx.AsyncClient(
             transport=_SSRFSafeTransport(), timeout=15.0
         ) as client:
-            response = await client.get(card_url, headers=headers)
+            response = await client.get(safe_card_url, headers=headers)
     except httpx.TimeoutException as exc:
         logger.warning(
             "Agent card fetch timed out for %s — proceeding without card: %s",
-            card_url, exc,
+            safe_card_url, exc,
         )
         return {}
     except httpx.ConnectError as exc:
         logger.warning(
             "Agent card fetch connection error for %s — proceeding without card: %s",
-            card_url, exc,
+            safe_card_url, exc,
         )
         return {}
     except httpx.RequestError as exc:
         logger.warning(
             "Agent card fetch network error for %s — proceeding without card: %s (%s)",
-            card_url, type(exc).__name__, exc,
+            safe_card_url, type(exc).__name__, exc,
         )
         return {}
 
     if response.status_code in (401, 403):
         if not headers.get("Authorization"):
             raise ValueError(
-                f"Agent card at {card_url} requires authentication "
+                f"Agent card at {safe_card_url} requires authentication "
                 f"(HTTP {response.status_code}) but no caller token was provided. "
                 "Ensure the registration request includes a valid Authorization header, "
                 "or set authentication.enabled=false in agentcarddetails if the "
                 "card endpoint is public."
             )
         raise ValueError(
-            f"Agent card at {card_url} rejected the resolved auth token "
+            f"Agent card at {safe_card_url} rejected the resolved auth token "
             f"(HTTP {response.status_code}). Check the agent's authType and "
             "that its secret is correctly stored in the Marketplace."
         )
@@ -792,6 +793,38 @@ def _validate_and_normalize_base_url(base_url: str) -> str:
                 )
 
     return base_url.rstrip("/")
+
+
+def _get_allowed_agent_card_hosts() -> set[str]:
+    """Return configured allowlisted hostnames for agent card fetches."""
+    raw = os.getenv("AGENT_CARD_ALLOWED_HOSTS", "")
+    return {h.strip().lower() for h in raw.split(",") if h.strip()}
+
+
+def _enforce_agent_card_url_allowlist(url: str) -> None:
+    """
+    Enforce server-side allowlist for outbound agent-card URL hostnames.
+
+    Exact host and subdomain-of-allowlisted-host matches are allowed.
+    """
+    allowed_hosts = _get_allowed_agent_card_hosts()
+    if not allowed_hosts:
+        raise ValueError(
+            "Agent card fetch is not configured: AGENT_CARD_ALLOWED_HOSTS is empty"
+        )
+
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+    if not host:
+        raise ValueError("Invalid agent card URL: hostname is required")
+
+    for allowed in allowed_hosts:
+        if host == allowed or host.endswith(f".{allowed}"):
+            return
+
+    raise ValueError(
+        f"Invalid agent card URL host '{host}': not in AGENT_CARD_ALLOWED_HOSTS"
+    )
 
 
 def _validate_marketplace_manifest(manifest: Dict[str, Any]) -> None:
