@@ -1,0 +1,65 @@
+# Placeholder Values Registry
+# ===========================
+# Declares where each ${PLACEHOLDER} in the k8s manifests is resolved from
+# at deploy time. Consumed by 312826_ci-cd/deploy-application.yml.
+#
+# Source prefixes:
+#   ssm://     -> AWS SSM Parameter Store (masked)
+#   secret://  -> GitHub Secrets (masked)
+#   var://     -> GitHub Variables (with optional ?default=)
+#   env://     -> Workflow environment variables (from environments/<type>.yaml)
+
+apiVersion: riai.accenture.com/v1
+kind: PlaceholderValues
+metadata:
+  name: integration-hub
+
+values:
+  # ── Workflow environment (from 312826_ci-cd environments/<type>.yaml) ──
+  ENVIRONMENT: "env://ENVIRONMENT"
+
+  # ── Environment / base URL ───────────────────────────────────────────────
+  ENVIRONMENT_URL: "ssm:///${ENVIRONMENT}/riai/environment/base_url"
+
+  # ── Keycloak ───────────────────────────────────────────────────────────
+  KEYCLOAK_URL:             "ssm:///${ENVIRONMENT}/riai/integration_hub/keycloak/url"
+  KEYCLOAK_REALM:           "ssm:///${ENVIRONMENT}/riai/integration_hub/keycloak/realm"
+  KEYCLOAK_CLIENT_ID:       "ssm:///${ENVIRONMENT}/riai/canvas/keycloak/backend_client_id"
+  KEYCLOAK_CLIENT_SECRET:   "ssm:///${ENVIRONMENT}/riai/canvas/keycloak/backend_client_secret"
+  KEYCLOAK_TOKEN_AUDIENCE:  "ssm:///${ENVIRONMENT}/riai/integration_hub/keycloak/backend_client_id"
+  TOKEN_EXCHANGE_AUDIENCES: "ssm:///${ENVIRONMENT}/riai/enterprise_memory/keycloak/backend_client_id"
+  REDIRECT_URI:             "ssm:///${ENVIRONMENT}/riai/integration_hub/external_url"
+  POST_LOGOUT_REDIRECT_URI: "ssm:///${ENVIRONMENT}/riai/integration_hub/external_url"
+
+  # ── PostgreSQL (Aurora RDS) ────────────────────────────────────────────
+  POSTGRES_HOST:     "ssm:///${ENVIRONMENT}/riai/aurora/cluster_endpoint"
+  POSTGRES_PORT:     "ssm:///${ENVIRONMENT}/riai/aurora/port"
+  POSTGRES_DB:       "ssm:///${ENVIRONMENT}/riai/aurora/database_name"
+  POSTGRES_USER:     "ssm:///${ENVIRONMENT}/riai/aurora/master_username"
+  POSTGRES_PASSWORD: "ssm:///${ENVIRONMENT}/riai/aurora/master_password"
+
+  # ── Temporal ───────────────────────────────────────────────────────────
+  TEMPORAL_ADDRESS:   "ssm:///${ENVIRONMENT}/riai/temporal/host"
+  TEMPORAL_NAMESPACE: "ssm:///${ENVIRONMENT}/riai/temporal/namespace"
+
+  # ── Tenants ────────────────────────────────────────────────────────────
+  IH_TENANT_ID: "ssm:///${ENVIRONMENT}/riai/integration_hub/tenant_id"
+  EM_TENANT_ID: "ssm:///${ENVIRONMENT}/riai/enterprise_memory/tenant_id"
+
+  # ── Tools ──────────────────────────────────────────────────────────────
+  TOOLS_REGION:      "ssm:///${ENVIRONMENT}/riai/tools/region"
+  TOOLS_SERVICE_URL: "ssm:///${ENVIRONMENT}/riai/tools/service_url"
+
+# Optional: suggested values for local development
+localDefaults:
+  ENVIRONMENT: "local"
+  ENVIRONMENT_URL: "http://localhost:8000"
+  KEYCLOAK_URL: "http://localhost:8080"
+  KEYCLOAK_REALM: "integration-hub"
+  POSTGRES_HOST: "localhost"
+  POSTGRES_PORT: "5432"
+  POSTGRES_DB: "integration_hub"
+  POSTGRES_USER: "postgres"
+  POSTGRES_PASSWORD: "postgres"
+  TEMPORAL_ADDRESS: "localhost:7233"
+  TEMPORAL_NAMESPACE: "default"
