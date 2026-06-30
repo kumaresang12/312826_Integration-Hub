@@ -64,6 +64,7 @@ def check_temporal() -> None:
 # ---------------------------------------------------------------------------
 import logging
 
+from auth import AuthShimMiddleware
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -84,6 +85,8 @@ app = FastAPI(
     description="Standalone execution service for journey workflows",
     version="1.0.0",
 )
+
+app.add_middleware(AuthShimMiddleware)
 
 app.add_middleware(
     CORSMiddleware,
