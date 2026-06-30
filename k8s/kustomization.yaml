@@ -12,11 +12,11 @@ labels:
     includeTemplates: true
 
 resources:
-  - namespace.yml
-  - serviceaccount.yml
-  - configmap.yml
-  - secret.yml
-  - deployment.yml
-  - service.yml
-  # - hpa.yml
-  - ingress.yml
+  - namespace.yaml
+  - serviceaccount.yaml
+  - configmap.yaml
+  - secret.yaml
+  - deployment.yaml
+  - service.yaml
+  # - hpa.yaml
+  - ingress.yaml
