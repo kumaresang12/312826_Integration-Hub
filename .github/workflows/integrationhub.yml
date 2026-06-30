@@ -1,4 +1,5 @@
-name: Build Integration Hub
+name: Build UMP Integration Hub
+run-name: Build UMP Integration Hub | version=${{ inputs.version-override || github.event.client_payload.version || 'auto' }} | ref=${{ github.event.client_payload.ref_name || github.ref_name }}
 
 on:
   # push:
