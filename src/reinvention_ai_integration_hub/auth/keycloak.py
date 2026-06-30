@@ -35,6 +35,7 @@ DECISION_API_URL          Base URL of the Decision API (optional; role-based whe
 
 import logging
 import os
+from uuid import uuid4
 from functools import lru_cache
 from typing import cast
 
@@ -73,6 +74,9 @@ TOKEN_EXCHANGE_AUDIENCES: set[str] = {
     if a.strip()
 }
 DECISION_API_URL: str = os.getenv("DECISION_API_URL", "")
+DECISION_API_ENABLED: bool = (
+    os.getenv("DECISION_API_ENABLED", "true").strip().lower() == "true"
+)
 
 ISSUER: str = f"{KEYCLOAK_URL}/realms/{REALM}"
 JWKS_URL: str = f"{ISSUER}/protocol/openid-connect/certs"
@@ -398,6 +402,11 @@ def check_decision(
     token_claims: dict,
     resource: str,
     action: str,
+    token_str: str = "",
+    endpoint: str | None = None,
+    method: str | None = None,
+    trace_id: str | None = None,
+    request_id: str | None = None,
 ) -> bool:
     """Check whether the token holder is authorised to perform *action* on *resource*.
 
@@ -426,40 +435,69 @@ def check_decision(
         action,
     )
 
-    if DECISION_API_URL:
-        # TODO: Activate this block when the Decision API is delivered by the owning team.
-        #
-        # try:
-        #     verify_ssl = os.getenv("KEYCLOAK_VERIFY_SSL", "true").lower() != "false"
-        #     resp = requests.post(
-        #         f"{DECISION_API_URL}/decide",
-        #         json={
-        #             "sub":      sub,
-        #             "tenant":   token_claims.get("iss", "").split("/realms/")[-1],
-        #             "resource": resource,
-        #             "action":   action,
-        #             "claims":   token_claims,
-        #         },
-        #         timeout=5,
-        #         verify=verify_ssl,
-        #     )
-        #     resp.raise_for_status()
-        #     decision = resp.json().get("decision", "Deny")
-        #     logger.info("Decision API response — sub: %s, decision: %s", sub, decision)
-        #     return decision == "Allow"
-        # except Exception as exc:
-        #     logger.error("Decision API error: %s — defaulting to Deny", exc)
-        #     return False
+    if DECISION_API_ENABLED:
+        if not DECISION_API_URL:
+            logger.error(
+                "DECISION_API_ENABLED=true but DECISION_API_URL is not set; denying access"
+            )
+            return False
 
-        logger.info(
-            "DECISION_API_URL is configured but Decision API integration is pending "
-            "— falling through to role-based check"
-        )
+        verify_ssl = os.getenv("KEYCLOAK_VERIFY_SSL", "true").lower() != "false"
+        timeout_seconds = float(os.getenv("DECISION_API_TIMEOUT_SECONDS", "5"))
+        trace_header = trace_id or str(uuid4())
+        request_header = request_id or str(uuid4())
+        endpoint_value = endpoint or "/"
+        method_value = (method or "GET").upper()
+        decision_url = f"{DECISION_API_URL.rstrip('/')}/v1/policies/decide"
 
-    # ── No DECISION_API_URL configured — pass through ──────────────────────────
-    # Role validation is skipped when no Decision API URL is set.
+        try:
+            response = requests.post(
+                decision_url,
+                json={
+                    "data": {
+                        "api": {
+                            "uri": endpoint_value,
+                            "verb": method_value,
+                        },
+                        "resource": {
+                            "name": resource,
+                            "action": action,
+                        },
+                    }
+                },
+                headers={
+                    "Authorization": f"Bearer {token_str}",
+                    "Content-Type": "application/json",
+                    "x-trace-id": trace_header,
+                    "x-request-id": request_header,
+                },
+                timeout=timeout_seconds,
+                verify=verify_ssl,
+            )
+            response.raise_for_status()
+            decision_payload = response.json()
+            normalized_payload = (
+                decision_payload.get("result")
+                if isinstance(decision_payload.get("result"), dict)
+                else decision_payload
+            )
+            decision = str(normalized_payload.get("decision", "deny")).strip().lower()
+            allowed = decision == "allow"
+            logger.info(
+                "Decision API response — sub: %s, decision: %s, endpoint: %s, method: %s",
+                sub,
+                decision,
+                endpoint_value,
+                method_value,
+            )
+            return allowed
+        except Exception as exc:
+            logger.error("Decision API error for sub=%s: %s", sub, exc)
+            return False
+
+    # ── Decision API disabled — bypass decision check ──────────────────────────
     logger.info(
-        "check_decision: no DECISION_API_URL configured — access granted for sub: %s",
+        "check_decision: DECISION_API_ENABLED=false — access granted for sub: %s",
         sub,
     )
     return True

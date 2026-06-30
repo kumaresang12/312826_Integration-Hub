@@ -25,6 +25,7 @@ if str(parent_src_path) not in sys.path:
 import logging
 import os
 
+from auth import AuthShimMiddleware
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -66,6 +67,9 @@ app = FastAPI(
     description="Production-grade Streamable HTTP API with MCP backend",
     version="1.0.0",
 )
+
+# Add auth shim first so CORS wraps early auth failures with CORS headers.
+app.add_middleware(AuthShimMiddleware)
 
 # Add CORS
 app.add_middleware(

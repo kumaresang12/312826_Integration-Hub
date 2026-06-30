@@ -38,7 +38,7 @@ logger = logging.getLogger(__name__)
 
 # Shared HTTPBearer scheme — FastAPI infers the OpenAPI security requirement from
 # this, so all endpoints that Depend on get_token_claims show the Authorize button.
-_bearer = HTTPBearer(auto_error=True)
+_bearer = HTTPBearer(auto_error=False)
 
 
 @dataclass
@@ -73,9 +73,6 @@ def _extract_realm(payload: dict) -> str:
         or (issuer.rstrip("/").split("/realms/")[-1] if "/realms/" in issuer else None)
     )
     return str(realm).strip() if realm else ""
-
-
-_bearer_optional = HTTPBearer(auto_error=False)
 
 
 def _load_hub_emitter_modules() -> list[object]:
@@ -115,9 +112,7 @@ def _seed_hub_event_context(*, token: str, request: Request) -> None:
 
 def get_token_claims(
     request: Request,
-    credentials: HTTPAuthorizationCredentials | None = Depends(
-        _bearer if KEYCLOAK_ENABLED else _bearer_optional
-    ),
+    credentials: HTTPAuthorizationCredentials | None = Depends(_bearer),
 ) -> TokenClaims:
     """FastAPI dependency — validates the Bearer token and returns verified claims.
 
@@ -136,6 +131,10 @@ def get_token_claims(
         HTTPException 403: Role check denies the request.
         HTTPException 400: ``realm_id`` or ``user_id`` cannot be resolved from claims.
     """
+    existing_claims = getattr(request.state, "token_claims", None)
+    if isinstance(existing_claims, TokenClaims):
+        return existing_claims
+
     if not KEYCLOAK_ENABLED:
         logger.warning(
             "[AUTH] Keycloak authentication is DISABLED (KEYCLOAK_ENABLED=false). "
@@ -146,6 +145,22 @@ def get_token_claims(
             user_id="local-dev-user",
             token_str="",
             raw={},
+        )
+
+    if credentials is None or not credentials.credentials.strip():
+        request.state.hub_error_emitted = True
+        emit_http_error_event(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            error_name="MissingBearerToken",
+            error_message="Missing Bearer token",
+            trace_id=request.headers.get("trace-id"),
+            endpoint=request.url.path,
+            method=request.method,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Missing Bearer token",
+            headers={"WWW-Authenticate": "Bearer"},
         )
 
     token = credentials.credentials.strip()
@@ -231,7 +246,20 @@ def get_token_claims(
         "  [3/4] Running role-based policy check — sub: %s, resource: integration-hub...",
         user_id,
     )
-    allowed = check_decision(payload, resource="integration-hub", action="access")
+    allowed = check_decision(
+        payload,
+        resource="integration-hub",
+        action="access",
+        token_str=token,
+        endpoint=request.url.path,
+        method=request.method,
+        trace_id=(
+            request.headers.get("x-trace-id")
+            or request.headers.get("trace-id")
+            or request.headers.get("trace_id")
+        ),
+        request_id=request.headers.get("x-request-id"),
+    )
     if not allowed:
         logger.warning(
             "Access denied by role check — sub: %s, realm: %s",
