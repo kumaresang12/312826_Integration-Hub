@@ -697,15 +697,15 @@
     "display_name": "Lead Engineer",
     "agent_type": "framework",
     "provider": "aws_bedrock",
-    "url": "https://devops11.riai-le.accenture.com/riai/agent/developer",
+    "url": "http://uat01-ih-agents-alb-1597927881.us-east-1.elb.amazonaws.com/riai/agent/developer",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "Lead Engineer",
       "description": "Principal Software Engineer specializing in enterprise-grade code architecture, advanced debugging, performance optimization, design pattern expertise, and technical leadership.",
       "provider": "AWS Bedrock",
-      "url": "https://devops11.riai-le.accenture.com/riai/agent/developer",
+      "url": "http://uat01-ih-agents-alb-1597927881.us-east-1.elb.amazonaws.com/riai/agent/developer",
       "version": "1.0.0",
-      "documentationUrl": "https://devops11.riai-le.accenture.com/riai/agent/developer/docs",
+      "documentationUrl": "http://uat01-ih-agents-alb-1597927881.us-east-1.elb.amazonaws.com/riai/agent/developer/docs",
       "model": {
         "name": "Claude 3.5 Sonnet",
         "version": "20241022",
@@ -2189,13 +2189,13 @@
     "display_name": "Deployer",
     "agent_type": "framework",
     "provider": "aws_bedrock",
-    "url": "https://devops11.riai-le.accenture.com/riai/agent/deployer",
+    "url": "http://uat01-ih-agents-alb-1597927881.us-east-1.elb.amazonaws.com/riai/agent/deployer",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "Deployer",
       "description": "Deployment and go-live specialist that takes build artifacts, validates release readiness, and deploys to target cloud environments with configurable service settings.",
       "provider": "AWS Bedrock",
-      "url": "https://devops11.riai-le.accenture.com/riai/agent/deployer",
+      "url": "http://uat01-ih-agents-alb-1597927881.us-east-1.elb.amazonaws.com/riai/agent/deployer",
       "version": "1.0.0",
       "documentationUrl": "https://devops11.riai-le.accenture.com/riai/agent/build-deploy/docs",
       "model": {
@@ -2807,15 +2807,15 @@
     "display_name": "Reverse Engineering Agent",
     "agent_type": "framework",
     "provider": "universal_provider",
-    "url": "https://dev01.riai-le.accenture.com/riai/ih-agent/orchestrator",
+    "url": "https://uat01.riai-le.accenture.com/riai/ih-agent/orchestrator",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "Reverse Engineering Agent",
       "description": "A2A agent that clones Git repositories (GitLab or GitHub), performs multi-stage code analysis through repository ingestion, static code analysis, runtime behavior inference, business semantics extraction, documentation synthesis, and verification critique, then produces comprehensive reverse-engineered documentation including functional specifications, technical appendices, and architecture diagrams.",
       "provider": "Reinvention AI",
-      "url": "https://dev01.riai-le.accenture.com/riai/ih-agent/orchestrator",
+      "url": "https://uat01.riai-le.accenture.com/riai/ih-agent/orchestrator",
       "version": "1.0.0",
-      "documentationUrl": "https://dev01.riai-le.accenture.com/riai/ih-agent/orchestrator/docs",
+      "documentationUrl": "https://uat01.riai-le.accenture.com/riai/ih-agent/orchestrator/docs",
       "capabilities": {
         "streaming": false,
         "pushNotifications": false,
@@ -2889,7 +2889,7 @@
       "type": "universal_provider",
       "protocol": "http",
       "http_config": {
-        "base_url": "https://dev01.riai-le.accenture.com/riai/ih-agent/orchestrator",
+        "base_url": "https://uat01.riai-le.accenture.com/riai/ih-agent/orchestrator",
         "endpoints": {
           "execute": {
             "path": "/run"
