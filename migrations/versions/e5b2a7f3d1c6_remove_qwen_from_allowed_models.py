@@ -68,12 +68,12 @@ def _remove_model_from_allowed(tenant_ids: list[str], model: str) -> None:
         """
         UPDATE ih_tenant_configs
         SET allowed_models = (
-            SELECT jsonb_agg(elem)
-            FROM jsonb_array_elements(COALESCE(allowed_models, '[]'::jsonb)) AS elem
+            SELECT CAST(jsonb_agg(elem) AS text)
+            FROM jsonb_array_elements(COALESCE(allowed_models::jsonb, '[]'::jsonb)) AS elem
             WHERE elem #>> '{}' != :model
         )
         WHERE tenant_id = :tenant_id
-          AND allowed_models @> to_jsonb(CAST(:model AS text))
+          AND allowed_models::jsonb @> to_jsonb(CAST(:model AS text))
         """
     )
 
@@ -86,9 +86,12 @@ def _add_model_to_allowed(tenant_ids: list[str], model: str) -> None:
     update_stmt = sa.text(
         """
         UPDATE ih_tenant_configs
-        SET allowed_models = COALESCE(allowed_models, '[]'::jsonb) || to_jsonb(CAST(:model AS text))
+        SET allowed_models = CAST(
+            (COALESCE(allowed_models::jsonb, '[]'::jsonb) || to_jsonb(CAST(:model AS text)))
+            AS text
+        )
         WHERE tenant_id = :tenant_id
-          AND NOT (COALESCE(allowed_models, '[]'::jsonb) @> to_jsonb(CAST(:model AS text)))
+          AND NOT (COALESCE(allowed_models::jsonb, '[]'::jsonb) @> to_jsonb(CAST(:model AS text)))
         """
     )
 
