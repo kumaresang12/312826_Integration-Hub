@@ -97,8 +97,8 @@ async def finalize_execution_run(
 
     all_steps_succeeded = (
         exec_status == "success"
-        and successful_count == plan_total_steps
         and plan_total_steps > 0
+        and successful_count == plan_total_steps
         and failed_count == 0
     )
 
