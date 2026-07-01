@@ -80,6 +80,8 @@ class JourneyExecutionWorkflow:
         self._steps_failed: int = 0
         self._steps_skipped: int = 0
         self._total_steps: int = 0
+        # Full plan step count — never reduced by partial step selection.
+        self._plan_total_steps: int = 0
         self._abort_flag: bool = False
         # ── HITL (delegated) ────────────────────────────────────────────────
         self._hitl = HITLHandler(emit_event_fn=self._emit_event)
@@ -119,7 +121,7 @@ class JourneyExecutionWorkflow:
             "exec_status": overall_status,
             "step_results": dict(self._step_result_dicts),
             "current_step": self._current_step,
-            "plan_total_steps": self._total_steps,
+            "plan_total_steps": self._plan_total_steps,
         }
         try:
             await workflow.execute_activity(
@@ -183,7 +185,8 @@ class JourneyExecutionWorkflow:
         steps = plan_dict.get("steps", [])
         strategy = plan_dict.get("strategy")
         model = plan_dict.get("model")
-        self._total_steps = len(steps)
+        self._plan_total_steps = len(steps)
+        self._total_steps = self._plan_total_steps
         self._status = "running"
         # Store for signal handler resolution (mid-run signals still supported)
         self._hitl.all_steps = steps
