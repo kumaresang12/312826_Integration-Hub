@@ -229,7 +229,8 @@ class AgentRegistryCreate(BaseModel):
         default_factory=dict, description="Additional metadata"
     )
     marketplace_info: Optional[Dict[str, Any]] = Field(
-        default_factory=dict, description="Raw marketplace manifest data"
+        default_factory=dict,
+        description="Raw marketplace manifest (view/reference only, not used at execution)",
     )
 
     # Status

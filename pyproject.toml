@@ -34,6 +34,7 @@ dependencies = [
     "tenacity>=9.0.0",
     "cryptography>=44.0.0",
     "temporalio>=1.7.0",
+    "minio>=7.2.0",
 ]
 
 [project.optional-dependencies]

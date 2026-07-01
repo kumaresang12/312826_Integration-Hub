@@ -17,6 +17,9 @@ aiohttp
 redis>=5.2.0
 redisvl>=0.7.0
 
+# Object storage (verbose stream-collected agent responses)
+minio>=7.2.0
+
 # Keycloak JWT authentication
 PyJWT[cryptography]>=2.8.0
 
