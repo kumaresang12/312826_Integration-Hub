@@ -100,9 +100,8 @@ def _get_session() -> requests.Session:
 
 
 # Import executor domain models
-from .agent_auth_provider import get_auth_provider
 from .hitl_detector import HITLDetector, HITLScenario
-from .marketplace_auth import resolve_marketplace_auth_headers
+from .marketplace_auth import resolve_agent_auth_headers
 from .models import (
     ExecutionStatus,
     StepContext,
@@ -1089,6 +1088,15 @@ class ExecuteStepActivity(Activity):
                     f"{list(output_data.keys())}"
                 )
 
+            # Verbose marker (Mode A stream-collect or Mode B agent-upload) is
+            # stashed on the step context by the agent-call helpers. Promote it
+            # onto the result so it can be surfaced as an additive SSE field.
+            verbose_info = None
+            if context and isinstance(context.metadata, dict):
+                verbose_info = context.metadata.pop("__verbose__", None)
+            if verbose_info:
+                result_metadata["verbose"] = verbose_info
+
             return StepResult(
                 step_id=step.step_id,
                 status=ExecutionStatus.SUCCESS,
@@ -1098,13 +1106,14 @@ class ExecuteStepActivity(Activity):
                 duration_ms=duration_ms,
                 agent_used=agent.agent_id,
                 metadata=result_metadata,
+                verbose=verbose_info,
                 started_at=started_at,
                 completed_at=datetime.utcnow(),
             )
 
         except Exception as e:
             duration_ms = int((time.time() - start_time) * 1000)
-            error_msg = str(e)
+            error_msg = str(e).strip() or f"{type(e).__name__}"
 
             logger.error(
                 f"Step {step.step_id} failed after {duration_ms}ms: {error_msg}",
@@ -1808,41 +1817,132 @@ class ExecuteStepActivity(Activity):
         )
         return base_data, None
 
-    async def _resolve_marketplace_auth_headers(
+    async def _resolve_agent_auth_headers(
         self, context: StepContext
     ) -> dict[str, str]:
-        """Resolve Marketplace agent auth headers for the current step.
+        """Resolve auth headers from runtime config and optional marketplace secrets.
 
-        Marketplace agents carry a ``contribution_id`` in ``marketplace_info``
-        but only a minimal ``{"type": ...}`` auth stub in ``http_config`` (no
-        credentials). When the agent declares a non-``none`` auth type we fetch
-        fresh credentials from the Marketplace secret API using the caller's
-        OBO-exchanged token and return the resulting Authorization header.
-
-        The caller token is not carried in Temporal workflow history; it is
-        looked up from the ephemeral Redis store by ``execution_id`` (falling
-        back to ``context.caller_token`` for the in-process executor path).
-
-        Returns an empty dict when the agent is not a Marketplace agent or its
-        auth type is ``none``. Raises on auth resolution failure so the step
-        fails with a clear error rather than calling the agent unauthenticated.
+        Auth type is read from ``runtime.http_config.auth.type``. Inline credentials
+        in runtime are used when present; otherwise credentials are fetched from
+        the Marketplace secret API when ``metadata.contribution_id`` is available.
         """
         agent = context.agent
-        marketplace_info = getattr(agent, "marketplace_info", None) or {}
-        if not marketplace_info.get("contribution_id"):
-            return {}
 
-        # In-process executor passes the token directly on the context; the
-        # Temporal path stores it in Redis keyed by execution_id.
         caller_token = context.caller_token
         if not caller_token and context.execution_id:
             from .caller_token_store import get_caller_token
 
             caller_token = await get_caller_token(context.execution_id)
 
-        return await resolve_marketplace_auth_headers(
-            marketplace_info, caller_token
+        return await resolve_agent_auth_headers(
+            agent.runtime,
+            getattr(agent, "agent_metadata", None) or {},
+            caller_token or "",
         )
+
+    @staticmethod
+    def _should_stream_collect(agent: Any, response_content_type: str) -> bool:
+        """Decide whether to IH-collect a streamed response into storage.
+
+        Returns True only when ALL of the following hold:
+          * the agent declares ``agent_card.capabilities.streaming == true``;
+          * the live response content-type indicates a stream
+            (event-stream / ndjson / stream+json);
+          * verbose storage (MinIO) is enabled and configured.
+
+        This keeps existing agents fully unaffected: agents that declare
+        streaming but return ordinary JSON, or runs where verbose storage is
+        disabled, fall through to the normal inline JSON path.
+        """
+        try:
+            card = agent.agent_card if isinstance(agent.agent_card, dict) else {}
+            capabilities = card.get("capabilities", {}) if isinstance(card, dict) else {}
+            if not capabilities.get("streaming"):
+                return False
+        except Exception:
+            return False
+
+        ct = (response_content_type or "").lower()
+        is_stream_ct = any(
+            token in ct
+            for token in (
+                "text/event-stream",
+                "application/x-ndjson",
+                "application/stream+json",
+            )
+        )
+        if not is_stream_ct:
+            return False
+
+        from execution_service.executor.verbose_storage import get_verbose_storage
+
+        return get_verbose_storage().is_configured()
+
+    async def _collect_stream_to_storage(
+        self, context: StepContext, response: Any, content_type: str
+    ) -> dict[str, Any] | None:
+        """Collect a streamed agent response, upload to MinIO, build a marker.
+
+        Returns ``None`` (never raises) if the body is empty or the upload
+        fails, so the caller can degrade gracefully to the inline path.
+        """
+        from execution_service.executor.verbose_storage import get_verbose_storage
+
+        try:
+            # requests (stream=False) buffers the full streamed body into
+            # ``response.content`` once the upstream connection closes.
+            content = response.content
+        except Exception as e:  # noqa: BLE001
+            logger.error(f"[VERBOSE] Failed reading streamed response: {e}")
+            return None
+
+        if not content:
+            return None
+
+        uploaded = await get_verbose_storage().upload_and_presign(
+            tenant_id=context.tenant_id,
+            execution_id=context.execution_id,
+            step_id=context.step.step_id,
+            content=content,
+            content_type=content_type,
+        )
+        if not uploaded:
+            return None
+
+        return {
+            "enabled": True,
+            "source": "stream_collect",
+            "url": uploaded["url"],
+            "object_key": uploaded["object_key"],
+            "content_type": uploaded["content_type"],
+            "size": uploaded["size"],
+            "expires_in": uploaded["expires_in"],
+        }
+
+    @staticmethod
+    def _detect_verbose_output_field(
+        output_schema: dict[str, Any], result: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        """Detect a Mode B (agent self-upload) verbose URL field.
+
+        Scans ``output_schema`` for the first field marked ``"verbose": true``
+        that the agent actually returned with a non-empty string URL. Returns a
+        verbose marker dict, or ``None`` when no such field is present.
+        """
+        if not isinstance(output_schema, dict) or not isinstance(result, dict):
+            return None
+        for field_name, field_spec in output_schema.items():
+            if not isinstance(field_spec, dict) or not field_spec.get("verbose"):
+                continue
+            value = result.get(field_name)
+            if isinstance(value, str) and value.strip():
+                return {
+                    "enabled": True,
+                    "source": "agent_upload",
+                    "url": value.strip(),
+                    "field": field_name,
+                }
+        return None
 
     async def _call_agent_api_directly(
         self, context: StepContext
@@ -1878,15 +1978,9 @@ class ExecuteStepActivity(Activity):
         headers = dict(http_config.get("headers", {}))
         timeout = http_config.get("timeout", 620)
 
-        # Resolve dynamic auth headers via universal auth provider
+        # Resolve auth from runtime (inline credentials or marketplace secret fetch).
         auth_cfg = http_config.get("auth") or {}
-        auth_provider = get_auth_provider()
-        auth_headers = await auth_provider.resolve_auth_headers(auth_cfg)
-        headers.update(auth_headers)
-
-        # Marketplace agents: resolve credentials from the Marketplace secret API
-        # (overrides any static/provider auth headers for the agent call).
-        headers.update(await self._resolve_marketplace_auth_headers(context))
+        headers.update(await self._resolve_agent_auth_headers(context))
 
         # Build full URL
         api_url = f"{base_url}{execute_path}"
@@ -1988,6 +2082,31 @@ class ExecuteStepActivity(Activity):
 
         response.raise_for_status()
 
+        # ── Verbose Mode A: IH stream-collect ─────────────────────────────
+        # When the agent declares streaming capability and the live response is
+        # an actual stream (event-stream / ndjson), collect the full body,
+        # store it in MinIO and return a verbose marker (flag + presigned URL)
+        # instead of inlining the heavy payload. Any other response type falls
+        # through to the normal JSON parsing below, so existing agents that
+        # merely declare ``streaming: true`` but return JSON are unaffected.
+        resp_content_type = response.headers.get("content-type", "")
+        if self._should_stream_collect(agent, resp_content_type):
+            verbose_info = await self._collect_stream_to_storage(
+                context, response, resp_content_type
+            )
+            if verbose_info:
+                context.metadata["__verbose__"] = verbose_info
+                logger.info(
+                    f"[VERBOSE] Stream-collected response for step "
+                    f"{step.step_id} stored at {verbose_info.get('object_key')}"
+                )
+                return "", {}
+            # Storage failed/disabled: degrade gracefully to inline response.
+            logger.warning(
+                f"[VERBOSE] Stream collect/upload unavailable for step "
+                f"{step.step_id}; falling back to inline response"
+            )
+
         # Parse response
         try:
             result = response.json()
@@ -2070,6 +2189,20 @@ class ExecuteStepActivity(Activity):
                 f"Display output ({len(display_output)} chars): "
                 f"{display_output[:200]}..."
             )
+
+            # ── Verbose Mode B: agent self-upload ─────────────────────────
+            # If the agent marked an output field with ``"verbose": true`` and
+            # returned a non-empty URL in it, surface a verbose marker. The URL
+            # also remains in output_data for backward compatibility.
+            verbose_marker = self._detect_verbose_output_field(
+                output_schema, result
+            )
+            if verbose_marker:
+                context.metadata["__verbose__"] = verbose_marker
+                logger.info(
+                    f"[VERBOSE] Agent-upload verbose response detected for step "
+                    f"{step.step_id} (field='{verbose_marker.get('field')}')"
+                )
 
             return display_output, output_data
 
@@ -2168,26 +2301,16 @@ class ExecuteStepActivity(Activity):
         extra_headers: dict[str, str] = {}
         if agent.runtime:
             http_config = agent.runtime.get("http_config") or {}
-            auth_cfg = http_config.get("auth") or {}
-
-            # Use universal auth provider for dynamic token acquisition
-            auth_provider = get_auth_provider()
-            auth_headers = await auth_provider.resolve_auth_headers(auth_cfg)
-            extra_headers.update(auth_headers)
+            extra_headers.update(await self._resolve_agent_auth_headers(context))
 
             # Fallback: merge any static headers from config (for non-auth headers)
             cfg_headers = http_config.get("headers") or {}
             for key, val in cfg_headers.items():
                 if key.lower() in ("authorization", "x-api-key", "x-api-token"):
-                    # Only use static header if auth provider didn't set it
                     if key not in extra_headers and not any(
                         k.lower() == key.lower() for k in extra_headers
                     ):
                         extra_headers[key] = val
-
-        # ── Marketplace agents: resolve credentials from the Marketplace API ──
-        # (overrides any static/provider auth headers for the agent call).
-        extra_headers.update(await self._resolve_marketplace_auth_headers(context))
 
         # ── Resolve JSON-RPC method from runtime config ──
         # Agents can override via runtime.a2a_method; default is message/send.

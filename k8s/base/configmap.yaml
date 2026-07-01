@@ -113,3 +113,5 @@ data:
 
   # Ephemeral caller-token store TTL (seconds) for marketplace OBO auth.
   CALLER_TOKEN_TTL_SECONDS: "3600"
+
+  AGENT_CARD_ALLOWED_HOSTS: "*"

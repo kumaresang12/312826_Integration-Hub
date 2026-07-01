@@ -2944,36 +2944,20 @@
           "display": true,
           "description": "Unique identifier for this analysis run"
         },
-        "status": {
-          "type": "string",
-          "display": true,
-          "description": "Pipeline execution status (completed, degraded, failed, running)"
-        },
         "mode": {
           "type": "string",
           "display": true,
           "description": "Analysis mode executed (e.g. full-analysis, reverse)"
         },
-        "plan": {
-          "type": "object",
-          "display": false,
-          "description": "Execution plan listing the ordered pipeline stages",
-          "properties": {
-            "stages": {
-              "type": "array",
-              "description": "Ordered list of stage names executed (ingestion, static_analysis, runtime_behavior, business_semantics, diagram_generation, doc_synthesis, verification_critic)"
-            }
-          }
+        "status": {
+          "type": "string",
+          "display": true,
+          "description": "Pipeline execution status (completed, degraded, failed, running)"
         },
         "started_at": {
           "type": "string",
           "display": true,
           "description": "ISO-8601 timestamp when the pipeline started"
-        },
-        "updated_at": {
-          "type": "string",
-          "display": false,
-          "description": "ISO-8601 timestamp of the last status update"
         },
         "completed_at": {
           "type": "string",
@@ -2993,12 +2977,55 @@
         "output_results": {
           "type": "array",
           "display": true,
-          "description": "Output delivery results for each configured target. Each item has: kind (filesystem or git_pr), ok (boolean), location (local path or PR URL), file_count (integer), detail (string), branch (git branch for PR), commit_sha (string), pr_url (pull request URL)"
+          "description": "Output delivery results for each configured target (s3, git_pr)",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "description": "Output target type (s3 or git_pr)"
+              },
+              "ok": {
+                "type": "boolean",
+                "description": "Whether delivery to this target succeeded"
+              },
+              "location": {
+                "type": "string",
+                "description": "S3/MinIO URI (s3) or repository URL with branch (git_pr)"
+              },
+              "file_count": {
+                "type": "integer",
+                "description": "Number of files written to this target"
+              },
+              "detail": {
+                "type": "string",
+                "description": "Additional delivery detail or error message, null when none"
+              },
+              "branch": {
+                "type": "string",
+                "description": "Git branch pushed for git_pr targets, null for s3"
+              },
+              "commit_sha": {
+                "type": "string",
+                "description": "Commit SHA for git_pr targets, null for s3"
+              },
+              "pr_url": {
+                "type": "string",
+                "description": "Pull request URL when a PR was created, null otherwise"
+              }
+            }
+          }
         },
-        "result": {
-          "type": "object",
+        "result_url": {
+          "type": "string",
           "display": true,
-          "description": "Per-stage pipeline results returned by the agent under the 'result' key (maps to stage_artifacts). Contains ingestion, static_analysis, runtime_behavior, business_semantics, diagram_generation, doc_synthesis, and verification_critic sub-objects."
+          "verbose": true,
+          "description": "Pre-signed URL to download the full run result JSON from object storage"
+        },
+        "expires_in": {
+          "type": "integer",
+          "display": false,
+          "description": "Seconds until the result_url pre-signed URL expires"
         }
       }
     },

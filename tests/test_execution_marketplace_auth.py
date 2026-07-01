@@ -1,4 +1,4 @@
-"""Unit tests for the execution-service standalone marketplace auth helper.
+"""Unit tests for the execution-service marketplace auth helper.
 
 These tests load ``src/execution_service/executor/marketplace_auth.py`` directly
 (by file path) so they exercise the self-contained module without triggering the
@@ -40,14 +40,11 @@ def _reset_state(monkeypatch):
     ma._token_cache.clear()
 
 
-# ── map_auth_type ───────────────────────────────────────────────────────────────
-
-
 @pytest.mark.parametrize(
     "raw,expected",
     [
-        ("oauth", "jwt"),
-        ("OAuth2", "jwt"),
+        ("oauth", "oauth"),
+        ("OAuth2", "oauth2"),
         ("BearerToken", "jwt"),
         ("jwt", "jwt"),
         ("apiKey", "api_key"),
@@ -61,57 +58,54 @@ def test_map_auth_type(raw, expected):
     assert ma.map_auth_type(raw) == expected
 
 
-# ── resolve_marketplace_auth_headers: no-op cases ───────────────────────────────
+def test_has_inline_auth_credentials_detects_oauth_client():
+    auth = {
+        "type": "oauth",
+        "client_id": "cid",
+        "client_secret": "secret",
+        "token_endpoint": "https://idp/token",
+    }
+    assert ma.has_inline_auth_credentials(auth) is True
 
 
-def test_returns_empty_when_no_contribution_id():
+def test_has_inline_auth_credentials_detects_static_token():
+    assert ma.has_inline_auth_credentials({"type": "jwt", "token": "abc"}) is True
+
+
+def test_has_inline_auth_credentials_false_for_type_only():
+    assert ma.has_inline_auth_credentials({"type": "oauth"}) is False
+
+
+def test_get_contribution_id_from_metadata():
+    assert ma.get_contribution_id_from_metadata(
+        {"contribution_id": _VALID_UUID}
+    ) == _VALID_UUID
+
+
+def test_returns_empty_when_auth_type_none():
+    runtime = {"http_config": {"auth": {"type": "none"}}}
     headers = asyncio.run(
-        ma.resolve_marketplace_auth_headers({"auth_type": "jwt"}, "subject-token")
+        ma.resolve_agent_auth_headers(runtime, {"contribution_id": _VALID_UUID}, "tok")
     )
     assert headers == {}
 
 
-def test_returns_empty_when_auth_type_none():
-    info = {"contribution_id": _VALID_UUID, "auth_type": "none"}
-    headers = asyncio.run(ma.resolve_marketplace_auth_headers(info, "subject-token"))
-    assert headers == {}
+def test_inline_token_skips_marketplace_fetch(monkeypatch):
+    async def _boom(*args, **kwargs):
+        raise AssertionError("marketplace fetch should not be called")
+
+    monkeypatch.setattr(ma, "fetch_secret_details", _boom)
+
+    runtime = {"http_config": {"auth": {"type": "jwt", "token": "inline-token"}}}
+    headers = asyncio.run(
+        ma.resolve_agent_auth_headers(runtime, {"contribution_id": _VALID_UUID}, "")
+    )
+    assert headers == {"Authorization": "Bearer inline-token"}
 
 
-def test_raises_when_subject_token_missing():
-    info = {"contribution_id": _VALID_UUID, "auth_type": "jwt"}
-    with pytest.raises(ValueError):
-        asyncio.run(ma.resolve_marketplace_auth_headers(info, ""))
-
-
-# ── resolve_marketplace_auth_headers: jwt / api_key / oauth ─────────────────────
-
-
-def test_jwt_returns_bearer_header(monkeypatch):
+def test_oauth_fetches_marketplace_secret_when_no_inline_credentials(monkeypatch):
     async def _fake_secret(contribution_id, subject_token):
         assert contribution_id == _VALID_UUID
-        assert subject_token == "subject-token"
-        return {"token": "jwt-token-123"}
-
-    monkeypatch.setattr(ma, "fetch_secret_details", _fake_secret)
-
-    info = {"contribution_id": _VALID_UUID, "auth_type": "jwt"}
-    headers = asyncio.run(ma.resolve_marketplace_auth_headers(info, "subject-token"))
-    assert headers == {"Authorization": "Bearer jwt-token-123"}
-
-
-def test_api_key_returns_raw_header(monkeypatch):
-    async def _fake_secret(contribution_id, subject_token):
-        return {"token": "raw-api-key"}
-
-    monkeypatch.setattr(ma, "fetch_secret_details", _fake_secret)
-
-    info = {"contribution_id": _VALID_UUID, "auth_type": "apiKey"}
-    headers = asyncio.run(ma.resolve_marketplace_auth_headers(info, "subject-token"))
-    assert headers == {"Authorization": "raw-api-key"}
-
-
-def test_oauth_exchanges_for_bearer(monkeypatch):
-    async def _fake_secret(contribution_id, subject_token):
         return {
             "token_endpoint": "https://idp.test/token",
             "client_id": "cid",
@@ -119,18 +113,81 @@ def test_oauth_exchanges_for_bearer(monkeypatch):
         }
 
     async def _fake_oauth(secret):
-        assert secret["client_id"] == "cid"
         return "oauth-access-token"
 
     monkeypatch.setattr(ma, "fetch_secret_details", _fake_secret)
     monkeypatch.setattr(ma, "fetch_oauth_token_inline", _fake_oauth)
 
-    info = {"contribution_id": _VALID_UUID, "auth_type": "oauth"}
-    headers = asyncio.run(ma.resolve_marketplace_auth_headers(info, "subject-token"))
+    runtime = {"http_config": {"auth": {"type": "oauth"}}}
+    metadata = {"contribution_id": _VALID_UUID}
+    headers = asyncio.run(
+        ma.resolve_agent_auth_headers(runtime, metadata, "subject-token")
+    )
     assert headers == {"Authorization": "Bearer oauth-access-token"}
 
 
-# ── caching by contribution_id ──────────────────────────────────────────────────
+def test_legacy_agent_without_contribution_id_does_not_fetch_marketplace(monkeypatch):
+    calls = {"count": 0}
+
+    async def _fake_secret(*args, **kwargs):
+        calls["count"] += 1
+        return {"token": "x"}
+
+    monkeypatch.setattr(ma, "fetch_secret_details", _fake_secret)
+
+    runtime = {"http_config": {"auth": {"type": "oauth"}}}
+    headers = asyncio.run(ma.resolve_agent_auth_headers(runtime, {}, "subject-token"))
+    assert headers == {}
+    assert calls["count"] == 0
+
+
+def test_raises_when_marketplace_fetch_needed_but_no_caller_token():
+    runtime = {"http_config": {"auth": {"type": "oauth"}}}
+    metadata = {"contribution_id": _VALID_UUID}
+    with pytest.raises(ValueError, match="Caller token is required"):
+        asyncio.run(ma.resolve_agent_auth_headers(runtime, metadata, ""))
+
+
+def test_fetch_secret_details_timeout_raises_value_error(monkeypatch):
+    async def _fake_access_token(subject_token):
+        return "mp-token"
+
+    monkeypatch.setattr(ma, "get_marketplace_access_token", _fake_access_token)
+    monkeypatch.setattr(ma, "MARKETPLACE_API_TIMEOUT", 15.0)
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        async def post(self, *args, **kwargs):
+            import httpx
+
+            raise httpx.ReadTimeout("timed out")
+
+    monkeypatch.setattr(ma.httpx, "AsyncClient", FakeClient)
+
+    with pytest.raises(ValueError, match="fetchSecretDetails timed out"):
+        asyncio.run(ma.fetch_secret_details(_VALID_UUID, "subject-token"))
+
+
+def test_api_key_marketplace_fetch_returns_raw_header(monkeypatch):
+    async def _fake_secret(contribution_id, subject_token):
+        return {"token": "raw-api-key"}
+
+    monkeypatch.setattr(ma, "fetch_secret_details", _fake_secret)
+
+    runtime = {"http_config": {"auth": {"type": "api_key"}}}
+    metadata = {"contribution_id": _VALID_UUID}
+    headers = asyncio.run(
+        ma.resolve_agent_auth_headers(runtime, metadata, "subject-token")
+    )
+    assert headers == {"Authorization": "raw-api-key"}
 
 
 def test_token_is_cached_by_contribution_id(monkeypatch):
@@ -142,14 +199,18 @@ def test_token_is_cached_by_contribution_id(monkeypatch):
 
     monkeypatch.setattr(ma, "fetch_secret_details", _fake_secret)
 
-    info = {"contribution_id": _VALID_UUID, "auth_type": "jwt"}
+    runtime = {"http_config": {"auth": {"type": "jwt"}}}
+    metadata = {"contribution_id": _VALID_UUID}
 
     async def _run_twice():
-        first = await ma.resolve_marketplace_auth_headers(info, "subject-token")
-        second = await ma.resolve_marketplace_auth_headers(info, "subject-token")
+        first = await ma.resolve_agent_auth_headers(
+            runtime, metadata, "subject-token"
+        )
+        second = await ma.resolve_agent_auth_headers(
+            runtime, metadata, "subject-token"
+        )
         return first, second
 
     first, second = asyncio.run(_run_twice())
     assert first == second == {"Authorization": "Bearer cached-token"}
-    # Secret fetched only once; second call served from cache.
     assert calls["count"] == 1

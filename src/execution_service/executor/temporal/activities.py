@@ -145,6 +145,9 @@ def _resolve_agent_from_metadata(step: NormalizedStep) -> ResolvedAgent:
                 resolved.marketplace_info = (
                     resolved.marketplace_info or full_agent.marketplace_info or {}
                 )
+                resolved.agent_metadata = (
+                    resolved.agent_metadata or full_agent.agent_metadata or {}
+                )
                 logger.info(
                     f"[AGENT_HYDRATION] Loaded full agent {agent_id} from registry: "
                     f"runtime={'http_config' in str(resolved.runtime).lower()}"
