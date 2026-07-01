@@ -18,6 +18,7 @@ from fastapi.responses import StreamingResponse
 from execution_service.models.requests import ExecuteJourneyRequest
 from execution_service.routers.journeys import _get_journey_store
 from execution_service.core.temporal_client import ExecutionServiceTemporalClient
+from execution_service.core.finalize_execution import finalize_execution_run
 from execution_service.utils.validation import validate_product_caller, validate_trace_id, validate_transaction_id
 from execution_service.executor.models import StepEvent
 from execution_service.executor.event_formatter import format_step_event_as_sse
@@ -371,113 +372,58 @@ async def execute_journey_stream(
                         sse_str = _format_event(event, tenant_id)
                         yield sse_str
 
-                    # Sync final execution counters to store workflow cumulatively.
-                    # Read existing store counts first so partial executions accumulate
-                    # rather than overwrite (e.g. two 1-step runs → total 2 completed).
-                    try:
-                        existing_state = await store.get_journey_state(
-                            tenant_id=tenant_id, journey_id=journey_id
-                        )
-                    except Exception:
-                        existing_state = {}
-
-                    exec_completed = status.get("steps_completed", 0)
-                    exec_failed = status.get("steps_failed", 0)
-                    exec_skipped = status.get("steps_skipped", 0)
-                    cumulative_completed = (
-                        existing_state.get("steps_completed", 0) + exec_completed
-                    )
-                    cumulative_failed = (
-                        existing_state.get("steps_failed", 0) + exec_failed
-                    )
-                    cumulative_skipped = (
-                        existing_state.get("steps_skipped", 0) + exec_skipped
-                    )
-                    plan_total_steps = len(plan_dict.get("steps", []))
-
-                    try:
-                        await client.sync_execution_state(
-                            tenant_id=tenant_id,
-                            journey_id=journey_id,
-                            state={
-                                "current_step": status.get("current_step"),
-                                "steps_completed": cumulative_completed,
-                                "steps_failed": cumulative_failed,
-                                "steps_skipped": cumulative_skipped,
-                                "total_steps": plan_total_steps,
-                            },
-                        )
-                        logger.info(
-                            f"Synced execution state to store for {journey_id}: "
-                            f"cumulative completed={cumulative_completed}/{plan_total_steps}"
-                        )
-                    except Exception as e:
-                        logger.warning(
-                            f"Failed to sync execution state for {journey_id}: {e}"
-                        )
-
-                    # Sync step results from execution workflow to store workflow
+                    # Sync results and revert/complete — idempotent with the
+                    # finalize activity invoked by the execution workflow.
                     try:
                         step_results = await client.query_execution_step_results(
                             exec_workflow_id, run_id=exec_run_id
                         )
-                        if step_results:
-                            await client.sync_step_results(
-                                tenant_id=tenant_id,
-                                journey_id=journey_id,
-                                step_results=step_results,
-                            )
-                            logger.info(
-                                f"Synced {len(step_results)} step results to store for {journey_id}"
-                            )
+                        await finalize_execution_run(
+                            client,
+                            tenant_id=tenant_id,
+                            journey_id=journey_id,
+                            exec_status=current_status,
+                            step_results=step_results,
+                            current_step=status.get("current_step"),
+                            plan_total_steps=len(plan_dict.get("steps", [])),
+                        )
                     except Exception as e:
                         logger.warning(
-                            f"Failed to sync step results for {journey_id}: {e}"
+                            f"Failed to finalize journey {journey_id} from SSE: {e}"
                         )
-
-                    # Determine if ALL plan steps are now complete across all runs.
-                    # Use cumulative count — works for both single full runs and
-                    # multiple partial runs that together cover all steps.
-                    all_steps_succeeded = (
-                        current_status == "success"
-                        and cumulative_completed == plan_total_steps
-                        and plan_total_steps > 0
-                        and cumulative_failed == 0
-                    )
-
-                    # Transition store workflow based on outcome
-                    try:
-                        if all_steps_succeeded:
-                            # Full journey executed successfully — mark as COMPLETE (terminal)
-                            await client.complete_planning(
-                                tenant_id=tenant_id,
-                                journey_id=journey_id,
-                            )
-                            logger.info(
-                                f"Journey {journey_id} fully completed "
-                                f"({cumulative_completed}/{plan_total_steps} steps)"
-                            )
-                        else:
-                            # Partial execution, failed, or cancelled — revert to APPROVED
-                            # so the journey can be re-executed or updated.
-                            await client.revert_to_approved(
-                                tenant_id=tenant_id,
-                                journey_id=journey_id,
-                            )
-                            logger.info(
-                                f"Journey {journey_id} reverted to APPROVED "
-                                f"(status={current_status}, "
-                                f"cumulative_completed={cumulative_completed}/{plan_total_steps})"
-                            )
-                    except Exception as e:
-                        logger.warning(f"Failed to finalize journey {journey_id}: {e}")
                     break
         except asyncio.CancelledError:
-            # Client disconnected (nginx dropped the connection, browser tab closed, etc.)
+            # Client disconnected — still attempt finalize so the journey store
+            # does not remain stuck in "running".
             logger.warning(
                 "[POST][SSE-CANCELLED] journey=%s | stream cancelled by client/proxy | events_seen=%d",
                 journey_id, seen_events,
             )
+            try:
+                status = await client.query_execution_status(
+                    exec_workflow_id, run_id=exec_run_id
+                )
+                if status.get("status") in terminal_states:
+                    step_results = await client.query_execution_step_results(
+                        exec_workflow_id, run_id=exec_run_id
+                    )
+                    await asyncio.shield(
+                        finalize_execution_run(
+                            client,
+                            tenant_id=tenant_id,
+                            journey_id=journey_id,
+                            exec_status=status.get("status", "failed"),
+                            step_results=step_results,
+                            current_step=status.get("current_step"),
+                            plan_total_steps=len(plan_dict.get("steps", [])),
+                        )
+                    )
+            except Exception as finalize_err:
+                logger.warning(
+                    "Finalize on SSE cancel failed for %s: %s",
+                    journey_id,
+                    finalize_err,
+                )
             raise  # Must re-raise so asyncio can clean up the task
         except Exception as poll_err:
             logger.error(

@@ -101,6 +101,7 @@ class ExecutionServiceWorker:
             "execution_service.executor.temporal.workflow"
         )
         resolve_and_execute_step = activities_mod.resolve_and_execute_step
+        finalize_journey_execution = activities_mod.finalize_journey_execution
         JourneyExecutionWorkflow = workflow_mod.JourneyExecutionWorkflow
 
         if worker_type == "store":
@@ -118,7 +119,7 @@ class ExecutionServiceWorker:
                 self._client,
                 task_queue=queue,
                 workflows=[JourneyExecutionWorkflow],
-                activities=[resolve_and_execute_step],
+                activities=[finalize_journey_execution, resolve_and_execute_step],
                 max_concurrent_activities=self._max_concurrent_activities,
                 max_concurrent_workflow_task_polls=self._max_concurrent_workflow_tasks,
                 workflow_runner=self._workflow_runner,
