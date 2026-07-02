@@ -2883,7 +2883,7 @@
           "Content-Type": "application/json",
           "Accept": "application/json"
         },
-        "timeout": 1500
+        "timeout": 3600
       },
       "input_schema": {
         "source": {
@@ -2923,7 +2923,7 @@
         "wait_timeout_ms": {
           "type": "integer",
           "required": true,
-          "default": 900000,
+          "default": 1800000,
           "description": "Maximum time in milliseconds to wait for pipeline completion"
         },
         "pushOutputDocs": {

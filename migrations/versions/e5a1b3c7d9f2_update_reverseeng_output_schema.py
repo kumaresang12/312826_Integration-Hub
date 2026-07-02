@@ -1,4 +1,4 @@
-"""update reverseeng-013 output schema to match agent response
+"""update reverseeng-013 output schema, input timeout and http timeout
 
 Revision ID: e5a1b3c7d9f2
 Revises: e5b2a7f3d1c6
@@ -7,6 +7,9 @@ Create Date: 2026-06-29 00:00:00.000000
 Replaces the reverseeng-013 output_schema with the slim run-summary shape
 (returned by the agent after s3/git_pr delivery). Removes plan, updated_at,
 and per-stage result; adds result_url and expires_in.
+
+Also raises http_config.timeout to 3600 seconds and input_schema.wait_timeout_ms
+default to 1 hour (3_600_000 ms) for long-running reverse-engineering runs.
 """
 
 from __future__ import annotations
@@ -24,6 +27,79 @@ branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
 _AGENT_ID = "reverseeng-013"
+
+# http_config.timeout (seconds) — was 1500 after c3f8a1d2e9b4
+_NEW_TIMEOUT: int = 3600
+_OLD_TIMEOUT: int = 1500
+
+# input_schema.wait_timeout_ms default — was 1_800_000 (30 min) after c3f8a1d2e9b4
+_NEW_WAIT_TIMEOUT_MS: int = 3_600_000
+_OLD_WAIT_TIMEOUT_MS: int = 1_800_000
+
+_NEW_INPUT_SCHEMA: dict[str, Any] = {
+    "source": {
+        "type": "object",
+        "required": True,
+        "description": "Source repository details for cloning and analysis",
+        "properties": {
+            "url": {
+                "type": "string",
+                "required": True,
+                "description": "Git repository URL (GitLab or GitHub) to clone and analyse",
+            },
+            "branch": {
+                "type": "string",
+                "required": True,
+                "description": "Branch to checkout for analysis",
+            },
+            "token": {
+                "type": "string",
+                "required": True,
+                "description": "Personal access token for authenticating with the Git provider",
+            },
+        },
+    },
+    "mode": {
+        "type": "string",
+        "required": True,
+        "default": "full-analysis",
+        "description": "Analysis mode to execute (e.g. full-analysis, reverse)",
+    },
+    "wait_for_completion": {
+        "type": "boolean",
+        "required": True,
+        "default": True,
+        "description": "Whether to wait for the full pipeline to complete before returning",
+    },
+    "wait_timeout_ms": {
+        "type": "integer",
+        "required": True,
+        "default": _NEW_WAIT_TIMEOUT_MS,
+        "description": "Maximum time in milliseconds to wait for pipeline completion",
+    },
+    "pushOutputDocs": {
+        "type": "boolean",
+        "required": True,
+        "default": True,
+        "description": "Whether to push generated documentation back to the repository",
+    },
+    "output_docs_branch": {
+        "type": "string",
+        "required": True,
+        "description": "Branch where the generated documentation will be pushed . Must be a valid branch name.",
+    },
+}
+
+# input_schema from c3f8a1d2e9b4 (before this migration).
+_OLD_INPUT_SCHEMA: dict[str, Any] = {
+    **{k: v for k, v in _NEW_INPUT_SCHEMA.items() if k != "wait_timeout_ms"},
+    "wait_timeout_ms": {
+        "type": "integer",
+        "required": True,
+        "default": _OLD_WAIT_TIMEOUT_MS,
+        "description": "Maximum time in milliseconds to wait for pipeline completion",
+    },
+}
 
 _NEW_OUTPUT_SCHEMA: dict[str, Any] = {
     "run_id": {
@@ -212,12 +288,18 @@ def _write_runtime(bind: Any, agent_id: str, runtime: dict[str, Any]) -> None:
 def upgrade() -> None:
     bind = op.get_bind()
     runtime = _read_runtime(bind, _AGENT_ID)
+    runtime["input_schema"] = _NEW_INPUT_SCHEMA
     runtime["output_schema"] = _NEW_OUTPUT_SCHEMA
+    if "http_config" in runtime:
+        runtime["http_config"]["timeout"] = _NEW_TIMEOUT
     _write_runtime(bind, _AGENT_ID, runtime)
 
 
 def downgrade() -> None:
     bind = op.get_bind()
     runtime = _read_runtime(bind, _AGENT_ID)
+    runtime["input_schema"] = _OLD_INPUT_SCHEMA
     runtime["output_schema"] = _OLD_OUTPUT_SCHEMA
+    if "http_config" in runtime:
+        runtime["http_config"]["timeout"] = _OLD_TIMEOUT
     _write_runtime(bind, _AGENT_ID, runtime)
