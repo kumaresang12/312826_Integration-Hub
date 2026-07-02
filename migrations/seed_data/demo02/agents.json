@@ -5,15 +5,15 @@
     "display_name": "Polymorphic Agent",
     "agent_type": "hyperscalar",
     "provider": "universal_provider",
-    "url": "http://dev01-agent-alb-988670189.us-east-1.elb.amazonaws.com",
+    "url": "http://demo02-ih-agents-alb-707551159.us-east-1.elb.amazonaws.com/riai/agent/orchestrator",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "Polymorphic Agent",
       "description": "Intelligent orchestration hub coordinating enterprise workflows, integrating specialized agents, and delivering unified AI-driven solutions across complex business processes.",
       "provider": "AWS Bedrock",
-      "url": "http://dev01-agent-alb-988670189.us-east-1.elb.amazonaws.com",
+      "url": "http://demo02-ih-agents-alb-707551159.us-east-1.elb.amazonaws.com/riai/agent/orchestrator",
       "version": "1.0.0",
-      "documentationUrl": "http://dev01-agent-alb-988670189.us-east-1.elb.amazonaws.com/docs",
+      "documentationUrl": "http://demo02-ih-agents-alb-707551159.us-east-1.elb.amazonaws.com/riai/agent/orchestrator/docs",
       "model": {
         "name": "Claude 3.5 Sonnet",
         "version": "20241022",
@@ -140,7 +140,7 @@
       "type": "universal_provider",
       "protocol": "http",
       "http_config": {
-        "base_url": "http://dev01-agent-alb-988670189.us-east-1.elb.amazonaws.com",
+        "base_url": "http://demo02-ih-agents-alb-707551159.us-east-1.elb.amazonaws.com/riai/agent/orchestrator",
         "endpoints": {
           "execute": {
             "path": "/api/mixquery"
@@ -2472,15 +2472,15 @@
     "display_name": "API Generation Agent",
     "agent_type": "a2a",
     "provider": "universal_provider",
-    "url": "http://dev01-ih-agents-alb-1004384271.us-east-1.elb.amazonaws.com/riai/agent/apigenagent/",
+    "url": "http://demo02-ih-agents-alb-707551159.us-east-1.elb.amazonaws.com/riai/agent/apigenagent/",
     "protocol_version": "2.0",
     "agent_card": {
       "name": "API Generation Agent",
       "description": "Dedicated API generation specialist \u00e2\u20ac\u201d the primary agent for any task involving REST API design, endpoint generation, OpenAPI specifications, request/response contract definition, or API implementation guidance. Handles both direct user requirements and upstream BRD analysis outputs. Always prefer this agent over Code Builder when the task is focused on API creation or API contract design.",
       "provider": "Reinvention AI",
-      "url": "http://dev01-ih-agents-alb-1004384271.us-east-1.elb.amazonaws.com/riai/agent/apigenagent/",
+      "url": "http://demo02-ih-agents-alb-707551159.us-east-1.elb.amazonaws.com/riai/agent/apigenagent/",
       "version": "1.0.0",
-      "documentationUrl": "http://dev01-ih-agents-alb-1004384271.us-east-1.elb.amazonaws.com/riai/agent/apigenagent/",
+      "documentationUrl": "http://demo02-ih-agents-alb-707551159.us-east-1.elb.amazonaws.com/riai/agent/apigenagent/",
       "capabilities": {
         "streaming": false,
         "pushNotifications": false,
@@ -2553,7 +2553,7 @@
       "protocol": "a2a",
       "a2a_method": "message/send",
       "http_config": {
-        "base_url": "http://dev01-ih-agents-alb-1004384271.us-east-1.elb.amazonaws.com/riai/agent/apigenagent/",
+        "base_url": "http://demo02-ih-agents-alb-707551159.us-east-1.elb.amazonaws.com/riai/agent/apigenagent/",
         "http_method": "POST",
         "headers": {
           "Content-Type": "application/json",
@@ -2649,15 +2649,15 @@
     "display_name": "BRD Analyzer Agent",
     "agent_type": "a2a",
     "provider": "universal_provider",
-    "url": "https://dev01.riai-le.accenture.com/riai/agent/brdanalyzer/",
+    "url": "http://demo02-ih-agents-alb-707551159.us-east-1.elb.amazonaws.com/riai/agent/brdanalyzer/",
     "protocol_version": "2.0",
     "agent_card": {
       "name": "BRD Analyzer Agent",
       "description": "A2A JSON-RPC agent that analyzes BRD documents and returns recommended technology stack and API recommendations for downstream generation.",
       "provider": "Reinvention AI",
-      "url": "https://dev01.riai-le.accenture.com/riai/agent/brdanalyzer/",
+      "url": "http://demo02-ih-agents-alb-707551159.us-east-1.elb.amazonaws.com/riai/agent/brdanalyzer/",
       "version": "1.0.0",
-      "documentationUrl": "https://dev01.riai-le.accenture.com/riai/agent/brdanalyzer/",
+      "documentationUrl": "http://demo02-ih-agents-alb-707551159.us-east-1.elb.amazonaws.com/riai/agent/brdanalyzer/",
       "capabilities": {
         "streaming": false,
         "pushNotifications": false,
@@ -2713,7 +2713,7 @@
       "protocol": "a2a",
       "a2a_method": "message/send",
       "http_config": {
-        "base_url": "https://dev01.riai-le.accenture.com/riai/agent/brdanalyzer/",
+        "base_url": "http://demo02-ih-agents-alb-707551159.us-east-1.elb.amazonaws.com/riai/agent/brdanalyzer/",
         "http_method": "POST",
         "headers": {
           "Content-Type": "application/json",

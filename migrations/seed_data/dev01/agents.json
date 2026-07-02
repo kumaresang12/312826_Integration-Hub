@@ -5,15 +5,15 @@
     "display_name": "Polymorphic Agent",
     "agent_type": "hyperscalar",
     "provider": "universal_provider",
-    "url": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com",
+    "url": "http://dev01-ih-agents-alb-1004384271.us-east-1.elb.amazonaws.com/riai/agent/orchestrator",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "Polymorphic Agent",
       "description": "Intelligent orchestration hub coordinating enterprise workflows, integrating specialized agents, and delivering unified AI-driven solutions across complex business processes.",
       "provider": "AWS Bedrock",
-      "url": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com",
+      "url": "http://dev01-ih-agents-alb-1004384271.us-east-1.elb.amazonaws.com/riai/agent/orchestrator",
       "version": "1.0.0",
-      "documentationUrl": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com/docs",
+      "documentationUrl": "http://dev01-ih-agents-alb-1004384271.us-east-1.elb.amazonaws.com/riai/agent/orchestrator/docs",
       "model": {
         "name": "Claude 3.5 Sonnet",
         "version": "20241022",
@@ -140,7 +140,7 @@
       "type": "universal_provider",
       "protocol": "http",
       "http_config": {
-        "base_url": "http://dev01-agent-alb-988670189.us-east-1.elb.amazonaws.com",
+        "base_url": "http://dev01-ih-agents-alb-1004384271.us-east-1.elb.amazonaws.com/riai/agent/orchestrator",
         "endpoints": {
           "execute": {
             "path": "/api/mixquery"
