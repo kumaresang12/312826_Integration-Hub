@@ -1,0 +1,72 @@
+# Multi-tenant AI/LLM agent orchestration and workflow (journey) execution platform for enterprise automation (ITSM, integration hub) Documentation — Route auth matrix
+
+Every route in the system, ordered by protection state (open routes first — they're the audit priority), then by path. Each row links back to the per-route reference page.
+
+| Auth | Method | Path | Mechanism | Source |
+|---|---|---|---|---|
+| 🔓 open | `GET` | [`/`](../api/get.md) | `—` | `spikes/HUB-002/rest-api/server.py:237` |
+| 🔓 open | `GET` | [`/`](../api/get.md) | `—` | `spikes/SHARED-001/api/main.py:37` |
+| 🔓 open | `GET` | [`/`](../api/get.md) | `—` | `src/reinvention_ai_integration_hub/routers/health.py:12` |
+| 🔓 open | `GET` | [`/`](../api/get.md) | `—` | `tests/agent_registry_app.py:92` |
+| 🔓 open | `GET` | [`/.well-known/agent-card.json`](../api/get__well_known_agent_card_json.md) | `—` | `src/reinvention_ai_integration_hub/agent_matching/a2a/discovery_service.py:325` |
+| 🔓 open | `GET` | [`/.well-known/agent.json`](../api/get__well_known_agent_json.md) | `—` | `src/reinvention_ai_integration_hub/agent_matching/a2a/discovery_service.py:296` |
+| 🔓 open | `POST` | [`/api/journey/compile`](../api/post__api_journey_compile.md) | `—` | `spikes/HUB-002/rest-api/server.py:45` |
+| 🔓 open | `POST` | [`/api/journey/run`](../api/post__api_journey_run.md) | `—` | `spikes/HUB-002/rest-api/server.py:173` |
+| 🔓 open | `GET` | [`/api/journey/status/{runId}`](../api/get__api_journey_status_runid.md) | `—` | `spikes/HUB-002/rest-api/server.py:217` |
+| 🔓 open | `GET` | [`/api/region/{region}/tenants`](../api/get__api_region_region_tenants.md) | `—` | `spikes/SHARED-001/api/main.py:141` |
+| 🔓 open | `GET` | [`/api/tenant/{tenant_id}/data`](../api/get__api_tenant_tenant_id_data.md) | `—` | `spikes/SHARED-001/api/main.py:47` |
+| 🔓 open | `GET` | [`/api/tenant/{tenant_id}/metadata`](../api/get__api_tenant_tenant_id_metadata.md) | `—` | `spikes/SHARED-001/api/main.py:115` |
+| 🔓 open | `POST` | [`/api/test/cross-region-access`](../api/post__api_test_cross_region_access.md) | `—` | `spikes/SHARED-001/api/main.py:170` |
+| 🔓 open | `POST` | [`/cache/invalidate`](../api/post__cache_invalidate.md) | `—` | `src/reinvention_ai_integration_hub/routers/chat.py:448` |
+| 🔓 open | `POST` | [`/completions`](../api/post__completions.md) | `—` | `src/reinvention_ai_integration_hub/routers/chat.py:148` |
+| 🔓 open | `POST` | [`/completions/stream`](../api/post__completions_stream.md) | `—` | `src/reinvention_ai_integration_hub/routers/chat.py:282` |
+| 🔓 open | `GET` | [`/example`](../api/get__example.md) | `—` | `src/execution_service/utils/validation.py:100` |
+| 🔓 open | `GET` | [`/example`](../api/get__example.md) | `—` | `src/reinvention_ai_integration_hub/utils/validation.py:103` |
+| 🔓 open | `GET` | [`/execution/health`](../api/get__execution_health.md) | `—` | `src/execution_service/routers/health.py:10` |
+| 🔓 open | `GET` | [`/get/{tenant_id}`](../api/get__get_tenant_id.md) | `—` | `spikes/SHARED-002/services/memory/main.py:34` |
+| 🔓 open | `GET` | [`/health`](../api/get__health.md) | `—` | `spikes/HUB-002/rest-api/server.py:231` |
+| 🔓 open | `GET` | [`/health`](../api/get__health.md) | `—` | `spikes/SHARED-002/services/hub/main.py:20` |
+| 🔓 open | `GET` | [`/health`](../api/get__health.md) | `—` | `spikes/SHARED-002/services/memory/main.py:20` |
+| 🔓 open | `GET` | [`/health`](../api/get__health.md) | `—` | `src/reinvention_ai_integration_hub/routers/health.py:28` |
+| 🔓 open | `GET` | [`/health`](../api/get__health.md) | `—` | `tests/agent_registry_app.py:118` |
+| 🔓 open | `POST` | [`/journey`](../api/post__journey.md) | `—` | `spikes/SHARED-002/services/hub/main.py:25` |
+| 🔓 open | `GET` | [`/journeys/{journey_id}/reconnect/stream`](../api/get__journeys_journey_id_reconnect_stream.md) | `—` | `src/reinvention_ai_integration_hub/routers/chat.py:415` |
+| 🔓 open | `GET` | [`/models`](../api/get__models.md) | `—` | `src/reinvention_ai_integration_hub/routers/models.py:22` |
+| 🔓 open | `POST` | [`/store`](../api/post__store.md) | `—` | `spikes/SHARED-002/services/memory/main.py:25` |
+| 🔓 open | `GET` | [`/v1/a2a/agents`](../api/get__v1_a2a_agents.md) | `—` | `src/reinvention_ai_integration_hub/agent_matching/a2a/discovery_service.py:356` |
+| 🔓 open | `GET` | [`/v1/a2a/agents/{agent_id}`](../api/get__v1_a2a_agents_agent_id.md) | `—` | `src/reinvention_ai_integration_hub/agent_matching/a2a/discovery_service.py:395` |
+| 🔓 open | `GET` | [`/v1/a2a/agents/{agent_id}/skills`](../api/get__v1_a2a_agents_agent_id_skills.md) | `—` | `src/reinvention_ai_integration_hub/agent_matching/a2a/discovery_service.py:415` |
+| 🔓 open | `POST` | [`/v1/a2a/match/skills`](../api/post__v1_a2a_match_skills.md) | `—` | `src/reinvention_ai_integration_hub/agent_matching/a2a/discovery_service.py:450` |
+| 🔓 open | `GET` | [`/v1/agents`](../api/get__v1_agents.md) | `—` | `tests/agent_registry_app.py:133` |
+| 🔓 open | `POST` | [`/v1/agents`](../api/post__v1_agents.md) | `—` | `tests/agent_registry_app.py:219` |
+| 🔓 open | `POST` | [`/v1/agents/cache/invalidate`](../api/post__v1_agents_cache_invalidate.md) | `—` | `tests/agent_registry_app.py:349` |
+| 🔓 open | `GET` | [`/v1/agents/cache/stats`](../api/get__v1_agents_cache_stats.md) | `—` | `tests/agent_registry_app.py:335` |
+| 🔓 open | `GET` | [`/v1/agents/type/framework`](../api/get__v1_agents_type_framework.md) | `—` | `tests/agent_registry_app.py:202` |
+| 🔓 open | `GET` | [`/v1/agents/type/hyperscalar`](../api/get__v1_agents_type_hyperscalar.md) | `—` | `tests/agent_registry_app.py:185` |
+| 🔓 open | `DELETE` | [`/v1/agents/{agent_id}`](../api/delete__v1_agents_agent_id.md) | `—` | `tests/agent_registry_app.py:266` |
+| 🔓 open | `GET` | [`/v1/agents/{agent_id}`](../api/get__v1_agents_agent_id.md) | `—` | `tests/agent_registry_app.py:162` |
+| 🔓 open | `PATCH` | [`/v1/agents/{agent_id}`](../api/patch__v1_agents_agent_id.md) | `—` | `tests/agent_registry_app.py:241` |
+| 🔓 open | `POST` | [`/v1/agents/{agent_id}/activate`](../api/post__v1_agents_agent_id_activate.md) | `—` | `tests/agent_registry_app.py:312` |
+| 🔓 open | `POST` | [`/v1/agents/{agent_id}/deactivate`](../api/post__v1_agents_agent_id_deactivate.md) | `—` | `tests/agent_registry_app.py:289` |
+| 🔓 open | `POST` | [`/v1/workflows/match`](../api/post__v1_workflows_match.md) | `—` | `tests/agent_registry_app.py:364` |
+| 🔓 open | `DELETE` | [`/{agent_id}`](../api/delete__agent_id.md) | `—` | `src/reinvention_ai_integration_hub/routers/agents.py:151` |
+| 🔓 open | `GET` | [`/{agent_id}`](../api/get__agent_id.md) | `—` | `src/reinvention_ai_integration_hub/routers/agents.py:37` |
+| 🔓 open | `PATCH` | [`/{agent_id}`](../api/patch__agent_id.md) | `—` | `src/reinvention_ai_integration_hub/routers/agents.py:183` |
+| 🔓 open | `GET` | [`/{chat_id}`](../api/get__chat_id.md) | `—` | `src/reinvention_ai_integration_hub/routers/evaluation.py:15` |
+| 🔓 open | `DELETE` | [`/{journey_id}`](../api/delete__journey_id.md) | `—` | `src/execution_service/routers/journeys.py:227` |
+| 🔓 open | `GET` | [`/{journey_id}`](../api/get__journey_id.md) | `—` | `src/execution_service/routers/journeys.py:100` |
+| 🔓 open | `PATCH` | [`/{journey_id}`](../api/patch__journey_id.md) | `—` | `src/execution_service/routers/journeys.py:164` |
+| 🔓 open | `GET` | [`/{journey_id}/context`](../api/get__journey_id_context.md) | `—` | `src/execution_service/routers/context.py:94` |
+| 🔓 open | `POST` | [`/{journey_id}/execute/stream`](../api/post__journey_id_execute_stream.md) | `—` | `src/execution_service/routers/execute.py:177` |
+| 🔓 open | `POST` | [`/{journey_id}/input`](../api/post__journey_id_input.md) | `—` | `src/execution_service/routers/input.py:24` |
+| 🔓 open | `GET` | [`/{journey_id}/payload`](../api/get__journey_id_payload.md) | `—` | `src/execution_service/routers/journeys.py:132` |
+| 🔓 open | `POST` | [`/{journey_id}/plan/approve`](../api/post__journey_id_plan_approve.md) | `—` | `src/execution_service/routers/planning.py:74` |
+| 🔓 open | `POST` | [`/{journey_id}/plan/attach`](../api/post__journey_id_plan_attach.md) | `—` | `src/execution_service/routers/planning.py:31` |
+| 🔓 open | `POST` | [`/{journey_id}/plan/complete`](../api/post__journey_id_plan_complete.md) | `—` | `src/execution_service/routers/planning.py:305` |
+| 🔓 open | `POST` | [`/{journey_id}/plan/indicative-context`](../api/post__journey_id_plan_indicative_context.md) | `—` | `src/execution_service/routers/planning.py:262` |
+| 🔓 open | `POST` | [`/{journey_id}/plan/reject`](../api/post__journey_id_plan_reject.md) | `—` | `src/execution_service/routers/planning.py:134` |
+| 🔓 open | `POST` | [`/{journey_id}/plan/replan`](../api/post__journey_id_plan_replan.md) | `—` | `src/execution_service/routers/planning.py:169` |
+| 🔓 open | `POST` | [`/{journey_id}/plan/thinking-state`](../api/post__journey_id_plan_thinking_state.md) | `—` | `src/execution_service/routers/planning.py:215` |
+| 🔓 open | `GET` | [`/{journey_id}/steps/{step_id}`](../api/get__journey_id_steps_step_id.md) | `—` | `src/execution_service/routers/steps.py:20` |
+| 🔓 open | `PUT` | [`/{journey_id}/steps/{step_id}/output`](../api/put__journey_id_steps_step_id_output.md) | `—` | `src/execution_service/routers/steps.py:65` |
+| 🔓 open | `GET` | [`/{journey_id}/stream`](../api/get__journey_id_stream.md) | `—` | `src/execution_service/routers/stream.py:26` |
