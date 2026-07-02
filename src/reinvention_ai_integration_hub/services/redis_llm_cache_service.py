@@ -16,6 +16,7 @@ import requests
 
 from models.chat_completion import ChatCompletionRequest, ChatCompletionResponse
 from repositories.tenant_config_repository import TenantConfigRepository
+from core.mcp_connector import litellm_headers, ensure_user
 
 _REDISVL_IMPORT_ERROR = ""
 
@@ -550,9 +551,8 @@ class LiteLLMTextVectorizer:
         self.max_input_chars = max_input_chars if (max_input_chars or 0) > 0 else None
 
     def _headers(self) -> dict[str, str]:
-        headers = {"Content-Type": "application/json"}
-        if self.api_key:
-            headers["Authorization"] = f"Bearer {self.api_key}"
+
+        headers = litellm_headers(api_key=self.api_key, feature="cache_embedding")
         return headers
 
     def _embeddings_endpoint(self) -> str:
@@ -608,7 +608,11 @@ class LiteLLMTextVectorizer:
             )
         return vectors
 
-    def _embedding_call(self, inputs: list[str]) -> list[list[float]]:
+    def _embedding_call(
+        self,
+        inputs: list[str],
+        user_id: str | None = None,
+    ) -> list[list[float]]:
         if not inputs:
             return []
         endpoint = self._embeddings_endpoint()
@@ -617,6 +621,8 @@ class LiteLLMTextVectorizer:
             prepared_inputs[0] if len(prepared_inputs) == 1 else prepared_inputs
         )
         payload = {"model": self.model, "input": payload_input}
+
+        ensure_user(payload, fallback_user_id=user_id)
         try:
             return self._post_embeddings(endpoint, payload)
         except requests.HTTPError as exc:
@@ -633,24 +639,32 @@ class LiteLLMTextVectorizer:
                 try:
                     return self._post_embeddings(
                         endpoint,
-                        {"model": self.model, "input": trimmed},
+                        {
+                            "model": self.model,
+                            "input": trimmed,
+                            "user": payload.get("user"),
+                        },
                     )
                 except requests.HTTPError:
                     pass
 
-            fallback_payload = {"model": self.model, "input": fallback_inputs}
+            fallback_payload = {
+                "model": self.model,
+                "input": fallback_inputs,
+                "user": payload.get("user"),
+            }
             return self._post_embeddings(endpoint, fallback_payload)
 
-    def embed(self, content: Any) -> list[float]:
+    def embed(self, content: Any, user_id: str | None = None) -> list[float]:
         text = content if isinstance(content, str) else str(content)
-        vectors = self._embedding_call([text])
+        vectors = self._embedding_call([text], user_id=user_id)
         if not vectors:
             raise ValueError("Empty embedding returned from LiteLLM")
         if self.dims is None:
             self.dims = len(vectors[0])
         return vectors[0]
 
-    def embed_many(self, contents: list[Any], batch_size: int = 10) -> list[list[float]]:
+    def embed_many(self, contents: list[Any], batch_size: int = 10, user_id: str | None = None) -> list[list[float]]:
         if not contents:
             return []
 
@@ -658,7 +672,7 @@ class LiteLLMTextVectorizer:
         vectors: list[list[float]] = []
         for idx in range(0, len(text_inputs), max(1, batch_size)):
             batch = text_inputs[idx : idx + max(1, batch_size)]
-            vectors.extend(self._embedding_call(batch))
+            vectors.extend(self._embedding_call(batch, user_id=user_id))
         if vectors and self.dims is None:
             self.dims = len(vectors[0])
         return vectors
@@ -680,11 +694,13 @@ class LiteLLMSemanticReranker:
         proxy_url: str,
         api_key: str,
         timeout_seconds: int,
+        user_id: str | None = None,
     ) -> None:
         self.model = model.strip()
         self.proxy_url = proxy_url.rstrip("/")
         self.api_key = api_key
         self.timeout_seconds = max(1, int(timeout_seconds))
+        self.user_id = user_id
         self._last_model_response = ""
         self._last_decision: int | None = None
 
@@ -692,9 +708,8 @@ class LiteLLMSemanticReranker:
         return self._last_model_response, self._last_decision
 
     def _headers(self) -> dict[str, str]:
-        headers = {"Content-Type": "application/json"}
-        if self.api_key:
-            headers["Authorization"] = f"Bearer {self.api_key}"
+
+        headers = litellm_headers(api_key=self.api_key, feature="cache_rerank")
         return headers
 
     def _chat_completions_endpoints(self) -> list[str]:
@@ -859,6 +874,8 @@ class LiteLLMSemanticReranker:
                 },
             ],
         }
+
+        ensure_user(payload, fallback_user_id=self.user_id)
 
         body = self._post_chat_with_fallback(payload)
         choices = body.get("choices") or []
@@ -1148,6 +1165,7 @@ class RedisLlmCacheService:
         settings: _TenantCacheSettings,
         payload_type: str,
         variant: str,
+        user_id: str | None = None,
     ) -> dict[str, Any] | None:
         if not candidates:
             return None
@@ -1217,6 +1235,7 @@ class RedisLlmCacheService:
             proxy_url=proxy_url,
             api_key=api_key,
             timeout_seconds=settings.semantic_rerank_timeout_seconds,
+            user_id=user_id,
         )
 
         try:
@@ -1464,12 +1483,13 @@ class RedisLlmCacheService:
         prompt: str,
         vectorizer: LiteLLMTextVectorizer,
         settings: _TenantCacheSettings,
+        user_id: str | None = None,
     ) -> list[dict[str, Any]]:
         index = self._get_semantic_index(tenant_id, vectorizer, settings)
         if index is None:
             return []
 
-        vector = vectorizer.embed(prompt)
+        vector = vectorizer.embed(prompt, user_id=user_id)
         filter_expression = (
             (Tag("tenant_id") == tenant_id)
             & (Tag("variant") == variant)
@@ -1686,6 +1706,7 @@ class RedisLlmCacheService:
                 prompt=prompt,
                 vectorizer=vectorizer,
                 settings=settings,
+                user_id=request.user,
             )
         except Exception as exc:
             logger.warning(
@@ -1751,6 +1772,7 @@ class RedisLlmCacheService:
             settings=settings,
             payload_type="completion",
             variant=variant,
+            user_id=request.user,
         )
         if item is None:
             return None, 0.0
@@ -1836,7 +1858,7 @@ class RedisLlmCacheService:
         try:
             ttl = ttl_seconds if ttl_seconds is not None else settings.default_ttl_seconds
             now = int(time.time())
-            vector = vectorizer.embed(prompt)
+            vector = vectorizer.embed(prompt, user_id=request.user)
             vector_bytes = _vector_to_redis_bytes(vector)
             preview_len = min(8, len(vector))
             logger.debug(
@@ -1943,6 +1965,7 @@ class RedisLlmCacheService:
                 prompt=prompt,
                 vectorizer=vectorizer,
                 settings=settings,
+                user_id=request.user,
             )
         except Exception as exc:
             logger.warning(
@@ -2008,6 +2031,7 @@ class RedisLlmCacheService:
             settings=settings,
             payload_type="stream",
             variant=variant,
+            user_id=request.user,
         )
         if item is None:
             return None, 0.0
@@ -2090,7 +2114,7 @@ class RedisLlmCacheService:
         try:
             ttl = ttl_seconds if ttl_seconds is not None else settings.default_ttl_seconds
             now = int(time.time())
-            vector = vectorizer.embed(prompt)
+            vector = vectorizer.embed(prompt, user_id=request.user)
             vector_bytes = _vector_to_redis_bytes(vector)
             preview_len = min(8, len(vector))
             logger.debug(

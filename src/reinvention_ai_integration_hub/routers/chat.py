@@ -7,6 +7,7 @@ from collections import OrderedDict
 from collections.abc import AsyncIterator
 
 from auth import TokenClaims, get_token_claims
+from core.mcp_connector import reset_litellm_user_context, set_litellm_user_context
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from fastapi.responses import StreamingResponse
 from models.chat_completion import ChatCompletionRequest, ChatCompletionResponse
@@ -145,6 +146,18 @@ async def _capture_stream_and_cache(
                 )
 
 
+async def _with_litellm_user_context(
+    stream: AsyncIterator[str],
+    user_id: str | None,
+) -> AsyncIterator[str]:
+    context_token = set_litellm_user_context(user_id)
+    try:
+        async for chunk in stream:
+            yield chunk
+    finally:
+        reset_litellm_user_context(context_token)
+
+
 @router.post("/completions", response_model=ChatCompletionResponse)
 async def chat_completions(
     request: ChatCompletionRequest,
@@ -167,6 +180,11 @@ async def chat_completions(
     x_transaction_id = validate_transaction_id(x_transaction_id)
     x_product_caller = validate_product_caller(x_product_caller)
 
+    request.user = (request.user or token_claims.user_id or "").strip() or None
+    if not request.user:
+        raise HTTPException(status_code=400, detail="request.user must be non-empty")
+
+    litellm_user_context_token = set_litellm_user_context(request.user)
     try:
         logger.info(
             f"Chat completion request - api=POST /v1/chat/completions, tenant: {tenant_id}, "
@@ -277,6 +295,8 @@ async def chat_completions(
     except Exception as e:
         logger.error(f"Error in chat completion: {e!s}", exc_info=True)
         raise HTTPException(status_code=500, detail="An internal error occurred. Please try again later.")
+    finally:
+        reset_litellm_user_context(litellm_user_context_token)
 
 
 @router.post("/completions/stream")
@@ -300,6 +320,11 @@ async def chat_completions_stream(
     x_transaction_id = validate_transaction_id(x_transaction_id)
     x_product_caller = validate_product_caller(x_product_caller)
 
+    request.user = (request.user or token_claims.user_id or "").strip() or None
+    if not request.user:
+        raise HTTPException(status_code=400, detail="request.user must be non-empty")
+
+    litellm_user_context_token = set_litellm_user_context(request.user)
     try:
         logger.info(
             f"Streaming chat request - api=POST /v1/chat/completions/stream, tenant: {tenant_id}, "
@@ -383,6 +408,7 @@ async def chat_completions_stream(
                 tenant_id,
                 cache_request,
             )
+        stream = _with_litellm_user_context(stream, request.user)
 
         stream_headers = {
             "Cache-Control": "no-cache",
@@ -410,6 +436,8 @@ async def chat_completions_stream(
     except Exception as e:
         logger.error(f"Error in streaming chat: {e!s}", exc_info=True)
         raise HTTPException(status_code=500, detail="An internal error occurred. Please try again later.")
+    finally:
+        reset_litellm_user_context(litellm_user_context_token)
 
 
 @router.get("/journeys/{journey_id}/reconnect/stream")
@@ -433,6 +461,7 @@ async def reconnect_journey_stream(
         product_caller=x_product_caller,
         subject_token=token_claims.token_str,
     )
+    stream = _with_litellm_user_context(stream, token_claims.user_id)
 
     return StreamingResponse(
         stream,

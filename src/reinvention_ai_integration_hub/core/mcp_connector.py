@@ -14,7 +14,9 @@ import logging
 import os
 import re
 import time
+import uuid
 from collections.abc import AsyncIterator
+from contextvars import ContextVar, Token
 
 import requests
 from requests.adapters import HTTPAdapter
@@ -24,6 +26,92 @@ from models.chat_completion import ChatCompletionRequest, ChatCompletionResponse
 from models.tenant_config import TenantConfig
 
 logger = logging.getLogger(__name__)
+
+_litellm_user_context: ContextVar[str | None] = ContextVar(
+    "litellm_user_context",
+    default=None,
+)
+
+
+def set_litellm_user_context(user_id: str | None) -> Token:
+    """Set request-scoped LiteLLM user attribution for nested/internal calls."""
+    normalized = (user_id or "").strip() or None
+    return _litellm_user_context.set(normalized)
+
+
+def reset_litellm_user_context(token: Token) -> None:
+    """Reset request-scoped LiteLLM user attribution."""
+    _litellm_user_context.reset(token)
+
+
+def get_litellm_user_context() -> str | None:
+    """Return request-scoped LiteLLM user attribution, if available."""
+    return _litellm_user_context.get()
+
+
+def litellm_headers(
+    *,
+    api_key: str | None,
+    feature: str,
+    transaction_id: str | None = None,
+    product_caller: str | None = None,
+) -> dict[str, str]:
+    """Build standard LiteLLM headers (auth + telemetry tags + spend metadata)."""
+    txn = (transaction_id or "").strip() or str(uuid.uuid4())
+    env = os.environ.get("APP_ENV", "local")
+    headers: dict[str, str] = {
+        "Content-Type": "application/json",
+        "x-transactionId": txn,
+        "x-litellm-tags": f"feature:{feature},env:{env}",
+        "x-litellm-spend-logs-metadata": json.dumps({"ih_correlation_id": txn}),
+    }
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    if product_caller:
+        headers["x-productCaller"] = product_caller
+    return headers
+
+
+def ensure_user(
+    payload: dict,
+    fallback_user_id: str | None = None,
+) -> None:
+    """Ensure the LiteLLM payload has a valid, non-empty end-user id.
+
+    Resolution order:
+      1. ``payload["user"]``
+      2. Explicit ``fallback_user_id`` argument
+      3. Request-scoped ContextVar set via ``set_litellm_user_context()``
+
+    Raises ``HTTPException(400)`` if none resolves. On the normal chat request
+    path this is unreachable — the router validates ``request.user`` at the
+    boundary and seeds the ContextVar. The raise is a guardrail for callers
+    that run outside the request scope (e.g. background jobs) and forget to
+    seed a user id.
+    """
+    current = payload.get("user")
+    current_user = current.strip() if isinstance(current, str) else ""
+    if current_user:
+        payload["user"] = current_user
+        return
+
+    context_user = get_litellm_user_context()
+    resolved = (fallback_user_id or context_user or "").strip()
+    if resolved:
+        payload["user"] = resolved
+        return
+
+    logger.error(
+        "[LITELLM_USER] Missing 'user' for LiteLLM call — "
+        "payload.user=%r, fallback=%r, context=%r",
+        current,
+        fallback_user_id,
+        context_user,
+    )
+    raise HTTPException(
+        status_code=400,
+        detail="LiteLLM call rejected: a non-empty end-user id is required.",
+    )
 
 # HTTP session with connection pooling and retry strategy to avoid creating
 # many short-lived TCP connections which can overwhelm upstream providers.
@@ -214,6 +302,7 @@ class MCPConnector:
         transaction_id: str | None = None,
         product_caller: str | None = None,
         include_mcp_tools: bool = True,
+        feature: str = "journey",
     ):
         """
         Initialize MCP Connector
@@ -225,6 +314,9 @@ class MCPConnector:
             include_mcp_tools: Whether to inject MCP tools into the payload.
                 Set to False for pure text-in/JSON-out calls (e.g. agent matching)
                 to avoid unnecessary token overhead and latency.
+            feature: Telemetry tag describing the reason for this LiteLLM call
+                (e.g. "journey", "ask", "intent_classify"). Sent as part of
+                ``x-litellm-tags`` for spend-log attribution.
         """
         self.tenant_config = tenant_config
         self.proxy_url = tenant_config.litellm_proxy_url.rstrip("/")
@@ -233,6 +325,7 @@ class MCPConnector:
         self.transaction_id = transaction_id
         self.product_caller = product_caller
         self.include_mcp_tools = include_mcp_tools
+        self.feature = feature
         self.timeout = int(os.getenv("MCP_CONNECTOR_TIMEOUT", "1800"))
 
         logger.info(
@@ -241,18 +334,12 @@ class MCPConnector:
         )
 
     def _get_headers(self) -> dict:
-        headers = {"Content-Type": "application/json"}
-
-        if self.api_key:
-            headers["Authorization"] = f"Bearer {self.api_key}"
-
-        if self.transaction_id:
-            headers["x-transactionId"] = self.transaction_id
-
-        if self.product_caller:
-            headers["x-productCaller"] = self.product_caller
-
-        return headers
+        return litellm_headers(
+            api_key=self.api_key,
+            feature=self.feature,
+            transaction_id=self.transaction_id,
+            product_caller=self.product_caller,
+        )
 
     # ------------------------------------------------------------------
     # Dynamic MCP tool discovery
@@ -720,6 +807,8 @@ class MCPConnector:
         if "messages" in payload:
             payload["messages"] = _sanitize_messages_for_llm(payload["messages"])
 
+        ensure_user(payload, fallback_user_id=getattr(request, "user", None))
+
         payload.pop("agentic_mode", None)
         payload.pop("journey_builder_mode", None)
         payload.pop("planning_mode", None)
@@ -847,6 +936,7 @@ class MCPConnector:
                 "thinking": payload.get("thinking"),
                 "max_tokens": payload.get("max_tokens"),
                 "stream": payload.get("stream"),
+                "user": payload.get("user"),
             }
             logger.info(
                 f"[ChatCompletion] Sending request to LiteLLM: {payload_summary}"

@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from fastapi import HTTPException
 
 from models.chat_completion import DocumentReference, ChatMessage
-
+from core.mcp_connector import ensure_user, litellm_headers
 if TYPE_CHECKING:
     from models.tenant_config import TenantConfig
 
@@ -171,6 +171,7 @@ class DocumentRetrievalService:
         self,
         messages: List[ChatMessage],
         tenant_config: Optional["TenantConfig"] = None,
+        user_id: str | None = None,
     ) -> str:
         """
         Summarize the conversation to create an intelligent search query.
@@ -219,9 +220,12 @@ class DocumentRetrievalService:
 
             # Call LiteLLM for summarization
             url = f"{litellm_url}/chat/completions"
-            headers = {"Content-Type": "application/json"}
-            if litellm_api_key:
-                headers["Authorization"] = f"Bearer {litellm_api_key}"
+            
+
+            headers = litellm_headers(
+                api_key=litellm_api_key,
+                feature="ask_summarize",
+            )
 
             payload = {
                 "model": self.summarization_model,
@@ -229,6 +233,7 @@ class DocumentRetrievalService:
                 "max_tokens": 500,  # Increased to allow for reasoning + output
                 "temperature": 0.1,  # Very low temperature for direct output
             }
+            ensure_user(payload, fallback_user_id=user_id)
 
             # Make synchronous request (run in executor for async compatibility)
             loop = asyncio.get_event_loop()
@@ -266,6 +271,7 @@ class DocumentRetrievalService:
         self,
         messages: List[ChatMessage],
         tenant_config: Optional["TenantConfig"] = None,
+        user_id: str | None = None,
         conversation_summary: str | None = None,
     ) -> str:
         """Determine whether EM retrieval is needed and generate a search query.
@@ -322,9 +328,11 @@ class DocumentRetrievalService:
         try:
             litellm_url, litellm_api_key = self._get_litellm_config(tenant_config)
             url = f"{litellm_url}/chat/completions"
-            headers = {"Content-Type": "application/json"}
-            if litellm_api_key:
-                headers["Authorization"] = f"Bearer {litellm_api_key}"
+
+            headers = litellm_headers(
+                api_key=litellm_api_key,
+                feature="ask_query_gen",
+            )
 
             payload = {
                 "model": self.summarization_model,
@@ -332,6 +340,7 @@ class DocumentRetrievalService:
                 "max_tokens": 200,
                 "temperature": 0.1,
             }
+            ensure_user(payload, fallback_user_id=user_id)
 
             loop = asyncio.get_event_loop()
             response = await loop.run_in_executor(

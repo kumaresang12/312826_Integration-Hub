@@ -1148,6 +1148,7 @@ class JourneyBuilderService:
                             await self._intent_detector.classify_ask_mode_query(
                                 request.messages, tenant_config,
                                 conversation_summary=request.conversation_summary.to_context_text() if request.conversation_summary else None,
+                                user_id=request.user,
                             )
                         )
                         if _query_type == "workflow":
@@ -1444,6 +1445,7 @@ class JourneyBuilderService:
                         execution_progress=_early_exec_progress,
                         has_active_form=_dynamic_has_form,
                         conversation_summary=request.conversation_summary.to_context_text() if request.conversation_summary else None,
+                        user_id=request.user,
                     )
                 )
 
@@ -1490,6 +1492,7 @@ class JourneyBuilderService:
                             has_execution_data=False,
                             has_active_form=True,
                             conversation_summary=request.conversation_summary.to_context_text() if request.conversation_summary else None,
+                            user_id=request.user,
                         )
                     )
                     if _form_routing and _form_routing.intent == "neither":
@@ -1655,6 +1658,7 @@ class JourneyBuilderService:
                     product_caller=product_caller,
                     tenant_config=tenant_config,
                     trace_id=trace_id,
+                    user_id=request.user,
                     conversation_summary=request.conversation_summary.to_context_text() if request.conversation_summary else None,
                 )
 
@@ -1797,6 +1801,7 @@ class JourneyBuilderService:
                             user_prompt=_latest_user_msg,
                             base_skill=_ask_skill_name,
                             tenant_config=tenant_config,
+                            user_id=request.user,
                         )
                         if _chosen_subskill:
                             for _sys_msg in request.messages:
@@ -4501,6 +4506,7 @@ class JourneyBuilderService:
                         _last_user_text,
                         tenant_config=tenant_config,
                         messages=request.messages,
+                        user_id=request.user,
                     )
 
                 # When a new journey is detected, clear stale workflow
@@ -4660,6 +4666,7 @@ class JourneyBuilderService:
                                 goal,
                                 tenant_config=tenant_config,
                                 messages=request.messages,
+                                user_id=request.user,
                             )
                         ):
                             # User started a new journey while a previous plan
@@ -5022,7 +5029,9 @@ class JourneyBuilderService:
                 ):
                     _journey_subtype = (
                         await self._intent_detector.classify_journey_subtype(
-                            request.messages, tenant_config
+                            request.messages,
+                            tenant_config,
+                            user_id=request.user,
                         )
                     )
                     _skip_retrieval_forward_eng = _journey_subtype == "forward_eng"

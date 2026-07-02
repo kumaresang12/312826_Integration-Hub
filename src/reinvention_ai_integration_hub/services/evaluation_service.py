@@ -19,7 +19,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 import requests
-
+from core.mcp_connector import ensure_user, litellm_headers
 from models.evaluation import (
     AccuracyResult,
     EvaluationPhase,
@@ -73,12 +73,15 @@ class EvaluationService:
         litellm_api_key: str,
         max_tokens: int = 512,
         temperature: float = 0.0,
+        user_id: str | None = None,
     ) -> str:
         """Synchronous LiteLLM call — run via run_in_executor for async compatibility."""
         url = f"{litellm_url}/chat/completions"
-        headers = {"Content-Type": "application/json"}
-        if litellm_api_key:
-            headers["Authorization"] = f"Bearer {litellm_api_key}"
+
+        headers = litellm_headers(
+            api_key=litellm_api_key,
+            feature="evaluation",
+        )
 
         payload = {
             "model": model,
@@ -86,6 +89,7 @@ class EvaluationService:
             "max_tokens": max_tokens,
             "temperature": temperature,
         }
+        ensure_user(payload, fallback_user_id=user_id)
 
         resp = requests.post(url, json=payload, headers=headers, timeout=60)
         resp.raise_for_status()
@@ -103,12 +107,13 @@ class EvaluationService:
         litellm_url: str,
         litellm_api_key: str,
         max_tokens: int = 512,
+        user_id: str | None = None,
     ) -> str:
         loop = asyncio.get_event_loop()
         return await loop.run_in_executor(
             None,
             lambda: self._call_llm_sync(
-                messages, model, litellm_url, litellm_api_key, max_tokens
+                messages, model, litellm_url, litellm_api_key, max_tokens, user_id=user_id
             ),
         )
 
@@ -160,6 +165,7 @@ class EvaluationService:
         model: str,
         litellm_url: str,
         litellm_api_key: str,
+        user_id: str | None = None,
     ) -> str:
         """
         Call the model with ONLY the user messages and a minimal system prompt
@@ -178,7 +184,7 @@ class EvaluationService:
         ]
         logger.info("[EVAL] Running bare journey call (no system prompt)")
         return await self._call_llm(
-            messages, model, litellm_url, litellm_api_key, max_tokens=2048
+            messages, model, litellm_url, litellm_api_key, max_tokens=2048, user_id=user_id
         )
 
     async def _score_faithfulness(
@@ -189,6 +195,7 @@ class EvaluationService:
         model: str,
         litellm_url: str,
         litellm_api_key: str,
+        user_id: str | None = None,
     ) -> FaithfulnessResult:
         prompt = FAITHFULNESS_JUDGE_PROMPT.format(
             user_intent=user_intent[:3000],
@@ -197,7 +204,7 @@ class EvaluationService:
         )
         messages = [{"role": "user", "content": prompt}]
         raw = await self._call_llm(
-            messages, model, litellm_url, litellm_api_key, max_tokens=768
+            messages, model, litellm_url, litellm_api_key, max_tokens=768, user_id=user_id
         )
 
         try:
@@ -214,7 +221,7 @@ class EvaluationService:
                 ),
             })
             raw = await self._call_llm(
-                messages, model, litellm_url, litellm_api_key, max_tokens=768
+                messages, model, litellm_url, litellm_api_key, max_tokens=768, user_id=user_id
             )
             parsed = self._extract_json(raw)  # raises if still broken
 
@@ -234,6 +241,7 @@ class EvaluationService:
         model: str,
         litellm_url: str,
         litellm_api_key: str,
+        user_id: str | None = None,
     ) -> AccuracyResult:
         prompt = ACCURACY_JUDGE_PROMPT.format(
             user_intent=user_intent[:3000],
@@ -241,7 +249,7 @@ class EvaluationService:
         )
         messages = [{"role": "user", "content": prompt}]
         raw = await self._call_llm(
-            messages, model, litellm_url, litellm_api_key, max_tokens=768
+            messages, model, litellm_url, litellm_api_key, max_tokens=768, user_id=user_id
         )
 
         try:
@@ -258,7 +266,7 @@ class EvaluationService:
                 ),
             })
             raw = await self._call_llm(
-                messages, model, litellm_url, litellm_api_key, max_tokens=768
+                messages, model, litellm_url, litellm_api_key, max_tokens=768, user_id=user_id
             )
             parsed = self._extract_json(raw)  # raises if still broken
 
@@ -279,6 +287,7 @@ class EvaluationService:
         with_context_output: str,
         model: str,
         tenant_config: "TenantConfig | None" = None,
+        user_id: str | None = None,
     ) -> None:
         """
         Run the full evaluation pipeline in the background.
@@ -308,19 +317,19 @@ class EvaluationService:
 
             # Step 1: bare run (needed for faithfulness comparison)
             bare_output = await self._run_bare_journey(
-                raw_user_messages, model, litellm_url, litellm_api_key
+                raw_user_messages, model, litellm_url, litellm_api_key, user_id=user_id
             )
             logger.info("[EVAL] Bare run complete (%d chars)", len(bare_output))
 
             # Step 2: faithfulness + accuracy in parallel
             faithfulness_task = asyncio.create_task(
                 self._score_faithfulness(
-                    user_intent, with_context_output, bare_output, model, litellm_url, litellm_api_key
+                    user_intent, with_context_output, bare_output, model, litellm_url, litellm_api_key, user_id=user_id
                 )
             )
             accuracy_task = asyncio.create_task(
                 self._score_accuracy(
-                    user_intent, with_context_output, model, litellm_url, litellm_api_key
+                    user_intent, with_context_output, model, litellm_url, litellm_api_key, user_id=user_id
                 )
             )
             gathered = await asyncio.gather(

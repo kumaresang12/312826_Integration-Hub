@@ -19,6 +19,7 @@ from helpers.event_builder import EventBuilder, EventMapper
 from helpers.journey_context_tracker import JourneyContextTracker
 from helpers.metadata_builder import MetadataBuilder
 from utils.control_team_event_emitter import emit_control_team_event, get_event_trace_id
+from core.mcp_connector import ensure_user, litellm_headers
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +50,7 @@ async def summarize_thinking(
     litellm_base_url: str,
     api_key: str = "",
     model: str | None = None,
+    user_id: str | None = None,
 ) -> str:
     """Make a lightweight LLM call to summarize raw thinking into a user-friendly paragraph.
 
@@ -92,9 +94,9 @@ async def summarize_thinking(
         "temperature": 0.2,
         "stream": False,
     }
-    headers: dict[str, str] = {"Content-Type": "application/json"}
-    if api_key:
-        headers["Authorization"] = f"Bearer {api_key}"
+
+    headers = litellm_headers(api_key=api_key, feature="thinking_summary")
+    ensure_user(payload, fallback_user_id=user_id)
 
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
@@ -128,6 +130,7 @@ class StreamContext:
     product_caller: str | None = None
     model: str = ""
     chat_id: str | None = None
+    user_id: str | None = None
     session_id: str = field(default_factory=lambda: str(uuid.uuid4()))
     start_time: float = field(default_factory=time.time)
     chunk_index: int = 0
@@ -187,6 +190,7 @@ class StreamResponseBuilder:
         product_caller: str | None = None,
         model: str = "",
         chat_id: str | None = None,
+        user_id: str | None = None,
         custom_metadata: dict[str, Any] | None = None,
         response_format: ResponseFormat = ResponseFormat.CONTENT_ONLY,
         enable_journey_context_tracking: bool = True,
@@ -201,6 +205,7 @@ class StreamResponseBuilder:
             product_caller: Product caller identifier
             model: Model name being used
             chat_id: Chat ID from client for tracking
+            user_id: User identifier for downstream LiteLLM attribution
             custom_metadata: Additional custom metadata to include
             response_format: How to format the response for client
             enable_journey_context_tracking: Enable journey building context events
@@ -218,6 +223,7 @@ class StreamResponseBuilder:
             product_caller=product_caller,
             model=model,
             chat_id=chat_id,
+            user_id=user_id,
             custom_metadata=effective_custom_metadata,
             thinking_display_mode=os.getenv("IH_EXTENDED_THINKING_DISPLAY", "raw")
             .strip()
@@ -963,6 +969,7 @@ class StreamResponseBuilder:
         raw_stream: AsyncIterator[str],
         litellm_base_url: str = "",
         litellm_api_key: str = "",
+        user_id: str | None = None,
     ) -> AsyncIterator[str]:
         """
         Wrap a raw SSE stream and inject journey building context events
@@ -1029,6 +1036,7 @@ class StreamResponseBuilder:
                                 _pending,
                                 litellm_base_url=litellm_base_url,
                                 api_key=litellm_api_key,
+                                user_id=user_id or self.context.user_id,
                             )
                             yield self.format_sse_event(
                                 {
@@ -1077,6 +1085,7 @@ class StreamResponseBuilder:
                     _pending_final,
                     litellm_base_url=litellm_base_url,
                     api_key=litellm_api_key,
+                    user_id=user_id or self.context.user_id,
                 )
                 yield self.format_sse_event(
                     {

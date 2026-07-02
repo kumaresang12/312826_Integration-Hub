@@ -46,6 +46,7 @@ from reinvention_ai_integration_hub.helpers.claude_skill_loader import (
     ClaudeSkillLoader,
     parse_front_matter,
 )
+from core.mcp_connector import ensure_user, litellm_headers
 
 logger = logging.getLogger(__name__)
 
@@ -113,6 +114,7 @@ class SubskillClassifier:
         user_prompt: str,
         base_skill: Optional[str] = None,
         tenant_config: Optional[Any] = None,
+        user_id: str | None = None,
     ) -> Optional[str]:
         """Return the chosen subskill name, or ``None`` if no subskill applies.
 
@@ -156,7 +158,7 @@ class SubskillClassifier:
 
         # LLM classifier
         chosen = await self._classify_via_llm(
-            user_prompt, candidates, tenant_config
+            user_prompt, candidates, tenant_config, user_id=user_id
         )
         if chosen is None:
             logger.info(
@@ -421,6 +423,7 @@ class SubskillClassifier:
         user_prompt: str,
         candidates: list[dict[str, Any]],
         tenant_config: Optional[Any],
+        user_id: str | None = None,
     ) -> Optional[str]:
         """Call the LLM classifier with a strict-JSON contract.
 
@@ -461,15 +464,17 @@ class SubskillClassifier:
             )
             return None
 
-        headers = {"Content-Type": "application/json"}
-        if litellm_api_key:
-            headers["Authorization"] = f"Bearer {litellm_api_key}"
+        headers = litellm_headers(
+            api_key=litellm_api_key,
+            feature="subskill_classify",
+        )
         payload = {
             "model": model,
             "messages": [{"role": "user", "content": prompt}],
             "max_tokens": 120,
             "temperature": 0.0,
         }
+        ensure_user(payload, fallback_user_id=user_id)
         url = f"{litellm_url.rstrip('/')}/chat/completions"
 
         try:

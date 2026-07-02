@@ -14,6 +14,7 @@ import os
 import uuid
 from datetime import datetime
 from typing import Any
+from core.mcp_connector import ensure_user, litellm_headers
 
 import httpx
 
@@ -175,10 +176,8 @@ class MCPExecutor:
         )
 
         payload = {"server_id": server_id, "name": tool_name, "arguments": arguments}
-        headers = {
-            "Authorization": f"Bearer {self.api_key}",
-            "Content-Type": "application/json",
-        }
+        ensure_user(payload)
+        headers = litellm_headers(api_key=self.api_key, feature="mcp_tool_exec")
 
         last_error: Exception | None = None
         for attempt in range(1, max_retries + 1):

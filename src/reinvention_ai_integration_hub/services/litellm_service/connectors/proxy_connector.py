@@ -7,6 +7,7 @@ import requests
 import logging
 from typing import Optional, Dict, Any, List
 import json
+from core.mcp_connector import litellm_headers, ensure_user
 
 logger = logging.getLogger(__name__)
 
@@ -36,15 +37,11 @@ class ProxyConnector:
         self.api_key = api_key
         self.timeout = timeout
         self.config = kwargs
-        self.headers = self._build_headers()
         logger.info(f"ProxyConnector initialized with URL: {self.proxy_url}")
 
     def _build_headers(self) -> Dict[str, str]:
         """Build request headers"""
-        headers = {"Content-Type": "application/json"}
-        if self.api_key:
-            headers["Authorization"] = f"Bearer {self.api_key}"
-        return headers
+        return litellm_headers(api_key=self.api_key, feature="proxy")
 
     def complete(
         self,
@@ -52,6 +49,7 @@ class ProxyConnector:
         messages: List[Dict[str, str]],
         temperature: float = 0.7,
         max_tokens: Optional[int] = None,
+        user_id: Optional[str] = None,
         **kwargs,
     ) -> Dict[str, Any]:
         """
@@ -82,9 +80,11 @@ class ProxyConnector:
             # Add any additional parameters
             payload.update(kwargs)
 
+            ensure_user(payload, fallback_user_id=user_id)
+
             response = requests.post(
                 f"{self.proxy_url}/chat/completions",
-                headers=self.headers,
+                headers=self._build_headers(),
                 json=payload,
                 timeout=self.timeout,
             )
@@ -116,6 +116,7 @@ class ProxyConnector:
         messages: List[Dict[str, str]],
         temperature: float = 0.7,
         max_tokens: Optional[int] = None,
+        user_id: Optional[str] = None,
         **kwargs,
     ):
         """
@@ -146,9 +147,11 @@ class ProxyConnector:
 
             payload.update(kwargs)
 
+            ensure_user(payload, fallback_user_id=user_id)
+
             response = requests.post(
                 f"{self.proxy_url}/chat/completions",
-                headers=self.headers,
+                headers=self._build_headers(),
                 json=payload,
                 timeout=self.timeout,
                 stream=True,
@@ -187,7 +190,9 @@ class ProxyConnector:
         """
         try:
             response = requests.get(
-                f"{self.proxy_url}/models", headers=self.headers, timeout=self.timeout
+                f"{self.proxy_url}/models",
+                headers=self._build_headers(),
+                timeout=self.timeout,
             )
             response.raise_for_status()
             data = response.json()

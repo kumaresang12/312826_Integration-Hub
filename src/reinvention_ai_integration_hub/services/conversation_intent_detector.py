@@ -299,7 +299,8 @@ class ConversationIntentDetector:
 
         try:
             parsed = await self._llm_classify(
-                request.messages, system_prompt, tenant_config, valid
+                request.messages, system_prompt, tenant_config, valid,
+                user_id=request.user,
             )
             if parsed:
                 intent = parsed["intent"]
@@ -457,7 +458,8 @@ class ConversationIntentDetector:
 
         try:
             parsed = await self._llm_classify(
-                request.messages, system_prompt, tenant_config, valid
+                request.messages, system_prompt, tenant_config, valid,
+                user_id=request.user,
             )
             if parsed:
                 intent = parsed["intent"]
@@ -478,6 +480,7 @@ class ConversationIntentDetector:
         tenant_config,
         valid_intents: set[str],
         conversation_summary: str | None = None,
+        user_id: str | None = None,
     ) -> dict | None:
         """Send a classification request to the LLM and parse the JSON response.
 
@@ -502,10 +505,12 @@ class ConversationIntentDetector:
             temperature=0.0,
             max_tokens=100,
             stream=False,
+            user=user_id,
         )
         _connector = MCPConnector(
             tenant_config=tenant_config,
             include_mcp_tools=False,
+            feature="intent_classify",
         )
         _resp = await _connector.chat_completion(_classifier_req)
         if not (_resp and _resp.choices):
@@ -531,6 +536,7 @@ class ConversationIntentDetector:
         messages: list[ChatMessage],
         tenant_config=None,
         conversation_summary: str | None = None,
+        user_id: str | None = None,
     ) -> str:
         """Classify an ask-mode query as 'workflow' or 'general'.
 
@@ -593,6 +599,7 @@ class ConversationIntentDetector:
             parsed = await self._llm_classify(
                 messages, system_prompt, tenant_config, valid,
                 conversation_summary=conversation_summary,
+                user_id=user_id,
             )
             if parsed:
                 intent = parsed["intent"]
@@ -645,7 +652,8 @@ class ConversationIntentDetector:
 
         try:
             parsed = await self._llm_classify(
-                request.messages, system_prompt, tenant_config, valid
+                request.messages, system_prompt, tenant_config, valid,
+                user_id=request.user,
             )
             if parsed:
                 intent = parsed["intent"]
@@ -697,7 +705,8 @@ class ConversationIntentDetector:
 
         try:
             parsed = await self._llm_classify(
-                request.messages, system_prompt, tenant_config, valid
+                request.messages, system_prompt, tenant_config, valid,
+                user_id=request.user,
             )
             if parsed:
                 intent = parsed["intent"]
@@ -715,7 +724,10 @@ class ConversationIntentDetector:
 
     @staticmethod
     async def is_new_journey_goal(
-        text: str, tenant_config=None, messages: list[ChatMessage] | None = None
+        text: str,
+        tenant_config=None,
+        messages: list[ChatMessage] | None = None,
+        user_id: str | None = None,
     ) -> bool:
         """Return True if the message describes a new journey/goal.
 
@@ -751,6 +763,7 @@ class ConversationIntentDetector:
             _connector = MCPConnector(
                 tenant_config=tenant_config,
                 include_mcp_tools=False,
+                feature="new_journey_classify",
             )
             context_block = _build_context_block(context_msgs)
             _classifier_req = ChatCompletionRequest(
@@ -770,6 +783,7 @@ class ConversationIntentDetector:
                 temperature=0.0,
                 max_tokens=30,
                 stream=False,
+                user=user_id,
             )
             _resp = await _connector.chat_completion(_classifier_req)
             if _resp and _resp.choices:
@@ -876,7 +890,8 @@ class ConversationIntentDetector:
 
         try:
             parsed = await self._llm_classify(
-                request.messages, system_prompt, tenant_config, valid
+                request.messages, system_prompt, tenant_config, valid,
+                user_id=request.user,
             )
             if parsed:
                 intent = parsed["intent"]
@@ -923,6 +938,7 @@ class ConversationIntentDetector:
         execution_progress: str | None = None,
         has_active_form: bool = False,
         conversation_summary: str | None = None,
+        user_id: str | None = None,
     ) -> UnifiedRoutingResult:
         """Single LLM call for unified intent classification.
 
@@ -995,6 +1011,7 @@ class ConversationIntentDetector:
             parsed = await self._llm_classify(
                 messages, system_prompt, tenant_config, valid_intents,
                 conversation_summary=conversation_summary,
+                user_id=user_id,
             )
             if parsed:
                 intent = parsed.get("intent", "neither")
@@ -1358,6 +1375,7 @@ class ConversationIntentDetector:
         self,
         messages: list[ChatMessage],
         tenant_config: "TenantConfig",
+        user_id: str | None = None,
     ) -> str:
         """Classify the journey subtype for EM retrieval skip decisions.
 
@@ -1387,10 +1405,12 @@ class ConversationIntentDetector:
                 temperature=0.0,
                 max_tokens=50,
                 stream=False,
+                user=user_id,
             )
             _connector = MCPConnector(
                 tenant_config=tenant_config,
                 include_mcp_tools=False,
+                feature="intent_classify",
             )
             _resp = await _connector.chat_completion(_classifier_req)
             if not (_resp and _resp.choices):

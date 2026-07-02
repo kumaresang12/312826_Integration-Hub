@@ -43,6 +43,7 @@ from models.context_builder import (
 )
 
 from models.planning import WorkflowState
+from core.mcp_connector import ensure_user, litellm_headers
 
 if TYPE_CHECKING:
     from models.chat_completion import ChatMessage
@@ -380,6 +381,7 @@ class ContextBuilderService:
         tenant_config: Optional[TenantConfig] = None,
         transaction_id: str | None = None,
         product_caller: str | None = None,
+        user_id: str | None = None,
         conversation_summary: str | None = None,
     ) -> str:
         """Retrieve and format journey context from Enterprise Memory.
@@ -394,6 +396,7 @@ class ContextBuilderService:
             tenant_config=tenant_config,
             transaction_id=transaction_id,
             product_caller=product_caller,
+            user_id=user_id,
             conversation_summary=conversation_summary,
         )
         return result.formatted_context
@@ -407,6 +410,7 @@ class ContextBuilderService:
         tenant_config: Optional[TenantConfig] = None,
         transaction_id: str | None = None,
         product_caller: str | None = None,
+        user_id: str | None = None,
         trace_id: str | None = None,
         conversation_summary: str | None = None,
     ) -> ContextBuildResult:
@@ -432,14 +436,14 @@ class ContextBuilderService:
         if _has_method1_sources:
             # Both queries are independent — run them concurrently.
             _queries = await asyncio.gather(
-                self._resolve_search_query(messages, tenant_config, conversation_summary=conversation_summary),
-                self._resolve_search_query(messages, tenant_config, for_method1=True, conversation_summary=conversation_summary),
+                self._resolve_search_query(messages, tenant_config, user_id=user_id, conversation_summary=conversation_summary),
+                self._resolve_search_query(messages, tenant_config, for_method1=True, user_id=user_id, conversation_summary=conversation_summary),
             )
             search_query, method1_query = _queries
             if not method1_query:
                 method1_query = search_query
         else:
-            search_query = await self._resolve_search_query(messages, tenant_config, conversation_summary=conversation_summary)
+            search_query = await self._resolve_search_query(messages, tenant_config, user_id=user_id, conversation_summary=conversation_summary)
             method1_query = search_query
 
         if not search_query:
@@ -548,7 +552,7 @@ class ContextBuilderService:
             return ContextBuildResult()
 
         formatted, _condensed = await self._format_context(
-            results, tenant_config, phase=phase, messages=messages
+            results, tenant_config, phase=phase, messages=messages, user_id=user_id
         )
         logger.info(
             "[CONTEXT_BUILDER] Context ready — %d source(s), %d chars",
@@ -595,6 +599,7 @@ class ContextBuilderService:
         tenant_config: Optional["TenantConfig"] = None,
         exclude_sources: list[str] | None = None,
         trace_id: str | None = None,
+        user_id: str | None = None,
         conversation_summary: str | None = None,
     ) -> AskModeResult:
         """Retrieve context from ask-mode sources for simple Q&A.
@@ -658,6 +663,7 @@ class ContextBuilderService:
             _doc_svc = DocumentRetrievalService(tenant_config=tenant_config)
             search_query = await _doc_svc.resolve_ask_mode_query(
                 _conv_turns, tenant_config,
+                user_id=user_id,
                 conversation_summary=conversation_summary,
             )
             search_query = (search_query or "").strip()
@@ -1182,6 +1188,7 @@ class ContextBuilderService:
         messages: list[ChatMessage],
         tenant_config: Optional["TenantConfig"] = None,
         for_method1: bool = False,
+        user_id: str | None = None,
         conversation_summary: str | None = None,
     ) -> str:
         """Build a clean EM search query by summarising the full conversation.
@@ -1331,7 +1338,7 @@ class ContextBuilderService:
                 f"Conversation:\n{conversation_text}"
             )
 
-        result = await self._call_llm_for_synthesis(prompt, tenant_config)
+        result = await self._call_llm_for_synthesis(prompt, tenant_config, user_id=user_id)
         result = (result or "").strip()
         # Reject meta-statements the LLM returns when it can't find intent
         _rejection_phrases = (
@@ -1943,6 +1950,7 @@ class ContextBuilderService:
         subject_token: str | None = None,
         transaction_id: str | None = None,
         product_caller: str | None = None,
+        user_id: str | None = None,
         trace_id: str | None = None,
     ) -> str:
         """Retrieve project document context from Enterprise Memory using ingestion IDs.
@@ -1997,7 +2005,7 @@ class ContextBuilderService:
         search_query = (
             project_context.project_description
             or project_context.project_name
-            or await self._resolve_search_query(messages)
+            or await self._resolve_search_query(messages, user_id=user_id)
         )
         # Safety net: EM API rejects empty queries. Since we have ingestion_ids,
         # use a generic extraction query as last resort.
@@ -2545,18 +2553,19 @@ class ContextBuilderService:
         self,
         prompt: str,
         tenant_config: "TenantConfig",
+        user_id: str | None = None,
     ) -> str:
         """Make a simple LLM call for phase synthesis."""
         try:
             url = f"{tenant_config.litellm_proxy_url}/chat/completions"
 
             # Use tenant's LiteLLM API key (same as mcp_connector)
-            headers = {
-                "Content-Type": "application/json",
-            }
             api_key = tenant_config.litellm_api_key
+            headers = litellm_headers(
+                api_key=api_key,
+                feature="context_synthesis",
+            )
             if api_key:
-                headers["Authorization"] = f"Bearer {api_key}"
                 logger.debug(
                     "[SYNTHESIS] Using API key: %s...",
                     api_key[:8] if len(api_key) > 8 else "***",
@@ -2573,6 +2582,7 @@ class ContextBuilderService:
                 "temperature": 0.3,  # Lower temp for consistent output
                 "max_tokens": 2000,
             }
+            ensure_user(payload, fallback_user_id=user_id)
 
             logger.debug("[SYNTHESIS] Calling %s with model %s", url, payload["model"])
 
@@ -2604,6 +2614,7 @@ class ContextBuilderService:
         tenant_config: "TenantConfig",
         chat_context_text: str | None = None,
         user_goal: str | None = None,
+        user_id: str | None = None,
     ) -> list[dict]:
         """Use LLM to intelligently condense one phase's steps.
 
@@ -2713,7 +2724,7 @@ Return ONLY a JSON array, no other text:
   {{"stepName": "Step Name Here", "description": "Two sentence description."}},
   ...
 ]"""
-        response = await self._call_llm_for_synthesis(prompt, tenant_config)
+        response = await self._call_llm_for_synthesis(prompt, tenant_config, user_id=user_id)
 
         if not response:
             # Fallback: return first N steps if LLM fails
@@ -2807,6 +2818,7 @@ Return ONLY a JSON array, no other text:
         selected_sa: str,
         tenant_config: "TenantConfig",
         messages: list | None = None,
+        user_id: str | None = None,
     ) -> list[dict]:
         """Synthesize full journey by processing each phase → methodGroup (subphase) with LLM.
 
@@ -3002,6 +3014,7 @@ Return ONLY a JSON array, no other text:
                     tenant_config,
                     chat_context_text=_chat_doc_text or None,
                     user_goal=_user_goal or None,
+                    user_id=user_id,
                 )
                 for i in llm_indices
             ]
@@ -3247,6 +3260,7 @@ Return ONLY a JSON array, no other text:
         tenant_config: "TenantConfig" = None,
         phase: JourneyPhase | None = None,
         messages: list | None = None,
+        user_id: str | None = None,
     ) -> tuple[str, list[dict]]:
         """Format retrieved chunks into a context block for LLM injection.
 
@@ -3289,6 +3303,7 @@ Return ONLY a JSON array, no other text:
                         result.selected_sa or "Standard Approach",
                         tenant_config,
                         messages=messages,
+                        user_id=user_id,
                     )
                 else:
                     # Fallback: simple extraction without LLM
