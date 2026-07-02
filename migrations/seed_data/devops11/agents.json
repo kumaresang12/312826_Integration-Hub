@@ -1401,15 +1401,15 @@
     "display_name": "UI/UX Specialist",
     "agent_type": "framework",
     "provider": "aws_bedrock",
-    "url": "http://devops11-ih-agents.riai-le.accenture.com/riai/agent/ui-developer",
+    "url": "https://devops11-ih-agents.riai-le.accenture.com/riai/agent/ui-developer",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "UI/UX Specialist",
       "description": "Principal Experience Designer specializing in modern UI component design, data visualization excellence, responsive layouts, and user-centric interface creation.",
       "provider": "AWS Bedrock",
-      "url": "http://devops11-ih-agents.riai-le.accenture.com/riai/agent/ui-developer",
+      "url": "https://devops11-ih-agents.riai-le.accenture.com/riai/agent/ui-developer",
       "version": "1.0.0",
-      "documentationUrl": "http://devops11-ih-agents.riai-le.accenture.com/riai/agent/ui-developer/docs",
+      "documentationUrl": "https://devops11-ih-agents.riai-le.accenture.com/riai/agent/ui-developer/docs",
       "model": {
         "name": "Claude 3.5 Sonnet",
         "version": "20241022",
@@ -1541,7 +1541,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "http://devops11-ih-agents.riai-le.accenture.com/riai/agent/ui-developer",
+        "base_url": "https://devops11-ih-agents.riai-le.accenture.com/riai/agent/ui-developer",
         "endpoints": {
           "execute": {
             "path": "/api/query"
