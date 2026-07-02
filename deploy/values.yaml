@@ -9,6 +9,7 @@ values:
 
   # ── From SSM Parameter Store ──────────────────────────────────────
   ENVIRONMENT_URL:          "ssm:///${ENVIRONMENT}/riai/environment/base_url"
+  APP_ENV:                  "ssm:///${ENVIRONMENT}/riai/environment/name"
 
   KEYCLOAK_URL:             "ssm:///${ENVIRONMENT}/riai/integration_hub/keycloak/url"
   KEYCLOAK_REALM:           "ssm:///${ENVIRONMENT}/riai/integration_hub/keycloak/realm"
@@ -34,6 +35,10 @@ values:
   KEYCLOAK_TOKEN_AUDIENCE:  "ssm:///${ENVIRONMENT}/riai/integration_hub/keycloak/backend_client_id"
   TOKEN_EXCHANGE_AUDIENCES: "ssm:///${ENVIRONMENT}/riai/enterprise_memory/keycloak/backend_client_id"
   KEYCLOAK_CLIENT_SECRET:   "ssm:///${ENVIRONMENT}/riai/canvas/keycloak/backend_client_secret"
+
+  LITELLM_PROXY_URL: "ssm:///${ENVIRONMENT}/riai/litellm/url"
+  LITELLM_API_KEY:   "ssm:///${ENVIRONMENT}/riai/litellm/master_key"
+  REDIS_URL:         "ssm:///${ENVIRONMENT}/riai/redis/url"
 
 # Optional: suggested values for local development
 localDefaults:
