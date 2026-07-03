@@ -1,0 +1,2694 @@
+{
+  "info": {
+    "name": "Multi-tenant AI agent orchestration and workflow execution (chat completions, MCP tool invocation, agent-to-agent protocol, durable Temporal journeys with human-in-the-loop) Documentation \u2014 API Reference",
+    "_postman_id": "8be9b3d2-df19-dd90-e5f2-d485aa9c00fa",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Postman 2.1 collection auto-generated from 66 endpoint(s). Set the `baseUrl` and (optionally) `authToken` variables before running. Companion to `openapi.yaml` in this directory \u2014 same source artifact, two formats."
+  },
+  "item": [
+    {
+      "name": ".well-known",
+      "item": [
+        {
+          "name": "LiteLLM-compatible A2A discovery endpoint.",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/.well-known/agent-card.json",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                ".well-known",
+                "agent-card.json"
+              ],
+              "query": [
+                {
+                  "key": "agentId",
+                  "value": "Query(..."
+                }
+              ]
+            },
+            "description": "This endpoint follows the LiteLLM A2A Gateway specification for agent discovery.\n    It returns the same Agent Card format as the standard A2A endpoint.\n    \n    Reference: https://docs.litellm.ai/docs/a2a_gateway\n    \n    Usage: GET /.well-known/agent-card.json?agentId=aws-bedrock-001",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "A2A standard discovery endpoint.",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/.well-known/agent.json",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                ".well-known",
+                "agent.json"
+              ],
+              "query": [
+                {
+                  "key": "agentId",
+                  "value": "Query(..."
+                }
+              ]
+            },
+            "description": "Returns the Agent Card for the specified agent, following the A2A Protocol\n    specification for agent discovery.\n    \n    Usage: GET /.well-known/agent.json?agentId=aws-bedrock-001",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "api",
+      "item": [
+        {
+          "name": "Compile and validate a journey definition.",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/journey/compile",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "journey",
+                "compile"
+              ]
+            },
+            "description": "Equivalent to MCP tool: journey.compile\n    \n    Returns a journeyId that can be used with /api/journey/run",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"\",\n  \"description\": \"\",\n  \"steps\": [\n    {\n      \"id\": \"\",\n      \"name\": \"\",\n      \"kind\": \"\",\n      \"tool\": \"\",\n      \"params\": \"\",\n      \"next\": \"\",\n      \"on_error\": \"\",\n      \"conditions\": {\n        \"on_success\": \"\",\n        \"on_failure\": \"\",\n        \"switch\": \"\"\n      },\n      \"loop\": {\n        \"mode\": \"\",\n        \"condition\": \"\",\n        \"collection\": \"\",\n        \"maxIterations\": 0\n      },\n      \"human\": {\n        \"role\": \"\",\n        \"approvalType\": \"\",\n        \"timeout\": \"\",\n        \"fallback\": \"\",\n        \"formSchema\": \"\"\n      }\n    }\n  ],\n  \"metadata\": \"\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Execute a journey. Starts execution in background and returns immediately.",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/journey/run",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "journey",
+                "run"
+              ]
+            },
+            "description": "Equivalent to MCP tool: journey.run\n    \n    Use /api/journey/status/{runId} to check progress.",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get the current status of a journey run.",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/journey/status/:runId",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "journey",
+                "status",
+                ":runId"
+              ],
+              "variable": [
+                {
+                  "key": "runId",
+                  "value": "string"
+                }
+              ]
+            },
+            "description": "Equivalent to MCP tool: journey.status\n    \n    Returns status, progress percentage, current step, and error information if failed.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get all tenants in a specific region.",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/region/:region/tenants",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "region",
+                ":region",
+                "tenants"
+              ],
+              "variable": [
+                {
+                  "key": "region",
+                  "value": "string"
+                }
+              ]
+            },
+            "description": "Args:\n        region: The region identifier\n        \n    Returns:\n        List of tenant IDs in that region",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get tenant data - automatically routed to correct region.",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/tenant/:tenant_id/data",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "tenant",
+                ":tenant_id",
+                "data"
+              ],
+              "variable": [
+                {
+                  "key": "tenant_id",
+                  "value": "string"
+                }
+              ]
+            },
+            "description": "Args:\n        tenant_id: The tenant identifier\n        region: Optional region override (for testing)\n        \n    Returns:\n        Tenant data from the correct region",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get tenant metadata (accessible from any region).",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/tenant/:tenant_id/metadata",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "tenant",
+                ":tenant_id",
+                "metadata"
+              ],
+              "variable": [
+                {
+                  "key": "tenant_id",
+                  "value": "string"
+                }
+              ]
+            },
+            "description": "Args:\n        tenant_id: The tenant identifier\n        \n    Returns:\n        Tenant metadata from global metadata store",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Test endpoint to attempt cross-region access (should fail).",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/test/cross-region-access",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "test",
+                "cross-region-access"
+              ]
+            },
+            "description": "Args:\n        request: Request with tenant_id and region\n        \n    Returns:\n        Error response if cross-region access is attempted",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"tenant_id\": \"\",\n  \"region\": \"\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "cache",
+      "item": [
+        {
+          "name": "Invalidate Redis cache entries for chat completions.",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "tenant_id",
+                "value": "Header(...",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/cache/invalidate",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "cache",
+                "invalidate"
+              ],
+              "query": [
+                {
+                  "key": "cache_key",
+                  "value": "None",
+                  "disabled": true
+                }
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "completions",
+      "item": [
+        {
+          "name": "Create chat completion with MCP backend.",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "tenant_id",
+                "value": "Header(...",
+                "type": "text"
+              },
+              {
+                "key": "x_product_caller",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              },
+              {
+                "key": "x_transaction_id",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              },
+              {
+                "key": "trace_id",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/completions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "completions"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Create streaming chat completion with MCP backend (Server-Sent Events).",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "tenant_id",
+                "value": "Header(...",
+                "type": "text"
+              },
+              {
+                "key": "x_product_caller",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              },
+              {
+                "key": "x_transaction_id",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              },
+              {
+                "key": "trace_id",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/completions/stream",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "completions",
+                "stream"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"model\": \"\",\n  \"messages\": [\n    {\n      \"role\": \"\",\n      \"content\": \"\",\n      \"name\": \"\",\n      \"tool_calls\": [\n        {\n          \"id\": \"\",\n          \"type\": \"\",\n          \"function\": {}\n        }\n      ],\n      \"tool_call_id\": \"\",\n      \"provider_specific_fields\": {\n        \"mcp_list_tools\": [],\n        \"mcp_tool_calls\": null,\n        \"mcp_call_results\": null\n      }\n    }\n  ],\n  \"temperature\": \"\",\n  \"top_p\": \"\",\n  \"n\": \"\",\n  \"stream\": \"\",\n  \"stop\": \"\",\n  \"max_tokens\": \"\",\n  \"presence_penalty\": \"\",\n  \"frequency_penalty\": \"\",\n  \"user\": \"\",\n  \"documents\": [\n    {\n      \"ingestion_id\": \"\",\n      \"document_name\": \"\",\n      \"document_type\": \"\"\n    }\n  ],\n  \"chat_id\": \"\",\n  \"conversation_id\": \"\",\n  \"tool_choice\": \"\",\n  \"agentic_mode\": false,\n  \"planning_mode\": false,\n  \"presigned_urls\": [],\n  \"journey_builder_mode\": \"\",\n  \"ask_mode\": false,\n  \"itsm_mode\": false,\n  \"workflow_ask_mode\": false,\n  \"workflow_journey_id\": \"\",\n  \"active_skill\": \"\",\n  \"workflow_id\": \"\",\n  \"conversation_summary\": {\n    \"summary\": \"\",\n    \"recent_messages\": [],\n    \"current_prompt\": {\n      \"role\": \"\",\n      \"content\": \"\"\n    }\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "context",
+      "item": [
+        {
+          "name": "Return the full workflow context for Workflow Ask Mode Q&A.",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "tenant_id",
+                "value": "Header(...",
+                "type": "text"
+              },
+              {
+                "key": "trace_id",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              },
+              {
+                "key": "x_transaction_id",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              },
+              {
+                "key": "x_product_caller",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/:journey_id/context",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                ":journey_id",
+                "context"
+              ],
+              "variable": [
+                {
+                  "key": "journey_id",
+                  "value": "string"
+                }
+              ]
+            },
+            "description": "Aggregates state, payload, and step results into one response so the\n    caller can build a rich LLM context without multiple round-trips.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "example",
+      "item": [
+        {
+          "name": "FastAPI dependency that validates optional tracing headers.",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "trace_id",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              },
+              {
+                "key": "x_transaction_id",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              },
+              {
+                "key": "x_product_caller",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/example",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "example"
+              ]
+            },
+            "description": "Usage in routers:\n        from execution_service.utils.validation import validated_optional_headers\n\n        @router.get(\"/example\")\n        async def example(\n            headers: dict = Depends(validated_optional_headers),\n        ):\n            trace_id = headers[\"trace_id\"]\n            transaction_id = headers[\"x_transaction_id\"]\n            product_caller = headers[\"x_product_caller\"]",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "FastAPI dependency that validates optional tracing headers.",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "trace_id",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              },
+              {
+                "key": "x_transaction_id",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              },
+              {
+                "key": "x_product_caller",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/example",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "example"
+              ]
+            },
+            "description": "Usage in routers:\n        from utils.validation import validated_optional_headers\n\n        @router.get(\"/example\")\n        async def example(\n            headers: dict = Depends(validated_optional_headers),\n        ):\n            trace_id = headers[\"trace_id\"]\n            transaction_id = headers[\"x_transaction_id\"]\n            product_caller = headers[\"x_product_caller\"]",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "execute",
+      "item": [
+        {
+          "name": "Execute a journey with real-time SSE event streaming.",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "tenant_id",
+                "value": "Header(...",
+                "type": "text"
+              },
+              {
+                "key": "trace_id",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              },
+              {
+                "key": "x_transaction_id",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              },
+              {
+                "key": "x_product_caller",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/:journey_id/execute/stream",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                ":journey_id",
+                "execute",
+                "stream"
+              ],
+              "variable": [
+                {
+                  "key": "journey_id",
+                  "value": "string"
+                }
+              ]
+            },
+            "description": "Supports:\n    - Full execution (empty body)\n    - Phase-filtered (phase_ids)\n    - Step-filtered (step_ids)",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"phase_ids\": [],\n  \"step_ids\": [],\n  \"presigned_urls\": [],\n  \"conversation_summary\": \"\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "execution",
+      "item": [
+        {
+          "name": "Health check endpoint for the Execution Service.",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/execution/health",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "execution",
+                "health"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "get",
+      "item": [
+        {
+          "name": "GET /get/{tenant_id}",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/get/:tenant_id",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "get",
+                ":tenant_id"
+              ],
+              "variable": [
+                {
+                  "key": "tenant_id",
+                  "value": "string"
+                }
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "health",
+      "item": [
+        {
+          "name": "Health check endpoint.",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/health",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "health"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "GET /health",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/health",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "health"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "GET /health",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/health",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "health"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Health check endpoint.",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/health",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "health"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Health check endpoint",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/health",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "health"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "input",
+      "item": [
+        {
+          "name": "Send input/approval to a running journey execution.",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "tenant_id",
+                "value": "Header(...",
+                "type": "text"
+              },
+              {
+                "key": "trace_id",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              },
+              {
+                "key": "x_transaction_id",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              },
+              {
+                "key": "x_product_caller",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/:journey_id/input",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                ":journey_id",
+                "input"
+              ],
+              "variable": [
+                {
+                  "key": "journey_id",
+                  "value": "string"
+                }
+              ]
+            },
+            "description": "Supports resume and pause signals for HITL workflows.\n    The signal is forwarded to the execution workflow as a step approval\n    or HITL tool response depending on the payload content.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"signal\": \"\",\n  \"step_id\": \"\",\n  \"comment\": \"\",\n  \"payload\": {}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "journey",
+      "item": [
+        {
+          "name": "Sample end-to-end journey:",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/journey",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "journey"
+              ]
+            },
+            "description": "Hub -> Memory -> Response",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"tenant_id\": \"\",\n  \"action\": \"\",\n  \"payload\": {}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "journeys",
+      "item": [
+        {
+          "name": "Reconnect to an executing or completed journey and replay execution events + PPT flow.",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "tenant_id",
+                "value": "Header(...",
+                "type": "text"
+              },
+              {
+                "key": "x_product_caller",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              },
+              {
+                "key": "x_transaction_id",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              },
+              {
+                "key": "trace_id",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/journeys/:journey_id/reconnect/stream",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "journeys",
+                ":journey_id",
+                "reconnect",
+                "stream"
+              ],
+              "variable": [
+                {
+                  "key": "journey_id",
+                  "value": "string"
+                }
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "models",
+      "item": [
+        {
+          "name": "Return the list of models available to this tenant.",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "tenant_id",
+                "value": "Header(...",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/models",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "models"
+              ]
+            },
+            "description": "Priority: tenant config allowlist \u2192 LiteLLM proxy.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "payload",
+      "item": [
+        {
+          "name": "Retrieve the workflow payload persisted via Create Journey or Update Journey.",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "tenant_id",
+                "value": "Header(...",
+                "type": "text"
+              },
+              {
+                "key": "trace_id",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              },
+              {
+                "key": "x_transaction_id",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              },
+              {
+                "key": "x_product_caller",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/:journey_id/payload",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                ":journey_id",
+                "payload"
+              ],
+              "variable": [
+                {
+                  "key": "journey_id",
+                  "value": "string"
+                }
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "plan",
+      "item": [
+        {
+          "name": "Approve the plan \u2014 advance from THINKING/PLAN_READY to APPROVED.",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "tenant_id",
+                "value": "Header(...",
+                "type": "text"
+              },
+              {
+                "key": "trace_id",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              },
+              {
+                "key": "x_transaction_id",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              },
+              {
+                "key": "x_product_caller",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/:journey_id/plan/approve",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                ":journey_id",
+                "plan",
+                "approve"
+              ],
+              "variable": [
+                {
+                  "key": "journey_id",
+                  "value": "string"
+                }
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Attach plan + execution payload to the journey and advance to PLAN_READY.",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "tenant_id",
+                "value": "Header(...",
+                "type": "text"
+              },
+              {
+                "key": "trace_id",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              },
+              {
+                "key": "x_transaction_id",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              },
+              {
+                "key": "x_product_caller",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/:journey_id/plan/attach",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                ":journey_id",
+                "plan",
+                "attach"
+              ],
+              "variable": [
+                {
+                  "key": "journey_id",
+                  "value": "string"
+                }
+              ],
+              "query": [
+                {
+                  "key": "body",
+                  "value": "{}"
+                }
+              ]
+            },
+            "description": "Body:\n      plan: dict          \u2014 validated plan object\n      execution_payload:  \u2014 agent-matching payload (matches list)",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Mark planning as COMPLETE after all execution steps finish.",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "tenant_id",
+                "value": "Header(...",
+                "type": "text"
+              },
+              {
+                "key": "trace_id",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              },
+              {
+                "key": "x_transaction_id",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              },
+              {
+                "key": "x_product_caller",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/:journey_id/plan/complete",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                ":journey_id",
+                "plan",
+                "complete"
+              ],
+              "variable": [
+                {
+                  "key": "journey_id",
+                  "value": "string"
+                }
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Persist indicative journey metadata in workflow state for retrieval decisions.",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "tenant_id",
+                "value": "Header(...",
+                "type": "text"
+              },
+              {
+                "key": "trace_id",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              },
+              {
+                "key": "x_transaction_id",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              },
+              {
+                "key": "x_product_caller",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/:journey_id/plan/indicative-context",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                ":journey_id",
+                "plan",
+                "indicative-context"
+              ],
+              "variable": [
+                {
+                  "key": "journey_id",
+                  "value": "string"
+                }
+              ],
+              "query": [
+                {
+                  "key": "body",
+                  "value": "{}"
+                }
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Reject the plan \u2014 revert from PLAN_READY to THINKING.",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "tenant_id",
+                "value": "Header(...",
+                "type": "text"
+              },
+              {
+                "key": "trace_id",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              },
+              {
+                "key": "x_transaction_id",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              },
+              {
+                "key": "x_product_caller",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/:journey_id/plan/reject",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                ":journey_id",
+                "plan",
+                "reject"
+              ],
+              "variable": [
+                {
+                  "key": "journey_id",
+                  "value": "string"
+                }
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Reject plan with clarification notes \u2014 revert to THINKING.",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "tenant_id",
+                "value": "Header(...",
+                "type": "text"
+              },
+              {
+                "key": "trace_id",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              },
+              {
+                "key": "x_transaction_id",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              },
+              {
+                "key": "x_product_caller",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/:journey_id/plan/replan",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                ":journey_id",
+                "plan",
+                "replan"
+              ],
+              "variable": [
+                {
+                  "key": "journey_id",
+                  "value": "string"
+                }
+              ],
+              "query": [
+                {
+                  "key": "body",
+                  "value": "{}"
+                }
+              ]
+            },
+            "description": "Body (all optional):\n      pending_questions_xml: str\n      clarification_answers: str\n      clarification_round: int\n      notes: str",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Update clarification metadata without changing status.",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "tenant_id",
+                "value": "Header(...",
+                "type": "text"
+              },
+              {
+                "key": "trace_id",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              },
+              {
+                "key": "x_transaction_id",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              },
+              {
+                "key": "x_product_caller",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/:journey_id/plan/thinking-state",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                ":journey_id",
+                "plan",
+                "thinking-state"
+              ],
+              "variable": [
+                {
+                  "key": "journey_id",
+                  "value": "string"
+                }
+              ],
+              "query": [
+                {
+                  "key": "body",
+                  "value": "{}"
+                }
+              ]
+            },
+            "description": "Body (all optional):\n      pending_questions_xml: str\n      clarification_answers: str\n      clarification_round: int",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "steps",
+      "item": [
+        {
+          "name": "Get result and execution details for a specific step.",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "tenant_id",
+                "value": "Header(...",
+                "type": "text"
+              },
+              {
+                "key": "trace_id",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              },
+              {
+                "key": "x_transaction_id",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              },
+              {
+                "key": "x_product_caller",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/:journey_id/steps/:step_id",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                ":journey_id",
+                "steps",
+                ":step_id"
+              ],
+              "variable": [
+                {
+                  "key": "journey_id",
+                  "value": "string"
+                },
+                {
+                  "key": "step_id",
+                  "value": "string"
+                }
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Update a completed step's output text.",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "tenant_id",
+                "value": "Header(...",
+                "type": "text"
+              },
+              {
+                "key": "trace_id",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              },
+              {
+                "key": "x_transaction_id",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              },
+              {
+                "key": "x_product_caller",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/:journey_id/steps/:step_id/output",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                ":journey_id",
+                "steps",
+                ":step_id",
+                "output"
+              ],
+              "variable": [
+                {
+                  "key": "journey_id",
+                  "value": "string"
+                },
+                {
+                  "key": "step_id",
+                  "value": "string"
+                }
+              ]
+            },
+            "description": "Allows editing a step's output between manual step executions so that\n    subsequent steps receive the modified content as previous_results.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"output\": \"\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "store",
+      "item": [
+        {
+          "name": "POST /store",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/store",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "store"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"tenant_id\": \"\",\n  \"action\": \"\",\n  \"payload\": {}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "stream",
+      "item": [
+        {
+          "name": "Connect to a real-time journey event stream (read-only observer).",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "tenant_id",
+                "value": "Header(...",
+                "type": "text"
+              },
+              {
+                "key": "trace_id",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              },
+              {
+                "key": "x_transaction_id",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              },
+              {
+                "key": "x_product_caller",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/:journey_id/stream",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                ":journey_id",
+                "stream"
+              ],
+              "variable": [
+                {
+                  "key": "journey_id",
+                  "value": "string"
+                }
+              ]
+            },
+            "description": "This endpoint does NOT start execution \u2014 it attaches to an already-running\n    execution workflow and streams its events.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "untagged",
+      "item": [
+        {
+          "name": "Root endpoint with API information.",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": []
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Root endpoint.",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": []
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "API information endpoint.",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": []
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "API information endpoint",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": []
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Permanently delete an agent from the registry by agent_id.",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "tenant_id",
+                "value": "Header(...",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/:agent_id",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                ":agent_id"
+              ],
+              "variable": [
+                {
+                  "key": "agent_id",
+                  "value": "string"
+                }
+              ]
+            },
+            "description": "Returns 404 if the agent does not exist or belongs to a different tenant.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Return full agent details for a given agent_id.",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "tenant_id",
+                "value": "Header(...",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/:agent_id",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                ":agent_id"
+              ],
+              "variable": [
+                {
+                  "key": "agent_id",
+                  "value": "string"
+                }
+              ]
+            },
+            "description": "Used by the UI to display agent information for agents referenced\n    in the slim execution payload (which carries only agentId).",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Enable or disable an agent by agent_id.",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "tenant_id",
+                "value": "Header(...",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/:agent_id",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                ":agent_id"
+              ],
+              "variable": [
+                {
+                  "key": "agent_id",
+                  "value": "string"
+                }
+              ]
+            },
+            "description": "Send any combination of `is_active` and/or `enabled` to update agent status.\n    At least one field must be provided.\n    Returns 404 if the agent does not exist or belongs to a different tenant.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"is_active\": \"\",\n  \"enabled\": \"\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Poll for evaluation results for a given chat session.",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/:chat_id",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                ":chat_id"
+              ],
+              "variable": [
+                {
+                  "key": "chat_id",
+                  "value": "string"
+                }
+              ]
+            },
+            "description": "Returns:\n    - 200 with status=\"pending\" while scores are being computed.\n    - 200 with status=\"complete\" and both scores once done.\n    - 200 with status=\"failed\" and an error message if evaluation failed.\n    - 404 if no evaluation has been triggered for this chat_id.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Gracefully cancel a running journey execution.",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "tenant_id",
+                "value": "Header(...",
+                "type": "text"
+              },
+              {
+                "key": "trace_id",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              },
+              {
+                "key": "x_transaction_id",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              },
+              {
+                "key": "x_product_caller",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/:journey_id",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                ":journey_id"
+              ],
+              "variable": [
+                {
+                  "key": "journey_id",
+                  "value": "string"
+                }
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get current journey execution state.",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "tenant_id",
+                "value": "Header(...",
+                "type": "text"
+              },
+              {
+                "key": "trace_id",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              },
+              {
+                "key": "x_transaction_id",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              },
+              {
+                "key": "x_product_caller",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/:journey_id",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                ":journey_id"
+              ],
+              "variable": [
+                {
+                  "key": "journey_id",
+                  "value": "string"
+                }
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Update an existing journey workflow with a new payload.",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "tenant_id",
+                "value": "Header(...",
+                "type": "text"
+              },
+              {
+                "key": "trace_id",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              },
+              {
+                "key": "x_transaction_id",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              },
+              {
+                "key": "x_product_caller",
+                "value": "None",
+                "type": "text",
+                "disabled": true
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/:journey_id",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                ":journey_id"
+              ],
+              "variable": [
+                {
+                  "key": "journey_id",
+                  "value": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"phases\": [],\n  \"metadata\": {}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "v1",
+      "item": [
+        {
+          "name": "Discover agents based on A2A criteria.",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/a2a/agents",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "a2a",
+                "agents"
+              ],
+              "query": [
+                {
+                  "key": "skill",
+                  "value": "None",
+                  "disabled": true
+                },
+                {
+                  "key": "tags",
+                  "value": "None",
+                  "disabled": true
+                },
+                {
+                  "key": "inputModes",
+                  "value": "None",
+                  "disabled": true
+                },
+                {
+                  "key": "outputModes",
+                  "value": "None",
+                  "disabled": true
+                },
+                {
+                  "key": "streaming",
+                  "value": "None",
+                  "disabled": true
+                },
+                {
+                  "key": "provider",
+                  "value": "None",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "This endpoint allows capability-based discovery of agents, matching the A2A\n    Protocol pattern for finding suitable agents for a task.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get the A2A Agent Card for a specific agent by ID.",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/a2a/agents/:agent_id",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "a2a",
+                "agents",
+                ":agent_id"
+              ],
+              "variable": [
+                {
+                  "key": "agent_id",
+                  "value": "string"
+                }
+              ]
+            },
+            "description": "\"Get the full A2A Agent Card for a specific agent.\"",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get the skills for a specific agent.",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/a2a/agents/:agent_id/skills",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "a2a",
+                "agents",
+                ":agent_id",
+                "skills"
+              ],
+              "variable": [
+                {
+                  "key": "agent_id",
+                  "value": "string"
+                }
+              ]
+            },
+            "description": "\"Get the list of skills for a specific agent.\"",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Find agents that match the specified skill requirements.",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1/a2a/match/skills",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "a2a",
+                "match",
+                "skills"
+              ]
+            },
+            "description": "This is useful for task routing - given a set of required skills,\n    find the best-matching agents.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"skills\": [],\n  \"inputModes\": \"\",\n  \"outputModes\": \"\",\n  \"requireAll\": false\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get all agents from the registry",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1/agents",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "agents"
+              ],
+              "query": [
+                {
+                  "key": "active_only",
+                  "value": "True",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "Query Parameters:\n        - active_only: Return only active agents (default: true)\n        - agent_type: Filter by agent type (hyperscalar or framework)\n        - provider: Filter by provider (aws_bedrock, azure_ai_foundry, etc.)",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Create a new agent in the registry",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1/agents",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "agents"
+              ]
+            },
+            "description": "Request Body: AgentRegistryCreate model",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"agent_id\": \"\",\n  \"tenant_id\": \"\",\n  \"agent_name\": \"\",\n  \"display_name\": \"\",\n  \"agent_type\": \"\",\n  \"provider\": \"\",\n  \"url\": \"\",\n  \"protocol_version\": \"\",\n  \"agent_card\": \"\",\n  \"runtime\": \"\",\n  \"skills\": \"\",\n  \"supported_input_modes\": \"\",\n  \"supported_output_modes\": \"\",\n  \"description\": \"\",\n  \"version\": \"\",\n  \"tags\": \"\",\n  \"dependencies\": \"\",\n  \"metadata\": \"\",\n  \"marketplace_info\": \"\",\n  \"status\": \"\",\n  \"enabled\": false,\n  \"is_active\": false,\n  \"registered_at\": \"\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Manually invalidate the agent registry cache",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/agents/cache/invalidate",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "agents",
+                "cache",
+                "invalidate"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get cache statistics for the agent registry",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/agents/cache/stats",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "agents",
+                "cache",
+                "stats"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get all framework agents (LangGraph, CrewAI)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/agents/type/framework",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "agents",
+                "type",
+                "framework"
+              ],
+              "query": [
+                {
+                  "key": "active_only",
+                  "value": "True",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "Query Parameters:\n        - active_only: Return only active agents (default: true)",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get all hyperscalar agents (AWS Bedrock, Azure AI Foundry, GCP Agent)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/agents/type/hyperscalar",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "agents",
+                "type",
+                "hyperscalar"
+              ],
+              "query": [
+                {
+                  "key": "active_only",
+                  "value": "True",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "Query Parameters:\n        - active_only: Return only active agents (default: true)",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Delete an agent from the registry",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/agents/:agent_id",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "agents",
+                ":agent_id"
+              ],
+              "variable": [
+                {
+                  "key": "agent_id",
+                  "value": "string"
+                }
+              ]
+            },
+            "description": "Path Parameters:\n        - agent_id: Agent identifier",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get a specific agent by ID",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/agents/:agent_id",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "agents",
+                ":agent_id"
+              ],
+              "variable": [
+                {
+                  "key": "agent_id",
+                  "value": "string"
+                }
+              ]
+            },
+            "description": "Path Parameters:\n        - agent_id: Agent identifier",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Update an existing agent",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1/agents/:agent_id",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "agents",
+                ":agent_id"
+              ],
+              "variable": [
+                {
+                  "key": "agent_id",
+                  "value": "string"
+                }
+              ]
+            },
+            "description": "Path Parameters:\n        - agent_id: Agent identifier\n    \n    Request Body: AgentRegistryUpdate model (partial update)",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"tenant_id\": \"\",\n  \"agent_name\": \"\",\n  \"display_name\": \"\",\n  \"agent_type\": \"\",\n  \"provider\": \"\",\n  \"url\": \"\",\n  \"protocol_version\": \"\",\n  \"agent_card\": \"\",\n  \"runtime\": \"\",\n  \"skills\": \"\",\n  \"supported_input_modes\": \"\",\n  \"supported_output_modes\": \"\",\n  \"description\": \"\",\n  \"version\": \"\",\n  \"tags\": \"\",\n  \"dependencies\": \"\",\n  \"agent_metadata\": \"\",\n  \"status\": \"\",\n  \"enabled\": \"\",\n  \"is_active\": \"\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Activate an agent",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/agents/:agent_id/activate",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "agents",
+                ":agent_id",
+                "activate"
+              ],
+              "variable": [
+                {
+                  "key": "agent_id",
+                  "value": "string"
+                }
+              ]
+            },
+            "description": "Path Parameters:\n        - agent_id: Agent identifier",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Deactivate an agent (soft delete)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/agents/:agent_id/deactivate",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "agents",
+                ":agent_id",
+                "deactivate"
+              ],
+              "variable": [
+                {
+                  "key": "agent_id",
+                  "value": "string"
+                }
+              ]
+            },
+            "description": "Path Parameters:\n        - agent_id: Agent identifier",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Match workflow steps to the best available agents using Hybrid LLM + A2A matching.",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "tenant_id",
+                "value": "Header(...",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1/workflows/match",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "workflows",
+                "match"
+              ]
+            },
+            "description": "This endpoint uses a two-stage approach:\n    1. LLM infers required skills from workflow step descriptions\n    2. A2A Client Agent scores agents using capability-based matching\n    \n    Returns matches with scores, matched skills, and justifications.",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        }
+      ]
+    }
+  ],
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8000",
+      "type": "string"
+    },
+    {
+      "key": "authToken",
+      "value": "",
+      "type": "string"
+    }
+  ]
+}

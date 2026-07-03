@@ -1,0 +1,12 @@
+# Feature flags — code-analyser-repo-h966g2wo
+
+**3 unique flag(s)** across 1 provider(s). Each row collapses every call site that reads the flag; the citation column shows the first few sites and a `+N more` indicator when the flag is referenced more widely.
+
+## env_var — 3 flag(s)
+
+| Key | Default | Detector | Call sites |
+|---|---|---|---|
+| `ENABLE_DYNAMIC_SUBSKILLS` | `"true"` | env_flag_getenv | `src/reinvention_ai_integration_hub/services/journey_builder_service.py:1773` |
+| `ENABLE_PROMPT_CACHING` | `"true"` | env_flag_getenv | `src/reinvention_ai_integration_hub/services/document_processor.py:47`, `src/reinvention_ai_integration_hub/services/document_processor.py:73` |
+| `ENABLE_TOOL_ACTIVITY_TRACKING` | `"false"` | env_flag_getenv | `src/reinvention_ai_integration_hub/core/agentic_orchestrator.py:118` |
+
