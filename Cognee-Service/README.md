@@ -361,6 +361,51 @@ Caveats:
   `node_name`. Adding the field changes the schema, so existing collections
   must be reset + re-added + re-cognified to gain it.
 
+#### Turbopuffer vector store (vendored adapter)
+
+cognee 1.1's core `create_vector_engine` factory has **no Turbopuffer branch**
+— Turbopuffer is a *community adapter*. The published
+`cognee-community-vector-adapter-turbopuffer` package can't be installed in
+this stack (it hard-pins `cognee==1.0.9` and caps Python at 3.13, which would
+downgrade `cognee==1.1.0` and is rejected on Python 3.14). So the adapter is
+**vendored** at `upstream_ext/turbopuffer_adapter.py` and registered at startup
+by `run_upstream_cognee.py` (`_apply_turbopuffer_vector_adapter_patch` →
+`use_vector_adapter("turbopuffer", …)`).
+
+Switch between Milvus and Turbopuffer via `VECTOR_DB_PROVIDER` — graph store
+(Memgraph) is unchanged.
+
+```env
+# (upstream Cognee .env — NOT in this proxy's .env)
+VECTOR_DB_PROVIDER=turbopuffer
+TURBOPUFFER_API_KEY=<api-key-from-turbopuffer-dashboard>
+TURBOPUFFER_REGION=gcp-us-central1          # see turbopuffer.com/docs/regions
+# Optional aliases cognee also reads:
+# VECTOR_DB_URL=gcp-us-central1             # region string (not an HTTP URL)
+# VECTOR_DB_KEY=<same-as-TURBOPUFFER_API_KEY>
+
+# Multi-tenant access control:
+ENABLE_BACKEND_ACCESS_CONTROL=true
+VECTOR_DATASET_DATABASE_HANDLER=turbopuffer
+```
+
+Per-dataset isolation uses Turbopuffer **namespace** prefixes
+`{ds_<uuid>}_{collection_name}` (handler:
+`upstream_ext/turbopuffer_dataset_database_handler.py`). NodeSet / `app_id`
+scoping (`belongs_to_set` / `node_name`) is supported in `search` /
+`batch_search`, with tags **unioned across re-cognify** (mirrors the Milvus
+adapter).
+
+Caveats:
+
+- Switching from Milvus (or any other vector store) does **not** migrate vectors
+  — full re-`add` + re-`cognify` against Turbopuffer is required.
+- `EMBEDDING_DIMENSIONS` must match your embedding model; changing dimensions
+  requires re-ingest (see [Cognee Turbopuffer docs](https://docs.cognee.ai/setup-configuration/community-maintained/turbopuffer)).
+- Turbopuffer attribute values are truncated at 4096 bytes per field.
+- Integration test: `python Cognee-Service/scripts/test_turbopuffer_node_name.py`
+  (requires live upstream + tagged test dataset).
+
 #### Memgraph graph store (vendored adapter, Bolt)
 
 cognee 1.1's core `get_graph_engine` factory ships only **Ladybug/Kuzu**

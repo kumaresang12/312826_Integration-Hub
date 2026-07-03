@@ -42,3 +42,16 @@ pymilvus>=2.5.0,<3
 # `neo4j` async driver is required (no neo4j server). Point GRAPH_DATABASE_URL at
 # the Memgraph Bolt endpoint (bolt://host:7687).
 neo4j>=5.0,<6
+
+# Turbopuffer vector store (optional — only when VECTOR_DB_PROVIDER=turbopuffer).
+# cognee 1.1's core factory has no Turbopuffer branch, and the published
+# `cognee-community-vector-adapter-turbopuffer` package can't be installed here
+# (it hard-pins cognee==1.0.9 and caps Python at 3.13). We instead VENDOR the
+# adapter at upstream_ext/turbopuffer_adapter.py and register it from
+# run_upstream_cognee.py. Set TURBOPUFFER_API_KEY + TURBOPUFFER_REGION (or
+# VECTOR_DB_URL as region) in the upstream .env.
+turbopuffer>=0.5.0
+
+# S3 / MinIO raw-file storage (when STORAGE_BACKEND=s3 in upstream .env).
+# Cognee's S3FileStorage uses s3fs; local MinIO: cognee-raw-minio on :9020.
+s3fs>=2024.2.0

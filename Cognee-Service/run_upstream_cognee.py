@@ -2142,6 +2142,108 @@ def _apply_milvus_dataset_database_handler_patch() -> None:
     )
 
 
+def _apply_turbopuffer_vector_adapter_patch() -> None:
+    """Register the vendored Turbopuffer adapter so ``VECTOR_DB_PROVIDER=turbopuffer`` works.
+
+    cognee 1.1's ``create_vector_engine`` only knows LanceDB / PGVector /
+    ChromaDB / Neptune natively; Turbopuffer is a *community adapter*. The
+    published ``cognee-community-vector-adapter-turbopuffer`` package can't be
+    installed here (it hard-pins ``cognee==1.0.9`` and caps Python at 3.13), so
+    we ship the adapter in ``upstream_ext/turbopuffer_adapter.py`` and register
+    it ourselves.
+
+    No-op unless ``VECTOR_DB_PROVIDER`` is ``turbopuffer``. Idempotent.
+    """
+    if os.getenv("VECTOR_DB_PROVIDER", "").strip().lower() != "turbopuffer":
+        return
+
+    try:
+        from cognee.infrastructure.databases.vector.use_vector_adapter import (
+            use_vector_adapter,
+        )
+    except ImportError as exc:
+        print(
+            "[run_upstream_cognee] could not import cognee use_vector_adapter "
+            f"({exc}); cannot register Turbopuffer adapter.",
+            file=sys.stderr,
+        )
+        return
+
+    try:
+        from upstream_ext.turbopuffer_adapter import TurbopufferAdapter as _Adapter
+    except ImportError as exc:
+        print(
+            "[run_upstream_cognee] VECTOR_DB_PROVIDER=turbopuffer but the "
+            f"Turbopuffer adapter could not be imported ({exc}). Install "
+            "turbopuffer in the cognee venv: pip install 'turbopuffer>=0.5.0'.",
+            file=sys.stderr,
+        )
+        return
+
+    use_vector_adapter("turbopuffer", _Adapter)
+    print(
+        "[run_upstream_cognee] registered Turbopuffer vector adapter "
+        "(VECTOR_DB_PROVIDER=turbopuffer -> "
+        "upstream_ext.turbopuffer_adapter.TurbopufferAdapter)"
+    )
+
+
+def _apply_turbopuffer_dataset_database_handler_patch() -> None:
+    """Register a Turbopuffer dataset-database handler so access control works.
+
+    No-op unless ``VECTOR_DB_PROVIDER`` is ``turbopuffer``. Idempotent.
+    """
+    if os.getenv("VECTOR_DB_PROVIDER", "").strip().lower() != "turbopuffer":
+        return
+
+    try:
+        from cognee.infrastructure.databases.dataset_database_handler import (
+            use_dataset_database_handler,
+        )
+    except ImportError as exc:
+        print(
+            "[run_upstream_cognee] could not import cognee "
+            f"use_dataset_database_handler ({exc}); cannot register Turbopuffer "
+            "dataset-database handler.",
+            file=sys.stderr,
+        )
+        return
+
+    try:
+        from upstream_ext.turbopuffer_dataset_database_handler import (
+            TurbopufferDatasetDatabaseHandler,
+        )
+    except ImportError as exc:
+        print(
+            "[run_upstream_cognee] could not import TurbopufferDatasetDatabaseHandler "
+            f"({exc}); cannot enable Turbopuffer access control.",
+            file=sys.stderr,
+        )
+        return
+
+    use_dataset_database_handler(
+        "turbopuffer", TurbopufferDatasetDatabaseHandler, "turbopuffer"
+    )
+
+    try:
+        import cognee.context_global_variables as _cgv
+
+        if "turbopuffer" not in _cgv.VECTOR_DBS_WITH_MULTI_USER_SUPPORT:
+            _cgv.VECTOR_DBS_WITH_MULTI_USER_SUPPORT.append("turbopuffer")
+    except Exception as exc:  # noqa: BLE001
+        print(
+            "[run_upstream_cognee] registered Turbopuffer handler but could not add "
+            f"'turbopuffer' to VECTOR_DBS_WITH_MULTI_USER_SUPPORT ({exc}).",
+            file=sys.stderr,
+        )
+
+    print(
+        "[run_upstream_cognee] registered Turbopuffer dataset-database handler "
+        "(set VECTOR_DATASET_DATABASE_HANDLER=turbopuffer under "
+        "ENABLE_BACKEND_ACCESS_CONTROL=true)"
+    )
+
+
 def _apply_memgraph_graph_adapter_patch() -> None:
     """Register the vendored Memgraph adapter so ``GRAPH_DATABASE_PROVIDER=memgraph`` works.
 
@@ -2392,6 +2494,11 @@ def main() -> None:
     # works under ENABLE_BACKEND_ACCESS_CONTROL=true (no-op otherwise). Must
     # run before the first backend_access_control_enabled() check.
     _apply_milvus_dataset_database_handler_patch()
+
+    # Register the vendored Turbopuffer adapter when VECTOR_DB_PROVIDER=
+    # turbopuffer (no-op otherwise).
+    _apply_turbopuffer_vector_adapter_patch()
+    _apply_turbopuffer_dataset_database_handler_patch()
 
     # Register the vendored Memgraph graph adapter when GRAPH_DATABASE_PROVIDER=
     # memgraph (no-op otherwise). Must precede the first get_graph_engine call

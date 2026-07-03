@@ -9,6 +9,10 @@ ships a reference Alerts tab that consumes the exact same endpoints).
   `em_alerts` + `em_alert_events`, reusing the shared asyncpg pool.
 - Mounted at: `/api/v1/alerts/*` (only when `EM_ALERTS_ENABLED=true`, the default).
 
+**Contents:** §1 Architecture · §2 Detector coverage · §3 Detection flow ·
+§4 Lifecycle · §5 API · §6 Config · §7 Figma mapping · §8 **Spec gap assessment**
+· §9 Target architecture · §10 Backlog · §11 Quick start
+
 ---
 
 ## 1. Architecture
@@ -22,10 +26,13 @@ UI / API consumers  ◄── GET /summary, /, /{uid}, /{uid}/activity ──┘
 lifecycle:  POST /{uid}/acknowledge | /resolve | /dismiss | /assign
 ```
 
-- **Detectors** run **on ingestion** (after a successful cognify, gated by
-  `EM_ALERTS_SCAN_ON_COGNIFY`) and **on demand** (`POST /api/v1/alerts/scan`).
-  See **§3 Detection flow & scheduling** for the full trigger model and how to
-  schedule periodic sweeps.
+- **Detectors** run at **upload** (ingest guard), **after cognify**
+  (`EM_ALERTS_SCAN_ON_COGNIFY`), and **on demand / schedule**
+  (`POST /api/v1/alerts/scan`). See **§3** for the full trigger model and **§8**
+  for product-spec coverage gaps.
+- **Metrics** (`GET /api/v1/metrics`, `server/metrics.py`) compute CQI, trust,
+  freshness, and health in parallel — mostly **read-only today**; §8.3 tracks
+  which spec alerts still need metric-threshold detectors.
 - **External detectors** (PII scanner, hallucination eval, policy guard) feed
   alerts straight in via `POST /api/v1/alerts` — matching the Figma sources
   ("Presidio scanner", "GxP-Policy-Guard", retrieval agents).
@@ -34,13 +41,13 @@ lifecycle:  POST /{uid}/acknowledge | /resolve | /dismiss | /assign
 
 ## 2. Detector coverage
 
-| Type | Status | How it's produced |
-|---|---|---|
-| `stale_content` | **Implemented** (collection-level) | Built-in detector: collection's last successful build older than `EM_ALERTS_STALE_DAYS` |
-| `duplicate` | **Implemented** (graph-level) | Built-in detector over the graph JSON: redundant entity nodes within a collection (`graph.entity_label_collision`), same source document ingested twice into one collection (`graph.document_intra_collection`), and same source document across collections (`graph.document_cross_collection`). Semantic near-duplicate **chunks** (cosine ≥ τ) are **out of scope** — EM never receives chunk embeddings/text, so feed those via `POST /alerts` from an upstream detector |
-| `hallucination` | Stub | Needs retrieval-eval + LLM judge; feed via `POST /alerts` |
-| `pii_flag` | **Implemented** (config-driven) | Pluggable scanner (`server/alerts/pii.py`). Runs **at upload on raw text** (ingest guard) AND **at cognify** over graph node `label` + `description`. Today: dependency-free **regex/heuristic** recognizers (email, US SSN, Luhn-checked credit card, phone, IPv4, AWS key). **Permanent plan: Microsoft Presidio** — swap in via `EM_ALERTS_PII_SCANNER=presidio` with no detector change (falls back to regex until installed). Disable via `EM_ALERTS_PII_ENABLED=false`. See §3 for the upload vs cognify split |
-| `policy` | **Implemented** (config-driven) | Pluggable governance engine (`server/alerts/policy.py`). Filename rules (`restricted_document`, `banned_filetype`) run **at upload** (ingest guard, can block); `low_trust` runs **at cognify** (metric). **Permanent plan: external governance engine** (OPA / GxP-Policy-Guard) via `EM_ALERTS_POLICY_ENGINE=external` — swaps in with no detector change (falls back to built-in `rules` until ready). Disable via `EM_ALERTS_POLICY_ENABLED=false`. See §3 |
+| Type | Status | Needs vectors? | Needs graph? | How it's produced |
+|---|---|---|---|---|
+| `stale_content` | **Implemented** (collection-level) | **Yes** | **No** | Built-in detector: collection's last successful build older than `EM_ALERTS_STALE_DAYS` |
+| `duplicate` | **Implemented** (graph + semantic) | **No, then yes** | **Partial** (structural dup **yes**; semantic `semdup` **no**) | Built-in detector over the graph JSON: redundant entity nodes within a collection (`graph.entity_label_collision`), same source document ingested twice into one collection (`graph.document_intra_collection`), and same source document across collections (`graph.document_cross_collection`). **Semantic near-duplicate chunks** (cosine ≥ `EM_ALERTS_SEMDUP_THRESHOLD`) run at cognify via the upstream `/api/v1/chunks/duplicates` wrapper (`server/alerts/semdup.py`); only clusters cross the wire. Scoped to single-collection scans (post-cognify or `POST /scan` with `collection` set). Cross-collection structural dup needs a full sweep (`collection=None`) |
+| `hallucination` | Stub | **Yes** | **Partial** (chunk retrieval **no**; graph-RAG path **yes**) | Needs retrieval-eval + LLM judge; feed via `POST /alerts` |
+| `pii_flag` | **Implemented** (config-driven) | **No, then yes** | **No, then yes** | Pluggable scanner (`server/alerts/pii.py`). Runs **at upload on raw text** (ingest guard) AND **at cognify** over graph node `label` + `description`. Today: dependency-free **regex/heuristic** recognizers (email, US SSN, Luhn-checked credit card, phone, IPv4, AWS key). **Permanent plan: Microsoft Presidio** — swap in via `EM_ALERTS_PII_SCANNER=presidio` with no detector change (falls back to regex until installed). Disable via `EM_ALERTS_PII_ENABLED=false`. See §3 for the upload vs cognify split |
+| `policy` | **Implemented** (config-driven) | **No, then yes** | **No, then yes** (`low_trust` only) | Pluggable governance engine (`server/alerts/policy.py`). Filename rules (`restricted_document`, `banned_filetype`) run **at upload** (ingest guard, can block); `low_trust` runs **at cognify** (metric). **Permanent plan: external governance engine** (OPA / GxP-Policy-Guard) via `EM_ALERTS_POLICY_ENGINE=external` — swaps in with no detector change (falls back to built-in `rules` until ready). Disable via `EM_ALERTS_POLICY_ENABLED=false`. See §3 |
 
 Stubs are documented no-ops in `detectors.py`; implement their `run()` when the
 capability lands. Until then the create API is the integration point.
@@ -57,25 +64,27 @@ every per-collection alert with a stable `correlation_id`
 as `related_alerts` without the detector needing to know their uids. A real
 owner/on-call is filled in only when a human runs `POST /{uid}/assign`.
 
-**Why `duplicate` is split:** EM only sees the upstream graph JSON (id/label/
-type/file_path/description — chunk text and embeddings are stripped) and a
-query-driven `/search`. That's enough for *structural* duplication (entities,
-documents) but not for *semantic* chunk dedup, which requires the vector store
-that only the upstream service can reach.
+**Why `duplicate` is split:** EM's primary view is the upstream graph JSON (id/label/
+type/file_path/description — chunk text and embeddings are stripped from the graph
+payload). That is enough for *structural* duplication (entities, documents).
+*Semantic* near-duplicate **chunks** need the vector store; EM delegates that to
+the upstream `/api/v1/chunks/duplicates` wrapper at cognify time rather than
+pulling embeddings into EM.
 
 ## 3. Detection flow & scheduling
 
 Detection is **two-phase by design** — checks run at the *earliest* point their
 signal is available, not all bunched at cognify:
 
-| Detector / rule | Phase | Why |
-|---|---|---|
-| `policy` · `banned_filetype` | **Upload** | extension is known at upload (can block) |
-| `policy` · `restricted_document` | **Upload** | filename is known at upload |
-| `pii_flag` (raw text of text-like files) | **Upload** | catch PII *before* it's embedded |
-| `duplicate` (entities / intra / cross) | **Cognify** | structural — needs the graph |
-| `policy` · `low_trust` | **Cognify** | trust is a metric from the built graph |
-| `stale_content` | **Scan / scheduler** | time-based, not an ingest event |
+| Detector / rule | Phase | Needs vectors? | Needs graph? | Why |
+|---|---|---|---|---|
+| `policy` · `banned_filetype` | **Upload** | **No** | **No** | extension is known at upload (can block) |
+| `policy` · `restricted_document` | **Upload** | **No** | **No** | filename is known at upload |
+| `pii_flag` (raw text of text-like files) | **Upload** | **No** | **No** | catch PII *before* it's embedded |
+| `duplicate` (entities / intra / cross) | **Cognify** | **Yes** | **Yes** | structural — entity/document nodes in graph JSON |
+| `duplicate` (semantic chunks) | **Cognify** | **Yes** | **No** | cosine clustering over chunk embeddings only |
+| `policy` · `low_trust` | **Cognify** | **Yes** | **Yes** | trust uses entity density from the graph |
+| `stale_content` | **Scan / scheduler** | **Yes** | **No** | time since last successful cognify (job metadata) |
 
 ### Phase A — at file upload (pre-cognify)
 
@@ -268,6 +277,10 @@ actions), `related_alerts[]`, `tags[]`, `sla`, and `lifecycle[]`.
 | `EM_ALERTS_PII_TEXT_EXTENSIONS` | `txt,md,csv,json,log,…` | extensions scanned for PII at upload (binaries deferred to Presidio) |
 | `EM_METRICS_CHUNK_TYPES` | `documentchunk,textchunk,chunk` | graph node `type`s treated as chunks (backend-agnostic; used by the duplicate detector + metrics) |
 | `EM_METRICS_DOCUMENT_TYPES` | `document,textdocument,pdfdocument,audiodocument,imagedocument` | graph node `type`s treated as documents; everything else is an entity |
+| `EM_ALERTS_SEMDUP_ENABLED` | `true` | cognify-time semantic near-duplicate detection (upstream wrapper) |
+| `EM_ALERTS_SEMDUP_THRESHOLD` | `0.92` | cosine threshold for near-duplicate chunks |
+| `EM_ALERTS_SEMDUP_MIN_CHARS` | `80` | ignore shorter chunks (headers/boilerplate) |
+| `EM_ALERTS_SEMDUP_MAX_CHUNKS` | `2000` | safety cap per collection (pairwise cost) |
 
 > The two `EM_METRICS_*_TYPES` knobs let a **non-cognee memory backend** keep
 > the graph-level duplicate detector (and metrics) working without code
@@ -286,7 +299,206 @@ actions), `related_alerts[]`, `tags[]`, `sla`, and `lifecycle[]`.
 | Alert status (lifecycle + SLA) | `lifecycle` + `sla` of `GET /{uid}` |
 | Acknowledge / Resolve buttons | `POST /{uid}/acknowledge`, `POST /{uid}/resolve` |
 
-## 8. Quick start
+## 8. Product specification gap assessment
+
+This section maps the **enterprise alert specification** (ingestion throughput,
+freshness, CQI, trust, pipeline health, PII risk, uniqueness, policy) to what
+EM implements today. Use it to plan detector work and to explain to the UI team
+which alerts are live vs pending.
+
+**Legend:** **Done** = alert detector exists · **Partial** = signal or metric
+exists, alert incomplete · **Missing** = not built · **External** = feed via
+`POST /api/v1/alerts`
+
+**Needs vectors?** — *can this run on the uploaded file alone, or does cognify
+have to run first?*
+
+| Value | Meaning |
+|---|---|
+| **No** | Uploaded file — bytes, filename, or upload-time metadata. Cognify not required. |
+| **Yes** | Cognify required (embeddings and/or graph). Upload alone is not enough. |
+| **No, then yes** | Part at upload on raw files; part only after cognify. |
+
+**Needs graph?** — *does this use the entity/relationship graph, or only raw
+upload / chunk embeddings?*
+
+| Value | Meaning |
+|---|---|
+| **No** | Raw upload, upload metadata, or chunk embeddings (Milvus) only. Works on `vector`-routed docs. |
+| **Yes** | Entity graph required — nodes, edges, entity counts from cognify (`vector_graph` docs). Meaningless on strict `vector`-only collections. |
+| **No, then yes** | Upload phase needs no graph; cognify phase reads graph node text or graph-derived metrics. |
+| **Partial** | Sub-signals split: some need graph, some need only embeddings or raw. |
+
+### 8.1 Requirement matrix
+
+| Source area | Alert (spec name) | Spec severity | Status | Needs vectors? | Needs graph? | When it should fire |
+|---|---|---|---|---|---|---|
+| **Ingestion throughput** | Zero Ingestion (net = 0 in N days) | Medium | **Missing** | **No** | **No** | **Scan** (rolling window) |
+| | High Failure Rate (>20% / 7d) | High | **Missing** | **No** | **No** | **Upload** (per file) + **Scan** (aggregate) |
+| | Duplicate Surge | Medium | **Partial** | **No, then yes** | **Partial** (hash **no**; structural **yes**; semantic **no**) | **Upload** + **Cognify** |
+| **Knowledge freshness** | High Stale Document Rate (RD+GP, auto-remove) | Critical | **Missing** | **No** | **No** | **Scan** (per doc) |
+| | Freshness Score Critical Drop (>20 vs last week) | High | **Missing** | **Yes** | **No** | **Scan** (weekly snapshot) |
+| **CQI** | CQI Below Healthy Threshold (<60) | Critical | **Partial** | **Yes** | **Yes** | **Cognify** + **Scan** |
+| | Low Metadata Coverage (<70%) | Medium | **Missing** | **No** | **No** | **Upload** + **Scan** |
+| | Low Extraction Coverage (<60%) | Medium | **Partial** | **Yes** | **Yes** | **Cognify** |
+| **Trust score** | Trust Score High (60–80) | Medium | **Missing** | **Yes** | **Yes** | **Cognify** + **Scan** |
+| | Trust Score Critical (<60) | Critical | **Partial** | **Yes** | **Yes** | **Cognify** (`policy.low_trust` when `EM_ALERTS_POLICY_MIN_TRUST` set) |
+| | High Unknown Source Ratio (>40%) | High | **Missing** | **No** | **No** | **Upload** + **Scan** |
+| **Collection health** | Pipeline Failed | Critical | **Partial** | **Yes** | **No** | **Cognify** (immediate on fail) |
+| | Processing Stuck / Timeout (>2h) | Critical | **Missing** | **Yes** | **No** | **Scan** (watchdog while `running`) |
+| **PII risk score** | Critical PII Risk (>1000) | Critical | **Partial** | **No, then yes** | **No, then yes** | **Upload** + **Cognify** |
+| | High PII Risk (500–1000) | High | **Partial** | **No, then yes** | **No, then yes** | same |
+| **Knowledge uniqueness** | Uniqueness Score Critical (<60%) | High | **Partial** | **Yes** | **No** | **Cognify** |
+| **Orphan / graph** | Zero Entity Extraction | Medium | **Partial** | **Yes** | **Yes** | **Cognify** |
+| **Policy** | Policy Violation Detected | Critical | **Partial** | **No, then yes** | **No, then yes** (`low_trust` only) | **Upload** + **Cognify** |
+| | Policy Contradiction (exception vs alert) | Medium | **Missing** | **No, then yes** | **No, then yes** | **Upload** / **Cognify** |
+| **Other** | Hallucination | varies | **Stub** | **Yes** | **Partial** | **External** (`POST /alerts`) |
+
+**Summary (today):** ~0 alerts fully match the spreadsheet end-to-end · ~8
+**Partial** · ~11 **Missing** · hallucination remains external-only.
+
+**Graph required (won't work on `vector`-only collections):** CQI, trust,
+extraction coverage, zero entity extraction, structural duplicates, cognify-time
+PII, `low_trust` policy. **Embeddings only (no graph):** semantic duplicate
+(`semdup`), uniqueness. **Raw upload only:** filename policy, upload PII, hash
+dup, metadata/source coverage, zero ingestion.
+
+### 8.2 ADD vs cognify vs scan — when to alert
+
+Alerts should fire at the **earliest phase** the signal exists:
+
+| Signal category | Needs vectors? | Needs graph? | Upload / ADD | Cognify | Scan (scheduled) |
+|---|---|---|---|---|---|
+| File type / filename policy | **No** | **No** | **Yes** (can block) | — | Re-scan on policy change |
+| PII in raw text | **No** | **No** | **Yes** (text-like files) | — | — |
+| PII in extracted graph text | **Yes** | **Yes** | — | **Yes** | — |
+| Upload failure / size / format | **No** | **No** | **Yes** (record + alert) | — | Aggregate failure rate |
+| Content-hash duplicate | **No** | **No** | **Yes** (upstream dedup + EM log) | — | — |
+| Structural duplicate (entities/docs) | **Yes** | **Yes** | — | **Yes** | Cross-collection on full scan |
+| Semantic duplicate chunks | **Yes** | **No** | — | **Yes** (`semdup`) | — |
+| Entity / graph extraction | **Yes** | **Yes** | — | **Yes** | — |
+| CQI / trust / connectivity | **Yes** | **Yes** | — | **Yes** (post-graph) | Week-over-week deltas |
+| Uniqueness (chunk dedup) | **Yes** | **No** | — | **Yes** | — |
+| Per-document freshness (RD+GP) | **No** | **No** | — | — | **Yes** (daily) |
+| Collection freshness score drop | **Yes** | **No** | — | — | **Yes** (weekly) |
+| Zero ingestion / stale collection | **No** | **No** | — | — | **Yes** (daily) |
+| Cognify failed / stuck | **Yes** | **No** | — | **Yes** (on fail) | **Yes** (watchdog) |
+| Metadata coverage | **No** | **No** | **Yes** (validate on upload) | — | **Yes** |
+
+### 8.3 Metrics plane vs alert thresholds
+
+`GET /api/v1/metrics` (`server/metrics.py`) computes scores that the spec
+treats as alert inputs, but **most are not wired to detectors yet**:
+
+| Metric | Needs vectors? | Needs graph? | Implemented formula (today) | Spec gap |
+|---|---|---|---|---|
+| **CQI** | **Yes** | **Yes** | `w₁×extraction + w₂×connectivity + w₃×richness` (default 0.3/0.4/0.3 via `EM_METRICS_QUALITY_WEIGHTS`) | Spec uses 0.35/0.35/0.30 and includes **freshness** as a fourth dimension; EM uses **richness** instead of freshness inside CQI. Returns 0 / meaningless without entity graph. |
+| **Trust** | **Yes** | **Yes** | `70 + min(25, 1.5 × entities/documents)` when cognify succeeded | Spec: **40% source reliability + 30% freshness + 30% connectivity**. Returns **0** until cognify succeeds. |
+| **Freshness** | **Yes** | **No** | Collection-level buckets: fresh / aging / stale from last cognify age | Spec: **per-document** refresh days + grace period + auto-remove |
+| **Health** | **Yes** | **Partial** (`review` when entities=0 needs graph; `failed`/`pending` do not) | `failed` / `active` / `review` / `pending` from cognify status + entity count | Spec: pipeline failed + processing timeout as **first-class alerts** |
+| **Stats** (docs/chunks/entities/edges) | **Yes** | **Partial** (chunks **no**; entities/edges **yes**) | Derived from upstream graph JSON node types (`EM_METRICS_*_TYPES`) | Entity/edge stats are 0 without graph; chunk counts need embeddings only |
+| **Uniqueness** (planned) | **Yes** | **No** | Not computed yet; `semdup` finds duplicate **chunk** clusters at cognify | Spec: `unique_chunks / total_chunks × 100` |
+
+**Design rule for new work:** metric-threshold detectors should call the same
+pure functions in `server/metrics.py` — do not duplicate formulas inside
+`detectors.py`.
+
+### 8.4 Go / No-Go governance (spec vs today)
+
+The product spec assigns **Go**, **Go with Review**, and **No-Go** per alert.
+EM today has **severity + lifecycle** (`open → acknowledged → resolved`) but
+**no collection-level access gate** tied to alerts (except upload **block** on
+policy/PII via ingest guard).
+
+| Spec posture | EM today | Target |
+|---|---|---|
+| **No-Go** | Upload `block_alert` only | Also block agent access when CQI < 60, trust < 60, critical PII score, pipeline failed — via `em_collections.governance_state` = `blocked` |
+| **Go with Review** | Manual acknowledge in UI | Auto `requires_review=true` on medium/high severities |
+| **Go** | Default | — |
+
+## 9. Target architecture (enhanced)
+
+Current planes:
+
+```
+Upload (ingest_guard) ──► em_files + upstream /add
+Cognify ──► upstream graph/vectors ──► run_scan (scoped detectors)
+Scan/cron ──► run_scan (all collections, time-based detectors)
+Metrics GET ──► read-only scores (not yet driving most alerts)
+```
+
+**Target** adds three persistence layers so ingestion and lifecycle alerts can
+match the spec without overloading `em_alerts`:
+
+```
+┌─────────────────────────────────────────────────────────────────┐
+│ Phase A — Upload                                                 │
+│  POST /files → ingest_guard → em_ingest_events (new)           │
+│              → em_documents registry (new, per-doc RD/GP/source)   │
+└────────────────────────────┬────────────────────────────────────┘
+                             ▼
+┌─────────────────────────────────────────────────────────────────┐
+│ Phase B — Cognify                                                │
+│  cognify → metric snapshot (new: em_metric_snapshots weekly)     │
+│         → MetricThresholdDetector (CQI, trust, uniqueness)       │
+│         → existing duplicate / pii / policy detectors              │
+└────────────────────────────┬────────────────────────────────────┘
+                             ▼
+┌─────────────────────────────────────────────────────────────────┐
+│ Phase C — Scan / scheduler                                       │
+│  EM_ALERTS_SCHEDULER_ENABLED → run_scan on interval              │
+│  zero-ingestion, failure-rate, stale-doc, stuck-cognify, WoW drop │
+└────────────────────────────┬────────────────────────────────────┘
+                             ▼
+                    em_alerts (fingerprint dedup)
+                    em_alert_events (lifecycle)
+```
+
+**Illustrative new tables** (not implemented yet):
+
+- `em_ingest_events` — `(collection, filename, event, reason, at)` where
+  `event ∈ {uploaded, duplicate, failed, cognify_ok, cognify_fail}`
+- `em_documents` — per-doc: `hash`, `name`, `source_system`, `uploaded_at`,
+  `refresh_days`, `grace_period_days`, `next_review_date`, `auto_remove_at`
+- `em_metric_snapshots` — weekly `cqi`, `trust`, `freshness_score`,
+  `uniqueness_pct` per collection for week-over-week alerts
+
+**Suggested new `AlertType` values** (or use `detector_rule` + `sub_type` on
+existing types to avoid UI enum churn):
+
+| Type | Maps to spec rows |
+|---|---|
+| `ingestion_throughput` | Zero ingestion, high failure rate |
+| `freshness_document` | Per-doc RD+GP, freshness score drop |
+| `quality_index` | CQI, extraction coverage, uniqueness |
+| `trust_score` | Trust bands, unknown source ratio |
+| `pipeline_health` | Failed, stuck timeout |
+| `metadata` | Low metadata coverage |
+| `policy_contradiction` | Exception overrides alert |
+
+## 10. Implementation backlog
+
+Prioritised work to close the spec gap. P0 items reuse code that already exists.
+
+| Priority | Item | Effort | Unblocks |
+|---|---|---|---|
+| **P0** | Alert on `cognify_status=failed` (hook in `collections.py`) | Small | Pipeline Failed |
+| **P0** | `MetricThresholdDetector`: CQI < `EM_ALERTS_CQI_MIN` (default 60) | Small | CQI Below Healthy Threshold |
+| **P0** | Watchdog: `cognify_status=running` and elapsed > 2h | Small | Processing Stuck |
+| **P0** | Alert when cognify succeeded and `entities == 0` | Small | Zero Entity Extraction |
+| **P1** | `em_ingest_events` + counters on upload success/fail/duplicate | Medium | Zero Ingestion, High Failure Rate, Duplicate Surge (upload) |
+| **P1** | In-process scheduler (`EM_ALERTS_SCHEDULER_*`, §3) | Small | All time-based rules |
+| **P1** | Trust bands detector using extended `metrics.trust_score()` | Medium | Trust High / Critical |
+| **P2** | Per-document freshness (RD+GP) + auto-remove job | Large | High Stale Document Rate |
+| **P2** | `em_metric_snapshots` + WoW freshness drop alert | Medium | Freshness Score Critical Drop |
+| **P2** | PII weighted risk score `Σ(count × weight)` with 500/1000 bands | Medium | PII Risk alerts |
+| **P2** | Uniqueness % from semdup + graph stats | Medium | Uniqueness Score Critical |
+| **P3** | Metadata coverage vs `metadata_schema` on upload | Medium | Low Metadata Coverage |
+| **P3** | `em_policy_exceptions` + contradiction detector | Large | Policy Contradiction |
+| **P3** | `source_system` required field + unknown-source % | Medium | High Unknown Source Ratio |
+| **P4** | Go/No-Go: `governance_state` on collection | Medium | Agent access gating |
+
+## 11. Quick start
 
 ```bash
 # 1. start EM (needs Postgres + upstream cognee)
