@@ -60,6 +60,7 @@ on:
           - perf01
           - demo02
           - train
+          - adobe
         default: "devops11"
 
       deploy:
