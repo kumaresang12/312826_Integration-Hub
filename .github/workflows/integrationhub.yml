@@ -60,6 +60,7 @@ on:
           - perf01
           - demo02
           - train
+          - sbeng01
         default: "devops11"
 
       deploy:
