@@ -1,0 +1,379 @@
+{
+  "info": {
+    "name": "Cognee Enterprise Memory (EM) API",
+    "_postman_id": "b1f5c2a0-em00-4a10-9c31-cogneeem0001",
+    "description": "Governed enterprise-memory API. Base: {{em_base}}/api/v1.\n\nWorkflow order: 1) list policy-templates -> 2) create collection with policy_ids -> 3) upload files (draft) -> 4) policy-scan (raw + ingestion) -> 5) review alerts -> 6) cognify (gated + draft->final promotion) -> 7) search (retrieval-policy filtering).\n\nSet the `IntegrationHub` environment. `collection_id` is auto-captured by the create-collection request's test script.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "collection_id", "value": "" },
+    { "key": "alert_uid", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "Health",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": { "raw": "{{em_base}}/health", "host": ["{{em_base}}"], "path": ["health"] },
+        "description": "Liveness. Returns { status:'ok', upstream:<url> }."
+      }
+    },
+    {
+      "name": "Policies & Collections",
+      "item": [
+        {
+          "name": "List policy templates",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{em_base}}/api/v1/policy-templates?tenant_id={{tenant_id}}",
+              "host": ["{{em_base}}"],
+              "path": ["api", "v1", "policy-templates"],
+              "query": [{ "key": "tenant_id", "value": "{{tenant_id}}" }]
+            },
+            "description": "Policy templates attachable to a collection (proxied from CPE). 503 if EM_POLICY_ENGINE_ENABLED=false."
+          }
+        },
+        {
+          "name": "Create collection",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const j = pm.response.json();",
+                  "if (j && j.id) { pm.collectionVariables.set('collection_id', j.id); console.log('collection_id =', j.id); }",
+                  "pm.test('201 created', () => pm.expect([200,201]).to.include(pm.response.code));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"demo-collection\",\n  \"tenant_id\": \"{{tenant_id}}\",\n  \"policy_ids\": [\"pol_upload_pii\", \"pol_upload_allowed_types\", \"pol_ingestion_duplicate\"],\n  \"description\": \"Governed demo dataset\",\n  \"visibility\": \"private\",\n  \"document_types\": [\"pdf\", \"txt\"],\n  \"metadata_fields\": []\n}"
+            },
+            "url": {
+              "raw": "{{em_base}}/api/v1/collections",
+              "host": ["{{em_base}}"],
+              "path": ["api", "v1", "collections"]
+            },
+            "description": "Create a governed collection and attach policies by policy_id. Response CollectionOut includes `id` (EM-DS-NNNNNN), captured into {{collection_id}}."
+          }
+        },
+        {
+          "name": "List collections",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{em_base}}/api/v1/collections", "host": ["{{em_base}}"], "path": ["api", "v1", "collections"] }
+          }
+        },
+        {
+          "name": "Get collection",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{em_base}}/api/v1/collections/{{collection_id}}",
+              "host": ["{{em_base}}"],
+              "path": ["api", "v1", "collections", "{{collection_id}}"]
+            }
+          }
+        },
+        {
+          "name": "List datasets (with stats)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{em_base}}/api/v1/datasets", "host": ["{{em_base}}"], "path": ["api", "v1", "datasets"] },
+            "description": "Collections augmented with stats {documents,chunks,entities,edges,nodes}, trust, health."
+          }
+        },
+        {
+          "name": "Delete collection",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{em_base}}/api/v1/collections/{{collection_id}}?purge_upstream=true&wait_upstream=false",
+              "host": ["{{em_base}}"],
+              "path": ["api", "v1", "collections", "{{collection_id}}"],
+              "query": [
+                { "key": "purge_upstream", "value": "true" },
+                { "key": "wait_upstream", "value": "false" }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Files (draft store)",
+      "item": [
+        {
+          "name": "Upload files (-> draft)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                { "key": "files", "type": "file", "src": [] },
+                { "key": "files", "type": "file", "src": [] }
+              ]
+            },
+            "url": {
+              "raw": "{{em_base}}/api/v1/collections/{{collection_id}}/files?app_id=",
+              "host": ["{{em_base}}"],
+              "path": ["api", "v1", "collections", "{{collection_id}}", "files"],
+              "query": [{ "key": "app_id", "value": "", "description": "optional NodeSet/app scope" }]
+            },
+            "description": "Multipart upload. With policy+draft enabled, bytes land in em-drafts (pipeline_status=draft); no upstream add, no scan yet. Response { draft:true, uploaded:[...] }."
+          }
+        },
+        {
+          "name": "List files",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{em_base}}/api/v1/collections/{{collection_id}}/files?app_id=",
+              "host": ["{{em_base}}"],
+              "path": ["api", "v1", "collections", "{{collection_id}}", "files"],
+              "query": [{ "key": "app_id", "value": "" }]
+            }
+          }
+        },
+        {
+          "name": "Set file store-type",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"filename\": \"doc1.pdf\",\n  \"store_type\": \"vector_graph\"\n}"
+            },
+            "url": {
+              "raw": "{{em_base}}/api/v1/collections/{{collection_id}}/files/store-type",
+              "host": ["{{em_base}}"],
+              "path": ["api", "v1", "collections", "{{collection_id}}", "files", "store-type"]
+            },
+            "description": "store_type: 'vector' or 'vector_graph'."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Policy scan + Cognify",
+      "item": [
+        {
+          "name": "Policy scan (raw + ingestion)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"stages\": null,\n  \"incremental\": true,\n  \"force\": false\n}"
+            },
+            "url": {
+              "raw": "{{em_base}}/api/v1/collections/{{collection_id}}/policy-scan",
+              "host": ["{{em_base}}"],
+              "path": ["api", "v1", "collections", "{{collection_id}}", "policy-scan"]
+            },
+            "description": "Runs raw (upload) CPE scan; if vector/graph policies are attached, temporarily adds + cognifies drafts upstream, builds duplicate/entity context, then runs the ingestion CPE scan. Persists alerts and per-file stages_done. `stages` null = all stages implied by attached policies. Response includes stages_run, files_scanned, alerts_created, aggregate_actions, needs_vector_pipeline."
+          }
+        },
+        {
+          "name": "Cognify (gated + promotion)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{em_base}}/api/v1/collections/{{collection_id}}/cognify",
+              "host": ["{{em_base}}"],
+              "path": ["api", "v1", "collections", "{{collection_id}}", "cognify"]
+            },
+            "description": "202 Accepted. Gate first: all required stages scanned AND zero open blocking alerts. On pass: wipe temp scan dataset, promote em-drafts -> em-store-final, re-add + real cognify. Poll cognify/status."
+          }
+        },
+        {
+          "name": "Cognify status",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{em_base}}/api/v1/collections/{{collection_id}}/cognify/status",
+              "host": ["{{em_base}}"],
+              "path": ["api", "v1", "collections", "{{collection_id}}", "cognify", "status"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Search",
+      "item": [
+        {
+          "name": "Search (CHUNKS)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"What is the scope of work?\",\n  \"query_type\": \"CHUNKS\",\n  \"top_k\": 10,\n  \"app_id\": null,\n  \"session_id\": null\n}"
+            },
+            "url": {
+              "raw": "{{em_base}}/api/v1/collections/{{collection_id}}/search",
+              "host": ["{{em_base}}"],
+              "path": ["api", "v1", "collections", "{{collection_id}}", "search"]
+            },
+            "description": "query_type: AUTO | CHUNKS | RAG_COMPLETION | GRAPH_COMPLETION | FEELING_LUCKY. Response includes chunks[], plus retrieval-policy fields: chunks_before_policy, chunks_filtered, filtered_chunks[] (each with score + filtered_reason.evidence {score,min_score}), and policy_evaluation summary."
+          }
+        },
+        {
+          "name": "Search (AUTO)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"Summarize the onboarding process\",\n  \"query_type\": \"AUTO\",\n  \"top_k\": 10\n}"
+            },
+            "url": {
+              "raw": "{{em_base}}/api/v1/collections/{{collection_id}}/search",
+              "host": ["{{em_base}}"],
+              "path": ["api", "v1", "collections", "{{collection_id}}", "search"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Graph & Metrics",
+      "item": [
+        {
+          "name": "Graph subgraph (JSON)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{em_base}}/api/v1/collections/{{collection_id}}/graph?max_nodes=500",
+              "host": ["{{em_base}}"],
+              "path": ["api", "v1", "collections", "{{collection_id}}", "graph"],
+              "query": [{ "key": "max_nodes", "value": "500" }]
+            }
+          }
+        },
+        {
+          "name": "Collection metrics",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{em_base}}/api/v1/collections/{{collection_id}}/metrics",
+              "host": ["{{em_base}}"],
+              "path": ["api", "v1", "collections", "{{collection_id}}", "metrics"]
+            }
+          }
+        },
+        {
+          "name": "All metrics",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{em_base}}/api/v1/metrics", "host": ["{{em_base}}"], "path": ["api", "v1", "metrics"] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Alerts",
+      "item": [
+        {
+          "name": "Alerts summary",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{em_base}}/api/v1/alerts/summary", "host": ["{{em_base}}"], "path": ["api", "v1", "alerts", "summary"] }
+          }
+        },
+        {
+          "name": "List alerts",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const j = pm.response.json();",
+                  "if (Array.isArray(j) && j.length && j[0].uid) { pm.collectionVariables.set('alert_uid', j[0].uid); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{em_base}}/api/v1/alerts?collection=demo-collection&status=&severity=&type=&limit=50&offset=0",
+              "host": ["{{em_base}}"],
+              "path": ["api", "v1", "alerts"],
+              "query": [
+                { "key": "collection", "value": "demo-collection" },
+                { "key": "status", "value": "" },
+                { "key": "severity", "value": "" },
+                { "key": "type", "value": "" },
+                { "key": "limit", "value": "50" },
+                { "key": "offset", "value": "0" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get alert",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{em_base}}/api/v1/alerts/{{alert_uid}}",
+              "host": ["{{em_base}}"],
+              "path": ["api", "v1", "alerts", "{{alert_uid}}"]
+            }
+          }
+        },
+        {
+          "name": "Acknowledge alert",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"actor\": \"analyst@corp.com\",\n  \"actor_kind\": \"user\",\n  \"note\": \"Investigating\"\n}" },
+            "url": {
+              "raw": "{{em_base}}/api/v1/alerts/{{alert_uid}}/acknowledge",
+              "host": ["{{em_base}}"],
+              "path": ["api", "v1", "alerts", "{{alert_uid}}", "acknowledge"]
+            }
+          }
+        },
+        {
+          "name": "Resolve alert",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"actor\": \"analyst@corp.com\",\n  \"actor_kind\": \"user\",\n  \"note\": \"Cleared violation\"\n}" },
+            "url": {
+              "raw": "{{em_base}}/api/v1/alerts/{{alert_uid}}/resolve",
+              "host": ["{{em_base}}"],
+              "path": ["api", "v1", "alerts", "{{alert_uid}}", "resolve"]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

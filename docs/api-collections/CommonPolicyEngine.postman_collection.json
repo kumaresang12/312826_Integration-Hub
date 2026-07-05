@@ -1,0 +1,212 @@
+{
+  "info": {
+    "name": "Common Policy Engine (CPE) API",
+    "_postman_id": "c2a6e001-cpe0-4b21-8d42-policyengine01",
+    "description": "Standalone policy rule service. Base: {{policy_base}} (default http://localhost:8096).\n\nConcepts: policy templates are scoped to a stage (upload/ingestion/retrieval/generation) and a signal_class (raw/vector/graph/metadata). Templates live per-tenant plus platform defaults under tenant '*'. `/v1/evaluate` runs rules against inputs; `/v1/scan` orchestrates raw + vector phases for a whole collection.\n\nSet the `IntegrationHub` environment.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "Health",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": { "raw": "{{policy_base}}/health", "host": ["{{policy_base}}"], "path": ["health"] },
+        "description": "Returns { status:'ok', service:'policy-engine' }."
+      }
+    },
+    {
+      "name": "Policy templates",
+      "item": [
+        {
+          "name": "List policies",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{policy_base}}/v1/policies?tenant_id={{tenant_id}}&stage=&admin=false",
+              "host": ["{{policy_base}}"],
+              "path": ["v1", "policies"],
+              "query": [
+                { "key": "tenant_id", "value": "{{tenant_id}}" },
+                { "key": "stage", "value": "", "description": "upload|ingestion|retrieval|generation" },
+                { "key": "admin", "value": "false", "description": "true = include disabled/review templates" }
+              ]
+            },
+            "description": "Returns PolicyListResponse { tenant_id, stage, policies[], by_stage{} }. Merges tenant rows with platform defaults (tenant '*'); tenant rows win on collision."
+          }
+        },
+        {
+          "name": "Get policy by id",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{policy_base}}/v1/policies/pol_retrieval_relevance?tenant_id={{tenant_id}}",
+              "host": ["{{policy_base}}"],
+              "path": ["v1", "policies", "pol_retrieval_relevance"],
+              "query": [{ "key": "tenant_id", "value": "{{tenant_id}}" }]
+            }
+          }
+        },
+        {
+          "name": "Create / upsert policy",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"policy_id\": \"pol_upload_banned_exe\",\n  \"tenant_id\": \"{{tenant_id}}\",\n  \"stage\": \"upload\",\n  \"name\": \"Block executables\",\n  \"description\": \"Reject .exe/.bat/.sh uploads\",\n  \"rule_type\": \"banned_filetype\",\n  \"parameters\": { \"extensions\": [\"exe\", \"bat\", \"sh\"] },\n  \"action\": \"block\",\n  \"severity_default\": \"critical\",\n  \"signal_class\": \"raw\",\n  \"policy_type\": \"Security\",\n  \"enabled\": true,\n  \"lifecycle\": \"active\"\n}"
+            },
+            "url": {
+              "raw": "{{policy_base}}/v1/policies",
+              "host": ["{{policy_base}}"],
+              "path": ["v1", "policies"]
+            },
+            "description": "Create or upsert a template. rule_type must be one of: restricted_document, banned_filetype, allowed_filetypes, pii_scan, duplicate_content, relevance_threshold, stale_content, low_trust. Returns PolicyTemplateSummary (201)."
+          }
+        },
+        {
+          "name": "Patch policy (tune relevance threshold)",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"parameters\": { \"min_score\": 0.5 }\n}"
+            },
+            "url": {
+              "raw": "{{policy_base}}/v1/policies/pol_retrieval_relevance?tenant_id={{tenant_id}}",
+              "host": ["{{policy_base}}"],
+              "path": ["v1", "policies", "pol_retrieval_relevance"],
+              "query": [{ "key": "tenant_id", "value": "{{tenant_id}}" }]
+            },
+            "description": "Partial update. Fields: action, severity_default, lifecycle, enabled, parameters. Always writes a tenant-specific override row (never mutates platform '*')."
+          }
+        },
+        {
+          "name": "Disable a policy",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"enabled\": false\n}" },
+            "url": {
+              "raw": "{{policy_base}}/v1/policies/pol_ingestion_stale?tenant_id={{tenant_id}}",
+              "host": ["{{policy_base}}"],
+              "path": ["v1", "policies", "pol_ingestion_stale"],
+              "query": [{ "key": "tenant_id", "value": "{{tenant_id}}" }]
+            }
+          }
+        },
+        {
+          "name": "Seed default templates",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{policy_base}}/v1/policies/seed",
+              "host": ["{{policy_base}}"],
+              "path": ["v1", "policies", "seed"]
+            },
+            "description": "Re-upsert the 8 default templates for tenant '*' and em_tenant_1. Returns { seeded: N }."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Evaluate",
+      "item": [
+        {
+          "name": "Evaluate — upload (PII + filetype)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"tenant_id\": \"{{tenant_id}}\",\n  \"stage\": \"upload\",\n  \"source_module\": \"enterprise_memory\",\n  \"policy_ids\": [\"pol_upload_pii\", \"pol_upload_allowed_types\"],\n  \"resource\": { \"type\": \"collection\", \"id\": \"demo-collection\", \"tenant_id\": \"{{tenant_id}}\" },\n  \"inputs\": [\n    {\n      \"input_id\": \"file-0\",\n      \"kind\": \"file\",\n      \"filename\": \"contact_record.pdf\",\n      \"content_type\": \"application/pdf\",\n      \"extension\": \"pdf\",\n      \"size_bytes\": 20481,\n      \"text_preview\": \"Name: Jane Doe  Email: jane.doe@example.com  SSN: 123-45-6789\"\n    }\n  ],\n  \"context\": { \"collection_name\": \"demo-collection\" }\n}"
+            },
+            "url": {
+              "raw": "{{policy_base}}/v1/evaluate",
+              "host": ["{{policy_base}}"],
+              "path": ["v1", "evaluate"]
+            },
+            "description": "Runs upload-stage policies. Response EvaluateResponse { request_id, results[], aggregate_action }. Each result: { policy_id, status(passed|violated|error), action(allow|alert|block), policy_action, violations[] }. PII violation evidence: { entities, count }."
+          }
+        },
+        {
+          "name": "Evaluate — retrieval (relevance)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"tenant_id\": \"{{tenant_id}}\",\n  \"stage\": \"retrieval\",\n  \"source_module\": \"enterprise_memory\",\n  \"policy_ids\": [\"pol_retrieval_relevance\"],\n  \"resource\": { \"type\": \"collection\", \"id\": \"demo-collection\" },\n  \"inputs\": [\n    { \"input_id\": \"chunk-0\", \"kind\": \"chunk\", \"filename\": \"good.txt\", \"text_preview\": \"strong match\", \"score\": 0.91 },\n    { \"input_id\": \"chunk-1\", \"kind\": \"chunk\", \"filename\": \"weak.txt\", \"text_preview\": \"weak match\", \"score\": 0.42 }\n  ],\n  \"context\": { \"collection_name\": \"demo-collection\", \"query\": \"scope of work\" }\n}"
+            },
+            "url": {
+              "raw": "{{policy_base}}/v1/evaluate",
+              "host": ["{{policy_base}}"],
+              "path": ["v1", "evaluate"]
+            },
+            "description": "Retrieval-stage relevance filter. chunk-1 (score 0.42 < min_score 0.72) yields a relevance_threshold violation with evidence { score:0.42, min_score:0.72 }. EM uses `document` (chunk-i) to drop that chunk."
+          }
+        },
+        {
+          "name": "Evaluate — ingestion (duplicate via context)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"tenant_id\": \"{{tenant_id}}\",\n  \"stage\": \"ingestion\",\n  \"source_module\": \"enterprise_memory\",\n  \"policy_ids\": [\"pol_ingestion_duplicate\"],\n  \"resource\": { \"type\": \"collection\", \"id\": \"demo-collection\" },\n  \"inputs\": [ { \"input_id\": \"snapshot\", \"kind\": \"collection_snapshot\" } ],\n  \"context\": {\n    \"collection_name\": \"demo-collection\",\n    \"cognify_status\": \"succeeded\",\n    \"duplicate_groups\": [ { \"kind\": \"exact\", \"detail\": \"onboarding_summary_v1 == v2\", \"document\": \"onboarding_summary_v2.pdf\" } ],\n    \"semantic_clusters\": []\n  }\n}"
+            },
+            "url": {
+              "raw": "{{policy_base}}/v1/evaluate",
+              "host": ["{{policy_base}}"],
+              "path": ["v1", "evaluate"]
+            },
+            "description": "duplicate_content reads duplicate_groups / semantic_clusters from context (EM builds these from upstream graph + /chunks/duplicates). Requires context.cognify_status='succeeded'."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Scan (orchestrated)",
+      "item": [
+        {
+          "name": "Scan — raw only",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"tenant_id\": \"{{tenant_id}}\",\n  \"collection\": \"demo-collection\",\n  \"source_module\": \"enterprise_memory\",\n  \"policy_bindings\": [\n    { \"policy_id\": \"pol_upload_pii\", \"stage\": \"upload\", \"rule_type\": \"pii_scan\", \"signal_class\": \"raw\", \"enabled\": true },\n    { \"policy_id\": \"pol_upload_allowed_types\", \"stage\": \"upload\", \"rule_type\": \"allowed_filetypes\", \"signal_class\": \"raw\", \"enabled\": true }\n  ],\n  \"documents\": [\n    { \"input_id\": \"file-0\", \"filename\": \"contact_record.pdf\", \"extension\": \"pdf\", \"size_bytes\": 20481, \"text_preview\": \"Email: jane.doe@example.com SSN: 123-45-6789\", \"content_hash\": \"abc123\" }\n  ],\n  \"context\": { \"collection_name\": \"demo-collection\" },\n  \"options\": { \"incremental\": true, \"force\": false, \"run_raw\": true, \"run_vector\": false }\n}"
+            },
+            "url": {
+              "raw": "{{policy_base}}/v1/scan",
+              "host": ["{{policy_base}}"],
+              "path": ["v1", "scan"]
+            },
+            "description": "Raw phase only. Response ScanResponse { blocked, needs_vector_pipeline, phases[], results[], aggregate_action, documents_scanned, message }. If a block-action raw policy is violated, blocked=true and vector phase is skipped."
+          }
+        },
+        {
+          "name": "Scan — raw + vector",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"tenant_id\": \"{{tenant_id}}\",\n  \"collection\": \"demo-collection\",\n  \"source_module\": \"enterprise_memory\",\n  \"policy_bindings\": [\n    { \"policy_id\": \"pol_upload_pii\", \"stage\": \"upload\", \"rule_type\": \"pii_scan\", \"signal_class\": \"raw\", \"enabled\": true },\n    { \"policy_id\": \"pol_ingestion_duplicate\", \"stage\": \"ingestion\", \"rule_type\": \"duplicate_content\", \"signal_class\": \"graph\", \"enabled\": true }\n  ],\n  \"documents\": [\n    { \"input_id\": \"file-0\", \"filename\": \"onboarding_summary_v1.pdf\", \"extension\": \"pdf\", \"text_preview\": \"...\" }\n  ],\n  \"context\": {\n    \"collection_name\": \"demo-collection\",\n    \"cognify_status\": \"succeeded\",\n    \"duplicate_groups\": [ { \"kind\": \"exact\", \"detail\": \"v1 == v2\", \"document\": \"onboarding_summary_v2.pdf\" } ]\n  },\n  \"options\": { \"incremental\": true, \"force\": false, \"run_raw\": true, \"run_vector\": true }\n}"
+            },
+            "url": {
+              "raw": "{{policy_base}}/v1/scan",
+              "host": ["{{policy_base}}"],
+              "path": ["v1", "scan"]
+            },
+            "description": "Both phases. Vector phase requires context.cognify_status='succeeded'; otherwise that phase returns skipped_reason and needs_vector_pipeline=true. This is exactly what EM's policy_pipeline calls (raw first, then vector after the temp cognify)."
+          }
+        }
+      ]
+    }
+  ]
+}

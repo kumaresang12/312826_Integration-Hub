@@ -19,9 +19,14 @@ Health: `GET /health`
 
 Requires Postgres (same instance as EM — schema `policy`).
 
-## API
+## Architecture & API collection
 
-See [docs/common_policy_engine_api.md](../docs/common_policy_engine_api.md).
+- **Architecture & implementation guide:** [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md)
+- **Postman collection:** [`docs/CommonPolicyEngine.postman_collection.json`](./docs/CommonPolicyEngine.postman_collection.json) (+ [`docs/CommonPolicyEngine.postman_environment.json`](./docs/CommonPolicyEngine.postman_environment.json)). The collection bundles its own variables, so importing it alone is enough; import the environment too if you prefer to switch hosts/tenants.
+- **Legacy API notes:** [`../docs/common_policy_engine_api.md`](../docs/common_policy_engine_api.md)
+- **Combined EM + CPE integration guide:** [`../docs/EM_PolicyEngine_Architecture_Guide.md`](../docs/EM_PolicyEngine_Architecture_Guide.md)
+
+## API
 
 | Endpoint | Purpose |
 |----------|---------|
