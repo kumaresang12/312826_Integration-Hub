@@ -150,11 +150,22 @@ async def build_ingestion_context(collection_name: str, rec: dict[str, Any]) -> 
             )
             clusters = semdup_mod.clusters_from_payload(payload)
             for c in clusters[:5]:
+                files = ", ".join(c.files)
                 ctx["semantic_clusters"].append({
-                    "similarity": c.get("max_similarity"),
-                    "chunk_count": len(c.get("members") or []),
-                    "detail": f"Near-duplicate chunk cluster (sim≥{settings.alerts_semdup_threshold})",
+                    "kind": "semantic_duplicate",
+                    "similarity": round(float(c.max_score), 4),
+                    "chunk_count": len(c.members),
+                    "files": c.files,
+                    "document": (c.files[0] if c.files else None),
+                    "detail": (
+                        f"Near-duplicate chunk cluster (sim≥{settings.alerts_semdup_threshold}): "
+                        f"{len(c.members)} chunks across {files or 'unknown files'}"
+                    ),
                 })
+            logger.info(
+                "build_ingestion_context %s: %d semantic cluster(s) from %d payload cluster(s)",
+                collection_name, len(ctx["semantic_clusters"]), len(clusters),
+            )
         except Exception as exc:  # noqa: BLE001
             logger.warning("semdup fetch for policy scan failed: %s", exc)
 

@@ -16,6 +16,9 @@ StoreKind = Literal["draft", "final"]
 _fs: Any = None
 _fs_lock = asyncio.Lock()
 
+_s3: Any = None
+_s3_lock = asyncio.Lock()
+
 
 def content_hash_bytes(data: bytes) -> str:
     return hashlib.sha256(data or b"").hexdigest()[:32]
@@ -144,23 +147,86 @@ async def read_final(final_uri: str) -> bytes | None:
     return await read_uri(final_uri)
 
 
+async def _get_s3_client() -> Any | None:
+    """boto3 S3 client for MinIO-safe single-object deletes.
+
+    ``s3fs.rm`` routes deletes through the bulk ``DeleteObjects`` API, which many
+    MinIO builds reject with ``MissingContentMD5``. Single-object ``delete_object``
+    (s3v4) avoids that — the same approach used by reset_clean.
+    """
+    global _s3
+    if not settings.draft_store_enabled:
+        return None
+    if _s3 is not None:
+        return _s3
+    async with _s3_lock:
+        if _s3 is not None:
+            return _s3
+        try:
+            import boto3  # type: ignore[import-untyped]
+            from botocore.client import Config  # type: ignore[import-untyped]
+
+            _s3 = boto3.client(
+                "s3",
+                endpoint_url=settings.draft_minio_endpoint,
+                aws_access_key_id=settings.draft_minio_access_key,
+                aws_secret_access_key=settings.draft_minio_secret_key,
+                config=Config(signature_version="s3v4"),
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("boto3 S3 client unavailable (falling back to s3fs): %s", exc)
+            _s3 = None
+    return _s3
+
+
+def _split_s3_uri(uri: str) -> tuple[str, str] | None:
+    """``s3://bucket/key/parts`` -> ``(bucket, key)``."""
+    if not uri or not uri.startswith("s3://"):
+        return None
+    rest = uri.removeprefix("s3://")
+    bucket, _, key = rest.partition("/")
+    if not bucket or not key:
+        return None
+    return bucket, key
+
+
 async def delete_uris(uris: list[str]) -> None:
+    """Delete objects by ``s3://`` uri. MinIO-safe (single-object delete) + logged."""
+    targets = [t for t in (_split_s3_uri(u) for u in (uris or [])) if t]
+    if not targets:
+        return
+
+    client = await _get_s3_client()
+    if client is not None:
+        def _rm_boto() -> None:
+            for bucket, key in targets:
+                try:
+                    client.delete_object(Bucket=bucket, Key=key)
+                    logger.info("deleted object s3://%s/%s", bucket, key)
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("delete failed s3://%s/%s: %s", bucket, key, exc)
+
+        await asyncio.to_thread(_rm_boto)
+        return
+
+    # Fallback: s3fs single-file delete (rm_file avoids bulk DeleteObjects when available)
     fs = await _get_fs()
-    if fs is None or not uris:
-        return
-    paths = [u.removeprefix("s3://") for u in uris if u and u.startswith("s3://")]
-    if not paths:
+    if fs is None:
         return
 
-    def _rm() -> None:
-        for p in paths:
+    def _rm_fs() -> None:
+        for bucket, key in targets:
+            p = f"{bucket}/{key}"
             try:
-                if fs.exists(p):
+                if hasattr(fs, "rm_file"):
+                    fs.rm_file(p)
+                elif fs.exists(p):
                     fs.rm(p)
-            except Exception:
-                pass
+                logger.info("deleted object %s (s3fs)", p)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("delete failed %s (s3fs): %s", p, exc)
 
-    await asyncio.to_thread(_rm)
+    await asyncio.to_thread(_rm_fs)
 
 
 async def delete_drafts(uris: list[str]) -> None:

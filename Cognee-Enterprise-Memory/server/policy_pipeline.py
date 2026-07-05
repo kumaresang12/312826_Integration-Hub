@@ -538,11 +538,12 @@ async def cognify_with_policy_flow(collection_name: str, rec: dict[str, Any]) ->
 
     Steps:
       1. Delete the upstream dataset (wipes temp vectors/graph from policy scan)
-      2. Delete draft MinIO objects
-      3. Move files to final store (em_store_final)
-      4. Re-add files from final store to upstream
-      5. Cognify (build real vectors/graph)
-      6. Update pipeline_status = 'promoted'
+      2. Move files draft → final store (em-store-final)
+      3. Re-add files from final store to upstream
+      4. Cognify (build real vectors/graph)
+      5. Finalize metadata (draft_uri -> NULL, pipeline_status = 'promoted')
+      6. Delete draft MinIO objects (only after the build + metadata are committed,
+         so a mid-flight failure never strands data in draft-only)
     """
     tenant_id = rec.get("tenant_id") or settings.default_tenant_id
 
@@ -578,8 +579,6 @@ async def cognify_with_policy_flow(collection_name: str, rec: dict[str, Any]) ->
         draft_uris.append(draft_uri)
         finalize_rows.append((fn, final_uri, ch))
 
-    await draft_store.delete_drafts(draft_uris)
-
     # 4. Re-add from final store to upstream
     if payload:
         try:
@@ -590,10 +589,19 @@ async def cognify_with_policy_flow(collection_name: str, rec: dict[str, Any]) ->
     # 5. Cognify (real build)
     result = await get_upstream().cognify(collection_name)
 
-    # 6. Finalize metadata
+    # 6. Finalize metadata (draft_uri -> NULL, final_uri set, pipeline_status='promoted')
     for fn, final_uri, ch in finalize_rows:
         await em_store.finalize_file_to_final_store(
             collection_name, fn, final_uri=final_uri, content_hash=ch,
         )
+
+    # 7. Only now (final build + metadata committed) delete the draft objects so a
+    #    mid-flight failure never strands data in draft-only. Temp vectors/graph from
+    #    the policy-scan dataset were already wiped in step 1 (delete_dataset).
+    await draft_store.delete_drafts(draft_uris)
+    logger.info(
+        "cognify %s: promoted %d file(s) to final store, drafts removed",
+        collection_name, len(draft_uris),
+    )
 
     return result
