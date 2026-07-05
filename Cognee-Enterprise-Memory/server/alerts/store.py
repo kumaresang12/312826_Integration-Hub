@@ -319,6 +319,31 @@ async def list_by_correlation(
     return [_row_to_dict(r) for r in rows]
 
 
+async def count_open_blocking_alerts_for_collection(collection: str) -> int:
+    """Open alerts with Block policy action (Flag/PII allow-category alerts excluded)."""
+    pool = base_store.get_pool()
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            f"SELECT COUNT(*)::int AS n FROM {_ALERTS} "
+            f"WHERE collection = $1 AND status = 'open' "
+            f"AND (tags @> '[\"blocking\"]'::jsonb OR title ILIKE '%blocked at upload%')",
+            collection,
+        )
+    return int(row["n"]) if row else 0
+
+
+async def count_open_alerts_for_collection(collection: str) -> int:
+    """Open alerts scoped to a collection (used to gate cognify)."""
+    pool = base_store.get_pool()
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            f"SELECT COUNT(*)::int AS n FROM {_ALERTS} "
+            f"WHERE collection = $1 AND status = 'open'",
+            collection,
+        )
+    return int(row["n"]) if row else 0
+
+
 async def list_events(uid: str, *, actor_kind: str | None = None) -> list[dict[str, Any]]:
     pool = base_store.get_pool()
     where = "WHERE alert_uid = $1"

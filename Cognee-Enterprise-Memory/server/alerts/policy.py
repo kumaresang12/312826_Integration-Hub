@@ -319,7 +319,7 @@ def build_alert(
                 ),
             ],
             ownership=Ownership(escalation_policy=ESCALATION, runbook="Resolve upload policy violation"),
-            tags=["policy", "upload"],
+            tags=["policy", "upload"] + (["blocking"] if blocking else []),
         )
 
     # cognify scope (collection-level, one alert per rule)

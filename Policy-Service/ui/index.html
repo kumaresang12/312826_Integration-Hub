@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Common Policy Engine — Templates</title>
+  <style>
+    :root {
+      --bg: #0f172a; --surface: #1e293b; --border: #334155;
+      --text: #e2e8f0; --muted: #94a3b8;
+      --success: #34d399; --warn: #fbbf24; --danger: #f87171;
+      --accent: #38bdf8; --purple: #a78bfa;
+    }
+    * { box-sizing: border-box; }
+    body { font-family: system-ui, sans-serif; margin: 0; background: var(--bg); color: var(--text); }
+    .wrap { max-width: 1200px; margin: 0 auto; padding: 24px; }
+    h1 { font-size: 1.35rem; margin: 0 0 4px; }
+    .sub { color: var(--muted); font-size: 13px; margin-bottom: 20px; }
+    table { border-collapse: collapse; width: 100%; font-size: 13px; background: var(--surface); border-radius: 8px; overflow: hidden; }
+    th, td { border-bottom: 1px solid var(--border); padding: 10px 12px; text-align: left; vertical-align: middle; }
+    th { background: #18233b; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
+    tr:last-child td { border-bottom: 0; }
+    tr:hover td { background: rgba(56,189,248,.06); }
+    .toolbar { margin: 16px 0; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    input, select { padding: 7px 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); color: var(--text); }
+    button { padding: 7px 14px; cursor: pointer; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 13px; }
+    button.primary { background: var(--accent); color: #0b1220; border-color: var(--accent); font-weight: 600; }
+    button:hover { filter: brightness(1.08); }
+    .stage { text-transform: uppercase; font-size: 10px; color: var(--muted); font-weight: 600; }
+    .pill { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 11px; font-weight: 600; border: 1px solid transparent; }
+    .pill.block { background: rgba(248,113,113,.15); color: var(--danger); border-color: rgba(248,113,113,.35); }
+    .pill.flag_redact { background: rgba(167,139,250,.15); color: var(--purple); border-color: rgba(167,139,250,.35); }
+    .pill.flag_notify { background: rgba(251,191,36,.15); color: var(--warn); border-color: rgba(251,191,36,.35); }
+    .pill.log { background: rgba(56,189,248,.12); color: var(--accent); border-color: rgba(56,189,248,.3); }
+    .pill.alert { background: rgba(251,191,36,.12); color: var(--warn); }
+    .pill.critical { background: rgba(248,113,113,.15); color: var(--danger); }
+    .pill.high { background: rgba(251,191,36,.15); color: var(--warn); }
+    .pill.medium { background: rgba(52,211,153,.12); color: var(--success); }
+    .pill.low { background: rgba(148,163,184,.15); color: var(--muted); }
+    .pill.active { background: rgba(52,211,153,.12); color: var(--success); }
+    .pill.review { background: rgba(251,191,36,.12); color: var(--warn); }
+    .disabled-row { opacity: 0.45; }
+    .actions { display: flex; gap: 6px; }
+    .actions button { padding: 4px 10px; font-size: 12px; }
+    /* modal */
+    .modal { display: none; position: fixed; inset: 0; background: rgba(0,0,0,.55); z-index: 100; align-items: center; justify-content: center; padding: 20px; }
+    .modal.open { display: flex; }
+    .modal-box { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; width: min(520px, 96vw); padding: 20px; }
+    .modal-box h2 { margin: 0 0 16px; font-size: 16px; }
+    .field { margin-bottom: 14px; }
+    .field label { display: block; font-size: 11px; color: var(--muted); text-transform: uppercase; margin-bottom: 4px; }
+    .field select { width: 100%; }
+    .modal-foot { display: flex; gap: 8px; justify-content: flex-end; margin-top: 18px; }
+    pre.result { background: #0b1220; border: 1px solid var(--border); border-radius: 8px; padding: 12px; font-size: 11px; max-height: 220px; overflow: auto; margin-top: 12px; white-space: pre-wrap; }
+    code { font-size: 12px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>Common Policy Engine — Policy Templates</h1>
+    <p class="sub">Three-column governance model: <b>Action</b> drives CPE enforcement · <b>Severity</b> · <b>Status</b>. API: <code>/v1/policies</code>, <code>/v1/evaluate</code></p>
+    <div class="toolbar">
+      <label>Tenant <input id="tenant" value="em_tenant_1" /></label>
+      <button id="reload">Reload</button>
+      <button id="seed">Seed defaults</button>
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th>Policy ID</th>
+          <th>Stage</th>
+          <th>Name</th>
+          <th>Rule</th>
+          <th>Action</th>
+          <th>Severity</th>
+          <th>Status</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody id="tbody"></tbody>
+    </table>
+  </div>
+
+  <div id="modal" class="modal">
+    <div class="modal-box">
+      <h2 id="modal-title">Edit policy</h2>
+      <div class="field">
+        <label>Action (CPE enforcement)</label>
+        <select id="m-action">
+          <option value="block">Block</option>
+          <option value="flag_redact">Flag &amp; Redact</option>
+          <option value="flag_notify">Flag &amp; Notify</option>
+          <option value="log">Flag &amp; Log</option>
+          <option value="alert">Alert</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>Severity</label>
+        <select id="m-severity">
+          <option value="critical">Critical</option>
+          <option value="high">High</option>
+          <option value="medium">Medium</option>
+          <option value="low">Low</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>Status</label>
+        <select id="m-lifecycle">
+          <option value="active">Active</option>
+          <option value="review">Review</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>Enabled</label>
+        <select id="m-enabled">
+          <option value="true">Yes</option>
+          <option value="false">No</option>
+        </select>
+      </div>
+      <pre id="test-result" class="result" style="display:none"></pre>
+      <div class="modal-foot">
+        <button type="button" id="m-test">Test evaluate</button>
+        <button type="button" id="m-cancel">Cancel</button>
+        <button type="button" id="m-save" class="primary">Save</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const API = window.location.origin;
+    const ACTION_LABELS = {
+      block: "Block", alert: "Alert", flag_redact: "Flag & Redact",
+      flag_notify: "Flag & Notify", log: "Flag & Log"
+    };
+    let _editId = null;
+    let _policies = [];
+
+    async function api(path, opts) {
+      const r = await fetch(API + path, opts);
+      const text = await r.text();
+      if (!r.ok) throw new Error(text || r.statusText);
+      try { return JSON.parse(text); } catch { return text; }
+    }
+
+    function pill(cls, text) {
+      return `<span class="pill ${cls}">${text}</span>`;
+    }
+
+    function sampleEvaluate(p) {
+      const base = {
+        tenant_id: document.getElementById("tenant").value.trim(),
+        stage: p.stage,
+        source_module: "policy_admin_ui",
+        policy_ids: [p.policy_id],
+        resource: { type: "collection", id: "test-collection", tenant_id: document.getElementById("tenant").value.trim() },
+        context: { collection_name: "test-collection" },
+      };
+      switch (p.rule_type) {
+        case "allowed_filetypes":
+          return { ...base, inputs: [{ input_id: "f1", kind: "file", filename: "bad.exe", extension: "exe" }] };
+        case "pii_scan":
+          return { ...base, inputs: [{ input_id: "f1", kind: "file", filename: "notes.txt", text_preview: "email bob@test.com" }] };
+        case "relevance_threshold":
+          return {
+            ...base,
+            inputs: [
+              { input_id: "chunk-0", kind: "chunk", score: 0.9, filename: "hit.txt" },
+              { input_id: "chunk-1", kind: "chunk", score: 0.4, filename: "miss.txt" },
+            ],
+          };
+        case "stale_content":
+          return { ...base, inputs: [], context: { ...base.context, cognify_status: "succeeded", age_days: 120 } };
+        case "duplicate_content":
+          return { ...base, inputs: [], context: { ...base.context, duplicate_groups: [{ kind: "intra", detail: "dup test" }] } };
+        default:
+          return { ...base, inputs: [{ input_id: "f1", kind: "file", filename: "sample.txt", extension: "txt" }] };
+      }
+    }
+
+    async function load() {
+      const tenant = document.getElementById("tenant").value.trim();
+      const data = await api("/v1/policies?tenant_id=" + encodeURIComponent(tenant) + "&admin=true");
+      _policies = data.policies || [];
+      const tbody = document.getElementById("tbody");
+      tbody.innerHTML = _policies.map(p => `
+        <tr class="${p.enabled ? "" : "disabled-row"}">
+          <td><code>${p.policy_id}</code></td>
+          <td class="stage">${p.stage}</td>
+          <td>${p.name}</td>
+          <td>${p.rule_type}</td>
+          <td>${pill(p.action, ACTION_LABELS[p.action] || p.action)}</td>
+          <td>${pill(p.severity_default, p.severity_default)}</td>
+          <td>${pill(p.lifecycle || "active", (p.lifecycle || "active") === "active" ? "Active" : "Review")}</td>
+          <td class="actions">
+            <button data-edit="${p.policy_id}">Edit</button>
+            <button data-test="${p.policy_id}">Test</button>
+          </td>
+        </tr>
+      `).join("") || "<tr><td colspan=8>No policies</td></tr>";
+      tbody.querySelectorAll("[data-edit]").forEach(b => b.onclick = () => openEdit(b.dataset.edit));
+      tbody.querySelectorAll("[data-test]").forEach(b => b.onclick = () => quickTest(b.dataset.test));
+    }
+
+    function openEdit(id) {
+      const p = _policies.find(x => x.policy_id === id);
+      if (!p) return;
+      _editId = id;
+      document.getElementById("modal-title").textContent = "Edit — " + p.name;
+      document.getElementById("m-action").value = p.action || "alert";
+      document.getElementById("m-severity").value = p.severity_default || "medium";
+      document.getElementById("m-lifecycle").value = p.lifecycle || "active";
+      document.getElementById("m-enabled").value = p.enabled ? "true" : "false";
+      document.getElementById("test-result").style.display = "none";
+      document.getElementById("modal").classList.add("open");
+    }
+
+    function closeModal() {
+      document.getElementById("modal").classList.remove("open");
+      _editId = null;
+    }
+
+    async function saveEdit() {
+      if (!_editId) return;
+      const tenant = document.getElementById("tenant").value.trim();
+      const body = {
+        action: document.getElementById("m-action").value,
+        severity_default: document.getElementById("m-severity").value,
+        lifecycle: document.getElementById("m-lifecycle").value,
+        enabled: document.getElementById("m-enabled").value === "true",
+      };
+      await api(`/v1/policies/${encodeURIComponent(_editId)}?tenant_id=${encodeURIComponent(tenant)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      closeModal();
+      await load();
+    }
+
+    async function runTest(policyId) {
+      const p = _policies.find(x => x.policy_id === policyId);
+      if (!p) return;
+      const body = sampleEvaluate(p);
+      const res = await api("/v1/evaluate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      return res;
+    }
+
+    async function quickTest(id) {
+      try {
+        const res = await runTest(id);
+        alert("Evaluate OK\naggregate_action: " + res.aggregate_action + "\nresults: " + JSON.stringify(res.results, null, 2));
+      } catch (e) { alert(e.message); }
+    }
+
+    document.getElementById("reload").onclick = () => load().catch(e => alert(e.message));
+    document.getElementById("seed").onclick = async () => {
+      try {
+        const r = await api("/v1/policies/seed", { method: "POST" });
+        alert("Seeded " + (r.seeded || 0) + " templates");
+        await load();
+      } catch (e) { alert(e.message); }
+    };
+    document.getElementById("m-cancel").onclick = closeModal;
+    document.getElementById("m-save").onclick = () => saveEdit().catch(e => alert(e.message));
+    document.getElementById("m-test").onclick = async () => {
+      const el = document.getElementById("test-result");
+      el.style.display = "block";
+      el.textContent = "Running…";
+      try {
+        if (_editId) {
+          const p = _policies.find(x => x.policy_id === _editId);
+          if (p) {
+            p.action = document.getElementById("m-action").value;
+          }
+        }
+        const res = await runTest(_editId);
+        el.textContent = JSON.stringify(res, null, 2);
+      } catch (e) { el.textContent = e.message; }
+    };
+    document.getElementById("modal").onclick = e => { if (e.target.id === "modal") closeModal(); };
+    load().catch(e => { document.getElementById("tbody").innerHTML = `<tr><td colspan=8>${e.message}</td></tr>`; });
+  </script>
+</body>
+</html>

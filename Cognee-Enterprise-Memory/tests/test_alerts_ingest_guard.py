@@ -1,4 +1,5 @@
 """Unit tests for the pre-cognify ingest guard (pure logic — no DB/network)."""
+import asyncio
 import types
 
 from server.alerts import ingest_guard as guard
@@ -13,6 +14,9 @@ def _fake_settings(**kw):
         alerts_upload_policy_action="block_alert",
         alerts_upload_pii_action="alert",
         alerts_pii_text_extensions=("txt", "md", "csv", "log"),
+        policy_engine_enabled=False,
+        policy_engine_fail_closed=True,
+        default_tenant_id="em_tenant_1",
     )
     base.update(kw)
     return types.SimpleNamespace(**base)
@@ -40,6 +44,10 @@ def _txt(name, body=""):
     return (name, body.encode("utf-8"), "text/plain")
 
 
+def _scan(collection, files, **kw):
+    return asyncio.run(guard.scan_upload(collection, files, **kw))
+
+
 # ── helpers ───────────────────────────────────────────────────────────
 def test_norm_action_validates():
     assert guard._norm_action("BLOCK_ALERT") == "block_alert"
@@ -48,9 +56,18 @@ def test_norm_action_validates():
 
 def test_is_text_like(monkeypatch):
     _use_settings(monkeypatch)
+    from server.ingest import text_extraction as te
+
+    monkeypatch.setattr(te, "settings", types.SimpleNamespace(
+        alerts_pii_text_extensions=("txt", "md", "csv", "log"),
+        pii_extraction_backend="docling",
+        pii_docling_extensions=("pdf", "docx"),
+        pii_extract_max_chars=50000,
+    ))
     assert guard._is_text_like("notes.TXT")
-    assert not guard._is_text_like("scan.pdf")
-    assert not guard._is_text_like("noext")
+    assert guard._is_text_like("scan.pdf")
+    assert not guard._is_text_like("tool.exe")
+    assert guard._is_text_like("noext")
 
 
 def test_decode_handles_binary():
@@ -60,7 +77,7 @@ def test_decode_handles_binary():
 # ── governance (filename) at upload ───────────────────────────────────
 def test_banned_filetype_blocks_and_alerts(monkeypatch):
     _use_settings(monkeypatch)  # policy action = block_alert
-    scan = guard.scan_upload("c", [_txt("notes.txt", "clean"), ("tool.exe", b"x", "application/octet-stream")])
+    scan = _scan("c", [_txt("notes.txt", "clean"), ("tool.exe", b"x", "application/octet-stream")])
     assert scan.blocked is True
     assert any("tool.exe" in d for d in scan.block_detail)
     pol = [a for a in scan.alerts if a.type == AlertType.policy]
@@ -69,7 +86,7 @@ def test_banned_filetype_blocks_and_alerts(monkeypatch):
 
 def test_restricted_document_flagged(monkeypatch):
     _use_settings(monkeypatch)
-    scan = guard.scan_upload("c", [_txt("Confidential_plan.txt", "ok")])
+    scan = _scan("c", [_txt("Confidential_plan.txt", "ok")])
     pol = [a for a in scan.alerts if a.detector_rule == "policy.restricted_document"]
     assert len(pol) == 1
     assert pol[0].document == "confidential_plan.txt"
@@ -78,14 +95,14 @@ def test_restricted_document_flagged(monkeypatch):
 
 def test_policy_action_alert_only_does_not_block(monkeypatch):
     _use_settings(monkeypatch, alerts_upload_policy_action="alert")
-    scan = guard.scan_upload("c", [("tool.exe", b"x", "application/octet-stream")])
+    scan = _scan("c", [("tool.exe", b"x", "application/octet-stream")])
     assert scan.blocked is False
     assert len(scan.alerts) == 1
 
 
 def test_policy_action_off_skips(monkeypatch):
     _use_settings(monkeypatch, alerts_upload_policy_action="off", alerts_upload_pii_action="off")
-    scan = guard.scan_upload("c", [("tool.exe", b"x", "application/octet-stream")])
+    scan = _scan("c", [("tool.exe", b"x", "application/octet-stream")])
     assert scan.blocked is False and scan.alerts == []
 
 
@@ -93,7 +110,7 @@ def test_policy_action_off_skips(monkeypatch):
 def test_pii_alerts_but_does_not_block_by_default(monkeypatch):
     _use_settings(monkeypatch)  # pii action = alert
     body = "email bob@acme.com ssn 123-45-6789"
-    scan = guard.scan_upload("c", [_txt("data.txt", body)])
+    scan = _scan("c", [_txt("data.txt", body)])
     pii_alerts = [a for a in scan.alerts if a.type == AlertType.pii_flag]
     assert len(pii_alerts) == 1
     assert scan.blocked is False                       # allow + alert
@@ -105,25 +122,56 @@ def test_pii_alerts_but_does_not_block_by_default(monkeypatch):
 
 def test_pii_block_action_blocks(monkeypatch):
     _use_settings(monkeypatch, alerts_upload_pii_action="block_alert")
-    scan = guard.scan_upload("c", [_txt("data.txt", "mail a@b.com")])
+    scan = _scan("c", [_txt("data.txt", "mail a@b.com")])
     assert scan.blocked is True
     assert any("data.txt" in d for d in scan.block_detail)
 
 
-def test_pii_skips_binary_extensions(monkeypatch):
-    _use_settings(monkeypatch)
-    # .pdf isn't in text extensions → not scanned even though bytes contain an email
-    scan = guard.scan_upload("c", [("doc.pdf", b"mail a@b.com", "application/pdf")])
+def test_pii_skips_unsupported_binary(monkeypatch):
+    _use_settings(monkeypatch, pii_extraction_backend="off")
+    from server.ingest import text_extraction as te
+
+    monkeypatch.setattr(te, "settings", types.SimpleNamespace(
+        alerts_pii_text_extensions=("txt", "md", "csv", "log"),
+        pii_extraction_backend="off",
+        pii_docling_extensions=("pdf", "docx"),
+        pii_extract_max_chars=50000,
+    ))
+    # .exe is not text-like and not a docling extension → not scanned
+    scan = _scan("c", [("tool.exe", b"mail a@b.com", "application/octet-stream")])
     assert [a for a in scan.alerts if a.type == AlertType.pii_flag] == []
+
+
+def test_pii_scans_pdf_when_docling_extracts(monkeypatch):
+    _use_settings(monkeypatch)
+    from server.ingest import text_extraction as te
+
+    monkeypatch.setattr(te, "settings", types.SimpleNamespace(
+        alerts_pii_text_extensions=("txt", "md", "csv", "log"),
+        pii_extraction_backend="docling",
+        pii_docling_extensions=("pdf",),
+        pii_extract_max_chars=50000,
+    ))
+
+    def _fake_extract(filename, content):
+        if filename.endswith(".pdf"):
+            return te.TextExtractionResult("mail a@b.com", "ok", "docling")
+        return te.TextExtractionResult(None, "skipped", "")
+
+    monkeypatch.setattr(guard, "extract_text_for_pii", _fake_extract)
+    scan = _scan("c", [("doc.pdf", b"%PDF", "application/pdf")])
+    pii_alerts = [a for a in scan.alerts if a.type == AlertType.pii_flag]
+    assert len(pii_alerts) == 1
+    assert pii_alerts[0].document == "doc.pdf"
 
 
 def test_disabled_returns_empty(monkeypatch):
     _use_settings(monkeypatch, alerts_scan_on_upload=False)
-    scan = guard.scan_upload("c", [_txt("data.txt", "a@b.com"), ("x.exe", b"x", "application/octet-stream")])
+    scan = _scan("c", [_txt("data.txt", "a@b.com"), ("x.exe", b"x", "application/octet-stream")])
     assert scan.blocked is False and scan.alerts == []
 
 
 def test_clean_upload_is_silent(monkeypatch):
     _use_settings(monkeypatch)
-    scan = guard.scan_upload("c", [_txt("readme.txt", "nothing sensitive here")])
+    scan = _scan("c", [_txt("readme.txt", "nothing sensitive here")])
     assert scan.blocked is False and scan.alerts == []

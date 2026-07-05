@@ -1585,6 +1585,125 @@ def _apply_docling_document_loader_patch() -> None:
     )
 
 
+def _apply_s3_temp_file_windows_patch() -> None:
+    """Fix PermissionError [Errno 13] when ingesting s3:// files on Windows.
+
+    cognee's ``data_item_to_text_file`` pulls an ``s3://`` data item into a
+    ``NamedTemporaryFile`` and then hands ``temp_file.name`` to the loader
+    (Docling etc.) to RE-OPEN. On Windows a ``NamedTemporaryFile`` holds an
+    EXCLUSIVE lock on its handle for its whole ``with`` block, so the loader's
+    ``open(name, "rb")`` fails with ``PermissionError [Errno 13]`` and the
+    entire ``add_pipeline`` errors (``PipelineRunFailedError``). This only bites
+    when ``STORAGE_BACKEND=s3`` (upstream files live in MinIO/S3, so every
+    ingest takes the pull-to-temp path); local-disk storage never hits it.
+
+    We replace ``data_item_to_text_file`` with a byte-for-byte equivalent whose
+    s3 branch uses ``delete=False`` + an explicit ``close()`` to release the
+    Windows lock BEFORE the loader re-opens the file, then removes the temp file
+    in ``finally``. The ``file://`` and absolute-path branches are unchanged.
+
+    Mechanics: ``ingest_data`` imported the name directly
+    (``from .data_item_to_text_file import data_item_to_text_file``), so we
+    rebind the reference on BOTH the source module and ``ingest_data``.
+    Idempotent via a marker attribute. Harmless when storage is local.
+    """
+    import os as _os
+    import tempfile as _tempfile
+    from pathlib import Path as _Path
+    from urllib.parse import urlparse as _urlparse
+
+    try:
+        import cognee.tasks.ingestion.data_item_to_text_file as _ditf_mod
+        import cognee.tasks.ingestion.ingest_data as _ingest_mod
+    except ImportError as exc:
+        print(
+            "[run_upstream_cognee] could not import cognee ingestion modules — "
+            f"is the cognee venv active? {exc}",
+            file=sys.stderr,
+        )
+        raise
+
+    if getattr(_ditf_mod.data_item_to_text_file, "_s3_tempfile_win_patched", False):
+        return
+
+    # Reuse the module's own helpers so the patch stays in lock-step with cognee.
+    _pull_from_s3 = _ditf_mod.pull_from_s3
+    _get_loader_engine = _ditf_mod.get_loader_engine
+    _IngestionError = _ditf_mod.IngestionError
+    _settings = _ditf_mod.settings
+
+    async def _patched_data_item_to_text_file(
+        data_item_path: Any,
+        preferred_loaders: Any = None,
+    ) -> Any:
+        if isinstance(data_item_path, str):
+            parsed_url = _urlparse(data_item_path)
+
+            # data is s3 file path — Windows-safe temp handling.
+            if parsed_url.scheme == "s3":
+                path_info = _Path(parsed_url.path)
+                temp_file = _tempfile.NamedTemporaryFile(
+                    mode="wb", suffix=path_info.suffix, delete=False
+                )
+                try:
+                    await _pull_from_s3(data_item_path, temp_file)
+                    temp_file.flush()
+                    temp_file.close()  # release the Windows lock before re-open
+                    loader = _get_loader_engine()
+                    return (
+                        await loader.load_file(temp_file.name, preferred_loaders),
+                        loader.get_loader(temp_file.name, preferred_loaders),
+                    )
+                finally:
+                    try:
+                        temp_file.close()
+                    except OSError:
+                        pass
+                    try:
+                        _os.unlink(temp_file.name)
+                    except OSError:
+                        pass
+
+            # data is local file path
+            elif parsed_url.scheme == "file":
+                if _settings.accept_local_file_path:
+                    loader = _get_loader_engine()
+                    return (
+                        await loader.load_file(data_item_path, preferred_loaders),
+                        loader.get_loader(data_item_path, preferred_loaders),
+                    )
+                raise _IngestionError(message="Local files are not accepted.")
+
+            # data is an absolute file path (Unix /path or Windows C:\path)
+            elif data_item_path.startswith("/") or (
+                _os.name == "nt" and len(data_item_path) > 1 and data_item_path[1] == ":"
+            ):
+                if _settings.accept_local_file_path:
+                    loader = _get_loader_engine()
+                    return (
+                        await loader.load_file(data_item_path, preferred_loaders),
+                        loader.get_loader(data_item_path, preferred_loaders),
+                    )
+                raise _IngestionError(message="Local files are not accepted.")
+
+        raise _IngestionError(message=f"Data type not supported: {type(data_item_path)}")
+
+    _patched_data_item_to_text_file._s3_tempfile_win_patched = True  # type: ignore[attr-defined]
+    _patched_data_item_to_text_file.__wrapped__ = (  # type: ignore[attr-defined]
+        _ditf_mod.data_item_to_text_file
+    )
+
+    # Rebind on the source module AND on ingest_data (imported the name directly).
+    _ditf_mod.data_item_to_text_file = _patched_data_item_to_text_file
+    _ingest_mod.data_item_to_text_file = _patched_data_item_to_text_file
+
+    print(
+        "[run_upstream_cognee] applied s3 temp-file Windows patch: "
+        "data_item_to_text_file closes the temp file before the loader re-opens "
+        "it (fixes PermissionError [Errno 13] on s3:// ingest on Windows)."
+    )
+
+
 def _apply_milvus_vector_adapter_patch() -> None:
     """Register the vendored Milvus adapter so ``VECTOR_DB_PROVIDER=milvus`` works.
 
@@ -2480,6 +2599,10 @@ def main() -> None:
     # Route document formats (COGNEE_DOCLING_EXTENSIONS) through Docling;
     # all other file types keep cognee's native loader selection.
     _apply_docling_document_loader_patch()
+    # Windows-only fix for s3:// ingest: close the pulled temp file before the
+    # loader re-opens it (NamedTemporaryFile holds an exclusive lock on Windows).
+    # No-op in effect when STORAGE_BACKEND is local. Must run before any /add.
+    _apply_s3_temp_file_windows_patch()
     # OCR is left ENABLED (Docling's default) so scanned / image-only PDFs are
     # still read. The previous FileNotFoundError came from RapidOCR falling
     # back to its broken `torch` engine because `onnxruntime` was missing;

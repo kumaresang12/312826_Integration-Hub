@@ -568,12 +568,64 @@ class Settings:
     alerts_upload_pii_action: str = os.getenv(
         "EM_ALERTS_UPLOAD_PII_ACTION", "alert"
     ).strip().lower()
-    # Extensions (no dot) treated as text for upload-time PII scanning. Binary
-    # formats (pdf/docx/…) need text extraction → deferred to the Presidio path.
+    # Extensions (no dot) decoded as UTF-8 for raw PII / policy scan text_preview.
     alerts_pii_text_extensions: tuple[str, ...] = _csv(
         "EM_ALERTS_PII_TEXT_EXTENSIONS",
         ("txt", "md", "markdown", "csv", "tsv", "json", "log", "text",
          "yaml", "yml", "xml", "html", "htm", "ini", "rst"),
+    )
+    # Raw-phase text extraction for binary/office docs before CPE pii_scan.
+    pii_extraction_backend: str = os.getenv(
+        "EM_PII_EXTRACTION_BACKEND", "docling"
+    ).strip().lower()
+    pii_docling_extensions: tuple[str, ...] = _csv(
+        "EM_PII_DOCLING_EXTENSIONS",
+        (
+            "pdf", "doc", "docx", "ppt", "pptx", "xls", "xlsx",
+            "odt", "odp", "ods", "rtf", "epub",
+        ),
+    )
+    pii_extract_max_chars: int = _int("EM_PII_EXTRACT_MAX_CHARS", 50000)
+    # Docling PDF options for policy/PII text extraction (avoid OCR model downloads by default).
+    pii_docling_ocr: bool = (
+        os.getenv("EM_PII_DOCLING_OCR", "false").lower() == "true"
+    )
+    pii_docling_table_structure: bool = (
+        os.getenv("EM_PII_DOCLING_TABLE_STRUCTURE", "false").lower() == "true"
+    )
+    pii_pdf_text_fallback: bool = (
+        os.getenv("EM_PII_PDF_TEXT_FALLBACK", "true").lower() == "true"
+    )
+
+    # ── Common Policy Engine (external governance) ─────────────────────
+    policy_engine_enabled: bool = (
+        os.getenv("EM_POLICY_ENGINE_ENABLED", "false").lower() == "true"
+    )
+    policy_engine_url: str = os.getenv("POLICY_ENGINE_URL", "http://localhost:8096").rstrip("/")
+    policy_engine_timeout: float = _float("POLICY_ENGINE_TIMEOUT", 15.0)
+    # When upload-time CPE call fails: block (fail closed) or allow + log.
+    policy_engine_fail_closed: bool = (
+        os.getenv("EM_POLICY_ENGINE_FAIL_CLOSED", "true").lower() == "true"
+    )
+    default_tenant_id: str = os.getenv("EM_DEFAULT_TENANT_ID", "em_tenant_1")
+    policy_scan_enabled: bool = (
+        os.getenv("EM_POLICY_SCAN_ENABLED", "true").lower() == "true"
+    )
+
+    # ── Draft store (MinIO) — Stage-1 raw docs before vector pipeline ──
+    draft_store_enabled: bool = (
+        os.getenv("EM_DRAFT_STORE_ENABLED", "true").lower() == "true"
+    )
+    draft_minio_endpoint: str = os.getenv(
+        "EM_DRAFT_MINIO_ENDPOINT", "http://localhost:9020"
+    ).rstrip("/")
+    draft_minio_access_key: str = os.getenv("EM_DRAFT_MINIO_ACCESS_KEY", "minioadmin")
+    draft_minio_secret_key: str = os.getenv("EM_DRAFT_MINIO_SECRET_KEY", "minioadmin")
+    draft_minio_bucket: str = os.getenv("EM_DRAFT_MINIO_BUCKET", "em-drafts")
+    final_minio_bucket: str = os.getenv("EM_FINAL_MINIO_BUCKET", "em-store-final")
+    # Run retrieval-stage CPE policies on POST /search results.
+    retrieval_policy_enabled: bool = (
+        os.getenv("EM_RETRIEVAL_POLICY_ENABLED", "true").lower() == "true"
     )
 
 

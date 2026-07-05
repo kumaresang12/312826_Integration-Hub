@@ -91,6 +91,9 @@ async def _lifespan(_: FastAPI):
         settings.upstream_url, settings.anyio_threads,
     )
     await init_store()
+    if settings.policy_engine_enabled:
+        from .policy_scan.store import init_scan_store
+        await init_scan_store()
     if settings.alerts_enabled:
         # Reuses the base store's pool + em schema; safe to call after init_store.
         await init_alerts_store()

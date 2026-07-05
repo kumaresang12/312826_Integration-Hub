@@ -134,6 +134,29 @@ services:
       retries: 3
     restart: unless-stopped
 
+  # Common Policy Engine — template store + execution (schema: policy).
+  # Run standalone: Policy-Service/docker-compose.policy.yml
+  policy-engine:
+    image: docker.io/library/python:3.12-slim
+    container_name: policy-engine
+    working_dir: /app
+    volumes:
+      - ../Policy-Service:/app
+    command: >
+      sh -c "pip install -q -r requirements.txt && python start_server.py"
+    environment:
+      POLICY_HOST: 0.0.0.0
+      POLICY_PORT: 8096
+      POLICY_DB_DSN: postgresql://postgres:postgres123@postgres:5432/cognee_db
+      POLICY_DB_SCHEMA: policy
+      POLICY_SEED_ON_STARTUP: "true"
+    ports:
+      - "8096:8096"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
 volumes:
   cognee_postgres_data:
   cognee_raw_minio:

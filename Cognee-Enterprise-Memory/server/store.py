@@ -142,6 +142,10 @@ ALTER TABLE {schema}.em_files ADD COLUMN IF NOT EXISTS classify_confidence DOUBL
 -- predicate_coverage, table_ratio, shape_source, relations/entities, …) so the UI
 -- can explain WHY a document was routed the way it was.
 ALTER TABLE {schema}.em_files ADD COLUMN IF NOT EXISTS classify_detail     JSONB NOT NULL DEFAULT '{{}}'::jsonb;
+ALTER TABLE {schema}.em_files ADD COLUMN IF NOT EXISTS draft_uri           TEXT;
+ALTER TABLE {schema}.em_files ADD COLUMN IF NOT EXISTS final_uri           TEXT;
+ALTER TABLE {schema}.em_files ADD COLUMN IF NOT EXISTS content_hash        TEXT;
+ALTER TABLE {schema}.em_files ADD COLUMN IF NOT EXISTS pipeline_status     TEXT NOT NULL DEFAULT 'promoted';
 CREATE INDEX IF NOT EXISTS em_files_docset_idx
     ON {schema}.em_files (collection_name, docset_id);
 
@@ -172,10 +176,15 @@ ALTER TABLE {schema}.em_repo_jobs ADD COLUMN IF NOT EXISTS error      TEXT;
 ALTER TABLE {schema}.em_repo_jobs ADD COLUMN IF NOT EXISTS counts     JSONB NOT NULL DEFAULT '{{}}'::jsonb;
 ALTER TABLE {schema}.em_repo_jobs ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT now();
 ALTER TABLE {schema}.em_repo_jobs ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT now();
+
+-- EM tenant + policy bindings (Common Policy Engine integration)
+ALTER TABLE {schema}.em_collections ADD COLUMN IF NOT EXISTS tenant_id TEXT;
+ALTER TABLE {schema}.em_collections ADD COLUMN IF NOT EXISTS policy_bindings JSONB NOT NULL DEFAULT '[]'::jsonb;
 """
 
 _SELECT_COLS = (
     "external_id AS id, name, description, visibility, document_types, metadata_fields,"
+    " tenant_id, policy_bindings,"
     " created_at, updated_at,"
     " cognify_status, cognify_started_at, cognify_finished_at, cognify_error"
 )
@@ -191,7 +200,7 @@ def _utc_iso(dt: datetime | None) -> str | None:
 
 def _row_to_dict(row: asyncpg.Record) -> dict[str, Any]:
     d = dict(row)
-    for k in ("document_types", "metadata_fields"):
+    for k in ("document_types", "metadata_fields", "policy_bindings"):
         v = d.get(k)
         if isinstance(v, str):
             try:
@@ -200,6 +209,8 @@ def _row_to_dict(row: asyncpg.Record) -> dict[str, Any]:
                 d[k] = []
         elif v is None:
             d[k] = []
+    if d.get("policy_bindings") is None:
+        d["policy_bindings"] = []
     d["created_at"] = _utc_iso(d.get("created_at"))
     d["updated_at"] = _utc_iso(d.get("updated_at"))
     d["cognify_started_at"]  = _utc_iso(d.get("cognify_started_at"))
@@ -332,8 +343,8 @@ async def create(record: dict[str, Any]) -> dict[str, Any]:
                     f"""
                     INSERT INTO {_TABLE}
                         (name, external_id, description, visibility,
-                         document_types, metadata_fields)
-                    VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb)
+                         document_types, metadata_fields, tenant_id, policy_bindings)
+                    VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7, $8::jsonb)
                     RETURNING {_SELECT_COLS}
                     """,
                     name,
@@ -342,6 +353,8 @@ async def create(record: dict[str, Any]) -> dict[str, Any]:
                     record.get("visibility", "private"),
                     json.dumps(record.get("document_types") or []),
                     json.dumps(record.get("metadata_fields") or []),
+                    record.get("tenant_id"),
+                    json.dumps(record.get("policy_bindings") or []),
                 )
                 break
             except asyncpg.UniqueViolationError as exc:
@@ -407,34 +420,39 @@ async def record_files(
     files: list[tuple[str, int, str | None]],
     routing: dict[str, dict[str, Any]] | None = None,
     deferred: bool = False,
+    *,
+    draft_meta: dict[str, dict[str, Any]] | None = None,
 ) -> None:
     """Insert one row per uploaded file (``(filename, size_bytes, content_type)``).
 
     ``app_id`` is the NodeSet tag for this batch (NULL/None when untagged).
 
-    ``routing`` optionally carries the store-routing decision per filename:
-    ``{filename: {"docset_id", "store_type", "classify_source",
-    "classify_confidence"}}``. Missing entries default to ``vector_graph`` so
-    behaviour is unchanged when routing is disabled.
+    ``routing`` optionally carries the store-routing decision per filename.
+    ``draft_meta`` optional per-filename: ``{draft_uri, content_hash, pipeline_status}``.
 
     ``deferred=True`` (dataset-mode upload): record files WITHOUT a per-file
-    decision — ``store_type`` is set to the ``pending`` sentinel and
-    ``classify_source='deferred'``. The dataset-level vote at cognify overwrites
-    every row via :func:`set_all_store_types`.
+    decision — ``store_type`` is set to the ``pending`` sentinel.
     """
     if not files:
         return
     pool = _get_pool()
     routing = routing or {}
+    draft_meta = draft_meta or {}
     rows = []
     for (fn, size, ctype) in files:
         info = routing.get(fn) or {}
+        dmeta = draft_meta.get(fn) or {}
         if deferred:
             store_type = PENDING_STORE_TYPE
             classify_source = "deferred"
         else:
             store_type = normalize_store_type(info.get("store_type"))
             classify_source = info.get("classify_source")
+        detail = dict(info.get("classify_detail") or {})
+        if dmeta.get("text_preview") is not None:
+            detail["policy_text_preview"] = dmeta.get("text_preview")
+        if dmeta.get("extraction_status"):
+            detail["policy_extraction_status"] = dmeta.get("extraction_status")
         rows.append((
             collection_name,
             app_id,
@@ -445,7 +463,10 @@ async def record_files(
             store_type,
             classify_source,
             info.get("classify_confidence"),
-            json.dumps(info.get("classify_detail") or {}),
+            json.dumps(detail),
+            dmeta.get("draft_uri"),
+            dmeta.get("content_hash"),
+            dmeta.get("pipeline_status") or "promoted",
         ))
     async with pool.acquire() as conn:
         await conn.executemany(
@@ -453,10 +474,55 @@ async def record_files(
             INSERT INTO {_FILES_TABLE}
                 (collection_name, app_id, filename, content_type, size_bytes,
                  docset_id, store_type, classify_source, classify_confidence,
-                 classify_detail)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb)
+                 classify_detail, draft_uri, content_hash, pipeline_status)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12, $13)
             """,
             rows,
+        )
+
+
+async def set_file_pipeline_status(
+    collection_name: str,
+    filename: str,
+    pipeline_status: str,
+) -> None:
+    pool = _get_pool()
+    async with pool.acquire() as conn:
+        await conn.execute(
+            f"""
+            UPDATE {_FILES_TABLE}
+            SET pipeline_status = $3
+            WHERE collection_name = $1 AND filename = $2
+            """,
+            collection_name,
+            filename,
+            pipeline_status,
+        )
+
+
+async def finalize_file_to_final_store(
+    collection_name: str,
+    filename: str,
+    *,
+    final_uri: str,
+    content_hash: str | None = None,
+) -> None:
+    """Move file metadata from draft → final store (draft object deleted separately)."""
+    pool = _get_pool()
+    async with pool.acquire() as conn:
+        await conn.execute(
+            f"""
+            UPDATE {_FILES_TABLE}
+            SET final_uri = $3,
+                draft_uri = NULL,
+                pipeline_status = 'promoted',
+                content_hash = COALESCE($4, content_hash)
+            WHERE collection_name = $1 AND filename = $2
+            """,
+            collection_name,
+            filename,
+            final_uri,
+            content_hash,
         )
 
 
@@ -476,7 +542,7 @@ async def list_files(
             SELECT id, collection_name, app_id, filename, content_type,
                    size_bytes, uploaded_at,
                    docset_id, store_type, classify_source, classify_confidence,
-                   classify_detail
+                   classify_detail, draft_uri, final_uri, content_hash, pipeline_status
             FROM {_FILES_TABLE}
             WHERE {where}
             ORDER BY uploaded_at DESC, id DESC

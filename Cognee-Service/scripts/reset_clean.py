@@ -17,9 +17,14 @@ NOT import cognee at all. It:
      Bolt (MATCH (n) DETACH DELETE n). The shared Memgraph graph is not stored
      under SYSTEM_ROOT_DIRECTORY, so it would otherwise survive a reset as
      orphaned graph data.
+  5. WIPES MinIO buckets on cognee-raw-minio (:9020): upstream ``cognee-raw``
+     plus EM ``em-drafts`` / ``em_store_final`` when configured in
+     Cognee-Enterprise-Memory/.env.
 
 PREREQUISITE: the upstream cognee server MUST be stopped (otherwise the DB drop
-will block on active connections and the store files are locked).
+will block on active connections and the store files are locked). MinIO
+(cognee-raw-minio) should be running so object stores can be emptied; if it is
+down, MinIO reset is skipped with a warning.
 
 The relational schema is recreated automatically on next server startup
 (SKIP_RELATIONAL_MIGRATIONS=true -> Base.metadata.create_all()).
@@ -53,6 +58,10 @@ STORE_DIRS = [
 # Upstream cognee .env — read (not imported) to discover the Milvus endpoint so
 # the remote vector store can be wiped alongside the local stores.
 COGNEE_ENV = Path(r"C:\Projects\Reinv.AI\cognee\.env")
+
+# EM draft/final MinIO buckets (same cognee-raw-minio instance on :9020).
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+EM_ENV = _REPO_ROOT / "Cognee-Enterprise-Memory" / ".env"
 
 
 async def reset_database() -> None:
@@ -199,6 +208,121 @@ async def reset_memgraph() -> None:
         print(f"[reset] WARN Memgraph reset failed (continuing): {exc}")
 
 
+def _minio_buckets_to_wipe(cognee_env: dict[str, str], em_env: dict[str, str]) -> list[str]:
+    """Collect unique MinIO bucket names from cognee + EM env."""
+    buckets: list[str] = []
+    raw = cognee_env.get("COGNEE_MINIO_BUCKET") or cognee_env.get("STORAGE_S3_BUCKET", "cognee-raw")
+    if raw:
+        buckets.append(raw)
+    draft_enabled = em_env.get("EM_DRAFT_STORE_ENABLED", "true").lower() == "true"
+    if draft_enabled or em_env:
+        for key, default in (
+            ("EM_DRAFT_MINIO_BUCKET", "em-drafts"),
+            ("EM_FINAL_MINIO_BUCKET", "em_store_final"),
+        ):
+            name = em_env.get(key, default)
+            if name and name not in buckets:
+                buckets.append(name)
+    return buckets
+
+
+def _get_s3_client(endpoint: str, access_key: str, secret_key: str) -> object | None:
+    """Return a boto3 S3 client (direct boto3 or via s3fs)."""
+    try:
+        import boto3
+        from botocore.client import Config
+
+        return boto3.client(
+            "s3",
+            endpoint_url=endpoint,
+            aws_access_key_id=access_key,
+            aws_secret_access_key=secret_key,
+            config=Config(signature_version="s3v4"),
+        )
+    except ImportError:
+        pass
+
+    try:
+        import s3fs
+
+        fs = s3fs.S3FileSystem(
+            key=access_key,
+            secret=secret_key,
+            client_kwargs={"endpoint_url": endpoint},
+        )
+        return fs.s3
+    except ImportError:
+        return None
+
+
+def _wipe_minio_bucket(client: object, bucket: str) -> int:
+    """Delete all objects in a bucket via boto3 single-object DELETE (MinIO-safe)."""
+    removed = 0
+    paginator = client.get_paginator("list_objects_v2")  # type: ignore[attr-defined]
+    for page in paginator.paginate(Bucket=bucket):
+        for obj in page.get("Contents") or []:
+            client.delete_object(Bucket=bucket, Key=obj["Key"])  # type: ignore[attr-defined]
+            removed += 1
+    return removed
+
+
+def reset_minio() -> None:
+    """Empty cognee-raw + EM draft/final buckets on local MinIO (:9020).
+
+    Reads ``COGNEE_MINIO_*`` from cognee\\.env and ``EM_DRAFT_MINIO_*`` /
+    ``EM_FINAL_MINIO_BUCKET`` from Cognee-Enterprise-Memory\\.env. Skipped if
+    boto3 is unavailable or MinIO is unreachable; failures are warned, not fatal.
+    Uses single-object DELETE (not batch DeleteObjects) for MinIO compatibility.
+    """
+    cognee_env = _read_env(COGNEE_ENV)
+    em_env = _read_env(EM_ENV)
+    buckets = _minio_buckets_to_wipe(cognee_env, em_env)
+    if not buckets:
+        print("[reset] no MinIO buckets configured, skipped")
+        return
+
+    endpoint = (
+        cognee_env.get("COGNEE_MINIO_ENDPOINT")
+        or em_env.get("EM_DRAFT_MINIO_ENDPOINT")
+        or "http://localhost:9020"
+    )
+    access_key = (
+        cognee_env.get("COGNEE_MINIO_ACCESS_KEY")
+        or em_env.get("EM_DRAFT_MINIO_ACCESS_KEY")
+        or "minioadmin"
+    )
+    secret_key = (
+        cognee_env.get("COGNEE_MINIO_SECRET_KEY")
+        or em_env.get("EM_DRAFT_MINIO_SECRET_KEY")
+        or "minioadmin"
+    )
+
+    client = _get_s3_client(endpoint, access_key, secret_key)
+    if client is None:
+        print(
+            "[reset] WARN boto3/s3fs not available, skipping MinIO reset "
+            "(pip install boto3 or s3fs)"
+        )
+        return
+
+    try:
+        from botocore.exceptions import ClientError
+    except ImportError:
+        ClientError = Exception  # type: ignore[misc, assignment]
+
+    for bucket in buckets:
+        try:
+            client.head_bucket(Bucket=bucket)
+        except ClientError:
+            print(f"[reset] MinIO bucket {bucket!r} (missing, skipped)")
+            continue
+        try:
+            n = _wipe_minio_bucket(client, bucket)
+            print(f"[reset] MinIO wiped bucket {bucket!r} ({n} object(s)) at {endpoint}")
+        except Exception as exc:  # noqa: BLE001
+            print(f"[reset] WARN MinIO wipe failed for {bucket!r} (continuing): {exc}")
+
+
 def reset_stores() -> None:
     for d in STORE_DIRS:
         if not d.exists():
@@ -219,6 +343,7 @@ async def main() -> int:
     await reset_database()
     await reset_milvus()
     await reset_memgraph()
+    reset_minio()
     reset_stores()
     print("[reset] DONE. Start the upstream server to recreate the schema.")
     return 0

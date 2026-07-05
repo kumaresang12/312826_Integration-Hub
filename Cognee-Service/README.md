@@ -667,10 +667,32 @@ ENABLE_BACKEND_ACCESS_CONTROL=true
 CACHING=false
 
 # ── Storage roots (all three MUST be set and MUST already exist) ────
+# Windows dev: LOCAL DISK (see the Windows-vs-prod note below — do NOT
+# point DATA_ROOT at s3:// on Windows).
 DATA_ROOT_DIRECTORY=C:\cognee-data\data
 SYSTEM_ROOT_DIRECTORY=C:\cognee-data\system
 CACHE_ROOT_DIRECTORY=C:\cognee-data\cache
+STORAGE_BACKEND=local
 ```
+
+> **Raw-file storage: Windows dev vs Linux production.**
+> `DATA_ROOT` / `SYSTEM_ROOT` / `CACHE_ROOT` hold cognee's **raw uploaded
+> documents + extracted-text cache**. They are independent of the DBs
+> (Postgres / Milvus / Memgraph) and of EM's MinIO buckets
+> (`em-drafts` / `em-store-final`) — changing them only moves where the
+> raw PDFs sit.
+>
+> - **Windows dev → local disk** (`STORAGE_BACKEND=local`, paths above).
+>   On Windows an `s3://` `DATA_ROOT` breaks ingestion: cognee pulls each
+>   file into a `NamedTemporaryFile` that stays open, then Docling
+>   re-opens it by name and Windows' exclusive lock rejects the re-open
+>   with `PermissionError [Errno 13]` (the `add_pipeline` then errors).
+>   Local disk takes the absolute-path branch — it opens the real file
+>   directly, so there's no temp copy and no lock.
+> - **Linux production → S3 / MinIO** (`STORAGE_BACKEND=s3`,
+>   `DATA_ROOT_DIRECTORY=s3://cognee-raw/data`, `AWS_*` creds). POSIX has
+>   no mandatory lock, so the pull-to-temp path works and **no patch is
+>   needed**. See `.env.example` for the full prod block.
 
 > **Why 8 envs and not 4?** Cognee 1.1 internally splits its config
 > into `LLMConfig` and `EmbeddingConfig`; both blocks must be present

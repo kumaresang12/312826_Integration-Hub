@@ -8,6 +8,8 @@ asyncpg>=0.29
 # Semantic near-duplicate detector (server/alerts/semdup.py): vectorised
 # cosine similarity over chunk embeddings. Falls back to pure Python if absent.
 numpy>=1.26
+# Draft store (MinIO / S3-compatible) for Stage-1 raw document staging
+s3fs>=2024.2.0
 # Code-repo ingestion (server/code/): clone + tree-sitter parse — pure
 # Python, NO cognee SDK. The parsed node/edge JSON is POSTed to the
 # upstream cognee server's /api/v1/code/datapoints wrapper endpoint.
@@ -29,10 +31,9 @@ python-docx>=1.1
 # The small English model is pinned as a wheel so it installs with requirements.
 spacy>=3.7,<4.0
 en_core_web_sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl
-# Docling: layout-aware table-vs-narrative ratio for PDF/DOCX/PPTX (heavyweight,
-# pulls torch). Currently DISABLED (EM_STORE_ROUTING_DOCLING_ENABLED=false) — the
-# regex table-ratio is used instead. Uncomment to enable.
-# docling>=2.0
+# Docling: layout-aware conversion for PII raw scan (PDF/DOCX/PPTX/…).
+# Heavy (pulls torch). Required when EM_PII_EXTRACTION_BACKEND=docling.
+docling>=2.0
 # GLiNER: optional zero-shot NER provider (EM_STORE_ROUTING_NER_PROVIDER=gliner|auto).
 # Not used with provider=spacy. Uncomment to enable.
 # gliner>=0.2.13

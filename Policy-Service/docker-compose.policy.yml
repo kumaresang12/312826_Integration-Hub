@@ -1,0 +1,29 @@
+# Policy Service local compose — shares cognee Postgres (policy schema).
+#
+# Start (after cognee-postgres is up):
+#   podman-compose -f docker-compose.policy.yml up -d
+#
+# Or run directly:
+#   cd Policy-Service && python start_server.py
+
+services:
+  policy-engine:
+    image: python:3.12-slim
+    container_name: policy-engine
+    working_dir: /app
+    volumes:
+      - .:/app
+    command: >
+      sh -c "pip install -q -r requirements.txt &&
+             python start_server.py"
+    environment:
+      POLICY_HOST: 0.0.0.0
+      POLICY_PORT: 8096
+      POLICY_DB_DSN: postgresql://postgres:postgres123@host.containers.internal:5432/cognee_db
+      POLICY_DB_SCHEMA: policy
+      POLICY_SEED_ON_STARTUP: "true"
+    ports:
+      - "8096:8096"
+    extra_hosts:
+      - "host.containers.internal:host-gateway"
+    restart: unless-stopped

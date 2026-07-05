@@ -37,6 +37,14 @@ class MetadataField(BaseModel):
 
 class CollectionCreate(BaseModel):
     name: str = Field(..., description="Permanent collection identifier")
+    tenant_id: str = Field(
+        ...,
+        description="EM tenant registry id for policy binding (e.g. em_tenant_1)",
+    )
+    policy_ids: list[str] = Field(
+        default_factory=list,
+        description="Policy template IDs chosen from Common Policy Engine (all stages)",
+    )
     description: str = ""
     visibility: Literal["private", "public"] = "private"
     document_types: list[str] = Field(default_factory=list)
@@ -51,14 +59,49 @@ class CollectionCreate(BaseModel):
             )
         return v
 
+    @field_validator("tenant_id")
+    @classmethod
+    def _valid_tenant(cls, v: str) -> str:
+        tid = (v or "").strip()
+        if not tid:
+            raise ValueError("tenant_id is required")
+        return tid
+
+
+class ApplicablePolicySummary(BaseModel):
+    policy_id: str
+    stage: str
+    name: str
+    description: str = ""
+    rule_type: str
+    enforcement: dict[str, Any] = Field(default_factory=dict)
+    signal_class: str = "raw"
+    enabled: bool = True
+
+
+class PolicyTemplateOption(BaseModel):
+    """One row for the collection-create policy picker dropdown."""
+    policy_id: str
+    tenant_id: str
+    stage: str
+    name: str
+    description: str = ""
+    rule_type: str
+    signal_class: str = "raw"
+    policy_type: str = "Security"
+    enabled: bool = True
+
 
 class CollectionOut(BaseModel):
     id: str | None = None  # public identifier: ``EM-DS-NNNNNN``
     name: str
+    tenant_id: str | None = None
     description: str = ""
     visibility: Literal["private", "public"] = "private"
     document_types: list[str] = Field(default_factory=list)
     metadata_fields: list[MetadataField] = Field(default_factory=list)
+    policy_bindings: list[dict[str, Any]] = Field(default_factory=list)
+    applicable_policies: list[ApplicablePolicySummary] = Field(default_factory=list)
     created_at: str | None = None
     updated_at: str | None = None
     upstream_id: str | None = None
@@ -81,13 +124,31 @@ async def _index_upstream() -> dict[str, str]:
 
 
 def _merge(record: dict[str, Any], upstream_id: str | None) -> CollectionOut:
+    bindings = record.get("policy_bindings") or []
+    applicable = [
+        ApplicablePolicySummary(
+            policy_id=b.get("policy_id", ""),
+            stage=b.get("stage", ""),
+            name=b.get("name", ""),
+            description=b.get("description", ""),
+            rule_type=b.get("rule_type", ""),
+            enforcement=b.get("enforcement", {}),
+            signal_class=b.get("signal_class", "raw"),
+            enabled=bool(b.get("enabled", True)),
+        )
+        for b in bindings
+        if b.get("policy_id")
+    ]
     return CollectionOut(
         id=record.get("id"),
         name=record["name"],
+        tenant_id=record.get("tenant_id"),
         description=record.get("description", ""),
         visibility=record.get("visibility", "private"),
         document_types=record.get("document_types") or [],
         metadata_fields=record.get("metadata_fields") or [],
+        policy_bindings=bindings,
+        applicable_policies=applicable,
         created_at=record.get("created_at"),
         updated_at=record.get("updated_at"),
         upstream_id=upstream_id,
@@ -176,15 +237,143 @@ async def _collect_stats(dataset_name: str) -> dict[str, int]:
 
 
 # ── Endpoints ─────────────────────────────────────────────────────────
+@router.get("/policy-templates", response_model=list[PolicyTemplateOption])
+async def list_policy_templates(
+    tenant_id: str = Query(..., description="EM tenant id, e.g. em_tenant_1"),
+) -> list[PolicyTemplateOption]:
+    """List CPE policy templates for the tenant (all stages) — powers create UI dropdown."""
+    if not settings.policy_engine_enabled:
+        raise HTTPException(
+            status_code=503,
+            detail="policy engine not enabled (set EM_POLICY_ENGINE_ENABLED=true)",
+        )
+    from ..policy_client import PolicyEngineError, list_policies
+
+    try:
+        listed = await list_policies(tenant_id)
+    except PolicyEngineError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    # Tenant rows override platform (*) — list_policies already merges.
+    return [
+        PolicyTemplateOption(
+            policy_id=p.policy_id,
+            tenant_id=p.tenant_id,
+            stage=p.stage,
+            name=p.name,
+            description=p.description,
+            rule_type=p.rule_type,
+            signal_class=getattr(p, "signal_class", "raw") or "raw",
+            policy_type=getattr(p, "policy_type", "Security") or "Security",
+            enabled=p.enabled,
+        )
+        for p in listed.policies
+        if p.enabled
+    ]
+
+
 @router.post("/collections", response_model=CollectionOut, status_code=201)
 async def create_collection(payload: CollectionCreate) -> CollectionOut:
     """Create a new collection (local metadata only — upstream dataset
-    is materialised on the first file upload)."""
+    is materialised on the first file upload).
+
+    When the Common Policy Engine is enabled, ``policy_ids`` selects which
+    templates to snapshot on the collection (user choice from dropdown).
+    """
+    bindings: list[dict[str, Any]] = []
+    applicable: list[ApplicablePolicySummary] = []
+
+    if settings.policy_engine_enabled and payload.policy_ids:
+        from ..policy_client import (
+            PolicyEngineError,
+            bindings_for_selected,
+            list_policies,
+        )
+
+        try:
+            listed = await list_policies(payload.tenant_id)
+        except PolicyEngineError as exc:
+            raise HTTPException(
+                status_code=503,
+                detail=f"policy engine unavailable: {exc}",
+            ) from exc
+        bindings = bindings_for_selected(listed.policies, payload.policy_ids)
+        unknown = set(payload.policy_ids) - {b["policy_id"] for b in bindings}
+        if unknown:
+            raise HTTPException(
+                status_code=400,
+                detail=f"unknown or disabled policy_ids: {sorted(unknown)}",
+            )
+        applicable = [
+            ApplicablePolicySummary(
+                policy_id=b["policy_id"],
+                stage=b["stage"],
+                name=b["name"],
+                description=b.get("description", ""),
+                rule_type=b["rule_type"],
+                enforcement=b.get("enforcement", {}),
+                signal_class=b.get("signal_class", "raw"),
+                enabled=b.get("enabled", True),
+            )
+            for b in bindings
+        ]
+
+    record_data = payload.model_dump(exclude={"policy_ids"})
+    record_data["policy_bindings"] = bindings
     try:
-        rec = await store.create(payload.model_dump())
+        rec = await store.create(record_data)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    return _merge(rec, None)
+    out = _merge(rec, None)
+    if applicable:
+        out.applicable_policies = applicable
+    return out
+
+
+class PolicyScanRequest(BaseModel):
+    stages: list[str] | None = Field(
+        default=None,
+        description="upload|ingestion|retrieval|generation — default: stages from collection policy_bindings",
+    )
+    incremental: bool = True
+    force: bool = False
+
+
+@router.post("/collections/{collection_id}/policy-scan")
+async def policy_scan_collection(
+    collection_id: str,
+    body: PolicyScanRequest | None = None,
+) -> dict[str, Any]:
+    """Run staged policy scan via Common Policy Engine → persist alerts in EM."""
+    from ..policy_client import PolicyEngineError
+    from ..policy_scan.orchestrator import run_collection_policy_scan
+
+    if not settings.policy_scan_enabled:
+        raise HTTPException(status_code=503, detail="policy scan disabled (EM_POLICY_SCAN_ENABLED=false)")
+    if not settings.policy_engine_enabled:
+        raise HTTPException(
+            status_code=503,
+            detail="policy engine not enabled (set EM_POLICY_ENGINE_ENABLED=true)",
+        )
+
+    rec = await _require_by_id(collection_id)
+    name = rec["name"]
+    req = body or PolicyScanRequest()
+    valid_stages = {"upload", "ingestion", "retrieval", "generation"}
+    stages = [s for s in (req.stages or []) if s in valid_stages] or None
+
+    try:
+        result = await run_collection_policy_scan(
+            name,
+            rec,
+            stages=stages,  # type: ignore[arg-type]
+            incremental=req.incremental,
+            force=req.force,
+        )
+    except PolicyEngineError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    return {"id": collection_id, **result}
 
 
 @router.get("/collections", response_model=list[CollectionOut])
@@ -325,7 +514,7 @@ async def upload_files(
         ),
     ),
 ) -> dict[str, Any]:
-    """Upload one or more files to a collection (proxies upstream /add)."""
+    """Stage-1 upload: store raw files in MinIO draft only — scan on Policy scan."""
     rec = await _require_by_id(collection_id)
     name = rec["name"]
     payload = [
@@ -333,20 +522,54 @@ async def upload_files(
         for f in files
     ]
 
-    # Pre-cognify ingest guard: governance + PII checks on the RAW upload,
-    # before anything is sent upstream / embedded. Action is config-driven
-    # (block / alert / block_alert / off). Alerting is best-effort (non-fatal);
-    # blocking rejects the batch so nothing gets ingested.
     from ..config import settings as _s
+    draft_meta: dict[str, dict[str, Any]] = {}
+
+    if _s.policy_engine_enabled and _s.draft_store_enabled:
+        from ..policy_pipeline import store_drafts_only
+
+        draft_meta = await store_drafts_only(name, rec, payload)
+        try:
+            await store.record_files(
+                name,
+                app_id,
+                [(fn, len(content or b""), ctype) for (fn, content, ctype) in payload],
+                routing={},
+                deferred=False,
+                draft_meta=draft_meta,
+            )
+        except Exception as rexc:  # noqa: BLE001
+            logger.warning("failed to record draft metadata for %s: %s", name, rexc)
+
+        return {
+            "id": collection_id,
+            "collection": name,
+            "uploaded": len(payload),
+            "app_id": app_id,
+            "draft": True,
+            "upstream": None,
+            "alerts": [],
+            "message": f"Stored {len(payload)} file(s) in draft store — run Policy scan to evaluate policies.",
+            "routing": {},
+        }
+
+    # Legacy path (policy engine off): ingest guard + upstream
     guard_alerts: list[str] = []
+    bindings = rec.get("policy_bindings") or []
     if _s.alerts_enabled and _s.alerts_scan_on_upload:
         from ..alerts import ingest_guard as _guard, service as _alerts
-        scan = _guard.scan_upload(name, payload)
+        scan = await _guard.scan_upload(
+            name,
+            payload,
+            tenant_id=rec.get("tenant_id"),
+            policy_bindings=bindings,
+            app_id=app_id,
+        )
         for draft in scan.alerts:
             try:
                 row = await _alerts.create_alert(draft)
                 guard_alerts.append(row["uid"])
-            except Exception as gexc:  # noqa: BLE001 — alerting must not break upload
+            except Exception as gexc:  # noqa: BLE001
                 logger.warning("ingest-guard alert failed for %s: %s", name, gexc)
         if scan.blocked:
             raise HTTPException(
@@ -387,6 +610,7 @@ async def upload_files(
             [(fn, len(content or b""), ctype) for (fn, content, ctype) in payload],
             routing=routing,
             deferred=_s.store_routing_enabled and dataset_mode,
+            draft_meta=draft_meta,
         )
     except Exception as rexc:  # noqa: BLE001 — bookkeeping must not break upload
         logger.warning("failed to record file metadata for %s: %s", name, rexc)
@@ -394,6 +618,7 @@ async def upload_files(
     return {
         "id": collection_id, "collection": name, "uploaded": len(payload),
         "app_id": app_id, "upstream": result, "alerts": guard_alerts,
+        "draft": False,
         "routing": {
             fn: {
                 "store_type": info["store_type"],
@@ -805,9 +1030,22 @@ async def cognify_collection(
 ) -> dict[str, Any]:
     """Kick off a knowledge-graph build in the background.
 
+    When EM_POLICY_SCAN_ENABLED, cognify:
+      1. Verifies all policy scan stages are complete (upload + ingestion)
+      2. Verifies no blocking alerts exist (flag/PII alerts are OK)
+      3. Deletes the temp upstream dataset (built during policy scan)
+      4. Moves files from draft → final store
+      5. Re-adds from final store + runs final cognify
+
     Returns 202 immediately. Poll ``GET /collections/{id}/cognify/status``
     until ``cognify_status`` is ``succeeded`` or ``failed``.
     """
+    from ..policy_client import PolicyEngineError
+    from ..policy_pipeline import (
+        cognify_with_policy_flow,
+        validate_cognify_policy_gate,
+    )
+
     rec = await _require_by_id(collection_id)
     name = rec["name"]
     if rec.get("cognify_status") == "running":
@@ -816,13 +1054,26 @@ async def cognify_collection(
             detail=f"cognify already running for {collection_id!r} (started {rec.get('cognify_started_at')})",
         )
 
+    try:
+        await validate_cognify_policy_gate(name, rec)
+    except PolicyEngineError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
     await store.set_cognify_status(name, "running", error=None, started=True)
 
     async def _run(n: str) -> None:
         try:
-            result = await _run_cognify(n)
-            logger.info("background cognify %s succeeded: %s", n, str(result)[:200])
             from ..config import settings as _s
+
+            fresh = await store.get(n) or rec
+
+            if _s.policy_engine_enabled and _s.draft_store_enabled and _s.policy_scan_enabled:
+                result = await cognify_with_policy_flow(n, fresh)
+                logger.info("cognify (policy flow) %s succeeded: %s", n, str(result)[:200])
+            else:
+                result = await _run_cognify(n)
+                logger.info("background cognify %s succeeded: %s", n, str(result)[:200])
+
             if _s.run_improve_after_cognify:
                 try:
                     imp = await get_upstream().improve(n)
@@ -830,12 +1081,12 @@ async def cognify_collection(
                 except Exception as iexc:  # noqa: BLE001
                     logger.warning("background improve %s failed (non-fatal): %s", n, iexc)
             await store.set_cognify_status(n, "succeeded", error=None, finished=True)
-            # Ingestion-time alert detection (non-fatal). Runs the built-in
-            # detectors (stale-content + duplicate) scoped to this collection.
-            # NOTE: scoped to one collection, so it catches intra-collection
-            # duplicates; cross-collection duplicates need a full POST /scan.
-            from ..config import settings as _s
-            if _s.alerts_enabled and _s.alerts_scan_on_cognify:
+
+            if (
+                _s.alerts_enabled
+                and _s.alerts_scan_on_cognify
+                and not _s.policy_engine_enabled
+            ):
                 try:
                     from ..alerts import service as _alerts
                     res = await _alerts.run_scan(collection=n, types=None)

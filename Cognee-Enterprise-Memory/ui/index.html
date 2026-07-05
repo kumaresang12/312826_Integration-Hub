@@ -513,7 +513,51 @@
       font-family: inherit;
     }
     .form-row textarea { min-height: 70px; resize: vertical; }
-    .form-row input:focus, .form-row textarea:focus {
+    .form-row select[multiple] {
+      width: 100%;
+      min-height: 140px;
+      padding: 8px 10px;
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: 6px;
+      color: var(--text);
+      font-size: 13px;
+      font-family: inherit;
+    }
+    .policy-checkbox-list {
+      border: 1px solid var(--border-strong);
+      border-radius: 6px;
+      padding: 8px 10px;
+      max-height: 200px;
+      overflow-y: auto;
+      background: var(--surface);
+    }
+    .policy-checkbox-list label {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      padding: 6px 4px;
+      font-size: 13px;
+      cursor: pointer;
+      border-radius: 4px;
+    }
+    .policy-checkbox-list label:hover { background: var(--accent-soft, rgba(80,140,255,0.08)); }
+    .policy-checkbox-list .policy-stage {
+      font-size: 10px;
+      text-transform: uppercase;
+      color: var(--muted);
+      min-width: 72px;
+      padding-top: 2px;
+    }
+    .policy-attached-panel {
+      margin-bottom: 14px;
+      padding: 10px 12px;
+      border: 1px solid var(--border-strong);
+      border-radius: 6px;
+      background: var(--surface);
+    }
+    .policy-attached-panel.empty { color: var(--muted); font-size: 13px; }
+    .form-row input:focus, .form-row textarea:focus, .form-row select:focus {
       outline: none;
       border-color: var(--accent);
       box-shadow: 0 0 0 2px var(--accent-soft);
@@ -695,6 +739,74 @@
     }
     .actions-bar .btn { padding: 6px 12px; font-size: 12px; }
 
+    /* Policy scan outcome banner */
+    .policy-scan-result {
+      display: flex;
+      align-items: flex-start;
+      gap: 12px;
+      margin-bottom: 12px;
+      padding: 12px 14px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      font-size: 12px;
+      line-height: 1.45;
+    }
+    .policy-scan-result.hidden { display: none; }
+    .policy-scan-result.pass {
+      background: rgba(52, 211, 153, 0.10);
+      border-color: rgba(52, 211, 153, 0.35);
+    }
+    html[data-theme="light"] .policy-scan-result.pass {
+      background: rgba(5, 150, 105, 0.08);
+      border-color: rgba(5, 150, 105, 0.28);
+    }
+    .policy-scan-result.fail {
+      background: rgba(248, 113, 113, 0.12);
+      border-color: rgba(248, 113, 113, 0.38);
+    }
+    html[data-theme="light"] .policy-scan-result.fail {
+      background: rgba(220, 38, 38, 0.07);
+      border-color: rgba(220, 38, 38, 0.28);
+    }
+    .policy-scan-result.warn {
+      background: rgba(251, 191, 36, 0.10);
+      border-color: rgba(251, 191, 36, 0.35);
+    }
+    .policy-scan-result .psr-icon {
+      width: 28px; height: 28px;
+      border-radius: 50%;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 14px; font-weight: 700; flex-shrink: 0;
+    }
+    .policy-scan-result.pass .psr-icon {
+      background: rgba(52, 211, 153, 0.22);
+      color: var(--success);
+    }
+    .policy-scan-result.fail .psr-icon {
+      background: rgba(248, 113, 113, 0.22);
+      color: var(--danger);
+    }
+    .policy-scan-result.warn .psr-icon {
+      background: rgba(251, 191, 36, 0.22);
+      color: var(--warn);
+    }
+    .policy-scan-result .psr-headline {
+      font-size: 13px; font-weight: 600; color: var(--text);
+      margin-bottom: 4px;
+    }
+    .policy-scan-result.pass .psr-headline { color: var(--success); }
+    .policy-scan-result.fail .psr-headline { color: var(--danger); }
+    .policy-scan-result.warn .psr-headline { color: var(--warn); }
+    .policy-scan-result .psr-detail { color: var(--muted); }
+    .policy-scan-result .psr-link {
+      display: inline-block;
+      margin-top: 8px;
+      color: var(--accent);
+      font-weight: 600;
+      text-decoration: none;
+    }
+    .policy-scan-result .psr-link:hover { text-decoration: underline; }
+
     .empty-state {
       padding: 80px 32px;
       text-align: center;
@@ -723,6 +835,7 @@
     #toast.visible { opacity: 1; transform: translateY(0); }
     #toast.error { border-left-color: var(--danger); }
     #toast.success { border-left-color: var(--success); }
+    #toast.warn { border-left-color: var(--warn); }
 
     /* ════════════════════════════════════════════════
        Search view (knowledge / document retrieval)
@@ -760,6 +873,83 @@
     .se-summary {
       font-size: 12px; color: var(--muted); margin-bottom: 12px;
       display: flex; gap: 12px; flex-wrap: wrap; align-items: center;
+    }
+    .se-policy-banner {
+      display: flex; align-items: flex-start; gap: 10px;
+      margin-bottom: 12px; padding: 10px 12px; border-radius: 8px;
+      border: 1px solid var(--border); font-size: 12px;
+    }
+    .se-policy-banner.pass {
+      background: rgba(52, 211, 153, 0.10);
+      border-color: rgba(52, 211, 153, 0.35);
+      color: var(--success);
+    }
+    .se-policy-banner.warn {
+      background: rgba(251, 191, 36, 0.10);
+      border-color: rgba(251, 191, 36, 0.35);
+      color: var(--warn);
+    }
+    .se-policy-banner.fail {
+      background: rgba(248, 113, 113, 0.12);
+      border-color: rgba(248, 113, 113, 0.38);
+      color: var(--danger);
+    }
+    .se-policy-banner .detail { color: var(--muted); margin-top: 4px; }
+    .se-policy-detail { margin-top: 8px; }
+    .se-policy-detail > summary {
+      cursor: pointer; color: var(--text); font-weight: 600;
+      font-size: 11px; list-style: none; user-select: none;
+      opacity: 0.85;
+    }
+    .se-policy-detail > summary:hover { opacity: 1; }
+    .se-policy-detail[open] > summary { margin-bottom: 6px; }
+    .pe-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+    .pe-list > li {
+      background: rgba(255,255,255,0.04); border: 1px solid var(--border);
+      border-radius: 6px; padding: 8px 10px;
+    }
+    .pe-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .pe-line code {
+      font-family: ui-monospace, Menlo, Consolas, monospace;
+      font-size: 11px; color: var(--text);
+    }
+    .pe-sev {
+      font-size: 10px; text-transform: uppercase; letter-spacing: 0.03em;
+      padding: 1px 6px; border-radius: 999px; font-weight: 700;
+      background: rgba(148,163,184,0.18); color: var(--muted);
+    }
+    .pe-sev-high, .pe-sev-critical { background: rgba(248,113,113,0.18); color: var(--danger); }
+    .pe-sev-medium { background: rgba(251,191,36,0.18); color: var(--warn); }
+    .pe-sev-low { background: rgba(52,211,153,0.18); color: var(--success); }
+    .pe-doc {
+      font-size: 11px; color: var(--muted);
+      font-family: ui-monospace, Menlo, Consolas, monospace;
+    }
+    .pe-detail-text { color: var(--text); margin-top: 4px; font-size: 12px; }
+    .pe-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 5px; }
+    .pe-chip {
+      font-size: 11px; color: var(--muted);
+      background: rgba(148,163,184,0.12); border: 1px solid var(--border);
+      border-radius: 4px; padding: 1px 6px;
+    }
+    .pe-chip b { color: var(--text); }
+    .pe-policy-id { font-size: 10px; color: var(--muted); margin-top: 5px; opacity: 0.8; }
+    .fc-section { margin-top: 14px; }
+    .fc-section > summary {
+      cursor: pointer; user-select: none; list-style: none;
+      font-size: 12px; font-weight: 600; color: var(--warn);
+      padding: 6px 0;
+    }
+    .fc-section > summary:hover { opacity: 0.9; }
+    .fc-cards { display: flex; flex-direction: column; gap: 10px; margin-top: 4px; }
+    .fc-card {
+      border-color: rgba(251, 191, 36, 0.35);
+      background: rgba(251, 191, 36, 0.05);
+    }
+    .fc-card .se-score.fc-bad { color: var(--warn); }
+    .fc-reason {
+      font-size: 11px; color: var(--warn); margin-bottom: 8px;
+      opacity: 0.95;
     }
     .se-card {
       background: var(--surface); border: 1px solid var(--border);
@@ -1189,6 +1379,9 @@
       <label>Source / Agent
         <input id="al-f-source" type="text" placeholder="All" />
       </label>
+      <label>Collection
+        <input id="al-f-collection" type="text" placeholder="All" />
+      </label>
       <label>Status
         <select id="al-f-status">
           <option value="">All</option>
@@ -1233,6 +1426,18 @@
       <div id="coll-form">
         <div class="form-section">
           <h3>Basic information</h3>
+
+          <div class="form-row">
+            <label class="field-label">Tenant ID<span class="req">*</span></label>
+            <input id="f-tenant" type="text" placeholder="e.g. em_tenant_1" value="em_tenant_1" />
+            <div class="hint">EM tenant — templates for this tenant load automatically below.</div>
+          </div>
+
+          <div class="form-row" id="policy-picker-row">
+            <label class="field-label">Attach policies</label>
+            <div id="policy-checkbox-list" class="policy-checkbox-list" role="group" aria-label="Attach policies"></div>
+            <div class="hint">Pick one or more templates. They are attached to the collection when you click <b>Create Collection</b>.</div>
+          </div>
 
           <div class="form-row">
             <label class="field-label">Collection name<span class="req">*</span></label>
@@ -1295,6 +1500,13 @@
         <div id="post-create-actions" style="display: none;">
           <div class="form-section">
             <h3>Data &amp; processing</h3>
+
+            <div id="policies-section" class="policy-attached-panel empty">
+              <div style="font-size:12px; font-weight:600; margin-bottom:6px;">Attached policies</div>
+              <div class="hint" style="margin-bottom:8px;">When <b>EM_POLICY_SCAN_ENABLED=true</b>: upload → draft, <b>Policy Scan</b> runs all stages (raw text + temp vectors/graph for ingestion policies), then <b>Cognify</b> wipes temp data, moves to final store, and builds the real graph. Block-policy alerts must be resolved first; Flag/PII alerts are OK.</div>
+              <div id="policies-by-stage"></div>
+            </div>
+
             <div class="form-row" style="margin-bottom:10px; max-width:340px;">
               <label class="field-label">App name
                 <span class="hint" style="display:inline; font-weight:normal;">(optional — tags this upload so you can filter by app)</span>
@@ -1304,12 +1516,14 @@
             <div class="actions-bar">
               <input type="file" id="f-upload" multiple style="display:none" />
               <button class="btn" id="btn-upload">⬆ Upload files</button>
-              <button class="btn" id="btn-cognify">⚙ Cognify (build graph)</button>
+              <button class="btn" id="btn-policy-scan" title="Run policy scan — evaluates all attached stages (upload raw text + ingestion vectors/graph)">🔍 Policy Scan</button>
+              <button class="btn" id="btn-cognify" title="Requires all policy scan stages done first when policies are attached. Wipes temp graph, moves to final store, builds real graph.">⚙ Cognify (build graph)</button>
               <button class="btn" id="btn-search">🔎 Search</button>
               <button class="btn" id="btn-view-graph">⊕ View Knowledge Graph</button>
               <div style="flex:1"></div>
               <button class="btn danger" id="btn-delete">Delete</button>
             </div>
+            <div id="policy-scan-result" class="policy-scan-result hidden"></div>
             <div id="action-status" style="font-size: 12px; color: var(--muted);"></div>
           </div>
 
@@ -1711,32 +1925,26 @@ async function api(path, opts = {}) {
 // ═══════════════════════════════════════════════════════════════════
 // TAB SWITCHING
 // ═══════════════════════════════════════════════════════════════════
+function switchToView(viewName) {
+  const tab = document.querySelector(`.tab[data-view="${viewName}"]`);
+  if (!tab) return;
+  document.querySelectorAll(".tab").forEach(x => x.classList.remove("active"));
+  document.querySelectorAll(".view").forEach(x => x.classList.remove("active"));
+  tab.classList.add("active");
+  $("view-" + viewName).classList.add("active");
+  if (viewName === "graph") {
+    populateGraphDatasetDropdown();
+    resizeCanvas();
+  }
+  if (viewName === "search") populateSearchDatasetDropdown();
+  if (viewName === "traces") refreshTraces();
+  if (viewName === "datasets") loadDatasets();
+  if (viewName === "dashboard") loadDashboard();
+  if (viewName === "alerts") loadAlerts();
+}
+
 document.querySelectorAll(".tab").forEach(t => {
-  t.addEventListener("click", () => {
-    document.querySelectorAll(".tab").forEach(x => x.classList.remove("active"));
-    document.querySelectorAll(".view").forEach(x => x.classList.remove("active"));
-    t.classList.add("active");
-    $("view-" + t.dataset.view).classList.add("active");
-    if (t.dataset.view === "graph") {
-      populateGraphDatasetDropdown();
-      resizeCanvas();
-    }
-    if (t.dataset.view === "search") {
-      populateSearchDatasetDropdown();
-    }
-    if (t.dataset.view === "traces") {
-      refreshTraces();
-    }
-    if (t.dataset.view === "datasets") {
-      loadDatasets();
-    }
-    if (t.dataset.view === "dashboard") {
-      loadDashboard();
-    }
-    if (t.dataset.view === "alerts") {
-      loadAlerts();
-    }
-  });
+  t.addEventListener("click", () => switchToView(t.dataset.view));
 });
 
 // ═══════════════════════════════════════════════════════════════════
@@ -1880,9 +2088,84 @@ document.querySelectorAll('input[name="visibility"]').forEach(r => {
 });
 
 // Form validity → enable Create
+function _formValid() {
+  const tenant = ($("f-tenant")?.value || "").trim();
+  const name = $("f-name").value.trim();
+  return tenant.length > 0 && /^[A-Za-z0-9_-]{1,80}$/.test(name);
+}
 $("f-name").addEventListener("input", () => {
-  $("btn-create").disabled = !isNewMode || !/^[A-Za-z0-9_-]{1,80}$/.test($("f-name").value.trim());
+  $("btn-create").disabled = !isNewMode || !_formValid();
 });
+if ($("f-tenant")) $("f-tenant").addEventListener("input", () => {
+  $("btn-create").disabled = !isNewMode || !_formValid();
+  if (_policyTemplateTimer) clearTimeout(_policyTemplateTimer);
+  _policyTemplateTimer = setTimeout(loadPolicyTemplates, 400);
+});
+
+let policyTemplates = [];
+let _policyTemplateTimer = null;
+
+async function loadPolicyTemplates() {
+  const root = $("policy-checkbox-list");
+  const row = $("policy-picker-row");
+  if (!root || !row || !isNewMode) return;
+  const tenant = ($("f-tenant")?.value || "").trim();
+  if (!tenant) {
+    root.innerHTML = "<div style='padding:6px;color:var(--muted);font-size:13px;'>Enter a tenant ID first</div>";
+    return;
+  }
+  root.innerHTML = "<div style='padding:6px;color:var(--muted);font-size:13px;'>Loading templates…</div>";
+  try {
+    const list = await api(`/api/v1/policy-templates?tenant_id=${encodeURIComponent(tenant)}`);
+    policyTemplates = list || [];
+    const order = ["upload", "ingestion", "retrieval", "generation"];
+    const byStage = {};
+    policyTemplates.forEach(p => { (byStage[p.stage] = byStage[p.stage] || []).push(p); });
+    const rows = order.flatMap(stage => (byStage[stage] || []).map(p => `
+      <label>
+        <input type="checkbox" name="policy_attach" value="${escapeHtml(p.policy_id)}" />
+        <span class="policy-stage">${escapeHtml(stage)}</span>
+        <span><b>${escapeHtml(p.name)}</b> <span style="color:var(--muted)">(${escapeHtml(p.rule_type)})</span></span>
+      </label>
+    `));
+    root.innerHTML = rows.length
+      ? rows.join("")
+      : "<div style='padding:6px;color:var(--muted);font-size:13px;'>No templates for this tenant — start Policy Engine or seed defaults</div>";
+  } catch (err) {
+    root.innerHTML = `<div style='padding:6px;color:var(--danger);font-size:13px;'>${escapeHtml(err.message)}</div>`;
+  }
+}
+
+function selectedPolicyIds() {
+  return [...document.querySelectorAll('#policy-checkbox-list input[name="policy_attach"]:checked')]
+    .map(cb => cb.value).filter(Boolean);
+}
+
+function renderApplicablePolicies(policies) {
+  const root = $("policies-by-stage");
+  const section = $("policies-section");
+  if (!root || !section) return;
+  const list = policies || [];
+  if (!list.length) {
+    section.classList.add("empty");
+    root.innerHTML = "No policies attached. Create a new collection and pick templates under <b>Attach policies</b>.";
+    return;
+  }
+  section.classList.remove("empty");
+  const byStage = {};
+  list.forEach(p => {
+    (byStage[p.stage] = byStage[p.stage] || []).push(p);
+  });
+  const order = ["upload", "ingestion", "retrieval", "generation"];
+  root.innerHTML = order.filter(s => byStage[s]).map(stage => `
+    <div style="margin-bottom:8px;">
+      <div style="font-size:11px; text-transform:uppercase; color:var(--muted); margin-bottom:4px;">${stage}${stage === "upload" ? " — runs on upload" : ""}</div>
+      <ul style="margin:0; padding-left:18px; font-size:13px;">
+        ${byStage[stage].map(p => `<li><b>${escapeHtml(p.name)}</b> <span style="color:var(--muted)">(${escapeHtml(p.rule_type || p.policy_id)})</span></li>`).join("")}
+      </ul>
+    </div>
+  `).join("");
+}
 
 // New collection
 function resetForm() {
@@ -1890,6 +2173,11 @@ function resetForm() {
   currentCollection = null;
   $("f-name").value = "";
   $("f-name").disabled = false;
+  if ($("f-tenant")) { $("f-tenant").value = "em_tenant_1"; $("f-tenant").disabled = false; }
+  if ($("policy-picker-row")) $("policy-picker-row").style.display = "";
+  if ($("policy-checkbox-list")) $("policy-checkbox-list").innerHTML = "";
+  renderApplicablePolicies([]);
+  loadPolicyTemplates();
   $("f-description").value = "";
   document.querySelector('input[name="visibility"][value="private"]').checked = true;
   document.querySelectorAll(".doctype-chip").forEach(c => c.classList.remove("selected"));
@@ -1912,6 +2200,8 @@ $("btn-create").addEventListener("click", async () => {
   if (!isNewMode) return;
   const payload = {
     name: $("f-name").value.trim(),
+    tenant_id: ($("f-tenant")?.value || "em_tenant_1").trim(),
+    policy_ids: selectedPolicyIds(),
     description: $("f-description").value.trim(),
     visibility: document.querySelector('input[name="visibility"]:checked').value,
     document_types: [...document.querySelectorAll(".doctype-chip.selected")].map(c => c.dataset.type),
@@ -1965,8 +2255,17 @@ function _alertFilters() {
   const sv = $("al-f-sev").value; if (sv) p.set("severity", sv);
   const st = $("al-f-status").value; if (st) p.set("status", st);
   const src = ($("al-f-source").value || "").trim(); if (src) p.set("source", src);
+  const col = ($("al-f-collection")?.value || "").trim(); if (col) p.set("collection", col);
   const q = p.toString();
   return q ? `?${q}` : "";
+}
+
+function openAlertsView(opts = {}) {
+  const { collection, type, status } = opts;
+  if (collection != null && $("al-f-collection")) $("al-f-collection").value = collection;
+  if (type != null && $("al-f-type")) $("al-f-type").value = type;
+  if (status != null && $("al-f-status")) $("al-f-status").value = status;
+  switchToView("alerts");
 }
 
 async function loadAlerts() {
@@ -2202,6 +2501,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const el = $(id); if (el) el.addEventListener("change", loadAlerts);
   });
   const src = $("al-f-source"); if (src) src.addEventListener("input", () => { clearTimeout(src._t); src._t = setTimeout(loadAlerts, 300); });
+  const col = $("al-f-collection"); if (col) col.addEventListener("input", () => { clearTimeout(col._t); col._t = setTimeout(loadAlerts, 300); });
   const r = $("al-refresh"); if (r) r.addEventListener("click", loadAlerts);
   const bd = $("al-drawer-backdrop"); if (bd) bd.addEventListener("click", closeAlertDrawer);
   const sd = $("al-seed"); if (sd) sd.addEventListener("click", async () => {
@@ -2476,6 +2776,16 @@ function selectCollection(id) {
     x.classList.toggle("active", x.dataset.id === id));
   $("f-name").value = c.name;
   $("f-name").disabled = true;
+  if ($("f-tenant")) {
+    $("f-tenant").value = c.tenant_id || "em_tenant_1";
+    $("f-tenant").disabled = true;
+  }
+  if ($("policy-picker-row")) $("policy-picker-row").style.display = "none";
+  renderApplicablePolicies(c.applicable_policies || c.policy_bindings || []);
+  const scanBtn = $("btn-policy-scan");
+  if (scanBtn) {
+    scanBtn.disabled = !(c.policy_bindings && c.policy_bindings.length);
+  }
   $("f-description").value = c.description || "";
   document.querySelector(`input[name="visibility"][value="${c.visibility}"]`).checked = true;
   document.querySelectorAll(".doctype-chip").forEach(chip => {
@@ -2492,6 +2802,7 @@ function selectCollection(id) {
   updateMetaCount();
   $("post-create-actions").style.display = "";
   $("btn-create").style.display = "none";
+  hidePolicyScanResult();
 
   // Reset + load the per-app uploaded-files panel for this collection.
   if ($("f-app")) $("f-app").value = "";
@@ -2531,6 +2842,123 @@ observer.observe($("post-create-actions"), { attributes: true, attributeFilter: 
 
 // File upload
 $("btn-upload").addEventListener("click", () => $("f-upload").click());
+function formatPolicyScanResult(res) {
+  const parts = [];
+  if (res.stages_run?.length) parts.push(`Stages: ${res.stages_run.join(", ")}`);
+  if (res.skipped_stages && Object.keys(res.skipped_stages).length) {
+    parts.push(
+      "Skipped: " + Object.entries(res.skipped_stages)
+        .map(([s, r]) => `${s} (${r})`).join("; ")
+    );
+  }
+  if (res.policies_evaluated) parts.push(`${res.policies_evaluated} CPE evaluation(s)`);
+  parts.push(`${res.files_scanned || 0} file(s) scanned`);
+  if (res.files_skipped) parts.push(`${res.files_skipped} file(s) already scanned`);
+  if (res.alerts_created) parts.push(`${res.alerts_created} new alert(s)`);
+  if (res.alerts_deduped) parts.push(`${res.alerts_deduped} duplicate alert(s) skipped`);
+  if (res.message && !parts.length) parts.push(res.message);
+  return parts.join(" · ") || "Scan finished.";
+}
+
+function hidePolicyScanResult() {
+  const el = $("policy-scan-result");
+  if (!el) return;
+  el.classList.add("hidden");
+  el.innerHTML = "";
+}
+
+function showPolicyScanResult(res, collectionName) {
+  const el = $("policy-scan-result");
+  if (!el) return;
+
+  const alertsCreated = res.alerts_created || 0;
+  const alertsDeduped = res.alerts_deduped || 0;
+  const ran = (res.stages_run || []).length > 0;
+  const blocked = Object.values(res.aggregate_actions || {}).some(a => a === "block");
+  const flagged = Object.values(res.aggregate_actions || {}).some(a => a === "alert");
+  const hasViolations = alertsCreated > 0 || blocked || flagged;
+
+  let variant = "pass";
+  let icon = "✓";
+  let headline = "No policy violations";
+  if (!ran) {
+    variant = "warn";
+    icon = "!";
+    headline = res.message || "Policy scan did not run";
+  } else if (hasViolations) {
+    variant = "fail";
+    icon = "✕";
+    headline = alertsCreated === 1
+      ? "1 policy violation detected"
+      : `${alertsCreated} policy violation(s) detected`;
+  } else {
+    headline = "Policy scan passed — no violations";
+  }
+
+  const details = formatPolicyScanResult(res);
+  const showAlertsLink = hasViolations || alertsDeduped > 0;
+  const linkLabel = hasViolations
+    ? "View alerts for this collection →"
+    : "Open Alerts →";
+
+  el.className = `policy-scan-result ${variant}`;
+  el.innerHTML = `
+    <div class="psr-icon" aria-hidden="true">${icon}</div>
+    <div class="psr-body">
+      <div class="psr-headline">${escapeHtml(headline)}</div>
+      <div class="psr-detail">${escapeHtml(details)}</div>
+      ${showAlertsLink || ran ? `<a href="#" class="psr-link" data-action="view-alerts">${escapeHtml(linkLabel)}</a>` : ""}
+    </div>
+  `;
+  el.querySelector('[data-action="view-alerts"]')?.addEventListener("click", (e) => {
+    e.preventDefault();
+    openAlertsView({
+      collection: collectionName,
+      type: hasViolations ? "policy" : "",
+      status: hasViolations ? "open" : "",
+    });
+  });
+}
+
+if ($("btn-policy-scan")) {
+  $("btn-policy-scan").addEventListener("click", async () => {
+    if (!currentCollection) return;
+    const btn = $("btn-policy-scan");
+    btn.disabled = true;
+    hidePolicyScanResult();
+    $("action-status").textContent = "Running policy scan — raw text + ingestion (temp vectors/graph)…";
+    try {
+      const res = await api(`/api/v1/collections/${encodeURIComponent(currentCollection.id)}/policy-scan`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ incremental: true }),
+      });
+      $("action-status").textContent = "";
+      showPolicyScanResult(res, currentCollection.name);
+      const hasAlerts = (res.alerts_created || 0) > 0
+        || Object.values(res.aggregate_actions || {}).some(a => a === "block" || a === "alert");
+      const ran = (res.stages_run || []).length > 0;
+      const msg = formatPolicyScanResult(res);
+      toast(hasAlerts ? "Policy violations found — review Alerts" : (ran ? "Policy scan passed" : msg), hasAlerts ? "warn" : (ran ? "success" : "warn"));
+      if (hasAlerts && typeof loadAlerts === "function") loadAlerts();
+    } catch (err) {
+      toast(err.message, "error");
+      $("action-status").textContent = "Policy scan failed.";
+      const el = $("policy-scan-result");
+      if (el) {
+        el.className = "policy-scan-result fail";
+        el.innerHTML = `
+          <div class="psr-icon" aria-hidden="true">✕</div>
+          <div class="psr-body">
+            <div class="psr-headline">Policy scan failed</div>
+            <div class="psr-detail">${escapeHtml(err.message)}</div>
+          </div>`;
+      }
+    } finally {
+      btn.disabled = !(currentCollection.policy_bindings && currentCollection.policy_bindings.length);
+    }
+  });
+}
 $("f-upload").addEventListener("change", async (e) => {
   if (!currentCollection || !e.target.files.length) return;
   const fd = new FormData();
@@ -2548,10 +2976,16 @@ $("f-upload").addEventListener("change", async (e) => {
       body: fd,
     });
     const tag = r.app_id ? ` (app: ${r.app_id})` : "";
-    toast(`Uploaded ${r.uploaded} file(s)${tag}`, "success");
-    const summary = summarizeRouting(r.routing);
+    const alertNote = (r.alerts && r.alerts.length)
+      ? ` ${r.alerts.length} policy alert(s) — check Alerts tab.`
+      : "";
+    toast(`Uploaded ${r.uploaded} file(s)${tag}`, r.alerts?.length ? "warn" : "success");
+    const summary = r.draft
+      ? (r.message || "Stored in draft store — click Policy scan to evaluate policies.")
+      : summarizeRouting(r.routing);
     $("action-status").innerHTML =
-      `Uploaded ${r.uploaded} file(s)${tag}. ${summary} Run Cognify to build the graph.`;
+      `Uploaded ${r.uploaded} file(s)${tag}.${alertNote} ${summary}`;
+    if (r.alerts?.length && typeof loadAlerts === "function") loadAlerts();
     e.target.value = "";
     await Promise.all([loadCollections(), loadFiles(currentCollection.id)]);
   } catch (err) {
@@ -2809,7 +3243,7 @@ $("btn-cognify").addEventListener("click", async () => {
   if (!currentCollection) return;
   const id = currentCollection.id;
   $("btn-cognify").disabled = true;
-  $("action-status").textContent = "Cognify queued — building graph in background…";
+  $("action-status").textContent = "Cognify queued — wiping temp data, moving to final store, building real graph…";
   try {
     await api(`/api/v1/collections/${encodeURIComponent(id)}/cognify`, { method: "POST" });
     toast("Cognify started — polling for completion", "success");
@@ -3681,13 +4115,105 @@ function modeLabelHtml(data) {
   return `<span>mode: <b style="color:var(--text);">${escapeHtml(qt)}</b></span>`;
 }
 
+function fmtEvidenceValue(v) {
+  if (typeof v === "number") return Number.isInteger(v) ? String(v) : v.toFixed(4);
+  if (Array.isArray(v)) return v.slice(0, 8).map(String).join(", ");
+  if (v && typeof v === "object") return JSON.stringify(v);
+  return String(v);
+}
+
+function buildPolicyEvalDetail(pe) {
+  const polResults = Array.isArray(pe && pe.results) ? pe.results : [];
+  let rows = "";
+  for (const r of polResults) {
+    const vios = Array.isArray(r.violations) ? r.violations : [];
+    for (const v of vios) {
+      const ev = (v && v.evidence) || {};
+      const evChips = Object.keys(ev)
+        .map(k => `<span class="pe-chip">${escapeHtml(k)}: <b>${escapeHtml(fmtEvidenceValue(ev[k]))}</b></span>`)
+        .join(" ");
+      const sev = (v.severity || "").toLowerCase();
+      const src = v.document ? `<span class="pe-doc">${escapeHtml(v.document)}</span>` : "";
+      rows += `<li>
+        <div class="pe-line"><code>${escapeHtml(v.rule || "rule")}</code>${sev ? `<span class="pe-sev pe-sev-${escapeHtml(sev)}">${escapeHtml(sev)}</span>` : ""}${src}</div>
+        <div class="pe-detail-text">${escapeHtml(v.detail || "")}</div>
+        ${evChips ? `<div class="pe-chips">${evChips}</div>` : ""}
+        <div class="pe-policy-id">policy: ${escapeHtml(r.policy_id || "?")} · action: ${escapeHtml(r.action || r.policy_action || "?")}</div>
+      </li>`;
+    }
+  }
+  if (!rows) return "";
+  return `<details class="se-policy-detail">
+    <summary>Why? — per-chunk policy detail</summary>
+    <ul class="pe-list">${rows}</ul>
+  </details>`;
+}
+
+function buildFilteredChunksHtml(data) {
+  const removed = Array.isArray(data.filtered_chunks) ? data.filtered_chunks : [];
+  if (!removed.length) return "";
+  const cards = removed.map((c, i) => {
+    const score = Number.isFinite(c.score) ? c.score : 0;
+    const reason = c.filtered_reason || {};
+    const ev = reason.evidence || {};
+    const minScore = ev.min_score;
+    const below = (score || score === 0) && minScore !== undefined
+      ? `<span class="se-score fc-bad">score ${score.toFixed(4)} &lt; min ${minScore}</span>`
+      : (score ? `<span class="se-score fc-bad">score ${score.toFixed(4)}</span>` : "");
+    const meta = c.metadata && Object.keys(c.metadata).length
+      ? JSON.stringify(c.metadata, null, 2) : "";
+    const src = (c.metadata && (c.metadata.source || c.metadata.document || c.metadata.filename)) || "";
+    return `<div class="se-card fc-card">
+      <div class="se-card-head">
+        <span class="se-rank">filtered #${i + 1}</span>
+        ${below}
+        ${reason.rule ? `<span class="pe-chip"><code>${escapeHtml(reason.rule)}</code></span>` : ""}
+        ${src ? `<span class="pe-doc" style="margin-left:auto;">${escapeHtml(String(src))}</span>` : ""}
+      </div>
+      ${reason.detail ? `<div class="fc-reason">${escapeHtml(reason.detail)}</div>` : ""}
+      <div class="se-text">${escapeHtml(c.text || "")}</div>
+      ${meta ? `<div class="se-meta-toggle">▸ metadata</div><pre class="se-meta">${escapeHtml(meta)}</pre>` : ""}
+    </div>`;
+  }).join("");
+  return `<details class="fc-section" open>
+    <summary>Affected chunks removed by policy (${removed.length}) — full text + score</summary>
+    <div class="fc-cards">${cards}</div>
+  </details>`;
+}
+
 function renderSearchResults(data, ms) {
   const results = $("se-results");
   const chunks = data.chunks || [];
+  const pe = data.policy_evaluation;
+  let policyBanner = "";
+  if (pe) {
+    const filtered = data.chunks_filtered || pe.chunks_filtered || 0;
+    const passed = filtered === 0 && !pe.error;
+    const variant = pe.error ? "fail" : (filtered ? "warn" : "pass");
+    const icon = pe.error ? "✕" : (filtered ? "!" : "✓");
+    const headline = pe.error
+      ? "Retrieval policy check failed"
+      : (filtered
+        ? `Retrieval policy filtered ${filtered} low-relevance chunk(s)`
+        : "Retrieval policies passed");
+    const detail = pe.error
+      ? pe.error
+      : `${pe.policies_evaluated || 0} policy evaluation(s) · ${pe.chunks_before ?? data.chunks_before_policy ?? "?"} → ${pe.chunks_after ?? chunks.length} chunks · aggregate: ${pe.aggregate_action || "allow"}`;
+    const detailPanel = buildPolicyEvalDetail(pe);
+    policyBanner = `<div class="se-policy-banner ${variant}">
+      <span aria-hidden="true">${icon}</span>
+      <div style="flex:1;min-width:0;"><div><strong>${escapeHtml(headline)}</strong></div><div class="detail">${escapeHtml(detail)}</div>${detailPanel}</div>
+    </div>`;
+  }
+  const filteredSection = buildFilteredChunksHtml(data);
   if (!chunks.length) {
     const resolvedNote = (data.query_type || "").toUpperCase() === "AUTO" && data.resolved_query_type
       ? ` AUTO resolved to <b>${escapeHtml(data.resolved_query_type)}</b>.` : "";
-    results.innerHTML = `<div class="empty-state"><h2>No results</h2><p>Upstream returned nothing for this query/mode.${resolvedNote} Try a different retrieval mode or make sure the collection has been cognified.</p></div>`;
+    const policyNote = pe && (data.chunks_filtered || pe.chunks_filtered)
+      ? " Retrieval policies removed all chunks (below relevance threshold)."
+      : "";
+    results.innerHTML = policyBanner + `<div class="empty-state"><h2>No results</h2><p>Upstream returned nothing for this query/mode.${policyNote}${resolvedNote} Try a different retrieval mode or make sure the collection has been cognified.</p></div>` + filteredSection;
+    wireMetaToggles(results);
     return;
   }
   const head = `<div class="se-summary">
@@ -3716,8 +4242,12 @@ function renderSearchResults(data, ms) {
       ${meta ? `<div class="se-meta-toggle">▸ metadata</div><pre class="se-meta">${escapeHtml(meta)}</pre>` : ""}
     </div>`;
   }).join("");
-  results.innerHTML = head + cards;
-  results.querySelectorAll(".se-meta-toggle").forEach(t => {
+  results.innerHTML = policyBanner + head + cards + filteredSection;
+  wireMetaToggles(results);
+}
+
+function wireMetaToggles(root) {
+  root.querySelectorAll(".se-meta-toggle").forEach(t => {
     t.addEventListener("click", () => {
       const card = t.closest(".se-card");
       card.classList.toggle("open");

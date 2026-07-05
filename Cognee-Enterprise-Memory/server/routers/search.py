@@ -77,6 +77,17 @@ class SearchChunk(BaseModel):
     text: str
     score: float = 0.0
     metadata: dict[str, Any] = Field(default_factory=dict)
+    filtered: bool = Field(
+        default=False,
+        description="True when this chunk was removed by a retrieval-stage policy.",
+    )
+    filtered_reason: dict[str, Any] | None = Field(
+        default=None,
+        description=(
+            "For filtered chunks: the rule/severity/detail/evidence "
+            "(score + min_score) that caused removal."
+        ),
+    )
 
 
 class SearchResponse(BaseModel):
@@ -101,6 +112,25 @@ class SearchResponse(BaseModel):
         description="Echoes the conversation/session id when session search was used.",
     )
     chunks: list[SearchChunk] = Field(default_factory=list)
+    chunks_before_policy: int | None = Field(
+        default=None,
+        description="Chunk count from upstream before retrieval policy filtering.",
+    )
+    chunks_filtered: int = Field(
+        default=0,
+        description="Chunks removed by retrieval-stage policy evaluation.",
+    )
+    filtered_chunks: list[SearchChunk] = Field(
+        default_factory=list,
+        description=(
+            "The chunks removed by retrieval-stage policies, with their score "
+            "and the reason they were dropped (below relevance threshold, etc.)."
+        ),
+    )
+    policy_evaluation: dict[str, Any] | None = Field(
+        default=None,
+        description="CPE retrieval-stage evaluation summary (when policies attached).",
+    )
 
 
 async def _require_by_id(collection_id: str) -> dict[str, Any]:
@@ -231,6 +261,31 @@ async def search_collection(
     # "FEELING_LUCKY → GRAPH_COMPLETION".
     resolved = effective_type if (is_auto or fallback_applied or session_routing) else None
 
+    chunks_before = len(chunks)
+    policy_evaluation: dict[str, Any] | None = None
+    chunks_filtered = 0
+    filtered_chunks: list[dict[str, Any]] = []
+    if chunks:
+        from ..retrieval_policy import apply_retrieval_policies
+
+        policy_out = await apply_retrieval_policies(
+            name,
+            rec,
+            query=payload.query,
+            chunks=chunks,
+            app_id=payload.app_id,
+            query_type=str(effective_type),
+        )
+        chunks = policy_out.chunks
+        policy_evaluation = policy_out.evaluation
+        chunks_filtered = policy_out.chunks_filtered
+        filtered_chunks = policy_out.filtered_chunks
+        if policy_out.warnings:
+            routing_reason = {
+                **(routing_reason or {}),
+                "retrieval_policy_warnings": policy_out.warnings,
+            }
+
     return SearchResponse(
         id=collection_id,
         collection=name,
@@ -241,4 +296,8 @@ async def search_collection(
         app_id=payload.app_id,
         session_id=payload.session_id,
         chunks=[SearchChunk(**c) for c in chunks],
+        chunks_before_policy=chunks_before if policy_evaluation else None,
+        chunks_filtered=chunks_filtered,
+        filtered_chunks=[SearchChunk(**c) for c in filtered_chunks],
+        policy_evaluation=policy_evaluation,
     )
