@@ -12,8 +12,7 @@ on:
     branches:
       - main
       - dev
-      - feat/RIAI-9999-BODM # Temporary - for BODM testing, remove before PR merge to dev
-      - feat/RIAI-9999-BODM-Sprint15 # Temporary - for BODM testing, remove before PR merge to dev
+      - feat/RIAI-9999-BODM-migration-jul7 # Temporary - for BODM testing, remove before PR merge to dev
     tags: ['v*']
     paths-ignore: ['**.md', 'docs/**']
 
