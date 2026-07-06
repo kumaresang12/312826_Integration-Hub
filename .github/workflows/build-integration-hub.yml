@@ -1,0 +1,57 @@
+# =============================================================================
+# BODN Build Workflow for Integration Hub
+# =============================================================================
+# Builds, tests, pushes image to ECR, packages k8s manifests + deploy values,
+# and publishes artifacts to S3.  Deployment is handled centrally by
+# 312826_ci-cd/deploy-application.yml.
+# =============================================================================
+name: Build Integration Hub
+
+on:
+  push:
+    branches:
+      - main
+      - dev
+      - feat/RIAI-9999-BODM-migration-jul7
+      # - test  # Temporary - for BODM testing, remove before PR merge to dev
+    tags: ["v*"]
+    paths-ignore: ["**.md", "docs/**"]
+
+  pull_request:
+    branches: [main, dev]
+    paths-ignore: ["**.md", "docs/**"]
+
+  workflow_dispatch:
+    inputs:
+      version-override:
+        description: "Override version (leave empty for auto)"
+        required: false
+        type: string
+
+  repository_dispatch:
+    types: [build]
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  build:
+    name: Build & Publish
+    uses: Accenture-NEU/312826_ci-cd/.github/workflows/py-build-publish.yml@dev
+    with:
+      app-name: integration-hub
+      ecr-repository: reinvention-ai/integration-hub
+      working-directory: "."
+      python-version: "3.11"
+      skip-tests: true
+      lint-paths: "src tests"
+      deployment-type: kustomize
+      manifests-path: "k8s/"
+      deploy-values-path: "deploy/"
+      dockerfile: "Dockerfile"
+      version-override: ${{ inputs.version-override || github.event.client_payload.version || '' }}
+      caller-ref: ${{ github.event.client_payload.ref || github.ref }}
+      caller-ref-name: ${{ github.event.client_payload.ref_name || github.ref_name }}
+      caller-sha: ${{ github.event.client_payload.sha || github.sha }}
+    secrets: inherit

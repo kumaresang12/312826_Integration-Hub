@@ -1,0 +1,30 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: integration-hub
+
+# TODO: Re-enable networkpolicy.yaml after confirming it's not causing pod issues
+# Temporarily removed for RIAI-9999 BODM deployment debugging
+resources:
+  - namespace.yaml
+  - serviceaccount.yaml
+  - configmap.yaml
+  - secret.yaml
+  - deployment.yaml
+  - service.yaml
+  - ingress.yaml
+  - hpa.yaml
+  - pdb.yaml
+
+labels:
+  - pairs:
+      app.kubernetes.io/name: integration-hub
+      app.kubernetes.io/part-of: integration-hub
+      app.kubernetes.io/managed-by: kustomize
+    includeSelectors: false
+    includeTemplates: true
+
+images:
+  - name: reinvention-ai/integration-hub
+    newName: reinvention-ai/integration-hub
+    newTag: latest
