@@ -2242,5 +2242,1369 @@
     "is_active": true,
     "enabled": true,
     "tenant_id": "ihtenant1"
+  },
+  {
+    "agent_id": "orchestrator-001",
+    "agent_name": "Polymorphic Agent",
+    "display_name": "Polymorphic Agent",
+    "agent_type": "hyperscalar",
+    "provider": "universal_provider",
+    "url": "https://adobe-bg-ih-agents.reinventionai.accenture.com",
+    "protocol_version": "1.0",
+    "agent_card": {
+      "name": "Polymorphic Agent",
+      "description": "Intelligent orchestration hub coordinating enterprise workflows, integrating specialized agents, and delivering unified AI-driven solutions across complex business processes.",
+      "provider": "AWS Bedrock",
+      "url": "https://adobe-bg-ih-agents.reinventionai.accenture.com",
+      "version": "1.0.0",
+      "documentationUrl": "https://adobe-bg-ih-agents.reinventionai.accenture.com/docs",
+      "model": {
+        "name": "Claude 3.5 Sonnet",
+        "version": "20241022",
+        "type": "large-language-model",
+        "contextWindow": 200000,
+        "maxOutputTokens": 8192,
+        "supportedLanguages": [
+          "en",
+          "es",
+          "fr",
+          "de",
+          "it",
+          "pt",
+          "ja",
+          "ko",
+          "zh"
+        ]
+      },
+      "capabilities": {
+        "streaming": true,
+        "pushNotifications": false,
+        "stateTransitionHistory": true
+      },
+      "authentication": {
+        "schemes": [
+          "Bearer"
+        ]
+      },
+      "pricing": {
+        "model": "pay-per-use",
+        "currency": "USD",
+        "ratePerRequest": 0.001,
+        "ratePerToken": 2e-05,
+        "freeTrialAvailable": true
+      },
+      "industry": [
+        "Technology",
+        "Healthcare",
+        "Finance",
+        "Education",
+        "Retail"
+      ],
+      "region": [
+        "us-east-1",
+        "us-west-2",
+        "eu-west-1",
+        "ap-southeast-1"
+      ],
+      "skills": [
+        {
+          "id": "workflow-orchestration",
+          "name": "Workflow Orchestration",
+          "description": "Orchestrate complex multi-agent workflows and enterprise processes.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text"
+          ],
+          "examples": [
+            "Coordinate agent teams",
+            "Execute complex workflows"
+          ]
+        },
+        {
+          "id": "agent-coordination",
+          "name": "Agent Coordination",
+          "description": "Coordinate and supervise specialized agents for optimal task distribution.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text"
+          ],
+          "examples": [
+            "Route tasks to specialists",
+            "Manage agent interactions"
+          ]
+        },
+        {
+          "id": "intelligent-routing",
+          "name": "Intelligent Routing",
+          "description": "Intelligently route requests to appropriate specialized agents based on expertise.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text"
+          ],
+          "examples": [
+            "Smart task routing",
+            "Agent capability matching"
+          ]
+        },
+        {
+          "id": "cross-domain-synthesis",
+          "name": "Cross-Domain Synthesis",
+          "description": "Synthesize insights across multiple domains and agent specializations.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text"
+          ],
+          "examples": [
+            "Integrate diverse solutions",
+            "Synthesize holistic answers"
+          ]
+        }
+      ],
+      "defaultInputModes": [
+        "text",
+        "image",
+        "audio",
+        "file"
+      ],
+      "defaultOutputModes": [
+        "text",
+        "image",
+        "file"
+      ]
+    },
+    "runtime": {
+      "type": "universal_provider",
+      "protocol": "http",
+      "http_config": {
+        "base_url": "https://adobe-bg-ih-agents.reinventionai.accenture.com",
+        "endpoints": {
+          "execute": {
+            "path": "/api/mixquery"
+          }
+        },
+        "http_method": "POST",
+        "headers": {
+          "Content-Type": "multipart/form-data",
+          "Accept": "application/json",
+          "X-API-KEY": "ihagentkey123"
+        },
+        "timeout": 620,
+        "auth": {
+          "type": "api_key",
+          "api_key": "ihagentkey123"
+        }
+      },
+      "input_schema": {
+        "query": {
+          "type": "string",
+          "required": true,
+          "description": "The query or instruction for the agent"
+        }
+      },
+      "output_schema": {
+        "response": {
+          "type": "string",
+          "description": "The agent's response"
+        }
+      }
+    },
+    "skills": [
+      {
+        "id": "workflow-orchestration",
+        "name": "Workflow Orchestration",
+        "description": "Orchestrate complex multi-agent workflows and enterprise processes."
+      },
+      {
+        "id": "agent-coordination",
+        "name": "Agent Coordination",
+        "description": "Coordinate and supervise specialized agents for optimal task distribution."
+      },
+      {
+        "id": "intelligent-routing",
+        "name": "Intelligent Routing",
+        "description": "Intelligently route requests to appropriate specialized agents based on expertise."
+      },
+      {
+        "id": "cross-domain-synthesis",
+        "name": "Cross-Domain Synthesis",
+        "description": "Synthesize insights across multiple domains and agent specializations."
+      }
+    ],
+    "supported_input_modes": [
+      "text",
+      "image",
+      "audio",
+      "file"
+    ],
+    "supported_output_modes": [
+      "text",
+      "image",
+      "file"
+    ],
+    "description": "Central orchestration intelligence for coordinating enterprise AI workflows, agent collaboration, and unified solution delivery.",
+    "version": "1.0.0",
+    "tags": [
+      "orchestration",
+      "workflow-coordination",
+      "enterprise-intelligence",
+      "agent-management",
+      "multi-domain"
+    ],
+    "metadata": {},
+    "status": "active",
+    "registered_at": "2026-03-23T10:00:00.000000+00:00",
+    "last_executed_at": null,
+    "is_active": true,
+    "enabled": false,
+    "tenant_id": "ihtenant1"
+  },
+  {
+    "agent_id": "reverseeng-013",
+    "agent_name": "Reverse Engineering Agent",
+    "display_name": "Reverse Engineering Agent",
+    "agent_type": "framework",
+    "provider": "universal_provider",
+    "url": "https://adobe-bg-ih-agents.reinventionai.accenture.com/riai/agent/orchestrator",
+    "protocol_version": "1.0",
+    "agent_card": {
+      "name": "Reverse Engineering Agent",
+      "description": "A2A agent that clones Git repositories (GitLab or GitHub), performs multi-stage code analysis through repository ingestion, static code analysis, runtime behavior inference, business semantics extraction, documentation synthesis, and verification critique, then produces comprehensive reverse-engineered documentation including functional specifications, technical appendices, and architecture diagrams.",
+      "provider": "Reinvention AI",
+      "url": "https://adobe-bg-ih-agents.reinventionai.accenture.com/riai/agent/orchestrator",
+      "version": "1.0.0",
+      "documentationUrl": "https://adobe-bg-ih-agents.reinventionai.accenture.com/riai/agent/orchestrator/docs",
+      "capabilities": {
+        "streaming": false,
+        "pushNotifications": false,
+        "stateTransitionHistory": false
+      },
+      "skills": [
+        {
+          "id": "repo-documentation",
+          "name": "Repository Documentation Generation",
+          "description": "Clone a Git repository, analyse the codebase through a multi-agent pipeline (ingestion, static analysis, runtime inference, business semantics, documentation synthesis, critic review), and produce comprehensive reverse-engineered documentation.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text",
+            "file"
+          ],
+          "examples": [
+            "Generate documentation for this repository",
+            "Reverse engineer and document this codebase",
+            "Analyse this GitLab repo and create functional specification",
+            "Produce architecture documentation from source code"
+          ]
+        },
+        {
+          "id": "code-analysis",
+          "name": "Static & Runtime Code Analysis",
+          "description": "Perform static code analysis and runtime behavior inference to identify architecture layers, API endpoints, entity candidates, state transitions, dependency hotspots, and design patterns.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text",
+            "file"
+          ],
+          "examples": [
+            "Analyse architecture patterns in this repo",
+            "Identify API endpoints and entity models",
+            "Detect dependency hotspots and code quality issues",
+            "Infer runtime behavior from source code"
+          ]
+        },
+        {
+          "id": "business-semantics-extraction",
+          "name": "Business Semantics Extraction",
+          "description": "Extract business capabilities, actors, functional workflows, and business rules from source code to bridge the gap between implementation and business documentation.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text",
+            "file"
+          ],
+          "examples": [
+            "Extract business rules from this codebase",
+            "Identify actors and workflows in the repository",
+            "Map code modules to business capabilities",
+            "Generate business semantics documentation"
+          ]
+        }
+      ],
+      "defaultInputModes": [
+        "text"
+      ],
+      "defaultOutputModes": [
+        "text",
+        "file"
+      ]
+    },
+    "runtime": {
+      "type": "universal_provider",
+      "protocol": "http",
+      "http_config": {
+        "base_url": "https://adobe-bg-ih-agents.reinventionai.accenture.com/riai/agent/orchestrator",
+        "endpoints": {
+          "execute": {
+            "path": "/run"
+          }
+        },
+        "http_method": "POST",
+        "headers": {
+          "Content-Type": "application/json",
+          "Accept": "application/json"
+        },
+        "timeout": 900
+      },
+      "input_schema": {
+        "source": {
+          "type": "object",
+          "required": true,
+          "description": "Source repository details for cloning and analysis",
+          "properties": {
+            "url": {
+              "type": "string",
+              "required": true,
+              "description": "Git repository URL (GitLab or GitHub) to clone and analyse"
+            },
+            "branch": {
+              "type": "string",
+              "required": true,
+              "default": "main",
+              "description": "Branch to checkout for analysis"
+            },
+            "token": {
+              "type": "string",
+              "required": true,
+              "description": "Personal access token for authenticating with the Git provider"
+            }
+          }
+        },
+        "mode": {
+          "type": "string",
+          "required": true,
+          "default": "full-analysis",
+          "description": "Analysis mode to execute (e.g. full-analysis, reverse)"
+        },
+        "wait_for_completion": {
+          "type": "boolean",
+          "required": true,
+          "default": true,
+          "description": "Whether to wait for the full pipeline to complete before returning"
+        },
+        "wait_timeout_ms": {
+          "type": "integer",
+          "required": true,
+          "default": 900000,
+          "description": "Maximum time in milliseconds to wait for pipeline completion"
+        },
+        "pushOutputDocs": {
+          "type": "boolean",
+          "required": true,
+          "default": true,
+          "description": "Whether to push generated documentation back to the repository"
+        }
+      },
+      "output_schema": {
+        "runId": {
+          "type": "string",
+          "display": true,
+          "description": "Unique identifier for this analysis run"
+        },
+        "status": {
+          "type": "string",
+          "display": true,
+          "description": "Pipeline execution status (completed, failed, running)"
+        },
+        "mode": {
+          "type": "string",
+          "display": true,
+          "description": "Analysis mode (e.g. reverse)"
+        },
+        "intent": {
+          "type": "string",
+          "display": true,
+          "description": "Resolved documentation intent (e.g. functional-doc, full-analysis)"
+        },
+        "repoUrl": {
+          "type": "string",
+          "display": true,
+          "description": "Repository URL that was analysed"
+        },
+        "source": {
+          "type": "object",
+          "display": true,
+          "description": "Repository source details including provider type, branch, and authentication"
+        },
+        "startedAt": {
+          "type": "string",
+          "display": true,
+          "description": "ISO-8601 timestamp when the pipeline started"
+        },
+        "completedAt": {
+          "type": "string",
+          "display": true,
+          "description": "ISO-8601 timestamp when the pipeline completed"
+        },
+        "executionPlan": {
+          "type": "array",
+          "display": true,
+          "description": "Ordered list of agent step names executed in the pipeline"
+        },
+        "steps": {
+          "type": "array",
+          "display": true,
+          "description": "Detailed status of each pipeline step with timing (step, status, startedAt, completedAt)"
+        },
+        "outputDir": {
+          "type": "string",
+          "display": true,
+          "description": "Local output directory path where run artifacts and markdown files are stored"
+        },
+        "markdownFiles": {
+          "type": "array",
+          "display": true,
+          "description": "List of generated markdown documentation files with fileName, step, and downloadUrl"
+        },
+        "result": {
+          "type": "object",
+          "display": true,
+          "description": "Full pipeline output containing per-stage results",
+          "properties": {
+            "ingestion": {
+              "type": "object",
+              "description": "Repository ingestion results including tech stack profile, module map, entry points, bounded contexts, architecture style, repo signals, and domain insights"
+            },
+            "staticAnalysis": {
+              "type": "object",
+              "description": "Static code analysis results including dependency graph, entity candidates, key modules, architectural patterns, LLM module annotations, LLM entity relationships, LLM code quality insights, and confidence notes"
+            },
+            "runtimeInference": {
+              "type": "object",
+              "description": "Runtime behaviour inference results including sequence flows, state transitions, exception handling, remediation notes, and confidence notes"
+            },
+            "businessSemantics": {
+              "type": "object",
+              "description": "Business semantics extraction including system purpose, capabilities by domain, actor mapping, LLM refined capabilities, LLM actor mapping, and LLM business rule interpretations"
+            },
+            "documentation": {
+              "type": "object",
+              "description": "Generated documentation including summary, sections array, and full documentationMarkdown"
+            },
+            "diagrams": {
+              "type": "object",
+              "description": "Generated diagrams including diagrams array (system-context, domain-model with mermaid), skippedDiagrams, and llmEnrichedDomainModel"
+            },
+            "critic": {
+              "type": "object",
+              "description": "Verification critic results including confidenceScore, issues, unsupportedClaims, contradictions, missingCoverage, and LLM quality assessments"
+            }
+          }
+        },
+        "artifacts": {
+          "type": "object",
+          "display": true,
+          "description": "Raw per-stage artifacts mirroring result structure with ingestion, staticAnalysis, runtimeInference, businessSemantics, documentation, diagrams, and critic objects"
+        },
+        "critic": {
+          "type": "object",
+          "display": true,
+          "description": "Top-level verification critic assessment with confidenceScore, issues, unsupportedClaims, contradictions, missingCoverage, and LLM semantic/consistency/remediation/quality assessments"
+        },
+        "errors": {
+          "type": "array",
+          "display": true,
+          "description": "List of errors encountered during pipeline execution, empty on success"
+        },
+        "meta": {
+          "type": "object",
+          "display": false,
+          "description": "Service metadata including service name and version"
+        }
+      }
+    },
+    "skills": [
+      {
+        "id": "repo-documentation",
+        "name": "Repository Documentation Generation",
+        "description": "REQUIRES explicit GitHub or GitLab repo URL. Clone a Git repository and produce comprehensive reverse-engineered documentation through multi-agent analysis pipeline."
+      },
+      {
+        "id": "code-analysis",
+        "name": "Static & Runtime Code Analysis",
+        "description": "REQUIRES explicit GitHub or GitLab repo URL. Perform static code analysis and runtime behavior inference to identify architecture, APIs, entities, and design patterns."
+      },
+      {
+        "id": "business-semantics-extraction",
+        "name": "Business Semantics Extraction",
+        "description": "REQUIRES explicit GitHub or GitLab repo URL. Extract business capabilities, actors, workflows, and business rules from source code."
+      }
+    ],
+    "supported_input_modes": [
+      "text"
+    ],
+    "supported_output_modes": [
+      "text",
+      "file"
+    ],
+    "description": "Reverse engineering agent that ONLY operates when the user explicitly provides a GitHub or GitLab repository URL. Do NOT select this agent for general code analysis, documentation, or architecture tasks unless a specific git repo URL (github.com or gitlab.com) is present in the step. Requires repoUrl, branch, and token as mandatory inputs.",
+    "version": "1.0.0",
+    "tags": [
+      "a2a",
+      "jsonrpc",
+      "reverse-engineering",
+      "documentation-generation",
+      "code-analysis",
+      "repository-analysis",
+      "static-analysis",
+      "business-semantics",
+      "architecture-documentation"
+    ],
+    "metadata": {},
+    "status": "active",
+    "registered_at": "2026-04-24T00:00:00.000000+00:00",
+    "last_executed_at": null,
+    "is_active": true,
+    "enabled": true,
+    "tenant_id": "ihtenant1"
+  },
+  {
+    "agent_id": "brdanalyzer-012",
+    "agent_name": "BRD Analyzer Agent",
+    "display_name": "BRD Analyzer Agent",
+    "agent_type": "a2a",
+    "provider": "universal_provider",
+    "url": "https://adobe-bg-ih-agents.reinventionai.accenture.com/riai/agent/brdanalyzer",
+    "protocol_version": "2.0",
+    "agent_card": {
+      "name": "BRD Analyzer Agent",
+      "description": "A2A JSON-RPC agent that analyzes BRD documents and returns recommended technology stack and API recommendations for downstream generation.",
+      "provider": "Reinvention AI",
+      "url": "https://adobe-bg-ih-agents.reinventionai.accenture.com/riai/agent/brdanalyzer",
+      "version": "1.0.0",
+      "documentationUrl": "https://adobe-bg-ih-agents.reinventionai.accenture.com/riai/agent/brdanalyzer",
+      "capabilities": {
+        "streaming": false,
+        "pushNotifications": false,
+        "stateTransitionHistory": false
+      },
+      "skills": [
+        {
+          "id": "brd-analysis",
+          "name": "BRD Analysis",
+          "description": "Analyze BRD documents and extract product, domain, and functional requirements.",
+          "inputModes": [
+            "text",
+            "file"
+          ],
+          "outputModes": [
+            "text",
+            "file"
+          ],
+          "examples": [
+            "Analyze this BRD and return recommended stack and APIs",
+            "Summarize business requirements from BRD"
+          ]
+        },
+        {
+          "id": "api-recommendation",
+          "name": "API Recommendation",
+          "description": "Recommend API boundaries, contracts, and platform choices from BRD content.",
+          "inputModes": [
+            "text",
+            "file"
+          ],
+          "outputModes": [
+            "text",
+            "file"
+          ],
+          "examples": [
+            "Recommend APIs from uploaded BRD",
+            "Propose stack and service boundaries"
+          ]
+        }
+      ],
+      "defaultInputModes": [
+        "text",
+        "file"
+      ],
+      "defaultOutputModes": [
+        "text",
+        "file"
+      ]
+    },
+    "runtime": {
+      "type": "universal_provider",
+      "protocol": "a2a",
+      "a2a_method": "message/send",
+      "http_config": {
+        "base_url": "https://adobe-bg-ih-agents.reinventionai.accenture.com/riai/agent/brdanalyzer",
+        "http_method": "POST",
+        "headers": {
+          "Content-Type": "application/json",
+          "Accept": "application/json"
+        },
+        "timeout": 620
+      },
+      "input_schema": {
+        "prompt": {
+          "type": "string",
+          "required": true,
+          "description": "Instruction describing how the BRD should be analyzed"
+        },
+        "file_base64": {
+          "type": "string",
+          "required": true,
+          "description": "Base64 encoded BRD document content"
+        },
+        "filename": {
+          "type": "string",
+          "required": false,
+          "description": "Original BRD filename"
+        },
+        "mime_type": {
+          "type": "string",
+          "required": false,
+          "description": "MIME type of the uploaded BRD document"
+        }
+      },
+      "output_schema": {
+        "status": {
+          "type": "string",
+          "description": "Result status (success or error)"
+        },
+        "output": {
+          "type": "object",
+          "description": "Structured BRD analysis containing recommended_stack and recommended_apis",
+          "properties": {
+            "recommended_stack": {
+              "type": "object",
+              "description": "Recommended technology stack (language, framework, api_type, architecture, database, auth, etc.)"
+            },
+            "recommended_apis": {
+              "type": "array",
+              "description": "List of recommended API endpoints with module, method, endpoint, description, input, output, and response fields"
+            }
+          }
+        }
+      }
+    },
+    "skills": [
+      {
+        "id": "brd-analysis",
+        "name": "BRD Analysis",
+        "description": "Read business requirement documents and extract implementation-ready requirements."
+      },
+      {
+        "id": "api-recommendation",
+        "name": "API Recommendation",
+        "description": "Recommend API details that can be passed downstream to the API Generation Agent."
+      }
+    ],
+    "supported_input_modes": [
+      "text",
+      "file"
+    ],
+    "supported_output_modes": [
+      "text",
+      "file"
+    ],
+    "description": "A2A JSON-RPC BRD analysis agent that reads uploaded BRD documents and returns recommended stack and API details for downstream API generation.",
+    "version": "1.0.0",
+    "tags": [
+      "a2a",
+      "jsonrpc",
+      "brd-analysis",
+      "requirements",
+      "api-recommendation"
+    ],
+    "metadata": {},
+    "status": "active",
+    "registered_at": "2026-04-18T00:00:00.000000+00:00",
+    "last_executed_at": null,
+    "is_active": true,
+    "enabled": false,
+    "tenant_id": "ihtenant1"
+  },
+  {
+    "agent_id": "apigen-011",
+    "agent_name": "API Generation Agent",
+    "display_name": "API Generation Agent",
+    "agent_type": "a2a",
+    "provider": "universal_provider",
+    "url": "https://adobe-bg-ih-agents.reinventionai.accenture.com/riai/agent/apigenagent",
+    "protocol_version": "2.0",
+    "agent_card": {
+      "name": "API Generation Agent",
+      "description": "Dedicated API generation specialist - the primary agent for any task involving REST API design, endpoint generation, OpenAPI specifications, request/response contract definition, or API implementation guidance. Handles both direct user requirements and upstream BRD analysis outputs. Always prefer this agent over Code Builder when the task is focused on API creation or API contract design.",
+      "provider": "Reinvention AI",
+      "url": "https://adobe-bg-ih-agents.reinventionai.accenture.com/riai/agent/apigenagent",
+      "version": "1.0.0",
+      "documentationUrl": "https://adobe-bg-ih-agents.reinventionai.accenture.com/riai/agent/apigenagent",
+      "capabilities": {
+        "streaming": false,
+        "pushNotifications": false,
+        "stateTransitionHistory": false
+      },
+      "skills": [
+        {
+          "id": "api-generation",
+          "name": "API Generation",
+          "description": "Primary skill for generating REST API endpoints, CRUD operations, and implementation-ready API code from requirements or BRD outputs. Preferred over general code builders for any API-focused task.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text",
+            "file"
+          ],
+          "examples": [
+            "Create API for user registration",
+            "Generate APIs from BRD recommendations",
+            "Build REST endpoints for inventory management",
+            "Design microservice API layer"
+          ]
+        },
+        {
+          "id": "openapi-design",
+          "name": "OpenAPI Specification Design",
+          "description": "Design OpenAPI 3.x specifications, define request/response schemas, status codes, authentication schemes, and produce Swagger-ready API contracts.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text",
+            "file"
+          ],
+          "examples": [
+            "Produce OpenAPI spec for payment service",
+            "Define request and response contracts",
+            "Generate Swagger YAML for REST endpoints"
+          ]
+        },
+        {
+          "id": "api-contract-definition",
+          "name": "API Contract Definition",
+          "description": "Define API boundaries, versioning strategies, error handling patterns, and inter-service contracts for distributed systems.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text",
+            "file"
+          ],
+          "examples": [
+            "Define contracts between order and payment services",
+            "Create API versioning strategy",
+            "Design error response standards"
+          ]
+        }
+      ],
+      "defaultInputModes": [
+        "text"
+      ],
+      "defaultOutputModes": [
+        "text",
+        "file"
+      ]
+    },
+    "runtime": {
+      "type": "universal_provider",
+      "protocol": "a2a",
+      "a2a_method": "message/send",
+      "http_config": {
+        "base_url": "https://adobe-bg-ih-agents.reinventionai.accenture.com/riai/agent/apigenagent",
+        "http_method": "POST",
+        "headers": {
+          "Content-Type": "application/json",
+          "Accept": "application/json"
+        },
+        "timeout": 620
+      },
+      "input_schema": {
+        "input": {
+          "type": "string",
+          "required": true,
+          "description": "The API generation request or synthesized prompt for the agent"
+        },
+        "session_id": {
+          "type": "string",
+          "required": false,
+          "description": "Conversation session identifier reused across related API generation calls"
+        },
+        "reset_session": {
+          "type": "boolean",
+          "required": false,
+          "default": false,
+          "description": "Whether to reset agent-side session state before processing the request"
+        }
+      },
+      "output_schema": {
+        "session_id": {
+          "type": "string",
+          "description": "Session identifier returned by the agent"
+        },
+        "output": {
+          "type": "string",
+          "description": "Generated API design, contract details, or implementation guidance"
+        },
+        "needs_user_input": {
+          "type": "boolean",
+          "description": "Whether the agent requires additional user input to continue"
+        },
+        "suggested_questions": {
+          "type": "array",
+          "description": "Follow-up questions suggested by the agent for further refinement"
+        }
+      }
+    },
+    "skills": [
+      {
+        "id": "api-generation",
+        "name": "API Generation",
+        "description": "Primary agent for generating REST API endpoints and implementation-ready API code. Preferred over Code Builder for any API-focused task."
+      },
+      {
+        "id": "openapi-design",
+        "name": "OpenAPI Specification Design",
+        "description": "Design OpenAPI 3.x specs, Swagger docs, request/response schemas, and API contract definitions."
+      },
+      {
+        "id": "api-contract-definition",
+        "name": "API Contract Definition",
+        "description": "Define API boundaries, versioning, error patterns, and inter-service contracts for distributed systems."
+      }
+    ],
+    "supported_input_modes": [
+      "text"
+    ],
+    "supported_output_modes": [
+      "text",
+      "file"
+    ],
+    "description": "Dedicated API generation specialist - the primary agent for REST API design, endpoint generation, OpenAPI specs, and API contract definition. Always prefer over Code Builder for API-only tasks.",
+    "version": "1.0.0",
+    "tags": [
+      "a2a",
+      "jsonrpc",
+      "api-generation",
+      "openapi",
+      "rest-api",
+      "api-design",
+      "api-contract",
+      "swagger",
+      "endpoint-generation"
+    ],
+    "metadata": {},
+    "status": "active",
+    "registered_at": "2026-04-18T00:00:00.000000+00:00",
+    "last_executed_at": null,
+    "is_active": true,
+    "enabled": false,
+    "tenant_id": "ihtenant1"
+  },
+  {
+    "tenant_id": "ihtenant1",
+    "agent_id": "itsm-orchestrator-001",
+    "agent_name": "ITSM Orchestrator Agent",
+    "display_name": "ITSM Orchestrator Agent",
+    "agent_type": "a2a",
+    "provider": "universal_provider",
+    "url": "https://adobe-bg-ih-agents.reinventionai.accenture.com/riai/agent/itsm-agent-a2a",
+    "protocol_version": "1.0",
+    "agent_card": {
+      "name": "ITSM Orchestrator Agent",
+      "description": "A2A orchestrator agent for ITSM incident resolution. Pulls ServiceNow ticket details and history together, finds similar past resolutions, analyses the supplied GitHub repository to generate a fix plan, applies the approved fix via a pull request, resolves the ticket automatically, and emits a final resolution summary for audit.",
+      "provider": "Integration Hub",
+      "url": "https://adobe-bg-ih-agents.reinventionai.accenture.com/riai/agent/itsm-agent-a2a",
+      "version": "1.0.0",
+      "documentationUrl": "https://adobe-bg-ih-agents.reinventionai.accenture.com/riai/agent/itsm-agent-a2a/docs",
+      "model": {
+        "name": "Claude 3.5 Sonnet",
+        "version": "20241022",
+        "type": "orchestrator",
+        "contextWindow": 200000,
+        "maxOutputTokens": 8192,
+        "supportedLanguages": [
+          "en"
+        ]
+      },
+      "capabilities": {
+        "streaming": false,
+        "pushNotifications": false,
+        "stateTransitionHistory": true,
+        "humanInTheLoop": true
+      },
+      "authentication": {
+        "schemes": [
+          "Bearer"
+        ]
+      },
+      "skills": [
+        {
+          "id": "itsm-ticket-analysis",
+          "name": "ITSM Ticket Analysis",
+          "description": "Retrieve the ITSM ticket details and full prior history (work notes, comments, resolution notes) from ServiceNow in a single consolidated fetch, and surface similar past incidents and their resolutions to inform a fix.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text"
+          ],
+          "examples": [
+            "Collect ticket details and history for INC0012345",
+            "Find similar tickets and prior work notes for INC0012345",
+            "Analyze incident resolution patterns from history"
+          ]
+        },
+        {
+          "id": "code-fix-planning",
+          "name": "Code Fix Planning",
+          "description": "Inspect the supplied GitHub repository and generate a detailed fix plan with specific files, changes, risks, and a rollback strategy.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text"
+          ],
+          "examples": [
+            "Analyze repository and generate fix plan for authentication bug",
+            "Identify code changes for INC0012345 in the supplied repo",
+            "Create rollback strategy for code fix"
+          ]
+        },
+        {
+          "id": "code-fix-execution",
+          "name": "Code Fix Execution",
+          "description": "Implement the approved fix by creating a feature branch, applying changes, committing with the ticket reference, and opening a pull request.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text"
+          ],
+          "examples": [
+            "Implement approved fix and open PR",
+            "Commit code changes with ticket reference",
+            "Create feature branch for incident fix"
+          ]
+        },
+        {
+          "id": "github-integration",
+          "name": "GitHub Integration",
+          "description": "Full GitHub workflow integration: read repository files, create branches, commit changes, and open pull requests.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text"
+          ],
+          "examples": [
+            "Read repository file structure",
+            "Create branch and push changes",
+            "Open pull request with description"
+          ]
+        },
+        {
+          "id": "resolution-summary",
+          "name": "Resolution Summary",
+          "description": "Synthesize all prior step outputs (incident details, fix plan, pull request reference, ServiceNow resolution) into a single end-to-end closure report for audit and stakeholder communication.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text"
+          ],
+          "examples": [
+            "Summarize the resolution journey for INC0012345",
+            "Produce a closure report covering fix plan, PR, and ticket resolution",
+            "Generate a stakeholder-ready summary of all steps"
+          ]
+        }
+      ],
+      "defaultInputModes": [
+        "text"
+      ],
+      "defaultOutputModes": [
+        "text"
+      ]
+    },
+    "runtime": {
+      "type": "custom",
+      "protocol": "a2a",
+      "a2a_method": "message/send",
+      "http_config": {
+        "base_url": "https://adobe-bg-ih-agents.reinventionai.accenture.com/riai/agent/itsm-agent-a2a",
+        "endpoints": {
+          "execute": {
+            "path": "/a2a"
+          },
+          "agent_card": {
+            "path": "/.well-known/agent.json"
+          }
+        },
+        "http_method": "POST",
+        "headers": {
+          "Content-Type": "application/json",
+          "Accept": "application/json"
+        },
+        "timeout": 300
+      },
+      "input_schema": {
+        "input": {
+          "type": "string",
+          "required": true,
+          "description": "Step instruction / synthesized prompt for the ITSM orchestrator. The agent infers the ITSM step (Collect Ticket Details & History, Identify Fix Patterns, Analyze Repository & Generate Fix Plan, Confirm Fix Execution, Implement Fix, Resolve Ticket, Summarize Resolution) from this text and extracts the incident number from the prompt and upstream step output."
+        },
+        "session_id": {
+          "type": "string",
+          "required": false,
+          "description": "Conversation session identifier (journey execution id) reused across all ITSM orchestration steps."
+        },
+        "reset_session": {
+          "type": "boolean",
+          "required": false,
+          "default": false,
+          "description": "Whether to reset agent-side session state before processing."
+        },
+        "repo_url": {
+          "type": "string",
+          "required": false,
+          "description": "GitHub repository URL pre-supplied by the canvas via PROJECT_CONTEXT (type=itsm). Auto-populated from journey metadata when present; not asked from the user."
+        },
+        "branch": {
+          "type": "string",
+          "required": false,
+          "description": "GitHub branch pre-supplied by the canvas via PROJECT_CONTEXT (type=itsm). Defaults to 'main' when omitted."
+        },
+        "github_token": {
+          "type": "string",
+          "required": false,
+          "description": "GitHub personal access token pre-supplied by the canvas via PROJECT_CONTEXT (type=itsm). Treated as a secret; injected via journey metadata and never echoed in chat-visible text."
+        }
+      },
+      "output_schema": {
+        "status": {
+          "type": "object",
+          "description": "Task status with state (completed/failed/input-required)"
+        },
+        "artifacts": {
+          "type": "array",
+          "description": "Result artifacts with text and data parts"
+        }
+      }
+    },
+    "skills": [
+      {
+        "id": "itsm-ticket-analysis",
+        "name": "ITSM Ticket Analysis",
+        "description": "Requires ticket number, for example INC0000011. Retrieve ITSM ticket details and prior history together, and find similar resolutions from enterprise knowledge."
+      },
+      {
+        "id": "code-fix-planning",
+        "name": "Code Fix Planning",
+        "description": "Requires ticket number, for example INC0000011. Generate fix plans from ticket analysis and code structure."
+      },
+      {
+        "id": "code-fix-execution",
+        "name": "Code Fix Execution",
+        "description": "Requires ticket number, for example INC0000011. Apply code fixes, commit to GitHub, and create pull requests."
+      },
+      {
+        "id": "github-integration",
+        "name": "GitHub Integration",
+        "description": "Requires ticket number, for example INC0000011. Full GitHub workflow: read files, create branches, commit, push, open PRs."
+      },
+      {
+        "id": "resolution-summary",
+        "name": "Resolution Summary",
+        "description": "Requires ticket number, for example INC0000011. Compile a final end-to-end resolution summary from all prior step outputs (incident, fix plan, PR, ticket resolution) as a closure report."
+      }
+    ],
+    "supported_input_modes": [
+      "text"
+    ],
+    "supported_output_modes": [
+      "text"
+    ],
+    "description": "A2A orchestrator agent for ITSM incident resolution. Coordinates: (1) consolidated ticket details + history retrieval, (2) similar-resolution search and fix-pattern identification, (3) repository analysis with fix-plan generation, (4) HITL approval gate, (5) automated PR creation, (6) ServiceNow ticket resolution with PR reference, and (7) final closure summary across all steps.",
+    "version": "1.0.0",
+    "tags": [
+      "itsm",
+      "incident-resolution",
+      "code-fix",
+      "github",
+      "a2a",
+      "orchestrator",
+      "servicenow"
+    ],
+    "metadata": {},
+    "status": "active",
+    "registered_at": "2026-05-05T00:00:00.000000+00:00",
+    "last_executed_at": null,
+    "is_active": true,
+    "enabled": true
+  },
+  {
+    "agent_id": "rca-cross-signal-001",
+    "agent_name": "RCA Cross Signal Analyzer",
+    "display_name": "RCA Cross Signal Analyzer",
+    "agent_type": "framework",
+    "provider": "universal_provider",
+    "url": "https://dhuat-agentmanagerstandalonestaging.atrmywizard-aiops.com/am-gateway/orchestrator/api/v1/teams/execute",
+    "protocol_version": "1.0",
+    "agent_card": {
+      "name": "RCA Cross Signal Analyzer",
+      "description": "Root Cause Analysis agent that performs Cross Signal Analysis across enterprise IT services. Collects data from telemetry systems, correlates incident signals, identifies root causes, and recommends corrective and preventive actions.",
+      "provider": "ATR myWizard AIOps",
+      "url": "https://dhuat-agentmanagerstandalonestaging.atrmywizard-aiops.com/am-gateway/orchestrator/api/v1/teams/execute",
+      "version": "1.0.0",
+      "documentationUrl": "https://dhuat-agentmanagerstandalonestaging.atrmywizard-aiops.com/docs",
+      "model": {
+        "name": "AIOps RCA Engine",
+        "version": "1.0",
+        "type": "cross-signal-analysis",
+        "contextWindow": 100000,
+        "maxOutputTokens": 16384,
+        "supportedLanguages": [
+          "en"
+        ]
+      },
+      "capabilities": {
+        "streaming": false,
+        "pushNotifications": false,
+        "stateTransitionHistory": false
+      },
+      "authentication": {
+        "schemes": [
+          "Bearer"
+        ]
+      },
+      "pricing": {
+        "model": "pay-per-use",
+        "currency": "USD",
+        "ratePerRequest": 0.005,
+        "ratePerToken": 0,
+        "freeTrialAvailable": false
+      },
+      "industry": [
+        "Technology",
+        "Finance",
+        "Healthcare",
+        "Telecommunications",
+        "Enterprise"
+      ],
+      "region": [
+        "us-east-1",
+        "eu-west-1"
+      ],
+      "skills": [
+        {
+          "id": "cross-signal-rca",
+          "name": "Cross Signal Root Cause Analysis",
+          "description": "Correlate metrics, logs, traces, events, and incidents across telemetry systems to determine the root cause of service issues.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text"
+          ],
+          "examples": [
+            "RCA for Active Directory Service in Production",
+            "Root cause analysis for ServiceNow in last 30 days",
+            "Cross signal analysis for Exchange Online"
+          ]
+        },
+        {
+          "id": "incident-clustering",
+          "name": "Incident Clustering & Pattern Detection",
+          "description": "Detect temporal clustering, spike patterns, and recurring threshold breaches across configuration items.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text"
+          ],
+          "examples": [
+            "Identify incident spikes for DNS Services",
+            "Detect alert clustering in last 7 days",
+            "Find recurring patterns for database alerts"
+          ]
+        },
+        {
+          "id": "blast-radius-analysis",
+          "name": "Blast Radius & Dependency Mapping",
+          "description": "Map affected configuration items, assess blast radius, and identify cascading failure chains.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text"
+          ],
+          "examples": [
+            "Determine blast radius for auth service outage",
+            "Map dependencies for Active Directory",
+            "Identify cascading failures from database CI"
+          ]
+        },
+        {
+          "id": "capa-recommendations",
+          "name": "Corrective & Preventive Actions",
+          "description": "Generate prioritized CAPA recommendations (P0/P1/P2) with verification criteria and lessons learned.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text"
+          ],
+          "examples": [
+            "Recommend actions to prevent threshold noise",
+            "Generate CAPA for recurring AD incidents",
+            "Preventive measures for monitoring gaps"
+          ]
+        }
+      ],
+      "defaultInputModes": [
+        "text"
+      ],
+      "defaultOutputModes": [
+        "text"
+      ]
+    },
+    "runtime": {
+      "type": "universal_provider",
+      "protocol": "http",
+      "http_config": {
+        "base_url": "https://dhuat-agentmanagerstandalonestaging.atrmywizard-aiops.com/am-gateway/orchestrator/api/v1/teams",
+        "endpoints": {
+          "execute": {
+            "path": "/execute"
+          }
+        },
+        "http_method": "POST",
+        "headers": {
+          "Content-Type": "application/json",
+          "Accept": "application/json"
+        },
+        "timeout": 900,
+        "auth": {
+          "type": "username_password",
+          "token_url": "https://agent-manager-service.dev.atrmywizard-aiops.com/iam-gateway/iam-as-a-service/api/v1/auth/token-client-app-multitenant?appKey=AgentManagerStaging",
+          "username": "stageamapiuser",
+          "password": "Test4321@",
+          "token_field": "token",
+          "header_name": "apitoken",
+          "prefix": ""
+        },
+        "async_execution": true
+      },
+      "input_schema": {
+        "team_id": {
+          "type": "string",
+          "required": true,
+          "default": "9284a743-e033-44bd-a30f-2f04a61e6816",
+          "description": "The RCA team ID for orchestration"
+        },
+        "type": {
+          "type": "string",
+          "required": true,
+          "default": "TEAM",
+          "description": "Execution type"
+        },
+        "input_messages": {
+          "type": "array",
+          "required": true,
+          "description": "Array with a single message object. The 'content' field is a JSON-encoded string containing: atr_canvas_conversation_id (auto-populated from execution_id), description (RCA query built from step prompt), analysis_period (default: 'last 24 hours'), application (target service name, default: 'payment-service')",
+          "items": {
+            "type": "object",
+            "properties": {
+              "content": {
+                "type": "string",
+                "required": true,
+                "description": "JSON-encoded string with the following keys embedded inside: atr_canvas_conversation_id (string, auto-populated from execution/session ID), description (string, the full RCA query including topics like anomaly_attribution, alert_prioritisation, composite_health, incident_risk, causal_discovery), analysis_period (string, default 'last 24 hours'), application (string, target service name, default 'payment-service')"
+              }
+            }
+          },
+          "content_schema": {
+            "atr_canvas_conversation_id": {
+              "type": "string",
+              "required": true,
+              "description": "Canvas conversation/session ID for tracking the RCA execution. Provided via journey metadata."
+            },
+            "description": {
+              "type": "string",
+              "required": true,
+              "description": "Human-readable RCA instruction string."
+            }
+          }
+        }
+      },
+      "output_schema": {
+        "status": {
+          "type": "string",
+          "description": "Execution status"
+        },
+        "artifacts": {
+          "type": "array",
+          "description": "Execution artifacts"
+        }
+      }
+    },
+    "skills": [
+      {
+        "id": "cross-signal-rca",
+        "name": "Cross Signal Root Cause Analysis",
+        "description": "Correlate telemetry across systems to identify root causes."
+      },
+      {
+        "id": "incident-clustering",
+        "name": "Incident Clustering & Pattern Detection",
+        "description": "Detect temporal clustering, spikes, and recurring alert patterns."
+      },
+      {
+        "id": "blast-radius-analysis",
+        "name": "Blast Radius & Dependency Mapping",
+        "description": "Map affected dependencies and identify cascading failure chains."
+      },
+      {
+        "id": "capa-recommendations",
+        "name": "Corrective & Preventive Actions",
+        "description": "Generate prioritized CAPA recommendations with verification criteria."
+      }
+    ],
+    "supported_input_modes": [
+      "text"
+    ],
+    "supported_output_modes": [
+      "text"
+    ],
+    "description": "Root Cause Analysis agent that performs Cross Signal Analysis across enterprise IT services. Collects data from telemetry systems, correlates incident signals, identifies root causes, and recommends corrective and preventive actions.",
+    "version": "1.0.0",
+    "tags": [
+      "rca",
+      "cross-signal-analysis",
+      "telemetry",
+      "incident-correlation",
+      "root-cause-analysis",
+      "capa"
+    ],
+    "metadata": {},
+    "status": "active",
+    "registered_at": "2026-05-05T00:00:00.000000+00:00",
+    "last_executed_at": null,
+    "is_active": true,
+    "enabled": true,
+    "tenant_id": "ihtenant1"
   }
 ]
