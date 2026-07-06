@@ -13,7 +13,7 @@ on:
       - main
       - dev
       - feat/RIAI-9999-BODM-migration-jul7
-      - test # Temporary - for BODM testing, remove before PR merge to dev
+      # - test  # Temporary - for BODM testing, remove before PR merge to dev
     tags: ["v*"]
     paths-ignore: ["**.md", "docs/**"]
 
