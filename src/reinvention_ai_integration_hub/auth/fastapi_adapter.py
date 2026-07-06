@@ -7,6 +7,7 @@ from fastapi.security import HTTPAuthorizationCredentials
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from .dependency import get_token_claims
+from .keycloak import KEYCLOAK_ENABLED
 
 DEFAULT_EXEMPT_PATHS = {
     "/docs",
@@ -45,6 +46,10 @@ class AuthShimMiddleware(BaseHTTPMiddleware):
         if request.method.upper() == "OPTIONS":
             return await call_next(request)
 
+        # Keep middleware behavior aligned with get_token_claims local-dev bypass.
+        if not KEYCLOAK_ENABLED:
+            return await call_next(request)
+
         if getattr(request.app.state, "auth_shim_bypass", False):
             return await call_next(request)
 
@@ -68,7 +73,7 @@ class AuthShimMiddleware(BaseHTTPMiddleware):
 
         credentials = HTTPAuthorizationCredentials(scheme="Bearer", credentials=token)
         try:
-            request.state.token_claims = get_token_claims(
+            request.state.token_claims = await get_token_claims(
                 request=request,
                 credentials=credentials,
             )
