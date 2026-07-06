@@ -115,3 +115,7 @@ data:
   CALLER_TOKEN_TTL_SECONDS: "3600"
 
   AGENT_CARD_ALLOWED_HOSTS: "*"
+
+  # Decision API
+  DECISION_API_ENABLED: "true"
+  DECISION_API_URL: "https://dev01.riai-le.accenture.com/api/security-api"
