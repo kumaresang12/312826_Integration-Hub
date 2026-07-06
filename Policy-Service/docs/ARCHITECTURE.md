@@ -256,6 +256,48 @@ Full request/response examples: see the Postman collection in this folder. Live 
 - **Evaluation** loads a tenant override if present, else the platform default; only `enabled`
   templates are evaluated.
 
+### `policy_templates` — columns + sample rows
+
+| Column | Type | Platform default (`*`) | Tenant override |
+|---|---|---|---|
+| `policy_id` (PK) | TEXT | `pol_retrieval_relevance` | `pol_retrieval_relevance` |
+| `tenant_id` (PK) | TEXT | `*` | `em_tenant_1` |
+| `stage` | TEXT | `retrieval` | `retrieval` |
+| `name` | TEXT | `Relevance score threshold` | `Relevance score threshold` |
+| `description` | TEXT | `Discard chunks below 0.72 cosine similarity` | (same) |
+| `version` | TEXT | `1.0.0` | `1.0.0` |
+| `severity_default` | TEXT | `medium` | `medium` |
+| `enforcement` | JSONB | `{"on_violation":"allow"}` | `{"on_violation":"allow"}` |
+| `rule_type` | TEXT | `relevance_threshold` | `relevance_threshold` |
+| `parameters` | JSONB | `{"min_score":0.72}` | `{"min_score":0.50}` |
+| `enabled` | BOOLEAN | `true` | `true` |
+| `signal_class` | TEXT | `vector` | `vector` |
+| `policy_type` | TEXT | `Quality` | `Quality` |
+| `action` | TEXT | `log` | `log` |
+| `lifecycle` | TEXT | `active` | `active` |
+| `created_at` / `updated_at` | TIMESTAMPTZ | `2026-07-05T17:00:00Z` | `2026-07-05T18:20:00Z` |
+
+```sql
+-- Platform default (seeded for tenant '*') + a tenant override that lowers min_score.
+INSERT INTO policy.policy_templates
+  (policy_id, tenant_id, stage, name, description, rule_type, parameters,
+   enforcement, action, signal_class, policy_type, severity_default, enabled, lifecycle)
+VALUES
+  ('pol_retrieval_relevance', '*', 'retrieval', 'Relevance score threshold',
+   'Discard chunks below 0.72 cosine similarity', 'relevance_threshold',
+   '{"min_score":0.72}'::jsonb, '{"on_violation":"allow"}'::jsonb,
+   'log', 'vector', 'Quality', 'medium', true, 'active'),
+  ('pol_retrieval_relevance', 'em_tenant_1', 'retrieval', 'Relevance score threshold',
+   'Discard chunks below 0.72 cosine similarity', 'relevance_threshold',
+   '{"min_score":0.50}'::jsonb, '{"on_violation":"allow"}'::jsonb,
+   'log', 'vector', 'Quality', 'medium', true, 'active')
+ON CONFLICT (policy_id, tenant_id) DO UPDATE SET
+  parameters = EXCLUDED.parameters, updated_at = now();
+```
+
+> With both rows present, `em_tenant_1` sees `min_score=0.50` (its override wins); every other tenant
+> falls back to the platform `*` default of `0.72`.
+
 ---
 
 ## 10. Configuration

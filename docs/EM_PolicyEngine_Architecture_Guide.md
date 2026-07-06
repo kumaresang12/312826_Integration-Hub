@@ -31,6 +31,7 @@
 8. [API reference (summary)](#8-api-reference-summary)
 9. [Local run & smoke test](#9-local-run--smoke-test)
 10. [Implementation playbook (extending the system)](#10-implementation-playbook-extending-the-system)
+11. [Appendix A — Database design with sample values](#appendix-a--database-design-with-sample-values)
 
 ---
 
@@ -506,6 +507,236 @@ irm "$EM/collections/$id/search" -Method Post -ContentType application/json -Bod
 - Threshold lives on CPE policy `pol_retrieval_relevance` (`parameters.min_score`, default `0.72`).
   Lower it via `PATCH /v1/policies/pol_retrieval_relevance?tenant_id=em_tenant_1`
   with body `{"parameters": {"min_score": 0.5}}`.
+
+---
+
+## Appendix A — Database design with sample values
+
+All tables live in PostgreSQL database `cognee_db`. EM (incl. the notification/alerts subsystem) uses
+schema **`em`**; the Policy Engine uses schema **`policy`**; upstream Cognee owns its own tables.
+The sample rows below all describe one coherent scenario: tenant `em_tenant_1`, collection
+`testDuplicate` (`EM-DS-054736`) with two near-duplicate PDFs and an attached
+`pol_ingestion_duplicate` policy that raised one blocking alert.
+
+### A.1 EM core tables (schema `em`)
+
+#### `em_collections` — one row per governed collection
+
+| Column | Type | Sample |
+|---|---|---|
+| `name` (PK) | TEXT | `testDuplicate` |
+| `external_id` (UQ) | TEXT | `EM-DS-054736` |
+| `description` | TEXT | `Duplicate-detection demo` |
+| `visibility` | TEXT | `private` |
+| `document_types` | JSONB | `["pdf"]` |
+| `metadata_fields` | JSONB | `[]` |
+| `tenant_id` | TEXT | `em_tenant_1` |
+| `policy_bindings` | JSONB | `[{"policy_id":"pol_ingestion_duplicate","stage":"ingestion","rule_type":"duplicate_content","signal_class":"graph","enabled":true}]` |
+| `cognify_status` | TEXT | `blocked` |
+| `cognify_started_at` | TIMESTAMPTZ | `null` |
+| `cognify_finished_at` | TIMESTAMPTZ | `null` |
+| `cognify_error` | TEXT | `null` |
+| `created_at` / `updated_at` | TIMESTAMPTZ | `2026-07-05T17:05:11Z` |
+
+```sql
+INSERT INTO em.em_collections
+  (name, external_id, description, visibility, document_types, metadata_fields,
+   tenant_id, policy_bindings, cognify_status)
+VALUES
+  ('testDuplicate', 'EM-DS-054736', 'Duplicate-detection demo', 'private',
+   '["pdf"]'::jsonb, '[]'::jsonb, 'em_tenant_1',
+   '[{"policy_id":"pol_ingestion_duplicate","stage":"ingestion","rule_type":"duplicate_content","signal_class":"graph","enabled":true}]'::jsonb,
+   NULL);
+```
+
+#### `em_files` — one row per uploaded file
+
+| Column | Type | Sample row 1 | Sample row 2 |
+|---|---|---|---|
+| `id` (PK) | BIGSERIAL | `101` | `102` |
+| `collection_name` | TEXT | `testDuplicate` | `testDuplicate` |
+| `app_id` | TEXT | `null` | `null` |
+| `filename` | TEXT | `onboarding_summary_v1.pdf` | `onboarding_summary_v2.pdf` |
+| `content_type` | TEXT | `application/pdf` | `application/pdf` |
+| `size_bytes` | BIGINT | `2194` | `2159` |
+| `docset_id` | TEXT | `ds-9f2a…` | `ds-7b41…` |
+| `store_type` | TEXT | `vector_graph` | `vector_graph` |
+| `classify_source` | TEXT | `default` | `default` |
+| `classify_confidence` | DOUBLE | `1.0` | `1.0` |
+| `classify_detail` | JSONB | `{}` | `{}` |
+| `draft_uri` | TEXT | `s3://em-drafts/draft/em_tenant_1/testDuplicate/6a1f…/onboarding_summary_v1.pdf` | `s3://em-drafts/draft/em_tenant_1/testDuplicate/8c22…/onboarding_summary_v2.pdf` |
+| `final_uri` | TEXT | `null` (set on promotion) | `null` |
+| `content_hash` | TEXT | `4d9a1c…` | `4d9a1c…` |
+| `pipeline_status` | TEXT | `raw_scanned` | `raw_scanned` |
+| `uploaded_at` | TIMESTAMPTZ | `2026-07-05T17:05:40Z` | `2026-07-05T17:05:41Z` |
+
+> `pipeline_status` lifecycle: `draft` → `raw_scanned` → `promoted`. On promotion, `draft_uri` becomes
+> `NULL` and `final_uri` is set (e.g. `s3://em-store-final/final/em_tenant_1/testDuplicate/…`).
+
+#### `em_policy_scan_runs` — one row per scan invocation
+
+| Column | Type | Sample |
+|---|---|---|
+| `run_id` (PK) | TEXT | `SCAN-004821` |
+| `collection_name` | TEXT | `testDuplicate` |
+| `stages` | JSONB | `["upload","ingestion"]` |
+| `status` | TEXT | `succeeded` |
+| `summary` | JSONB | `{"message":"ingestion: 1 policy violated","alerts_created":1,"stages":["ingestion"]}` |
+| `started_at` | TIMESTAMPTZ | `2026-07-05T17:10:45Z` |
+| `finished_at` | TIMESTAMPTZ | `2026-07-05T17:10:53Z` |
+
+#### `em_policy_scan_state` — per-file stage progress (drives the cognify gate)
+
+| Column | Type | Sample row 1 | Sample row 2 |
+|---|---|---|---|
+| `collection_name` (PK) | TEXT | `testDuplicate` | `testDuplicate` |
+| `filename` (PK) | TEXT | `onboarding_summary_v1.pdf` | `onboarding_summary_v2.pdf` |
+| `content_hash` | TEXT | `4d9a1c…` | `4d9a1c…` |
+| `stages_done` | JSONB | `["upload","ingestion"]` | `["upload","ingestion"]` |
+| `last_scan_run_id` | TEXT | `SCAN-004821` | `SCAN-004821` |
+| `updated_at` | TIMESTAMPTZ | `2026-07-05T17:10:53Z` | `2026-07-05T17:10:53Z` |
+
+#### `em_collection_profiles` — store-routing + ontology (one per collection)
+
+| Column | Type | Sample |
+|---|---|---|
+| `collection_name` (PK) | TEXT | `testDuplicate` |
+| `ontology_template` | BYTEA | `null` |
+| `ontology_filename` | TEXT | `null` |
+| `ontology_format` | TEXT | `null` |
+| `default_store_type` | TEXT | `vector_graph` |
+| `classifier_config` | JSONB | `{}` |
+
+#### `em_repo_jobs` — repo/codify ingestion jobs (unused in this scenario)
+
+| Column | Type | Sample |
+|---|---|---|
+| `job_id` (PK) | TEXT | `job-3f9c…` |
+| `collection_name` | TEXT | `codeRepoDemo` |
+| `job_type` | TEXT | `repo` \| `codify` |
+| `source` | TEXT | `https://github.com/org/repo` |
+| `status` | TEXT | `succeeded` |
+| `message` | TEXT | `ingested 128 files` |
+| `error` | TEXT | `null` |
+| `counts` | JSONB | `{"files_seen":128,"files_parsed":126,"nodes":540,"edges":1180}` |
+
+### A.2 Notification / Alerts tables (schema `em`)
+
+The alerting (notification) subsystem lives in EM. `em_alerts` holds the alert records; `em_alert_events`
+is the immutable activity/audit trail. An alert becomes **blocking** for cognify when its `tags` contain
+`"blocking"`.
+
+#### `em_alerts` — one row per deduplicated alert
+
+| Column | Type | Sample |
+|---|---|---|
+| `uid` (PK) | TEXT | `AL-000317` |
+| `fingerprint` (UQ) | TEXT | `dup:testDuplicate:onboarding_summary` |
+| `correlation_id` | TEXT | `SCAN-004821` |
+| `title` | TEXT | `Duplicate content detected in testDuplicate` |
+| `type` | TEXT | `duplicate_content` |
+| `sub_type` | TEXT | `semantic_duplicate` |
+| `detector_rule` | TEXT | `pol_ingestion_duplicate` |
+| `severity` | TEXT | `medium` |
+| `priority` | TEXT | `p2` |
+| `status` | TEXT | `open` |
+| `stage` | TEXT | `opened` |
+| `source_agent` | TEXT | `policy_scan` |
+| `environment` | TEXT | `dev` |
+| `region` | TEXT | `local` |
+| `tenant` | TEXT | `em_tenant_1` |
+| `collection` | TEXT | `testDuplicate` |
+| `document` | TEXT | `onboarding_summary_v2.pdf` |
+| `chunks` | INTEGER | `2` |
+| `ai_summary` | TEXT | `Two near-identical onboarding summaries (sim≥0.90) were ingested…` |
+| `customer_facing` | BOOLEAN | `false` |
+| `blast_radius_queries` | INTEGER | `0` |
+| `agents_affected` | INTEGER | `0` |
+| `users_impacted` | INTEGER | `0` |
+| `ack_sla_seconds` | INTEGER | `3600` |
+| `resolve_sla_seconds` | INTEGER | `86400` |
+| `key_signals` | JSONB | `[{"label":"Duplicate clusters","value":"1","trend":"up"},{"label":"Top similarity","value":"93%"}]` |
+| `ownership` | JSONB | `{"owner_team":"data-governance","on_call":null}` |
+| `rca` | JSONB | `{"summary":"Same content ingested under two filenames — content-hash dedup evaded."}` |
+| `remediation` | JSONB | `{"steps":[{"id":"s1","text":"Remove onboarding_summary_v2.pdf","done":false}]}` |
+| `related_alerts` | JSONB | `[]` |
+| `tags` | JSONB | `["blocking","scan_run:SCAN-004821"]` |
+| `occurrences` | INTEGER | `1` |
+| `first_seen` / `last_seen` | TIMESTAMPTZ | `2026-07-05T17:10:52Z` |
+| `acknowledged_at` / `acknowledged_by` | TIMESTAMPTZ / TEXT | `null` / `null` |
+| `resolved_at` / `resolved_by` | TIMESTAMPTZ / TEXT | `null` / `null` |
+| `created_at` / `updated_at` | TIMESTAMPTZ | `2026-07-05T17:10:52Z` |
+
+```sql
+INSERT INTO em.em_alerts
+  (uid, fingerprint, correlation_id, title, type, sub_type, detector_rule,
+   severity, status, stage, tenant, collection, document, chunks,
+   key_signals, remediation, tags)
+VALUES
+  ('AL-000317', 'dup:testDuplicate:onboarding_summary', 'SCAN-004821',
+   'Duplicate content detected in testDuplicate', 'duplicate_content',
+   'semantic_duplicate', 'pol_ingestion_duplicate', 'medium', 'open', 'opened',
+   'em_tenant_1', 'testDuplicate', 'onboarding_summary_v2.pdf', 2,
+   '[{"label":"Duplicate clusters","value":"1","trend":"up"}]'::jsonb,
+   '{"steps":[{"id":"s1","text":"Remove onboarding_summary_v2.pdf","done":false}]}'::jsonb,
+   '["blocking","scan_run:SCAN-004821"]'::jsonb);
+```
+
+#### `em_alert_events` — activity/audit log (append-only, FK → `em_alerts.uid`)
+
+| Column | Type | Sample row 1 | Sample row 2 |
+|---|---|---|---|
+| `id` (PK) | BIGSERIAL | `9001` | `9002` |
+| `alert_uid` (FK) | TEXT | `AL-000317` | `AL-000317` |
+| `ts` | TIMESTAMPTZ | `2026-07-05T17:10:52Z` | `2026-07-05T18:02:14Z` |
+| `actor` | TEXT | `policy_scan` | `analyst@corp.com` |
+| `actor_kind` | TEXT | `system` | `user` |
+| `action` | TEXT | `created` | `acknowledged` |
+| `message` | TEXT | `Alert raised by ingestion scan` | `Investigating duplicate` |
+| `meta` | JSONB | `{"run_id":"SCAN-004821"}` | `{}` |
+
+> **Cognify gate link:** because `AL-000317.tags` contains `"blocking"` and `status='open'`,
+> `count_open_blocking_alerts_for_collection('testDuplicate') = 1`, so `POST …/cognify` returns
+> **422** until the alert is resolved/dismissed (which appends an `em_alert_events` row and flips
+> `status`).
+
+### A.3 Policy Engine table (schema `policy`)
+
+#### `policy_templates` — PK `(policy_id, tenant_id)`
+
+| Column | Type | Platform default (`*`) | Tenant override |
+|---|---|---|---|
+| `policy_id` (PK) | TEXT | `pol_ingestion_duplicate` | `pol_ingestion_duplicate` |
+| `tenant_id` (PK) | TEXT | `*` | `em_tenant_1` |
+| `stage` | TEXT | `ingestion` | `ingestion` |
+| `name` | TEXT | `Duplicate detection` | `Duplicate detection` |
+| `description` | TEXT | `Flag duplicate documents/chunks` | `Flag duplicate documents/chunks` |
+| `version` | TEXT | `1.0.0` | `1.0.0` |
+| `severity_default` | TEXT | `medium` | `medium` |
+| `enforcement` | JSONB | `{"on_violation":"block"}` | `{"on_violation":"block"}` |
+| `rule_type` | TEXT | `duplicate_content` | `duplicate_content` |
+| `parameters` | JSONB | `{}` | `{}` |
+| `enabled` | BOOLEAN | `true` | `true` |
+| `signal_class` | TEXT | `graph` | `graph` |
+| `policy_type` | TEXT | `Quality` | `Quality` |
+| `action` | TEXT | `block` | `block` |
+| `lifecycle` | TEXT | `active` | `active` |
+| `created_at` / `updated_at` | TIMESTAMPTZ | `2026-07-05T17:00:00Z` | `2026-07-05T17:00:00Z` |
+
+```sql
+INSERT INTO policy.policy_templates
+  (policy_id, tenant_id, stage, name, rule_type, parameters, enforcement,
+   action, signal_class, policy_type, severity_default, enabled, lifecycle)
+VALUES
+  ('pol_ingestion_duplicate', 'em_tenant_1', 'ingestion', 'Duplicate detection',
+   'duplicate_content', '{}'::jsonb, '{"on_violation":"block"}'::jsonb,
+   'block', 'graph', 'Quality', 'medium', true, 'active')
+ON CONFLICT (policy_id, tenant_id) DO UPDATE SET updated_at = now();
+```
+
+> **Resolution rule:** `GET /v1/policies?tenant_id=em_tenant_1` returns tenant rows **plus** platform
+> `*` rows; on a `policy_id` collision the tenant-specific row wins. A `PATCH` always writes/updates the
+> tenant override — it never mutates the `*` row.
 
 ---
 
