@@ -68,7 +68,6 @@ data:
   # Allowed downstream audiences for token exchange
 
   TOKEN_EXCHANGE_AUDIENCES: "${TOKEN_EXCHANGE_AUDIENCES}"
-  DECISION_API_URL: ""
 
   # Marketplace secret API used for authenticated agent-card fetch
   MARKETPLACE_API_URL: "${ENVIRONMENT_URL}/riai/marketplace-api/graphql/"
@@ -118,4 +117,4 @@ data:
 
   # Decision API
   DECISION_API_ENABLED: "true"
-  DECISION_API_URL: "https://dev01.riai-le.accenture.com/api/security-api"
+  DECISION_API_URL: "${ENVIRONMENT_URL}/api/security-api"
