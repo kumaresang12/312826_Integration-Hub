@@ -75,7 +75,20 @@ class AgentAuthProvider:
 
         auth_type = auth_config.get("type", "none")
 
-        if auth_type == "jwt":
+        if auth_type in ("none", ""):
+            return {}
+
+        if auth_config.get("token"):
+            header_name = auth_config.get("header_name", "Authorization")
+            prefix = auth_config.get("prefix", "Bearer")
+            token = str(auth_config["token"])
+            normalized = (str(auth_type) or "").strip().lower()
+            if normalized in ("apikey", "api_key"):
+                return {header_name: token}
+            header_value = f"{prefix} {token}" if prefix else token
+            return {header_name: header_value}
+
+        if auth_type in ("jwt", "oauth", "oauth2"):
             return await self._resolve_jwt(auth_config)
         elif auth_type == "username_password":
             return await self._resolve_username_password(auth_config)

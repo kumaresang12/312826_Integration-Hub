@@ -72,8 +72,11 @@ def _record_to_agent(record) -> AgentRegistry:
 
 
 def _dict_to_agent(data: dict) -> AgentRegistry:
-    """Convert a JSON dict to AgentRegistry model"""
-    return AgentRegistry(**data)
+    """Convert a JSON dict to AgentRegistry model."""
+    payload = dict(data)
+    if payload.get("metadata") and not payload.get("agent_metadata"):
+        payload["agent_metadata"] = payload["metadata"]
+    return AgentRegistry(**payload)
 
 
 class AgentRegistryRepository:

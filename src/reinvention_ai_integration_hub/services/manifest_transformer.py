@@ -22,6 +22,9 @@ logger = logging.getLogger(__name__)
 
 # Marketplace API used to resolve agent secrets for authenticated agent-card fetch.
 MARKETPLACE_API_URL: str = os.getenv("MARKETPLACE_API_URL", "")
+MARKETPLACE_API_TIMEOUT: float = float(
+    os.getenv("MARKETPLACE_API_TIMEOUT", "30")
+)
 
 # Audience used when exchanging the caller token for a marketplace-scoped token.
 MARKETPLACE_TOKEN_EXCHANGE_AUDIENCE: str = os.getenv(
@@ -83,24 +86,22 @@ def _build_tags(manifest: Dict[str, Any]) -> list:
     return unique_tags
 
 
+def _is_streaming_agent_card(agent_card: Optional[Dict[str, Any]]) -> bool:
+    """Return True when the agent card declares streaming support."""
+    if not agent_card:
+        return False
+    caps = agent_card.get("capabilities") or {}
+    if isinstance(caps, dict) and caps.get("streaming") is True:
+        return True
+    return False
+
+
 def _detect_a2a_method(manifest: Dict[str, Any], fetched_agent_card: Optional[Dict[str, Any]] = None) -> str:
     """Detect the A2A JSON-RPC method to use for this agent.
 
-    Decision order (first match wins):
-
-    1. **Fetched agent card** ``protocolVersion`` — the most authoritative
-       source; present when agentAsA2A.enabled=true and the card was fetched.
-       0.3+ / 1.x → ``message/send``;  <0.3 → ``tasks/send``.
-
-    2. **Manifest ``agentcarddetails.agentAsA2A`` block** — the declared
-       protocol version from the marketplace template when no live card
-       was fetched.
-
-    3. **Sample request body text** — legacy heuristic: look for the
-       literal strings ``"message/send"`` or ``"tasks/send"`` anywhere
-       in the sample request body fields.
-
-    4. **Default** → ``tasks/send`` (conservative; most older agents use it).
+    Agent card is used only for streaming (``message/stream``). All other
+    method selection comes from the marketplace template, with the agent card
+    ``protocolVersion`` as a last-resort fallback.
     """
     # Helper: parse "major.minor[.patch]" → (major, minor)
     def _ver(v: str) -> tuple:
@@ -118,21 +119,18 @@ def _detect_a2a_method(manifest: Dict[str, Any], fetched_agent_card: Optional[Di
             return "tasks/send"
         return None  # unparseable / empty
 
-    # 1. Fetched live agent card protocolVersion
-    if fetched_agent_card:
-        pv = fetched_agent_card.get("protocolVersion") or fetched_agent_card.get("protocol_version") or ""
-        result = _method_from_version(pv)
-        if result:
-            return result
+    # 1. Streaming comes from the agent card only.
+    if _is_streaming_agent_card(fetched_agent_card):
+        return "message/stream"
 
-    # 2. Manifest declared agentAsA2A protocol info
+    # 2. Marketplace template declared protocol version.
     a2a_meta = _get_agent_as_a2a(manifest)
     pv = a2a_meta.get("protocolVersion") or a2a_meta.get("protocol_version") or ""
     result = _method_from_version(pv)
     if result:
         return result
 
-    # 3. Legacy heuristic — scan sample request body text
+    # 3. Legacy heuristic — scan sample request body text in the template.
     input_section = manifest.get("input_output", {}).get("input", {})
     candidates = []
     try:
@@ -154,12 +152,23 @@ def _detect_a2a_method(manifest: Dict[str, Any], fetched_agent_card: Optional[Di
         pass
 
     message_str = " ".join(c for c in candidates if isinstance(c, str))
+    if "message/stream" in message_str:
+        return "message/stream"
     if "message/send" in message_str:
         return "message/send"
     if "tasks/send" in message_str:
         return "tasks/send"
 
-    # 4. Default
+    # 4. Agent card protocolVersion — fallback when template has no signal.
+    if fetched_agent_card:
+        pv = fetched_agent_card.get("protocolVersion") or fetched_agent_card.get(
+            "protocol_version"
+        ) or ""
+        result = _method_from_version(pv)
+        if result:
+            return result
+
+    # 5. Default
     return "tasks/send"
 
 
@@ -229,27 +238,52 @@ def _build_output_schema(manifest: Dict[str, Any]) -> Dict[str, Any]:
 
     # Per-property definitions.
     for key, value in properties.items():
-        schema[key] = {
+        entry: Dict[str, Any] = {
             "type": value.get("type", "object"),
             "description": value.get("description", ""),
         }
+        if "display" in value:
+            entry["display"] = value["display"]
+        schema[key] = entry
+
+    return _apply_output_display_flags(schema)
+
+
+_OUTPUT_SCHEMA_RESERVED_KEYS = frozenset({"type", "required"})
+
+
+def _apply_output_display_flags(schema: Dict[str, Any]) -> Dict[str, Any]:
+    """Ensure output schema fields are marked ``display: true`` for user surfacing."""
+    if not schema:
+        return schema
+
+    for field_name, field_spec in schema.items():
+        if field_name in _OUTPUT_SCHEMA_RESERVED_KEYS:
+            continue
+        if not isinstance(field_spec, dict):
+            continue
+        if "type" not in field_spec:
+            continue
+        if "display" not in field_spec:
+            field_spec["display"] = True
+
     return schema
 
 
 def _map_auth_type(auth_type: str) -> str:
-    """Map a marketplace authType to the runtime auth type identifier."""
+    """Normalize marketplace authType for runtime storage (template-first).
+
+    Preserves ``oauth`` / ``oauth2`` as declared in the marketplace template.
+    Only normalizes common aliases (e.g. ``apikey`` → ``api_key``).
+    """
     normalized = (auth_type or "").strip().lower()
-    mapping = {
-        "oauth": "jwt",
-        "oauth2": "jwt",
+    aliases = {
         "bearertoken": "jwt",
         "bearer_token": "jwt",
         "bearer": "jwt",
-        "jwt": "jwt",
         "apikey": "api_key",
-        "api_key": "api_key",
     }
-    return mapping.get(normalized, normalized or "none")
+    return aliases.get(normalized, normalized or "none")
 
 
 def _get_agent_as_a2a(manifest: Dict[str, Any]) -> Dict[str, Any]:
@@ -258,50 +292,66 @@ def _get_agent_as_a2a(manifest: Dict[str, Any]) -> Dict[str, Any]:
     return card_details.get("agentAsA2A", {}) or {}
 
 
-def _build_runtime(manifest: Dict[str, Any], fetched_agent_card: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-    """Build runtime configuration from agentdetails and input/output sections."""
-    agent_details = manifest.get("agentdetails", {})
-    raw_url = (agent_details.get("url") or "").rstrip("/")
-    http_method = (agent_details.get("method") or "POST").upper()
+def _resolve_manifest_url(
+    manifest: Dict[str, Any], agent_card: Optional[Dict[str, Any]] = None
+) -> str:
+    """Resolve the agent invocation URL — template first, agent card fallback."""
+    raw_url = (manifest.get("agentdetails", {}) or {}).get("url") or ""
+    if not raw_url and agent_card:
+        raw_url = agent_card.get("url") or ""
+    return raw_url.rstrip("/")
 
-    # Split URL at last "/" to separate base_url from execute path.
-    # e.g. "https://host/o2c-a2a/api/a2a/analyze_customer_sentiment"
-    #   -> base_url = "https://host/o2c-a2a/api/a2a"
-    #   -> execute_path = "/analyze_customer_sentiment"
-    # This avoids 307 redirects when using "/" as the execute path.
-    parsed = urlparse(raw_url)
-    url_path = parsed.path.rstrip("/")
-    if url_path and "/" in url_path[1:]:  # has at least 2 path segments
-        last_slash = url_path.rfind("/")
-        base_path = url_path[:last_slash]
-        execute_path = url_path[last_slash:]  # includes leading /
-        base_url = f"{parsed.scheme}://{parsed.netloc}{base_path}"
-    else:
-        base_url = raw_url
-        execute_path = "/"
 
-    # Determine A2A method — fetched agent card protocolVersion takes priority.
-    a2a_method = _detect_a2a_method(manifest, fetched_agent_card)
+def _resolve_manifest_http_method(
+    manifest: Dict[str, Any], agent_card: Optional[Dict[str, Any]] = None
+) -> str:
+    """Resolve HTTP method — template first, default POST."""
+    method = (manifest.get("agentdetails", {}) or {}).get("method")
+    if method:
+        return str(method).upper()
+    preferred = (agent_card or {}).get("preferredTransport")
+    if preferred and str(preferred).upper() in ("GET", "POST", "PUT", "PATCH"):
+        return str(preferred).upper()
+    return "POST"
 
-    # Prefer the explicit marketplace agent-card url for the card path.
+
+def _resolve_agent_card_path(
+    manifest: Dict[str, Any], agent_card: Optional[Dict[str, Any]] = None
+) -> str:
+    """Resolve agent-card endpoint path — template first, sensible fallback."""
     card_url = (
-        _get_agent_as_a2a(manifest)
-        .get("server", {})
-        .get("agent_card_path_url", "")
+        _get_agent_as_a2a(manifest).get("server", {}).get("agent_card_path_url", "")
     )
     if card_url:
-        agent_card_path = urlparse(card_url).path or "/.well-known/agent-card.json"
-    elif a2a_method == "message/send":
-        # Agent card lives under the agent's own path
-        agent_card_path = f"{execute_path}/.well-known/agent-card.json"
-    else:
-        agent_card_path = "/agent-card"
+        return urlparse(card_url).path or "/.well-known/agent-card.json"
 
-    # New template carries no per-endpoint timeout; use a sane default.
+    if agent_card and agent_card.get("url"):
+        card_base = urlparse(agent_card["url"]).path.rstrip("/")
+        if card_base:
+            return f"{card_base}/.well-known/agent-card.json"
+
+    return "/.well-known/agent-card.json"
+
+
+def _build_runtime(manifest: Dict[str, Any], fetched_agent_card: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Build runtime configuration from the marketplace template.
+
+    Infrastructure (URL, auth, HTTP config, method) always comes from the
+    marketplace template. The agent card is not used here except as a fallback
+    when a template field is missing (auth always remains template-only).
+
+    Marketplace ``agentdetails.url`` is treated as the full invocation URL;
+    the execute endpoint path is always ``/``.
+    """
+    base_url = _resolve_manifest_url(manifest, fetched_agent_card)
+    http_method = _resolve_manifest_http_method(manifest, fetched_agent_card)
+    execute_path = "/"
+    agent_card_path = _resolve_agent_card_path(manifest, fetched_agent_card)
+    a2a_method = _detect_a2a_method(manifest, fetched_agent_card)
+
     read_timeout = 120
 
-    # Runtime auth carries only the (non-secret) type and any static headers.
-    # Resolved credentials are intentionally NOT persisted here.
+    # Auth is template-only — never sourced from the agent card.
     auth_section = (
         _get_agent_as_a2a(manifest)
         .get("server", {})
@@ -309,7 +359,6 @@ def _build_runtime(manifest: Dict[str, Any], fetched_agent_card: Optional[Dict[s
     )
     auth_block = {"type": _map_auth_type(manifest.get("authType", ""))}
 
-    # Build static headers (auth token is resolved at runtime by auth provider)
     headers = {
         "Accept": "application/json",
         "Content-Type": "application/json",
@@ -340,8 +389,284 @@ def _build_runtime(manifest: Dict[str, Any], fetched_agent_card: Optional[Dict[s
     }
 
 
+def _parse_llm_json_response(raw: str) -> Dict[str, Any]:
+    """Parse JSON from an LLM response, stripping optional markdown fences."""
+    text = (raw or "").strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```[a-z]*\n?", "", text)
+        fence_pos = text.find("```")
+        if fence_pos != -1:
+            text = text[:fence_pos].strip()
+        else:
+            text = text.rstrip("`").strip()
+
+    brace_start = text.find("{")
+    if brace_start == -1:
+        raise ValueError("LLM response did not contain a JSON object.")
+
+    depth, end = 0, brace_start
+    for i, ch in enumerate(text[brace_start:], brace_start):
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                end = i + 1
+                break
+    text = text[brace_start:end]
+    parsed = json.loads(text)
+    if not isinstance(parsed, dict):
+        raise ValueError("LLM response JSON root must be an object.")
+    return parsed
+
+
+def _append_schema_candidate(
+    bucket: list, source: str, schema: Any, *, kind: str
+) -> None:
+    """Append a schema candidate when it looks like a JSON/object schema."""
+    if not isinstance(schema, dict) or not schema:
+        return
+    bucket.append({"source": source, "kind": kind, "schema": schema})
+
+
+def _extract_schema_hints_from_agent_card(agent_card: Dict[str, Any]) -> Dict[str, Any]:
+    """Collect input/output schema hints from common agent-card layouts."""
+    hints: Dict[str, Any] = {
+        "input_schemas": [],
+        "output_schemas": [],
+        "trigger_endpoints": [],
+        "streaming": None,
+        "protocol_version": agent_card.get("protocolVersion")
+        or agent_card.get("protocol_version"),
+        "agent_url": agent_card.get("url"),
+        "skill_examples": [],
+    }
+
+    caps = agent_card.get("capabilities") or {}
+    if isinstance(caps, dict):
+        hints["streaming"] = caps.get("streaming")
+        for ext_index, ext in enumerate(caps.get("extensions") or []):
+            if not isinstance(ext, dict):
+                continue
+            params = ext.get("params") or {}
+            if not isinstance(params, dict):
+                continue
+
+            execution = params.get("execution") or {}
+            if isinstance(execution, dict):
+                prefix = f"capabilities.extensions[{ext_index}].params.execution"
+                _append_schema_candidate(
+                    hints["input_schemas"],
+                    f"{prefix}.input_schema",
+                    execution.get("input_schema")
+                    or execution.get("inputSchema"),
+                    kind="input",
+                )
+                _append_schema_candidate(
+                    hints["output_schemas"],
+                    f"{prefix}.output_schema",
+                    execution.get("output_schema")
+                    or execution.get("outputSchema"),
+                    kind="output",
+                )
+                endpoint = execution.get("trigger_endpoint") or execution.get(
+                    "triggerEndpoint"
+                )
+                if endpoint:
+                    hints["trigger_endpoints"].append(endpoint)
+
+            for task_index, task in enumerate(params.get("tasks") or []):
+                if not isinstance(task, dict):
+                    continue
+                prefix = (
+                    f"capabilities.extensions[{ext_index}]"
+                    f".params.tasks[{task_index}]"
+                )
+                _append_schema_candidate(
+                    hints["input_schemas"],
+                    f"{prefix}.input_schema",
+                    task.get("input_schema") or task.get("inputSchema"),
+                    kind="input",
+                )
+                _append_schema_candidate(
+                    hints["output_schemas"],
+                    f"{prefix}.output_schema",
+                    task.get("output_schema") or task.get("outputSchema"),
+                    kind="output",
+                )
+                endpoint = task.get("trigger_endpoint") or task.get("triggerEndpoint")
+                if endpoint:
+                    hints["trigger_endpoints"].append(endpoint)
+
+    for key in ("input_schema", "inputSchema", "input", "requestSchema"):
+        _append_schema_candidate(
+            hints["input_schemas"], f"agent_card.{key}", agent_card.get(key), kind="input"
+        )
+    for key in ("output_schema", "outputSchema", "output", "responseSchema"):
+        _append_schema_candidate(
+            hints["output_schemas"],
+            f"agent_card.{key}",
+            agent_card.get(key),
+            kind="output",
+        )
+
+    for skill_index, skill in enumerate(agent_card.get("skills") or []):
+        if not isinstance(skill, dict):
+            continue
+        for key in ("input_schema", "inputSchema"):
+            _append_schema_candidate(
+                hints["input_schemas"],
+                f"skills[{skill_index}].{key}",
+                skill.get(key),
+                kind="input",
+            )
+        for key in ("output_schema", "outputSchema"):
+            _append_schema_candidate(
+                hints["output_schemas"],
+                f"skills[{skill_index}].{key}",
+                skill.get(key),
+                kind="output",
+            )
+        for example in skill.get("examples") or []:
+            if example:
+                hints["skill_examples"].append(example)
+
+    return hints
+
+
+def _looks_like_runtime_field_schema(schema: Dict[str, Any]) -> bool:
+    """True when dict is already in runtime flat field format."""
+    if not schema:
+        return False
+    if schema.get("type") == "object" and schema.get("properties"):
+        return False
+    sample = next(iter(schema.values()), None)
+    return isinstance(sample, dict) and "type" in sample
+
+
+def _normalize_runtime_input_schema(schema: Any) -> Dict[str, Any]:
+    """Convert JSON Schema or flat runtime format into runtime input_schema."""
+    if not isinstance(schema, dict) or not schema:
+        return {}
+
+    if _looks_like_runtime_field_schema(schema):
+        return schema
+
+    properties = schema.get("properties") or {}
+    if not properties and schema.get("type") != "object":
+        return schema
+
+    required_set = set(schema.get("required") or [])
+    result: Dict[str, Any] = {}
+    for name, prop in properties.items():
+        if not isinstance(prop, dict):
+            continue
+        entry: Dict[str, Any] = {
+            "type": prop.get("type", "string"),
+            "required": name in required_set,
+            "description": prop.get("description", ""),
+        }
+        if "default" in prop:
+            entry["default"] = prop["default"]
+        if prop.get("items"):
+            entry["items"] = prop["items"]
+        if prop.get("enum"):
+            entry["enum"] = prop["enum"]
+        result[name] = entry
+    return result
+
+
+def _normalize_runtime_output_schema(schema: Any) -> Dict[str, Any]:
+    """Convert JSON Schema or flat runtime format into runtime output_schema."""
+    if not isinstance(schema, dict) or not schema:
+        return {}
+
+    if _looks_like_runtime_field_schema(schema):
+        return _apply_output_display_flags(schema)
+
+    if schema.get("type") == "object" and schema.get("properties"):
+        result: Dict[str, Any] = {}
+        required_fields = schema.get("required")
+        if required_fields:
+            result["required"] = required_fields
+        for name, prop in schema["properties"].items():
+            if not isinstance(prop, dict):
+                continue
+            entry: Dict[str, Any] = {
+                "type": prop.get("type", "object"),
+                "description": prop.get("description", ""),
+            }
+            if "display" in prop:
+                entry["display"] = prop["display"]
+            result[name] = entry
+        return _apply_output_display_flags(result)
+
+    return _apply_output_display_flags(schema if isinstance(schema, dict) else {})
+
+
+def _best_schema_from_hints(
+    hints: Dict[str, Any], kind: str
+) -> Optional[Dict[str, Any]]:
+    """Return the first schema candidate of the requested kind from agent-card hints."""
+    bucket = hints.get("input_schemas" if kind == "input" else "output_schemas") or []
+    for item in bucket:
+        schema = item.get("schema")
+        if isinstance(schema, dict) and schema:
+            return schema
+    return None
+
+
+def _finalize_runtime_config(
+    llm_runtime: Dict[str, Any],
+    manifest: Dict[str, Any],
+    agent_card: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Apply agent-card-derived schemas onto a template-built runtime.
+
+    Infrastructure (URL, auth, HTTP config) always comes from the marketplace
+    template via ``_build_runtime``. Only input/output schemas are taken from
+    the LLM output (which derives them from the agent card). Streaming is
+    applied deterministically from the agent card.
+    """
+    runtime = _build_runtime(manifest, fetched_agent_card=agent_card)
+    hints = _extract_schema_hints_from_agent_card(agent_card)
+
+    llm_input = (llm_runtime or {}).get("input_schema") if isinstance(llm_runtime, dict) else None
+    if llm_input:
+        runtime["input_schema"] = _normalize_runtime_input_schema(llm_input)
+    elif runtime["input_schema"]:
+        pass  # keep template input_schema
+    else:
+        card_input = _best_schema_from_hints(hints, "input")
+        if card_input:
+            runtime["input_schema"] = _normalize_runtime_input_schema(card_input)
+
+    llm_output = (llm_runtime or {}).get("output_schema") if isinstance(llm_runtime, dict) else None
+    if llm_output:
+        runtime["output_schema"] = _normalize_runtime_output_schema(llm_output)
+    elif runtime["output_schema"]:
+        pass  # keep template output_schema
+    else:
+        card_output = _best_schema_from_hints(hints, "output")
+        if card_output:
+            runtime["output_schema"] = _normalize_runtime_output_schema(card_output)
+
+    # Full URL in template — execute path is always root.
+    runtime["http_config"]["endpoints"]["execute"]["path"] = "/"
+
+    if _is_streaming_agent_card(agent_card):
+        runtime["a2a_method"] = "message/stream"
+
+    return runtime
+
+
 def _build_marketplace_info(manifest: Dict[str, Any]) -> Dict[str, Any]:
-    """Build marketplace_info metadata from the new template fields."""
+    """Build registry metadata from the marketplace template.
+
+    ``contribution_id`` is stored for reference so execution can fetch secrets
+    when runtime auth declares a type but carries no inline credentials.
+    Auth type itself is stored in ``runtime.http_config.auth``.
+    """
     return {
         "contribution_id": manifest.get("contributionId", ""),
         "contribution_type": manifest.get("contributionType", ""),
@@ -402,16 +727,36 @@ async def _fetch_secret_details(
         f'"{contribution_id}") {{ success message data }} }}'
     )
 
-    async with httpx.AsyncClient(timeout=15.0) as client:
-        response = await client.post(
-            MARKETPLACE_API_URL,
-            headers={
-                "Content-Type": "application/json",
-                "Authorization": f"Bearer {access_token}",
-            },
-            json={"query": query},
-        )
-    response.raise_for_status()
+    async with httpx.AsyncClient(timeout=MARKETPLACE_API_TIMEOUT) as client:
+        try:
+            response = await client.post(
+                MARKETPLACE_API_URL,
+                headers={
+                    "Content-Type": "application/json",
+                    "Authorization": f"Bearer {access_token}",
+                },
+                json={"query": query},
+            )
+        except httpx.TimeoutException as exc:
+            raise ValueError(
+                f"Marketplace fetchSecretDetails timed out after "
+                f"{MARKETPLACE_API_TIMEOUT}s for contribution_id={contribution_id}. "
+                "Check MARKETPLACE_API_URL connectivity or increase "
+                "MARKETPLACE_API_TIMEOUT."
+            ) from exc
+        except httpx.RequestError as exc:
+            raise ValueError(
+                f"Marketplace fetchSecretDetails request failed for "
+                f"contribution_id={contribution_id}: {exc}"
+            ) from exc
+
+    try:
+        response.raise_for_status()
+    except httpx.HTTPStatusError as exc:
+        raise ValueError(
+            f"Marketplace fetchSecretDetails failed with status "
+            f"{exc.response.status_code}: {exc.response.text[:500]}"
+        ) from exc
 
     body = response.json()
     if body.get("errors"):
@@ -582,14 +927,22 @@ async def _fetch_agent_card(
                 "contributionId is required to fetch an authenticated agent card."
             )
         else:
-            token = await _resolve_agent_auth_token(
-                manifest, contribution_id, subject_token
-            )
-            auth_type = _map_auth_type(manifest.get("authType", ""))
-            if auth_type == "api_key":
-                headers.setdefault("Authorization", token)
-            else:
-                headers["Authorization"] = f"Bearer {token}"
+            try:
+                token = await _resolve_agent_auth_token(
+                    manifest, contribution_id, subject_token
+                )
+                auth_type = _map_auth_type(manifest.get("authType", ""))
+                if auth_type == "api_key":
+                    headers.setdefault("Authorization", token)
+                else:
+                    headers["Authorization"] = f"Bearer {token}"
+            except ValueError as exc:
+                logger.warning(
+                    "Could not resolve agent auth token for %s (%s); "
+                    "attempting public agent card fetch.",
+                    card_url,
+                    exc,
+                )
 
     try:
         async with httpx.AsyncClient(
@@ -619,10 +972,11 @@ async def _fetch_agent_card(
         if not headers.get("Authorization"):
             raise ValueError(
                 f"Agent card at {safe_card_url} requires authentication "
-                f"(HTTP {response.status_code}) but no caller token was provided. "
+                f"(HTTP {response.status_code}) but no auth token could be resolved. "
                 "Ensure the registration request includes a valid Authorization header, "
-                "or set authentication.enabled=false in agentcarddetails if the "
-                "card endpoint is public."
+                "MARKETPLACE_API_URL is reachable, and the agent secret is stored in "
+                "the Marketplace — or set authentication.enabled=false if the card "
+                "endpoint is public."
             )
         raise ValueError(
             f"Agent card at {safe_card_url} rejected the resolved auth token "
@@ -643,13 +997,17 @@ async def _fetch_agent_card(
     return response.json()
 
 
-async def _generate_skills_via_llm(
-    card_skills: list, usecases: list, tenant_id: str
-) -> list:
-    """Generate the destination skills list via an LLM call.
+async def _generate_agent_config_via_llm(
+    manifest: Dict[str, Any],
+    agent_card: Dict[str, Any],
+    base_url: str,
+    tenant_id: str,
+) -> Dict[str, Any]:
+    """Generate skills and I/O schemas via an LLM call.
 
-    Combines the fetched agent-card skills with the manifest usecases into a
-    consolidated skills array. Raises on failure so registration can be rejected.
+    The agent card is the source for skills and input/output schemas (and
+    streaming is applied separately). All infrastructure (URL, auth, HTTP
+    config) is built from the marketplace template in ``_finalize_runtime_config``.
     """
     from core.mcp_connector import MCPConnector
     from models.chat_completion import ChatCompletionRequest, ChatMessage
@@ -659,21 +1017,58 @@ async def _generate_skills_via_llm(
     if tenant_config is None:
         raise ValueError(
             f"Tenant config not found for tenant_id '{tenant_id}'; "
-            "cannot generate skills."
+            "cannot generate agent configuration."
         )
 
+    schema_hints = _extract_schema_hints_from_agent_card(agent_card)
+    manifest_input_schema = _build_input_schema(manifest)
+    manifest_output_schema = _build_output_schema(manifest)
+
     system_prompt = (
-        "You are a skills-extraction system for an agent marketplace. "
-        "You receive an agent's A2A agent-card skills and its marketplace "
-        "usecases. Merge and de-duplicate them into a single, clean skills "
-        "list that best describes what the agent can do. "
-        "Return ONLY valid JSON with this exact structure and no prose:\n"
+        "You are an agent registration system for an Integration Hub marketplace. "
+        "Derive ONLY skills and input/output schemas from the agent card and "
+        "marketplace template. Do NOT produce URLs, auth, or HTTP configuration.\n\n"
+        "Rules:\n"
+        "1. Derive input_schema and output_schema primarily from the agent card "
+        "(skills/examples, capabilities.extensions.params.execution, "
+        "capabilities.extensions.params.tasks, top-level schema fields). "
+        "Field names may vary (input_schema, inputSchema, requestSchema, etc.) "
+        "— normalize to flat runtime field maps.\n"
+        "2. If the agent card has no usable schema, fall back to the template "
+        "manifest_input_schema / manifest_output_schema when provided.\n"
+        "3. input_schema format: "
+        '{\"field_name\": {\"type\": \"string|integer|boolean|array|object\", '
+        '\"required\": true|false, \"description\": \"...\", \"default\": ..., '
+        '\"items\": {...}}}\n'
+        "4. output_schema format: "
+        '{\"field_name\": {\"type\": \"...\", \"description\": \"...\", '
+        '\"display\": true}} — set \"display\": true on every output field so '
+        "execution can surface values back to the user. "
+        "Include a top-level \"required\" array when applicable.\n"
+        "5. Merge agent-card skills with template usecases for the skills list; "
+        "prefer template usecase titles/descriptions when merging.\n"
+        "6. Return ONLY valid JSON with this structure and no prose:\n"
         '{"skills": [{"id": "kebab-case-id", "name": "Skill Name", '
         '"description": "What the skill does", "inputModes": ["text"], '
-        '"outputModes": ["text"]}]}'
+        '"outputModes": ["text"]}], '
+        '"runtime": {"input_schema": {}, "output_schema": {}}}'
     )
+
     user_content = json.dumps(
-        {"agent_card_skills": card_skills, "usecases": usecases}
+        {
+            "agent_card": agent_card,
+            "schema_hints": schema_hints,
+            "marketplace_manifest": {
+                "assetName": manifest.get("assetName"),
+                "description": manifest.get("description"),
+                "usecases": manifest.get("usecases", []),
+                "input_output": manifest.get("input_output", {}),
+            },
+            "manifest_input_schema": manifest_input_schema,
+            "manifest_output_schema": manifest_output_schema,
+            "streaming_enabled": schema_hints.get("streaming"),
+            "validated_base_url": base_url,
+        }
     )
 
     request = ChatCompletionRequest(
@@ -683,25 +1078,45 @@ async def _generate_skills_via_llm(
             ChatMessage(role="user", content=user_content),
         ],
         temperature=0.0,
-        max_tokens=1500,
+        max_tokens=4000,
         stream=False,
     )
 
     connector = MCPConnector(tenant_config=tenant_config, include_mcp_tools=False)
     response = await connector.chat_completion(request)
     if not (response and response.choices):
-        raise ValueError("LLM skills generation returned an empty response.")
+        raise ValueError("LLM agent configuration generation returned an empty response.")
 
-    raw = (response.choices[0].message.content or "").strip()
-    if raw.startswith("```"):
-        raw = re.sub(r"^```[a-z]*\n?", "", raw)
-        raw = raw.rstrip("`").strip()
+    parsed = _parse_llm_json_response(response.choices[0].message.content or "")
 
-    parsed = json.loads(raw)
     skills = parsed.get("skills", [])
     if not isinstance(skills, list):
-        raise ValueError("LLM skills generation returned an invalid 'skills' value.")
-    return skills
+        raise ValueError(
+            "LLM agent configuration returned an invalid 'skills' value."
+        )
+
+    llm_runtime = parsed.get("runtime", {})
+    if not isinstance(llm_runtime, dict):
+        raise ValueError(
+            "LLM agent configuration returned an invalid 'runtime' value."
+        )
+
+    runtime = _finalize_runtime_config(llm_runtime, manifest, agent_card)
+
+    return {"skills": skills, "runtime": runtime}
+
+
+async def _generate_skills_via_llm(
+    card_skills: list, usecases: list, tenant_id: str
+) -> list:
+    """Legacy wrapper — prefer _generate_agent_config_via_llm."""
+    config = await _generate_agent_config_via_llm(
+        manifest={"usecases": usecases},
+        agent_card={"skills": card_skills},
+        base_url="",
+        tenant_id=tenant_id,
+    )
+    return config["skills"]
 
 
 def _is_public_ip_address(ip_str: str) -> bool:
@@ -818,6 +1233,9 @@ def _enforce_agent_card_url_allowlist(url: str) -> None:
     if not host:
         raise ValueError("Invalid agent card URL: hostname is required")
 
+    if "*" in allowed_hosts:
+        return
+
     for allowed in allowed_hosts:
         if host == allowed or host.endswith(f".{allowed}"):
             return
@@ -891,31 +1309,57 @@ async def transform_marketplace_manifest(
     # Fetch the agent card (authenticated when required). Any failure is fatal.
     agent_card = await _fetch_agent_card(manifest, agent_id, subject_token)
 
-    # Build skills: combine agent-card skills + usecases via LLM when the card
-    # has skills, otherwise fall back to a usecases-only mapping.
     usecases = manifest.get("usecases", [])
-    card_skills = agent_card.get("skills") or []
-    if card_skills:
-        skills = await _generate_skills_via_llm(card_skills, usecases, tenant_id)
+
+    # When a live agent card was fetched, derive skills + runtime via LLM.
+    if agent_card:
+        generated = await _generate_agent_config_via_llm(
+            manifest, agent_card, base_url, tenant_id
+        )
+        skills = generated["skills"]
+        runtime = generated["runtime"]
     else:
         skills = _build_skills(manifest)
+        runtime = _build_runtime(manifest, fetched_agent_card=agent_card)
 
     # Ensure the agent card carries the resolved skills.
     if not agent_card.get("skills") and skills:
         agent_card["skills"] = skills
 
-    # Enrich agent_card with basic info if fetched empty
+    # Enrich stored agent card from template (template takes priority).
     if not agent_card.get("name"):
         agent_card["name"] = asset_name
+    if not agent_card.get("description"):
         agent_card["description"] = description
+    if not agent_card.get("version"):
         agent_card["version"] = version
-        agent_card["url"] = base_url
+    agent_card["url"] = base_url
+    if not agent_card.get("provider"):
         agent_card["provider"] = manifest.get("publisher", "")
-        agent_card["skills"] = skills
+    if not agent_card.get("capabilities"):
         agent_card["capabilities"] = {
-            "streaming": False,
+            "streaming": _is_streaming_agent_card(agent_card),
             "pushNotifications": False,
         }
+
+    a2a_meta = _get_agent_as_a2a(manifest)
+    protocol_version = (
+        a2a_meta.get("protocolVersion")
+        or a2a_meta.get("protocol_version")
+        or manifest.get("protocolVersion")
+        or agent_card.get("protocolVersion")
+        or agent_card.get("protocol_version")
+        or "0.2.1"
+    )
+
+    supported_input_modes = manifest.get("supportedInputModes") or agent_card.get(
+        "defaultInputModes"
+    ) or ["text"]
+    supported_output_modes = manifest.get("supportedOutputModes") or agent_card.get(
+        "defaultOutputModes"
+    ) or ["text"]
+
+    normalized_marketplace = _build_marketplace_info(manifest)
 
     return AgentRegistryCreate(
         agent_id=agent_id,
@@ -925,16 +1369,16 @@ async def transform_marketplace_manifest(
         agent_type="a2a",
         provider="universal_provider",
         url=base_url,
-        protocol_version="0.2.1",
+        protocol_version=protocol_version,
         agent_card=agent_card,
-        runtime=_build_runtime(manifest, fetched_agent_card=agent_card),
+        runtime=runtime,
         skills=skills,
-        supported_input_modes=["text"],
-        supported_output_modes=["text"],
+        supported_input_modes=supported_input_modes,
+        supported_output_modes=supported_output_modes,
         description=description,
         version=version,
         tags=_build_tags(manifest),
-        metadata=_build_marketplace_info(manifest),
+        metadata=normalized_marketplace,
         marketplace_info=manifest,
         status="active" if is_active else "inactive",
         enabled=is_active,

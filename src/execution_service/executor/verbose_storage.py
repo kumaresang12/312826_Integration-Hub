@@ -1,0 +1,194 @@
+"""
+Verbose Result Storage - MinIO client for storing large/streamed agent outputs.
+
+When an agent's response is collected as a stream by the Integration Hub
+(verbose Mode A), the full content is uploaded to MinIO and a presigned GET URL
+is returned to the UI so the heavy payload never travels inline through the SSE
+stream. The UI receives only a ``verbose`` flag plus the URL and fetches the
+content on demand.
+
+This client is used ONLY for Mode A (IH stream-collect). Mode B (agent
+self-upload) needs no storage here because the agent already produced the URL.
+
+Design notes:
+- Uses the official ``minio`` Python SDK (no boto3 / AWS S3).
+- All operations are best-effort: any failure is logged and ``None`` is
+  returned so verbose storage can never break a running step.
+- Blocking SDK calls are offloaded to the default executor to keep the event
+  loop responsive (mirrors the HTTP-agent call pattern in ``activity.py``).
+"""
+
+import asyncio
+import io
+import logging
+import os
+import uuid
+from datetime import timedelta
+from typing import Any, Optional
+
+logger = logging.getLogger(__name__)
+
+
+def _env_bool(name: str, default: bool = False) -> bool:
+    """Parse a boolean environment variable."""
+    val = os.getenv(name)
+    if val is None:
+        return default
+    return val.strip().lower() in ("1", "true", "yes", "on")
+
+
+def _ext_for_content_type(content_type: Optional[str]) -> str:
+    """Map a response content-type to a file extension for the object key."""
+    if not content_type:
+        return ".bin"
+    ct = content_type.lower().split(";")[0].strip()
+    mapping = {
+        "text/event-stream": ".txt",
+        "application/x-ndjson": ".ndjson",
+        "application/stream+json": ".ndjson",
+        "application/json": ".json",
+        "text/markdown": ".md",
+        "text/plain": ".txt",
+        "text/html": ".html",
+    }
+    return mapping.get(ct, ".bin")
+
+
+def _sanitize(segment: Any) -> str:
+    """Sanitize a path segment for use in an object key."""
+    cleaned = "".join(
+        c for c in str(segment) if c.isalnum() or c in ("-", "_", ".")
+    )
+    return cleaned or "x"
+
+
+class VerboseStorageClient:
+    """MinIO-backed store for verbose (stream-collected) agent responses."""
+
+    def __init__(self) -> None:
+        self.enabled = _env_bool("VERBOSE_ENABLED", False)
+        self.endpoint = os.getenv("MINIO_ENDPOINT", "")
+        self.bucket = os.getenv("MINIO_BUCKET", "verbose-results")
+        self.access_key = os.getenv("MINIO_ACCESS_KEY", "")
+        self.secret_key = os.getenv("MINIO_SECRET_KEY", "")
+        self.secure = _env_bool("MINIO_SECURE", False)
+        try:
+            self.expiry = int(os.getenv("VERBOSE_PRESIGN_EXPIRY", "3600"))
+        except (TypeError, ValueError):
+            self.expiry = 3600
+
+        self._client = None
+        self._bucket_ready = False
+
+    def is_configured(self) -> bool:
+        """Return True if verbose storage is enabled and fully configured."""
+        return bool(
+            self.enabled
+            and self.endpoint
+            and self.access_key
+            and self.secret_key
+        )
+
+    def _get_client(self):
+        """Lazily build the MinIO client (import deferred so the dependency is
+        only required when verbose storage is actually used)."""
+        if self._client is None:
+            from minio import Minio
+
+            self._client = Minio(
+                self.endpoint,
+                access_key=self.access_key,
+                secret_key=self.secret_key,
+                secure=self.secure,
+            )
+        return self._client
+
+    def _ensure_bucket(self, client) -> None:
+        if self._bucket_ready:
+            return
+        if not client.bucket_exists(self.bucket):
+            client.make_bucket(self.bucket)
+        self._bucket_ready = True
+
+    def _upload_sync(
+        self, object_key: str, content: bytes, content_type: Optional[str]
+    ) -> str:
+        """Blocking upload + presign. Runs in an executor thread."""
+        client = self._get_client()
+        self._ensure_bucket(client)
+        client.put_object(
+            self.bucket,
+            object_key,
+            io.BytesIO(content),
+            length=len(content),
+            content_type=content_type or "application/octet-stream",
+        )
+        return client.presigned_get_object(
+            self.bucket,
+            object_key,
+            expires=timedelta(seconds=self.expiry),
+        )
+
+    async def upload_and_presign(
+        self,
+        tenant_id: str,
+        execution_id: str,
+        step_id: str,
+        content: bytes,
+        content_type: Optional[str] = None,
+    ) -> Optional[dict[str, Any]]:
+        """Upload ``content`` to MinIO and return a presigned-URL descriptor.
+
+        Returns ``None`` (never raises) when storage is disabled/unconfigured,
+        the content is empty, or the upload fails for any reason.
+        """
+        if not self.is_configured():
+            logger.info(
+                "[VERBOSE] Storage not configured/enabled; skipping upload"
+            )
+            return None
+        if not content:
+            logger.info("[VERBOSE] Empty content; skipping upload")
+            return None
+
+        ext = _ext_for_content_type(content_type)
+        object_key = (
+            f"verbose/{_sanitize(tenant_id)}/{_sanitize(execution_id)}/"
+            f"{_sanitize(step_id)}-{uuid.uuid4().hex[:8]}{ext}"
+        )
+
+        try:
+            loop = asyncio.get_event_loop()
+            url = await loop.run_in_executor(
+                None,
+                lambda: self._upload_sync(object_key, content, content_type),
+            )
+        except Exception as e:  # noqa: BLE001 - storage must never break a step
+            logger.error(
+                f"[VERBOSE] Upload failed: {e.__class__.__name__}: {str(e)[:200]}",
+                exc_info=True,
+            )
+            return None
+
+        logger.info(
+            f"[VERBOSE] Stored {len(content)} bytes at "
+            f"{self.bucket}/{object_key} (expires in {self.expiry}s)"
+        )
+        return {
+            "object_key": object_key,
+            "url": url,
+            "expires_in": self.expiry,
+            "content_type": content_type or "application/octet-stream",
+            "size": len(content),
+        }
+
+
+_singleton: Optional[VerboseStorageClient] = None
+
+
+def get_verbose_storage() -> VerboseStorageClient:
+    """Return the process-wide verbose storage client singleton."""
+    global _singleton
+    if _singleton is None:
+        _singleton = VerboseStorageClient()
+    return _singleton

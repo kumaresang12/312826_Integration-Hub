@@ -324,12 +324,13 @@ class JourneyStoreWorkflow:
         Only valid from execution states (running, success, failed).
         """
         if self._status in ("running", "success", "failed"):
+            previous_status = self._status
             self._status = _STATUS_APPROVED
             self._execution_workflow_id = None
             self._current_step = None
             self._updated_at = workflow.now().isoformat()
             workflow.logger.info(
-                f"Reverted to APPROVED (was {self._status}) — "
+                f"Reverted to APPROVED (was {previous_status}) — "
                 f"steps_completed={self._steps_completed}, "
                 f"steps_failed={self._steps_failed}"
             )

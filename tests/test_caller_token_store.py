@@ -53,6 +53,7 @@ def fake_redis(monkeypatch):
     client = _FakeRedis()
     monkeypatch.setattr(cts, "_client", client)
     monkeypatch.setattr(cts, "_get_client", lambda: client)
+    cts._memory_store.clear()
     return client
 
 
@@ -97,5 +98,19 @@ def test_store_swallows_redis_errors(monkeypatch):
             raise RuntimeError("redis down")
 
     monkeypatch.setattr(cts, "_get_client", lambda: _Boom())
+    cts._memory_store.clear()
     # Should not raise — start-of-execution must not fail on Redis outage.
     asyncio.run(cts.store_caller_token("exec-x", "tok"))
+    assert asyncio.run(cts.get_caller_token("exec-x")) == "tok"
+
+
+def test_memory_fallback_when_redis_get_fails(monkeypatch):
+    cts._memory_store.clear()
+    cts._memory_store["exec:caller_token:exec-mem"] = "memory-token"
+
+    class _Boom:
+        async def get(self, *a, **k):
+            raise RuntimeError("redis down")
+
+    monkeypatch.setattr(cts, "_get_client", lambda: _Boom())
+    assert asyncio.run(cts.get_caller_token("exec-mem")) == "memory-token"

@@ -448,6 +448,7 @@ class StepExecutor:
                     agent_card=registry_agent.agent_card,
                     runtime=registry_agent.runtime,
                     marketplace_info=registry_agent.marketplace_info or {},
+                    agent_metadata=registry_agent.agent_metadata or {},
                     api_base=registry_agent.url,
                     api_endpoint=None,
                     config={},

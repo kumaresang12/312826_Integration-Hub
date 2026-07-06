@@ -13,9 +13,11 @@ durable execution guarantees:
 
 import asyncio
 import os
+from datetime import timedelta
 from typing import Any
 
 from temporalio import workflow
+from temporalio.common import RetryPolicy
 from temporalio.exceptions import ApplicationError
 
 # Maximum concurrent activities (configurable via env var)
@@ -41,6 +43,9 @@ with workflow.unsafe.imports_passed_through():
     from execution_service.executor.temporal.hitl_handler import HITLHandler
     from execution_service.executor.temporal.tool_execution_handler import (
         ToolExecutionHandler,
+    )
+    from execution_service.executor.temporal.activities import (
+        finalize_journey_execution,
     )
 
     # Expose tool-level HITL event type names for convenient access in workflow code
@@ -75,6 +80,8 @@ class JourneyExecutionWorkflow:
         self._steps_failed: int = 0
         self._steps_skipped: int = 0
         self._total_steps: int = 0
+        # Full plan step count — never reduced by partial step selection.
+        self._plan_total_steps: int = 0
         self._abort_flag: bool = False
         # ── HITL (delegated) ────────────────────────────────────────────────
         self._hitl = HITLHandler(emit_event_fn=self._emit_event)
@@ -88,6 +95,45 @@ class JourneyExecutionWorkflow:
         self._step_tool_result_checkpoints: dict[str, list[dict[str, Any]]] = {}
         # ── Manual pause/resume ─────────────────────────────────────────────
         self._manual_pause_flag: bool = False
+
+    @staticmethod
+    def _journey_id_from_exec_workflow_id(exec_workflow_id: str) -> str | None:
+        if exec_workflow_id.startswith("exec-"):
+            parts = exec_workflow_id.split("-", 2)
+            if len(parts) == 3:
+                return parts[2]
+        return None
+
+    async def _finalize_journey_store(self, tenant_id: str, overall_status: str) -> None:
+        """Durable sync of results to JourneyStoreWorkflow (via activity)."""
+        journey_id = self._journey_id_from_exec_workflow_id(
+            workflow.info().workflow_id
+        )
+        if not journey_id:
+            workflow.logger.warning(
+                "Cannot finalize journey store — unparseable exec workflow id"
+            )
+            return
+
+        payload = {
+            "tenant_id": tenant_id,
+            "journey_id": journey_id,
+            "exec_status": overall_status,
+            "step_results": dict(self._step_result_dicts),
+            "current_step": self._current_step,
+            "plan_total_steps": self._plan_total_steps,
+        }
+        try:
+            await workflow.execute_activity(
+                finalize_journey_execution,
+                args=[payload],
+                start_to_close_timeout=timedelta(minutes=2),
+                retry_policy=RetryPolicy(maximum_attempts=5),
+            )
+        except Exception as e:
+            workflow.logger.warning(
+                f"Journey store finalize activity failed for {journey_id}: {e}"
+            )
 
     @workflow.run
     async def run(
@@ -139,7 +185,8 @@ class JourneyExecutionWorkflow:
         steps = plan_dict.get("steps", [])
         strategy = plan_dict.get("strategy")
         model = plan_dict.get("model")
-        self._total_steps = len(steps)
+        self._plan_total_steps = len(steps)
+        self._total_steps = self._plan_total_steps
         self._status = "running"
         # Store for signal handler resolution (mid-run signals still supported)
         self._hitl.all_steps = steps
@@ -462,6 +509,7 @@ class JourneyExecutionWorkflow:
             )
 
             if overall_status == "failed":
+                await self._finalize_journey_store(tenant_id, overall_status)
                 raise ApplicationError(
                     f"Journey execution failed: {error_msg} — "
                     f"{self._steps_failed} step(s) failed, "
@@ -471,6 +519,7 @@ class JourneyExecutionWorkflow:
                     type="JourneyExecutionFailed",
                 )
 
+            await self._finalize_journey_store(tenant_id, overall_status)
             return execution_result
 
         except Exception as e:
@@ -490,6 +539,7 @@ class JourneyExecutionWorkflow:
                 )
             )
 
+            await self._finalize_journey_store(tenant_id, "failed")
             raise
 
     # ── HITL Signal Handlers ───────────────────────────────────────────────
