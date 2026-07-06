@@ -405,6 +405,7 @@ def check_decision(
     token_str: str = "",
     endpoint: str | None = None,
     method: str | None = None,
+    mode: str | None = None,
     trace_id: str | None = None,
     request_id: str | None = None,
 ) -> bool:
@@ -448,6 +449,7 @@ def check_decision(
         request_header = request_id or str(uuid4())
         endpoint_value = endpoint or "/"
         method_value = (method or "GET").upper()
+        access_mode = (mode or "").strip().lower()
         decision_url = f"{DECISION_API_URL.rstrip('/')}/v1/policies/decide"
 
         try:
@@ -459,9 +461,13 @@ def check_decision(
                             "uri": endpoint_value,
                             "verb": method_value,
                         },
+                        "metadata": {
+                            "agentMode": access_mode,
+                        },
                         "resource": {
                             "name": resource,
                             "action": action,
+                            "mode": access_mode,
                         },
                     }
                 },
