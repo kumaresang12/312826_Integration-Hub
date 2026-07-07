@@ -26,6 +26,9 @@ from dataclasses import dataclass, field
 
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from models.chat_completion import ChatCompletionRequest, ChatMessage, ConversationSummary
+from repositories.tenant_config_repository import TenantConfigRepository
+from services.journey_builder_service import JourneyBuilderService
 from utils.control_team_event_emitter import emit_http_error_event
 
 from .keycloak import (
@@ -38,7 +41,17 @@ logger = logging.getLogger(__name__)
 
 # Shared HTTPBearer scheme — FastAPI infers the OpenAPI security requirement from
 # this, so all endpoints that Depend on get_token_claims show the Authorize button.
-_bearer = HTTPBearer(auto_error=True)
+_bearer = HTTPBearer(auto_error=False)
+_tenant_repo = TenantConfigRepository()
+_journey_builder_service: JourneyBuilderService | None = None
+
+
+def _get_journey_builder_service() -> JourneyBuilderService:
+    """Lazily initialize JourneyBuilderService for intent classification reuse."""
+    global _journey_builder_service
+    if _journey_builder_service is None:
+        _journey_builder_service = JourneyBuilderService()
+    return _journey_builder_service
 
 
 @dataclass
@@ -73,9 +86,6 @@ def _extract_realm(payload: dict) -> str:
         or (issuer.rstrip("/").split("/realms/")[-1] if "/realms/" in issuer else None)
     )
     return str(realm).strip() if realm else ""
-
-
-_bearer_optional = HTTPBearer(auto_error=False)
 
 
 def _load_hub_emitter_modules() -> list[object]:
@@ -113,11 +123,9 @@ def _seed_hub_event_context(*, token: str, request: Request) -> None:
         logger.warning("[AUTH] Hub event context seeding failed", exc_info=True)
 
 
-def get_token_claims(
+async def get_token_claims(
     request: Request,
-    credentials: HTTPAuthorizationCredentials | None = Depends(
-        _bearer if KEYCLOAK_ENABLED else _bearer_optional
-    ),
+    credentials: HTTPAuthorizationCredentials | None = Depends(_bearer),
 ) -> TokenClaims:
     """FastAPI dependency — validates the Bearer token and returns verified claims.
 
@@ -136,6 +144,10 @@ def get_token_claims(
         HTTPException 403: Role check denies the request.
         HTTPException 400: ``realm_id`` or ``user_id`` cannot be resolved from claims.
     """
+    existing_claims = getattr(request.state, "token_claims", None)
+    if isinstance(existing_claims, TokenClaims):
+        return existing_claims
+
     if not KEYCLOAK_ENABLED:
         logger.warning(
             "[AUTH] Keycloak authentication is DISABLED (KEYCLOAK_ENABLED=false). "
@@ -146,6 +158,22 @@ def get_token_claims(
             user_id="local-dev-user",
             token_str="",
             raw={},
+        )
+
+    if credentials is None or not credentials.credentials.strip():
+        request.state.hub_error_emitted = True
+        emit_http_error_event(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            error_name="MissingBearerToken",
+            error_message="Missing Bearer token",
+            trace_id=request.headers.get("trace-id"),
+            endpoint=request.url.path,
+            method=request.method,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Missing Bearer token",
+            headers={"WWW-Authenticate": "Bearer"},
         )
 
     token = credentials.credentials.strip()
@@ -226,12 +254,45 @@ def get_token_claims(
 
     logger.debug("  [2/4] Identity resolved — realm: %s, user: %s", realm_id, user_id)
 
+    decision_mode = await _resolve_decision_mode(request)
+
     # --- Step 3/4: Role-based policy gate ---
     logger.debug(
         "  [3/4] Running role-based policy check — sub: %s, resource: integration-hub...",
         user_id,
     )
-    allowed = check_decision(payload, resource="integration-hub", action="access")
+    logger.info(
+        "[AUTH][DECISION_API] Calling decision API: sub=%s realm=%s endpoint=%s method=%s mode=%s resource=integration-hub action=access",
+        user_id,
+        realm_id,
+        request.url.path,
+        request.method,
+        decision_mode,
+    )
+    allowed = check_decision(
+        payload,
+        resource="integration-hub",
+        action="access",
+        token_str=token,
+        endpoint=request.url.path,
+        method=request.method,
+        mode=decision_mode,
+        trace_id=(
+            request.headers.get("x-trace-id")
+            or request.headers.get("trace-id")
+            or request.headers.get("trace_id")
+        ),
+        request_id=request.headers.get("x-request-id"),
+    )
+    logger.info(
+        "[AUTH][DECISION_API] Decision API result: decision=%s sub=%s realm=%s endpoint=%s method=%s mode=%s",
+        "allow" if allowed else "deny",
+        user_id,
+        realm_id,
+        request.url.path,
+        request.method,
+        decision_mode,
+    )
     if not allowed:
         logger.warning(
             "Access denied by role check — sub: %s, realm: %s",
@@ -261,3 +322,130 @@ def get_token_claims(
     )
     _seed_hub_event_context(token=token, request=request)
     return TokenClaims(realm_id=realm_id, user_id=user_id, token_str=token, raw=payload)
+
+
+async def _resolve_decision_mode(request: Request) -> str:
+    """Resolve mode context sent to Decision API for policy checks."""
+    path = request.url.path
+    method = request.method.upper()
+
+    # Chat endpoint: viewer allowed only in ask mode and denied in agent mode.
+    if method == "POST" and path in {"/v1/chat/completions", "/v1/chat/completions/stream"}:
+        try:
+            payload = await request.json()
+            if isinstance(payload, dict):
+                ask_mode = payload.get("ask_mode")
+                agentic_mode = payload.get("agentic_mode")
+
+                if bool(ask_mode):
+                    return "ask"
+
+                if agentic_mode is not None:
+                    return "agent" if bool(agentic_mode) else "ask"
+
+                # Fallback when explicit mode flags are absent.
+                classified_mode = await _classify_ask_agent_mode(request, payload)
+                if classified_mode:
+                    logger.info(
+                        "[AUTH] Decision mode from classify_ask_agent_mode: %s (path=%s)",
+                        classified_mode,
+                        path,
+                    )
+                    return classified_mode
+
+                return "agent"
+        except Exception:
+            logger.debug("[AUTH] Unable to parse chat request body for mode, defaulting to ask")
+            return "ask"
+
+    return "ask"
+
+
+async def _classify_ask_agent_mode(request: Request, payload: dict) -> str | None:
+    """Classify ask_agent payload by reusing JourneyBuilderService mid-journey intent detector."""
+    try:
+        tenant_id = request.headers.get("tenant-id", "").strip()
+        if not tenant_id:
+            logger.debug("[AUTH] classify_ask_agent_mode skipped: missing tenant-id header")
+            return None
+
+        tenant_config = _tenant_repo.get_tenant_config(tenant_id)
+        if tenant_config is None:
+            logger.debug(
+                "[AUTH] classify_ask_agent_mode skipped: tenant config not found for tenant-id=%s",
+                tenant_id,
+            )
+            return None
+
+        messages_raw = payload.get("messages")
+        if not isinstance(messages_raw, list) or not messages_raw:
+            logger.debug("[AUTH] classify_ask_agent_mode skipped: payload.messages missing/empty")
+            return None
+
+        messages: list[ChatMessage] = []
+        for msg in messages_raw:
+            if isinstance(msg, dict):
+                messages.append(ChatMessage.model_validate(msg))
+
+        if not messages:
+            logger.debug("[AUTH] classify_ask_agent_mode skipped: no valid ChatMessage entries")
+            return None
+
+        summary_obj = None
+        summary = payload.get("conversation_summary")
+        if isinstance(summary, dict):
+            try:
+                summary_obj = ConversationSummary.model_validate(summary)
+            except Exception as exc:
+                logger.debug(
+                    "[AUTH] classify_ask_agent_mode ignored invalid conversation_summary: %s",
+                    exc,
+                )
+
+        planning_mode = bool(payload.get("planning_mode", True))
+        agentic_mode = bool(payload.get("agentic_mode", False))
+        classifier_request = ChatCompletionRequest(
+            messages=messages,
+            conversation_summary=summary_obj,
+            planning_mode=planning_mode,
+            agentic_mode=agentic_mode,
+        )
+
+        _journey_builder = _get_journey_builder_service()
+        has_workflow = bool(
+            _journey_builder._extract_workflow_id_from_context(
+                classifier_request,
+                tenant_id=tenant_id,
+                conversation_id=getattr(classifier_request, "conversation_id", None),
+            )
+        )
+        has_active_form = _journey_builder._conversation_has_context_form(
+            classifier_request.messages
+        )
+        logger.info(
+            "[AUTH] classify_ask_agent_mode context flags: planning_mode=%s, agentic_mode=%s, has_workflow=%s, has_active_form=%s",
+            planning_mode,
+            agentic_mode,
+            has_workflow,
+            has_active_form,
+        )
+
+        intent = await _journey_builder._detect_mid_journey_intent(
+            request=classifier_request,
+            tenant_config=tenant_config,
+            has_workflow=has_workflow,
+            has_active_form=has_active_form,
+        )
+        # "general" => ask-mode query, "journey" => workflow/agent path
+        mode = "ask" if intent == "general" else "agent"
+        logger.info(
+            "[AUTH] classify_ask_agent_mode decision via _detect_mid_journey_intent: intent=%s => mode=%s (tenant-id=%s, path=%s)",
+            intent,
+            mode,
+            tenant_id,
+            request.url.path,
+        )
+        return mode
+    except Exception as exc:
+        logger.warning("[AUTH] ask_agent fallback classification failed: %s", exc)
+        return None

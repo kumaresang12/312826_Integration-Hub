@@ -2815,7 +2815,7 @@
       "provider": "Reinvention AI",
       "url": "https://devops11.riai-le.accenture.com/riai/ih-agent/orchestrator",
       "version": "1.0.0",
-      "documentationUrl": "https://devops11.riai-le.accenture.com/riai/ih-agent/orchestrator/docs",
+      "documentationUrl": "http://devops11-ih-agents.riai-le.accenture.com/riai/agent/reverseengineer/",
       "capabilities": {
         "streaming": false,
         "pushNotifications": false,
