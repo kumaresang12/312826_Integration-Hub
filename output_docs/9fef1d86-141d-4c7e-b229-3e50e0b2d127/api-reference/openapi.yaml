@@ -1,0 +1,2870 @@
+openapi: 3.1.0
+info:
+  title: "Multi-tenant agentic AI orchestration / integration hub \u2014 LLM chat completions, journey (workflow) planning\
+    \ and durable execution, MCP tool and A2A agent invocation, with ITSM and marketplace agent integrations Documentation"
+  version: 0.0.0
+paths:
+  /api/journey/compile:
+    post:
+      summary: Compile and validate a journey definition.
+      operationId: post_compile_journey
+      description: "Equivalent to MCP tool: journey.compile\n    \n    Returns a journeyId that can be used with /api/journey/run"
+      tags:
+      - api
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/JourneyDefinition'
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CompileResponse'
+        '400':
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                type: object
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+  /api/journey/run:
+    post:
+      summary: Execute a journey. Starts execution in background and returns immediately.
+      operationId: post_run_journey
+      description: "Equivalent to MCP tool: journey.run\n    \n    Use /api/journey/status/{runId} to check progress."
+      tags:
+      - api
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BackgroundTasks'
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunResponse'
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                type: object
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+  /api/journey/status/{runId}:
+    get:
+      summary: Get the current status of a journey run.
+      operationId: get_get_journey_status
+      parameters:
+      - name: runId
+        in: path
+        required: true
+        schema:
+          type: string
+      description: "Equivalent to MCP tool: journey.status\n    \n    Returns status, progress percentage, current step, and\
+        \ error information if failed."
+      tags:
+      - api
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatusResponse'
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                type: object
+  /health:
+    get:
+      summary: Health check endpoint
+      operationId: get_health_check
+      tags:
+      - health
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: string
+  /:
+    get:
+      summary: API information endpoint
+      operationId: get_root
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: string
+  /api/tenant/{tenant_id}/data:
+    get:
+      summary: Get tenant data - automatically routed to correct region.
+      operationId: get_get_tenant_data
+      parameters:
+      - name: tenant_id
+        in: path
+        required: true
+        schema:
+          type: string
+      description: "Args:\n        tenant_id: The tenant identifier\n        region: Optional region override (for testing)\n\
+        \        \n    Returns:\n        Tenant data from the correct region"
+      tags:
+      - api
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantDataResponse'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                type: object
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                type: object
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+  /api/tenant/{tenant_id}/metadata:
+    get:
+      summary: Get tenant metadata (accessible from any region).
+      operationId: get_get_tenant_metadata
+      parameters:
+      - name: tenant_id
+        in: path
+        required: true
+        schema:
+          type: string
+      description: "Args:\n        tenant_id: The tenant identifier\n        \n    Returns:\n        Tenant metadata from\
+        \ global metadata store"
+      tags:
+      - api
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: string
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                type: object
+  /api/region/{region}/tenants:
+    get:
+      summary: Get all tenants in a specific region.
+      operationId: get_get_tenants_in_region
+      parameters:
+      - name: region
+        in: path
+        required: true
+        schema:
+          type: string
+      description: "Args:\n        region: The region identifier\n        \n    Returns:\n        List of tenant IDs in that\
+        \ region"
+      tags:
+      - api
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: string
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                type: object
+  /api/test/cross-region-access:
+    post:
+      summary: Test endpoint to attempt cross-region access (should fail).
+      operationId: post_test_cross_region_access
+      description: "Args:\n        request: Request with tenant_id and region\n        \n    Returns:\n        Error response\
+        \ if cross-region access is attempted"
+      tags:
+      - api
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TenantDataRequest'
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: string
+        '400':
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                type: object
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+  /journey:
+    post:
+      summary: 'Sample end-to-end journey:'
+      operationId: post_run_journey
+      description: Hub -> Memory -> Response
+      tags:
+      - journey
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/JourneyRequest'
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: string
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+  /store:
+    post:
+      summary: POST /store
+      operationId: post_store_memory
+      tags:
+      - store
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StoreRequest'
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: string
+  /get/{tenant_id}:
+    get:
+      summary: GET /get/{tenant_id}
+      operationId: get_get_memory
+      parameters:
+      - name: tenant_id
+        in: path
+        required: true
+        schema:
+          type: string
+      tags:
+      - get
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: string
+  /{journey_id}/context:
+    get:
+      summary: Return the full workflow context for Workflow Ask Mode Q&A.
+      operationId: get_get_workflow_context
+      parameters:
+      - name: journey_id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: tenant_id
+        in: header
+        required: true
+        schema:
+          type: string
+          default: Header(...
+      - name: trace_id
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      - name: x_transaction_id
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      - name: x_product_caller
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      description: "Aggregates state, payload, and step results into one response so the\n    caller can build a rich LLM\
+        \ context without multiple round-trips."
+      tags:
+      - context
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Any'
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                type: object
+  /{journey_id}/execute/stream:
+    post:
+      summary: Execute a journey with real-time SSE event streaming.
+      operationId: post_execute_journey_stream
+      parameters:
+      - name: journey_id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: tenant_id
+        in: header
+        required: true
+        schema:
+          type: string
+          default: Header(...
+      - name: trace_id
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      - name: x_transaction_id
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      - name: x_product_caller
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      description: "Supports:\n    - Full execution (empty body)\n    - Phase-filtered (phase_ids)\n    - Step-filtered (step_ids)"
+      tags:
+      - execute
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExecuteJourneyRequest'
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: string
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                type: object
+        '409':
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                type: object
+  /execution/health:
+    get:
+      summary: Health check endpoint for the Execution Service.
+      operationId: get_health_check
+      tags:
+      - execution
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: string
+  /{journey_id}/input:
+    post:
+      summary: Send input/approval to a running journey execution.
+      operationId: post_send_journey_input
+      parameters:
+      - name: journey_id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: tenant_id
+        in: header
+        required: true
+        schema:
+          type: string
+          default: Header(...
+      - name: trace_id
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      - name: x_transaction_id
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      - name: x_product_caller
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      description: "Supports resume and pause signals for HITL workflows.\n    The signal is forwarded to the execution workflow\
+        \ as a step approval\n    or HITL tool response depending on the payload content."
+      tags:
+      - input
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SendJourneyInputRequest'
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SendInputResponse'
+        '400':
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                type: object
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                type: object
+        '409':
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                type: object
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+  /{journey_id}:
+    get:
+      summary: Get current journey execution state.
+      operationId: get_get_journey_state
+      parameters:
+      - name: journey_id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: tenant_id
+        in: header
+        required: true
+        schema:
+          type: string
+          default: Header(...
+      - name: trace_id
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      - name: x_transaction_id
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      - name: x_product_caller
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JourneyStateResponse'
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                type: object
+    patch:
+      summary: Update an existing journey workflow with a new payload.
+      operationId: patch_update_journey
+      parameters:
+      - name: journey_id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: tenant_id
+        in: header
+        required: true
+        schema:
+          type: string
+          default: Header(...
+      - name: trace_id
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      - name: x_transaction_id
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      - name: x_product_caller
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateJourneyRequest'
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UpdateJourneyResponse'
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                type: object
+        '409':
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                type: object
+    delete:
+      summary: Gracefully cancel a running journey execution.
+      operationId: delete_cancel_journey
+      parameters:
+      - name: journey_id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: tenant_id
+        in: header
+        required: true
+        schema:
+          type: string
+          default: Header(...
+      - name: trace_id
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      - name: x_transaction_id
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      - name: x_product_caller
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CancelJourneyResponse'
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                type: object
+  /{journey_id}/payload:
+    get:
+      summary: Retrieve the workflow payload persisted via Create Journey or Update Journey.
+      operationId: get_get_journey_payload
+      parameters:
+      - name: journey_id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: tenant_id
+        in: header
+        required: true
+        schema:
+          type: string
+          default: Header(...
+      - name: trace_id
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      - name: x_transaction_id
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      - name: x_product_caller
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      tags:
+      - payload
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JourneyPayloadResponse'
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                type: object
+  /{journey_id}/plan/attach:
+    post:
+      summary: Attach plan + execution payload to the journey and advance to PLAN_READY.
+      operationId: post_attach_plan
+      parameters:
+      - name: journey_id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: body
+        in: query
+        required: true
+        schema:
+          type: object
+      - name: tenant_id
+        in: header
+        required: true
+        schema:
+          type: string
+          default: Header(...
+      - name: trace_id
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      - name: x_transaction_id
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      - name: x_product_caller
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      description: "Body:\n      plan: dict          \u2014 validated plan object\n      execution_payload:  \u2014 agent-matching\
+        \ payload (matches list)"
+      tags:
+      - plan
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Any'
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                type: object
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+  /{journey_id}/plan/approve:
+    post:
+      summary: "Approve the plan \u2014 advance from THINKING/PLAN_READY to APPROVED."
+      operationId: post_approve_plan
+      parameters:
+      - name: journey_id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: tenant_id
+        in: header
+        required: true
+        schema:
+          type: string
+          default: Header(...
+      - name: trace_id
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      - name: x_transaction_id
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      - name: x_product_caller
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      tags:
+      - plan
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Any'
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                type: object
+        '409':
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                type: object
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+  /{journey_id}/plan/reject:
+    post:
+      summary: "Reject the plan \u2014 revert from PLAN_READY to THINKING."
+      operationId: post_reject_plan
+      parameters:
+      - name: journey_id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: tenant_id
+        in: header
+        required: true
+        schema:
+          type: string
+          default: Header(...
+      - name: trace_id
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      - name: x_transaction_id
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      - name: x_product_caller
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      tags:
+      - plan
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Any'
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                type: object
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+  /{journey_id}/plan/replan:
+    post:
+      summary: "Reject plan with clarification notes \u2014 revert to THINKING."
+      operationId: post_reject_for_replan
+      parameters:
+      - name: journey_id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: body
+        in: query
+        required: true
+        schema:
+          type: object
+      - name: tenant_id
+        in: header
+        required: true
+        schema:
+          type: string
+          default: Header(...
+      - name: trace_id
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      - name: x_transaction_id
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      - name: x_product_caller
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      description: "Body (all optional):\n      pending_questions_xml: str\n      clarification_answers: str\n      clarification_round:\
+        \ int\n      notes: str"
+      tags:
+      - plan
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Any'
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                type: object
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+  /{journey_id}/plan/thinking-state:
+    post:
+      summary: Update clarification metadata without changing status.
+      operationId: post_update_thinking_state
+      parameters:
+      - name: journey_id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: body
+        in: query
+        required: true
+        schema:
+          type: object
+      - name: tenant_id
+        in: header
+        required: true
+        schema:
+          type: string
+          default: Header(...
+      - name: trace_id
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      - name: x_transaction_id
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      - name: x_product_caller
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      description: "Body (all optional):\n      pending_questions_xml: str\n      clarification_answers: str\n      clarification_round:\
+        \ int"
+      tags:
+      - plan
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Any'
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                type: object
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+  /{journey_id}/plan/indicative-context:
+    post:
+      summary: Persist indicative journey metadata in workflow state for retrieval decisions.
+      operationId: post_set_indicative_context
+      parameters:
+      - name: journey_id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: body
+        in: query
+        required: true
+        schema:
+          type: object
+      - name: tenant_id
+        in: header
+        required: true
+        schema:
+          type: string
+          default: Header(...
+      - name: trace_id
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      - name: x_transaction_id
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      - name: x_product_caller
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      tags:
+      - plan
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Any'
+        '400':
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                type: object
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                type: object
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+  /{journey_id}/plan/complete:
+    post:
+      summary: Mark planning as COMPLETE after all execution steps finish.
+      operationId: post_complete_planning
+      parameters:
+      - name: journey_id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: tenant_id
+        in: header
+        required: true
+        schema:
+          type: string
+          default: Header(...
+      - name: trace_id
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      - name: x_transaction_id
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      - name: x_product_caller
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      tags:
+      - plan
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Any'
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                type: object
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+  /{journey_id}/steps/{step_id}:
+    get:
+      summary: Get result and execution details for a specific step.
+      operationId: get_get_step_result
+      parameters:
+      - name: journey_id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: step_id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: tenant_id
+        in: header
+        required: true
+        schema:
+          type: string
+          default: Header(...
+      - name: trace_id
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      - name: x_transaction_id
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      - name: x_product_caller
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      tags:
+      - steps
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StepResultResponse'
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                type: object
+  /{journey_id}/steps/{step_id}/output:
+    put:
+      summary: Update a completed step's output text.
+      operationId: put_update_step_output
+      parameters:
+      - name: journey_id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: step_id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: tenant_id
+        in: header
+        required: true
+        schema:
+          type: string
+          default: Header(...
+      - name: trace_id
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      - name: x_transaction_id
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      - name: x_product_caller
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      description: "Allows editing a step's output between manual step executions so that\n    subsequent steps receive the\
+        \ modified content as previous_results."
+      tags:
+      - steps
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateStepOutputRequest'
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StepResultResponse'
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                type: object
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+  /{journey_id}/stream:
+    get:
+      summary: Connect to a real-time journey event stream (read-only observer).
+      operationId: get_stream_journey_events
+      parameters:
+      - name: journey_id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: tenant_id
+        in: header
+        required: true
+        schema:
+          type: string
+          default: Header(...
+      - name: trace_id
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      - name: x_transaction_id
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      - name: x_product_caller
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      description: "This endpoint does NOT start execution \u2014 it attaches to an already-running\n    execution workflow\
+        \ and streams its events."
+      tags:
+      - stream
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: string
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                type: object
+        '409':
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                type: object
+  /example:
+    get:
+      summary: FastAPI dependency that validates optional tracing headers.
+      operationId: get_validated_optional_headers
+      parameters:
+      - name: trace_id
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      - name: x_transaction_id
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      - name: x_product_caller
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      description: "Usage in routers:\n        from utils.validation import validated_optional_headers\n\n        @router.get(\"\
+        /example\")\n        async def example(\n            headers: dict = Depends(validated_optional_headers),\n      \
+        \  ):\n            trace_id = headers[\"trace_id\"]\n            transaction_id = headers[\"x_transaction_id\"]\n\
+        \            product_caller = headers[\"x_product_caller\"]"
+      tags:
+      - example
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+  /.well-known/agent.json:
+    get:
+      summary: A2A standard discovery endpoint.
+      operationId: get_get_well_known_agent_card
+      parameters:
+      - name: agentId
+        in: query
+        required: true
+        schema:
+          type: string
+          default: Query(...
+      description: "Returns the Agent Card for the specified agent, following the A2A Protocol\n    specification for agent\
+        \ discovery.\n    \n    Usage: GET /.well-known/agent.json?agentId=aws-bedrock-001"
+      tags:
+      - .well-known
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/A2AAgentCard'
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                type: object
+  /.well-known/agent-card.json:
+    get:
+      summary: LiteLLM-compatible A2A discovery endpoint.
+      operationId: get_get_agent_card_litellm
+      parameters:
+      - name: agentId
+        in: query
+        required: true
+        schema:
+          type: string
+          default: Query(...
+      description: "This endpoint follows the LiteLLM A2A Gateway specification for agent discovery.\n    It returns the same\
+        \ Agent Card format as the standard A2A endpoint.\n    \n    Reference: https://docs.litellm.ai/docs/a2a_gateway\n\
+        \    \n    Usage: GET /.well-known/agent-card.json?agentId=aws-bedrock-001"
+      tags:
+      - .well-known
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/A2AAgentCard'
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                type: object
+  /v1/a2a/agents:
+    get:
+      summary: Discover agents based on A2A criteria.
+      operationId: get_discover_agents
+      parameters:
+      - name: skill
+        in: query
+        required: false
+        schema:
+          type: object
+          default: null
+      - name: tags
+        in: query
+        required: false
+        schema:
+          type: object
+          default: null
+      - name: inputModes
+        in: query
+        required: false
+        schema:
+          type: object
+          default: null
+      - name: outputModes
+        in: query
+        required: false
+        schema:
+          type: object
+          default: null
+      - name: streaming
+        in: query
+        required: false
+        schema:
+          type: object
+          default: null
+      - name: provider
+        in: query
+        required: false
+        schema:
+          type: object
+          default: null
+      description: "This endpoint allows capability-based discovery of agents, matching the A2A\n    Protocol pattern for\
+        \ finding suitable agents for a task."
+      tags:
+      - v1
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentDiscoveryResult'
+  /v1/a2a/agents/{agent_id}:
+    get:
+      summary: Get the A2A Agent Card for a specific agent by ID.
+      operationId: get_get_agent_card_by_id
+      parameters:
+      - name: agent_id
+        in: path
+        required: true
+        schema:
+          type: string
+      description: '"Get the full A2A Agent Card for a specific agent."'
+      tags:
+      - v1
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/A2AAgentCard'
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                type: object
+  /v1/a2a/agents/{agent_id}/skills:
+    get:
+      summary: Get the skills for a specific agent.
+      operationId: get_get_agent_skills
+      parameters:
+      - name: agent_id
+        in: path
+        required: true
+        schema:
+          type: string
+      description: '"Get the list of skills for a specific agent."'
+      tags:
+      - v1
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/A2AAgentSkill'
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                type: object
+  /v1/a2a/match/skills:
+    post:
+      summary: Find agents that match the specified skill requirements.
+      operationId: post_match_agents_by_skills
+      description: "This is useful for task routing - given a set of required skills,\n    find the best-matching agents."
+      tags:
+      - v1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SkillMatchRequest'
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SkillMatchResult'
+  /{agent_id}:
+    get:
+      summary: Return full agent details for a given agent_id.
+      operationId: get_get_agent
+      parameters:
+      - name: agent_id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: tenant_id
+        in: header
+        required: true
+        schema:
+          type: string
+          default: Header(...
+      description: "Used by the UI to display agent information for agents referenced\n    in the slim execution payload (which\
+        \ carries only agentId)."
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: string
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                type: object
+    delete:
+      summary: Permanently delete an agent from the registry by agent_id.
+      operationId: delete_delete_agent
+      parameters:
+      - name: agent_id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: tenant_id
+        in: header
+        required: true
+        schema:
+          type: string
+          default: Header(...
+      description: Returns 404 if the agent does not exist or belongs to a different tenant.
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: string
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                type: object
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+    patch:
+      summary: Enable or disable an agent by agent_id.
+      operationId: patch_update_agent_status
+      parameters:
+      - name: agent_id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: tenant_id
+        in: header
+        required: true
+        schema:
+          type: string
+          default: Header(...
+      description: "Send any combination of `is_active` and/or `enabled` to update agent status.\n    At least one field must\
+        \ be provided.\n    Returns 404 if the agent does not exist or belongs to a different tenant."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AgentStatusUpdate'
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: string
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                type: object
+        '422':
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                type: object
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+  /completions:
+    post:
+      summary: Create chat completion with MCP backend.
+      operationId: post_chat_completions
+      parameters:
+      - name: tenant_id
+        in: header
+        required: true
+        schema:
+          type: string
+          default: Header(...
+      - name: x_product_caller
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      - name: x_transaction_id
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      - name: trace_id
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      tags:
+      - completions
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Response'
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatCompletionResponse'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+  /completions/stream:
+    post:
+      summary: Create streaming chat completion with MCP backend (Server-Sent Events).
+      operationId: post_chat_completions_stream
+      parameters:
+      - name: tenant_id
+        in: header
+        required: true
+        schema:
+          type: string
+          default: Header(...
+      - name: x_product_caller
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      - name: x_transaction_id
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      - name: trace_id
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      tags:
+      - completions
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChatCompletionRequest'
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: string
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+  /journeys/{journey_id}/reconnect/stream:
+    get:
+      summary: Reconnect to an executing or completed journey and replay execution events + PPT flow.
+      operationId: get_reconnect_journey_stream
+      parameters:
+      - name: journey_id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: tenant_id
+        in: header
+        required: true
+        schema:
+          type: string
+          default: Header(...
+      - name: x_product_caller
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      - name: x_transaction_id
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      - name: trace_id
+        in: header
+        required: false
+        schema:
+          type: string
+          default: null
+      tags:
+      - journeys
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: string
+  /cache/invalidate:
+    post:
+      summary: Invalidate Redis cache entries for chat completions.
+      operationId: post_invalidate_chat_cache
+      parameters:
+      - name: tenant_id
+        in: header
+        required: true
+        schema:
+          type: string
+          default: Header(...
+      - name: cache_key
+        in: query
+        required: false
+        schema:
+          type: string
+          default: null
+      tags:
+      - cache
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: string
+  /{chat_id}:
+    get:
+      summary: Poll for evaluation results for a given chat session.
+      operationId: get_get_evaluation
+      parameters:
+      - name: chat_id
+        in: path
+        required: true
+        schema:
+          type: string
+      description: "Returns:\n    - 200 with status=\"pending\" while scores are being computed.\n    - 200 with status=\"\
+        complete\" and both scores once done.\n    - 200 with status=\"failed\" and an error message if evaluation failed.\n\
+        \    - 404 if no evaluation has been triggered for this chat_id."
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EvaluationResult'
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                type: object
+  /models:
+    get:
+      summary: Return the list of models available to this tenant.
+      operationId: get_list_models
+      parameters:
+      - name: tenant_id
+        in: header
+        required: true
+        schema:
+          type: string
+          default: Header(...
+      description: "Priority: tenant config allowlist \u2192 LiteLLM proxy."
+      tags:
+      - models
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: string
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                type: object
+        '502':
+          description: HTTP 502
+          content:
+            application/json:
+              schema:
+                type: object
+  /v1/agents:
+    get:
+      summary: Get all agents from the registry
+      operationId: get_get_all_agents
+      parameters:
+      - name: active_only
+        in: query
+        required: false
+        schema:
+          type: boolean
+          default: true
+      description: "Query Parameters:\n        - active_only: Return only active agents (default: true)\n        - agent_type:\
+        \ Filter by agent type (hyperscalar or framework)\n        - provider: Filter by provider (aws_bedrock, azure_ai_foundry,\
+        \ etc.)"
+      tags:
+      - v1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentRegistry'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+    post:
+      summary: Create a new agent in the registry
+      operationId: post_create_agent
+      description: 'Request Body: AgentRegistryCreate model'
+      tags:
+      - v1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AgentRegistryCreate'
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+  /v1/agents/{agent_id}:
+    get:
+      summary: Get a specific agent by ID
+      operationId: get_get_agent_by_id
+      parameters:
+      - name: agent_id
+        in: path
+        required: true
+        schema:
+          type: string
+      description: "Path Parameters:\n        - agent_id: Agent identifier"
+      tags:
+      - v1
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentRegistry'
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                type: object
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+    patch:
+      summary: Update an existing agent
+      operationId: patch_update_agent
+      parameters:
+      - name: agent_id
+        in: path
+        required: true
+        schema:
+          type: string
+      description: "Path Parameters:\n        - agent_id: Agent identifier\n    \n    Request Body: AgentRegistryUpdate model\
+        \ (partial update)"
+      tags:
+      - v1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AgentRegistryUpdate'
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                type: object
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+    delete:
+      summary: Delete an agent from the registry
+      operationId: delete_delete_agent
+      parameters:
+      - name: agent_id
+        in: path
+        required: true
+        schema:
+          type: string
+      description: "Path Parameters:\n        - agent_id: Agent identifier"
+      tags:
+      - v1
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                type: object
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+  /v1/agents/type/hyperscalar:
+    get:
+      summary: Get all hyperscalar agents (AWS Bedrock, Azure AI Foundry, GCP Agent)
+      operationId: get_get_hyperscalar_agents
+      parameters:
+      - name: active_only
+        in: query
+        required: false
+        schema:
+          type: boolean
+          default: true
+      description: "Query Parameters:\n        - active_only: Return only active agents (default: true)"
+      tags:
+      - v1
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentRegistry'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+  /v1/agents/type/framework:
+    get:
+      summary: Get all framework agents (LangGraph, CrewAI)
+      operationId: get_get_framework_agents
+      parameters:
+      - name: active_only
+        in: query
+        required: false
+        schema:
+          type: boolean
+          default: true
+      description: "Query Parameters:\n        - active_only: Return only active agents (default: true)"
+      tags:
+      - v1
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentRegistry'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+  /v1/agents/{agent_id}/deactivate:
+    post:
+      summary: Deactivate an agent (soft delete)
+      operationId: post_deactivate_agent
+      parameters:
+      - name: agent_id
+        in: path
+        required: true
+        schema:
+          type: string
+      description: "Path Parameters:\n        - agent_id: Agent identifier"
+      tags:
+      - v1
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                type: object
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+  /v1/agents/{agent_id}/activate:
+    post:
+      summary: Activate an agent
+      operationId: post_activate_agent
+      parameters:
+      - name: agent_id
+        in: path
+        required: true
+        schema:
+          type: string
+      description: "Path Parameters:\n        - agent_id: Agent identifier"
+      tags:
+      - v1
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                type: object
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+  /v1/agents/cache/stats:
+    get:
+      summary: Get cache statistics for the agent registry
+      operationId: get_get_cache_stats
+      tags:
+      - v1
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: string
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+  /v1/agents/cache/invalidate:
+    post:
+      summary: Manually invalidate the agent registry cache
+      operationId: post_invalidate_cache
+      tags:
+      - v1
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+  /v1/workflows/match:
+    post:
+      summary: Match workflow steps to the best available agents using Hybrid LLM + A2A matching.
+      operationId: post_match_workflow
+      parameters:
+      - name: tenant_id
+        in: header
+        required: true
+        schema:
+          type: string
+          default: Header(...
+      description: "This endpoint uses a two-stage approach:\n    1. LLM infers required skills from workflow step descriptions\n\
+        \    2. A2A Client Agent scores agents using capability-based matching\n    \n    Returns matches with scores, matched\
+        \ skills, and justifications."
+      tags:
+      - v1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/List[Dict[str'
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Dict[str'
+        '400':
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                type: object
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+externalDocs:
+  url: https://github.com/Accenture-NEU/312826_Integration-Hub
+  description: Source repository
+components:
+  schemas:
+    A2AAgentCard:
+      type: object
+      properties:
+        name:
+          type: string
+        description:
+          type: string
+        agentId:
+          type: string
+        version:
+          type: string
+        supportedInterfaces:
+          type: array
+          items:
+            $ref: '#/components/schemas/SupportedInterface'
+        url:
+          type: string
+        provider:
+          $ref: '#/components/schemas/A2AAgentProvider'
+        capabilities:
+          $ref: '#/components/schemas/A2AAgentCapabilities'
+        skills:
+          type: array
+          items:
+            $ref: '#/components/schemas/A2AAgentSkill'
+        securitySchemes:
+          $ref: '#/components/schemas/SecurityScheme'
+        security:
+          type: array
+        defaultInputModes:
+          type: array
+        defaultOutputModes:
+          type: array
+        iconUrl:
+          type: string
+        documentationUrl:
+          type: string
+        signatures:
+          type: array
+          items:
+            $ref: '#/components/schemas/AgentCardSignature'
+        createdAt:
+          type: string
+        updatedAt:
+          type: string
+      required: []
+    A2AAgentSkill:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        tags:
+          type: array
+        examples:
+          type: array
+        inputModes:
+          type: array
+        outputModes:
+          type: array
+      required: []
+    AgentDiscoveryResult:
+      type: object
+      properties:
+        agents:
+          type: array
+          items:
+            $ref: '#/components/schemas/A2AAgentCard'
+        total:
+          type: integer
+        query:
+          $ref: '#/components/schemas/AgentDiscoveryQuery'
+      required: []
+    AgentRegistry:
+      type: object
+      properties:
+        agent_id:
+          type: string
+        tenant_id:
+          type: string
+        agent_name:
+          type: string
+        display_name:
+          type: string
+        agent_type:
+          $ref: '#/components/schemas/AgentType'
+        provider:
+          $ref: '#/components/schemas/AgentProvider'
+        url:
+          type: string
+        protocol_version:
+          type: string
+        agent_card:
+          type: string
+        runtime:
+          type: string
+        skills:
+          type: string
+        supported_input_modes:
+          type: string
+        supported_output_modes:
+          type: string
+        description:
+          type: string
+        version:
+          type: string
+        tags:
+          type: string
+        dependencies:
+          type: string
+        agent_metadata:
+          type: string
+        marketplace_info:
+          type: string
+        status:
+          type: string
+        enabled:
+          type: boolean
+        is_active:
+          type: boolean
+        registered_at:
+          type: string
+        last_executed_at:
+          type: string
+        created_at:
+          type: string
+        updated_at:
+          type: string
+      required: []
+    AgentRegistryCreate:
+      type: object
+      properties:
+        agent_id:
+          type: string
+        tenant_id:
+          type: string
+        agent_name:
+          type: string
+        display_name:
+          type: string
+        agent_type:
+          $ref: '#/components/schemas/AgentType'
+        provider:
+          $ref: '#/components/schemas/AgentProvider'
+        url:
+          type: string
+        protocol_version:
+          type: string
+        agent_card:
+          type: string
+        runtime:
+          type: string
+        skills:
+          type: string
+        supported_input_modes:
+          type: string
+        supported_output_modes:
+          type: string
+        description:
+          type: string
+        version:
+          type: string
+        tags:
+          type: string
+        dependencies:
+          type: string
+        metadata:
+          type: string
+        marketplace_info:
+          type: string
+        status:
+          type: string
+        enabled:
+          type: boolean
+        is_active:
+          type: boolean
+        registered_at:
+          type: string
+      required: []
+    AgentRegistryUpdate:
+      type: object
+      properties:
+        tenant_id:
+          type: string
+        agent_name:
+          type: string
+        display_name:
+          type: string
+        agent_type:
+          $ref: '#/components/schemas/AgentType'
+        provider:
+          $ref: '#/components/schemas/AgentProvider'
+        url:
+          type: string
+        protocol_version:
+          type: string
+        agent_card:
+          type: string
+        runtime:
+          type: string
+        skills:
+          type: string
+        supported_input_modes:
+          type: string
+        supported_output_modes:
+          type: string
+        description:
+          type: string
+        version:
+          type: string
+        tags:
+          type: string
+        dependencies:
+          type: string
+        agent_metadata:
+          type: string
+        status:
+          type: string
+        enabled:
+          type: string
+        is_active:
+          type: string
+      required: []
+    AgentStatusUpdate:
+      type: object
+      properties:
+        is_active:
+          type: string
+        enabled:
+          type: string
+      required: []
+    Any:
+      type: object
+    BackgroundTasks:
+      type: object
+    CancelJourneyResponse:
+      type: object
+      properties:
+        status:
+          type: string
+        journey_id:
+          type: string
+        action:
+          type: string
+      required:
+      - journey_id
+    ChatCompletionRequest:
+      type: object
+      properties:
+        model:
+          type: string
+        messages:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChatMessage'
+        temperature:
+          type: string
+        top_p:
+          type: string
+        n:
+          type: string
+        stream:
+          type: string
+        stop:
+          type: string
+        max_tokens:
+          type: string
+        presence_penalty:
+          type: string
+        frequency_penalty:
+          type: string
+        user:
+          type: string
+        documents:
+          type: array
+          items:
+            $ref: '#/components/schemas/DocumentReference'
+        chat_id:
+          type: string
+        conversation_id:
+          type: string
+        tool_choice:
+          type: string
+        agentic_mode:
+          type: boolean
+        planning_mode:
+          type: boolean
+        presigned_urls:
+          type: array
+        journey_builder_mode:
+          type: string
+        ask_mode:
+          type: boolean
+        itsm_mode:
+          type: boolean
+        workflow_ask_mode:
+          type: boolean
+        workflow_journey_id:
+          type: string
+        active_skill:
+          type: string
+        workflow_id:
+          type: string
+        conversation_summary:
+          $ref: '#/components/schemas/ConversationSummary'
+      required: []
+    ChatCompletionResponse:
+      type: object
+      properties:
+        id:
+          type: string
+        object:
+          type: string
+        created:
+          type: integer
+        model:
+          type: string
+        choices:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChatCompletionChoice'
+        usage:
+          $ref: '#/components/schemas/ChatCompletionUsage'
+        agentic_metadata:
+          $ref: '#/components/schemas/AgenticMetadata'
+      required: []
+    CompileResponse:
+      type: object
+      properties:
+        journeyId:
+          type: string
+        status:
+          type: string
+        message:
+          type: string
+        stepCount:
+          type: integer
+      required: []
+    Dict[str:
+      type: object
+    EvaluationResult:
+      type: object
+      properties:
+        chat_id:
+          type: string
+        phase:
+          $ref: '#/components/schemas/EvaluationPhase'
+        status:
+          $ref: '#/components/schemas/EvaluationStatus'
+        faithfulness:
+          $ref: '#/components/schemas/FaithfulnessResult'
+        accuracy:
+          $ref: '#/components/schemas/AccuracyResult'
+        created_at:
+          type: string
+        completed_at:
+          type: string
+        error:
+          type: string
+      required:
+      - chat_id
+      - phase
+    ExecuteJourneyRequest:
+      type: object
+      properties:
+        phase_ids:
+          type: array
+        step_ids:
+          type: array
+        presigned_urls:
+          type: array
+        conversation_summary:
+          type: string
+      required: []
+    JourneyDefinition:
+      type: object
+      properties:
+        name:
+          type: string
+        description:
+          type: string
+        steps:
+          type: array
+          items:
+            $ref: '#/components/schemas/JourneyStep'
+        metadata:
+          type: string
+      required: []
+    JourneyPayloadResponse:
+      type: object
+      properties:
+        journey_id:
+          type: string
+        payload:
+          type: object
+        created_at:
+          type: string
+        updated_at:
+          type: string
+      required:
+      - journey_id
+      - payload
+    JourneyRequest:
+      type: object
+      properties:
+        tenant_id:
+          type: string
+        action:
+          type: string
+        payload:
+          type: object
+      required:
+      - tenant_id
+      - action
+      - payload
+    JourneyStateResponse:
+      type: object
+      properties:
+        journey_id:
+          type: string
+        status:
+          type: string
+        current_step:
+          type: string
+        steps_completed:
+          type: integer
+        steps_failed:
+          type: integer
+        steps_skipped:
+          type: integer
+        total_steps:
+          type: integer
+        awaiting_selection:
+          type: boolean
+        awaiting_approval_for:
+          type: string
+        indicative_context:
+          type: object
+      required:
+      - journey_id
+      - status
+    List[Dict[str:
+      type: object
+    Response:
+      type: object
+    RunResponse:
+      type: object
+      properties:
+        runId:
+          type: string
+        journeyId:
+          type: string
+        status:
+          $ref: '#/components/schemas/RunStatus'
+        message:
+          type: string
+        sessionId:
+          type: string
+      required: []
+    SendInputResponse:
+      type: object
+      properties:
+        status:
+          type: string
+        journey_id:
+          type: string
+        signal:
+          type: string
+        step_id:
+          type: string
+      required:
+      - journey_id
+      - signal
+    SendJourneyInputRequest:
+      type: object
+      properties:
+        signal:
+          type: string
+        step_id:
+          type: string
+        comment:
+          type: string
+        payload:
+          type: object
+      required: []
+    SkillMatchRequest:
+      type: object
+      properties:
+        skills:
+          type: array
+        inputModes:
+          type: string
+        outputModes:
+          type: string
+        requireAll:
+          type: boolean
+      required:
+      - skills
+    SkillMatchResult:
+      type: object
+      properties:
+        agent:
+          $ref: '#/components/schemas/A2AAgentCard'
+        matchedSkills:
+          type: array
+          items:
+            $ref: '#/components/schemas/A2AAgentSkill'
+        matchScore:
+          type: string
+      required:
+      - agent
+      - matchedSkills
+      - matchScore
+    StatusResponse:
+      type: object
+      properties:
+        runId:
+          type: string
+        journeyId:
+          type: string
+        status:
+          $ref: '#/components/schemas/RunStatus'
+        progress:
+          type: number
+        currentStep:
+          type: string
+        currentStepName:
+          type: string
+        completedSteps:
+          type: integer
+        totalSteps:
+          type: integer
+        error:
+          type: string
+        startedAt:
+          type: string
+        completedAt:
+          type: string
+      required: []
+    StepResultResponse:
+      type: object
+      properties:
+        step_id:
+          type: string
+        status:
+          type: string
+        output:
+          type: string
+        error:
+          type: string
+        duration_ms:
+          type: string
+        agent_used:
+          type: string
+        started_at:
+          type: string
+        completed_at:
+          type: string
+        events:
+          type: array
+      required:
+      - step_id
+      - status
+    StoreRequest:
+      type: object
+      properties:
+        tenant_id:
+          type: string
+        action:
+          type: string
+        payload:
+          type: object
+      required:
+      - tenant_id
+      - action
+      - payload
+    TenantDataRequest:
+      type: object
+      properties:
+        tenant_id:
+          type: string
+        region:
+          type: string
+      required:
+      - tenant_id
+    TenantDataResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+        tenant_id:
+          type: string
+        region:
+          type: string
+        data:
+          type: string
+        error:
+          type: string
+      required:
+      - success
+      - tenant_id
+      - region
+    UpdateJourneyRequest:
+      type: object
+      properties:
+        phases:
+          type: array
+        metadata:
+          type: object
+      required: []
+    UpdateJourneyResponse:
+      type: object
+      properties:
+        journey_id:
+          type: string
+        status:
+          type: string
+      required:
+      - journey_id
+    UpdateStepOutputRequest:
+      type: object
+      properties:
+        output:
+          type: string
+      required: []
