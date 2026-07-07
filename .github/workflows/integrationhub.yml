@@ -57,6 +57,10 @@ on:
           - dev01
           - demo01
           - uat01
+          - sbeng01
+          - sbeng10
+          - sbeng20
+          - sbeng30
           - perf01
           - demo02
           - train
@@ -208,6 +212,8 @@ jobs:
       # ─────────────────────────────────────────────────────────────────────────
       ssm-parameters: |
         ENVIRONMENT_URL=/riai/environment/base_url
+        DOMAIN_NAME=/riai/environment/domain_name
+        SUBDOMAIN_NAME=/riai/environment/subdomain_name
         APP_ENV=/riai/environment/name
         KEYCLOAK_URL=/riai/integration_hub/keycloak/url
         KEYCLOAK_REALM=/riai/integration_hub/keycloak/realm
