@@ -62,11 +62,21 @@ def _sanitize(segment: Any) -> str:
     return cleaned or "x"
 
 
+# Default verbose size threshold: 100 KB
+_DEFAULT_VERBOSE_THRESHOLD_BYTES = 100 * 1024
+
+
 class VerboseStorageClient:
-    """MinIO-backed store for verbose (stream-collected) agent responses."""
+    """MinIO-backed store for verbose (stream-collected) agent responses.
+
+    Verbose storage is enabled dynamically: if the agent response payload
+    exceeds ``VERBOSE_SIZE_THRESHOLD_KB`` (default 100 KB) the content is
+    uploaded to MinIO and a presigned URL is returned instead of inlining
+    the heavy payload.  There is no separate on/off switch — MinIO
+    credentials being present is sufficient to activate the feature.
+    """
 
     def __init__(self) -> None:
-        self.enabled = _env_bool("VERBOSE_ENABLED", False)
         self.endpoint = os.getenv("MINIO_ENDPOINT", "")
         self.bucket = os.getenv("MINIO_BUCKET", "verbose-results")
         self.access_key = os.getenv("MINIO_ACCESS_KEY", "")
@@ -76,18 +86,23 @@ class VerboseStorageClient:
             self.expiry = int(os.getenv("VERBOSE_PRESIGN_EXPIRY", "3600"))
         except (TypeError, ValueError):
             self.expiry = 3600
+        try:
+            self.size_threshold = (
+                int(os.getenv("VERBOSE_SIZE_THRESHOLD_KB", "100")) * 1024
+            )
+        except (TypeError, ValueError):
+            self.size_threshold = _DEFAULT_VERBOSE_THRESHOLD_BYTES
 
         self._client = None
         self._bucket_ready = False
 
     def is_configured(self) -> bool:
-        """Return True if verbose storage is enabled and fully configured."""
-        return bool(
-            self.enabled
-            and self.endpoint
-            and self.access_key
-            and self.secret_key
-        )
+        """Return True if MinIO credentials are present (verbose storage ready)."""
+        return bool(self.endpoint and self.access_key and self.secret_key)
+
+    def exceeds_threshold(self, content: bytes) -> bool:
+        """Return True if ``content`` is large enough to warrant verbose storage."""
+        return len(content) >= self.size_threshold
 
     def _get_client(self):
         """Lazily build the MinIO client (import deferred so the dependency is

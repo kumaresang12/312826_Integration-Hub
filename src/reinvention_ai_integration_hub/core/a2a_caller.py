@@ -86,6 +86,120 @@ class A2AJsonRpcError(A2ACallerError):
         super().__init__(f"A2A JSON-RPC Error [{code}]: {message}")
 
 
+def _merge_stream_result_chunks(results: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Merge streamed JSON-RPC result chunks into one result object.
+
+    Streaming A2A endpoints often emit many events with partial ``artifact`` /
+    ``message`` payloads and ``append: true`` markers. This helper preserves
+    those chunks so downstream extraction can concatenate text/data naturally.
+    """
+    merged: Dict[str, Any] = {}
+    artifacts: List[Dict[str, Any]] = []
+    messages: List[Dict[str, Any]] = []
+
+    for chunk in results:
+        if not isinstance(chunk, dict):
+            continue
+
+        artifact = chunk.get("artifact")
+        if isinstance(artifact, dict):
+            artifacts.append(artifact)
+
+        chunk_artifacts = chunk.get("artifacts")
+        if isinstance(chunk_artifacts, list):
+            artifacts.extend(a for a in chunk_artifacts if isinstance(a, dict))
+
+        message = chunk.get("message")
+        if isinstance(message, dict):
+            messages.append(message)
+
+        chunk_messages = chunk.get("messages")
+        if isinstance(chunk_messages, list):
+            messages.extend(m for m in chunk_messages if isinstance(m, dict))
+
+        if isinstance(chunk.get("status"), dict):
+            merged["status"] = chunk["status"]
+
+        for key, value in chunk.items():
+            if key in {
+                "artifact",
+                "artifacts",
+                "message",
+                "messages",
+                "status",
+                "append",
+            }:
+                continue
+            merged[key] = value
+
+    if artifacts:
+        merged["artifacts"] = artifacts
+    if messages:
+        merged["messages"] = messages
+
+    return merged
+
+
+def _parse_streaming_jsonrpc_response(raw: str) -> Dict[str, Any]:
+    """Parse SSE/NDJSON JSON-RPC responses from streaming A2A endpoints."""
+    envelopes: List[Dict[str, Any]] = []
+
+    for line in (raw or "").splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+
+        payload = ""
+        if stripped.startswith("data:"):
+            payload = stripped[5:].strip()
+            if not payload or payload == "[DONE]":
+                continue
+        elif stripped.startswith("{"):
+            payload = stripped
+        else:
+            # Ignore SSE control lines such as "event:" / "id:".
+            continue
+
+        try:
+            parsed = json.loads(payload)
+        except Exception:
+            continue
+
+        if isinstance(parsed, dict):
+            envelopes.append(parsed)
+
+    if not envelopes:
+        raise ValueError("Streaming response did not contain JSON-RPC data events")
+
+    for env in envelopes:
+        err = env.get("error")
+        if err:
+            raise A2AJsonRpcError(
+                code=err.get("code", -1),
+                message=err.get("message", "Unknown error"),
+                data=err.get("data"),
+            )
+
+    result_chunks: List[Dict[str, Any]] = []
+    for env in envelopes:
+        result = env.get("result")
+        if isinstance(result, dict):
+            result_chunks.append(result)
+
+    if not result_chunks:
+        # Return last envelope to keep behavior deterministic even when a
+        # provider omits "result" in intermediate events.
+        return envelopes[-1]
+
+    last = envelopes[-1]
+    merged_result = _merge_stream_result_chunks(result_chunks)
+    return {
+        "jsonrpc": last.get("jsonrpc", "2.0"),
+        "id": last.get("id"),
+        "result": merged_result,
+    }
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Layer 1 — Discovery
 # ─────────────────────────────────────────────────────────────────────────────
@@ -191,7 +305,43 @@ async def call_a2a_jsonrpc(
 
         resp = await client.post(url, json=payload, headers=request_headers)
         resp.raise_for_status()
-        data = resp.json()
+
+        content_type = (resp.headers.get("content-type") or "").lower()
+        response_text = resp.text or ""
+
+        try:
+            data = resp.json()
+        except Exception as exc:
+            is_stream_payload = (
+                method == "message/stream"
+                or "text/event-stream" in content_type
+                or "application/x-ndjson" in content_type
+                or response_text.lstrip().startswith("data:")
+            )
+            if not is_stream_payload:
+                logger.error(
+                    "[A2A-RPC] Non-JSON response from %s (content-type=%s): %s",
+                    url,
+                    content_type,
+                    response_text[:500],
+                )
+                raise
+
+            logger.info(
+                "[A2A-RPC] Parsing streaming response from %s (content-type=%s)",
+                url,
+                content_type or "unknown",
+            )
+            try:
+                data = _parse_streaming_jsonrpc_response(response_text)
+            except Exception as parse_exc:
+                logger.error(
+                    "[A2A-RPC] Failed parsing streaming response from %s: %s; body=%s",
+                    url,
+                    parse_exc,
+                    response_text[:1000],
+                )
+                raise
 
         # JSON-RPC error handling
         if "error" in data and data["error"]:
