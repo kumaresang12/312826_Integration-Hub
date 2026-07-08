@@ -2,7 +2,7 @@
   "info": {
     "name": "Cognee Enterprise Memory (EM) API",
     "_postman_id": "b1f5c2a0-em00-4a10-9c31-cogneeem0001",
-    "description": "Governed enterprise-memory API. Base: {{em_base}}/api/v1.\n\nWorkflow order: 1) list policy-templates -> 2) create collection with policy_ids -> 3) upload files (draft) -> 4) policy-scan (raw + ingestion) -> 5) review alerts -> 6) cognify (gated + draft->final promotion) -> 7) search (retrieval-policy filtering).\n\nSet the `IntegrationHub` environment. `collection_id` is auto-captured by the create-collection request's test script.",
+    "description": "Governed enterprise-memory API. Base: {{em_base}}/api/v1.\n\nWorkflow order: 1) list policy-templates -> 2) create collection with policy_ids -> 3) upload files (draft) -> 4) policy-scan (raw + ingestion) -> 5) review alerts (per-document; blocking ones hold cognify) -> 6) resolve/acknowledge blocking alerts -> 7) cognify (gated + draft->final promotion) -> 8) search (retrieval-policy filtering).\n\nAlerts are stored per document and carry an origin `category` ('alert' or 'policy'), plus dataset_id/document_pk/docset_id/definition_id. A blocking alert (action=block) holds the cognify gate while status='open'; resolving/acknowledging it opens the gate. See ../alerts_and_policies_unified_architecture.md.\n\nSet the `IntegrationHub` environment. `collection_id` is auto-captured by the create-collection request's test script.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -321,18 +321,37 @@
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{em_base}}/api/v1/alerts?collection=demo-collection&status=&severity=&type=&limit=50&offset=0",
+              "raw": "{{em_base}}/api/v1/alerts?collection=demo-collection&category=&dataset_id=&status=&severity=&type=&limit=50&offset=0",
               "host": ["{{em_base}}"],
               "path": ["api", "v1", "alerts"],
               "query": [
                 { "key": "collection", "value": "demo-collection" },
-                { "key": "status", "value": "" },
+                { "key": "category", "value": "", "description": "alert|policy (origin category)" },
+                { "key": "dataset_id", "value": "", "description": "EM-DS-NNNNNN public dataset id" },
+                { "key": "status", "value": "", "description": "open|acknowledged|resolved|dismissed" },
                 { "key": "severity", "value": "" },
                 { "key": "type", "value": "" },
                 { "key": "limit", "value": "50" },
                 { "key": "offset", "value": "0" }
               ]
-            }
+            },
+            "description": "Per-document alert instances. Each item carries category (alert|policy), collection_name, dataset_id, and document. Filter by category to separate watch alerts from policy-origin alerts."
+          }
+        },
+        {
+          "name": "Collection alerts (rollup + per-document)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{em_base}}/api/v1/collections/{{collection_id}}/alerts",
+              "host": ["{{em_base}}"],
+              "path": ["api", "v1", "collections", "{{collection_id}}", "alerts"],
+              "query": [
+                { "key": "status", "value": "", "description": "optional: open|acknowledged|resolved|dismissed" }
+              ]
+            },
+            "description": "Collection-level aggregation over the per-document alert rows: totals plus breakdowns by category / type / severity / status / rule, and a per_document list for drill-down. This is the collection card the UI expands."
           }
         },
         {
@@ -361,7 +380,7 @@
           }
         },
         {
-          "name": "Resolve alert",
+          "name": "Resolve alert (opens the cognify gate)",
           "request": {
             "method": "POST",
             "header": [{ "key": "Content-Type", "value": "application/json" }],
@@ -370,7 +389,22 @@
               "raw": "{{em_base}}/api/v1/alerts/{{alert_uid}}/resolve",
               "host": ["{{em_base}}"],
               "path": ["api", "v1", "alerts", "{{alert_uid}}", "resolve"]
-            }
+            },
+            "description": "Moves status open -> resolved. For a blocking alert this is what opens the cognify gate (the gate counts only open blocking alerts). Acknowledge has the same gate-opening effect."
+          }
+        },
+        {
+          "name": "Dismiss alert",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"actor\": \"analyst@corp.com\",\n  \"actor_kind\": \"user\",\n  \"note\": \"False positive\"\n}" },
+            "url": {
+              "raw": "{{em_base}}/api/v1/alerts/{{alert_uid}}/dismiss",
+              "host": ["{{em_base}}"],
+              "path": ["api", "v1", "alerts", "{{alert_uid}}", "dismiss"]
+            },
+            "description": "Moves status -> dismissed (also removes it from the blocking-alert count)."
           }
         }
       ]

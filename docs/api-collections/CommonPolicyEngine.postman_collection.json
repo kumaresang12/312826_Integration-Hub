@@ -2,7 +2,7 @@
   "info": {
     "name": "Common Policy Engine (CPE) API",
     "_postman_id": "c2a6e001-cpe0-4b21-8d42-policyengine01",
-    "description": "Standalone policy rule service. Base: {{policy_base}} (default http://localhost:8096).\n\nConcepts: policy templates are scoped to a stage (upload/ingestion/retrieval/generation) and a signal_class (raw/vector/graph/metadata). Templates live per-tenant plus platform defaults under tenant '*'. `/v1/evaluate` runs rules against inputs; `/v1/scan` orchestrates raw + vector phases for a whole collection.\n\nSet the `IntegrationHub` environment.",
+    "description": "Standalone policy rule service. Base: {{policy_base}} (default http://localhost:8096).\n\nConcepts: policy templates are scoped to a stage (upload/ingestion/retrieval/generation) and a signal_class (raw/vector/graph/metadata). Every template also carries a `category`: 'policy' (auto-enforced) or 'alert' (systematic watch rule that requires approval before it runs). Alert-category definitions are created approval_status='pending' and are skipped by evaluate/scan until approved via /approve. Templates live per-tenant plus platform defaults under tenant '*'. `/v1/evaluate` runs rules against inputs; `/v1/scan` orchestrates raw + vector phases for a whole collection. Results/violations are stamped with the origin `category`.\n\nSee ../alerts_and_policies_unified_architecture.md. Set the `IntegrationHub` environment.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "item": [
@@ -24,16 +24,35 @@
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{policy_base}}/v1/policies?tenant_id={{tenant_id}}&stage=&admin=false",
+              "raw": "{{policy_base}}/v1/policies?tenant_id={{tenant_id}}&stage=&category=&admin=false",
               "host": ["{{policy_base}}"],
               "path": ["v1", "policies"],
               "query": [
                 { "key": "tenant_id", "value": "{{tenant_id}}" },
                 { "key": "stage", "value": "", "description": "upload|ingestion|retrieval|generation" },
+                { "key": "category", "value": "", "description": "policy|alert (filter by definition category)" },
                 { "key": "admin", "value": "false", "description": "true = include disabled/review templates" }
               ]
             },
-            "description": "Returns PolicyListResponse { tenant_id, stage, policies[], by_stage{} }. Merges tenant rows with platform defaults (tenant '*'); tenant rows win on collision."
+            "description": "Returns PolicyListResponse { tenant_id, stage, policies[], by_stage{} }. Merges tenant rows with platform defaults (tenant '*'); tenant rows win on collision. Each policy carries category, approval_status, approved_by, approved_at."
+          }
+        },
+        {
+          "name": "List alert-category definitions",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{policy_base}}/v1/policies?tenant_id={{tenant_id}}&category=alert&admin=true",
+              "host": ["{{policy_base}}"],
+              "path": ["v1", "policies"],
+              "query": [
+                { "key": "tenant_id", "value": "{{tenant_id}}" },
+                { "key": "category", "value": "alert", "description": "only alert-category (watch) definitions" },
+                { "key": "admin", "value": "true", "description": "include pending/review so you can approve them" }
+              ]
+            },
+            "description": "Alert-category definitions only. Watch for approval_status='pending' rows — those are skipped by evaluate/scan until approved (see Approve alert definition)."
           }
         },
         {
@@ -50,20 +69,73 @@
           }
         },
         {
-          "name": "Create / upsert policy",
+          "name": "Create / upsert policy (policy category)",
           "request": {
             "method": "POST",
             "header": [{ "key": "Content-Type", "value": "application/json" }],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"policy_id\": \"pol_upload_banned_exe\",\n  \"tenant_id\": \"{{tenant_id}}\",\n  \"stage\": \"upload\",\n  \"name\": \"Block executables\",\n  \"description\": \"Reject .exe/.bat/.sh uploads\",\n  \"rule_type\": \"banned_filetype\",\n  \"parameters\": { \"extensions\": [\"exe\", \"bat\", \"sh\"] },\n  \"action\": \"block\",\n  \"severity_default\": \"critical\",\n  \"signal_class\": \"raw\",\n  \"policy_type\": \"Security\",\n  \"enabled\": true,\n  \"lifecycle\": \"active\"\n}"
+              "raw": "{\n  \"policy_id\": \"pol_upload_banned_exe\",\n  \"tenant_id\": \"{{tenant_id}}\",\n  \"stage\": \"upload\",\n  \"name\": \"Block executables\",\n  \"description\": \"Reject .exe/.bat/.sh uploads\",\n  \"rule_type\": \"banned_filetype\",\n  \"parameters\": { \"extensions\": [\"exe\", \"bat\", \"sh\"] },\n  \"action\": \"block\",\n  \"severity_default\": \"critical\",\n  \"signal_class\": \"raw\",\n  \"policy_type\": \"Security\",\n  \"category\": \"policy\",\n  \"enabled\": true,\n  \"lifecycle\": \"active\"\n}"
             },
             "url": {
               "raw": "{{policy_base}}/v1/policies",
               "host": ["{{policy_base}}"],
               "path": ["v1", "policies"]
             },
-            "description": "Create or upsert a template. rule_type must be one of: restricted_document, banned_filetype, allowed_filetypes, pii_scan, duplicate_content, relevance_threshold, stale_content, low_trust. Returns PolicyTemplateSummary (201)."
+            "description": "Create or upsert a template. rule_type must be one of: restricted_document, banned_filetype, allowed_filetypes, pii_scan, duplicate_content, relevance_threshold, stale_content, low_trust. category='policy' runs immediately when active. Returns PolicyTemplateSummary (201)."
+          }
+        },
+        {
+          "name": "Create alert-category definition (starts pending)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"policy_id\": \"alert_upload_pii_block\",\n  \"tenant_id\": \"{{tenant_id}}\",\n  \"stage\": \"upload\",\n  \"name\": \"PII exposure alert (block)\",\n  \"description\": \"Block ingestion when PII is detected until reviewed/approved\",\n  \"rule_type\": \"pii_scan\",\n  \"parameters\": { \"entities\": [\"email\", \"us_ssn\", \"credit_card\", \"phone\"], \"min_hits\": 1 },\n  \"action\": \"block\",\n  \"severity_default\": \"high\",\n  \"signal_class\": \"raw\",\n  \"policy_type\": \"Data Governance\",\n  \"category\": \"alert\",\n  \"enabled\": true,\n  \"lifecycle\": \"active\"\n}"
+            },
+            "url": {
+              "raw": "{{policy_base}}/v1/policies",
+              "host": ["{{policy_base}}"],
+              "path": ["v1", "policies"]
+            },
+            "description": "Create an alert-category (watch) definition. Even with approval_status omitted/approved, the server forces it back to 'pending' unless an approver is recorded — so a freshly created alert never runs until you call /approve. action='block' means its raised instance is tagged 'blocking' and holds the cognify gate."
+          }
+        },
+        {
+          "name": "Approve alert definition",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"approved_by\": \"governance-admin\",\n  \"note\": \"Reviewed and approved to run\"\n}"
+            },
+            "url": {
+              "raw": "{{policy_base}}/v1/policies/alert_upload_pii_block/approve?tenant_id={{tenant_id}}",
+              "host": ["{{policy_base}}"],
+              "path": ["v1", "policies", "alert_upload_pii_block", "approve"],
+              "query": [{ "key": "tenant_id", "value": "{{tenant_id}}" }]
+            },
+            "description": "Approve an alert-category definition so evaluate/scan will run it (sets approval_status='approved', approved_by, approved_at). Writes a tenant-override row, never mutates platform '*'. Returns the updated PolicyTemplateSummary."
+          }
+        },
+        {
+          "name": "Reject alert definition",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"approved_by\": \"governance-admin\",\n  \"note\": \"Not approved\"\n}"
+            },
+            "url": {
+              "raw": "{{policy_base}}/v1/policies/alert_upload_pii_block/reject?tenant_id={{tenant_id}}",
+              "host": ["{{policy_base}}"],
+              "path": ["v1", "policies", "alert_upload_pii_block", "reject"],
+              "query": [{ "key": "tenant_id", "value": "{{tenant_id}}" }]
+            },
+            "description": "Reject an alert-category definition (approval_status='rejected'); it stays out of evaluate/scan."
           }
         },
         {
@@ -81,7 +153,7 @@
               "path": ["v1", "policies", "pol_retrieval_relevance"],
               "query": [{ "key": "tenant_id", "value": "{{tenant_id}}" }]
             },
-            "description": "Partial update. Fields: action, severity_default, lifecycle, enabled, parameters. Always writes a tenant-specific override row (never mutates platform '*')."
+            "description": "Partial update. Fields: action, severity_default, lifecycle, enabled, parameters, category. Always writes a tenant-specific override row (never mutates platform '*'). Note: to change an alert definition's approval use /approve or /reject, not PATCH."
           }
         },
         {
@@ -108,7 +180,7 @@
               "host": ["{{policy_base}}"],
               "path": ["v1", "policies", "seed"]
             },
-            "description": "Re-upsert the 8 default templates for tenant '*' and em_tenant_1. Returns { seeded: N }."
+            "description": "Re-upsert the default templates for tenant '*' and em_tenant_1 — policy-category rules plus sample alert-category definitions (the latter seeded pre-approved so they run out-of-the-box). Returns { seeded: N }."
           }
         }
       ]
@@ -130,7 +202,7 @@
               "host": ["{{policy_base}}"],
               "path": ["v1", "evaluate"]
             },
-            "description": "Runs upload-stage policies. Response EvaluateResponse { request_id, results[], aggregate_action }. Each result: { policy_id, status(passed|violated|error), action(allow|alert|block), policy_action, violations[] }. PII violation evidence: { entities, count }."
+            "description": "Runs upload-stage policies (only enabled + active, and — for alert-category — approved). Response EvaluateResponse { request_id, results[], aggregate_action }. Each result: { policy_id, status(passed|violated|error), action(allow|alert|block), policy_action, category(policy|alert), violations[] }. Each violation also carries category. PII violation evidence: { entities, count }."
           }
         },
         {
