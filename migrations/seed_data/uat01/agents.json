@@ -228,15 +228,15 @@
     "display_name": "Blueprint Architect",
     "agent_type": "framework",
     "provider": "aws_bedrock",
-    "url": "http://uat01-ih-agents.riai-le.accenture.com/riai/agent/architect",
+    "url": "https://${SUBDOMAIN_NAME}-ih-agents.${DOMAIN_NAME}/riai/agent/architect",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "Blueprint Architect",
       "description": "Enterprise Solutions Architect specializing in comprehensive system blueprints, scalable architecture patterns, technology strategy, enterprise integration design, and infrastructure optimization.",
       "provider": "AWS Bedrock",
-      "url": "http://uat01-ih-agents.riai-le.accenture.com/riai/agent/architect",
+      "url": "https://${SUBDOMAIN_NAME}-ih-agents.${DOMAIN_NAME}/riai/agent/architect",
       "version": "1.0.0",
-      "documentationUrl": "http://uat01-ih-agents.riai-le.accenture.com/riai/agent/architect/docs",
+      "documentationUrl": "https://${SUBDOMAIN_NAME}-ih-agents.${DOMAIN_NAME}/riai/agent/architect/docs",
       "model": {
         "name": "Claude 3.5 Sonnet",
         "version": "20241022",
@@ -368,7 +368,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "http://uat01-ih-agents.riai-le.accenture.com/riai/agent/architect",
+        "base_url": "https://${SUBDOMAIN_NAME}-ih-agents.${DOMAIN_NAME}/riai/agent/architect",
         "endpoints": {
           "execute": {
             "path": "/api/query"
@@ -462,15 +462,15 @@
     "display_name": "Value Analyst",
     "agent_type": "framework",
     "provider": "aws_bedrock",
-    "url": "http://uat01-ih-agents.riai-le.accenture.com/riai/agent/business-analyst",
+    "url": "https://${SUBDOMAIN_NAME}-ih-agents.${DOMAIN_NAME}/riai/agent/business-analyst",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "Value Analyst",
       "description": "Strategic Value Analyst specializing in comprehensive business insights, market intelligence, ROI optimization, stakeholder value delivery, and transformation strategy.",
       "provider": "AWS Bedrock",
-      "url": "http://uat01-ih-agents.riai-le.accenture.com/riai/agent/business-analyst",
+      "url": "https://${SUBDOMAIN_NAME}-ih-agents.${DOMAIN_NAME}/riai/agent/business-analyst",
       "version": "1.0.0",
-      "documentationUrl": "http://uat01-ih-agents.riai-le.accenture.com/riai/agent/business-analyst/docs",
+      "documentationUrl": "https://${SUBDOMAIN_NAME}-ih-agents.${DOMAIN_NAME}/riai/agent/business-analyst/docs",
       "model": {
         "name": "Claude 3.5 Sonnet",
         "version": "20241022",
@@ -603,7 +603,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "http://uat01-ih-agents.riai-le.accenture.com/riai/agent/business-analyst",
+        "base_url": "https://${SUBDOMAIN_NAME}-ih-agents.${DOMAIN_NAME}/riai/agent/business-analyst",
         "endpoints": {
           "execute": {
             "path": "/api/query"
@@ -697,15 +697,15 @@
     "display_name": "Lead Engineer",
     "agent_type": "framework",
     "provider": "aws_bedrock",
-    "url": "http://uat01-ih-agents.riai-le.accenture.com/riai/agent/developer",
+    "url": "https://${SUBDOMAIN_NAME}-ih-agents.${DOMAIN_NAME}/riai/agent/developer",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "Lead Engineer",
       "description": "Principal Software Engineer specializing in enterprise-grade code architecture, advanced debugging, performance optimization, design pattern expertise, and technical leadership.",
       "provider": "AWS Bedrock",
-      "url": "http://uat01-ih-agents.riai-le.accenture.com/riai/agent/developer",
+      "url": "https://${SUBDOMAIN_NAME}-ih-agents.${DOMAIN_NAME}/riai/agent/developer",
       "version": "1.0.0",
-      "documentationUrl": "http://uat01-ih-agents.riai-le.accenture.com/riai/agent/developer/docs",
+      "documentationUrl": "https://${SUBDOMAIN_NAME}-ih-agents.${DOMAIN_NAME}/riai/agent/developer/docs",
       "model": {
         "name": "Claude 3.5 Sonnet",
         "version": "20241022",
@@ -837,7 +837,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "http://uat01-ih-agents.riai-le.accenture.com/riai/agent/developer",
+        "base_url": "https://${SUBDOMAIN_NAME}-ih-agents.${DOMAIN_NAME}/riai/agent/developer",
         "endpoints": {
           "execute": {
             "path": "/api/query"
@@ -931,15 +931,15 @@
     "display_name": "Delivery Lead",
     "agent_type": "framework",
     "provider": "aws_bedrock",
-    "url": "http://uat01-ih-agents.riai-le.accenture.com/riai/agent/scrum-master",
+    "url": "https://${SUBDOMAIN_NAME}-ih-agents.${DOMAIN_NAME}/riai/agent/scrum-master",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "Delivery Lead",
       "description": "Strategic Delivery Lead / Agile Coach specializing in flow optimization, team enablement, delivery excellence, transformation facilitation, and organizational agility. Converts analyzed requirements and BRD Analyzer outputs into actionable user stories, epics, and delivery roadmaps. For raw BRD or requirements document analysis, use the BRD Analyzer Agent instead.",
       "provider": "AWS Bedrock",
-      "url": "http://uat01-ih-agents.riai-le.accenture.com/riai/agent/scrum-master",
+      "url": "https://${SUBDOMAIN_NAME}-ih-agents.${DOMAIN_NAME}/riai/agent/scrum-master",
       "version": "1.0.0",
-      "documentationUrl": "http://uat01-ih-agents.riai-le.accenture.com/riai/agent/scrum-master/docs",
+      "documentationUrl": "https://${SUBDOMAIN_NAME}-ih-agents.${DOMAIN_NAME}/riai/agent/scrum-master/docs",
       "model": {
         "name": "Claude 3.5 Sonnet",
         "version": "20241022",
@@ -1072,7 +1072,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "http://uat01-ih-agents.riai-le.accenture.com/riai/agent/scrum-master",
+        "base_url": "https://${SUBDOMAIN_NAME}-ih-agents.${DOMAIN_NAME}/riai/agent/scrum-master",
         "endpoints": {
           "execute": {
             "path": "/api/query"
@@ -1167,15 +1167,15 @@
     "display_name": "Quality Engineer",
     "agent_type": "framework",
     "provider": "aws_bedrock",
-    "url": "http://uat01-ih-agents.riai-le.accenture.com/riai/agent/tester",
+    "url": "https://${SUBDOMAIN_NAME}-ih-agents.${DOMAIN_NAME}/riai/agent/tester",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "Quality Engineer",
       "description": "Principal Quality Engineer / Validation Specialist specializing in comprehensive quality strategies, advanced test design, quality assurance excellence, and continuous validation.",
       "provider": "AWS Bedrock",
-      "url": "http://uat01-ih-agents.riai-le.accenture.com/riai/agent/tester",
+      "url": "https://${SUBDOMAIN_NAME}-ih-agents.${DOMAIN_NAME}/riai/agent/tester",
       "version": "1.0.0",
-      "documentationUrl": "http://uat01-ih-agents.riai-le.accenture.com/riai/agent/tester/docs",
+      "documentationUrl": "https://${SUBDOMAIN_NAME}-ih-agents.${DOMAIN_NAME}/riai/agent/tester/docs",
       "model": {
         "name": "Claude 3.5 Sonnet",
         "version": "20241022",
@@ -1307,7 +1307,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "http://uat01-ih-agents.riai-le.accenture.com/riai/agent/tester",
+        "base_url": "https://${SUBDOMAIN_NAME}-ih-agents.${DOMAIN_NAME}/riai/agent/tester",
         "endpoints": {
           "execute": {
             "path": "/api/query"
@@ -1401,15 +1401,15 @@
     "display_name": "UI/UX Specialist",
     "agent_type": "framework",
     "provider": "aws_bedrock",
-    "url": "http://uat01-ih-agents.riai-le.accenture.com/riai/agent/ui-developer",
+    "url": "https://${SUBDOMAIN_NAME}-ih-agents.${DOMAIN_NAME}/riai/agent/ui-developer",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "UI/UX Specialist",
       "description": "Principal Experience Designer specializing in modern UI component design, data visualization excellence, responsive layouts, and user-centric interface creation.",
       "provider": "AWS Bedrock",
-      "url": "http://uat01-ih-agents.riai-le.accenture.com/riai/agent/ui-developer",
+      "url": "https://${SUBDOMAIN_NAME}-ih-agents.${DOMAIN_NAME}/riai/agent/ui-developer",
       "version": "1.0.0",
-      "documentationUrl": "http://uat01-ih-agents.riai-le.accenture.com/riai/agent/ui-developer/docs",
+      "documentationUrl": "https://${SUBDOMAIN_NAME}-ih-agents.${DOMAIN_NAME}/riai/agent/ui-developer/docs",
       "model": {
         "name": "Claude 3.5 Sonnet",
         "version": "20241022",
@@ -1541,7 +1541,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "http://uat01-ih-agents.riai-le.accenture.com/riai/agent/ui-developer",
+        "base_url": "https://${SUBDOMAIN_NAME}-ih-agents.${DOMAIN_NAME}/riai/agent/ui-developer",
         "endpoints": {
           "execute": {
             "path": "/api/query"
@@ -1635,15 +1635,15 @@
     "display_name": "Design Architect",
     "agent_type": "framework",
     "provider": "aws_bedrock",
-    "url": "http://uat01-ih-agents.riai-le.accenture.com/riai/agent/ux-expert",
+    "url": "https://${SUBDOMAIN_NAME}-ih-agents.${DOMAIN_NAME}/riai/agent/ux-expert",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "Design Architect",
       "description": "Principal Design Architect specializing in comprehensive user experience strategy, design systems, interaction design, usability excellence, and digital product strategy.",
       "provider": "AWS Bedrock",
-      "url": "http://uat01-ih-agents.riai-le.accenture.com/riai/agent/ux-expert",
+      "url": "https://${SUBDOMAIN_NAME}-ih-agents.${DOMAIN_NAME}/riai/agent/ux-expert",
       "version": "1.0.0",
-      "documentationUrl": "http://uat01-ih-agents.riai-le.accenture.com/riai/agent/ux-expert/docs",
+      "documentationUrl": "https://${SUBDOMAIN_NAME}-ih-agents.${DOMAIN_NAME}/riai/agent/ux-expert/docs",
       "model": {
         "name": "Claude 3.5 Sonnet",
         "version": "20241022",
@@ -1775,7 +1775,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "http://uat01-ih-agents.riai-le.accenture.com/riai/agent/ux-expert",
+        "base_url": "https://${SUBDOMAIN_NAME}-ih-agents.${DOMAIN_NAME}/riai/agent/ux-expert",
         "endpoints": {
           "execute": {
             "path": "/api/query"
@@ -1869,15 +1869,15 @@
     "display_name": "Code Builder",
     "agent_type": "framework",
     "provider": "aws_bedrock",
-    "url": "http://uat01-ih-agents.riai-le.accenture.com/riai/agent/builder",
+    "url": "https://${SUBDOMAIN_NAME}-ih-agents.${DOMAIN_NAME}/riai/agent/builder",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "Code Builder",
       "description": "Full-stack application scaffolding and repository-level code implementation specialist. Converts user requirements into complete project builds with backend, frontend, database, and infrastructure code. Use this agent when the task requires building or modifying an entire application or multiple interconnected modules \u00e2\u20ac\u201d NOT for standalone API design, endpoint generation, or OpenAPI specification tasks (use API Generation Agent for those).",
       "provider": "AWS Bedrock",
-      "url": "http://uat01-ih-agents.riai-le.accenture.com/riai/agent/builder",
+      "url": "https://${SUBDOMAIN_NAME}-ih-agents.${DOMAIN_NAME}/riai/agent/builder",
       "version": "1.0.0",
-      "documentationUrl": "http://uat01-ih-agents.riai-le.accenture.com/riai/agent/builder/docs",
+      "documentationUrl": "https://${SUBDOMAIN_NAME}-ih-agents.${DOMAIN_NAME}/riai/agent/builder/docs",
       "model": {
         "name": "Claude 3.5 Sonnet",
         "version": "20241022",
@@ -2017,7 +2017,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "http://uat01-ih-agents.riai-le.accenture.com/riai/agent/builder",
+        "base_url": "https://${SUBDOMAIN_NAME}-ih-agents.${DOMAIN_NAME}/riai/agent/builder",
         "endpoints": {
           "execute": {
             "path": "/api/build"
@@ -2189,15 +2189,15 @@
     "display_name": "Deployer",
     "agent_type": "framework",
     "provider": "aws_bedrock",
-    "url": "http://uat01-ih-agents.riai-le.accenture.com/riai/agent/deployer",
+    "url": "https://${SUBDOMAIN_NAME}-ih-agents.${DOMAIN_NAME}/riai/agent/deployer",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "Deployer",
       "description": "Deployment and go-live specialist that takes build artifacts, validates release readiness, and deploys to target cloud environments with configurable service settings.",
       "provider": "AWS Bedrock",
-      "url": "http://uat01-ih-agents.riai-le.accenture.com/riai/agent/deployer",
+      "url": "https://${SUBDOMAIN_NAME}-ih-agents.${DOMAIN_NAME}/riai/agent/deployer",
       "version": "1.0.0",
-      "documentationUrl": "http://uat01-ih-agents.riai-le.accenture.com/riai/agent/build-deploy/docs",
+      "documentationUrl": "https://${SUBDOMAIN_NAME}-ih-agents.${DOMAIN_NAME}/riai/agent/build-deploy/docs",
       "model": {
         "name": "Claude 3.5 Sonnet",
         "version": "20241022",
@@ -2303,7 +2303,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "http://uat01-ih-agents.riai-le.accenture.com/riai/agent/deployer",
+        "base_url": "https://${SUBDOMAIN_NAME}-ih-agents.${DOMAIN_NAME}/riai/agent/deployer",
         "endpoints": {
           "execute": {
             "path": "/api/deploy"
