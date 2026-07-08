@@ -16,7 +16,6 @@ data:
 
   # Skills Configuration
   USE_SKILL_BUILDER: "true"
-  # TODO - Market Research UMP - Demo (Not product due to scripted flow)
   SKILL_SET: "nond"
   STEP_WISE_AGENT_MATCHING: "false"
 
@@ -31,18 +30,9 @@ data:
   ITSM_AGENT_URL: "${ENVIRONMENT_URL}/riai/ih-agent/itsm-agent-a2a"
 
   # Skill routing / context-switch behavior
-  # false = production-stable: honor client flags (ask_mode, itsm_mode) only,
-  #         no LLM/keyword classification of the user prompt.
-  # true  = legacy/dev: auto-route based on prompt content.
   ENABLE_PROMPT_BASED_ROUTING: "false"
 
-  # Dynamic subskill loading for Ask Mode (master kill-switch).
-  # false = disabled in production until full rollout — base ask-mode skill
-  #         is the only thing loaded; classifier never runs.
-  # true  = enabled — classifier may compose a subskill from
-  #         skills/subskills/*.md on top of the base ask-mode skill.
-  # Even when true, fine-grained control lives in
-  # skills/subskills/_config.json (per-base allow/deny, threshold, timeout).
+  # Dynamic subskill loading for Ask Mode
   ENABLE_DYNAMIC_SUBSKILLS: "true"
 
   # Authentication
@@ -59,18 +49,15 @@ data:
   KEYCLOAK_TOKEN_AUDIENCE: "${KEYCLOAK_TOKEN_AUDIENCE}"
 
   # Hub service client — used for OBO token exchange only
-
   KEYCLOAK_CLIENT_ID: "${KEYCLOAK_CLIENT_ID}"
   KEYCLOAK_VERIFY_SSL: "true"
   # Allowed downstream audiences for token exchange
-
   TOKEN_EXCHANGE_AUDIENCES: "${TOKEN_EXCHANGE_AUDIENCES}"
   DECISION_API_URL: ""
 
   EXECUTOR_BACKEND: "temporal"
   EXECUTOR_ACTIVITY_RETRY_MAX_ATTEMPTS: "3"
   EXECUTOR_TEMPORAL_ADDRESS: "${TEMPORAL_ADDRESS}"
-  # EXECUTOR_TEMPORAL_NAMESPACE: '${TEMPORAL_NAMESPACE}'
   EXECUTOR_TEMPORAL_NAMESPACE: "default"
   EXECUTION_TEMPORAL_NAMESPACE: "default"
   EXECUTOR_TASK_QUEUE: "ih-tasks-default"
@@ -83,8 +70,6 @@ data:
   IH_EXTENDED_THINKING_BUDGET_TOKENS: "1024"
   IH_EXTENDED_THINKING_DISPLAY: "summarized"
   IH_EXTENDED_THINKING_MODELS: "claude-3-7-sonnet,sonnet-4,opus-4,haiku-4,sonnat"
-  # TODO : Need to update based on ENV
-  #EXECUTION_SERVICE_URL: "${ENVIRONMENT_URL}/riai/integration-hub"
   EXECUTION_SERVICE_URL: "http://integration-hub.integration-hub.svc.cluster.local:8000"
 
   # Agentic Mode

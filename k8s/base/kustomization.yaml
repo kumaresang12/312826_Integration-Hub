@@ -3,6 +3,17 @@ kind: Kustomization
 
 namespace: integration-hub
 
+resources:
+  - namespace.yaml
+  - serviceaccount.yaml
+  - configmap.yaml
+  - secret.yaml
+  - deployment.yaml
+  - service.yaml
+  - ingress.yaml
+  - hpa.yaml
+  - pdb.yaml
+
 labels:
   - pairs:
       app.kubernetes.io/name: integration-hub
@@ -11,12 +22,7 @@ labels:
     includeSelectors: false
     includeTemplates: true
 
-resources:
-  - namespace.yml
-  - serviceaccount.yml
-  - configmap.yml
-  - secret.yml
-  - deployment.yml
-  - service.yml
-  # - hpa.yml
-  - ingress.yml
+images:
+  - name: reinvention-ai/integration-hub
+    newName: reinvention-ai/integration-hub
+    newTag: latest
