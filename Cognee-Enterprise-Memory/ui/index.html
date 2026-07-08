@@ -1376,6 +1376,13 @@
           <option value="low">Low</option>
         </select>
       </label>
+      <label>Category
+        <select id="al-f-category">
+          <option value="">All</option>
+          <option value="alert">Alert</option>
+          <option value="policy">Policy</option>
+        </select>
+      </label>
       <label>Source / Agent
         <input id="al-f-source" type="text" placeholder="All" />
       </label>
@@ -2105,6 +2112,13 @@ if ($("f-tenant")) $("f-tenant").addEventListener("input", () => {
 let policyTemplates = [];
 let _policyTemplateTimer = null;
 
+function _policyCatTag(category) {
+  const isAlert = (category || "policy").toLowerCase() === "alert";
+  const bg = isAlert ? "#fb923c" : "#818cf8";
+  const label = isAlert ? "ALERT" : "POLICY";
+  return `<span style="display:inline-block;margin-right:6px;padding:1px 6px;border-radius:4px;font-size:9px;font-weight:700;letter-spacing:.05em;background:${bg};color:#0b1220;vertical-align:middle;">${label}</span>`;
+}
+
 async function loadPolicyTemplates() {
   const root = $("policy-checkbox-list");
   const row = $("policy-picker-row");
@@ -2125,7 +2139,7 @@ async function loadPolicyTemplates() {
       <label>
         <input type="checkbox" name="policy_attach" value="${escapeHtml(p.policy_id)}" />
         <span class="policy-stage">${escapeHtml(stage)}</span>
-        <span><b>${escapeHtml(p.name)}</b> <span style="color:var(--muted)">(${escapeHtml(p.rule_type)})</span></span>
+        <span>${_policyCatTag(p.category)}<b>${escapeHtml(p.name)}</b> <span style="color:var(--muted)">(${escapeHtml(p.rule_type)})</span></span>
       </label>
     `));
     root.innerHTML = rows.length
@@ -2254,6 +2268,7 @@ function _alertFilters() {
   const t = $("al-f-type").value; if (t) p.set("type", t);
   const sv = $("al-f-sev").value; if (sv) p.set("severity", sv);
   const st = $("al-f-status").value; if (st) p.set("status", st);
+  const cat = ($("al-f-category")?.value || ""); if (cat) p.set("category", cat);
   const src = ($("al-f-source").value || "").trim(); if (src) p.set("source", src);
   const col = ($("al-f-collection")?.value || "").trim(); if (col) p.set("collection", col);
   const q = p.toString();
@@ -2294,6 +2309,14 @@ function renderAlertCards(s) {
   ].join("");
 }
 
+function _catBadge(category) {
+  const cat = (category || "alert").toLowerCase();
+  const isPolicy = cat === "policy";
+  const color = isPolicy ? "var(--accent, #6c5ce7)" : "var(--warn, #e1a100)";
+  const label = isPolicy ? "Policy" : "Alert";
+  return ` <span class="al-cat-badge" style="display:inline-block;margin-left:6px;padding:1px 7px;border-radius:10px;font-size:11px;font-weight:600;color:#fff;background:${color}">${label}</span>`;
+}
+
 function renderAlertList(items) {
   const tbody = $("al-tbody");
   $("al-count-label").textContent = `ALERTS (${items.length})`;
@@ -2308,7 +2331,7 @@ function renderAlertList(items) {
     const stLabel = (a.status || "").charAt(0).toUpperCase() + (a.status || "").slice(1);
     return `
       <tr data-id="${escapeAttr(a.uid)}">
-        <td><strong>${escapeHtml(a.title)}</strong></td>
+        <td><strong>${escapeHtml(a.title)}</strong>${_catBadge(a.category)}</td>
         <td><span class="al-type-tag">${escapeHtml(a.type_label || TYPE_LABELS[a.type] || a.type)}</span></td>
         <td><span class="al-sev"><span class="dot" style="background:${sc}"></span>${escapeHtml(sevLabel)}</span></td>
         <td style="color:var(--muted)">${escapeHtml(a.source_agent || "—")}</td>
@@ -2377,6 +2400,8 @@ function renderAlertDetail(d, events) {
   const ident = `<div class="ad-grid">
     ${_field("Alert ID", d.uid)}${_field("Fingerprint", d.fingerprint)}${_field("Correlation ID", d.correlation_id)}
     ${_field("Type", d.type_label || d.type)}${_field("Sub-type", d.sub_type)}${_field("Detector / rule", d.detector_rule)}
+    ${_field("Category", (d.category || "alert"))}${_field("Definition ID", d.definition_id)}${_field("Document", d.document)}
+    ${_field("Collection", d.collection_name || d.collection)}${_field("Dataset ID", d.dataset_id)}${_field("Docset ID", d.docset_id)}
     ${_field("Severity", d.severity)}${_field("Priority", d.priority)}${_field("Status", d.status)}
     ${_field("Environment", d.environment)}${_field("Region", d.region)}${_field("Tenant", d.tenant)}
     ${_field("First seen", d.first_seen)}${_field("Last seen", d.last_seen)}${_field("Occurrences", d.occurrences)}
@@ -2497,7 +2522,7 @@ async function toggleRunbookStep(uid, step, done) {
 }
 
 document.addEventListener("DOMContentLoaded", () => {
-  ["al-f-type", "al-f-sev", "al-f-status"].forEach(id => {
+  ["al-f-type", "al-f-sev", "al-f-status", "al-f-category"].forEach(id => {
     const el = $(id); if (el) el.addEventListener("change", loadAlerts);
   });
   const src = $("al-f-source"); if (src) src.addEventListener("input", () => { clearTimeout(src._t); src._t = setTimeout(loadAlerts, 300); });

@@ -35,6 +35,23 @@ async def evaluate_request(req: EvaluateRequest) -> EvaluateResponse:
     if not req.policy_ids:
         templates = await store.list_policies(tenant_id=req.tenant_id, stage=req.stage)
 
+    # Gate: run active definitions. Approval is required ONLY for alert-category
+    # definitions (systematic static rules that need sign-off before they fire);
+    # policy-category definitions always run when active, no approval needed.
+    gated: list = []
+    for tpl in templates:
+        if tpl.lifecycle != "active":
+            continue
+        if tpl.category == "alert" and tpl.approval_status != "approved":
+            logger.info(
+                "skipping alert-category policy %s (approval_status=%s)",
+                tpl.policy_id,
+                tpl.approval_status,
+            )
+            continue
+        gated.append(tpl)
+    templates = gated
+
     results: list[PolicyResultOut] = []
     for tpl in templates:
         if tpl.stage != req.stage:
@@ -46,6 +63,7 @@ async def evaluate_request(req: EvaluateRequest) -> EvaluateResponse:
                     policy_id=tpl.policy_id,
                     status="error",
                     action="allow",
+                    category=tpl.category,
                     violations=[],
                 )
             )
@@ -60,11 +78,18 @@ async def evaluate_request(req: EvaluateRequest) -> EvaluateResponse:
         except Exception as exc:  # noqa: BLE001
             logger.warning("policy %s evaluation failed: %s", tpl.policy_id, exc)
             results.append(
-                PolicyResultOut(policy_id=tpl.policy_id, status="error", action="allow")
+                PolicyResultOut(
+                    policy_id=tpl.policy_id,
+                    status="error",
+                    action="allow",
+                    category=tpl.category,
+                )
             )
             continue
 
         violations = [to_violation_out(v) for v in raw]
+        for v in violations:
+            v.category = tpl.category
         if violations:
             enforcement: EnforcementAction = enforcement_for_action(tpl.action)
             action: EnforcementAction = enforcement
@@ -79,6 +104,7 @@ async def evaluate_request(req: EvaluateRequest) -> EvaluateResponse:
                 status=status,
                 action=action,
                 policy_action=tpl.action,
+                category=tpl.category,
                 violations=violations,
             )
         )

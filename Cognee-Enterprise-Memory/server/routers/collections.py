@@ -89,6 +89,7 @@ class PolicyTemplateOption(BaseModel):
     rule_type: str
     signal_class: str = "raw"
     policy_type: str = "Security"
+    category: str = "policy"
     enabled: bool = True
 
 
@@ -265,6 +266,7 @@ async def list_policy_templates(
             rule_type=p.rule_type,
             signal_class=getattr(p, "signal_class", "raw") or "raw",
             policy_type=getattr(p, "policy_type", "Security") or "Security",
+            category=getattr(p, "category", "policy") or "policy",
             enabled=p.enabled,
         )
         for p in listed.policies
@@ -455,6 +457,24 @@ async def read_collection(collection_id: str) -> CollectionOut:
     return _merge(rec, upstream_ids.get(rec["name"]))
 
 
+@router.get("/collections/{collection_id}/alerts")
+async def collection_alerts_rollup(
+    collection_id: str,
+    status: str | None = Query(None, description="open|acknowledged|resolved|dismissed"),
+) -> dict[str, Any]:
+    """Collection-level alert rollup with a per-document drill-down.
+
+    Aggregates the per-document alert rows (GROUP BY collection) so the UI can
+    show one collection-level action that expands to per-document alerts.
+    """
+    rec = await _require_by_id(collection_id)
+    from ..alerts import store as alerts_store
+
+    return await alerts_store.aggregate_for_collection(
+        rec["name"], dataset_id=rec.get("id"), status=status,
+    )
+
+
 @router.delete("/collections/{collection_id}")
 async def delete_collection(
     background: BackgroundTasks,
@@ -529,15 +549,24 @@ async def upload_files(
         from ..policy_pipeline import store_drafts_only
 
         draft_meta = await store_drafts_only(name, rec, payload)
+        # Assign a stable per-document handle (docset_id) at upload time so alerts
+        # raised during Policy Scan (before cognify) already carry it. record_files
+        # preserves an existing docset_id on re-upload, so it stays stable.
+        upload_routing = {fn: {"docset_id": _new_docset_id()} for (fn, _c, _t) in payload}
         try:
             await store.record_files(
                 name,
                 app_id,
                 [(fn, len(content or b""), ctype) for (fn, content, ctype) in payload],
-                routing={},
+                routing=upload_routing,
                 deferred=False,
                 draft_meta=draft_meta,
             )
+            # Re-upload must re-scan: clear any prior scan state for these files
+            # so the next Policy Scan re-evaluates them (even if bytes are the
+            # same). Files not in this batch keep their state -> stay incremental.
+            from ..policy_scan import store as _scan_store
+            await _scan_store.clear_scan_state(name, [fn for (fn, _c, _t) in payload])
         except Exception as rexc:  # noqa: BLE001
             logger.warning("failed to record draft metadata for %s: %s", name, rexc)
 

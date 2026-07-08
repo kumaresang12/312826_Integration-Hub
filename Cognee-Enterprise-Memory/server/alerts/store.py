@@ -34,6 +34,8 @@ _COLS = [
     "uid", "fingerprint", "correlation_id", "title", "type", "sub_type",
     "detector_rule", "severity", "priority", "status", "stage", "source_agent",
     "environment", "region", "tenant", "collection", "document", "chunks",
+    "category", "collection_name", "dataset_id", "document_pk", "docset_id",
+    "definition_id",
     "ai_summary", "customer_facing", "blast_radius_queries", "agents_affected",
     "users_impacted", "ack_sla_seconds", "resolve_sla_seconds",
     "key_signals", "ownership", "rca", "remediation", "related_alerts", "tags",
@@ -99,6 +101,34 @@ CREATE INDEX IF NOT EXISTS em_alerts_type_idx       ON {schema}.em_alerts (type)
 CREATE INDEX IF NOT EXISTS em_alerts_collection_idx ON {schema}.em_alerts (collection);
 CREATE INDEX IF NOT EXISTS em_alerts_detected_idx   ON {schema}.em_alerts (first_seen DESC);
 
+-- Unified alert instances: origin category + real dataset/document relationships.
+-- Existing TEXT ``collection``/``document`` are kept for display/back-compat; the
+-- new columns carry the resolved foreign keys so alerts are stored per-document
+-- and can be aggregated to collection level in the UI.
+ALTER TABLE {schema}.em_alerts ADD COLUMN IF NOT EXISTS category        TEXT NOT NULL DEFAULT 'alert';
+ALTER TABLE {schema}.em_alerts ADD COLUMN IF NOT EXISTS collection_name TEXT;
+ALTER TABLE {schema}.em_alerts ADD COLUMN IF NOT EXISTS dataset_id      TEXT;
+ALTER TABLE {schema}.em_alerts ADD COLUMN IF NOT EXISTS document_pk     BIGINT;
+ALTER TABLE {schema}.em_alerts ADD COLUMN IF NOT EXISTS docset_id       TEXT;
+ALTER TABLE {schema}.em_alerts ADD COLUMN IF NOT EXISTS definition_id   TEXT;
+-- Nullable FKs so legacy rows / collection-level rollups are allowed.
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'em_alerts_collection_fk') THEN
+        ALTER TABLE {schema}.em_alerts
+            ADD CONSTRAINT em_alerts_collection_fk
+            FOREIGN KEY (collection_name) REFERENCES {schema}.em_collections(name) ON DELETE CASCADE;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'em_alerts_document_fk') THEN
+        ALTER TABLE {schema}.em_alerts
+            ADD CONSTRAINT em_alerts_document_fk
+            FOREIGN KEY (document_pk) REFERENCES {schema}.em_files(id) ON DELETE CASCADE;
+    END IF;
+END $$;
+CREATE INDEX IF NOT EXISTS em_alerts_dataset_idx     ON {schema}.em_alerts (collection_name);
+CREATE INDEX IF NOT EXISTS em_alerts_dataset_doc_idx ON {schema}.em_alerts (collection_name, document_pk);
+CREATE INDEX IF NOT EXISTS em_alerts_category_idx    ON {schema}.em_alerts (category);
+
 CREATE TABLE IF NOT EXISTS {schema}.em_alert_events (
     id          BIGSERIAL PRIMARY KEY,
     alert_uid   TEXT NOT NULL REFERENCES {schema}.em_alerts(uid) ON DELETE CASCADE,
@@ -136,12 +166,52 @@ def _row_to_dict(row: Any) -> dict[str, Any]:
     return d
 
 
+_BACKFILL_SQL = """
+-- Resolve collection_name from the legacy TEXT ``collection`` label (only when a
+-- matching collection exists, so the FK stays valid).
+UPDATE {schema}.em_alerts a
+   SET collection_name = a.collection
+ WHERE a.collection_name IS NULL AND a.collection IS NOT NULL
+   AND EXISTS (SELECT 1 FROM {schema}.em_collections c WHERE c.name = a.collection);
+
+-- Resolve dataset_id (public external_id) from em_collections.
+UPDATE {schema}.em_alerts a
+   SET dataset_id = c.external_id
+  FROM {schema}.em_collections c
+ WHERE a.dataset_id IS NULL AND a.collection_name = c.name;
+
+-- Resolve document_pk + docset_id from em_files by (collection_name, filename),
+-- latest row wins.
+UPDATE {schema}.em_alerts a
+   SET document_pk = f.id, docset_id = f.docset_id
+  FROM (
+        SELECT DISTINCT ON (collection_name, filename)
+               id, docset_id, collection_name, filename
+          FROM {schema}.em_files
+         ORDER BY collection_name, filename, uploaded_at DESC, id DESC
+       ) f
+ WHERE a.document_pk IS NULL AND a.document IS NOT NULL
+   AND a.collection_name = f.collection_name AND a.document = f.filename;
+
+-- Legacy policy-origin rows carry category 'policy' (default is 'alert').
+UPDATE {schema}.em_alerts SET category = 'policy'
+ WHERE category = 'alert' AND type = 'policy';
+"""
+
+
 async def init_alerts_store() -> None:
     """Create alert tables/sequence/indexes in the shared ``em`` schema."""
     pool = base_store.get_pool()
     schema = f'"{base_store.get_schema()}"'
     async with pool.acquire() as conn:
         await conn.execute(_SCHEMA_SQL.format(schema=schema))
+        # One-time (idempotent) backfill of the new FK/category columns from the
+        # legacy TEXT fields + em_files matches. Guarded by IS NULL so it is a
+        # no-op once populated.
+        try:
+            await conn.execute(_BACKFILL_SQL.format(schema=schema))
+        except Exception as exc:  # noqa: BLE001 — backfill must not block startup
+            logger.warning("em_alerts backfill skipped: %s", exc)
     logger.info("alerts store ready (%s)", _ALERTS)
 
 
@@ -250,6 +320,40 @@ async def add_event(
     return d
 
 
+# ── Reference resolution (dataset/document FKs) ───────────────────────
+async def resolve_collection_ref(collection_name: str) -> str | None:
+    """Return the public ``external_id`` (dataset_id) for a collection name."""
+    if not collection_name:
+        return None
+    pool = base_store.get_pool()
+    schema = base_store.get_schema()
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            f'SELECT external_id FROM "{schema}".em_collections WHERE name = $1',
+            collection_name,
+        )
+    return row["external_id"] if row else None
+
+
+async def resolve_document_ref(
+    collection_name: str, filename: str
+) -> tuple[int | None, str | None]:
+    """Return ``(em_files.id, docset_id)`` for a (collection, filename), latest wins."""
+    if not collection_name or not filename:
+        return None, None
+    pool = base_store.get_pool()
+    schema = base_store.get_schema()
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            f'''SELECT id, docset_id FROM "{schema}".em_files
+                WHERE collection_name = $1 AND filename = $2
+                ORDER BY uploaded_at DESC, id DESC LIMIT 1''',
+            collection_name,
+            filename,
+        )
+    return (row["id"], row["docset_id"]) if row else (None, None)
+
+
 # ── Reads ─────────────────────────────────────────────────────────────
 async def get_alert(uid: str) -> dict[str, Any] | None:
     pool = base_store.get_pool()
@@ -265,6 +369,8 @@ async def list_alerts(
     status: str | None = None,
     source: str | None = None,
     collection: str | None = None,
+    category: str | None = None,
+    dataset_id: str | None = None,
     limit: int = 100,
     offset: int = 0,
 ) -> list[dict[str, Any]]:
@@ -278,7 +384,12 @@ async def list_alerts(
     if status:
         where.append(f"status = ${len(values) + 1}"); values.append(status)
     if collection:
-        where.append(f"collection = ${len(values) + 1}"); values.append(collection)
+        where.append(f"(collection = ${len(values) + 1} OR collection_name = ${len(values) + 1})")
+        values.append(collection)
+    if category:
+        where.append(f"category = ${len(values) + 1}"); values.append(category)
+    if dataset_id:
+        where.append(f"dataset_id = ${len(values) + 1}"); values.append(dataset_id)
     if source:
         where.append(f"source_agent ILIKE ${len(values) + 1}"); values.append(f"%{source}%")
     clause = (" WHERE " + " AND ".join(where)) if where else ""
@@ -317,6 +428,94 @@ async def list_by_correlation(
     async with pool.acquire() as conn:
         rows = await conn.fetch(sql, *values)
     return [_row_to_dict(r) for r in rows]
+
+
+async def aggregate_for_collection(
+    collection_name: str,
+    *,
+    dataset_id: str | None = None,
+    status: str | None = None,
+) -> dict[str, Any]:
+    """Collection-level rollup over the per-document alert rows.
+
+    Returns totals + breakdowns by category/type/severity/status/rule PLUS a
+    per-document list (drill-down). Matches alerts by the resolved
+    ``collection_name`` FK or the legacy TEXT ``collection`` label.
+    """
+    pool = base_store.get_pool()
+    where = "(collection_name = $1 OR collection = $1)"
+    values: list[Any] = [collection_name]
+    if dataset_id:
+        where += f" AND dataset_id = ${len(values) + 1}"
+        values.append(dataset_id)
+    if status:
+        where += f" AND status = ${len(values) + 1}"
+        values.append(status)
+
+    async with pool.acquire() as conn:
+        total = await conn.fetchval(
+            f"SELECT count(*) FROM {_ALERTS} WHERE {where}", *values
+        )
+        by_category = await conn.fetch(
+            f"SELECT category, count(*) AS c FROM {_ALERTS} WHERE {where} GROUP BY category",
+            *values,
+        )
+        by_type = await conn.fetch(
+            f"SELECT type, count(*) AS c FROM {_ALERTS} WHERE {where} GROUP BY type",
+            *values,
+        )
+        by_sev = await conn.fetch(
+            f"SELECT severity, count(*) AS c FROM {_ALERTS} WHERE {where} GROUP BY severity",
+            *values,
+        )
+        by_status = await conn.fetch(
+            f"SELECT status, count(*) AS c FROM {_ALERTS} WHERE {where} GROUP BY status",
+            *values,
+        )
+        by_rule = await conn.fetch(
+            f"SELECT detector_rule, count(*) AS c FROM {_ALERTS} WHERE {where} "
+            f"GROUP BY detector_rule",
+            *values,
+        )
+        per_doc = await conn.fetch(
+            f"""
+            SELECT
+                COALESCE(document, '(collection-level)') AS document,
+                document_pk,
+                docset_id,
+                count(*) AS total,
+                count(*) FILTER (WHERE status = 'open') AS open,
+                max(severity) AS worst_severity,
+                array_agg(DISTINCT category) AS categories
+            FROM {_ALERTS}
+            WHERE {where}
+            GROUP BY document, document_pk, docset_id
+            ORDER BY total DESC
+            """,
+            *values,
+        )
+    return {
+        "collection_name": collection_name,
+        "dataset_id": dataset_id,
+        "total": int(total or 0),
+        "by_category": {r["category"]: int(r["c"]) for r in by_category},
+        "by_type": {r["type"]: int(r["c"]) for r in by_type},
+        "by_severity": {r["severity"]: int(r["c"]) for r in by_sev},
+        "by_status": {r["status"]: int(r["c"]) for r in by_status},
+        "by_rule": {r["detector_rule"]: int(r["c"]) for r in by_rule if r["detector_rule"]},
+        "documents": [
+            {
+                "document": r["document"],
+                "document_pk": r["document_pk"],
+                "docset_id": r["docset_id"],
+                "total": int(r["total"]),
+                "open": int(r["open"]),
+                "worst_severity": r["worst_severity"],
+                "categories": [c for c in (r["categories"] or []) if c],
+            }
+            for r in per_doc
+        ],
+    }
 
 
 async def count_open_blocking_alerts_for_collection(collection: str) -> int:

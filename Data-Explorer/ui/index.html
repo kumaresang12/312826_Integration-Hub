@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Data Explorer — EM · Policy · Cognee</title>
+  <style>
+    :root {
+      --bg:#0f172a; --surface:#1e293b; --surface2:#18233b; --border:#334155;
+      --text:#e2e8f0; --muted:#94a3b8; --accent:#38bdf8; --purple:#a78bfa;
+      --em:#38bdf8; --policy:#a78bfa; --public:#34d399; --warn:#fbbf24; --danger:#f87171;
+    }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:system-ui,sans-serif; background:var(--bg); color:var(--text); }
+    header { padding:14px 20px; border-bottom:1px solid var(--border); display:flex; align-items:center; gap:16px; flex-wrap:wrap; }
+    header h1 { font-size:1.15rem; margin:0; }
+    header .sub { color:var(--muted); font-size:12px; }
+    .layout { display:flex; height:calc(100vh - 56px); }
+    aside { width:300px; min-width:260px; border-right:1px solid var(--border); overflow:auto; background:var(--surface); }
+    main { flex:1; overflow:auto; padding:18px 22px; }
+    .schema-group { padding:8px 0; }
+    .schema-head { display:flex; align-items:center; gap:8px; padding:8px 14px; font-size:11px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); }
+    .dot { width:9px; height:9px; border-radius:50%; display:inline-block; }
+    .dot.em{background:var(--em);} .dot.policy{background:var(--policy);} .dot.public{background:var(--public);}
+    .tbl-item { display:flex; justify-content:space-between; align-items:center; padding:7px 14px 7px 30px; cursor:pointer; font-size:13px; border-left:3px solid transparent; }
+    .tbl-item:hover { background:rgba(56,189,248,.08); }
+    .tbl-item.active { background:rgba(56,189,248,.14); border-left-color:var(--accent); font-weight:600; }
+    .tbl-item .rows { color:var(--muted); font-size:11px; }
+    .tbl-item .kind { color:var(--muted); font-size:10px; font-style:italic; }
+    .tabs { display:flex; gap:6px; margin-bottom:14px; flex-wrap:wrap; }
+    .tab { padding:7px 14px; border:1px solid var(--border); border-radius:6px; background:var(--surface); cursor:pointer; font-size:13px; color:var(--text); }
+    .tab.active { background:var(--accent); color:#0b1220; border-color:var(--accent); font-weight:600; }
+    .title-row { display:flex; align-items:baseline; gap:12px; margin-bottom:12px; flex-wrap:wrap; }
+    .title-row h2 { margin:0; font-size:1.05rem; }
+    .title-row .path { color:var(--muted); font-size:12px; font-family:ui-monospace,monospace; }
+    table.data { border-collapse:collapse; width:auto; min-width:100%; font-size:12.5px; }
+    table.data th, table.data td { border:1px solid var(--border); padding:6px 10px; text-align:left; vertical-align:top; min-width:120px; max-width:340px; word-break:break-word; }
+    table.data td > .cell { max-height:150px; overflow:auto; white-space:pre-wrap; display:block; }
+    table.data th { background:var(--surface2); color:var(--muted); position:sticky; top:0; z-index:1; font-size:11px; text-transform:uppercase; letter-spacing:.04em; white-space:nowrap; }
+    .grid-scroll { overflow:auto; max-height:calc(100vh - 230px); border:1px solid var(--border); border-radius:8px; }
+    table.data tr:hover td { background:rgba(56,189,248,.05); }
+    .pill { display:inline-block; padding:2px 8px; border-radius:999px; font-size:10px; font-weight:700; letter-spacing:.03em; }
+    .pill.pk { background:rgba(251,191,36,.18); color:var(--warn); }
+    .pill.fk { background:rgba(56,189,248,.16); color:var(--accent); }
+    .pill.nn { background:rgba(148,163,184,.16); color:var(--muted); }
+    .toolbar { display:flex; gap:10px; align-items:center; margin:10px 0; flex-wrap:wrap; }
+    button, select { padding:6px 12px; border-radius:6px; border:1px solid var(--border); background:var(--surface); color:var(--text); cursor:pointer; font-size:13px; }
+    button.primary { background:var(--accent); color:#0b1220; border-color:var(--accent); font-weight:600; }
+    button:disabled { opacity:.4; cursor:not-allowed; }
+    .muted { color:var(--muted); }
+    .diagram { background:var(--surface); border:1px solid var(--border); border-radius:10px; padding:16px; overflow:auto; }
+    .diagram svg { max-width:100%; height:auto; }
+    .steps { margin:14px 0; padding-left:18px; font-size:13px; line-height:1.55; }
+    .legend { display:flex; gap:16px; flex-wrap:wrap; margin:6px 0 14px; font-size:12px; color:var(--muted); }
+    .legend span { display:inline-flex; align-items:center; gap:6px; }
+    .empty { color:var(--muted); padding:24px; text-align:center; }
+    pre.fallback { background:#0b1220; border:1px solid var(--border); border-radius:8px; padding:12px; font-size:11px; overflow:auto; }
+    .err { color:var(--danger); }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Data Explorer</h1>
+    <span class="sub">read-only · EM · Policy · Cognee — tables, keys &amp; dataflows</span>
+    <span style="flex:1"></span>
+    <button id="btn-er">ER Diagram</button>
+    <button id="btn-flow">Dataflow</button>
+    <button id="btn-refresh">Reload schemas</button>
+  </header>
+  <div class="layout">
+    <aside id="sidebar"><div class="empty">Loading…</div></aside>
+    <main id="main"><div class="empty">Select a table on the left, or open the <b>ER Diagram</b> / <b>Dataflow</b>.</div></main>
+  </div>
+
+  <script type="module">
+    import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.esm.min.mjs";
+    mermaid.initialize({ startOnLoad:false, theme:"dark", securityLevel:"loose", er:{ useMaxWidth:true }, flowchart:{ useMaxWidth:true } });
+
+    const API = window.location.origin;
+    const state = { schema:null, table:null, tab:"data", limit:50, offset:0 };
+
+    async function api(path) {
+      const r = await fetch(API + path, { cache:"no-store" });
+      const text = await r.text();
+      if (!r.ok) throw new Error(text || r.statusText);
+      return JSON.parse(text);
+    }
+    const el = (id) => document.getElementById(id);
+    const esc = (s) => String(s ?? "").replace(/[&<>"]/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;" }[c]));
+    const sani = (s) => String(s).replace(/[^A-Za-z0-9_]/g, "_");
+
+    async function loadSidebar() {
+      const bar = el("sidebar");
+      bar.innerHTML = "<div class='empty'>Loading…</div>";
+      try {
+        const schemas = await api("/api/schemas");
+        const parts = [];
+        for (const s of schemas) {
+          const tables = await api("/api/tables/" + encodeURIComponent(s.schema));
+          const cls = ["em","policy","public"].includes(s.schema) ? s.schema : "public";
+          parts.push(`<div class="schema-group">
+            <div class="schema-head"><span class="dot ${cls}"></span>${esc(s.schema)} <span class="muted">· ${tables.length} tables</span></div>
+            ${tables.map(t => `<div class="tbl-item" data-schema="${esc(s.schema)}" data-table="${esc(t.name)}">
+                <span>${esc(t.name)} <span class="kind">${t.kind !== "table" ? t.kind : ""}</span></span>
+                <span class="rows">~${t.est_rows.toLocaleString()}</span>
+              </div>`).join("")}
+          </div>`);
+        }
+        bar.innerHTML = parts.join("") || "<div class='empty'>No schemas exposed</div>";
+        bar.querySelectorAll(".tbl-item").forEach(node => {
+          node.onclick = () => openTable(node.dataset.schema, node.dataset.table);
+        });
+      } catch (e) {
+        bar.innerHTML = `<div class='empty err'>${esc(e.message)}</div>`;
+      }
+    }
+
+    function markActive() {
+      document.querySelectorAll(".tbl-item").forEach(n => {
+        n.classList.toggle("active", n.dataset.schema === state.schema && n.dataset.table === state.table);
+      });
+    }
+
+    async function openTable(schema, table) {
+      state.schema = schema; state.table = table; state.offset = 0;
+      if (state.tab === "er" || state.tab === "flow") state.tab = "data";
+      markActive();
+      renderTable();
+    }
+
+    function tabsBar() {
+      const t = (id, label) => `<div class="tab ${state.tab === id ? "active" : ""}" data-tab="${id}">${label}</div>`;
+      return `<div class="tabs">${t("data","Data")}${t("keys","Columns &amp; Keys")}</div>`;
+    }
+
+    async function renderTable() {
+      const main = el("main");
+      if (!state.table) return;
+      main.innerHTML = `<div class="title-row"><h2>${esc(state.table)}</h2><span class="path">${esc(state.schema)}.${esc(state.table)}</span></div>${tabsBar()}<div id="panel"><div class="empty">Loading…</div></div>`;
+      main.querySelectorAll(".tab").forEach(tb => tb.onclick = () => { state.tab = tb.dataset.tab; renderTable(); });
+      const panel = el("panel");
+      try {
+        if (state.tab === "keys") {
+          const cols = await api(`/api/tables/${enc(state.schema)}/${enc(state.table)}/columns`);
+          panel.innerHTML = renderColumns(cols);
+        } else {
+          const data = await api(`/api/tables/${enc(state.schema)}/${enc(state.table)}/rows?limit=${state.limit}&offset=${state.offset}`);
+          panel.innerHTML = renderRows(data);
+          wireRowControls(data);
+        }
+      } catch (e) {
+        panel.innerHTML = `<div class="empty err">${esc(e.message)}</div>`;
+      }
+    }
+    const enc = (s) => encodeURIComponent(s);
+
+    function renderColumns(cols) {
+      if (!cols.length) return "<div class='empty'>No columns</div>";
+      return `<table class="data"><thead><tr>
+          <th>#</th><th>Column</th><th>Type</th><th>Keys</th><th>Nullable</th><th>Default</th></tr></thead>
+        <tbody>${cols.map(c => `<tr>
+          <td>${c.ordinal}</td>
+          <td><b>${esc(c.name)}</b></td>
+          <td class="muted">${esc(c.data_type)}</td>
+          <td>${c.is_pk ? '<span class="pill pk">PK</span> ' : ""}${c.fk ? `<span class="pill fk">FK → ${esc(c.fk.ref_schema)}.${esc(c.fk.ref_table)}.${esc(c.fk.ref_col)}</span>` : ""}</td>
+          <td>${c.not_null ? '<span class="pill nn">NOT NULL</span>' : '<span class="muted">null</span>'}</td>
+          <td class="muted">${esc(c.default ?? "")}</td>
+        </tr>`).join("")}</tbody></table>`;
+    }
+
+    function renderRows(data) {
+      const ctrl = `<div class="toolbar">
+        <button id="prev" ${data.offset === 0 ? "disabled" : ""}>◀ Prev</button>
+        <span class="muted">rows ${data.offset + 1}–${data.offset + data.returned}</span>
+        <button id="next" ${data.returned < data.limit ? "disabled" : ""}>Next ▶</button>
+        <span style="flex:1"></span>
+        <label class="muted">Page size
+          <select id="limit">${[25,50,100,200,500].map(n => `<option value="${n}" ${n === data.limit ? "selected" : ""}>${n}</option>`).join("")}</select>
+        </label>
+      </div>`;
+      if (!data.rows.length) return ctrl + "<div class='empty'>No rows</div>";
+      const head = data.columns.map(c => `<th>${esc(c)}</th>`).join("");
+      const body = data.rows.map(r => `<tr>${data.columns.map(c => {
+        let v = r[c];
+        if (v !== null && typeof v === "object") v = JSON.stringify(v, null, 2);
+        return `<td>${v === null ? '<span class="muted">null</span>' : `<span class="cell">${esc(v)}</span>`}</td>`;
+      }).join("")}</tr>`).join("");
+      return ctrl + `<div class="grid-scroll"><table class="data"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+    }
+
+    function wireRowControls(data) {
+      const prev = el("prev"), next = el("next"), lim = el("limit");
+      if (prev) prev.onclick = () => { state.offset = Math.max(0, state.offset - state.limit); renderTable(); };
+      if (next) next.onclick = () => { state.offset += state.limit; renderTable(); };
+      if (lim) lim.onchange = () => { state.limit = parseInt(lim.value, 10); state.offset = 0; renderTable(); };
+    }
+
+    // ── ER diagram (auto from live FKs) ──────────────────────────────────
+    function buildErMermaid(rel) {
+      const entities = new Map(); // key -> {id, attrs:Map(col->{pk,fk})}
+      const ensure = (schema, table) => {
+        const key = schema + "." + table;
+        if (!entities.has(key)) entities.set(key, { id: sani(schema + "_" + table), attrs: new Map() });
+        return entities.get(key);
+      };
+      (rel.nodes || []).forEach(n => {
+        const e = ensure(n.schema, n.table);
+        (n.pk || []).forEach(c => e.attrs.set(c, { pk:true, fk:false }));
+      });
+      (rel.edges || []).forEach(edge => {
+        const e = ensure(edge.source.schema, edge.source.table);
+        const meta = e.attrs.get(edge.source.column) || { pk:false, fk:false };
+        meta.fk = true; e.attrs.set(edge.source.column, meta);
+        ensure(edge.target.schema, edge.target.table);
+      });
+      const lines = ["erDiagram"];
+      for (const [key, e] of entities) {
+        if (e.attrs.size === 0) continue; // relationship-only entities auto-declared below
+        lines.push(`  ${e.id} {`);
+        for (const [col, meta] of e.attrs) {
+          const tag = meta.pk ? "PK" : (meta.fk ? "FK" : "");
+          lines.push(`    col ${sani(col)} ${tag}`.trimEnd());
+        }
+        lines.push("  }");
+      }
+      (rel.edges || []).forEach(edge => {
+        const t = sani(edge.target.schema + "_" + edge.target.table);
+        const s = sani(edge.source.schema + "_" + edge.source.table);
+        lines.push(`  ${t} ||--o{ ${s} : "${edge.source.column}"`);
+      });
+      return { def: lines.join("\n"), count: (rel.edges || []).length };
+    }
+
+    async function renderER() {
+      state.tab = "er"; state.table = null; markActive();
+      const main = el("main");
+      main.innerHTML = `<div class="title-row"><h2>Entity-Relationship Diagram</h2><span class="path">auto-generated from live foreign keys</span></div>
+        <div class="legend"><span><span class="dot em"></span>em</span><span><span class="dot policy"></span>policy</span><span><span class="dot public"></span>public</span> · PK = primary key · FK = foreign key</div>
+        <div id="er" class="diagram"><div class="empty">Rendering…</div></div>`;
+      try {
+        const rel = await api("/api/relationships");
+        const { def, count } = buildErMermaid(rel);
+        if (!count) { el("er").innerHTML = "<div class='empty'>No foreign-key relationships found in the exposed schemas.</div>"; return; }
+        await drawMermaid("er", def);
+        const note = document.createElement("div");
+        note.className = "muted"; note.style.marginTop = "10px";
+        note.textContent = `${count} foreign-key relationship(s). Note: em_alerts.definition_id → policy.policy_templates is a soft (cross-schema) link, shown in the Dataflow view.`;
+        el("er").after(note);
+      } catch (e) {
+        el("er").innerHTML = `<div class="empty err">${esc(e.message)}</div>`;
+      }
+    }
+
+    // ── Curated dataflow ─────────────────────────────────────────────────
+    async function renderFlow() {
+      state.tab = "flow"; state.table = null; markActive();
+      const main = el("main");
+      try {
+        const flow = await api("/api/dataflow");
+        main.innerHTML = `<div class="title-row"><h2>${esc(flow.title)}</h2></div>
+          <div class="legend">${flow.legend.map(l => `<span><span class="dot ${l.key}"></span>${esc(l.label)}</span>`).join("")}</div>
+          <div id="flow" class="diagram"><div class="empty">Rendering…</div></div>
+          <ol class="steps">${flow.steps.map(s => `<li>${esc(s)}</li>`).join("")}</ol>`;
+        await drawMermaid("flow", flow.mermaid);
+      } catch (e) {
+        main.innerHTML = `<div class="empty err">${esc(e.message)}</div>`;
+      }
+    }
+
+    async function drawMermaid(containerId, def) {
+      const box = el(containerId);
+      try {
+        const { svg } = await mermaid.render(containerId + "_svg", def);
+        box.innerHTML = svg;
+      } catch (e) {
+        box.innerHTML = `<div class="muted">Diagram engine unavailable — showing source:</div><pre class="fallback">${esc(def)}</pre>`;
+      }
+    }
+
+    el("btn-er").onclick = () => renderER();
+    el("btn-flow").onclick = () => renderFlow();
+    el("btn-refresh").onclick = () => loadSidebar();
+
+    loadSidebar();
+  </script>
+</body>
+</html>

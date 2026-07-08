@@ -261,12 +261,21 @@ def build_alert(
     scanner_name: str,
     scope: str = "cognify",
     document: str | None = None,
+    category: str = "policy",
+    definition_id: str | None = None,
+    blocking: bool = False,
 ) -> AlertCreate:
     """Render aggregated PII findings as an :class:`AlertCreate`.
 
     ``scope`` selects the phase-specific wording / fingerprint:
     ``"cognify"`` (graph text, collection-level) or ``"upload"`` (raw file,
     per-document). This is the ONE place a PII alert is shaped.
+
+    ``category`` is the alert origin ('policy' | 'alert'); ``definition_id`` is
+    the CPE ``policy_id`` that fired (persisted for traceability + aggregation).
+
+    ``blocking`` (policy Action=Block) tags the alert ``"blocking"`` so the
+    cognify gate holds ingestion until it is approved/resolved.
     """
     total = sum(a.count for a in agg.values())
     n_types = len(agg)
@@ -290,6 +299,8 @@ def build_alert(
     common = dict(
         type=AlertType.pii_flag,
         severity=severity,
+        category=category,
+        definition_id=definition_id,
         source_agent=(
             f"EM ingest guard ({scanner_name})" if scope == "upload"
             else f"EM PII scanner ({scanner_name})"
@@ -303,14 +314,19 @@ def build_alert(
         contributing_factors=contributing_factors,
         evidence=evidence,
         key_signals=key_signals,
-        tags=["PII"] + (["upload"] if scope == "upload" else []),
+        tags=["PII"]
+        + (["upload"] if scope == "upload" else [])
+        + (["blocking"] if blocking else []),
     )
 
     if scope == "upload":
         return AlertCreate(
             **common,
             title=f"{total} possible PII match(es) in uploaded '{document}'",
-            fingerprint=f"pii:upload:{collection}:{document}",
+            # Fingerprint is per-definition so two PII policies (e.g. a
+            # policy-category and an alert-category rule) on the same document
+            # produce distinct alerts instead of deduping into one.
+            fingerprint=f"pii:upload:{collection}:{document}:{definition_id or 'na'}",
             document=document,
             ai_summary=(
                 f"The {scanner_name} scanner found {total} possible sensitive value(s) "
@@ -343,7 +359,7 @@ def build_alert(
     return AlertCreate(
         **common,
         title=f"{total} possible PII match(es) across {n_types} type(s) in '{collection}'",
-        fingerprint=f"pii:{collection}",
+        fingerprint=f"pii:{collection}:{definition_id or 'na'}",
         ai_summary=(
             f"The {scanner_name} PII scanner found {total} possible sensitive value(s) "
             f"({summary_types}) in the graph text of '{collection}'. Sensitive data extracted "

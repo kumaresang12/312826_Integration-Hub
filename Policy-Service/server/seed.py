@@ -28,6 +28,9 @@ def _tpl(
     signal_class: str = "raw",
     policy_type: str = "Security",
     enabled: bool = True,
+    category: str = "policy",
+    approval_status: str = "approved",
+    approved_by: str | None = None,
 ) -> PolicyCreateRequest:
     act = action  # type: ignore[assignment]
     return PolicyCreateRequest(
@@ -45,6 +48,11 @@ def _tpl(
         policy_type=policy_type,
         action=act,  # type: ignore[arg-type]
         lifecycle=lifecycle,  # type: ignore[arg-type]
+        category=category,  # type: ignore[arg-type]
+        approval_status=approval_status,  # type: ignore[arg-type]
+        # An approver is required for an alert-category def to stay 'approved'
+        # (the PolicyCreateRequest validator flips approved->pending otherwise).
+        approved_by=approved_by,
     )
 
 
@@ -162,6 +170,49 @@ def _tenant_templates(tenant_id: str) -> list[PolicyCreateRequest]:
             enabled=False,
             signal_class="raw",
             policy_type="Data Governance",
+        ),
+        # ── Alert-category definitions (systematic static rules) ──────────
+        # Seeded pre-approved so alerts fire at the document level right after a
+        # clean reset — no manual approval step. (The approval workflow still
+        # exists for alert defs created via UI/API, which start 'pending'.)
+        _tpl(
+            policy_id="alert_ingestion_stale",
+            tenant_id=tenant_id,
+            stage="ingestion",
+            name="Stale document alert",
+            description="Raise an alert when documents exceed the freshness SLA",
+            severity="high",
+            action="alert",
+            lifecycle="active",
+            rule_type="stale_content",
+            parameters={"stale_days": 90},
+            signal_class="metadata",
+            policy_type="Operational",
+            category="alert",
+            approval_status="approved",
+            approved_by="seed-default",
+        ),
+        _tpl(
+            policy_id="alert_upload_pii_exposure",
+            tenant_id=tenant_id,
+            stage="upload",
+            name="PII exposure alert",
+            description="Block ingestion when PII entities are detected in uploaded documents until reviewed/approved",
+            severity="high",
+            # Block Action → the raised alert is tagged "blocking" and holds the
+            # cognify gate until it is approved/resolved in the Alerts UI.
+            action="block",
+            lifecycle="active",
+            rule_type="pii_scan",
+            parameters={"entities": list(_PII_ENTITIES), "min_hits": 1},
+            signal_class="raw",
+            policy_type="Data Governance",
+            category="alert",
+            # Pre-approved sample so alert-category alerts fire out-of-the-box
+            # after a reset. Real alert defs created via UI/API still start
+            # 'pending' (see PolicyCreateRequest validator).
+            approval_status="approved",
+            approved_by="seed-default",
         ),
     ]
 

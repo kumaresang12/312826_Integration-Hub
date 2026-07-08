@@ -252,13 +252,18 @@ def build_alert(
     engine_name: str,
     scope: str = "cognify",
     blocking: bool = False,
+    category: str = "policy",
+    definition_id: str | None = None,
 ) -> AlertCreate:
     """Render violations of ONE rule as an :class:`AlertCreate`.
 
     ``scope`` selects the phase-specific wording / fingerprint:
-    ``"cognify"`` (graph documents, collection-level, one alert per rule) or
-    ``"upload"`` (one file at the ingest boundary, can be blocking). This is the
-    ONE place a policy alert is shaped.
+    ``"cognify"`` (graph documents — now one alert PER DOCUMENT so the row can be
+    aggregated to collection level) or ``"upload"`` (one file at the ingest
+    boundary, can be blocking). This is the ONE place a policy alert is shaped.
+
+    ``category`` is the alert origin ('policy' | 'alert'); ``definition_id`` is
+    the CPE ``policy_id`` that fired (persisted for traceability + aggregation).
     """
     severity = Severity(worst_severity([v.severity for v in violations]))
     distinct_docs = sorted({v.document for v in violations if v.document})
@@ -273,6 +278,8 @@ def build_alert(
         sub_type=label,
         correlation_id=collection_correlation(collection),
         collection=collection,
+        category=category,
+        definition_id=definition_id,
         rca_signals_count=len(violations),
         contributing_factors=[
             ContributingFactor(label=f"Policy '{label}' not enforced at ingest", category="Policy", weight=70.0),
@@ -289,7 +296,9 @@ def build_alert(
             **common,
             title=f"'{doc}' {verb}: policy '{label}'",
             source_agent=f"EM ingest guard ({engine_name})",
-            fingerprint=f"policy:upload:{collection}:{rule}:{doc}",
+            # Per-definition fingerprint: two policies sharing a rule_type must
+            # not collapse into one alert (e.g. policy vs alert category).
+            fingerprint=f"policy:upload:{collection}:{rule}:{doc}:{definition_id or 'na'}",
             document=doc,
             ai_summary=(
                 f"At upload to '{collection}', '{doc}' violated policy '{label}'. "
@@ -330,11 +339,14 @@ def build_alert(
     else:
         title = f"Policy '{label}' breached in '{collection}'"
         affected = "the collection"
+    # Document-scoped fingerprint so dedup is per document (collection view is
+    # derived by aggregation, not by a collapsed collection-level row).
+    doc_fp = f":{distinct_docs[0]}" if len(distinct_docs) == 1 else ""
     return AlertCreate(
         **common,
         title=title,
         source_agent=f"EM policy engine ({engine_name})",
-        fingerprint=f"policy:{collection}:{rule}",
+        fingerprint=f"policy:{collection}:{rule}{doc_fp}:{definition_id or 'na'}",
         document=distinct_docs[0] if len(distinct_docs) == 1 else None,
         ai_summary=(
             f"The {engine_name} policy engine flagged {len(violations)} '{label}' violation(s) "

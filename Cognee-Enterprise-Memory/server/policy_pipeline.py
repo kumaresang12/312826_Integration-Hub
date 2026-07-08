@@ -329,7 +329,13 @@ async def _persist_scan_alerts(
             pre = await adapters.ingestion_alert_drafts(collection_name, rec)
             drafts = []
             for pid in violated:
-                drafts.extend(pre.get(pid, []))
+                pid_drafts = pre.get(pid, [])
+                cat = (policy_meta.get(pid) or {}).get("category")
+                for dft in pid_drafts:
+                    dft.definition_id = pid
+                    if cat:
+                        dft.category = cat
+                drafts.extend(pid_drafts)
 
         for draft in _tag_scan(drafts, run_id):
             row = await alerts_service.create_alert(draft)
@@ -442,12 +448,11 @@ async def run_collection_scan(
             )
             await em_store.set_file_pipeline_status(collection_name, doc.filename, "raw_scanned")
 
-        if result.blocked:
-            result.message = ". ".join(messages)
-            result.scan_response = raw_resp
-            result.scan_run_id = run_id
-            await scan_store.finish_run(run_id, status="succeeded", summary={"blocked": True})
-            return result
+        # NOTE: a Block violation does NOT short-circuit the scan. Enforcement is
+        # centralized at the cognify gate (blocking-tagged alerts must be
+        # approved/resolved). Completing every required stage here avoids a
+        # deadlock where an unscanned ingestion stage would fail the gate on a
+        # "missing stage" error that a re-scan (still blocked) could never clear.
 
     # ── Phase 2: ingestion scan (requires vectors/graph) ──────────────
     if run_vector:

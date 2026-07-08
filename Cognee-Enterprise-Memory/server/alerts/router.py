@@ -40,12 +40,15 @@ async def list_alerts(
     status: str | None = Query(None, description="open|acknowledged|resolved|dismissed"),
     source: str | None = Query(None, description="substring match on source/agent"),
     collection: str | None = None,
+    category: str | None = Query(None, description="alert|policy (alert origin)"),
+    dataset_id: str | None = Query(None, description="EM-DS-NNNNNN public dataset id"),
     limit: int = Query(100, ge=1, le=1000),
     offset: int = Query(0, ge=0),
 ) -> list[AlertListItem]:
     rows = await store.list_alerts(
         type_=type, severity=severity, status=status, source=source,
-        collection=collection, limit=limit, offset=offset,
+        collection=collection, category=category, dataset_id=dataset_id,
+        limit=limit, offset=offset,
     )
     return [AlertListItem(**service.to_list_item(r)) for r in rows]
 

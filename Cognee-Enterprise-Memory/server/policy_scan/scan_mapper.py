@@ -35,6 +35,10 @@ def upload_scan_alerts(
             continue
         info = policy_meta.get(result.policy_id, {})
         rule_type = info.get("rule_type") or result.violations[0].rule
+        category = getattr(result, "category", None) or info.get("category") or "policy"
+        # Action=Block → tag alerts "blocking" so the cognify gate holds until
+        # they are approved/resolved. Same source of truth as the policy branch.
+        blocking = info.get("enforcement", {}).get("on_violation") == "block"
 
         if rule_type == "pii_scan":
             for v in result.violations:
@@ -57,6 +61,9 @@ def upload_scan_alerts(
                         scanner_name="common-policy-engine",
                         scope="upload",
                         document=doc,
+                        category=category,
+                        definition_id=result.policy_id,
+                        blocking=blocking,
                     )
                 )
             continue
@@ -64,13 +71,14 @@ def upload_scan_alerts(
         violations = _violations_for_result(result)
         label = info.get("name") or violations[0].label
         rule = violations[0].rule
-        blocking = info.get("enforcement", {}).get("on_violation") == "block"
         drafts.append(
             build_alert(
                 collection, rule, label, violations,
                 engine_name="common-policy-engine",
                 scope="upload",
                 blocking=blocking,
+                category=category,
+                definition_id=result.policy_id,
             )
         )
     return drafts

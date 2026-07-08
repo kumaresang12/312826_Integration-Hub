@@ -41,6 +41,14 @@ ALTER TABLE {schema}.policy_templates ADD COLUMN IF NOT EXISTS signal_class TEXT
 ALTER TABLE {schema}.policy_templates ADD COLUMN IF NOT EXISTS policy_type TEXT NOT NULL DEFAULT 'Security';
 ALTER TABLE {schema}.policy_templates ADD COLUMN IF NOT EXISTS action TEXT NOT NULL DEFAULT 'alert';
 ALTER TABLE {schema}.policy_templates ADD COLUMN IF NOT EXISTS lifecycle TEXT NOT NULL DEFAULT 'active';
+
+-- Unified definitions: policy vs alert category + approval lifecycle (alerts start pending).
+ALTER TABLE {schema}.policy_templates ADD COLUMN IF NOT EXISTS category TEXT NOT NULL DEFAULT 'policy';
+ALTER TABLE {schema}.policy_templates ADD COLUMN IF NOT EXISTS approval_status TEXT NOT NULL DEFAULT 'approved';
+ALTER TABLE {schema}.policy_templates ADD COLUMN IF NOT EXISTS approved_by TEXT;
+ALTER TABLE {schema}.policy_templates ADD COLUMN IF NOT EXISTS approved_at TIMESTAMPTZ;
+CREATE INDEX IF NOT EXISTS policy_templates_category_idx
+    ON {schema}.policy_templates (tenant_id, category) WHERE enabled = true;
 """
 
 
@@ -50,6 +58,17 @@ def _utc_iso(dt: datetime | None) -> str | None:
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
     return dt.astimezone(timezone.utc).isoformat(timespec="seconds")
+
+
+def _parse_iso(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    if isinstance(value, datetime):
+        return value
+    try:
+        return datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def _row_to_summary(row: asyncpg.Record) -> PolicyTemplateSummary:
@@ -75,6 +94,10 @@ def _row_to_summary(row: asyncpg.Record) -> PolicyTemplateSummary:
         policy_type=row.get("policy_type") or "Security",
         action=row.get("action") or "alert",
         lifecycle=row.get("lifecycle") or "active",
+        category=row.get("category") or "policy",
+        approval_status=row.get("approval_status") or "approved",
+        approved_by=row.get("approved_by"),
+        approved_at=_utc_iso(row.get("approved_at")),
     )
 
 
@@ -113,11 +136,13 @@ async def list_policies(
     tenant_id: str,
     stage: Optional[Stage] = None,
     admin: bool = False,
+    category: Optional[str] = None,
 ) -> list[PolicyTemplateSummary]:
     """Return templates for tenant plus platform defaults (*).
 
     Default (EM attach picker): all enabled templates (any lifecycle).
     Admin UI: ``admin=true`` returns disabled templates too.
+    ``category`` filters to 'policy' or 'alert' definitions when provided.
     Tenant-specific rows win over platform defaults when policy_id collides.
     """
     pool = _pool_required()
@@ -131,6 +156,9 @@ async def list_policies(
     if stage:
         sql += f" AND stage = ${len(params) + 1}"
         params.append(stage)
+    if category:
+        sql += f" AND category = ${len(params) + 1}"
+        params.append(category)
     sql += " ORDER BY tenant_id DESC, stage, policy_id"
     async with pool.acquire() as conn:
         rows = await conn.fetch(sql, *params)
@@ -203,8 +231,10 @@ async def upsert_policy(payload: PolicyCreateRequest) -> PolicyTemplateSummary:
             INSERT INTO {_TABLE} (
                 policy_id, tenant_id, stage, name, description, version,
                 severity_default, enforcement, rule_type, parameters, enabled,
-                signal_class, policy_type, action, lifecycle
-            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10::jsonb, $11, $12, $13, $14, $15)
+                signal_class, policy_type, action, lifecycle,
+                category, approval_status, approved_by, approved_at
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10::jsonb, $11, $12, $13, $14, $15,
+                      $16, $17, $18, $19)
             ON CONFLICT (policy_id, tenant_id) DO UPDATE SET
                 stage = EXCLUDED.stage,
                 name = EXCLUDED.name,
@@ -219,6 +249,10 @@ async def upsert_policy(payload: PolicyCreateRequest) -> PolicyTemplateSummary:
                 policy_type = EXCLUDED.policy_type,
                 action = EXCLUDED.action,
                 lifecycle = EXCLUDED.lifecycle,
+                category = EXCLUDED.category,
+                approval_status = EXCLUDED.approval_status,
+                approved_by = EXCLUDED.approved_by,
+                approved_at = EXCLUDED.approved_at,
                 updated_at = now()
             RETURNING *
             """,
@@ -237,6 +271,10 @@ async def upsert_policy(payload: PolicyCreateRequest) -> PolicyTemplateSummary:
             payload.policy_type,
             payload.action,
             payload.lifecycle,
+            payload.category,
+            payload.approval_status,
+            payload.approved_by,
+            _parse_iso(payload.approved_at),
         )
     return _row_to_summary(row)
 
@@ -261,7 +299,33 @@ async def patch_policy(
         data["enabled"] = patch.enabled
     if patch.parameters is not None:
         data["parameters"] = patch.parameters
+    if patch.category is not None:
+        data["category"] = patch.category
     # Tenant override row — never patch platform '*' in place
+    data["tenant_id"] = tenant_id
+    req = PolicyCreateRequest.model_validate(data)
+    return await upsert_policy(req)
+
+
+async def set_approval(
+    policy_id: str,
+    *,
+    tenant_id: str,
+    approval_status: str,
+    approved_by: str | None,
+) -> PolicyTemplateSummary | None:
+    """Approve/reject a definition (tenant override row, like patch)."""
+    existing = await get_policy_any(policy_id, tenant_id=tenant_id)
+    if not existing:
+        return None
+    data = existing.model_dump()
+    data["approval_status"] = approval_status
+    if approval_status in ("approved", "rejected"):
+        data["approved_by"] = approved_by
+        data["approved_at"] = _utc_iso(datetime.now(timezone.utc))
+    else:
+        data["approved_by"] = None
+        data["approved_at"] = None
     data["tenant_id"] = tenant_id
     req = PolicyCreateRequest.model_validate(data)
     return await upsert_policy(req)

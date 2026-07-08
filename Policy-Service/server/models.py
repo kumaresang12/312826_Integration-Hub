@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any, Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 Stage = Literal["upload", "ingestion", "retrieval", "generation"]
 PolicyStatus = Literal["passed", "violated", "error"]
@@ -13,6 +13,8 @@ SignalClass = Literal["raw", "vector", "graph", "metadata"]
 PolicyAction = Literal["block", "alert", "flag_redact", "flag_notify", "log"]
 TemplateLifecycle = Literal["active", "review"]
 SeverityLevel = Literal["critical", "high", "medium", "low"]
+PolicyCategory = Literal["policy", "alert"]
+ApprovalStatus = Literal["pending", "approved", "rejected"]
 
 
 class EnforcementConfig(BaseModel):
@@ -35,6 +37,10 @@ class PolicyTemplateSummary(BaseModel):
     policy_type: str = "Security"
     action: PolicyAction = "alert"
     lifecycle: TemplateLifecycle = "active"
+    category: PolicyCategory = "policy"
+    approval_status: ApprovalStatus = "approved"
+    approved_by: Optional[str] = None
+    approved_at: Optional[str] = None
 
 
 class PolicyListResponse(BaseModel):
@@ -60,6 +66,23 @@ class PolicyCreateRequest(BaseModel):
     policy_type: str = "Security"
     action: PolicyAction = "alert"
     lifecycle: TemplateLifecycle = "active"
+    category: PolicyCategory = "policy"
+    approval_status: ApprovalStatus = "approved"
+    approved_by: Optional[str] = None
+    approved_at: Optional[str] = None
+
+    @model_validator(mode="after")
+    def _alerts_open_by_default(self) -> "PolicyCreateRequest":
+        # Alert-category definitions are systematic static rules that require an
+        # approval step; a freshly created alert (no approver recorded) is pending.
+        if (
+            self.category == "alert"
+            and self.approval_status == "approved"
+            and not self.approved_by
+            and not self.approved_at
+        ):
+            self.approval_status = "pending"
+        return self
 
 
 class PolicyPatchRequest(BaseModel):
@@ -69,6 +92,13 @@ class PolicyPatchRequest(BaseModel):
     lifecycle: TemplateLifecycle | None = None
     enabled: bool | None = None
     parameters: dict[str, Any] | None = None
+    category: PolicyCategory | None = None
+
+
+class PolicyApprovalRequest(BaseModel):
+    """Approve/reject an alert-category definition."""
+    approved_by: Optional[str] = None
+    note: Optional[str] = None
 
 
 class ResourceRef(BaseModel):
@@ -104,6 +134,7 @@ class PolicyViolationOut(BaseModel):
     severity: str
     detail: str
     document: Optional[str] = None
+    category: PolicyCategory = "policy"
     evidence: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -112,6 +143,7 @@ class PolicyResultOut(BaseModel):
     status: PolicyStatus
     action: EnforcementAction
     policy_action: PolicyAction = "alert"
+    category: PolicyCategory = "policy"
     violations: list[PolicyViolationOut] = Field(default_factory=list)
 
 

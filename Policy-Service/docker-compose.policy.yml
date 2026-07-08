@@ -1,10 +1,13 @@
-# Policy Service local compose — shares cognee Postgres (policy schema).
+# Policy Service OPTIONAL container compose — shares cognee Postgres (policy schema).
 #
-# Start (after cognee-postgres is up):
-#   podman-compose -f docker-compose.policy.yml up -d
-#
-# Or run directly:
+# WARNING: Only use this for a pure-container deployment. Do NOT run it when you
+# are developing CPE on the host, because it binds host port 8096 and will shadow
+# your host `python start_server.py`, serving whatever code the container loaded
+# (often stale). For local dev, run CPE on the host instead:
 #   cd Policy-Service && python start_server.py
+#
+# If you insist on the container (host CPE stopped first):
+#   podman-compose -f docker-compose.policy.yml up -d
 
 services:
   policy-engine:

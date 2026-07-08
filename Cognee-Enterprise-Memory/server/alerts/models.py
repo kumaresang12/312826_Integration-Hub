@@ -151,10 +151,20 @@ class AlertCreate(BaseModel):
     environment: Optional[str] = None
     region: Optional[str] = None
     tenant: Optional[str] = None
-    # Affected asset
+    # Origin category: 'alert' (systematic static rule) or 'policy' (policy violation).
+    category: str = "alert"
+    # Affected asset (TEXT labels kept for display/back-compat).
     collection: Optional[str] = None
     document: Optional[str] = None
     chunks: Optional[int] = None
+    # Resolved dataset/document relationships (FKs). When omitted, the service
+    # resolves them from em_collections/em_files using collection + document.
+    collection_name: Optional[str] = None
+    dataset_id: Optional[str] = None
+    document_pk: Optional[int] = None
+    docset_id: Optional[str] = None
+    # CPE policy_id that produced this alert (for policy-origin alerts).
+    definition_id: Optional[str] = None
     # AI summary / blast radius
     ai_summary: Optional[str] = None
     customer_facing: bool = False
@@ -195,6 +205,9 @@ class AlertListItem(BaseModel):
     status: str
     source_agent: Optional[str] = None
     collection: Optional[str] = None
+    category: str = "alert"
+    collection_name: Optional[str] = None
+    dataset_id: Optional[str] = None
     detected_at: Optional[str] = None
     occurrences: int = 1
 
@@ -252,6 +265,9 @@ class AlertDetail(AlertListItem):
     region: Optional[str] = None
     tenant: Optional[str] = None
     document: Optional[str] = None
+    document_pk: Optional[int] = None
+    docset_id: Optional[str] = None
+    definition_id: Optional[str] = None
     chunks: Optional[int] = None
     ai_summary: Optional[str] = None
     customer_facing: bool = False

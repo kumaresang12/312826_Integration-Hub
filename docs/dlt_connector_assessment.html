@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>dlt Multi-Source Connector into Cognee (via EM) — Assessment</title>
+<style>
+  :root{
+    --ink:#1a1f2b; --muted:#5b6473; --line:#d9dee7; --bg:#ffffff;
+    --brand:#1f4e79; --brand2:#2e6da4;
+    --good:#1b7f4b; --goodbg:#e7f6ee;
+    --warn:#8a6d1a; --warnbg:#fbf3d9;
+    --bad:#a3282b; --badbg:#fbe7e7;
+    --info:#1f4e79; --infobg:#e8f0f8;
+  }
+  *{box-sizing:border-box;}
+  html{-webkit-print-color-adjust:exact; print-color-adjust:exact;}
+  body{
+    font-family:"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    color:var(--ink); background:var(--bg); margin:0;
+    font-size:12.5px; line-height:1.5;
+  }
+  .page{max-width:960px; margin:0 auto; padding:32px 40px 56px;}
+  h1{font-size:26px; color:var(--brand); margin:0 0 4px;}
+  h2{font-size:17px; color:var(--brand); margin:30px 0 8px; padding-bottom:5px; border-bottom:2px solid var(--brand);}
+  h3{font-size:14px; color:var(--brand2); margin:18px 0 6px;}
+  .sub{color:var(--muted); font-size:12px; margin:0 0 2px;}
+  p{margin:7px 0;}
+  ul{margin:6px 0 6px 0; padding-left:20px;}
+  li{margin:3px 0;}
+  code{background:#f2f4f8; padding:1px 5px; border-radius:4px; font-size:11.5px; color:#2a3342;}
+  pre{background:#f2f4f8; padding:10px 12px; border-radius:6px; font-size:11px; overflow:auto; border:1px solid var(--line);}
+  pre code{background:none; padding:0;}
+  table{border-collapse:collapse; width:100%; margin:10px 0; font-size:11px;}
+  th,td{border:1px solid var(--line); padding:6px 8px; vertical-align:top; text-align:left;}
+  th{background:var(--brand); color:#fff; font-weight:600;}
+  tbody tr:nth-child(even){background:#f6f8fb;}
+  .tag{display:inline-block; padding:1px 7px; border-radius:20px; font-size:10px; font-weight:700; white-space:nowrap;}
+  .t-done{background:var(--goodbg); color:var(--good); border:1px solid #b8e2c9;}
+  .t-part{background:var(--warnbg); color:var(--warn); border:1px solid #ecd89a;}
+  .t-todo{background:var(--badbg); color:var(--bad); border:1px solid #eeb9b9;}
+  .t-app{background:#eef4fb; color:var(--brand); border:1px solid #c5d8ee;}
+  .t-infra{background:#f0ecf9; color:#5b3ea8; border:1px solid #d4c7ee;}
+  .callout{border-left:4px solid var(--brand); background:var(--infobg); padding:10px 14px; margin:12px 0; border-radius:0 6px 6px 0;}
+  .callout.good{border-color:var(--good); background:var(--goodbg);}
+  .callout.warn{border-color:var(--warn); background:var(--warnbg);}
+  .callout.bad{border-color:var(--bad); background:var(--badbg);}
+  .verdict{font-size:13px;}
+  .cols{display:flex; gap:18px;}
+  .cols>div{flex:1; border:1px solid var(--line); border-radius:8px; padding:10px 14px;}
+  .cols h3{margin-top:2px;}
+  .meta{display:flex; gap:24px; flex-wrap:wrap; color:var(--muted); font-size:11px; margin:8px 0 0;}
+  .flow{display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin:12px 0; font-size:11px;}
+  .flow .box{border:1px solid var(--line); background:#f6f8fb; border-radius:6px; padding:6px 9px;}
+  .flow .arw{color:var(--brand2); font-weight:700;}
+  .legend{font-size:10.5px; color:var(--muted); margin:6px 0 0;}
+  .foot{margin-top:34px; padding-top:10px; border-top:1px solid var(--line); color:var(--muted); font-size:10.5px;}
+  @media print{
+    .page{max-width:none; padding:0 14mm;}
+    h2{break-after:avoid;} table{break-inside:auto;} tr{break-inside:avoid;}
+    .no-print{display:none;}
+    .pb{break-before:page;}
+  }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <p class="sub">Integration Hub · Cognee Enterprise Memory (EM) + Common Policy Engine (CPE)</p>
+  <h1>dlt Multi-Source Connector into Cognee (via EM) — Assessment</h1>
+  <p class="sub">Can <a href="https://dlthub.com/product/dlt">dltHub's dlt</a> build connectors from many sources (Confluence, SharePoint, generic APIs, etc.) that feed cognee's knowledge graph through EM's governed draft → policy-scan pipeline?</p>
+  <div class="meta">
+    <span><strong>Scope:</strong> Assessment / design only — no service built</span>
+    <span><strong>Routing:</strong> dlt → EM draft bucket → policy scan → cognify</span>
+    <span><strong>Runtime:</strong> standalone Python 3.12 service</span>
+  </div>
+
+  <!-- 1. VERDICT -->
+  <h2>1. Executive verdict</h2>
+  <div class="callout verdict">
+    <p style="margin-top:0"><strong>dlt is a strong fit for "pull from many enterprise sources into cognee", provided we treat it as an extraction layer and add a thin record/file → document bridge in front of EM.</strong></p>
+    <ul>
+      <li><strong>Coverage:</strong> Confluence, SharePoint, and arbitrary APIs are all in scope. Confluence/SharePoint are not turnkey "verified" connectors but are officially supported via dlt's core REST API source. Any REST / SQL / filesystem source is covered.</li>
+      <li><strong>One design constraint:</strong> dlt is record/table → destination oriented; cognee ingests documents → graph. A small transform (record/file → document) is required.</li>
+      <li><strong>Isolation:</strong> runs as its own Python 3.12 service. dlt <em>does</em> support Python 3.14 (experimental as of dlt 1.28), so it can be pip-installed in the cognee 3.14 venv — but it should not be, for dependency-isolation and lifecycle reasons (Section 5). The connector is just another HTTP client of EM, so it inherits all governance with zero cognee changes.</li>
+    </ul>
+    <p style="margin-bottom:0"><strong>Product-management ask ("can all connectors be dlt?"):</strong> <span class="tag t-done">7 of 8 categories: YES</span> &nbsp; <span class="tag t-part">Monitoring live event-stream: PARTIAL</span>. dlt is batch/micro-batch — it polls monitoring APIs and can consume Kafka/Kinesis in batches, but genuine sub-second streaming needs a dedicated consumer.</p>
+  </div>
+
+  <!-- 2. WHAT DLT IS -->
+  <h2>2. What dlt is</h2>
+  <p>dlt (<code>pip install dlt</code>) is an open-source Python EL library: declarative sources with automatic auth, pagination, retries, schema evolution; incremental loading via persisted cursor state; pluggable destinations plus a custom-destination (sink) hook. Pure Python, no orchestration infra (pair with cron / Temporal for scheduling).</p>
+
+  <!-- 3. CATALOG -->
+  <h2>3. Connector catalog — what dlt supports</h2>
+  <h3>Core sources (built-in, most robust)</h3>
+  <table>
+    <thead><tr><th style="width:22%">Core source</th><th style="width:52%">Covers</th><th style="width:26%">Auth</th></tr></thead>
+    <tbody>
+      <tr><td><strong>REST API</strong></td><td>Any HTTP/REST API — Confluence, SharePoint, ServiceNow, Jira, monitoring tools, custom internal APIs</td><td>Bearer, API-Key, OAuth2, HTTP Basic</td></tr>
+      <tr><td><strong>SQL Database</strong></td><td>30+ engines via SQLAlchemy (Postgres, MySQL, SQL Server, Oracle, Snowflake…)</td><td>DB credentials</td></tr>
+      <tr><td><strong>Filesystem / object store</strong></td><td>S3, GCS, Azure Blob, Google Drive, local — CSV, Parquet, JSONL, arbitrary files</td><td>Cloud credentials</td></tr>
+    </tbody>
+  </table>
+  <h3>Verified sources (via <code>dlt init</code>)</h3>
+  <p>Airtable · Amazon Kinesis · Asana · Facebook Ads · Freshdesk · GitHub · Google Ads/Analytics/Sheets · HubSpot · Inbox (IMAP) · <strong>Jira</strong> · Kafka · Matomo · MongoDB · <strong>Notion</strong> · Pipedrive · <strong>Salesforce</strong> · Scrapy · Shopify · <strong>Slack</strong> · Stripe · Zendesk · and more.</p>
+  <h3>Confluence &amp; SharePoint (REST-API recipes)</h3>
+  <ul>
+    <li><strong>Confluence Cloud:</strong> <code>base_url=https://&lt;domain&gt;.atlassian.net/wiki/rest/api</code>, HTTP Basic (email + API token), resources <code>content</code> + <code>content/{id}/body</code>.</li>
+    <li><strong>SharePoint Online:</strong> Microsoft Graph <code>https://graph.microsoft.com/v1.0/sites/…</code>, OAuth2 client-credentials (Entra app). On-prem uses <code>/_api</code> with bearer.</li>
+  </ul>
+
+  <!-- 4. PM MAPPING -->
+  <h2>4. Product-management requirement mapping — can everything go through dlt?</h2>
+  <table>
+    <thead><tr><th style="width:24%">Requirement</th><th style="width:16%">PM connector type</th><th style="width:8%">Pri.</th><th style="width:12%">Via dlt?</th><th style="width:40%">dlt mechanism</th></tr></thead>
+    <tbody>
+      <tr><td><strong>ITSM</strong> (ServiceNow, Jira, Remedy)</td><td>API (or MCP)</td><td>P1</td><td><span class="tag t-done">Yes</span></td><td>REST API source (Jira verified; ServiceNow/Remedy REST/Table API)</td></tr>
+      <tr><td><strong>CMDB</strong></td><td>API</td><td>P1</td><td><span class="tag t-done">Yes</span></td><td>REST API source (e.g. ServiceNow CMDB tables)</td></tr>
+      <tr><td><strong>Document repositories</strong> (SharePoint, Confluence, Google Drive, OneDrive, Box)</td><td>Document</td><td>P1</td><td><span class="tag t-done">Yes</span></td><td>REST API (MS Graph, Confluence recipe) + filesystem (GDrive/Box/S3) + document bridge</td></tr>
+      <tr><td><strong>Monitoring tools</strong> (Splunk, Datadog, Dynatrace, AppDynamics, Prometheus)</td><td>API → Event Stream</td><td>P1→P2</td><td><span class="tag t-part">Partial</span></td><td>REST API for historical/alerts/metrics; true live streaming is not dlt (use Kafka/Kinesis/webhooks or scheduled micro-batch)</td></tr>
+      <tr><td><strong>Ticket history</strong></td><td>API</td><td>P1</td><td><span class="tag t-done">Yes</span></td><td>REST API source (ITSM)</td></tr>
+      <tr><td><strong>PDFs, spreadsheets, diagrams</strong></td><td>Document</td><td>P1</td><td><span class="tag t-done">Yes</span></td><td>filesystem source + bridge; cognee Docling handles OCR/parsing</td></tr>
+      <tr><td><strong>Structured data</strong></td><td>API / SQL</td><td>P1</td><td><span class="tag t-done">Yes</span></td><td>SQL Database source (30+ engines)</td></tr>
+      <tr><td><strong>SME interview transcripts</strong></td><td>Document</td><td>P1</td><td><span class="tag t-done">Yes</span></td><td>filesystem / text + bridge</td></tr>
+    </tbody>
+  </table>
+  <div class="callout warn">
+    <p style="margin-top:0"><strong>Event Stream caveat.</strong> dlt is a batch/micro-batch EL library, not a real-time streaming bus. It can poll monitoring REST APIs on a schedule (fine for historical alerts/metrics, near-real-time if frequent) and consume Kafka/Amazon Kinesis in batches. For genuine sub-second live monitoring, pair dlt with a dedicated streaming consumer.</p>
+    <p style="margin-bottom:0"><strong>Value note.</strong> Alerts / incidents / changes / problems are good knowledge-graph content; raw high-volume metric time-series are a poor fit for a graph regardless of connector — keep those in their native stores.</p>
+  </div>
+
+  <h3>Deeper scope point — ingestion into the graph vs live query (do not force everything through dlt)</h3>
+  <p>The table's own reasoning ("CMDB: real-time API preferable over document ingestion"; "structured data: better ingested directly") points to a distinction dlt alone does not resolve. Pick one pattern per source rather than routing everything through dlt.</p>
+  <table>
+    <thead><tr><th style="width:22%">Pattern</th><th style="width:34%">What it is</th><th style="width:30%">Best for</th><th style="width:14%">Tooling</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Batch ingestion into the graph</strong></td><td>Periodically pull → transform to documents → cognify into durable graph memory</td><td>Slow-changing knowledge: documents, SME transcripts, ticket history, policies</td><td>dlt</td></tr>
+      <tr><td><strong>Live query at agent time</strong></td><td>Query the source on demand; nothing persisted in the graph</td><td>Fast-changing structured data: CMDB, live metrics, current incident state</td><td>API / MCP</td></tr>
+    </tbody>
+  </table>
+  <ul>
+    <li><strong>ITSM "API (or MCP)":</strong> if the platform exposes MCP, it is a first-class alternative to a dlt API connector — the IH already has an MCP client path (<code>core/mcp_connector.py</code>). Use MCP/API for real-time queries/actions; dlt to ingest the historical corpus for retrieval.</li>
+    <li><strong>CMDB / structured data:</strong> dlt can ingest them, but a periodic snapshot goes stale and inflates the graph — prefer live API/MCP for current state.</li>
+    <li><strong>Documents / transcripts / ticket history / PDFs:</strong> clean fit for dlt batch ingestion.</li>
+  </ul>
+  <p class="legend"><strong>Recommendation:</strong> two-pattern strategy — dlt for slow-changing knowledge ingestion, live API/MCP for fast-changing structured data, and a streaming consumer (not dlt) for true live monitoring. This honors the table's "real-time API preferable" notes instead of overusing dlt.</p>
+
+  <!-- 5. ARCHITECTURE -->
+  <h2 class="pb">5. Recommended target architecture</h2>
+  <p>A standalone <strong>Connector-Service</strong> (Python 3.12, mirroring Policy-Service) runs dlt, transforms each record/file into a document, and pushes to EM's governed upload so content lands in the draft bucket and passes policy scan before cognify.</p>
+  <div class="flow">
+    <span class="box">External source<br>(Confluence / SharePoint / API / SQL / files)</span>
+    <span class="arw">&rarr;</span>
+    <span class="box">Connector-Service (Py3.12)<br>dlt extract + record→document</span>
+    <span class="arw">&rarr;</span>
+    <span class="box">EM :8095<br>POST /collections/{id}/files</span>
+    <span class="arw">&rarr;</span>
+    <span class="box">MinIO em-drafts</span>
+    <span class="arw">&rarr;</span>
+    <span class="box">Policy scan (CPE)</span>
+    <span class="arw">&rarr;</span>
+    <span class="box">cognee /add :8091 → /cognify<br>knowledge graph</span>
+  </div>
+  <p>Ingress endpoint: <code>POST /api/v1/collections/{collection_id}/files</code> (multipart field <code>files</code>). With <code>EM_POLICY_ENGINE_ENABLED=true</code>, EM stores the upload to the MinIO draft bucket and defers upstream <code>/add</code> to the policy-scan / cognify gate — exactly the requested draft-stage flow. The connector never touches buckets directly; EM owns draft → scan → gate.</p>
+  <p class="legend"><strong>Why a separate service:</strong> dlt <em>does</em> support Python 3.14 (experimental as of dlt 1.28; <code>requires-python = &gt;=3.10,&lt;3.15</code>), so it would install in the cognee 3.14 venv — but dltHub recommends 3.11/3.12 for production and some extras lack 3.14 wheels (the same failure class as docling Whisper here). Combined with dependency isolation and independent lifecycle, run a separate <code>python:3.12-slim</code> service rather than sharing the cognee venv. Not a hard version block — a stability/decoupling choice.</p>
+
+  <!-- 6. DESIGN DECISION -->
+  <h2>6. Design decision — how dlt feeds the bridge</h2>
+  <table>
+    <thead><tr><th style="width:24%">Option</th><th style="width:46%">How</th><th style="width:30%">Verdict</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Extract-only</strong> <span class="tag t-done">recommended</span></td><td>dlt sources with incremental cursors; iterate resources; render each item to Markdown/text or fetch binary; POST to EM.</td><td>Simplest fit for document ingestion; still gets dlt auth/pagination/incremental state.</td></tr>
+      <tr><td><strong>Custom dlt destination</strong> <span class="tag t-part">fallback</span></td><td>Register a <code>@dlt.destination</code> sink that POSTs normalized batches to EM.</td><td>Keeps dlt load-package/state semantics but is table-batch oriented and awkward per-document.</td></tr>
+    </tbody>
+  </table>
+
+  <!-- 7. MAPPING + INCREMENTAL -->
+  <h2>7. Record → document mapping &amp; incremental loading</h2>
+  <ul>
+    <li><strong>Confluence:</strong> one doc per page; render <code>body.storage</code> (HTML) → Markdown; carry space/title/version/URL; <code>node_set</code> = space key; attachments as file parts.</li>
+    <li><strong>SharePoint (Graph):</strong> enumerate drives/items; send native files (docx/pdf/pptx/video) directly as file parts; list items → text.</li>
+    <li><strong>Generic REST / SQL:</strong> render each record to a titled Markdown block (stable key → filename), or group N records per doc for graph granularity.</li>
+  </ul>
+  <p><strong>Incremental &amp; dedup:</strong> dlt cursors (updated-at / version) persist state so only changed items re-extract; cognee dedups by <code>content_hash</code> so re-sends are safe; map source identity → stable filename + <code>node_set</code>/dataset (EM <code>PATCH /update</code> for hard replace).</p>
+
+  <!-- 8. PROS/CONS -->
+  <h2>8. PROS / CONS vs alternatives</h2>
+  <div class="cols">
+    <div>
+      <h3 style="color:var(--good)">dlt — pros</h3>
+      <ul>
+        <li>Generic REST covers Confluence/SharePoint/any API by config, not bespoke code.</li>
+        <li>Built-in auth, pagination, incremental cursors, retries, schema evolution.</li>
+        <li>Python-native, no extra infra; permissive OSS license.</li>
+      </ul>
+    </div>
+    <div>
+      <h3 style="color:var(--bad)">dlt — cons</h3>
+      <ul>
+        <li>Record/table oriented — needs the document bridge.</li>
+        <li>Confluence/SharePoint are recipes, not turnkey verified connectors.</li>
+        <li>No built-in scheduler; Python 3.14 support is experimental (dltHub recommends 3.11/3.12) — run a separate 3.12 service.</li>
+        <li>Not a real-time stream (monitoring live mode).</li>
+      </ul>
+    </div>
+  </div>
+  <p class="legend"><strong>Alternatives:</strong> hand-rolled httpx scripts (no state/incremental); Airbyte/Fivetran (heavier, warehouse-centric, overkill); cognee SDK-native dlt (bypasses EM governance — sidecars only).</p>
+
+  <!-- 9. RISKS -->
+  <h2>9. Key risks / prerequisites</h2>
+  <ul>
+    <li><strong>SharePoint Online:</strong> requires an Entra (Azure AD) app registration with Graph permissions + admin consent — an organizational dependency.</li>
+    <li><strong>Large binaries/videos:</strong> rely on the EM draft bucket + streaming; set size limits.</li>
+    <li><strong>Rate limits</strong> on Confluence/SharePoint/monitoring: dlt pagination + backoff.</li>
+    <li><strong>Governance:</strong> connector uploads pass the same CPE scan as UI uploads (chosen routing).</li>
+  </ul>
+
+  <!-- 10. ROADMAP -->
+  <h2>10. Recommended phased roadmap (when build is greenlit)</h2>
+  <ol>
+    <li><strong>Phase 1:</strong> Connector-Service skeleton (Py3.12, mirror Policy-Service) + generic <code>rest_api_source</code> + EM bridge; prove end-to-end through draft + scan + cognify.</li>
+    <li><strong>Phase 2:</strong> Confluence connector (REST recipe) + page→Markdown + attachments.</li>
+    <li><strong>Phase 3:</strong> SharePoint (Microsoft Graph) connector + native file passthrough.</li>
+    <li><strong>Phase 4:</strong> incremental state, scheduling (cron/Temporal), retries, ingestion dashboard. Monitoring live-stream handled via Kafka/Kinesis consumer if required.</li>
+  </ol>
+
+  <div class="foot">
+    Integration Hub — dlt connector assessment. Companion Markdown: <code>docs/dlt_connector_assessment.md</code>. Assessment only; no service code, config, or dependency changes this round. To export PDF: open in a browser and Print → Save as PDF.
+  </div>
+
+</div>
+</body>
+</html>

@@ -32,6 +32,8 @@ class PolicyTemplateSummary(BaseModel):
     enabled: bool = True
     action: str = "alert"
     lifecycle: str = "active"
+    category: str = "policy"
+    approval_status: str = "approved"
 
 
 class PolicyListResponse(BaseModel):
@@ -57,6 +59,7 @@ class PolicyViolationOut(BaseModel):
     severity: str
     detail: str
     document: Optional[str] = None
+    category: str = "policy"
     evidence: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -65,6 +68,7 @@ class PolicyResultOut(BaseModel):
     status: str
     action: str
     policy_action: str = "alert"
+    category: str = "policy"
     violations: list[PolicyViolationOut] = Field(default_factory=list)
 
 
@@ -271,6 +275,7 @@ def bindings_from_policies(policies: list[PolicyTemplateSummary]) -> list[dict[s
             "policy_type": p.policy_type or "Security",
             "action": getattr(p, "action", None) or "alert",
             "lifecycle": getattr(p, "lifecycle", None) or "active",
+            "category": getattr(p, "category", None) or "policy",
         }
         for p in policies
         if p.enabled

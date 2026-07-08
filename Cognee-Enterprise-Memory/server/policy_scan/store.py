@@ -122,6 +122,28 @@ async def get_scan_state(collection_name: str, filename: str) -> dict[str, Any] 
     return d
 
 
+async def clear_scan_state(collection_name: str, filenames: list[str]) -> int:
+    """Drop per-file scan state so the named files are RE-scanned next run.
+
+    Called on (re)upload: a re-uploaded file must be scanned again even if its
+    bytes are identical. Files not listed keep their state, so genuinely-new
+    uploads stay incremental (only the new/changed files are scanned).
+    """
+    if not filenames:
+        return 0
+    pool = base_store.get_pool()
+    async with pool.acquire() as conn:
+        result = await conn.execute(
+            f"DELETE FROM {_STATE} WHERE collection_name = $1 AND filename = ANY($2::text[])",
+            collection_name,
+            filenames,
+        )
+    try:
+        return int(result.split()[-1])
+    except (ValueError, IndexError):
+        return 0
+
+
 async def upsert_scan_state(
     collection_name: str,
     filename: str,

@@ -38,6 +38,17 @@
     .pill.low { background: rgba(148,163,184,.15); color: var(--muted); }
     .pill.active { background: rgba(52,211,153,.12); color: var(--success); }
     .pill.review { background: rgba(251,191,36,.12); color: var(--warn); }
+    /* Category badges — strong, distinct so alert vs policy is unmistakable. */
+    .pill.cat-alert  { background: rgba(251,146,60,.20); color: #fb923c; border-color: rgba(251,146,60,.55); }
+    .pill.cat-policy { background: rgba(129,140,248,.18); color: #a5b4fc; border-color: rgba(129,140,248,.5); }
+    .pill.pending  { background: rgba(251,191,36,.15); color: var(--warn); border-color: rgba(251,191,36,.4); }
+    .pill.approved { background: rgba(52,211,153,.15); color: var(--success); border-color: rgba(52,211,153,.4); }
+    .pill.rejected { background: rgba(248,113,113,.15); color: var(--danger); border-color: rgba(248,113,113,.4); }
+    /* Name prefix tag */
+    .name-tag { display: inline-block; margin-right: 8px; padding: 1px 7px; border-radius: 5px; font-size: 10px; font-weight: 700; letter-spacing: .05em; vertical-align: middle; }
+    .name-tag.alert  { background: #fb923c; color: #1a1205; }
+    .name-tag.policy { background: #818cf8; color: #0b1220; }
+    .cat-alert-row td { background: rgba(251,146,60,.05); }
     .disabled-row { opacity: 0.45; }
     .actions { display: flex; gap: 6px; }
     .actions button { padding: 4px 10px; font-size: 12px; }
@@ -60,6 +71,13 @@
     <p class="sub">Three-column governance model: <b>Action</b> drives CPE enforcement · <b>Severity</b> · <b>Status</b>. API: <code>/v1/policies</code>, <code>/v1/evaluate</code></p>
     <div class="toolbar">
       <label>Tenant <input id="tenant" value="em_tenant_1" /></label>
+      <label>Category
+        <select id="f-category">
+          <option value="">All</option>
+          <option value="policy">Policy</option>
+          <option value="alert">Alert</option>
+        </select>
+      </label>
       <button id="reload">Reload</button>
       <button id="seed">Seed defaults</button>
     </div>
@@ -70,9 +88,11 @@
           <th>Stage</th>
           <th>Name</th>
           <th>Rule</th>
+          <th>Category</th>
           <th>Action</th>
           <th>Severity</th>
           <th>Status</th>
+          <th>Approval</th>
           <th></th>
         </tr>
       </thead>
@@ -100,6 +120,13 @@
           <option value="high">High</option>
           <option value="medium">Medium</option>
           <option value="low">Low</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>Category</label>
+        <select id="m-category">
+          <option value="policy">Policy</option>
+          <option value="alert">Alert</option>
         </select>
       </div>
       <div class="field">
@@ -135,7 +162,10 @@
     let _policies = [];
 
     async function api(path, opts) {
-      const r = await fetch(API + path, opts);
+      const merged = Object.assign({ cache: "no-store" }, opts || {});
+      const sep = path.includes("?") ? "&" : "?";
+      const bust = path + sep + "_=" + Date.now();
+      const r = await fetch(API + bust, merged);
       const text = await r.text();
       if (!r.ok) throw new Error(text || r.statusText);
       try { return JSON.parse(text); } catch { return text; }
@@ -178,26 +208,43 @@
 
     async function load() {
       const tenant = document.getElementById("tenant").value.trim();
-      const data = await api("/v1/policies?tenant_id=" + encodeURIComponent(tenant) + "&admin=true");
+      const catSel = (document.getElementById("f-category")?.value || "");
+      const catQ = catSel ? "&category=" + encodeURIComponent(catSel) : "";
+      const data = await api("/v1/policies?tenant_id=" + encodeURIComponent(tenant) + "&admin=true" + catQ);
       _policies = data.policies || [];
       const tbody = document.getElementById("tbody");
-      tbody.innerHTML = _policies.map(p => `
-        <tr class="${p.enabled ? "" : "disabled-row"}">
+      tbody.innerHTML = _policies.map(p => {
+        const cat = (p.category || "policy");
+        const appr = (p.approval_status || "approved");
+        const isAlert = cat === "alert";
+        const nameTag = `<span class="name-tag ${isAlert ? "alert" : "policy"}">${isAlert ? "ALERT" : "POLICY"}</span>`;
+        const catPill = `<span class="pill cat-${cat}">${isAlert ? "Alert" : "Policy"}</span>`;
+        const apprCtrls = isAlert
+          ? `<span class="pill ${appr}">${appr.charAt(0).toUpperCase() + appr.slice(1)}</span>`
+            + (appr !== "approved" ? ` <button data-approve="${p.policy_id}">Approve</button>` : "")
+            + (appr !== "rejected" ? ` <button data-reject="${p.policy_id}">Reject</button>` : "")
+          : `<span class="pill">n/a</span>`;
+        return `
+        <tr class="${p.enabled ? "" : "disabled-row"} ${isAlert ? "cat-alert-row" : ""}">
           <td><code>${p.policy_id}</code></td>
           <td class="stage">${p.stage}</td>
-          <td>${p.name}</td>
+          <td>${nameTag}${p.name}</td>
           <td>${p.rule_type}</td>
+          <td>${catPill}</td>
           <td>${pill(p.action, ACTION_LABELS[p.action] || p.action)}</td>
           <td>${pill(p.severity_default, p.severity_default)}</td>
           <td>${pill(p.lifecycle || "active", (p.lifecycle || "active") === "active" ? "Active" : "Review")}</td>
+          <td class="actions">${apprCtrls}</td>
           <td class="actions">
             <button data-edit="${p.policy_id}">Edit</button>
             <button data-test="${p.policy_id}">Test</button>
           </td>
-        </tr>
-      `).join("") || "<tr><td colspan=8>No policies</td></tr>";
+        </tr>`;
+      }).join("") || "<tr><td colspan=10>No policies</td></tr>";
       tbody.querySelectorAll("[data-edit]").forEach(b => b.onclick = () => openEdit(b.dataset.edit));
       tbody.querySelectorAll("[data-test]").forEach(b => b.onclick = () => quickTest(b.dataset.test));
+      tbody.querySelectorAll("[data-approve]").forEach(b => b.onclick = () => setApproval(b.dataset.approve, "approve"));
+      tbody.querySelectorAll("[data-reject]").forEach(b => b.onclick = () => setApproval(b.dataset.reject, "reject"));
     }
 
     function openEdit(id) {
@@ -207,6 +254,7 @@
       document.getElementById("modal-title").textContent = "Edit — " + p.name;
       document.getElementById("m-action").value = p.action || "alert";
       document.getElementById("m-severity").value = p.severity_default || "medium";
+      document.getElementById("m-category").value = p.category || "policy";
       document.getElementById("m-lifecycle").value = p.lifecycle || "active";
       document.getElementById("m-enabled").value = p.enabled ? "true" : "false";
       document.getElementById("test-result").style.display = "none";
@@ -225,6 +273,7 @@
         action: document.getElementById("m-action").value,
         severity_default: document.getElementById("m-severity").value,
         lifecycle: document.getElementById("m-lifecycle").value,
+        category: document.getElementById("m-category").value,
         enabled: document.getElementById("m-enabled").value === "true",
       };
       await api(`/v1/policies/${encodeURIComponent(_editId)}?tenant_id=${encodeURIComponent(tenant)}`, {
@@ -234,6 +283,18 @@
       });
       closeModal();
       await load();
+    }
+
+    async function setApproval(id, action) {
+      const tenant = document.getElementById("tenant").value.trim();
+      try {
+        await api(`/v1/policies/${encodeURIComponent(id)}/${action}?tenant_id=${encodeURIComponent(tenant)}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ approved_by: "policy_admin_ui" }),
+        });
+        await load();
+      } catch (e) { alert(e.message); }
     }
 
     async function runTest(policyId) {
@@ -256,6 +317,7 @@
     }
 
     document.getElementById("reload").onclick = () => load().catch(e => alert(e.message));
+    document.getElementById("f-category").onchange = () => load().catch(e => alert(e.message));
     document.getElementById("seed").onclick = async () => {
       try {
         const r = await api("/v1/policies/seed", { method: "POST" });

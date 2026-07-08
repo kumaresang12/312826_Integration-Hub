@@ -148,6 +148,16 @@ ALTER TABLE {schema}.em_files ADD COLUMN IF NOT EXISTS content_hash        TEXT;
 ALTER TABLE {schema}.em_files ADD COLUMN IF NOT EXISTS pipeline_status     TEXT NOT NULL DEFAULT 'promoted';
 CREATE INDEX IF NOT EXISTS em_files_docset_idx
     ON {schema}.em_files (collection_name, docset_id);
+-- Re-upload semantics: a filename is unique within a collection, so re-uploading
+-- REPLACES the prior version (see record_files ON CONFLICT) instead of creating a
+-- duplicate row. Dedupe any legacy duplicates (keep newest id) before enforcing.
+DELETE FROM {schema}.em_files a
+    USING {schema}.em_files b
+    WHERE a.collection_name = b.collection_name
+      AND a.filename = b.filename
+      AND a.id < b.id;
+CREATE UNIQUE INDEX IF NOT EXISTS em_files_collection_filename_key
+    ON {schema}.em_files (collection_name, filename);
 
 -- Per-collection profile: ontology template (RDF/OWL/TTL) + routing policy.
 -- When an ontology template is attached, the classifier validates each document
@@ -476,6 +486,22 @@ async def record_files(
                  docset_id, store_type, classify_source, classify_confidence,
                  classify_detail, draft_uri, content_hash, pipeline_status)
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12, $13)
+            ON CONFLICT (collection_name, filename) DO UPDATE SET
+                app_id = EXCLUDED.app_id,
+                content_type = EXCLUDED.content_type,
+                size_bytes = EXCLUDED.size_bytes,
+                store_type = EXCLUDED.store_type,
+                classify_source = EXCLUDED.classify_source,
+                classify_confidence = EXCLUDED.classify_confidence,
+                classify_detail = EXCLUDED.classify_detail,
+                draft_uri = EXCLUDED.draft_uri,
+                content_hash = EXCLUDED.content_hash,
+                pipeline_status = EXCLUDED.pipeline_status,
+                -- docset_id is a STABLE per-document handle: keep the one assigned
+                -- at first upload; never overwrite it (classifier re-runs at
+                -- cognify would otherwise churn it) and only set it if still null.
+                docset_id = COALESCE(em_files.docset_id, EXCLUDED.docset_id),
+                uploaded_at = now()
             """,
             rows,
         )

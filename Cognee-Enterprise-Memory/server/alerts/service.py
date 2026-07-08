@@ -59,8 +59,14 @@ def _record_from_create(payload: AlertCreate) -> dict[str, Any]:
         "environment": payload.environment,
         "region": payload.region,
         "tenant": payload.tenant,
+        "category": payload.category or "alert",
         "collection": payload.collection,
         "document": payload.document,
+        "collection_name": payload.collection_name,
+        "dataset_id": payload.dataset_id,
+        "document_pk": payload.document_pk,
+        "docset_id": payload.docset_id,
+        "definition_id": payload.definition_id,
         "chunks": payload.chunks,
         "ai_summary": payload.ai_summary,
         "customer_facing": payload.customer_facing,
@@ -95,10 +101,42 @@ def _record_from_create(payload: AlertCreate) -> dict[str, Any]:
     return record
 
 
+async def _resolve_refs(payload: AlertCreate) -> None:
+    """Fill collection_name/dataset_id/document_pk/docset_id from EM tables.
+
+    Keeps the TEXT ``collection``/``document`` labels intact for display while
+    resolving the real foreign keys so alerts are stored per-document and can be
+    aggregated to collection level. Best-effort: unresolved refs stay NULL.
+    """
+    # Collection: prefer explicit collection_name, else the TEXT collection label.
+    if not payload.collection_name and payload.collection:
+        payload.collection_name = payload.collection
+    if payload.collection_name and not payload.dataset_id:
+        try:
+            payload.dataset_id = await store.resolve_collection_ref(payload.collection_name)
+        except Exception:  # noqa: BLE001 — resolution is best-effort
+            payload.dataset_id = payload.dataset_id
+    # Document: resolve em_files PK + docset_id from (collection, filename).
+    if payload.collection_name and payload.document and (
+        payload.document_pk is None or not payload.docset_id
+    ):
+        try:
+            doc_pk, docset = await store.resolve_document_ref(
+                payload.collection_name, payload.document
+            )
+            if payload.document_pk is None:
+                payload.document_pk = doc_pk
+            if not payload.docset_id:
+                payload.docset_id = docset
+        except Exception:  # noqa: BLE001
+            pass
+
+
 async def create_alert(payload: AlertCreate) -> dict[str, Any]:
     """Insert (or dedup) an alert. New alerts get an ``opened`` event."""
     if not payload.last_seen:
         payload.last_seen = _now()
+    await _resolve_refs(payload)
     record = _record_from_create(payload)
     row = await store.insert_alert(record)
     # occurrences == 1 means a fresh insert (not a dedup bump) → log opening.
@@ -276,6 +314,9 @@ def to_list_item(r: dict[str, Any]) -> dict[str, Any]:
         "status": r.get("status"),
         "source_agent": r.get("source_agent"),
         "collection": r.get("collection"),
+        "category": r.get("category") or "alert",
+        "collection_name": r.get("collection_name"),
+        "dataset_id": r.get("dataset_id"),
         "detected_at": r.get("first_seen"),
         "occurrences": int(r.get("occurrences", 1)),
     }
@@ -308,6 +349,9 @@ def to_detail(
         "region": r.get("region"),
         "tenant": r.get("tenant"),
         "document": r.get("document"),
+        "document_pk": r.get("document_pk"),
+        "docset_id": r.get("docset_id"),
+        "definition_id": r.get("definition_id"),
         "chunks": r.get("chunks"),
         "ai_summary": r.get("ai_summary"),
         "customer_facing": r.get("customer_facing", False),

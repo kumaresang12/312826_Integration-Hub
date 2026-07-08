@@ -1,4 +1,6 @@
-# Cognee local infrastructure: Postgres + Memgraph + Milvus (standalone).
+# Cognee local INFRASTRUCTURE ONLY: Postgres + Memgraph + Milvus + MinIO.
+# Application services (Cognee upstream, Enterprise Memory, Common Policy Engine)
+# run on the HOST from their own venv — they are deliberately not containerised here.
 # Matches defaults in scripts/bootstrap_cognee_postgres.py and upstream .env examples.
 #
 # Start:
@@ -134,28 +136,13 @@ services:
       retries: 3
     restart: unless-stopped
 
-  # Common Policy Engine — template store + execution (schema: policy).
-  # Run standalone: Policy-Service/docker-compose.policy.yml
-  policy-engine:
-    image: docker.io/library/python:3.12-slim
-    container_name: policy-engine
-    working_dir: /app
-    volumes:
-      - ../Policy-Service:/app
-    command: >
-      sh -c "pip install -q -r requirements.txt && python start_server.py"
-    environment:
-      POLICY_HOST: 0.0.0.0
-      POLICY_PORT: 8096
-      POLICY_DB_DSN: postgresql://postgres:postgres123@postgres:5432/cognee_db
-      POLICY_DB_SCHEMA: policy
-      POLICY_SEED_ON_STARTUP: "true"
-    ports:
-      - "8096:8096"
-    depends_on:
-      postgres:
-        condition: service_healthy
-    restart: unless-stopped
+  # NOTE: Application services (Common Policy Engine, Enterprise Memory) are
+  # intentionally NOT defined here. This compose brings up INFRA ONLY.
+  # Run the apps on the host from their own venv, e.g.:
+  #   cd Policy-Service && python start_server.py            # CPE on :8096
+  #   cd Cognee-Enterprise-Memory && python -m server.main   # EM
+  # Running CPE in a container here would bind host :8096 and shadow the
+  # host process, serving stale code — which is exactly what we want to avoid.
 
 volumes:
   cognee_postgres_data:
