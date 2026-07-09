@@ -7,8 +7,12 @@ services:
       dockerfile: Dockerfile
     image: journey-builder-api:latest
     container_name: journey-builder-api
+    depends_on:
+      - hyperdx
     ports:
       - "8000:8000"
+    env_file:
+      - .env
     environment:
       # Core Configuration
       - PYTHONUNBUFFERED=1
@@ -18,8 +22,9 @@ services:
       # Skills Configuration
       - USE_SKILL_BUILDER=${USE_SKILL_BUILDER:-true}
       
-      # Database Configuration (Update with your values)
-      - DATABASE_URL=${DATABASE_URL:-postgresql://postgres:password@postgres:5432/integration_hub_db}
+      # Database Configuration — overrides .env's host DSN; points at the
+      # bundled postgres service below (self-contained, like Temporal's own DB)
+      - DATABASE_URL=postgresql://postgres:password@postgres:5432/integration_hub_db
       
       # LiteLLM Configuration (Update with your values)
       - LITELLM_PROXY_URL=${LITELLM_PROXY_URL:-http://litellm:4000}
@@ -27,7 +32,35 @@ services:
       
       # Optional: Agentic Mode
       - AGENTIC_MODE_ENABLED=${AGENTIC_MODE_ENABLED:-true}
-    
+
+      # Temporal — overrides .env's "localhost:7233" (which inside this
+      # container would resolve to itself). The Temporal stack runs as a
+      # separate compose project publishing 7233 on the host.
+      - EXECUTOR_TEMPORAL_ADDRESS=host.docker.internal:7233
+
+      # Local dev only — bypasses Keycloak auth (dummy "local-dev-user" claims).
+      # Overrides .env's KEYCLOAK_ENABLED=true. Do NOT use for anything but local testing.
+      - KEYCLOAK_ENABLED=false
+
+      # OpenTelemetry (zero-code auto-instrumentation — Phase 1)
+      - OTEL_SERVICE_NAME=integration-hub
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://hyperdx:4318
+      - OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
+      - OTEL_TRACES_EXPORTER=otlp
+      - OTEL_METRICS_EXPORTER=otlp
+      - OTEL_LOGS_EXPORTER=otlp
+      - OTEL_PYTHON_LOG_CORRELATION=true
+      - OTEL_RESOURCE_ATTRIBUTES=service.namespace=integration-hub,deployment.environment=local
+      - OTEL_SDK_DISABLED=${OTEL_SDK_DISABLED:-false}
+      # HyperDX requires an ingestion API key once a team/account exists (auth-required
+      # image variant). This key is generated locally via the one-time bootstrap below
+      # (POST /api/register/password against the hyperdx container) — it is NOT a secret
+      # tied to any real account, just a local dev-only ClickHouse/Mongo-backed instance.
+      - OTEL_EXPORTER_OTLP_HEADERS=${HYPERDX_API_KEY:+authorization=${HYPERDX_API_KEY}}
+
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
     # Optional: Mount skills directory for development (comment out for production)
     # volumes:
     #   - ./skills:/app/skills:ro
@@ -59,7 +92,7 @@ services:
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-password}
       - POSTGRES_DB=${POSTGRES_DB:-integration_hub_db}
     ports:
-      - "5432:5432"
+      - "5436:5432"  # host's native Postgres already owns 5432
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./db_configration/schema.sql:/docker-entrypoint-initdb.d/schema.sql
@@ -69,6 +102,16 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+
+  hyperdx:
+    image: docker.hyperdx.io/hyperdx/hyperdx-all-in-one
+    container_name: journey-builder-hyperdx
+    ports:
+      - "8081:8080"   # HyperDX UI (8080 already used by k3d serverlb on host)
+      - "4317:4317"   # OTLP gRPC ingest
+      - "4318:4318"   # OTLP HTTP ingest
+      - "8123:8123"   # ClickHouse native HTTP interface + "Play" UI (raw SQL, no HyperDX login needed)
+    restart: unless-stopped
 
 volumes:
   postgres_data:

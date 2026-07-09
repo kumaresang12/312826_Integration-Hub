@@ -26,5 +26,6 @@ EXPOSE 8000
 # Set environment variables (override in production as needed)
 ENV PYTHONUNBUFFERED=1
 
-# Start the FastAPI app using Uvicorn
-CMD ["uvicorn", "src.reinvention_ai_integration_hub.app:app", "--host", "0.0.0.0", "--port", "8000"]
+# Start the FastAPI app using Uvicorn, wrapped with OTel zero-code auto-instrumentation.
+# Set OTEL_SDK_DISABLED=true to bypass instrumentation entirely (falls back to plain uvicorn behavior).
+CMD ["opentelemetry-instrument", "uvicorn", "src.reinvention_ai_integration_hub.app:app", "--host", "0.0.0.0", "--port", "8000"]
