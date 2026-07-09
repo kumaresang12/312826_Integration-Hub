@@ -121,3 +121,6 @@ data:
   # Decision API
   DECISION_API_ENABLED: "false"
   DECISION_API_URL: "${ENVIRONMENT_URL}/api/security-api"
+
+  # Conversation summary
+  IH_LOCAL_CONV_SUMMARY: "false"
