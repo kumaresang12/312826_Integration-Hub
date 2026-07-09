@@ -57,6 +57,18 @@ logger = logging.getLogger(__name__)
 
 _ENV_VAR_PATTERN = re.compile(r"\$\{(\w+)\}")
 
+# When MOCK_CONFIG=true the Context Builder config is read from the local JSON
+# file (config/context_builder_config.json); otherwise it is loaded from the
+# Postgres/RDS tables (ih_context_builder_configs + ih_context_builder_sources).
+_MOCK_MODE = os.getenv("MOCK_CONFIG", "false").lower().strip() == "true"
+
+# Tenant whose Context Builder config is loaded in DB mode. The historical
+# config was global; this preserves that behaviour by defaulting to a single
+# tenant while allowing per-tenant configs to be selected explicitly.
+_DEFAULT_TENANT_ID = os.getenv(
+    "CONTEXT_BUILDER_TENANT_ID", os.getenv("DEFAULT_TENANT_ID", "ihtenant1")
+)
+
 
 def _interpolate_env_vars(raw: str) -> str:
     """Replace ``${VAR_NAME}`` placeholders with environment variable values.
@@ -96,15 +108,33 @@ def _interpolate_env_vars(raw: str) -> str:
     return interpolated
 
 
-def load_context_builder_config() -> ContextBuilderConfig:
+def load_context_builder_config(
+    tenant_id: str | None = None,
+) -> ContextBuilderConfig:
     """Load and validate the Context Builder configuration.
+
+    Two backing stores are supported, selected by the ``MOCK_CONFIG`` env var:
+
+      * ``MOCK_CONFIG=true``  — read from the local JSON file
+        (``config/context_builder_config.json``). Used for local/dev.
+      * ``MOCK_CONFIG=false`` — read from Postgres/RDS
+        (``ih_context_builder_configs`` + ``ih_context_builder_sources``),
+        scoped to *tenant_id* (defaults to ``CONTEXT_BUILDER_TENANT_ID``).
+
+    In both cases ``${VAR}`` placeholders in string values are interpolated
+    from the environment before pydantic validation.
+    """
+    if _MOCK_MODE:
+        return _load_config_from_file()
+    return _load_config_from_db(tenant_id or _DEFAULT_TENANT_ID)
+
+
+def _load_config_from_file() -> ContextBuilderConfig:
+    """Load the Context Builder config from the local JSON file (mock mode).
 
     Resolution order:
       1. ``CONTEXT_BUILDER_CONFIG_PATH`` env var (absolute or relative to cwd).
       2. ``config/context_builder_config.json`` relative to the project root.
-
-    Environment variable placeholders (``${VAR}``) in string values are
-    interpolated before JSON parsing.
     """
     config_path = os.getenv("CONTEXT_BUILDER_CONFIG_PATH", "")
     if not config_path:
@@ -131,12 +161,107 @@ def load_context_builder_config() -> ContextBuilderConfig:
 
     config = ContextBuilderConfig(**data)
     logger.info(
-        "[CONTEXT_BUILDER] Config loaded — enabled=%s, strategy=%s, sources=%d",
+        "[CONTEXT_BUILDER] Config loaded from file — enabled=%s, strategy=%s, sources=%d",
         config.enabled,
         config.retrieval_strategy.value,
         len(config.context_sources),
     )
     return config
+
+
+def _load_config_from_db(tenant_id: str) -> ContextBuilderConfig:
+    """Assemble the Context Builder config from the RDS/Postgres tables.
+
+    Reads the single settings row for *tenant_id* plus its ordered source rows
+    and reassembles the same structure the JSON file produces, then runs the
+    shared ``${VAR}`` interpolation before pydantic validation. Falls back to
+    ``ContextBuilderConfig()`` defaults if the tenant has no settings row or a
+    database error occurs.
+    """
+    # Lazy import keeps mock mode free of any DB dependency.
+    from tenantconfig.database import (
+        ContextBuilderConfigTable,
+        ContextBuilderSourceTable,
+        SessionLocal,
+    )
+
+    session = SessionLocal()
+    try:
+        settings = (
+            session.query(ContextBuilderConfigTable)
+            .filter(ContextBuilderConfigTable.tenant_id == tenant_id)
+            .one_or_none()
+        )
+        if settings is None:
+            logger.warning(
+                "[CONTEXT_BUILDER] No config row for tenant_id=%s — using defaults",
+                tenant_id,
+            )
+            return ContextBuilderConfig()
+
+        source_rows = (
+            session.query(ContextBuilderSourceTable)
+            .filter(ContextBuilderSourceTable.tenant_id == tenant_id)
+            .order_by(ContextBuilderSourceTable.priority.asc())
+            .all()
+        )
+
+        context_sources: list[dict] = []
+        for row in source_rows:
+            source: dict = {
+                "name": row.name,
+                "enabled": row.enabled,
+                "ask_mode": row.ask_mode,
+                "priority": row.priority,
+                "requires_synthesis": row.requires_synthesis,
+                "enterprise_memory": row.enterprise_memory or {},
+            }
+            if row.event_source is not None:
+                source["event_source"] = row.event_source
+            if row.applicable_phases:
+                source["applicable_phases"] = list(row.applicable_phases)
+            context_sources.append(source)
+
+        data: dict = {
+            "enabled": settings.enabled,
+            "retrieval_strategy": settings.retrieval_strategy,
+            "max_context_chars": settings.max_context_chars,
+            "fallback_to_llm_only": settings.fallback_to_llm_only,
+            "context_sources": context_sources,
+        }
+        if settings.retrieval_triggers is not None:
+            data["retrieval_triggers"] = settings.retrieval_triggers
+        if settings.project_context is not None:
+            data["project_context"] = settings.project_context
+        if settings.chat_context is not None:
+            data["chat_context"] = settings.chat_context
+    except Exception as exc:  # noqa: BLE001 — fail soft to defaults
+        logger.error(
+            "[CONTEXT_BUILDER] Failed to load config from DB for tenant_id=%s: %s "
+            "— using defaults",
+            tenant_id,
+            exc,
+        )
+        return ContextBuilderConfig()
+    finally:
+        session.close()
+
+    # Reuse the JSON-text interpolation so ${VAR} placeholders stored in the
+    # DB (e.g. base_url, similarity_percentage) resolve identically to the file.
+    interpolated = _interpolate_env_vars(json.dumps(data))
+    data = json.loads(interpolated)
+
+    config = ContextBuilderConfig(**data)
+    logger.info(
+        "[CONTEXT_BUILDER] Config loaded from DB (tenant_id=%s) — enabled=%s, "
+        "strategy=%s, sources=%d",
+        tenant_id,
+        config.enabled,
+        config.retrieval_strategy.value,
+        len(config.context_sources),
+    )
+    return config
+
 
 
 # ---------------------------------------------------------------------------
@@ -314,8 +439,9 @@ class ContextBuilderService:
       2. ``build_context(...)``     — summarise query → retrieve → merge → format.
     """
 
-    def __init__(self, config: ContextBuilderConfig | None = None):
-        self._config = config or load_context_builder_config()
+    def __init__(self, config: ContextBuilderConfig | None = None, tenant_id: str | None = None):
+        self._tenant_id = tenant_id
+        self._config = config or load_context_builder_config(tenant_id)
         # Cache for project document context keyed by frozenset of ingestion IDs.
         # Once retrieved, project documents don't change mid-conversation, so we
         # avoid redundant EM API calls on subsequent turns.
@@ -338,8 +464,8 @@ class ContextBuilderService:
         return self._config
 
     def reload_config(self) -> None:
-        """Hot-reload configuration from disk."""
-        self._config = load_context_builder_config()
+        """Hot-reload configuration from the active backing store."""
+        self._config = load_context_builder_config(self._tenant_id)
 
     # -- gate ----------------------------------------------------------------
 

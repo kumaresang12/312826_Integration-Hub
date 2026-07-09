@@ -141,4 +141,48 @@ COMMENT ON COLUMN agent_registry.last_executed_at IS 'Timestamp of last executio
 COMMENT ON COLUMN agent_registry.supported_input_modes IS 'Array of supported input modes (text, image, audio, video)';
 COMMENT ON COLUMN agent_registry.supported_output_modes IS 'Array of supported output modes (text, image, audio, video)';
 
+-- ============================================================================
+-- Context Builder configuration (tenant-level settings)
+-- One row per tenant. The ordered retrieval sources live in
+-- ih_context_builder_sources so they can be toggled/reordered independently.
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS ih_context_builder_configs (
+    tenant_id VARCHAR PRIMARY KEY,                 -- Tenant this config belongs to
+    enabled BOOLEAN NOT NULL DEFAULT true,         -- Global Context Builder kill-switch
+    retrieval_strategy VARCHAR NOT NULL DEFAULT 'priority', -- priority | union | sequential_fallback
+    max_context_chars INTEGER NOT NULL DEFAULT 30000,       -- Hard cap on injected context
+    fallback_to_llm_only BOOLEAN NOT NULL DEFAULT true,     -- Proceed without context on failure
+    retrieval_triggers JSONB,                      -- Per-phase on/off map
+    project_context JSONB,                          -- Project-level context block
+    chat_context JSONB,                             -- Chat-level context block
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
 
+-- ============================================================================
+-- Context Builder retrieval sources (one row per source)
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS ih_context_builder_sources (
+    id VARCHAR PRIMARY KEY,                         -- Unique source row id (uuid)
+    tenant_id VARCHAR NOT NULL,                     -- Tenant grouping
+    name VARCHAR NOT NULL,                          -- Source name (method1, arc, sap_delivery)
+    enabled BOOLEAN NOT NULL DEFAULT true,          -- Toggle this source alone
+    priority INTEGER NOT NULL DEFAULT 1,            -- Lower = higher priority
+    ask_mode BOOLEAN NOT NULL DEFAULT false,        -- Ask Mode only source
+    event_source VARCHAR,                           -- SSE journey_source label (SAP, ARC)
+    requires_synthesis BOOLEAN NOT NULL DEFAULT false, -- Append synthesizer instructions
+    applicable_phases TEXT[],                       -- Journey phases this source applies to
+    enterprise_memory JSONB NOT NULL,               -- EM connection descriptor
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT uq_ctx_builder_source_tenant_name UNIQUE (tenant_id, name)
+);
+
+-- Index for tenant-based lookup + priority ordering
+CREATE INDEX IF NOT EXISTS idx_ctx_builder_sources_tenant_id
+    ON ih_context_builder_sources(tenant_id);
+
+-- Comments for documentation
+COMMENT ON TABLE ih_context_builder_configs IS 'Tenant-level Context Builder settings (one row per tenant)';
+COMMENT ON TABLE ih_context_builder_sources IS 'Ordered Context Builder retrieval sources (one row per source)';
+COMMENT ON COLUMN ih_context_builder_sources.enterprise_memory IS 'Self-contained Enterprise Memory connection descriptor (base_url, similarity_percentage, ${VAR} placeholders, etc.)';
