@@ -5770,11 +5770,18 @@ class JourneyBuilderService:
 
                 async def _run_agent_matching_and_embed(plan_steps):
                     """Run agent matching and return (payload_dict, hidden_comment_str)."""
+                    # Build matching flags from journey subtype classification.
+                    # Code Builder and Deployer agents are only eligible for
+                    # forward-engineering journeys.
+                    _matching_flags = {
+                        "is_forward_eng": _skip_retrieval_forward_eng,
+                    }
                     return await self._plan_parser.run_agent_matching_and_embed(
                         plan_steps=plan_steps,
                         workflow_id=wf.id,
                         tenant_id=tenant_id,
                         content=_full_content,
+                        matching_flags=_matching_flags,
                     )
 
                 if (
@@ -7610,10 +7617,12 @@ class JourneyBuilderService:
         tenant_id: str,
         on_parsing_event: Callable[[str, dict], Awaitable[None]] | None = None,
         active_skill: str | None = None,
+        matching_flags: dict | None = None,
     ) -> dict | None:
         """Parse LLM text to detect a workflow plan and assign agents."""
         return await self._plan_parser.parse_workflow_plan_from_content(
-            content, tenant_id, on_parsing_event, active_skill=active_skill
+            content, tenant_id, on_parsing_event, active_skill=active_skill,
+            matching_flags=matching_flags,
         )
 
     def _construct_narrative_with_real_agents(
