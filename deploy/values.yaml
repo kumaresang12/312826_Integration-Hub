@@ -9,6 +9,8 @@ values:
 
   # ── From SSM Parameter Store ──────────────────────────────────────
   ENVIRONMENT_URL:          "ssm:///${ENVIRONMENT}/riai/environment/base_url"
+  DOMAIN_NAME:              "ssm:///${ENVIRONMENT}/riai/environment/domain_name"
+  SUBDOMAIN_NAME:           "ssm:///${ENVIRONMENT}/riai/environment/subdomain_name"
   APP_ENV:                  "ssm:///${ENVIRONMENT}/riai/environment/name"
 
   KEYCLOAK_URL:             "ssm:///${ENVIRONMENT}/riai/integration_hub/keycloak/url"
