@@ -14,6 +14,9 @@ data:
   LOG_LEVEL: "INFO"
   APP_RELOAD: "false"
   APP_ENV: "${APP_ENV}"
+  ENVIRONMENT_URL: "${ENVIRONMENT_URL}"
+  DOMAIN_NAME: "${DOMAIN_NAME}"
+  SUBDOMAIN_NAME: "${SUBDOMAIN_NAME}"
 
   # Skills Configuration
   USE_SKILL_BUILDER: "true"
@@ -118,3 +121,6 @@ data:
   # Decision API
   DECISION_API_ENABLED: "false"
   DECISION_API_URL: "${ENVIRONMENT_URL}/api/security-api"
+
+  # Conversation summary
+  IH_LOCAL_CONV_SUMMARY: "false"
