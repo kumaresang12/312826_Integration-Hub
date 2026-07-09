@@ -2572,6 +2572,323 @@ def _apply_neptune_analytics_dataset_database_handler_patch() -> None:
     )
 
 
+def _apply_video_loader_patch() -> None:
+    """Register the vendored VideoLoader so videos are parsed into text.
+
+    cognee ships audio/image loaders but no video loader. We vendor one at
+    ``upstream_ext/video_loader.py`` (extract audio -> transcript + sample
+    frames -> vision captions -> combined text) and register it at runtime via
+    cognee's official ``use_loader`` hook — nothing inside the cognee package is
+    modified.
+
+    Steps:
+      1. ``use_loader("video_loader", VideoLoader)`` adds it to the
+         ``supported_loaders`` registry that ``create_loader_engine`` reads.
+      2. ``LoaderEngine.get_loader`` auto-selects loaders whose names are in
+         ``self.default_loader_priority`` (a hardcoded list), returning the FIRST
+         whose ``can_handle()`` matches the content-sniffed mime. We wrap
+         ``LoaderEngine.__init__`` to insert ``"video_loader"`` *immediately
+         before* ``"docling_loader"``. Ordering matters:
+         ``DoclingLoader.can_handle`` also claims ``video/*`` (routing it to
+         docling's native-Whisper ASR pipeline, which is uninstallable on
+         Python 3.14), so video_loader MUST precede docling_loader.
+      3. Belt-and-suspenders: we ALSO wrap ``LoaderEngine.get_loader`` to force
+         ``video_loader`` whenever the content-sniffed mime is ``video/*``. The
+         upload is an extension-less temp file, so selection is purely
+         content-based; forcing it here routes deterministically regardless of
+         priority-list ordering or any other loader that might claim ``video/*``.
+
+    Both must run BEFORE the first ``get_loader_engine()`` call (it is
+    ``@lru_cache``d), which our startup patch phase satisfies. No conflict with
+    the Docling ``get_loader`` wrapper: video extensions are not in
+    ``COGNEE_DOCLING_EXTENSIONS`` (and the uploaded temp file is extension-less
+    anyway), so that wrapper defers to the native selection — which now places
+    ``video_loader`` ahead of ``docling_loader``.
+
+    Disable with ``COGNEE_VIDEO_LOADER_ENABLED=false``. Idempotent.
+    """
+    if os.getenv("COGNEE_VIDEO_LOADER_ENABLED", "true").strip().lower() in {
+        "0",
+        "false",
+        "no",
+        "off",
+    }:
+        print(
+            "[run_upstream_cognee] COGNEE_VIDEO_LOADER_ENABLED=false — "
+            "video loader not registered."
+        )
+        return
+
+    try:
+        import cognee.infrastructure.loaders.LoaderEngine as _le_mod
+        from cognee.infrastructure.loaders.get_loader_engine import get_loader_engine
+        from cognee.infrastructure.loaders.use_loader import use_loader
+    except ImportError as exc:
+        print(
+            "[run_upstream_cognee] could not import cognee loader engine — "
+            f"is the cognee venv active? {exc}",
+            file=sys.stderr,
+        )
+        raise
+
+    try:
+        from upstream_ext.video_loader import VideoLoader
+    except ImportError as exc:
+        print(
+            "[run_upstream_cognee] could not import upstream_ext.video_loader "
+            f"({exc}); video loader NOT registered.",
+            file=sys.stderr,
+        )
+        return
+
+    # Warn (do not crash) if the media libraries aren't installed: registration
+    # still succeeds, but load() will degrade (no frames / no audio).
+    _missing = []
+    try:
+        import cv2  # noqa: F401
+    except ImportError:
+        _missing.append("opencv-python-headless")
+    try:
+        import imageio_ffmpeg  # noqa: F401
+    except ImportError:
+        _missing.append("imageio-ffmpeg")
+    if _missing:
+        print(
+            "[run_upstream_cognee] WARNING: video loader registered but these "
+            f"packages are missing in the cognee venv: {', '.join(_missing)}. "
+            "Install them (see requirements-upstream.txt) for full video parsing.",
+            file=sys.stderr,
+        )
+
+    use_loader("video_loader", VideoLoader)
+
+    LoaderEngine = _le_mod.LoaderEngine
+    if not getattr(LoaderEngine.__init__, "_video_priority_patched", False):
+        _original_init = LoaderEngine.__init__
+
+        def _patched_init(self: Any, *args: Any, **kwargs: Any) -> None:
+            _original_init(self, *args, **kwargs)
+            # Insert BEFORE docling_loader, not append. cognee's get_loader
+            # walks default_loader_priority and returns the first loader whose
+            # can_handle() matches the content-sniffed mime. DoclingLoader
+            # claims video/* (it routes mp4 to its native-Whisper ASR pipeline,
+            # which is uninstallable on Python 3.14 -> ImportError). Appending
+            # video_loader at the end let Docling win first; placing it just
+            # ahead of docling_loader makes video/* route here instead, while
+            # still sitting after every specialized loader (text/pdf/image/
+            # audio/csv/...), so nothing else is affected.
+            if "video_loader" not in self.default_loader_priority:
+                try:
+                    _idx = self.default_loader_priority.index("docling_loader")
+                except ValueError:
+                    _idx = len(self.default_loader_priority)
+                self.default_loader_priority.insert(_idx, "video_loader")
+
+        _patched_init._video_priority_patched = True  # type: ignore[attr-defined]
+        _patched_init.__wrapped__ = _original_init  # type: ignore[attr-defined]
+        LoaderEngine.__init__ = _patched_init  # type: ignore[method-assign]
+
+    # Belt-and-suspenders: also WRAP get_loader to force video_loader for any
+    # file whose *content-sniffed* mime is video/* (or whose extension is a
+    # known video type). The priority insert above is usually enough, but the
+    # uploaded file arrives as an extension-less temp path, so selection depends
+    # entirely on content sniffing — and DoclingLoader.can_handle also claims
+    # video/*. Deterministically routing here (before the native priority walk,
+    # exactly like the docling-document wrapper does for documents) guarantees
+    # video/* never falls through to Docling's Python-3.14-broken ASR pipeline.
+    # This wraps whatever get_loader is currently installed (the docling
+    # wrapper, applied earlier in main()), so both compose cleanly.
+    if not getattr(LoaderEngine.get_loader, "_video_getloader_patched", False):
+        from pathlib import Path as _Path
+
+        from cognee.infrastructure.files.utils.guess_file_type import (
+            guess_file_type as _guess_file_type,
+        )
+
+        _prev_get_loader = LoaderEngine.get_loader
+
+        def _patched_get_loader_video(
+            self: Any,
+            file_path: str,
+            preferred_loaders: Any = None,
+        ) -> Any:
+            # Never override an explicit per-call preferred_loaders request.
+            if not preferred_loaders:
+                video = self._loaders.get("video_loader")
+                if video is not None:
+                    path_ext = _Path(file_path).suffix.lstrip(".").lower()
+                    sniff_mime, sniff_ext = "", ""
+                    try:
+                        _info = _guess_file_type(file_path)
+                        sniff_mime = getattr(_info, "mime", "") or ""
+                        sniff_ext = getattr(_info, "extension", "") or ""
+                    except Exception:  # noqa: BLE001 - sniffing must never crash selection
+                        pass
+                    if video.can_handle(
+                        extension=path_ext, mime_type=sniff_mime
+                    ) or video.can_handle(extension=sniff_ext, mime_type=sniff_mime):
+                        return video
+            return _prev_get_loader(self, file_path, preferred_loaders)
+
+        _patched_get_loader_video._video_getloader_patched = True  # type: ignore[attr-defined]
+        _patched_get_loader_video.__wrapped__ = _prev_get_loader  # type: ignore[attr-defined]
+        LoaderEngine.get_loader = _patched_get_loader_video  # type: ignore[method-assign]
+
+    # Drop any engine built before the loader/priority were registered.
+    try:
+        get_loader_engine.cache_clear()
+    except AttributeError:
+        pass
+
+    print(
+        "[run_upstream_cognee] registered video_loader "
+        "(upstream_ext.video_loader.VideoLoader) for video/* uploads "
+        "(audio transcript + frame captions -> text -> graph). "
+        "Disable with COGNEE_VIDEO_LOADER_ENABLED=false."
+    )
+
+
+def _apply_audio_loader_patch() -> None:
+    """Register the vendored AudioLoader override so standalone audio uploads
+    are transcribed robustly (transcode -> WAV -> transcript -> text -> graph).
+
+    cognee's built-in ``audio_loader`` passes the raw local upload straight to
+    the transcription API, which breaks on a LiteLLM/Azure Whisper backend:
+    Azure rejects files without a recognized extension (or codecs it doesn't
+    support, e.g. aac/amr/aiff), and cognee's ``create_transcript`` retries a
+    permanent 400 for ~128s. Our override (``upstream_ext/audio_loader.py``)
+    transcodes any audio to a 16 kHz mono WAV and calls litellm directly.
+
+    We insert ``"audio_loader_ext"`` *immediately before* ``"audio_loader"`` in
+    ``default_loader_priority`` so it wins for audio files, and (belt-and-
+    suspenders) wrap ``get_loader`` to force it for any ``audio/*`` content-
+    sniffed mime. Composes cleanly with the docling/video wrappers applied
+    earlier. Disable with ``COGNEE_AUDIO_LOADER_ENABLED=false``. Idempotent.
+    """
+    if os.getenv("COGNEE_AUDIO_LOADER_ENABLED", "true").strip().lower() in {
+        "0",
+        "false",
+        "no",
+        "off",
+    }:
+        print(
+            "[run_upstream_cognee] COGNEE_AUDIO_LOADER_ENABLED=false — "
+            "audio loader override not registered (using cognee's built-in)."
+        )
+        return
+
+    try:
+        import cognee.infrastructure.loaders.LoaderEngine as _le_mod
+        from cognee.infrastructure.loaders.get_loader_engine import get_loader_engine
+        from cognee.infrastructure.loaders.use_loader import use_loader
+    except ImportError as exc:
+        print(
+            "[run_upstream_cognee] could not import cognee loader engine — "
+            f"is the cognee venv active? {exc}",
+            file=sys.stderr,
+        )
+        raise
+
+    try:
+        from upstream_ext.audio_loader import AudioLoader
+    except ImportError as exc:
+        print(
+            "[run_upstream_cognee] could not import upstream_ext.audio_loader "
+            f"({exc}); audio loader override NOT registered.",
+            file=sys.stderr,
+        )
+        return
+
+    # Warn (do not crash) if ffmpeg isn't available: registration still
+    # succeeds, but transcode degrades to sending the original file.
+    try:
+        import imageio_ffmpeg  # noqa: F401
+    except ImportError:
+        print(
+            "[run_upstream_cognee] WARNING: audio loader override registered but "
+            "imageio-ffmpeg is missing in the cognee venv; audio transcode to WAV "
+            "is disabled (see requirements-upstream.txt).",
+            file=sys.stderr,
+        )
+
+    use_loader("audio_loader_ext", AudioLoader)
+
+    LoaderEngine = _le_mod.LoaderEngine
+    if not getattr(LoaderEngine.__init__, "_audio_priority_patched", False):
+        _original_init = LoaderEngine.__init__
+
+        def _patched_init(self: Any, *args: Any, **kwargs: Any) -> None:
+            _original_init(self, *args, **kwargs)
+            # Insert BEFORE the built-in audio_loader so our override wins for
+            # audio files, while sitting after the text/pdf/image loaders.
+            if "audio_loader_ext" not in self.default_loader_priority:
+                try:
+                    _idx = self.default_loader_priority.index("audio_loader")
+                except ValueError:
+                    _idx = len(self.default_loader_priority)
+                self.default_loader_priority.insert(_idx, "audio_loader_ext")
+
+        _patched_init._audio_priority_patched = True  # type: ignore[attr-defined]
+        # Preserve any prior wrapper marker (video) so both stay idempotent.
+        if getattr(_original_init, "_video_priority_patched", False):
+            _patched_init._video_priority_patched = True  # type: ignore[attr-defined]
+        _patched_init.__wrapped__ = _original_init  # type: ignore[attr-defined]
+        LoaderEngine.__init__ = _patched_init  # type: ignore[method-assign]
+
+    # Belt-and-suspenders: force audio_loader_ext for any file whose
+    # content-sniffed mime is audio/* (extension-less temp uploads). Wraps
+    # whatever get_loader is currently installed (docling + video wrappers).
+    if not getattr(LoaderEngine.get_loader, "_audio_getloader_patched", False):
+        from pathlib import Path as _Path
+
+        from cognee.infrastructure.files.utils.guess_file_type import (
+            guess_file_type as _guess_file_type,
+        )
+
+        _prev_get_loader = LoaderEngine.get_loader
+
+        def _patched_get_loader_audio(
+            self: Any,
+            file_path: str,
+            preferred_loaders: Any = None,
+        ) -> Any:
+            if not preferred_loaders:
+                audio = self._loaders.get("audio_loader_ext")
+                if audio is not None:
+                    path_ext = _Path(file_path).suffix.lstrip(".").lower()
+                    sniff_mime, sniff_ext = "", ""
+                    try:
+                        _info = _guess_file_type(file_path)
+                        sniff_mime = getattr(_info, "mime", "") or ""
+                        sniff_ext = getattr(_info, "extension", "") or ""
+                    except Exception:  # noqa: BLE001 - sniffing must never crash selection
+                        pass
+                    if audio.can_handle(
+                        extension=path_ext, mime_type=sniff_mime
+                    ) or audio.can_handle(extension=sniff_ext, mime_type=sniff_mime):
+                        return audio
+            return _prev_get_loader(self, file_path, preferred_loaders)
+
+        _patched_get_loader_audio._audio_getloader_patched = True  # type: ignore[attr-defined]
+        if getattr(_prev_get_loader, "_video_getloader_patched", False):
+            _patched_get_loader_audio._video_getloader_patched = True  # type: ignore[attr-defined]
+        _patched_get_loader_audio.__wrapped__ = _prev_get_loader  # type: ignore[attr-defined]
+        LoaderEngine.get_loader = _patched_get_loader_audio  # type: ignore[method-assign]
+
+    # Drop any engine built before the loader/priority were registered.
+    try:
+        get_loader_engine.cache_clear()
+    except AttributeError:
+        pass
+
+    print(
+        "[run_upstream_cognee] registered audio_loader_ext "
+        "(upstream_ext.audio_loader.AudioLoader) for audio/* uploads "
+        "(transcode -> WAV -> transcript -> text -> graph). "
+        "Disable with COGNEE_AUDIO_LOADER_ENABLED=false."
+    )
+
+
 def main() -> None:
     # Order matters: .env first → os.environ correct → storage paths
     # resolve to the configured locations, not the defaults. Alembic
@@ -2599,6 +2916,18 @@ def main() -> None:
     # Route document formats (COGNEE_DOCLING_EXTENSIONS) through Docling;
     # all other file types keep cognee's native loader selection.
     _apply_docling_document_loader_patch()
+    # Register the vendored video loader (video/* -> audio transcript + frame
+    # captions -> text -> graph). No-op when COGNEE_VIDEO_LOADER_ENABLED=false.
+    # Must run before the first get_loader_engine() (lru_cache); the wrapper
+    # inserts video_loader ahead of docling_loader so plain .mp4 uploads route to
+    # it. Independent of the Docling wrapper above (video exts aren't in
+    # COGNEE_DOCLING_EXTENSIONS).
+    _apply_video_loader_patch()
+    # Register the vendored audio loader override (audio/* -> transcode to WAV ->
+    # transcript -> text -> graph). No-op when COGNEE_AUDIO_LOADER_ENABLED=false.
+    # Wins over cognee's built-in audio_loader, which sends raw local uploads to
+    # Whisper and 400s on unrecognized formats / retries a permanent error 128s.
+    _apply_audio_loader_patch()
     # Windows-only fix for s3:// ingest: close the pulled temp file before the
     # loader re-opens it (NamedTemporaryFile holds an exclusive lock on Windows).
     # No-op in effect when STORAGE_BACKEND is local. Must run before any /add.

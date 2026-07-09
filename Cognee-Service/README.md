@@ -699,6 +699,47 @@ STORAGE_BACKEND=local
 > at runtime. The `LITELLM_*` block above is our single source of
 > truth — the `LLM_*` / `EMBEDDING_*` lines just point at it.
 
+#### Video loader (frames + audio → graph)
+
+Cognee 1.1 ships audio and image loaders but **no video loader**. The launcher
+registers a vendored one (`upstream_ext/video_loader.py`) through cognee's
+official `use_loader` hook — nothing inside the cognee package is modified. When
+a `video/*` file (`mp4`, `mov`, `mkv`, `avi`, `webm`, …) is ingested it:
+
+1. **Audio →** extracts the audio track with the ffmpeg binary bundled by
+   `imageio-ffmpeg`, then transcribes it (via `COGNEE_VIDEO_TRANSCRIBE_MODEL`
+   through litellm when set, else `LLMGateway.create_transcript` /
+   `TRANSCRIPTION_MODEL`).
+2. **Frames →** samples one frame every `COGNEE_VIDEO_FRAME_INTERVAL_SEC`
+   (capped at `COGNEE_VIDEO_MAX_FRAMES`) with OpenCV and captions each with a
+   vision model.
+3. **Combine →** writes a single `text_<hash>.txt` (`## Transcript` +
+   `## Visual frames`) that flows through the normal cognify pipeline, so the
+   **knowledge graph is built automatically** — no cognify changes.
+
+Install the extra deps in the cognee venv (already in `requirements-upstream.txt`):
+
+```powershell
+pip install opencv-python-headless imageio-ffmpeg Pillow
+```
+
+Config (see `.env.example` for the annotated block):
+
+| Env | Default | Purpose |
+|---|---|---|
+| `COGNEE_VIDEO_LOADER_ENABLED` | `true` | Set `false` to skip registering the loader. |
+| `COGNEE_VIDEO_FRAME_INTERVAL_SEC` | `15` | Seconds between sampled frames. |
+| `COGNEE_VIDEO_MAX_FRAMES` | `20` | Hard cap on frames (bounds vision cost). |
+| `COGNEE_VIDEO_FRAME_CONCURRENCY` | `3` | Parallel vision-caption calls. |
+| `COGNEE_VIDEO_AUDIO_ENABLED` | `true` | Set `false` to skip audio transcription. |
+| `COGNEE_VIDEO_VISION_MODEL` | `openai/azure/gpt-4o` | Dedicated vision model for frame captions, routed via the LiteLLM proxy (`LLM_ENDPOINT`/`LLM_API_KEY`). The `openai/` prefix mirrors `LLM_MODEL`/`EMBEDDING_MODEL` so litellm uses the OpenAI-compatible route to the proxy (proxy model id: `azure/gpt-4o`). **If unset, frames fall back to `LLM_MODEL`, which must then be vision-capable.** |
+| `COGNEE_VIDEO_TRANSCRIBE_MODEL` | _(unset)_ | Transcription/whisper deployment id on your LiteLLM proxy (use the `openai/` prefix, e.g. `openai/azure/whisper`). When set, the loader calls litellm **directly** — fast-fail, bypassing cognee's 128s tenacity retry. **If unset, it falls back to cognee's `TRANSCRIPTION_MODEL`.** |
+| `TRANSCRIPTION_MODEL` | `whisper-1` | Fallback audio transcription model used only when `COGNEE_VIDEO_TRANSCRIBE_MODEL` is unset. The default `whisper-1` is usually **not** registered on a LiteLLM proxy and 400s (and cognee retries it for up to 128s), so set `COGNEE_VIDEO_TRANSCRIBE_MODEL` or disable audio. |
+
+> Both modalities degrade gracefully: if transcription fails/has no endpoint the
+> transcript section is empty; if a frame can't be captioned it is skipped — the
+> rest of the video still ingests.
+
 Then boot the server (Cognee 1.1 entrypoint — host/port are taken from
 the env vars above, **not** CLI flags). Use the launcher in this repo
 instead of `python -m cognee.api.client` directly — it applies one
